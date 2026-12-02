@@ -125,7 +125,8 @@ use crate::terminal_view::keys::{
 use crate::texts;
 use crate::tokens::{font_size, radius, spacing};
 use crate::tree_view::{
-    self, CursorSpot, CursorTracker, SplitEntries, TabMenuState, TranscriptEntry, TreeMenu,
+    self, CursorSpot, CursorTracker, FolderEntries, SplitEntries, TabMenuState, TranscriptEntry,
+    TreeMenu,
 };
 use crate::trusted_keys_view::{HostKeyColumn, HostKeySort, TrustedList};
 use heimdall_app::split::{Axis, Layout as SplitLayout, MAX_PANES, Placement, SplitMessage};
@@ -4305,7 +4306,9 @@ impl Shell {
         };
         // The strip's tabs: a pane docked in a split is shown with its tab.
         let shown = self.shown_tab_id().unwrap_or(active);
-        let strip: Vec<TabId> = self.app.strip().iter().map(|tab| tab.id).collect();
+        // The tabs a key can reach: those of a folded folder are skipped whole, as the C#
+        // `NextVisibleTab`, landing on one would unfold it and undo the fold.
+        let strip: Vec<TabId> = self.app.reachable_tabs();
         let count = strip.len();
         let index = strip.iter().position(|id| *id == shown);
         let message = match (shortcut, index) {
@@ -5319,6 +5322,14 @@ impl Shell {
                 },
             ),
             Effect::WriteClipboard(content) => iced::clipboard::write(content),
+            Effect::WriteSensitiveClipboard { content, copied } => {
+                crate::tools::sensitive_clipboard_write(content, move |written| {
+                    Message::App(AppMessage::SensitiveCopied {
+                        written,
+                        copied: copied.clone(),
+                    })
+                })
+            }
             // Off the UI thread: a 4 MiB text takes a moment. The text is neither logged nor
             // kept past the call; a thread that fails leaves the dialog unable to copy.
             Effect::Redact { run, text, options } => Task::future(async move {
@@ -8702,6 +8713,10 @@ impl Shell {
             can_reopen: self.app.can_reopen(tab),
             editable: profile.as_ref().is_some_and(|p| self.app.can_edit(&p.id)),
             profile,
+            folder: self.app.tab_folder(tab).map(|_| FolderEntries {
+                folded: self.app.folder_folded(tab),
+                other_folders: self.app.has_other_folder(id),
+            }),
             others: !self.app.tab_group(id, TabGroup::Others).is_empty(),
             right: !self.app.tab_group(id, TabGroup::Right).is_empty(),
             all: !self.app.tab_group(id, TabGroup::All).is_empty(),
@@ -16082,6 +16097,70 @@ mod tests {
         // A menu over it keeps the keys.
         shell.menu = Some((TreeMenu::Tab(tab), iced::Point::ORIGIN));
         assert!(shell.password_key(&enter).is_none());
+    }
+
+    #[test]
+    fn a_secret_copy_that_failed_shows_no_check_mark_and_says_so() {
+        use crate::tools::{CopySlot, ToolMessage};
+        let dir = tempfile::tempdir().expect("dir");
+        let mut shell = Shell::with_app(App::new(AppConfig {
+            profiles_file: dir.path().join("profiles.toml"),
+            known_hosts: dir.path().join("known_hosts"),
+            legacy_dir: None,
+            agent: AgentSource::Disabled,
+            initial_grid: INITIAL_GRID,
+            files_start: dir.path().to_owned(),
+            system_credentials: heimdall_app::SystemCredentials::memory(),
+        }));
+        let _ = shell.update(Message::OpenTool(heimdall_app::tools::ToolId::Totp));
+        let tab = shell.shown_tab_id().expect("the tool's tab");
+        let slot = CopySlot::TotpCode;
+        let answer =
+            |seq, written| Message::Tool(tab, ToolMessage::SecretCopied(slot, seq, written));
+        let ask = |shell: &mut Shell, slot| {
+            let pane = shell.tools.get_mut(tab).expect("the tool's pane");
+            let _ = pane.copy_secret(tab, slot, "123456".to_owned(), false);
+        };
+
+        // The write failed: no check mark, and the user is told.
+        ask(&mut shell, slot);
+        let _ = shell.update(answer(1, false));
+        let pane = shell.tools.get(tab).expect("the tool's pane");
+        assert!(!pane.copied(slot), "a failed copy shows no check mark");
+        assert!(pane.copy_failure());
+
+        // The next copy worked: the check mark shows and the failure is gone.
+        ask(&mut shell, slot);
+        let _ = shell.update(answer(2, true));
+        let pane = shell.tools.get(tab).expect("the tool's pane");
+        assert!(pane.copied(slot));
+        assert!(!pane.copy_failure());
+
+        // A newer copy asked for, then the answer of an older one: it changes nothing.
+        ask(&mut shell, slot);
+        let _ = shell.update(answer(2, false));
+        let pane = shell.tools.get(tab).expect("the tool's pane");
+        assert!(!pane.copy_failure(), "an old failure is not said");
+        assert!(pane.copied(slot), "and does not take the check mark away");
+        let _ = shell.update(answer(3, false));
+        let pane = shell.tools.get(tab).expect("the tool's pane");
+        assert!(pane.copy_failure(), "the latest answer counts");
+
+        // The check mark of another button is not taken away by a failure of this one.
+        ask(&mut shell, CopySlot::PasswordMain);
+        let _ = shell.update(Message::Tool(
+            tab,
+            ToolMessage::SecretCopied(CopySlot::PasswordMain, 4, true),
+        ));
+        ask(&mut shell, slot);
+        let _ = shell.update(answer(5, false));
+        assert!(
+            shell
+                .tools
+                .get(tab)
+                .expect("the tool's pane")
+                .copied(CopySlot::PasswordMain)
+        );
     }
 
     #[test]

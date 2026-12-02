@@ -77,9 +77,9 @@ impl Announced {
     /// When it was said, in this computer's time.
     #[must_use]
     pub fn clock(&self) -> String {
-        chrono::DateTime::<chrono::Local>::from(self.at)
-            .format(CLOCK_FORMAT)
-            .to_string()
+        crate::time_zone::local_system_time(self.at)
+            .map(|at| at.strftime(CLOCK_FORMAT).to_string())
+            .unwrap_or_default()
     }
 }
 
@@ -234,6 +234,11 @@ pub enum Notice {
     KeysNotSent,
     /// No image of the session shown could be copied.
     ScreenshotFailed,
+    /// A secret was not put on the clipboard: the clipboard stayed held, or the markers that
+    /// keep it out of the history and the cloud clipboard could not be set. The C#
+    /// `SecretClipboardGuard.TryCopy` returns false there and the view shows no feedback;
+    /// here the user is told, since a secret copied without them must not look copied.
+    SecretCopyFailed,
     /// The masked text of a terminal was copied, as the C# `MaskedCopyCopied` says it.
     MaskedCopyCopied,
     /// The tab has no terminal text to copy, as the C# `MaskedCopyStatusNoTerminal`.
