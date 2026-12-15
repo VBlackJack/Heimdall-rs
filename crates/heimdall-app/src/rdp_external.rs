@@ -62,8 +62,6 @@ const AUTO_SIDE_STEP: u16 = 4;
 const SCREEN_WINDOWED: u8 = 1;
 /// `screen mode id` of the full screen.
 const SCREEN_FULL: u8 = 2;
-/// `authentication level`: connect without checking the server.
-const AUTHENTICATION_NONE: u8 = 0;
 /// `authentication level`: refuse a server whose identity cannot be checked.
 const AUTHENTICATION_REQUIRED: u8 = 1;
 /// `authentication level`: warn about a server whose identity cannot be checked.
@@ -291,10 +289,13 @@ fn rdp_file_to(
     }
     redirections(&mut file, profile);
     let nla = !profile.allow_tls_only;
+    // With NLA off the file still asks mstsc to authenticate the server and warn (level 2),
+    // as the C# `ResolveForExternalFile`: the external client has no certificate gate of its
+    // own, so level 0 would connect to whoever answers. CredSSP stays off, so the import still
+    // reads NLA off from `enablecredsspsupport`.
     let authentication = match (nla, extras.strict_server_authentication) {
-        (false, _) => AUTHENTICATION_NONE,
+        (false, _) | (true, false) => AUTHENTICATION_WARN,
         (true, true) => AUTHENTICATION_REQUIRED,
-        (true, false) => AUTHENTICATION_WARN,
     };
     line(&mut file, "authentication level:i", authentication);
     line(&mut file, "enablecredsspsupport:i", u8::from(nla));
@@ -856,8 +857,35 @@ mod tests {
         assert!(lines.contains(&"username:s:opspassword 51:b:0100"));
         assert!(lines.contains(&"domain:s:LAB"));
         assert!(lines.contains(&"gatewayhostname:s:rdg.labgatewaycredentialssource:i:4"));
-        assert!(lines.contains(&"authentication level:i:0"), "NLA off");
+        assert!(
+            lines.contains(&"authentication level:i:2"),
+            "NLA off asks mstsc to authenticate the server"
+        );
+        assert!(!lines.contains(&"authentication level:i:0"));
         assert!(lines.contains(&"enablecredsspsupport:i:0"));
+    }
+
+    #[test]
+    fn nla_off_asks_for_server_authentication_and_reads_back_as_nla_off() {
+        for strict in [false, true] {
+            let mut profile = profile();
+            profile.allow_tls_only = true;
+            profile.extras.strict_server_authentication = strict;
+            let file = rdp_file(&profile, DEFAULT_FIXED_SIZE);
+            let said = lines(&file);
+            assert!(said.contains(&"authentication level:i:2"), "{strict}");
+            assert!(said.contains(&"enablecredsspsupport:i:0"), "{strict}");
+            let back = heimdall_core::import::rdp_file::Patch::of(
+                &heimdall_core::import::rdp_file::parse(&file),
+            )
+            .expect("patch")
+            .new_profile(ProfileId::new("back"), "back".to_owned());
+            assert!(back.allow_tls_only, "NLA still off after the round trip");
+            assert!(
+                !back.extras.strict_server_authentication,
+                "level 2 only warns"
+            );
+        }
     }
 
     #[test]
