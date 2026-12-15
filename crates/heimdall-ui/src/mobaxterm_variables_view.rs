@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use heimdall_app::shared_report::ReportCheck;
 use heimdall_app::shared_sessions::{SharedSessions, SourceStatus};
 use heimdall_core::import::mobaxterm::{is_valid_variable_name, resolve_value};
-use iced::widget::{Column, button, column, container, row, text};
+use iced::widget::{Column, Row, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
 
 use crate::i18n::fl;
@@ -70,11 +70,12 @@ pub struct UsedVariable {
     pub sources: Vec<String>,
 }
 
-/// The variables the sources `shared` holds use and could not resolve, sorted by name without
-/// case, each with its sources. Only a source whose sessions are held counts: a disabled one,
-/// or one that could not be read, uses nothing. The variables are the ones its import report
-/// found with no value (the C# reads every variable the parser met; the report is what Rust
-/// keeps of them).
+/// The variables the sources `shared` holds name in their logins, resolved or not, sorted by
+/// name without case, each with its sources: the C# `source.ReferencedVariables`, so a row the
+/// user deletes shows as missing at once, without the file being read again. Only a source whose
+/// sessions are held counts: a disabled one, or one that could not be read, uses nothing. An
+/// offline copy does not keep the names it referenced, so the variables its report found with no
+/// value stand in. A name the import would not recognise is left out.
 #[must_use]
 pub fn used_variables(shared: &SharedSessions) -> Vec<UsedVariable> {
     let mut used: Vec<UsedVariable> = Vec::new();
@@ -82,25 +83,31 @@ pub fn used_variables(shared: &SharedSessions) -> Vec<UsedVariable> {
         if state.status != SourceStatus::Loaded {
             continue;
         }
-        let Some(report) = shared.report_of(&state.id) else {
-            continue;
-        };
         let source = if state.name.trim().is_empty() {
             state.id.clone()
         } else {
             state.name.clone()
         };
-        for entry in report
-            .entries
+        let unresolved = shared.report_of(&state.id).into_iter().flat_map(|report| {
+            report
+                .entries
+                .iter()
+                .filter(|entry| entry.check == ReportCheck::UnresolvedVariable)
+                .map(|entry| entry.detail.as_str())
+        });
+        let names = state
+            .referenced_variables
             .iter()
-            .filter(|entry| entry.check == ReportCheck::UnresolvedVariable)
-        {
+            .map(String::as_str)
+            .chain(unresolved)
+            .filter(|name| is_valid_variable_name(name));
+        for name in names {
             let known = used
                 .iter()
-                .position(|known| known.name.eq_ignore_ascii_case(&entry.detail));
+                .position(|known| known.name.eq_ignore_ascii_case(name));
             let at = known.unwrap_or_else(|| {
                 used.push(UsedVariable {
-                    name: entry.detail.clone(),
+                    name: name.to_owned(),
                     sources: Vec::new(),
                 });
                 used.len() - 1
@@ -282,18 +289,20 @@ impl MobaxtermVariablesEditor {
                     .size(font_size::CAPTION)
                     .style(styles::warning_text),
             );
-            let mut adds = row![].spacing(spacing::SM);
-            for variable in missing {
-                adds = adds.push(
-                    button(text(fl!(
-                        "ui-mobaxterm-variables-add-missing",
-                        name = variable.name.as_str()
-                    )))
-                    .padding(crate::tokens::BUTTON_PADDING)
-                    .style(styles::secondary)
-                    .on_press(send(VariablesEdit::AddNamed(variable.name.clone()))),
-                );
-            }
+            // Wrapping, so many variables never push the card wider than the page.
+            let adds = Row::with_children(missing.into_iter().map(|variable| {
+                button(text(fl!(
+                    "ui-mobaxterm-variables-add-missing",
+                    name = variable.name.as_str()
+                )))
+                .padding(crate::tokens::BUTTON_PADDING)
+                .style(styles::secondary)
+                .on_press(send(VariablesEdit::AddNamed(variable.name.clone())))
+                .into()
+            }))
+            .spacing(spacing::SM)
+            .wrap()
+            .vertical_spacing(spacing::SM);
             content = content.push(adds);
         }
         if !self.rows.is_empty() {
@@ -430,6 +439,10 @@ mod tests {
         );
     }
 
+    fn used_named(name: &str, sources: &[&str]) -> UsedVariable {
+        used(name, sources)
+    }
+
     fn used(name: &str, sources: &[&str]) -> UsedVariable {
         UsedVariable {
             name: name.to_owned(),
@@ -494,6 +507,37 @@ mod tests {
         let mut editor = editor(&[]);
         let _ = editor.edit(VariablesEdit::Add);
         editor
+    }
+
+    #[test]
+    fn a_working_variable_whose_row_is_deleted_shows_as_missing_without_reading_the_file() {
+        use heimdall_core::shared_sessions::SharedSource;
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("team.mxtsessions");
+        std::fs::write(
+            &file,
+            "[Bookmarks]\r\na= #109#0%web.example.com%22%[DAS]%\r\n",
+        )
+        .expect("write");
+        let sources = [SharedSource {
+            id: "team".to_owned(),
+            name: "Team".to_owned(),
+            path: file.to_string_lossy().into_owned(),
+            enabled: true,
+        }];
+        let defined = BTreeMap::from([("DAS".to_owned(), "jdoe".to_owned())]);
+        let mut shared = SharedSessions::default();
+        shared.load(&sources, &defined);
+        let used = used_variables(&shared);
+        assert_eq!(
+            used,
+            [used_named("DAS", &["Team"])],
+            "resolved, still referenced"
+        );
+        let mut editor = MobaxtermVariablesEditor::new(&defined);
+        assert!(editor.missing(&used).is_empty());
+        let _ = editor.edit(VariablesEdit::Remove(0));
+        assert_eq!(editor.missing(&used).len(), 1, "no reload needed");
     }
 
     #[test]

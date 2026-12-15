@@ -65,6 +65,11 @@ work can be followed. It is not usable yet and no official release is published.
 - `--data-dir <full path>` in every build: an alternate instance (a hand test, a demo
   profile) with its own configuration, data and saved passwords, as the C# `--data-dir`. The
   automated UI tests keep their own sandbox, the debug-only `test-data-dir` feature.
+- Shared sessions import report (C# v2026.110501 and v2026.110502): a gateway outlier is
+  information and every other finding a warning, the header reads "N warnings, M info", a
+  copied line is one likely copy error, a missing variable is one finding with its session
+  count, the CSV gains a Severity first column, and the MobaXterm variables card names the
+  variables the shared sources use and no row defines, with an Add button.
 - Shared sessions: the password of a shared SSH, SFTP or VNC session can be remembered on this
   computer (opt in, kept once the server accepted it, filed under protocol, host, port and
   login, forgotten when refused, forgettable per source in the settings), as the C#.

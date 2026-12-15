@@ -30,6 +30,12 @@ to `%USERNAME%`, your Windows login. If your login on the servers is different, 
 value there; the **Resolves to** column shows what it becomes. A variable with no value is
 listed in the import report (section 8) and the login is kept as written.
 
+The card also names the variables your shared sources use and no row defines, for example
+`Used by shared sources but not defined: DAS (Team)`, with an **Add DAS** button that adds a
+row named `DAS` with an empty value. Enter your login in the **Value** box: the Name is what
+the file writes between brackets (`DAS`), the Value is your own login. Nothing applies until
+the row has a value.
+
 ## 3. What is read-only, and why
 
 Shared sessions belong to the file, which other people maintain. In Heimdall-rs they are
@@ -156,22 +162,34 @@ copy.
 ## 8. Read the import report
 
 Each read also checks the file for common mistakes. In **Settings > General > Shared session
-sources**, press **Import report** on a source. The report lists, by folder and session:
+sources**, press **Import report** on a source. The header reads `N warnings, M info`. The
+report lists six checks, by folder and session, each group headed with its check, its severity
+and its count. Skipped sessions, unresolved variables, likely copy errors, name and host
+mismatches and duplicate hosts are warnings; gateway outliers are information, because a
+session routed through another bastion is often deliberate.
 
-- **Skipped sessions**: sessions not loaded, and why (below).
-- **Unresolved variables**: a `[NAME]` with no value (section 2).
-- **Name and host mismatch**: a session named neither as its host nor as the first label of its
+- **Skipped sessions** (warning): sessions not loaded, and why (below).
+- **Unresolved variables** (warning): a `[NAME]` with no value (section 2). It is one finding
+  per variable however many sessions use it, for example `[DAS]` with 79 sessions is one
+  finding, worded with its count of sessions.
+- **Likely copy errors** (warning): two sessions of one folder reach the same host, one is named
+  after that host and the other is not. This is most likely a line copied without its host being
+  changed, so it is reported once, on the session to fix, instead of as a name mismatch plus two
+  duplicate hosts. Three or more sessions on one host are not folded.
+- **Name and host mismatch** (warning): a session named neither as its host nor as the first label of its
   host.
-- **Gateway outliers**: in a folder of at least 3 sessions where one route covers at least 60
+- **Gateway outliers** (info): in a folder of at least 3 sessions where one route covers at least 60
   percent of them, a session that takes another route. Only types that can name a jump host in
   MobaXterm count, which means SSH and RDP: a Telnet, VNC or SFTP session is direct whatever its
   folder does.
-- **Duplicate hosts**: two sessions of one folder reaching the same host with the same protocol.
-  An SSH session and an RDP or SFTP session to one host are two ways to use it, not duplicates;
-  two SSH sessions to it are.
+- **Duplicate hosts** (warning): two sessions of one folder reaching the same host with the same
+  protocol. An SSH session and an RDP or SFTP session to one host are two ways to use it, not
+  duplicates; two SSH sessions to it are.
 
-**Copy** puts the report on the clipboard and **Export CSV...** writes it to a file, to send to
-whoever maintains the file. Only the skipped sessions are left out of the tree; every other
+**Copy** puts the report on the clipboard, listing the sessions of a finding that covers several
+of them under it, and **Export CSV...** writes it to a file, to send to whoever maintains the
+file. The CSV has one row per session, and its first column is **Severity**: a script that reads
+the columns by position must shift by one. Only the skipped sessions are left out of the tree; every other
 finding is an advice, and its session is still loaded.
 
 ### Why a session is skipped

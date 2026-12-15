@@ -234,6 +234,15 @@ pub struct Finding {
     pub sessions: Vec<SessionRef>,
 }
 
+/// How many of `findings` ([`ImportReport::grouped`]) are of `severity`: the header's counts.
+#[must_use]
+pub fn count_by_severity(findings: &[Finding], severity: Severity) -> usize {
+    findings
+        .iter()
+        .filter(|finding| finding.entry.check.severity() == severity)
+        .count()
+}
+
 /// A session that was taken, as the checks look at it.
 #[derive(Debug, Clone, Copy)]
 pub struct Taken<'a> {
@@ -315,14 +324,14 @@ impl ImportReport {
                     .then_with(|| a.session.to_lowercase().cmp(&b.session.to_lowercase()))
             });
             finding.sessions.dedup_by(|a, b| {
-                a.folder.eq_ignore_ascii_case(&b.folder)
-                    && a.session.eq_ignore_ascii_case(&b.session)
+                a.folder.to_lowercase() == b.folder.to_lowercase()
+                    && a.session.to_lowercase() == b.session.to_lowercase()
             });
             let first = finding.sessions[0].clone();
             let one_folder = finding
                 .sessions
                 .iter()
-                .all(|session| session.folder.eq_ignore_ascii_case(&first.folder));
+                .all(|session| session.folder.to_lowercase() == first.folder.to_lowercase());
             finding.entry.folder = if one_folder {
                 first.folder
             } else {
@@ -334,25 +343,32 @@ impl ImportReport {
                 String::new()
             };
         }
+        // Sorted after the folding, as the C# sorts its grouped findings: a folded finding takes
+        // its place by its own folder and session (empty for several), not by its first entry.
+        findings.sort_by(|a, b| {
+            a.entry
+                .check
+                .cmp(&b.entry.check)
+                .then_with(|| {
+                    a.entry
+                        .folder
+                        .to_lowercase()
+                        .cmp(&b.entry.folder.to_lowercase())
+                })
+                .then_with(|| {
+                    a.entry
+                        .session
+                        .to_lowercase()
+                        .cmp(&b.entry.session.to_lowercase())
+                })
+                .then_with(|| {
+                    a.entry
+                        .detail
+                        .to_lowercase()
+                        .cmp(&b.entry.detail.to_lowercase())
+                })
+        });
         findings
-    }
-
-    /// How many findings of `check` are shown ([`Self::grouped`]).
-    #[must_use]
-    pub fn finding_count_of(&self, check: ReportCheck) -> usize {
-        self.grouped()
-            .iter()
-            .filter(|finding| finding.entry.check == check)
-            .count()
-    }
-
-    /// How many findings of `severity` are shown ([`Self::grouped`]): the header's counts.
-    #[must_use]
-    pub fn finding_count_by(&self, severity: Severity) -> usize {
-        self.grouped()
-            .iter()
-            .filter(|finding| finding.entry.check.severity() == severity)
-            .count()
     }
 
     /// The report of a read: `refused` sessions, the `unresolved` variables as (folder,
@@ -852,6 +868,14 @@ mod tests {
         assert_eq!(report.count_of(ReportCheck::NameHostMismatch), 1);
     }
 
+    fn count_of_check(report: &ImportReport, check: ReportCheck) -> usize {
+        report
+            .grouped()
+            .iter()
+            .filter(|finding| finding.entry.check == check)
+            .count()
+    }
+
     fn unresolved(folder: &str, session: &str, variable: &str) -> (String, String, String) {
         (folder.to_owned(), session.to_owned(), variable.to_owned())
     }
@@ -879,8 +903,8 @@ mod tests {
         assert_eq!(grouped[0].entry.detail, "DAS");
         assert_eq!(grouped[0].entry.folder, "", "two folders: none kept");
         assert_eq!(grouped[0].entry.session, "");
-        assert_eq!(report.finding_count_of(ReportCheck::UnresolvedVariable), 1);
-        assert_eq!(report.finding_count_by(Severity::Warning), 1);
+        assert_eq!(count_of_check(&report, ReportCheck::UnresolvedVariable), 1);
+        assert_eq!(count_by_severity(&grouped, Severity::Warning), 1);
         assert_eq!(ImportReport::from_json(&report.to_json()), report);
     }
 
@@ -906,6 +930,31 @@ mod tests {
     }
 
     #[test]
+    fn a_folded_finding_is_placed_by_its_own_folder_not_its_first_entry() {
+        // OTHER is used in folder A only; DAS in B and C, so its finding has no folder and
+        // comes before A's, as the C# sorts after folding.
+        let report = ImportReport::build(
+            Vec::new(),
+            vec![
+                unresolved("A", "x", "OTHER"),
+                unresolved("B", "y", "DAS"),
+                unresolved("C", "z", "DAS"),
+            ],
+            &[],
+        );
+        let grouped = report.grouped();
+        let names: Vec<&str> = grouped
+            .iter()
+            .map(|finding| finding.entry.detail.as_str())
+            .collect();
+        assert_eq!(names, ["DAS", "OTHER"]);
+        assert_eq!(
+            report.entries[0].detail, "OTHER",
+            "the model keeps its order"
+        );
+    }
+
+    #[test]
     fn the_header_counts_info_apart_from_warnings() {
         let report = ImportReport::build(
             Vec::new(),
@@ -917,9 +966,10 @@ mod tests {
                 routed("d", ""),
             ],
         );
-        assert_eq!(report.finding_count_by(Severity::Warning), 0);
-        assert_eq!(report.finding_count_by(Severity::Info), 1);
-        assert_eq!(report.finding_count_of(ReportCheck::GatewayOutlier), 1);
+        let grouped = report.grouped();
+        assert_eq!(count_by_severity(&grouped, Severity::Warning), 0);
+        assert_eq!(count_by_severity(&grouped, Severity::Info), 1);
+        assert_eq!(count_of_check(&report, ReportCheck::GatewayOutlier), 1);
     }
 
     #[test]
@@ -1038,6 +1088,7 @@ mod tests {
         };
         let report = ImportReport::build(Vec::new(), Vec::new(), &[ssh, rdp]);
         assert_eq!(report.count_of(ReportCheck::DuplicateHost), 0);
+        assert_eq!(report.count_of(ReportCheck::LikelyCopyError), 0);
         let again = Taken {
             name: "box2",
             ..ssh

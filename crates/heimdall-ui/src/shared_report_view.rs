@@ -22,7 +22,7 @@
 //! Read-only: there is a way out and nothing else to press.
 
 use heimdall_app::shared_report::{
-    Finding, ImportReport, ReportCheck, ReportEntry, Severity, SkipReason,
+    Finding, ImportReport, ReportCheck, ReportEntry, Severity, SkipReason, count_by_severity,
 };
 use heimdall_app::shared_sessions::SourceState;
 use iced::widget::{Column, button, column, container, row, scrollable, text};
@@ -101,16 +101,16 @@ pub fn group_header(check: ReportCheck, count: usize) -> String {
 /// "2 warnings, 7 info": the total of a report by severity, each worded by its number. It
 /// counts findings as shown, so a variable used by 79 sessions is one.
 #[must_use]
-pub fn total_text(report: &ImportReport) -> String {
+pub fn total_text(findings: &[Finding]) -> String {
     fl!(
         "ui-shared-report-total",
         warnings = fl!(
             "ui-shared-report-warning-count",
-            count = report.finding_count_by(Severity::Warning)
+            count = count_by_severity(findings, Severity::Warning)
         ),
         info = fl!(
             "ui-shared-report-info-count",
-            count = report.finding_count_by(Severity::Info)
+            count = count_by_severity(findings, Severity::Info)
         )
     )
 }
@@ -298,9 +298,9 @@ pub fn layer<'a>(
             text::secondary
         }));
     }
-    summary = summary.push(text(total_text(report)).size(font_size::CAPTION));
-    let mut list = Column::new().spacing(spacing::SM);
     let grouped = report.grouped();
+    summary = summary.push(text(total_text(&grouped)).size(font_size::CAPTION));
+    let mut list = Column::new().spacing(spacing::SM);
     for check in CHECKS {
         let findings: Vec<&Finding> = grouped
             .iter()
@@ -468,7 +468,7 @@ mod tests {
         let info_only = ImportReport {
             entries: vec![entry(ReportCheck::GatewayOutlier, None, "g")],
         };
-        assert_eq!(total_text(&info_only), "0 warnings, 1 info");
+        assert_eq!(total_text(&info_only.grouped()), "0 warnings, 1 info");
         let mixed = ImportReport {
             entries: vec![
                 entry(ReportCheck::NameHostMismatch, None, "h"),
@@ -476,7 +476,7 @@ mod tests {
                 entry(ReportCheck::GatewayOutlier, None, "g"),
             ],
         };
-        assert_eq!(total_text(&mixed), "1 warning, 2 info");
+        assert_eq!(total_text(&mixed.grouped()), "1 warning, 2 info");
         assert_eq!(
             group_header(ReportCheck::GatewayOutlier, 2),
             "Gateway outliers (Info): 2"

@@ -124,7 +124,7 @@ pub fn plain_text(source: &str, report: &ImportReport) -> String {
     };
     let mut lines = vec![
         fl!("ui-shared-report-title", name = plain(source)),
-        total_text(&report),
+        total_text(&grouped),
     ];
     lines.extend(checks().into_iter().map(|check| {
         fl!(
