@@ -96,21 +96,35 @@ pub(crate) fn is_invisible(c: char) -> bool {
 }
 
 /// `text` with every character that would not show as itself written out as `\u{...}`:
-/// controls, format and separator characters, and any space other than the plain one.
-/// Nothing is removed and nothing is cut, so what is shown is what there is, for a command
+/// controls, format and separator characters, unassigned code points, the letters that draw
+/// nothing, a variation selector with no base it can modify, and any space other than the plain
+/// one. Nothing is removed and nothing is cut, so what is shown is what there is, for a command
 /// someone is about to agree to run.
+///
+/// This is the form of a value to confirm (a command, a path, a paste): a run of more than
+/// [`MAX_PLAIN_SPACE_RUN`] plain spaces is written out too, so a wide gap cannot push text out
+/// of sight, and a long run of one written-out character is written once with its count
+/// (`\u{200B*4000}`). A caller showing text that only has to be readable, not agreed to, uses
+/// [`visible_chars`], which keeps spaces as they are and every escape written one by one.
 #[must_use]
 pub fn visible_text(text: &str) -> String {
-    written_out(text, false)
+    written_out(text, false, true)
 }
 
-/// [`visible_text`] for one line of a file shown as text, a log's: its tabs kept, as they
+/// [`visible_text`] without the rules of a confirmation: spaces are shown as they are and no
+/// run is counted, for a report whose columns are aligned with spaces.
+#[must_use]
+pub fn visible_chars(text: &str) -> String {
+    written_out(text, false, false)
+}
+
+/// [`visible_chars`] for one line of a file shown as text, a log's: its tabs kept, as they
 /// align its columns and show as what they are; every other control character (a lone
 /// `\r`, an escape), and every format, separator or bidirectional one (`U+202A` to
 /// `U+202E`, `U+2066` to `U+2069`), written out.
 #[must_use]
 pub fn visible_line(text: &str) -> String {
-    written_out(text, true)
+    written_out(text, true, false)
 }
 
 /// The longest run of plain spaces written as it is; a longer run is written out, as the C#
@@ -144,6 +158,34 @@ const INVISIBLE_LETTERS: [char; 14] = [
     '\u{16FE4}',
     '\u{1D159}',
 ];
+
+/// Format characters the shared [`is_invisible`] list lacks (Unicode category Cf): the
+/// Duployan shorthand format controls, the musical symbol format controls, the Kaithi number
+/// signs and the Egyptian hieroglyph format controls.
+const HIDDEN_FORMAT_RANGES: [(char, char); 5] = [
+    ('\u{1BCA0}', '\u{1BCA3}'),
+    ('\u{1D173}', '\u{1D17A}'),
+    ('\u{110BD}', '\u{110BD}'),
+    ('\u{110CD}', '\u{110CD}'),
+    ('\u{13430}', '\u{1343F}'),
+];
+
+/// Whether `c` is one of the [`HIDDEN_FORMAT_RANGES`].
+fn is_hidden_format(c: char) -> bool {
+    HIDDEN_FORMAT_RANGES
+        .iter()
+        .any(|(first, last)| (*first..=*last).contains(&c))
+}
+
+/// The code points no Unicode version has assigned (category Cn), found with the tables of
+/// the regex crate; they draw nothing, or whatever a later version gives them.
+static UNASSIGNED: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^\p{Cn}$").expect("a valid pattern"));
+
+/// Whether `c` is unassigned. ASCII never is.
+fn is_unassigned(c: char) -> bool {
+    !c.is_ascii() && UNASSIGNED.is_match(c.encode_utf8(&mut [0; 4]))
+}
 
 /// The ASCII characters a variation selector may follow: the bases of an emoji keycap sequence.
 const KEYCAP_BASES: &str = "0123456789#*";
@@ -212,14 +254,17 @@ struct VisibleWriter {
     shown: String,
     pending: Option<(char, usize)>,
     preceding: BaseKind,
+    /// A long run of one escape is written once with its count.
+    count_runs: bool,
 }
 
 impl VisibleWriter {
-    fn new(capacity: usize) -> Self {
+    fn new(capacity: usize, count_runs: bool) -> Self {
         Self {
             shown: String::with_capacity(capacity),
             pending: None,
             preceding: BaseKind::None,
+            count_runs,
         }
     }
 
@@ -244,7 +289,7 @@ impl VisibleWriter {
         let Some((c, count)) = self.pending.take() else {
             return;
         };
-        if count <= MAX_REPEATED_ESCAPES_WRITTEN_OUT {
+        if !self.count_runs || count <= MAX_REPEATED_ESCAPES_WRITTEN_OUT {
             for _ in 0..count {
                 let _ = write!(self.shown, "\\u{{{:04X}}}", u32::from(c));
             }
@@ -268,8 +313,8 @@ impl VisibleWriter {
 /// written out, a variation selector only stays behind a base it can modify, a run of more than
 /// [`MAX_PLAIN_SPACE_RUN`] spaces is written out, and a long run of one escaped character is
 /// written once with its count. Nothing is cut.
-fn written_out(text: &str, keep_tabs: bool) -> String {
-    let mut writer = VisibleWriter::new(text.len());
+fn written_out(text: &str, keep_tabs: bool, confirmation: bool) -> String {
+    let mut writer = VisibleWriter::new(text.len(), confirmation);
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c == ' ' {
@@ -278,7 +323,7 @@ fn written_out(text: &str, keep_tabs: bool) -> String {
                 run += 1;
             }
             for _ in 0..run {
-                if run > MAX_PLAIN_SPACE_RUN {
+                if confirmation && run > MAX_PLAIN_SPACE_RUN {
                     writer.escape(' ');
                 } else {
                     writer.plain(' ', BaseKind::None);
@@ -290,7 +335,9 @@ fn written_out(text: &str, keep_tabs: bool) -> String {
             && (c.is_control()
                 || c.is_whitespace()
                 || is_invisible(c)
-                || INVISIBLE_LETTERS.contains(&c));
+                || INVISIBLE_LETTERS.contains(&c)
+                || is_hidden_format(c)
+                || is_unassigned(c));
         if hidden {
             writer.escape(c);
         } else if is_variation_selector(c) {
@@ -379,7 +426,7 @@ fn skip_string(chars: &mut Peekable<Chars<'_>>) {
 mod tests {
     use super::{
         MAX_SERVER_TEXT_CHARS, TRUNCATION_MARKER, server_prompt_text, server_report_text,
-        server_text, visible_line, visible_text,
+        server_text, visible_chars, visible_line, visible_text,
     };
 
     #[test]
@@ -534,6 +581,47 @@ mod tests {
             visible_text("\u{200B}\u{200B}\u{200B}\u{200B}\u{200C}"),
             r"\u{200B*4}\u{200C}"
         );
+    }
+
+    #[test]
+    fn spaces_and_runs_are_only_written_out_for_a_confirmation() {
+        let wide = format!("a{}b", " ".repeat(40));
+        assert_eq!(visible_chars(&wide), wide);
+        assert_eq!(visible_line(&wide), wide);
+        let zeros = "\u{200B}".repeat(5);
+        assert_eq!(
+            visible_chars(&zeros),
+            r"\u{200B}\u{200B}\u{200B}\u{200B}\u{200B}"
+        );
+        assert_eq!(visible_text(&zeros), r"\u{200B*5}");
+        // The letter and selector rules apply everywhere.
+        assert_eq!(visible_chars("a\u{3164}b"), r"a\u{3164}b");
+        assert_eq!(visible_line("note\u{FE0F}x"), r"note\u{FE0F}x");
+    }
+
+    #[test]
+    fn format_and_unassigned_characters_are_written_out() {
+        let sixteen = " ".repeat(16);
+        assert_eq!(
+            visible_text(&format!("{sixteen}\u{1D173}{sixteen}")),
+            format!("{sixteen}\\u{{1D173}}{sixteen}")
+        );
+        assert_eq!(visible_text("\u{E0080}"), r"\u{E0080}");
+        assert_eq!(visible_text("\u{378}"), r"\u{0378}");
+        for c in [
+            '\u{1BCA0}',
+            '\u{1BCA3}',
+            '\u{110BD}',
+            '\u{110CD}',
+            '\u{13430}',
+            '\u{1343F}',
+        ] {
+            assert_eq!(
+                visible_text(&c.to_string()),
+                format!("\\u{{{:04X}}}", u32::from(c))
+            );
+        }
+        assert_eq!(visible_text("caf\u{e9} \u{1F600}"), "caf\u{e9} \u{1F600}");
     }
 
     #[test]

@@ -45,7 +45,7 @@ use heimdall_ssh::socks::Opener;
 use heimdall_ssh::tool_route::ToolGateway;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
-use crate::text::{server_text, visible_text};
+use crate::text::{server_text, visible_chars};
 
 /// The most of a program's output read, each stream: the rest is left unread.
 pub const MAX_PROGRAM_OUTPUT: u64 = 64 * 1024;
@@ -197,7 +197,7 @@ pub async fn connect_routed<O: Opener>(
 /// character that would not show as itself written out, nothing removed or cut.
 #[must_use]
 pub fn shown_lines(text: &str) -> Vec<String> {
-    text.lines().map(visible_text).collect()
+    text.lines().map(visible_chars).collect()
 }
 
 #[cfg(test)]
