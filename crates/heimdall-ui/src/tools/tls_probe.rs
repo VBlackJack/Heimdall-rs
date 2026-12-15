@@ -157,10 +157,15 @@ pub async fn exchange<O: Opener>(
     buf.truncate(first);
     // A TLS answer is judged on its first record, whole: a server may send it in several
     // writes, and a hello cut short must never read as a refusal.
+    // A record that declares more than a record can hold is not read as a refusal either.
+    if is_oversized_record(&buf) {
+        return Exchange::TimedOut;
+    }
+    let mut chunk = vec![0u8; READ_CHUNK_BYTES];
     while let Some(missing) = missing_record_bytes(&buf) {
-        let mut chunk = vec![0u8; missing];
+        let want = missing.min(READ_CHUNK_BYTES);
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match tokio::time::timeout(remaining, stream.read(&mut chunk)).await {
+        match tokio::time::timeout(remaining, stream.read(&mut chunk[..want])).await {
             Ok(Ok(n)) if n > 0 => buf.extend_from_slice(&chunk[..n]),
             // Fewer bytes than the record declares arrived: nothing can be said of it.
             Ok(Ok(_)) | Err(_) => return Exchange::TimedOut,
@@ -193,6 +198,16 @@ fn missing_record_bytes(answer: &[u8]) -> Option<usize> {
     (RECORD_HEADER_BYTES + declared)
         .checked_sub(answer.len())
         .filter(|missing| *missing > 0)
+}
+
+/// Whether `answer` starts an alert or a handshake record declaring more than a TLS record
+/// can hold.
+fn is_oversized_record(answer: &[u8]) -> bool {
+    matches!(answer.first(), Some(0x15 | 0x16))
+        && answer.get(1) == Some(&TLS_MAJOR_VERSION)
+        && answer.get(3..RECORD_HEADER_BYTES).is_some_and(|length| {
+            usize::from(u16::from_be_bytes([length[0], length[1]])) > MAX_RECORD_LEN
+        })
 }
 
 /// The suite a server chose, read from `answer` with the bounded reader of the legacy TLS
@@ -520,6 +535,27 @@ mod tests {
             missing_record_bytes(&[0x16, 0x03, 0x03, 0xFF, 0xFF, 0]),
             None
         );
+        // ...but a record declaring more than a record can hold is never taken for a refusal.
+        assert!(is_oversized_record(&[0x16, 0x03, 0x03, 0xFF, 0xFF, 0]));
+        assert!(is_oversized_record(&[0x15, 0x03, 0x03, 0xFF, 0xFF]));
+        assert!(!is_oversized_record(&ALERT));
+        assert!(!is_oversized_record(b"SSH-2.0-OpenSSH_9.6\r\n"));
+    }
+
+    #[tokio::test]
+    async fn an_oversized_alert_is_unread_and_never_a_refusal() {
+        let address = piecewise(vec![vec![0x15, 0x03, 0x03, 0xFF, 0xFF, 0x02, 0x28]]).await;
+        let gateway = ToolGateway::over(Loopback(address), 4);
+        let probe = probe_hello(
+            Some(&gateway),
+            "lab.internal",
+            443,
+            TlsProtocol::Tls12,
+            &TLS12_VERSION_SUITES,
+            TIMEOUT,
+        )
+        .await;
+        assert_eq!(probe.outcome, HelloOutcome::Unread);
     }
 
     #[tokio::test]

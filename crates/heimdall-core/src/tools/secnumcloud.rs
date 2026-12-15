@@ -328,11 +328,11 @@ pub const TLS_PORTS: &[u16] = &[443, 8443, 636, 993, 995, 465, 990, 3269, 9443];
 /// Ports that typically serve HTTP/HTTPS traffic.
 pub const HTTP_PORTS: &[u16] = &[80, 443, 8080, 8443, 9443];
 
-/// Signature algorithm names a certificate must not be signed with (SHA-1, MD5, MD2), in
-/// the friendly names .NET and sealvault give them.
 /// Where the number stands in [`HtmlLabels::percent_label`].
 pub const PERCENT_PLACEHOLDER: &str = "{percent}";
 
+/// Signature algorithm names a certificate must not be signed with (SHA-1, MD5, MD2), in
+/// the friendly names .NET and sealvault give them.
 const WEAK_SIGNATURE_PARTS: [&str; 4] = ["sha1", "sha-1", "md5", "md2"];
 
 /// The dotted OIDs of the weak signature algorithms, for the names sealvault leaves as an OID:
@@ -1006,8 +1006,7 @@ pub fn build_html_export(report: &AuditReport, labels: &HtmlLabels) -> String {
         escape_html(&labels.compliance_label),
         report.compliance_percent().map_or_else(
             || escape_html(&labels.no_score_label),
-            |percent| labels
-                .percent_label
+            |percent| escape_html(&labels.percent_label)
                 .replace(PERCENT_PLACEHOLDER, &percent.to_string())
         ),
         escape_html(&labels.pass_label),
@@ -1318,6 +1317,32 @@ mod tests {
         assert!(html.contains("<strong>Error:</strong> 0"));
         assert!(html.contains("(Clause 9.1.2 - Informational)"));
         assert!(!html.contains("0%"));
+    }
+
+    #[test]
+    fn html_export_writes_the_percentage_with_the_label_pattern() {
+        let report = report_of(vec![
+            check("NET-01", AuditStatus::Pass, false),
+            check("NET-02", AuditStatus::Fail, false),
+        ]);
+        let labels = HtmlLabels {
+            lang: "en".to_string(),
+            document_title: "t".to_string(),
+            heading: "h".to_string(),
+            compliance_label: "Compliance".to_string(),
+            pass_label: "Pass".to_string(),
+            warn_label: "Warn".to_string(),
+            fail_label: "Fail".to_string(),
+            error_label: "Error".to_string(),
+            no_score_label: "No score".to_string(),
+            percent_label: "{percent} %".to_string(),
+            informational_label: "Informational".to_string(),
+            clause_label: "Clause".to_string(),
+            generated_by: "g".to_string(),
+        };
+        let html = build_html_export(&report, &labels);
+        assert!(html.contains("<strong>Compliance:</strong> 50 %"));
+        assert!(!html.contains(PERCENT_PLACEHOLDER));
     }
 
     #[test]

@@ -262,10 +262,47 @@ pub fn outcome_of_answer(response: &[u8], expected_protocol: TlsProtocol) -> Hel
     let is_tls_record = response.len() >= 3
         && (response[0] == RECORD_ALERT || response[0] == RECORD_HANDSHAKE)
         && response[1] == 3;
-    if is_tls_record {
-        HelloOutcome::Refused
-    } else {
-        HelloOutcome::Unread
+    if !is_tls_record {
+        return HelloOutcome::Unread;
+    }
+    // A warning-level alert (unrecognized_name, say) does not refuse the hello: only a fatal
+    // one does, and an alert whose level is not there says nothing.
+    if response[0] == RECORD_ALERT && response.get(ALERT_LEVEL_AT) != Some(&ALERT_LEVEL_FATAL) {
+        return HelloOutcome::Unread;
+    }
+    HelloOutcome::Refused
+}
+
+/// Where the level of an alert stands in its record: after the five bytes of the header.
+const ALERT_LEVEL_AT: usize = 5;
+/// The level of a fatal alert.
+const ALERT_LEVEL_FATAL: u8 = 2;
+
+/// What one probe of a single suite found: counted, not counted, or not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuiteVerdict {
+    /// The server chose the very suite offered.
+    Accepted,
+    /// The server refused it.
+    Rejected,
+    /// Nothing can be said: no answer was read, or the server chose a suite never offered.
+    NotTested,
+}
+
+/// The verdict on `offered`, the only suite of a hello, from how the server answered and the
+/// suite it chose (read from its `ServerHello`, `None` when none was read).
+#[must_use]
+pub fn suite_verdict(outcome: HelloOutcome, chosen: Option<u16>, offered: u16) -> SuiteVerdict {
+    match outcome {
+        HelloOutcome::Accepted => match chosen {
+            Some(suite) if suite == offered => SuiteVerdict::Accepted,
+            // A suite not offered, or none read: the answer is not to be trusted.
+            Some(_) | None => SuiteVerdict::NotTested,
+        },
+        other if classify_outcome(other, true) == TlsProbeStatus::NotTested => {
+            SuiteVerdict::NotTested
+        }
+        _ => SuiteVerdict::Rejected,
     }
 }
 
@@ -1215,6 +1252,49 @@ mod tests {
         assert_eq!(grade_to_str(TlsGrade::B), "B");
         assert_eq!(grade_to_str(TlsGrade::F), "F");
         assert_eq!(grade_to_str(TlsGrade::T), "T");
+    }
+
+    #[test]
+    fn only_a_fatal_alert_is_a_refusal() {
+        let fatal = [0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28];
+        let warning = [0x15, 0x03, 0x03, 0x00, 0x02, 0x01, 0x70];
+        assert_eq!(
+            outcome_of_answer(&fatal, TlsProtocol::Tls12),
+            HelloOutcome::Refused
+        );
+        assert_eq!(
+            outcome_of_answer(&warning, TlsProtocol::Tls12),
+            HelloOutcome::Unread
+        );
+        assert_eq!(
+            outcome_of_answer(&fatal[..5], TlsProtocol::Tls12),
+            HelloOutcome::Unread
+        );
+    }
+
+    #[test]
+    fn a_suite_counts_only_when_it_is_the_one_offered() {
+        let accepted = HelloOutcome::Accepted;
+        assert_eq!(
+            suite_verdict(accepted, Some(0xC02F), 0xC02F),
+            SuiteVerdict::Accepted
+        );
+        assert_eq!(
+            suite_verdict(accepted, Some(0xC030), 0xC02F),
+            SuiteVerdict::NotTested
+        );
+        assert_eq!(
+            suite_verdict(accepted, None, 0xC02F),
+            SuiteVerdict::NotTested
+        );
+        assert_eq!(
+            suite_verdict(HelloOutcome::Refused, None, 0xC02F),
+            SuiteVerdict::Rejected
+        );
+        assert_eq!(
+            suite_verdict(HelloOutcome::Unread, None, 0xC02F),
+            SuiteVerdict::NotTested
+        );
     }
 
     #[test]

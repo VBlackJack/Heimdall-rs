@@ -74,6 +74,11 @@ use crate::tokens::{font_size, radius, spacing};
 
 /// Connection timeout for individual port probes in milliseconds.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long a port of the host inventory is given to accept or refuse a connection. Windows
+/// retries a connect to a closed port for about two seconds before it reports the refusal, so
+/// a shorter wait would take the refusal of a host that closes every port for silence and call
+/// the host unreachable.
+const PORT_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A certificate expiring within this many days is a warning (the C# `cert_expires_soon`).
 const CERT_EXPIRES_SOON_DAYS: u64 = 30;
@@ -1017,7 +1022,7 @@ async fn probe_host<O: Opener>(gateway: Option<&ToolGateway<O>>, host: &str) -> 
     let mut reachable = false;
 
     for &port in probe_ports {
-        let connected = connect_routed(gateway, host, port, PROBE_TIMEOUT).await;
+        let connected = connect_routed(gateway, host, port, PORT_CONNECT_TIMEOUT).await;
         if gateway.is_none()
             && let Err(error) = &connected
             && error.kind() == std::io::ErrorKind::ConnectionRefused
@@ -1568,8 +1573,8 @@ fn run_crypto_checks(chapter: &mut AuditChapter, tls_services: &[TlsService]) {
         };
     }
 
-    // CRY-03: Certificate, from the certificate itself: expired, or signed with SHA-1 or MD5,
-    // fails; expiring within 30 days warns. A certificate that could not be read is not tested.
+    // CRY-03: Certificate, from the certificate itself: expired, or signed with MD2, MD5 or
+    // SHA-1, fails; expiring within `CERT_EXPIRES_SOON_DAYS` days warns. A certificate that could not be read is not tested.
     if let Some(c) = chapter.checks.get_mut(2) {
         let now = now_unix();
         let soon_limit = now + CERT_EXPIRES_SOON_DAYS * SECONDS_PER_DAY;
@@ -1964,19 +1969,15 @@ mod tests {
         old.services = vec![ssh];
         let mut chapter = chapter_of("OPS", 4);
         run_operations_checks(&mut chapter, &[old]);
-        assert!(matches!(
-            chapter.checks[2].status,
-            AuditStatus::Warning | AuditStatus::Pass
-        ));
-        assert_ne!(chapter.checks[2].status, AuditStatus::Fail);
+        assert_eq!(chapter.checks[2].status, AuditStatus::Warning);
     }
 
     #[test]
     fn weak_suites_are_untested_unless_the_server_speaks_only_tls_13() {
-        // Nothing seen up to TLS 1.2 and TLS 1.3 not tested: nothing is known.
+        // TLS 1.3 refused and every older version not tested: nothing is known.
         let unknown = tls_service([NT, NT, NT, NT, NS], None, None);
         assert!(!unknown.suites_tested());
-        // TLS 1.3 and a version not refused for certain: not known either.
+        // TLS 1.3 supported but TLS 1.2 not tested: an older version may hide weak suites.
         let doubtful = tls_service([NS, NS, NS, NT, SU], None, None);
         assert!(!doubtful.suites_tested());
         let only13 = tls_service([NS, NS, NS, NS, SU], None, None);
@@ -2027,9 +2028,13 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("address").port();
         drop(listener);
-        let refused =
-            connect_routed::<heimdall_ssh::Connection>(None, "127.0.0.1", port, PROBE_TIMEOUT)
-                .await;
+        let refused = connect_routed::<heimdall_ssh::Connection>(
+            None,
+            "127.0.0.1",
+            port,
+            PORT_CONNECT_TIMEOUT,
+        )
+        .await;
         assert_eq!(
             refused.err().map(|e| e.kind()),
             Some(std::io::ErrorKind::ConnectionRefused)

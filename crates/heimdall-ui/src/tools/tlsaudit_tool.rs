@@ -34,7 +34,7 @@ use std::time::Duration;
 use heimdall_app::TabId;
 use heimdall_app::tool_route::ToolRoute;
 use heimdall_core::tools::tls_audit::{
-    self, CipherStrength, HelloOutcome, KNOWN_TLS12_CIPHER_SUITES, PROTOCOL_DEFINITIONS,
+    self, CipherStrength, KNOWN_TLS12_CIPHER_SUITES, PROTOCOL_DEFINITIONS, SuiteVerdict,
     Tls12SuiteLoop, TlsAuditResult, TlsCertificateSummary, TlsCipherInfo, TlsFinding,
     TlsFindingKind, TlsFindingSeverity, TlsGrade, TlsProbeStatus, TlsProtocol, TlsProtocolRating,
     TlsProtocolTestResult,
@@ -856,24 +856,19 @@ fn audit_stream(
                 )
                 .await;
                 // A suite counts only when the server chose the very suite offered.
-                let answer_chose = probe.answer.as_deref().and_then(chosen_suite);
-                if probe.outcome == HelloOutcome::Accepted && answer_chose.is_none() {
-                    any_not_tested = true;
-                } else if probe.outcome == HelloOutcome::Accepted && answer_chose != Some(suite.id)
-                {
-                    // Another suite chosen: this one is not accepted.
-                } else if probe.outcome == HelloOutcome::Accepted {
-                    accepted += 1;
-                    cipher_results.push(tls_audit::build_cipher_info(suite.name));
-                    if cert_der.is_none() {
-                        cert_der = probe
-                            .answer
-                            .and_then(|r| tls_audit::extract_certificate_from_handshake(&r));
+                let chosen = probe.answer.as_deref().and_then(chosen_suite);
+                match tls_audit::suite_verdict(probe.outcome, chosen, suite.id) {
+                    SuiteVerdict::Accepted => {
+                        accepted += 1;
+                        cipher_results.push(tls_audit::build_cipher_info(suite.name));
+                        if cert_der.is_none() {
+                            cert_der = probe
+                                .answer
+                                .and_then(|r| tls_audit::extract_certificate_from_handshake(&r));
+                        }
                     }
-                } else if tls_audit::classify_outcome(probe.outcome, true)
-                    == TlsProbeStatus::NotTested
-                {
-                    any_not_tested = true;
+                    SuiteVerdict::NotTested => any_not_tested = true,
+                    SuiteVerdict::Rejected => {}
                 }
             }
             tls12_loop = Some(Tls12SuiteLoop {
