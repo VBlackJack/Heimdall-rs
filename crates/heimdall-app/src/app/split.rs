@@ -41,7 +41,8 @@ pub const MAX_RATIO: f32 = split_layouts::MAX_RATIO;
 /// The outer split's divider, the first numbered.
 pub const OUTER_DIVIDER: usize = 0;
 
-/// The share a new split gives its first pane, and a reset gives back.
+/// The share a new split gives its first pane, and a reset gives back for a split the user
+/// made.
 pub const DEFAULT_RATIO: f32 = 0.5;
 
 /// How the two sides of a split are placed.

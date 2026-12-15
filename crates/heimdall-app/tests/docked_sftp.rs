@@ -606,3 +606,74 @@ fn a_reset_gives_the_docked_pane_the_setting_back_after_a_drag_and_a_swap() {
     reset(&mut app);
     assert_share(&layout_of(&app, shell.0), 0.33);
 }
+
+#[test]
+fn a_reset_on_a_nested_divider_gives_half_and_closing_the_user_pane_brings_the_docked_split_back() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let shell = open(&mut app, "a");
+    docked_connect(&connect(&mut app, shell));
+    // A pane of the user's, beside the shell: nested in the docked split.
+    let (extra, _) = open(&mut app, "b");
+    app.update(Message::Split(SplitMessage::Merge {
+        host: shell.0,
+        tab: extra,
+        axis: Axis::SideBySide,
+        placement: Placement::Second,
+    }));
+    let shares = |app: &App| -> (f32, f32) {
+        let heimdall_app::split::Node::Split { ratio, first, .. } = layout_of(app, shell.0).root
+        else {
+            panic!("a split");
+        };
+        let heimdall_app::split::Node::Split { ratio: inner, .. } = *first else {
+            panic!("the user's pane nested in the first side");
+        };
+        (ratio, inner)
+    };
+    let (outer, inner) = shares(&app);
+    assert!((outer - 0.67).abs() < SHARE_TOLERANCE, "{outer}");
+    assert!((inner - DEFAULT_RATIO).abs() < SHARE_TOLERANCE, "{inner}");
+    for (divider, dragged) in [(0, 0.3), (1, 0.8)] {
+        app.update(Message::Split(SplitMessage::Resize {
+            host: shell.0,
+            divider,
+            ratio: dragged,
+        }));
+    }
+    app.update(Message::Split(SplitMessage::ResetRatio {
+        host: shell.0,
+        divider: 1,
+    }));
+    let (outer, inner) = shares(&app);
+    assert!(
+        (outer - 0.3).abs() < SHARE_TOLERANCE,
+        "the other divider is left"
+    );
+    assert!(
+        (inner - DEFAULT_RATIO).abs() < SHARE_TOLERANCE,
+        "half: {inner}"
+    );
+    app.update(Message::Split(SplitMessage::ResetRatio {
+        host: shell.0,
+        divider: 0,
+    }));
+    assert!(
+        (shares(&app).0 - 0.67).abs() < SHARE_TOLERANCE,
+        "the docked home"
+    );
+    // The user's pane closed, the docked split is back, keeping its home.
+    app.update(Message::Split(SplitMessage::Resize {
+        host: shell.0,
+        divider: 0,
+        ratio: 0.4,
+    }));
+    app.update(Message::Split(SplitMessage::ClosePane(extra)));
+    assert!(app.tab(extra).is_none());
+    assert_eq!(leaves(&app, shell.0).len(), 2, "the shell and its pane");
+    app.update(Message::Split(SplitMessage::ResetRatio {
+        host: shell.0,
+        divider: 0,
+    }));
+    assert_share(&layout_of(&app, shell.0), 0.67);
+}

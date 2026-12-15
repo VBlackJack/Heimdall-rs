@@ -1791,6 +1791,13 @@ fn the_sftp_companion_width_is_a_third_by_default_clamped_and_absent_from_an_old
         );
         assert_eq!(read.sftp_browser.companion_width_percent, kept, "{typed}");
     }
+    // A number a byte cannot hold must not cost the file its other settings.
+    let huge = written(
+        dir.path(),
+        "version = 1\n[files]\nbrowser_enabled = false\nsftp_companion_width_percent = 300\n",
+    );
+    assert_eq!(huge.sftp_browser.companion_width_percent, 80);
+    assert!(!huge.sftp_browser.enabled, "the rest of the file read");
     // Held within it too when a value out of it is held in memory.
     let wide = SftpBrowser {
         companion_width_percent: 200,

@@ -25,10 +25,10 @@
 //!
 //! Here the pane is a Files tab of the profile docked in the shell's tab, side by side, as
 //! the second pane at the share the settings give it (`companion_width_percent`, 33 by
-//! default, as the C# `SftpCompanionWidthPercent`), the keyboard staying where it was. It docks at once and
-//! connects in its pane, asking there what it must; one that fails before it connects is
-//! closed, as the C# never shows it. A shell already split has no room for it: a reconnect
-//! keeps the pane it had rather than docking another.
+//! default, as the C# `SftpCompanionWidthPercent`), the keyboard staying where it was. It
+//! docks at once and connects in its pane, asking there what it must; one that fails before
+//! it connects is closed, as the C# never shows it. A shell already split has no room for
+//! it: a reconnect keeps the pane it had rather than docking another.
 
 use heimdall_core::profile::SshProfile;
 
@@ -60,7 +60,7 @@ impl App {
         // Not noted as a new connection, nor counted while docked: the C# `IsCompanionPane`.
         let (pane, mut effects) = self.open_ssh_tab(profile, Purpose::Files);
         if let Some(files) = self.tab_mut(pane).and_then(|tab| tab.files.as_deref_mut()) {
-            // Half a tab wide: the server's files alone, as the C# pane shows them.
+            // A third of the tab by default: the server's files alone, as the C# pane shows them.
             files.show_local(false);
         }
         // The shell's share is what the setting leaves the pane, taken from the settings and

@@ -481,10 +481,10 @@ pub enum SettingRow {
     SftpBrowser,
     /// An SSH shell connected opens its files beside it.
     SftpAutoOpen,
-    /// The SFTP pane follows the shell's working folder.
-    SftpFollow,
     /// The share of the session area the SFTP pane takes.
     SftpCompanionWidth,
+    /// The SFTP pane follows the shell's working folder.
+    SftpFollow,
     /// A local shell gets a file browser beside it.
     DockLocalBrowser,
     /// That browser follows the shell's working folder.
@@ -603,8 +603,8 @@ impl SettingRow {
         Self::SshDefaultMode,
         Self::SftpBrowser,
         Self::SftpAutoOpen,
-        Self::SftpFollow,
         Self::SftpCompanionWidth,
+        Self::SftpFollow,
         Self::DockLocalBrowser,
         Self::LocalFollow,
         Self::X11ServerPath,
@@ -686,8 +686,8 @@ impl SettingRow {
             Self::PuttyPath | Self::SshDefaultMode => SettingsCard::Putty,
             Self::SftpBrowser
             | Self::SftpAutoOpen
-            | Self::SftpFollow
             | Self::SftpCompanionWidth
+            | Self::SftpFollow
             | Self::DockLocalBrowser
             | Self::LocalFollow => SettingsCard::Sftp,
             Self::X11ServerPath | Self::X11AutoStart => SettingsCard::X11,

@@ -1963,7 +1963,7 @@ struct FilesSection {
     follow_local_directory: Option<bool>,
     /// Absent from a file written before the setting existed: the default.
     #[serde(default)]
-    sftp_companion_width_percent: Option<u8>,
+    sftp_companion_width_percent: Option<u32>,
 }
 
 impl FilesSection {
@@ -1982,10 +1982,19 @@ impl FilesSection {
             follow_local_directory: self
                 .follow_local_directory
                 .unwrap_or(defaults.follow_local_directory),
-            companion_width_percent: self
-                .sftp_companion_width_percent
-                .unwrap_or(defaults.companion_width_percent)
-                .clamp(SFTP_COMPANION_WIDTH_MIN, SFTP_COMPANION_WIDTH_MAX),
+            // Held within the range rather than reset to the default as the file's other
+            // numbers are: the C# clamps the stored value when it reads it. Read as a wider
+            // number so a hand-edited 300 cannot fail the whole file.
+            companion_width_percent: self.sftp_companion_width_percent.map_or(
+                defaults.companion_width_percent,
+                |percent| {
+                    u8::try_from(percent.clamp(
+                        u32::from(SFTP_COMPANION_WIDTH_MIN),
+                        u32::from(SFTP_COMPANION_WIDTH_MAX),
+                    ))
+                    .unwrap_or(SFTP_COMPANION_WIDTH_MAX)
+                },
+            ),
         }
     }
 }
@@ -2796,7 +2805,7 @@ impl Settings {
                 follow_ssh_directory: Some(self.sftp_browser.follow_ssh_directory),
                 dock_local_browser: Some(self.sftp_browser.dock_local_browser),
                 follow_local_directory: Some(self.sftp_browser.follow_local_directory),
-                sftp_companion_width_percent: Some(self.sftp_browser.companion_width()),
+                sftp_companion_width_percent: Some(u32::from(self.sftp_browser.companion_width())),
             },
             external_tools: ExternalToolsSection {
                 tools: self.external_tools.clone(),
