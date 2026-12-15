@@ -834,7 +834,7 @@ impl PasswordPane {
     }
 
     /// Row 0: the mode, the presets, Save and Delete, Advanced; the minimum strength; the
-    /// presets saved elsewhere; the mode's description.
+    /// presets saved elsewhere; the presets file unreadable; the mode's description.
     fn top<'a>(
         &'a self,
         send: impl Fn(PasswordMessage) -> Message + Copy + 'a,
@@ -937,6 +937,11 @@ impl PasswordPane {
             .push((elsewhere > 0).then(|| {
                 key_parts::hint(fl!("ui-tool-password-saved-elsewhere", count = elsewhere))
             }))
+            .push(
+                self.engine
+                    .presets_unreadable()
+                    .then(|| key_parts::hint(fl!("ui-tool-password-presets-unreadable"))),
+            )
             .push(key_parts::hint(description))
             .spacing(spacing::SM)
             .into()
@@ -1204,9 +1209,6 @@ impl PasswordPane {
         let notices: Vec<String> = self.engine.notices().iter().map(notice_text).collect();
         if !notices.is_empty() {
             panel = panel.push(key_parts::hint(notices.join(NOTICE_SEPARATOR)));
-        }
-        if self.engine.presets_unreadable() {
-            panel = panel.push(key_parts::hint(fl!("ui-tool-password-presets-unreadable")));
         }
         Some(panel.into())
     }
