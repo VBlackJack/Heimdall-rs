@@ -236,7 +236,9 @@ async fn run(request: RdpRequest, registry: AnswerRegistry, events: mpsc::Sender
     if let Some(detector) = &request.credential_guard
         && !detector.status().await.is_active()
     {
-        log::warn!("Embedded RDP blocked: Credential Guard not enabled for {target}");
+        log::warn!(
+            "RDP launch blocked: Credential Guard not running or not verifiable for {target}"
+        );
         return failed(&events, UiError::CredentialGuardRequired).await;
     }
     log::info!("connecting to {target} over RDP");
