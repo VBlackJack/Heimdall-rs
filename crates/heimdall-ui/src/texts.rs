@@ -738,6 +738,8 @@ pub fn files_error(error: &FilesError) -> String {
         FilesError::SudoSpecialFile => fl!("ui-files-error-sudo-special-file"),
         FilesError::SudoMountPoint => fl!("ui-files-error-sudo-mount-point"),
         FilesError::SudoChangedDuring => fl!("ui-files-error-sudo-changed-during"),
+        FilesError::SudoIncompleteContent => fl!("ui-files-error-sudo-incomplete"),
+        FilesError::SudoPinFailed => fl!("ui-files-error-sudo-pin-failed"),
         FilesError::PasteIntoItself { name } => {
             fl!("ui-files-error-paste-into-itself", name = name.as_str())
         }

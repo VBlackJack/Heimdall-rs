@@ -23,9 +23,9 @@ use std::time::Duration;
 use heimdall_files::Refusal;
 use heimdall_files::RemotePath;
 use heimdall_files::privileged::{
-    AUTHENTICATION, CHANGED, CHANGED_DURING, HARD_LINK, METADATA, MOUNT_POINT, NOT_A_FILE,
-    PASSWORD_NEEDED, PATH_LINK, SPECIAL_FILE, Sudo, TOO_LARGE, TOOLING, UNTRUSTED_SUDO,
-    read_output, read_script, replace_script,
+    AUTHENTICATION, CHANGED, CHANGED_DURING, HARD_LINK, LENGTH_MISMATCH, METADATA, MOUNT_POINT,
+    NOT_A_FILE, PASSWORD_NEEDED, PATH_LINK, PIN_FAILED, SPECIAL_FILE, Sudo, TOO_LARGE, TOOLING,
+    UNTRUSTED_SUDO, read_output, read_script, replace_script,
 };
 use heimdall_files::privileged_mode::NOT_A_FOLDER;
 use heimdall_files::server_copy::random_token;
@@ -202,6 +202,8 @@ fn classify(status: Option<u32>, said: &str) -> FilesError {
         Some(SPECIAL_FILE) => FilesError::SudoSpecialFile,
         Some(MOUNT_POINT) => FilesError::SudoMountPoint,
         Some(CHANGED_DURING) => FilesError::SudoChangedDuring,
+        Some(LENGTH_MISMATCH) => FilesError::SudoIncompleteContent,
+        Some(PIN_FAILED) => FilesError::SudoPinFailed,
         Some(AUTHENTICATION) if said_any(NEEDS_TERMINAL_SAID) => FilesError::SudoNeedsTerminal,
         Some(AUTHENTICATION) if said_any(PASSWORD_REJECTED_SAID) => {
             FilesError::SudoPasswordRejected
@@ -318,7 +320,8 @@ pub(crate) async fn send_with_sudo(
 #[cfg(test)]
 mod tests {
     use heimdall_files::privileged::{
-        AUTHENTICATION, CHANGED_DURING, HARD_LINK, MOUNT_POINT, PATH_LINK, SPECIAL_FILE,
+        AUTHENTICATION, CHANGED_DURING, HARD_LINK, LENGTH_MISMATCH, MOUNT_POINT, PATH_LINK,
+        PIN_FAILED, SPECIAL_FILE,
     };
 
     use super::classify;
@@ -400,6 +403,8 @@ mod tests {
             (SPECIAL_FILE, FilesError::SudoSpecialFile),
             (MOUNT_POINT, FilesError::SudoMountPoint),
             (CHANGED_DURING, FilesError::SudoChangedDuring),
+            (LENGTH_MISMATCH, FilesError::SudoIncompleteContent),
+            (PIN_FAILED, FilesError::SudoPinFailed),
         ];
         for (status, expected) in table {
             assert_eq!(classify(Some(status), ""), expected, "{status}");

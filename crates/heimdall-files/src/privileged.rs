@@ -87,6 +87,12 @@ pub const MOUNT_POINT: u32 = 86;
 /// Exit status: a folder or the entry was swapped while the script worked on it (the folder
 /// reached is not the one checked a moment before); nothing was changed through it.
 pub const CHANGED_DURING: u32 = 87;
+/// Exit status: the content that reached the server is not the length sent (incomplete, or
+/// with extra data such as a password line sudo did not read); the file was left as it is.
+pub const LENGTH_MISMATCH: u32 = 88;
+/// Exit status: the server would not link the entry for the check (an immutable file, too many
+/// links), a refusal the probe of `ln` cannot see; nothing was touched.
+pub const PIN_FAILED: u32 = 89;
 
 /// The `PATH` the script runs with: the system's own folders only.
 const SYSTEM_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
@@ -216,7 +222,10 @@ macro_rules! walk_to_parent {
             "now=$(stat -c %d:%i -- . 2>/dev/null) || exit 87; ",
             "if [ \"$now\" = \"$i\" ]; then :; ",
             "elif [ \"${now%%:*}\" = \"${i%%:*}\" ]; then exit 87; ",
-            "else [ \"$(stat -c %d:%i -- .. 2>/dev/null)\" = \"$before\" ] || exit 87; fi;; ",
+            "else [ \"$(stat -c %d:%i -- .. 2>/dev/null)\" = \"$before\" ] || exit 87; ",
+            // The name beside it must be that folder too: a link put in place of a mount
+            // point answers with its own inode.
+            "case \"$c\" in ..) ;; *) [ \"$(stat -c %d:%i -- \"../$c\" 2>/dev/null)\" = \"$now\" ] || exit 87;; esac; fi;; ",
             "*) exit 74;; esac; done; ",
         )
     };
@@ -255,17 +264,18 @@ macro_rules! regular_file_only {
 /// The cleanup of a script that makes a folder of its own beside the entry. It removes by relative
 /// name only, in the folder of its own while that is entered, and then from the held folder, after
 /// checking that it is still the one held: never by a path that could lead elsewhere. A signal
-/// only exits (129): the cleanup then runs as the exit trap and the script goes no further.
+/// only exits (129): the cleanup then runs as the exit trap and the script goes no further, and
+/// a second signal cannot cut the cleanup short.
 macro_rules! cleanup_fn {
     () => {
         concat!(
-            "cleanup() { [ -z \"$entered\" ] || rm -f -- original payload source probe-a probe-b probe-c probe-d || :; ",
+            "cleanup() { trap \"\" HUP INT TERM; [ -z \"$entered\" ] || rm -f -- original payload source probe-a probe-b probe-c probe-d || :; ",
             "if [ -n \"$work\" ]; then w=$work; work=; ",
             "if [ -n \"$entered\" ]; then entered=; cd -P .. 2>/dev/null || cd /; fi; ",
             "if [ \"$(stat -c %d:%i -- . 2>/dev/null)\" = \"$held\" ]; then ",
             "rm -f -- \"./$w/original\" \"./$w/payload\" \"./$w/source\" || :; ",
             "rmdir -- \"./$w\" 2>/dev/null || :; fi; fi; cd /; }; ",
-            "trap cleanup EXIT; trap \"exit 129\" HUP INT TERM; ",
+            "trap cleanup EXIT; trap \"exit 129\" HUP INT TERM PIPE; ",
         )
     };
 }
@@ -295,9 +305,9 @@ macro_rules! enter_work_folder {
 macro_rules! leave_work_folder {
     () => {
         concat!(
-            "entered=; trap - EXIT HUP INT TERM; w=$work; work=; ",
+            "trap \"\" HUP INT TERM; entered=; w=$work; work=; ",
             "cd -P .. 2>/dev/null && [ \"$(stat -c %d:%i -- . 2>/dev/null)\" = \"$held\" ] ",
-            "&& rmdir -- \"./$w\" 2>/dev/null || :; cd /; ",
+            "&& rmdir -- \"./$w\" 2>/dev/null || :; cd /; trap - EXIT HUP INT TERM; ",
         )
     };
 }
@@ -310,7 +320,7 @@ macro_rules! pin_entry {
         concat!(
             "ln -P -T -- \"../$name\" ",
             $file,
-            " 2>/dev/null || exit 73; ",
+            " 2>/dev/null || exit 89; ",
             "if [ -L ",
             $file,
             " ]; then exit 87; fi; [ -f ",
@@ -375,7 +385,7 @@ pub(crate) const REPLACE: &str = concat!(
     "owner=$(stat -c %u:%g -- original); mode=$(stat -c %a -- original); ",
     // Exactly the content: sudo that does not read the password line leaves it at the head of
     // the input (the C# fix of v2026.111201), and a cut input is no content either.
-    "cat > payload; size=$(stat -c %s -- payload); [ \"$size\" = \"$len\" ] || exit 76; ",
+    "cat > payload; size=$(stat -c %s -- payload); [ \"$size\" = \"$len\" ] || exit 88; ",
     "chown -- \"$owner\" payload; chmod -- \"$mode\" payload; ",
     "cp --attributes-only --preserve=mode,ownership,xattr -- original payload || exit 76; ",
     "[ \"$(stat -c %s -- payload)\" = \"$size\" ] || exit 76; ",
@@ -844,7 +854,10 @@ esac"#;
         assert!(at(entry) < at(rename));
         assert!(!REPLACE.contains(r#"sha256sum < "./$name""#));
         // A signal only exits; the cleanup is the exit trap and nothing runs after it.
-        assert!(REPLACE.contains(r#"trap cleanup EXIT; trap "exit 129" HUP INT TERM;"#));
+        assert!(REPLACE.contains(r#"trap cleanup EXIT; trap "exit 129" HUP INT TERM PIPE;"#));
+        assert!(REPLACE.contains(r#"cleanup() { trap "" HUP INT TERM;"#));
+        // The traps are removed last, once the folder is left.
+        assert!(REPLACE.rfind(r"cd /; trap - EXIT HUP INT TERM;") > REPLACE.rfind("entered=; "));
     }
 
     /// The cleanup runs as root: it removes by relative name, in the work folder only once
@@ -1040,8 +1053,8 @@ esac"#;
     #[test]
     fn the_exit_codes_are_distinct_and_the_ones_the_scripts_use() {
         use super::{
-            CHANGED, CHANGED_DURING, HARD_LINK, MOUNT_POINT, NOT_A_FILE, PATH_LINK, REPLACE,
-            SPECIAL_FILE,
+            CHANGED, CHANGED_DURING, HARD_LINK, LENGTH_MISMATCH, MOUNT_POINT, NOT_A_FILE,
+            PATH_LINK, PIN_FAILED, REPLACE, SPECIAL_FILE,
         };
         let codes = [
             NOT_A_FILE,
@@ -1051,11 +1064,20 @@ esac"#;
             SPECIAL_FILE,
             MOUNT_POINT,
             CHANGED_DURING,
+            LENGTH_MISMATCH,
+            PIN_FAILED,
         ];
         for (index, code) in codes.iter().enumerate() {
             assert!(!codes[..index].contains(code), "{code} is used twice");
         }
-        for code in [PATH_LINK, HARD_LINK, SPECIAL_FILE, CHANGED_DURING] {
+        for code in [
+            PATH_LINK,
+            HARD_LINK,
+            SPECIAL_FILE,
+            CHANGED_DURING,
+            LENGTH_MISMATCH,
+            PIN_FAILED,
+        ] {
             assert!(REPLACE.contains(&format!("exit {code}")), "{code}");
         }
         assert!(crate::privileged_mode::REMOVE.contains(&format!("exit {MOUNT_POINT}")));
@@ -1194,9 +1216,18 @@ esac"#;
     #[test]
     fn a_folder_on_another_device_is_taken_only_when_its_parent_is_the_folder_held() {
         use super::{CHANGED_DURING, READ};
-        let stat = |dotdot: &str| {
+        // A `stat` that says device 99 for what it is asked, `.`, and `..` and `../name`
+        // when asked to.
+        let stat = |dotdot: bool, beside: bool| {
+            let mut cases = String::from("\"-c %d:%i -- .\"");
+            if dotdot {
+                cases.push_str("|\"-c %d:%i -- ..\"");
+            }
+            if beside {
+                cases.push_str("|\"-c %d:%i -- ../\"*");
+            }
             format!(
-                "stat() {{ case \"$*\" in \"-c %d:%i -- .\"{dotdot}) o=$(command stat \"$@\") || return 1; \
+                "stat() {{ case \"$*\" in {cases}) o=$(command stat \"$@\") || return 1; \
                  echo \"99:${{o#*:}}\";; *) command stat \"$@\";; esac; }}; "
             )
         };
@@ -1204,15 +1235,36 @@ esac"#;
         std::fs::create_dir(dir.path().join("sub")).expect("sub");
         std::fs::write(dir.path().join("sub/f"), b"content").expect("file");
         let target = dir.path().join("sub");
-        // Both `.` and `..` say device 99: what an automount that mounted shows.
-        let (status, out) = run_over_file(READ, &stat("|\"-c %d:%i -- ..\""), &target);
+        let changed = Some(i32::try_from(CHANGED_DURING).expect("fits"));
+        // `.`, `..` and the name beside it all say device 99: what an automount shows.
+        let (status, out) = run_over_file(READ, &stat(true, true), &target);
         assert_eq!(status, Some(0), "{out:?}");
         // Only `.` does: the folder entered is not under the one held.
-        let (status, out) = run_over_file(READ, &stat(""), &target);
-        assert_eq!(
-            status,
-            Some(i32::try_from(CHANGED_DURING).expect("fits")),
-            "{out:?}"
-        );
+        let (status, out) = run_over_file(READ, &stat(false, false), &target);
+        assert_eq!(status, changed, "{out:?}");
+        // The name beside it is not that folder (a link put in place of the mount point
+        // answers with its own inode).
+        let (status, out) = run_over_file(READ, &stat(true, false), &target);
+        assert_eq!(status, changed, "{out:?}");
+    }
+
+    /// An `ln` the probe cannot see failing (an immutable file, too many links) is a refusal of
+    /// its own, not a link or a missing file.
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_the_server_will_not_link_is_a_refusal_of_its_own() {
+        use super::{PIN_FAILED, READ, REPLACE};
+        for word in [READ, REPLACE] {
+            let dir = tempfile::tempdir().expect("dir");
+            std::fs::write(dir.path().join("f"), b"content").expect("file");
+            let shim = "ln() { case \"$*\" in *../*) return 1;; esac; command ln \"$@\"; }; ";
+            let (status, out) = run_over_file(word, shim, dir.path());
+            assert_eq!(
+                status,
+                Some(i32::try_from(PIN_FAILED).expect("fits")),
+                "{out:?}"
+            );
+            assert!(!work_folders(dir.path()));
+        }
     }
 }

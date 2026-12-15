@@ -1193,6 +1193,11 @@ pub enum FilesError {
     /// Nothing was changed as root: a folder on the way or the entry itself was swapped while
     /// the script checked it.
     SudoChangedDuring,
+    /// Nothing was replaced as root: the content reached the server incomplete or with extra
+    /// data; the file was left as it is.
+    SudoIncompleteContent,
+    /// Nothing ran as root on this file: the server would not link it for the check.
+    SudoPinFailed,
     /// A folder pasted into itself or one of its own folders.
     PasteIntoItself {
         /// The folder's name, made safe.

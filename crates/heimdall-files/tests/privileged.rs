@@ -69,8 +69,8 @@ mod run {
 
     use super::{TOKEN, sha256};
     use heimdall_files::privileged::{
-        AUTHENTICATION, CHANGED, HARD_LINK, METADATA, NOT_A_FILE, PASSWORD_NEEDED, PATH_LINK,
-        SPECIAL_FILE, Sudo, TOO_LARGE, read_output, read_script, replace_script,
+        AUTHENTICATION, CHANGED, HARD_LINK, LENGTH_MISMATCH, NOT_A_FILE, PASSWORD_NEEDED,
+        PATH_LINK, SPECIAL_FILE, Sudo, TOO_LARGE, read_output, read_script, replace_script,
     };
 
     const PASSWORD: &str = "s3cret";
@@ -460,7 +460,7 @@ exec "$@"
         let output = save(&bench, b"new\n", b"old\n", Some(PASSWORD));
         assert_eq!(
             output.status.code(),
-            i32::try_from(METADATA).ok(),
+            i32::try_from(LENGTH_MISMATCH).ok(),
             "{output:?}"
         );
         assert_eq!(std::fs::read(&bench.file).expect("kept"), b"old\n");
