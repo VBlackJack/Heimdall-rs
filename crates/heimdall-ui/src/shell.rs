@@ -10803,9 +10803,9 @@ fn pick_openssh(main: Option<window::Id>) -> Task<Message> {
             None => Task::done(crate::sessions_view::pick(title, None)),
         };
         pick.then(|pick| {
-            Task::future(crate::sessions_view::read(pick)).then(|read| match read {
+            Task::future(crate::sessions_view::read_parsed(pick)).then(|read| match read {
                 Some(read) => Task::done(Message::App(AppMessage::Sessions(
-                    heimdall_app::SessionsMessage::Read(read),
+                    heimdall_app::SessionsMessage::Parsed(read),
                 ))),
                 None => Task::none(),
             })

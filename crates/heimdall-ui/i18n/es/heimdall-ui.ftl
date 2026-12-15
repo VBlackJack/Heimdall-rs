@@ -756,6 +756,9 @@ ui-openssh-diagnostics = Diagnóstico ({ $count })
 ui-openssh-diag-line = Línea { $line }: { $said }
 ui-openssh-diag-match = Bloque Match no leído
 ui-openssh-diag-include = Directiva Include no seguida: { $value }
+ui-openssh-diag-include-refused = Include rechazado (fuera de las carpetas permitidas, ruta de red, enlace, archivo de otro usuario o modificable por otros, o límite alcanzado): { $value }
+ui-openssh-diag-include-nomatch = Ningún archivo coincide con el Include: { $value }
+ui-openssh-diag-file-line = { $file }, línea { $line }: { $said }
 ui-openssh-diag-wildcard = Alias con comodín ignorado: { $value }
 ui-openssh-diag-unknown = Directiva desconocida ignorada: { $value }
 ui-openssh-diag-port = Puerto { $value } no válido; se usará 22 en su lugar
@@ -784,6 +787,9 @@ ui-openssh-done-gateways = { $count ->
    *[other] { $count } pasarelas SSH creadas para las cadenas ProxyJump.
 }
 ui-openssh-unreadable = No se puede leer el archivo seleccionado: { $detail }
+ui-openssh-too-large = El archivo seleccionado supera { $limit } MiB: { $path }
+ui-openssh-not-file = La ruta seleccionada no es un archivo normal: { $path }
+ui-openssh-insecure = El archivo seleccionado pertenece a otro usuario, u otros pueden escribir en él, y no se lee: { $path }
 ui-openssh-empty = El archivo seleccionado no contiene entradas importables.
 ui-tree-import-putty = Importar sesiones de PuTTY...
 ui-tree-import-citrix = Importar aplicaciones de Citrix
