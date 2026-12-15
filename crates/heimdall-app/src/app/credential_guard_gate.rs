@@ -31,9 +31,9 @@
 //! profile's one-time "Connect with", one opened in a split, an RDP tab reconnected and an
 //! auto-reconnect. A launch through an SSH gateway that asks about the gateway's key and
 //! goes on once it is trusted asks again before it starts
-//! ([`App::open_mstsc_route`](super::App::open_mstsc_route)). The answer known, a session goes on or is refused at once; unknown, it
-//! waits for one check, which the sessions opened meanwhile wait for as well. Every RDP
-//! attempt asks again before it connects ([`crate::rdp_driver::RdpRequest::credential_guard`]),
+//! ([`App::open_mstsc_route`](super::App::open_mstsc_route)). The answer known, a session
+//! goes on or is refused at once; unknown, it waits for one check, which the sessions
+//! opened meanwhile wait for as well. Every RDP attempt asks again before it connects ([`crate::rdp_driver::RdpRequest::credential_guard`]),
 //! so a session saved nowhere is held to it too, on its tab.
 
 use std::sync::Arc;
@@ -48,7 +48,7 @@ use heimdall_core::profile::ProfileId;
 pub(super) struct CredentialGuardGate {
     /// The detection and its kept answer, shared with the RDP attempts.
     pub(super) detector: Arc<Detector>,
-    /// The messages that open an embedded RDP session, held until the check answers.
+    /// The messages that open an RDP session, held until the check answers.
     waiting: Vec<Message>,
     /// A check is running and has not answered yet.
     checking: bool,

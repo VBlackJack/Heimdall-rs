@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-//! Credential Guard required before an embedded RDP session, as the C# gate: an embedded
+//! Credential Guard required before an RDP session, as the C# gate: a
 //! desktop waits for the check, opens while Credential Guard runs and is refused otherwise,
 //! said once for a batch, before Windows Hello is asked. Remote Desktop Connection, an RD
 //! Gateway profile included, is held to it as a tab is, as the C# does since its commit
