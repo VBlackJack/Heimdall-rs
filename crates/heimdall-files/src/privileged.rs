@@ -28,9 +28,19 @@
 //!   else the password, one line, with nothing after it. Then the content goes to a `sudo
 //!   -k -S` that reads exactly that line again. A wrong password is one failed attempt,
 //!   never the file's lines read as more (the C#'s `sudo -S` did, which can lock an account).
+//! - **The folders on the way are checked, one at a time** (the C# `HeldParentWalk`): the root
+//!   side walks from `/`, reads each name without following it, follows a symbolic link only
+//!   when the link and the folder holding it are root's or the account's own and that folder
+//!   cannot be written by group or others ([`PATH_LINK`]), enters a folder with `cd -P` and
+//!   compares it with what it read before ([`CHANGED_DURING`]: a folder swapped for a link in
+//!   between). It then acts on `./name` of the folder it holds, never on a path again, and
+//!   refuses a file with another hard link in a folder others can write to ([`HARD_LINK`]).
+//! - **sudo speaks English**: `LC_ALL=C` is set before sudo runs, so that its messages, which
+//!   the application reads, are the ones it knows.
 //! - **Nothing is replaced but the file opened**: the root side refuses a link or anything
-//!   but a regular file, and a file whose content is no longer the one opened (its SHA-256,
-//!   checked before writing and again just before the rename): [`CHANGED`].
+//!   but a regular file ([`NOT_A_FILE`], [`SPECIAL_FILE`]), and a file whose content is no
+//!   longer the one opened (its SHA-256, checked before writing and again just before the
+//!   rename): [`CHANGED`].
 //! - **The file keeps what it was**: owner, group, mode and extended attributes (ACLs,
 //!   `SELinux` context, capabilities) copied from the file replaced, in a folder of root's own
 //!   beside it, then renamed over it in one step. Unlike the C#, its modification time is the
@@ -49,7 +59,8 @@ use std::fmt::Write as _;
 
 use crate::server_copy::{TOKEN_LEN, Unquotable, quote};
 
-/// Exit status: the file is a link, or not a regular file.
+/// Exit status: the entry is not there, is a link itself, or is not a regular file (a folder
+/// for a read or a replace).
 pub const NOT_A_FILE: u32 = 73;
 /// Exit status: the metadata of the file replaced could not be kept; nothing was replaced.
 pub const METADATA: u32 = 76;
@@ -63,6 +74,19 @@ pub const AUTHENTICATION: u32 = 80;
 pub const CHANGED: u32 = 81;
 /// Exit status: sudo wants a password and none was given.
 pub const PASSWORD_NEEDED: u32 = 82;
+/// Exit status: a symbolic link on the way to the entry is not trusted: it is not owned by root
+/// or by the account, or the folder holding it can be written by others. Nothing was touched.
+pub const PATH_LINK: u32 = 83;
+/// Exit status: the file has another hard link, in a folder others can write to.
+pub const HARD_LINK: u32 = 84;
+/// Exit status: the entry is a special file (pipe, socket, device), which is not read, replaced
+/// or changed.
+pub const SPECIAL_FILE: u32 = 85;
+/// Exit status: the entry is a mount point (or holds one), which a delete refuses.
+pub const MOUNT_POINT: u32 = 86;
+/// Exit status: a folder or the entry was swapped while the script worked on it (the folder
+/// reached is not the one checked a moment before); nothing was changed through it.
+pub const CHANGED_DURING: u32 = 87;
 
 /// The `PATH` the script runs with: the system's own folders only.
 const SYSTEM_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
@@ -136,6 +160,167 @@ macro_rules! probe_work_replace {
     };
 }
 
+/// Probes `stat`'s `%F`, `%d:%i` and `%h` on `/`, which the walk of `walk_to_parent!` reads. They
+/// belong to the same behaviour probe as `probe_head!`, and not to a GNU banner: a `stat`
+/// that reads them differently (a minimal `BusyBox` build) stops the script with [`TOOLING`] before
+/// the folder is walked.
+macro_rules! probe_walk {
+    () => {
+        concat!(
+            "case \"$(stat -c \"%u %a %d:%i %h %F\" -- / 2>/dev/null)\" in ",
+            "[0-9]*\\ [0-7]*\\ [0-9]*:[0-9]*\\ [0-9]*\\ directory) ;; *) fail \"stat -c %F\";; esac; ",
+        )
+    };
+}
+
+/// The walk to the folder holding the entry, shared by the read, the replace, the permission
+/// change and the delete (the C# `HeldParentWalk`). It needs `target` (an absolute path), `uid`
+/// (the account that called sudo) and `fail`, and ends with the shell inside the folder, held:
+/// what follows acts on `./name` of that folder and never on a path again.
+///
+/// From `/`, one name at a time: the name is read without following it (`stat -c`), a symbolic
+/// link is followed only when the link is owned by root or the account and the folder holding it
+/// too and grants no write to group or others ([`PATH_LINK`] otherwise, 40 links at most), and
+/// a folder is entered with `cd -P`, then compared with what was read before the `cd`: a folder
+/// swapped for a link or another folder in between (the sticky `/tmp` attack) is
+/// [`CHANGED_DURING`]. A name that is not a folder is [`NOT_A_FOLDER`](crate::privileged_mode::NOT_A_FOLDER).
+macro_rules! walk_to_parent {
+    () => {
+        concat!(
+            "open_folder() { case \"$1\" in 0|\"$uid\"|\"$3\") ;; *) return 0;; esac; ",
+            "case \"$2\" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) return 0;; esac; ",
+            "return $(( (0$2 & 022) == 0 )); }; ",
+            "me=$(id -u); case \"$uid\" in \"\"|*[!0-9]*) fail uid;; esac; ",
+            "case \"$target\" in /*) ;; *) exit 73;; esac; ",
+            "name=${target##*/}; case \"$name\" in \"\"|.|..) exit 73;; esac; ",
+            "dir=${target%/*}; rest=${dir#/}; hops=0; cd /; ",
+            "set -f; IFS=/; set -- $rest; unset IFS; set +f; ",
+            "while [ $# -gt 0 ]; do c=$1; shift; ",
+            "case \"$c\" in \"\"|.) continue;; esac; ",
+            "info=$(stat -c \"%u %a %d:%i %F\" -- \"./$c\" 2>/dev/null) || exit 87; ",
+            "o=${info%% *}; r=${info#* }; r=${r#* }; i=${r%% *}; k=${r#* }; ",
+            "case \"$k\" in ",
+            "\"symbolic link\") hops=$((hops + 1)); [ \"$hops\" -le 40 ] || exit 83; ",
+            "f=$(stat -c \"%u %a\" -- . 2>/dev/null) || exit 87; ",
+            "case \"$o\" in 0|\"$uid\") ;; *) exit 83;; esac; ",
+            "if open_folder \"${f%% *}\" \"${f#* }\" \"\"; then exit 83; fi; ",
+            "t=$(readlink -- \"./$c\" 2>/dev/null) || exit 87; ",
+            "case \"$t\" in /*) cd /;; esac; ",
+            "set -f; IFS=/; set -- $t \"$@\"; unset IFS; set +f; continue;; ",
+            "directory) cd -P -- \"./$c\" 2>/dev/null || exit 87; ",
+            "[ \"$(stat -c %d:%i -- . 2>/dev/null)\" = \"$i\" ] || exit 87;; ",
+            "*) exit 74;; esac; done; ",
+        )
+    };
+}
+
+/// What the held folder and the entry named `name` in it are, read without following the entry:
+/// `held` the folder's device and inode, `fo` its owner and mode, `eo` the entry's owner, `ei` its
+/// device and inode, `eh` its link count and `ek` its kind as `stat -c %F` says it. An entry that
+/// is not there ends the script with the status given.
+macro_rules! entry_stat {
+    ($missing:literal) => {
+        concat!(
+            "held=$(stat -c %d:%i -- . 2>/dev/null) || exit 87; ",
+            "fo=$(stat -c \"%u %a\" -- . 2>/dev/null) || exit 87; ",
+            "info=$(stat -c \"%u %d:%i %h %F\" -- \"./$name\" 2>/dev/null) || exit ",
+            $missing,
+            "; ",
+            "eo=${info%% *}; r=${info#* }; ei=${r%% *}; r=${r#* }; eh=${r%% *}; ek=${r#* }; ",
+        )
+    };
+}
+
+/// A read, a replace and a permission change on a file go no further for a link or a folder
+/// ([`NOT_A_FILE`]), a special file ([`SPECIAL_FILE`]), or a file with another hard link in a
+/// folder others can write to ([`HARD_LINK`], by the count read before the file is linked again).
+macro_rules! regular_file_only {
+    () => {
+        concat!(
+            "case \"$ek\" in \"regular file\"|\"regular empty file\") ;; ",
+            "\"symbolic link\"|directory) exit 73;; *) exit 85;; esac; ",
+            "if [ \"$eh\" -gt 1 ] && open_folder \"${fo%% *}\" \"${fo#* }\" \"$eo\"; then exit 84; fi; ",
+        )
+    };
+}
+
+/// The cleanup of a script that makes a folder of its own beside the entry. It removes by relative
+/// name only, in the folder of its own while that is entered, and then from the held folder, after
+/// checking that it is still the one held: never by a path that could lead elsewhere.
+macro_rules! cleanup_fn {
+    () => {
+        concat!(
+            "cleanup() { [ -z \"$entered\" ] || rm -f -- original payload source probe-a probe-b probe-c probe-d || :; ",
+            "if [ -n \"$work\" ]; then w=$work; work=; ",
+            "if [ -n \"$entered\" ]; then entered=; cd -P .. 2>/dev/null || cd /; fi; ",
+            "if [ \"$(stat -c %d:%i -- . 2>/dev/null)\" = \"$held\" ]; then ",
+            "rm -f -- \"./$w/original\" \"./$w/payload\" \"./$w/source\" || :; ",
+            "rmdir -- \"./$w\" 2>/dev/null || :; fi; fi; cd /; }; ",
+            "trap cleanup EXIT HUP INT TERM; ",
+        )
+    };
+}
+
+/// The folder of the script's own, made in the held folder and trusted only once entered and
+/// checked: owned by the running account, closed to group and others, inside the held folder.
+/// Only then are `entered` and `work` set, so that the cleanup removes nothing before. A folder
+/// that fails the checks is left, empty, rather than risk removing one that is not ours.
+macro_rules! enter_work_folder {
+    ($tag:literal) => {
+        concat!(
+            "made=$(mktemp -d -- \"./.heimdall-",
+            $tag,
+            ".XXXXXXXXXX\"); ",
+            "cd -P -- \"$made\" || exit 87; ",
+            "wi=$(stat -c \"%u %a\" -- . 2>/dev/null) || exit 87; ",
+            "case \"${wi#* }\" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) exit 87;; esac; ",
+            "[ \"${wi%% *}\" = \"$me\" ] && [ $((0${wi#* } & 022)) -eq 0 ] || exit 87; ",
+            "[ \"$(stat -c %d:%i -- .. 2>/dev/null)\" = \"$held\" ] || exit 87; ",
+            "work=${made#./}; entered=1; ",
+        )
+    };
+}
+
+/// What a script that made a folder of its own does last: leave it from the held folder, checked,
+/// and remove it. The flag that arms the removal of relative names is cleared first.
+macro_rules! leave_work_folder {
+    () => {
+        concat!(
+            "entered=; trap - EXIT HUP INT TERM; w=$work; work=; ",
+            "cd -P .. 2>/dev/null && [ \"$(stat -c %d:%i -- . 2>/dev/null)\" = \"$held\" ] ",
+            "&& rmdir -- \"./$w\" 2>/dev/null || :; cd /; ",
+        )
+    };
+}
+
+/// The entry held by a link of its own in the work folder, named `$file`, never followed: it must
+/// still be the file read a moment before (same device and inode), and not have gained a hard
+/// link in a folder others can write to meanwhile (its own link counts for one).
+macro_rules! pin_entry {
+    ($file:literal) => {
+        concat!(
+            "ln -P -- \"../$name\" ",
+            $file,
+            " 2>/dev/null || exit 73; ",
+            "if [ -L ",
+            $file,
+            " ]; then exit 73; fi; [ -f ",
+            $file,
+            " ] || exit 87; ",
+            "pin=$(stat -c \"%d:%i %h\" -- ",
+            $file,
+            " 2>/dev/null) || exit 87; ",
+            "[ \"${pin%% *}\" = \"$ei\" ] || exit 87; ",
+            "if [ \"${pin#* }\" -gt 2 ] && open_folder \"${fo%% *}\" \"${fo#* }\" \"$eo\"; then exit 84; fi; ",
+        )
+    };
+}
+
+pub(crate) use {
+    cleanup_fn, enter_work_folder, entry_stat, leave_work_folder, pin_entry, probe_head,
+    probe_walk, regular_file_only, walk_to_parent,
+};
+
 /// The probe of `stat` on its own, for the tests.
 #[cfg(all(test, unix))]
 const PROBE_HEAD: &str = probe_head!();
@@ -144,20 +329,25 @@ const PROBE_HEAD: &str = probe_head!();
 const PROBE_WORK_REPLACE: &str = probe_work_replace!();
 
 /// What the root side runs: `$1` the file, `$2` the SHA-256 its content must still have,
-/// `$3` the token to say done with; the new content on its input. Single quotes never appear
-/// in it: it is given whole as one quoted word.
-const REPLACE: &str = concat!(
-    "set -eu; umask 077; target=$1; expected=$2; token=$3; ",
-    "for t in stat cp sync mv ln mktemp chmod chown rm rmdir sha256sum cut cat; do ",
+/// `$3` the token to say done with, `$4` the account's uid; the new content on its input.
+/// Single quotes never appear in it: it is given whole as one quoted word.
+///
+/// The folder holding the file is reached by [`walk_to_parent`] and held; the file is then
+/// read as `./name` from it, pinned by a link of its own in a folder made beside it, and the
+/// payload is renamed over `./name` from that same held folder, never by a path again.
+pub(crate) const REPLACE: &str = concat!(
+    "set -eu; umask 077; LC_ALL=C; export LC_ALL; target=$1; expected=$2; token=$3; uid=$4; held=; work=; entered=; ",
+    "for t in stat cp sync mv ln mktemp chmod chown rm rmdir sha256sum cut cat readlink id; do ",
     "command -v \"$t\" >/dev/null 2>&1 || { echo \"missing: $t\" >&2; exit 77; }; done; ",
     probe_head!(),
-    "case \"$target\" in */*) dir=${target%/*}; [ -n \"$dir\" ] || dir=/ ;; *) dir=. ;; esac; ",
-    "work=$(mktemp -d -- \"$dir/.heimdall-write.XXXXXXXXXX\"); entered=; ",
-    "cleanup() { [ -z \"$entered\" ] || rm -f -- original payload probe-a probe-b probe-c probe-d; cd /; rmdir -- \"$work\" 2>/dev/null || :; }; ",
-    "trap cleanup EXIT HUP INT TERM; chmod 700 -- \"$work\"; cd -- \"$work\"; entered=1; ",
+    probe_walk!(),
+    walk_to_parent!(),
+    entry_stat!(73),
+    regular_file_only!(),
+    cleanup_fn!(),
+    enter_work_folder!("write"),
     probe_work_replace!(),
-    "ln -P -- \"$target\" original 2>/dev/null || exit 73; ",
-    "if [ -L original ] || [ ! -f original ]; then exit 73; fi; ",
+    pin_entry!("original"),
     "[ \"$(sha256sum < original | cut -d \" \" -f 1)\" = \"$expected\" ] || exit 81; ",
     "owner=$(stat -c %u:%g -- original); mode=$(stat -c %a -- original); ",
     "cat > payload; size=$(stat -c %s -- payload); ",
@@ -169,11 +359,13 @@ const REPLACE: &str = concat!(
     "[ \"$label\" = \"$(stat -c %C -- payload)\" ] || exit 76; fi; ",
     "if command -v getfacl >/dev/null 2>&1; then ",
     "[ \"$(getfacl -cp -- original 2>/dev/null)\" = \"$(getfacl -cp -- payload 2>/dev/null)\" ] || exit 76; fi; ",
-    "sync -f payload; ",
-    "if [ -L \"$target\" ]; then exit 73; fi; ",
-    "[ \"$(sha256sum < \"$target\" | cut -d \" \" -f 1)\" = \"$expected\" ] || exit 81; ",
-    "rm -f -- original; mv -fT -- payload \"$target\"; ",
-    "entered=; trap - EXIT HUP INT TERM; cd /; rmdir -- \"$work\" 2>/dev/null || :; sync -f \"$dir\"; ",
+    "sync -f payload; rm -f -- original; entered=; cd -P .. 2>/dev/null || exit 87; ",
+    "[ \"$(stat -c %d:%i -- . 2>/dev/null)\" = \"$held\" ] || exit 87; ",
+    "if [ -L \"./$name\" ]; then exit 73; fi; ",
+    "[ \"$(sha256sum < \"./$name\" | cut -d \" \" -f 1)\" = \"$expected\" ] || exit 81; ",
+    "mv -fT -- \"./$work/payload\" \"./$name\"; ",
+    "w=$work; work=; trap - EXIT HUP INT TERM; rmdir -- \"./$w\" 2>/dev/null || :; ",
+    "sync -f .; cd /; ",
     "printf \"saved %s\\n\" \"$token\"",
 );
 
@@ -212,7 +404,7 @@ pub fn replace_script(
         REPLACE.as_bytes(),
         b"' sh ",
         target.as_slice(),
-        format!(" {} {token}", hex(expected)).as_bytes(),
+        format!(" {} {token} \"$uid\"", hex(expected)).as_bytes(),
     ]
     .concat();
     line(b"if [ \"$m\" = S ]; then");
@@ -243,7 +435,12 @@ pub(crate) fn prelude(password: Option<&[u8]>, sudo: Sudo<'_>) -> Result<Vec<u8>
         script.extend_from_slice(text);
         script.push(b'\n');
     };
+    // English from sudo itself: its messages are read by `sudo_error`, and a server in another
+    // language says "Désolé, essayez de nouveau" (the C# forces the locale the same way).
+    line(b"LC_ALL=C; export LC_ALL");
     line(format!("PATH={SYSTEM_PATH}; export PATH").as_bytes());
+    // The account that called sudo, for the walk of the root side: a link of its own is trusted.
+    line(format!("uid=$(id -u) || exit {TOOLING}").as_bytes());
     match sudo {
         Sudo::System => {
             line(format!("s=$(command -v sudo) || exit {UNTRUSTED_SUDO}").as_bytes());
@@ -276,24 +473,26 @@ pub(crate) fn prelude(password: Option<&[u8]>, sudo: Sudo<'_>) -> Result<Vec<u8>
 }
 
 /// What the root side runs to read: `$1` the file, `$2` the most bytes it may hold, `$3` the
-/// token to say done with. The file is held open by a link of its own, never followed, so
-/// what is read is the file found, all of it, whatever is renamed meanwhile.
-const READ: &str = concat!(
-    "set -eu; umask 077; target=$1; cap=$2; token=$3; ",
-    "for t in stat ln mktemp chmod rm rmdir base64; do ",
+/// token to say done with, `$4` the account's uid. The folder holding the file is reached by
+/// `walk_to_parent!` and held; the file is then held open by a link of its own, never followed,
+/// so what is read is the file found, all of it, whatever is renamed meanwhile.
+pub(crate) const READ: &str = concat!(
+    "set -eu; umask 077; LC_ALL=C; export LC_ALL; target=$1; cap=$2; token=$3; uid=$4; held=; work=; entered=; ",
+    "for t in stat ln mktemp rm rmdir base64 readlink id; do ",
     "command -v \"$t\" >/dev/null 2>&1 || { echo \"missing: $t\" >&2; exit 77; }; done; ",
     probe_head!(),
-    "case \"$target\" in */*) dir=${target%/*}; [ -n \"$dir\" ] || dir=/ ;; *) dir=. ;; esac; ",
-    "work=$(mktemp -d -- \"$dir/.heimdall-read.XXXXXXXXXX\"); entered=; ",
-    "cleanup() { [ -z \"$entered\" ] || rm -f -- source probe-a probe-b probe-c probe-d; cd /; rmdir -- \"$work\" 2>/dev/null || :; }; ",
-    "trap cleanup EXIT HUP INT TERM; chmod 700 -- \"$work\"; cd -- \"$work\"; entered=1; ",
+    probe_walk!(),
+    walk_to_parent!(),
+    entry_stat!(73),
+    regular_file_only!(),
+    cleanup_fn!(),
+    enter_work_folder!("read"),
     probe_work_read!(),
-    "ln -P -- \"$target\" source 2>/dev/null || exit 73; ",
-    "if [ -L source ] || [ ! -f source ]; then exit 73; fi; ",
+    pin_entry!("source"),
     "exec 3< source; rm -f -- source; ",
     "[ \"$(stat -Lc %s /proc/self/fd/3)\" -le \"$cap\" ] || exit 75; ",
     "base64 <&3; exec 3<&-; ",
-    "entered=; trap - EXIT HUP INT TERM; cd /; rmdir -- \"$work\" 2>/dev/null || :; ",
+    leave_work_folder!(),
     "printf \"read %s\\n\" \"$token\"",
 );
 
@@ -326,7 +525,7 @@ pub fn read_script(
         READ.as_bytes(),
         b"' sh ",
         target.as_slice(),
-        format!(" {cap} {token}").as_bytes(),
+        format!(" {cap} {token} \"$uid\"").as_bytes(),
     ]
     .concat();
     line(b"if [ \"$m\" = S ]; then");
@@ -410,6 +609,58 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// What the tests of the root-side words share: one run as `sh -c` runs it, without sudo.
+#[cfg(all(test, unix))]
+pub(crate) mod harness {
+    use std::io::Write as _;
+    use std::process::{Command, Output, Stdio};
+
+    /// The token the words are given to say done with.
+    pub(crate) const TOKEN: &str = "00112233";
+
+    /// Runs `word`, as the sudo of the real script gives it to `sh -c`, with `args` as its
+    /// parameters, `before` ahead of it and `input` on its input.
+    pub(crate) fn run_word(before: &str, word: &str, args: &[&str], input: &[u8]) -> Output {
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("{before}{word}"))
+            .arg("sh")
+            .args(args)
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("sh");
+        let mut stdin = child.stdin.take().expect("stdin");
+        let input = input.to_vec();
+        let feeder = std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+        let output = child.wait_with_output().expect("ran");
+        feeder.join().expect("fed");
+        output
+    }
+
+    /// Shell text that, once ahead of a word, swaps the folder `name` of the folder the word
+    /// is in for `swap_to` (a link to it, when it is a path) just before the word enters it
+    /// with `cd`: what an account that can write the folder does between the check and the
+    /// entry.
+    pub(crate) fn swap_before_cd(name: &str, swap_to: &str) -> String {
+        format!(
+            "cd() {{ if [ \"$#\" -ge 2 ] && [ -d \"./{name}\" ] && [ ! -L \"./{name}\" ]; then \
+             mv \"./{name}\" \"./{name}.gone\"; ln -s \"{swap_to}\" \"./{name}\"; fi; \
+             command cd \"$@\"; }}; "
+        )
+    }
+
+    /// The uid of this process, as the owner of a file made now says.
+    pub(crate) fn my_uid(dir: &std::path::Path) -> u32 {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata(dir).expect("there").uid()
+    }
 }
 
 #[cfg(test)]
@@ -543,21 +794,28 @@ esac"#;
     }
 
     /// The order the safety of the replace rests on: the work folder is covered by the trap
-    /// before it is entered, and the metadata is compared before the rename.
+    /// before it is made and entered, and the metadata is compared before the rename.
     #[test]
     fn the_trap_comes_first_and_the_metadata_is_checked_before_the_rename() {
         use super::REPLACE;
         let at = |needle: &str| REPLACE.find(needle).unwrap_or_else(|| panic!("{needle}"));
-        assert!(at("trap cleanup") < at("cd -- "));
-        assert!(at("trap cleanup") < at("chmod 700"));
-        assert!(at("stat -c %C") < at("mv -fT -- payload"));
+        let rename = r#"mv -fT -- "./$work/payload" "./$name""#;
+        assert!(at("trap cleanup") < at("mktemp -d"));
+        assert!(at("trap cleanup") < at(r#"cd -P -- "$made""#));
+        assert!(at("stat -c %C") < at(rename));
         assert!(REPLACE.contains(r#"case "$label" in ""|"?") exit 76;; esac"#));
-        assert!(at("getfacl -cp") < at("mv -fT -- payload"));
+        assert!(at("getfacl -cp") < at(rename));
         assert!(REPLACE.contains(r#"%C -- payload)" ] || exit 76"#));
+        // The folder is walked, and held, before anything is made in it, and the rename is
+        // made from that held folder once it was checked to be the one walked.
+        assert!(at("while [ $# -gt 0 ]") < at("mktemp -d"));
+        assert!(at(r"entered=; cd -P .. 2>/dev/null || exit 87") < at(rename));
+        assert!(at(r#"= "$held" ] || exit 87"#) < at(rename));
     }
 
-    /// The cleanup runs as root: it removes by relative name, and only once the work folder
-    /// was entered, never by a path that could be read from elsewhere.
+    /// The cleanup runs as root: it removes by relative name, in the work folder only once
+    /// that was entered, and in the held folder only once that was checked to be the one held,
+    /// never by a path that could be read from elsewhere.
     #[test]
     fn the_cleanup_removes_relative_names_only_once_entered() {
         use super::{READ, REPLACE};
@@ -566,19 +824,227 @@ esac"#;
             let body = &script[start..script[start..].find("}; ").map(|e| start + e).expect("end")];
             assert!(body.contains(r#"[ -z "$entered" ] || rm -f -- "#), "{body}");
             assert!(!body.contains("$work/"), "{body}");
+            // The held folder is checked before a name is removed from it, by relative name.
             assert!(
-                !body.contains(r#""$work""#) || body.contains("rmdir -- \"$work\""),
+                body.find(r#"= "$held" ]"#).expect("checked")
+                    < body.find(r#"rmdir -- "./$w""#).expect("rmdir"),
                 "{body}"
             );
+            assert!(!body.contains(r#"rmdir -- "$"#), "{body}");
             assert!(
                 script.find("entered=1").expect("set")
-                    > script.find("cd -- \"$work\"").expect("cd")
+                    > script.find(r#"cd -P -- "$made""#).expect("cd")
             );
             // The flag is cleared and the trap removed before the script leaves the folder.
-            let tail = script
-                .rfind("entered=; trap - EXIT HUP INT TERM; cd /;")
-                .expect("tail");
+            let tail = script.rfind("entered=; ").expect("tail");
             assert!(tail > script.find("entered=1").expect("set"));
+        }
+    }
+    /// The walk follows a link of the account's own in a closed folder, and refuses one that
+    /// is not root's or the account's, or that lies in a folder others can write to.
+    #[cfg(unix)]
+    #[test]
+    fn the_walk_follows_a_trusted_link_and_refuses_the_others() {
+        use super::harness::{TOKEN, my_uid, run_word};
+        use super::{PATH_LINK, READ};
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().expect("dir");
+        let uid = my_uid(dir.path());
+        std::fs::create_dir(dir.path().join("real")).expect("real");
+        std::fs::write(dir.path().join("real/f"), b"content").expect("file");
+        std::os::unix::fs::symlink("real", dir.path().join("link")).expect("link");
+        let target = dir.path().join("link/f");
+        let read = |uid: u32| {
+            let out = run_word(
+                "",
+                READ,
+                &[
+                    target.to_str().expect("utf-8"),
+                    "1048576",
+                    TOKEN,
+                    &uid.to_string(),
+                ],
+                b"",
+            );
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+            )
+        };
+        let set = |mode: u32| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode))
+                .expect("mode");
+        };
+        let refused = Some(i32::try_from(PATH_LINK).expect("fits"));
+
+        // The account's own link, in a folder only it can write: followed.
+        set(0o755);
+        let (status, out) = read(uid);
+        assert_eq!(status, Some(0), "{out}");
+        assert!(out.ends_with(&format!("read {TOKEN}\n")), "{out}");
+        // The same link for another account's sudo: not root's, not the caller's.
+        assert_eq!(read(uid + 1).0, refused);
+        // In a folder others can write: refused, whoever owns the link.
+        for mode in [0o777, 0o775, 0o757] {
+            set(mode);
+            assert_eq!(read(uid).0, refused, "{mode:o}");
+        }
+        set(0o700);
+        assert_eq!(read(uid).0, Some(0));
+        // A link that goes round is refused, not walked for ever.
+        std::os::unix::fs::symlink("loop", dir.path().join("loop")).expect("loop");
+        let looped = run_word(
+            "",
+            READ,
+            &[
+                dir.path().join("loop/f").to_str().expect("utf-8"),
+                "1",
+                TOKEN,
+                &uid.to_string(),
+            ],
+            b"",
+        );
+        assert_eq!(looped.status.code(), refused);
+        assert!(!work_folders(dir.path()), "nothing was made");
+    }
+
+    /// Whether a folder the scripts make is left in `dir` or one of its folders.
+    #[cfg(unix)]
+    fn work_folders(dir: &std::path::Path) -> bool {
+        std::fs::read_dir(dir)
+            .expect("listed")
+            .flatten()
+            .any(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                name.starts_with(".heimdall-")
+                    || (entry.path().is_dir()
+                        && !entry.path().is_symlink()
+                        && work_folders(&entry.path()))
+            })
+    }
+
+    /// A link of root's, in a folder of root's closed to others, is followed: `/bin` where it
+    /// is one. The entry asked for is not there, which the walk reports as the status of a
+    /// missing entry and not of a link refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_of_root_in_a_folder_of_root_is_followed() {
+        use super::harness::{TOKEN, run_word};
+        use super::{NOT_A_FILE, READ};
+        use std::os::unix::fs::MetadataExt as _;
+
+        let Ok(bin) = std::fs::symlink_metadata("/bin") else {
+            return;
+        };
+        if !bin.is_symlink() || bin.uid() != 0 {
+            return;
+        }
+        let out = run_word(
+            "",
+            READ,
+            &["/bin/no-such-entry-heimdall", "1", TOKEN, "99999"],
+            b"",
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(i32::try_from(NOT_A_FILE).expect("fits"))
+        );
+    }
+
+    /// A folder swapped for a link, or for another folder, between the check and the `cd`, is
+    /// not entered: nothing is read or made through it.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_swapped_between_the_check_and_the_entry_is_refused() {
+        use super::harness::{TOKEN, my_uid, run_word, swap_before_cd};
+        use super::{CHANGED_DURING, READ, REPLACE};
+
+        let changed = Some(i32::try_from(CHANGED_DURING).expect("fits"));
+        for to_link in [true, false] {
+            for word in [READ, REPLACE] {
+                let dir = tempfile::tempdir().expect("dir");
+                let uid = my_uid(dir.path()).to_string();
+                let real = dir.path().join("real");
+                let other = dir.path().join("other");
+                for folder in [&real, &other] {
+                    std::fs::create_dir(folder).expect("folder");
+                    std::fs::write(folder.join("f"), b"content").expect("file");
+                }
+                let swap = if to_link {
+                    swap_before_cd("real", other.to_str().expect("utf-8"))
+                } else {
+                    // Another real folder under the same name.
+                    "cd() { if [ \"$#\" -ge 2 ] && [ -d ./real ] && [ ! -L ./real ]; then \
+                     mv ./real ./real.gone; mkdir ./real; : > ./real/f; fi; command cd \"$@\"; }; "
+                        .to_owned()
+                };
+                let target = real.join("f");
+                let target = target.to_str().expect("utf-8");
+                let args: [&str; 4] = if word == READ {
+                    [target, "1048576", TOKEN, &uid]
+                } else {
+                    [
+                        target,
+                        "0000000000000000000000000000000000000000000000000000000000000000",
+                        TOKEN,
+                        &uid,
+                    ]
+                };
+                let out = run_word(&swap, word, &args, b"new");
+                assert_eq!(out.status.code(), changed, "{to_link} {out:?}");
+                assert!(!String::from_utf8_lossy(&out.stdout).contains("content"));
+                assert_eq!(std::fs::read(other.join("f")).expect("kept"), b"content");
+                assert!(!work_folders(dir.path()), "nothing was made");
+            }
+        }
+    }
+
+    /// The exit codes of the walk and of the checks that follow are the ones the application
+    /// reads, each its own, and each is the one the scripts end with.
+    #[test]
+    fn the_exit_codes_are_distinct_and_the_ones_the_scripts_use() {
+        use super::{
+            CHANGED, CHANGED_DURING, HARD_LINK, MOUNT_POINT, NOT_A_FILE, PATH_LINK, REPLACE,
+            SPECIAL_FILE,
+        };
+        let codes = [
+            NOT_A_FILE,
+            CHANGED,
+            PATH_LINK,
+            HARD_LINK,
+            SPECIAL_FILE,
+            MOUNT_POINT,
+            CHANGED_DURING,
+        ];
+        for (index, code) in codes.iter().enumerate() {
+            assert!(!codes[..index].contains(code), "{code} is used twice");
+        }
+        for code in [PATH_LINK, HARD_LINK, SPECIAL_FILE, CHANGED_DURING] {
+            assert!(REPLACE.contains(&format!("exit {code}")), "{code}");
+        }
+        assert!(crate::privileged_mode::REMOVE.contains(&format!("exit {MOUNT_POINT}")));
+    }
+
+    /// The script forces the locale ahead of sudo and of the root side, which `stat -c %F` and
+    /// sudo's messages follow.
+    #[test]
+    fn the_locale_is_forced_before_sudo_and_in_every_root_word() {
+        use super::{READ, REPLACE, Sudo, prelude};
+        let script = prelude(None, Sudo::System).expect("prelude");
+        let text = String::from_utf8(script).expect("text");
+        let locale = text.find("LC_ALL=C; export LC_ALL").expect("locale");
+        assert_eq!(locale, 0, "first line");
+        assert!(locale < text.find("\"$s\" -n true").expect("sudo"));
+        assert!(text.contains("uid=$(id -u)"));
+        for word in [
+            READ,
+            REPLACE,
+            crate::privileged_mode::REMOVE,
+            crate::privileged_mode::CHMOD,
+        ] {
+            assert!(word.contains("LC_ALL=C; export LC_ALL"), "{word}");
+            assert!(!word.contains('\''), "one single-quoted word");
         }
     }
 }

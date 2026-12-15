@@ -27,13 +27,19 @@
 //!   -P` names it once entered, so a link given as the folder lists what it points to.
 //! - **A delete removes only what was confirmed**: the entry's kind and inode, as listed when
 //!   the user confirmed, are checked again just before; one that changed is left as it is
-//!   ([`CHANGED`]). A folder goes with `rm -rf --one-file-system`, anything else with `rm
+//!   ([`CHANGED`]). The folder holding the entry is walked and held as the scripts of
+//!   [`crate::privileged`] do, and the entry is removed as `./name` from it. A folder that is
+//!   a mount point, or holds one, is refused before anything is removed ([`MOUNT_POINT`]); else
+//!   it goes with `rm -rf --one-file-system`, anything else with `rm
 //!   -f`; neither follows a link. Paths [`deletable_as_root`] refuses never reach it. This
 //!   still requires GNU coreutils, by its banner: uutils `rm` (0.8 to 0.10) takes
 //!   `--one-file-system` without enforcing it and lacks the fix against a link swapped
 //!   during the walk, so on such a server the delete stops with [`TOOLING`] and nothing
 //!   is removed. The read and the replace of [`crate::privileged`] do work there.
-//! - **Permissions are never changed through a link**, which `chmod` would follow.
+//! - **Permissions are never changed through a link**, which `chmod` would follow: a folder is
+//!   changed from inside, a file through a link of its own in a folder made beside it. This
+//!   needs a `stat -c` that works, which the chmod did not before (a probe stops it with
+//!   [`TOOLING`] where it does not).
 //!
 //! Success is the line [`SudoScript::done`] at the end of the output, which the script as
 //! written never holds.
@@ -42,14 +48,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use heimdall_sftp::path::{display_bytes, is_child_name};
 
-use crate::privileged::{Sudo, SudoScript, hex, prelude};
+use crate::privileged::{
+    Sudo, SudoScript, cleanup_fn, enter_work_folder, entry_stat, hex, leave_work_folder, pin_entry,
+    prelude, probe_head, probe_walk, regular_file_only, walk_to_parent,
+};
 use crate::server_copy::{TOKEN_LEN, Unquotable, quote};
 use crate::{ItemKind, RemoteItem, Special};
 
 /// Exit status: the entry is no longer the one confirmed, or is gone; it was left as it is.
 pub const CHANGED: u32 = crate::privileged::CHANGED;
-/// Exit status: the folder to list cannot be entered: it is not a folder, or is not there.
+/// Exit status: the folder to list cannot be entered: it is not a folder, or is not there. A
+/// name on the way to an entry that is not a folder ends the other scripts with it too.
 pub const NOT_A_FOLDER: u32 = 74;
+/// Exit status: the entry is a mount point, or a folder holding one; nothing was removed.
+pub const MOUNT_POINT: u32 = crate::privileged::MOUNT_POINT;
 
 /// The system's own top-level folders, which a delete through sudo never removes, nor `/`
 /// itself: removed as root, any of them leaves the server unable to start, to be reached or
@@ -135,29 +147,66 @@ const LIST: &str = concat!(
     "printf \"listed %s\\n\" \"$token\"",
 );
 
+/// The account's uid, which the prelude of every sudo script reads: the walk of the root side
+/// trusts a link that is root's or the account's own.
+const UID_ARGUMENT: &[u8] = b"\"$uid\"";
+
 /// The fields `find` writes for each entry, its name last.
 const FIELDS: usize = 8;
 
 /// What the root side runs to delete: `$1` the entry, `$2` its kind as `find -printf %y`
 /// names it (`D` for a device of either kind), `$3` its inode, `$4` the token to say done
-/// with.
-const REMOVE: &str = concat!(
-    "set -eu; LC_ALL=C; export LC_ALL; target=$1; kind=$2; inode=$3; token=$4; ",
+/// with, `$5` the account's uid.
+///
+/// The folder holding the entry is reached by `walk_to_parent!` and held, and the entry is
+/// removed as `./name` from it. A folder that is a mount point, or holds one, is refused
+/// ([`MOUNT_POINT`]) before anything is removed; `--one-file-system` stays as a second barrier.
+pub(crate) const REMOVE: &str = concat!(
+    "set -eu; LC_ALL=C; export LC_ALL; target=$1; kind=$2; inode=$3; token=$4; uid=$5; held=; ",
+    "for t in stat readlink id; do command -v \"$t\" >/dev/null 2>&1 || { echo \"missing: $t\" >&2; exit 77; }; done; ",
     "for t in find rm; do command -v \"$t\" >/dev/null 2>&1 || { echo \"missing: $t\" >&2; exit 77; }; ",
     "case \"$(\"$t\" --version 2>/dev/null)\" in *GNU*) ;; *) echo \"GNU $t needed\" >&2; exit 77;; esac; done; ",
-    "found=$(find -P \"$target\" -maxdepth 0 -printf \"%y %i\" 2>/dev/null) || exit 81; ",
+    probe_head!(),
+    probe_walk!(),
+    walk_to_parent!(),
+    entry_stat!(81),
+    "found=$(find -P \"./$name\" -maxdepth 0 -printf \"%y %i\" 2>/dev/null) || exit 81; ",
     "case \"$found\" in b\\ *|c\\ *) found=\"D ${found#? }\";; esac; ",
     "[ \"$found\" = \"$kind $inode\" ] || exit 81; ",
-    "case \"$kind\" in d) rm -rf --one-file-system -- \"$target\";; *) rm -f -- \"$target\";; esac; ",
+    "case \"$kind\" in d) edev=${ei%%:*}; [ \"${held%%:*}\" = \"$edev\" ] || exit 86; ",
+    "devs=$(find \"./$name\" -type d -printf \"%D\\n\" 2>/dev/null) || exit 86; ",
+    "for d in $devs; do [ \"$d\" = \"$edev\" ] || exit 86; done; ",
+    "rm -rf --one-file-system -- \"./$name\";; ",
+    "*) rm -f -- \"./$name\";; esac; ",
     "printf \"removed %s\\n\" \"$token\"",
 );
 
 /// What the root side runs to change permissions: `$1` the entry, `$2` the octal mode, `$3`
-/// the token to say done with. A link is refused: `chmod` would change what it points to.
-const CHMOD: &str = concat!(
-    "set -eu; unset POSIXLY_CORRECT; target=$1; mode=$2; token=$3; ",
-    "if [ -L \"$target\" ]; then exit 73; fi; ",
-    "chmod \"$mode\" -- \"$target\"; ",
+/// the token to say done with, `$4` the account's uid. A link is refused: `chmod` would change
+/// what it points to.
+///
+/// The folder holding the entry is reached by `walk_to_parent!` and held. A folder is changed from
+/// inside (`chmod mode .`); a file through a link of its own in a folder made beside it, which
+/// is checked not to be a link, so that the only operand of `chmod` is that private link.
+pub(crate) const CHMOD: &str = concat!(
+    "set -eu; umask 077; LC_ALL=C; export LC_ALL; unset POSIXLY_CORRECT; ",
+    "target=$1; mode=$2; token=$3; uid=$4; held=; work=; entered=; ",
+    "for t in stat chmod ln mktemp rm rmdir readlink id; do ",
+    "command -v \"$t\" >/dev/null 2>&1 || { echo \"missing: $t\" >&2; exit 77; }; done; ",
+    probe_head!(),
+    probe_walk!(),
+    "case \"$mode\" in [0-7]|[0-7][0-7]|[0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) fail mode;; esac; ",
+    walk_to_parent!(),
+    entry_stat!(73),
+    "if [ \"$ek\" = directory ]; then cd -P -- \"./$name\" 2>/dev/null || exit 87; ",
+    "[ \"$(stat -c %d:%i -- . 2>/dev/null)\" = \"$ei\" ] || exit 87; ",
+    "chmod -- \"$mode\" .; printf \"changed %s\\n\" \"$token\"; exit 0; fi; ",
+    regular_file_only!(),
+    cleanup_fn!(),
+    enter_work_folder!("chmod"),
+    pin_entry!("source"),
+    "chmod -- \"$mode\" source; rm -f -- source; ",
+    leave_work_folder!(),
     "printf \"changed %s\\n\" \"$token\"",
 );
 
@@ -241,6 +290,7 @@ pub fn remove_script(
             kind_letter(kind).as_bytes(),
             inode.as_bytes(),
             token.as_bytes(),
+            UID_ARGUMENT,
         ],
         password,
         &token,
@@ -267,7 +317,7 @@ pub fn chmod_script(
     let mode = format!("{:o}", mode & 0o7777);
     as_root(
         CHMOD,
-        &[&target, mode.as_bytes(), token.as_bytes()],
+        &[&target, mode.as_bytes(), token.as_bytes(), UID_ARGUMENT],
         password,
         &token,
         ("changed", sudo),
@@ -526,5 +576,244 @@ mod tests {
             "not done"
         );
         assert_eq!(list_output(b"srv\0listed 00\n", done), None, "not absolute");
+    }
+
+    /// What the delete and the permission change of this computer's `sh` do, as the root side runs
+    /// them (the account's own uid standing for root's).
+    #[cfg(unix)]
+    mod run {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        use std::path::Path;
+        use std::process::Output;
+
+        use super::super::{CHMOD, MOUNT_POINT, REMOVE};
+        use crate::privileged::harness::{TOKEN, my_uid, run_word};
+        use crate::privileged::{CHANGED_DURING, HARD_LINK, NOT_A_FILE, PATH_LINK, SPECIAL_FILE};
+
+        fn code(output: &Output) -> Option<u32> {
+            output
+                .status
+                .code()
+                .and_then(|code| u32::try_from(code).ok())
+        }
+
+        fn chmod(path: &Path, mode: &str, uid: u32) -> Output {
+            run_word(
+                "",
+                CHMOD,
+                &[path.to_str().expect("utf-8"), mode, TOKEN, &uid.to_string()],
+                b"",
+            )
+        }
+
+        fn remove(path: &Path, kind: &str, uid: u32) -> Output {
+            let inode = std::fs::symlink_metadata(path).expect("there").ino();
+            run_word(
+                "",
+                REMOVE,
+                &[
+                    path.to_str().expect("utf-8"),
+                    kind,
+                    &inode.to_string(),
+                    TOKEN,
+                    &uid.to_string(),
+                ],
+                b"",
+            )
+        }
+
+        fn mode(path: &Path) -> u32 {
+            std::fs::metadata(path).expect("there").permissions().mode() & 0o7777
+        }
+
+        fn leftovers(dir: &Path) -> bool {
+            std::fs::read_dir(dir)
+                .expect("listed")
+                .flatten()
+                .any(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".heimdall-")
+                })
+        }
+
+        #[test]
+        fn a_file_and_a_folder_are_changed_and_nothing_is_left() {
+            let dir = tempfile::tempdir().expect("dir");
+            let uid = my_uid(dir.path());
+            let file = dir.path().join("f");
+            std::fs::write(&file, b"x").expect("file");
+            let out = chmod(&file, "640", uid);
+            assert_eq!(code(&out), Some(0), "{out:?}");
+            assert_eq!(out.stdout, format!("changed {TOKEN}\n").into_bytes());
+            assert_eq!(mode(&file), 0o640);
+            let folder = dir.path().join("d");
+            std::fs::create_dir(&folder).expect("folder");
+            let out = chmod(&folder, "4750", uid);
+            assert_eq!(code(&out), Some(0), "{out:?}");
+            assert_eq!(mode(&folder), 0o4750);
+            assert!(!leftovers(dir.path()));
+        }
+
+        #[test]
+        fn a_link_is_never_changed_nor_what_it_points_to() {
+            let dir = tempfile::tempdir().expect("dir");
+            let uid = my_uid(dir.path());
+            let file = dir.path().join("f");
+            std::fs::write(&file, b"x").expect("file");
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("mode");
+            let link = dir.path().join("l");
+            std::os::unix::fs::symlink(&file, &link).expect("link");
+            let out = chmod(&link, "777", uid);
+            assert_eq!(code(&out), Some(NOT_A_FILE), "{out:?}");
+            assert_eq!(mode(&file), 0o600);
+            // A link to a folder too, and a folder reached through a link in a folder others
+            // can write to.
+            let folder = dir.path().join("d");
+            std::fs::create_dir(&folder).expect("folder");
+            let to_folder = dir.path().join("ld");
+            std::os::unix::fs::symlink(&folder, &to_folder).expect("link");
+            assert_eq!(code(&chmod(&to_folder, "777", uid)), Some(NOT_A_FILE));
+            assert_ne!(mode(&folder), 0o777);
+            std::fs::create_dir(dir.path().join("open")).expect("open");
+            std::os::unix::fs::symlink(&folder, dir.path().join("open/l")).expect("link");
+            std::fs::set_permissions(
+                dir.path().join("open"),
+                std::fs::Permissions::from_mode(0o777),
+            )
+            .expect("mode");
+            let out = chmod(&dir.path().join("open/l/x"), "777", uid);
+            assert_eq!(code(&out), Some(PATH_LINK), "{out:?}");
+            assert!(!leftovers(dir.path()));
+        }
+
+        #[test]
+        fn a_hard_link_in_a_folder_others_can_write_and_a_special_file_are_refused() {
+            let dir = tempfile::tempdir().expect("dir");
+            let uid = my_uid(dir.path());
+            let open = dir.path().join("tmp");
+            std::fs::create_dir(&open).expect("folder");
+            let file = open.join("f");
+            std::fs::write(&file, b"x").expect("file");
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("mode");
+            std::fs::hard_link(&file, open.join("second")).expect("hard link");
+            // Like /tmp: others can write, and the sticky bit does not matter to the check.
+            std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o1777)).expect("mode");
+            let out = chmod(&file, "777", uid);
+            assert_eq!(code(&out), Some(HARD_LINK), "{out:?}");
+            assert_eq!(mode(&file), 0o600);
+            // A closed folder keeps working with hard links, as the package files of /usr do.
+            std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).expect("mode");
+            assert_eq!(code(&chmod(&file, "644", uid)), Some(0));
+            assert_eq!(mode(&file), 0o644);
+            // A socket is not a file.
+            let socket = dir.path().join("sock");
+            let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
+            assert_eq!(code(&chmod(&socket, "777", uid)), Some(SPECIAL_FILE));
+            assert!(!leftovers(&open));
+        }
+
+        #[test]
+        fn a_folder_swapped_before_it_is_entered_is_not_changed_nor_removed() {
+            use crate::privileged::harness::swap_before_cd;
+            let dir = tempfile::tempdir().expect("dir");
+            let uid = my_uid(dir.path()).to_string();
+            let real = dir.path().join("real");
+            let other = dir.path().join("other");
+            for folder in [&real, &other] {
+                std::fs::create_dir(folder).expect("folder");
+                std::fs::write(folder.join("f"), b"x").expect("file");
+                std::fs::set_permissions(folder.join("f"), std::fs::Permissions::from_mode(0o600))
+                    .expect("mode");
+            }
+            let swap = swap_before_cd("real", other.to_str().expect("utf-8"));
+            let target = real.join("f");
+            let out = run_word(
+                &swap,
+                CHMOD,
+                &[target.to_str().expect("utf-8"), "777", TOKEN, &uid],
+                b"",
+            );
+            assert_eq!(code(&out), Some(CHANGED_DURING), "{out:?}");
+            assert_eq!(mode(&other.join("f")), 0o600);
+            // Put the folder back, for the delete to be swapped in its turn.
+            std::fs::remove_file(&real).expect("link removed");
+            std::fs::rename(dir.path().join("real.gone"), &real).expect("restored");
+            let inode = std::fs::metadata(&target).expect("there").ino().to_string();
+            let out = run_word(
+                &swap,
+                REMOVE,
+                &[target.to_str().expect("utf-8"), "f", &inode, TOKEN, &uid],
+                b"",
+            );
+            assert_eq!(code(&out), Some(CHANGED_DURING), "{out:?}");
+            assert!(other.join("f").exists());
+        }
+
+        #[test]
+        fn a_mount_point_is_refused_before_anything_is_removed() {
+            // /dev/shm and /proc are mounted of their own where they exist: a folder whose
+            // device is not its parent's. The script stops before it removes, and it could
+            // not remove them as an account anyway, so the status is the proof.
+            let mut found = false;
+            for (mount, parent) in [("/dev/shm", "/dev"), ("/proc", "/"), ("/sys", "/")] {
+                let (Ok(inside), Ok(outside)) = (
+                    std::fs::symlink_metadata(mount),
+                    std::fs::symlink_metadata(parent),
+                ) else {
+                    continue;
+                };
+                if !inside.is_dir() || inside.dev() == outside.dev() {
+                    continue;
+                }
+                found = true;
+                let out = remove(Path::new(mount), "d", 99999);
+                assert_eq!(code(&out), Some(MOUNT_POINT), "{mount}: {out:?}");
+                assert!(Path::new(mount).exists());
+            }
+            // No mount to test on this computer (a container without /proc): nothing to say.
+            let _ = found;
+        }
+
+        #[test]
+        fn an_entry_is_removed_from_the_folder_held_and_a_link_on_the_way_is_checked() {
+            let dir = tempfile::tempdir().expect("dir");
+            let uid = my_uid(dir.path());
+            let folder = dir.path().join("old");
+            std::fs::create_dir_all(folder.join("deep")).expect("folder");
+            std::fs::write(folder.join("deep/f"), b"x").expect("file");
+            let out = remove(&folder, "d", uid);
+            assert_eq!(code(&out), Some(0), "{out:?}");
+            assert_eq!(out.stdout, format!("removed {TOKEN}\n").into_bytes());
+            assert!(!folder.exists());
+
+            // Through a link in a folder others can write to: refused, nothing removed.
+            let real = dir.path().join("real");
+            std::fs::create_dir(&real).expect("real");
+            std::fs::write(real.join("f"), b"x").expect("file");
+            let open = dir.path().join("open");
+            std::fs::create_dir(&open).expect("open");
+            std::os::unix::fs::symlink(&real, open.join("l")).expect("link");
+            std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).expect("mode");
+            let inode = std::fs::metadata(real.join("f"))
+                .expect("there")
+                .ino()
+                .to_string();
+            let out = run_word(
+                "",
+                REMOVE,
+                &[
+                    open.join("l/f").to_str().expect("utf-8"),
+                    "f",
+                    &inode,
+                    TOKEN,
+                    &uid.to_string(),
+                ],
+                b"",
+            );
+            assert_eq!(code(&out), Some(PATH_LINK), "{out:?}");
+            assert!(real.join("f").exists());
+        }
     }
 }

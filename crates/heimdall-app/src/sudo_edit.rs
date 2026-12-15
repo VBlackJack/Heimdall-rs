@@ -22,8 +22,9 @@ use std::time::Duration;
 
 use heimdall_files::RemotePath;
 use heimdall_files::privileged::{
-    AUTHENTICATION, CHANGED, METADATA, NOT_A_FILE, PASSWORD_NEEDED, Sudo, TOO_LARGE, TOOLING,
-    UNTRUSTED_SUDO, read_output, read_script, replace_script,
+    AUTHENTICATION, CHANGED, CHANGED_DURING, HARD_LINK, METADATA, MOUNT_POINT, NOT_A_FILE,
+    PASSWORD_NEEDED, PATH_LINK, SPECIAL_FILE, Sudo, TOO_LARGE, TOOLING, UNTRUSTED_SUDO,
+    read_output, read_script, replace_script,
 };
 use heimdall_files::server_copy::random_token;
 use heimdall_ssh::{CommandEnd, ConnectError, Connection};
@@ -144,6 +145,26 @@ pub async fn sudo_replace(
     }
 }
 
+/// What sudo says when it wants a terminal or a prompt it cannot have, by its error stream
+/// in lowercase: sudo's own words, then sudo-rs's (the C# `PasswordUnavailableMessages`).
+const NEEDS_TERMINAL_SAID: &[&str] = &[
+    "tty",
+    "terminal",
+    "no askpass",
+    "interactive authentication is required",
+    "interaction is required",
+];
+
+/// What sudo says when it refuses the password, in lowercase: sudo's own words, then sudo-rs's
+/// (the C# `PasswordRejectedMessages`).
+const PASSWORD_REJECTED_SAID: &[&str] = &[
+    "incorrect password",
+    "try again",
+    "no password was provided",
+    "incorrect authentication attempt",
+    "authentication required but not attempted",
+];
+
 /// What a sudo script's end says, by its status, and for an authentication by what sudo
 /// wrote on its error stream.
 pub(crate) fn sudo_error(ended: &CommandEnd) -> FilesError {
@@ -153,7 +174,15 @@ pub(crate) fn sudo_error(ended: &CommandEnd) -> FilesError {
         ended.status,
         crate::text::server_text(said.trim())
     );
-    match ended.status {
+    classify(ended.status, &said)
+}
+
+/// The error a script's exit `status` and what sudo `said` (lowercase) make. A refusal sudo
+/// words as "not allowed" ("i'm afraid i can't do that", "is not allowed to authenticate as")
+/// is [`FilesError::SudoFailed`], with the words in the log.
+fn classify(status: Option<u32>, said: &str) -> FilesError {
+    let said_any = |words: &[&str]| words.iter().any(|word| said.contains(word));
+    match status {
         Some(NOT_A_FILE) => FilesError::NotAFile,
         Some(TOO_LARGE) => FilesError::FileTooLarge,
         Some(METADATA) => FilesError::ReplaceNotSafe,
@@ -161,14 +190,13 @@ pub(crate) fn sudo_error(ended: &CommandEnd) -> FilesError {
         Some(UNTRUSTED_SUDO) => FilesError::SudoUntrusted,
         Some(CHANGED) => FilesError::ChangedOnServer,
         Some(PASSWORD_NEEDED) => FilesError::SudoPasswordNeeded,
-        Some(AUTHENTICATION) if said.contains("tty") || said.contains("terminal") => {
-            FilesError::SudoNeedsTerminal
-        }
-        Some(AUTHENTICATION)
-            if said.contains("incorrect password")
-                || said.contains("try again")
-                || said.contains("no password was provided") =>
-        {
+        Some(PATH_LINK) => FilesError::SudoPathLink,
+        Some(HARD_LINK) => FilesError::SudoHardLink,
+        Some(SPECIAL_FILE) => FilesError::SudoSpecialFile,
+        Some(MOUNT_POINT) => FilesError::SudoMountPoint,
+        Some(CHANGED_DURING) => FilesError::SudoChangedDuring,
+        Some(AUTHENTICATION) if said_any(NEEDS_TERMINAL_SAID) => FilesError::SudoNeedsTerminal,
+        Some(AUTHENTICATION) if said_any(PASSWORD_REJECTED_SAID) => {
             FilesError::SudoPasswordRejected
         }
         _ => FilesError::SudoFailed,
@@ -277,5 +305,99 @@ pub(crate) async fn send_with_sudo(
         },
         Err(FilesError::SessionClosed) => EditCheck::Failed(FilesError::SessionClosed),
         Err(error) => EditCheck::Refused { modified, error },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heimdall_files::privileged::{
+        AUTHENTICATION, CHANGED_DURING, HARD_LINK, MOUNT_POINT, PATH_LINK, SPECIAL_FILE,
+    };
+
+    use super::classify;
+    use crate::files::FilesError;
+
+    /// What an authentication failure says, by sudo and by sudo-rs: the words that tell a
+    /// wrong password, a missing terminal and a refusal apart.
+    #[test]
+    fn what_sudo_and_sudo_rs_say_is_told_apart() {
+        let table: &[(&str, FilesError)] = &[
+            // sudo
+            ("sorry, try again.", FilesError::SudoPasswordRejected),
+            (
+                "sudo: 1 incorrect password attempt",
+                FilesError::SudoPasswordRejected,
+            ),
+            (
+                "sudo: no password was provided",
+                FilesError::SudoPasswordRejected,
+            ),
+            (
+                "sudo: a terminal is required to read the password",
+                FilesError::SudoNeedsTerminal,
+            ),
+            (
+                "sudo: sorry, you must have a tty to run sudo",
+                FilesError::SudoNeedsTerminal,
+            ),
+            (
+                "sudo: no askpass program specified",
+                FilesError::SudoNeedsTerminal,
+            ),
+            // sudo-rs
+            (
+                "sudo: authentication failed, try again.",
+                FilesError::SudoPasswordRejected,
+            ),
+            (
+                "sudo: incorrect authentication attempt",
+                FilesError::SudoPasswordRejected,
+            ),
+            (
+                "sudo: authentication required but not attempted",
+                FilesError::SudoPasswordRejected,
+            ),
+            (
+                "sudo: interactive authentication is required",
+                FilesError::SudoNeedsTerminal,
+            ),
+            (
+                "sudo: interaction is required",
+                FilesError::SudoNeedsTerminal,
+            ),
+            // A refusal of the account itself: no password would help.
+            ("sudo: i'm afraid i can't do that", FilesError::SudoFailed),
+            (
+                "user is not allowed to authenticate as root",
+                FilesError::SudoFailed,
+            ),
+            ("user is not in the sudoers file", FilesError::SudoFailed),
+            ("", FilesError::SudoFailed),
+        ];
+        for (said, expected) in table {
+            assert_eq!(classify(Some(AUTHENTICATION), said), *expected, "{said}");
+        }
+        // The words only count for an authentication: another status keeps its meaning.
+        assert_eq!(
+            classify(Some(PATH_LINK), "sorry, try again"),
+            FilesError::SudoPathLink
+        );
+    }
+
+    /// Each refusal of the root side's checks has an error of its own.
+    #[test]
+    fn each_refusal_of_the_root_side_has_its_own_error() {
+        let table = [
+            (PATH_LINK, FilesError::SudoPathLink),
+            (HARD_LINK, FilesError::SudoHardLink),
+            (SPECIAL_FILE, FilesError::SudoSpecialFile),
+            (MOUNT_POINT, FilesError::SudoMountPoint),
+            (CHANGED_DURING, FilesError::SudoChangedDuring),
+        ];
+        for (status, expected) in table {
+            assert_eq!(classify(Some(status), ""), expected, "{status}");
+        }
+        assert_eq!(classify(None, ""), FilesError::SudoFailed);
+        assert_eq!(classify(Some(1), ""), FilesError::SudoFailed);
     }
 }
