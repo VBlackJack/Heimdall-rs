@@ -17,23 +17,26 @@
 //! Credential Guard required before an embedded RDP session, as the C# gate: an embedded
 //! desktop waits for the check, opens while Credential Guard runs and is refused otherwise,
 //! said once for a batch, before Windows Hello is asked. Remote Desktop Connection, an RD
-//! Gateway profile included, is not concerned. The answers are given here: `PowerShell`
-//! never runs.
+//! Gateway profile included, is held to it as a tab is, as the C# does since its commit
+//! 695eec82. The answers are given here: `PowerShell` never runs.
 
 use std::path::Path;
 
 use heimdall_app::credential_guard::{Failure, Status};
+use heimdall_app::mstsc_driver::MstscRouteEvent;
 use heimdall_app::windows_hello::HelloRefusal;
 use heimdall_app::{
     Announcement, App, AppConfig, ConnectionEvent, Effect, Message, Notice, QuickResult,
-    SelectionMessage, SettingsMessage, SystemCredentials, TabId, UiError,
+    SelectionMessage, SettingsMessage, SystemCredentials, TabId, TunnelMessage, UiError,
 };
 use heimdall_core::profile::{
-    Forwards, ProfileId, RdpExtras, RdpMode, RdpOptions, RdpProfile, SshProfile,
+    Forwards, ProfileId, RdpExtras, RdpMode, RdpOptions, RdpProfile, SshGateway, SshProfile,
 };
 use heimdall_core::store::ProfileStore;
-use heimdall_ssh::AgentSource;
+use heimdall_ssh::{AgentSource, PublicKey};
 use heimdall_term::GridSize;
+
+const HOST_KEY: &str = include_str!("../../heimdall-ssh/tests/fixtures/hostkeys/host-ed25519.pub");
 
 fn rdp(id: &str, external: bool, rd_gateway: Option<&str>) -> RdpProfile {
     RdpProfile {
@@ -96,11 +99,25 @@ fn app(dir: &Path) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge([ssh("b")]);
+    store.merge_gateways(vec![SshGateway {
+        id: ProfileId::new("gw"),
+        name: "Gateway".to_owned(),
+        host: "gw.lab".to_owned(),
+        port: 22,
+        username: Some("jump".to_owned()),
+        key_path: None,
+        parent: None,
+    }]);
     store.merge_rdp([
         rdp("a", false, None),
         rdp("c", false, None),
         rdp("mstsc", true, None),
         rdp("rdg", false, Some("rdg.example")),
+        // Remote Desktop Connection through the SSH gateway "gw".
+        RdpProfile {
+            gateway: Some(ProfileId::new("gw")),
+            ..rdp("routed", true, None)
+        },
     ]);
     store.save().expect("save");
     App::new(AppConfig {
@@ -321,9 +338,30 @@ fn a_batch_is_refused_with_one_notice_whatever_opens_between() {
 }
 
 #[test]
-fn remote_desktop_connection_and_an_rd_gateway_are_not_held() {
+fn remote_desktop_connection_and_an_rd_gateway_are_held_like_a_tab() {
+    // Known not to run: refused at once, nothing launched, the reason said. Each on a new
+    // application: the status bar does not repeat a notice told twice in a row.
+    let held = |message: Message| {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut app = answered(dir.path(), Status::Inactive);
+        assert!(app.update(message).is_empty());
+        assert_eq!(refusals(&app), 1);
+    };
+    held(Message::OpenRdp(ProfileId::new("mstsc")));
+    held(Message::OpenRdp(ProfileId::new("rdg")));
+    held(Message::OpenRdpWith {
+        id: ProfileId::new("a"),
+        mode: RdpMode::External,
+    });
+    // An external profile opened in a tab this once is held to it too.
+    held(Message::OpenRdpWith {
+        id: ProfileId::new("mstsc"),
+        mode: RdpMode::Embedded,
+    });
+
+    // Running: Remote Desktop Connection and the RD Gateway launch.
     let dir = tempfile::tempdir().expect("dir");
-    let mut app = answered(dir.path(), Status::Inactive);
+    let mut app = answered(dir.path(), Status::Active);
     assert!(launches_mstsc(&open(&mut app, "mstsc")));
     assert!(launches_mstsc(&open(&mut app, "rdg")), "opens in mstsc");
     assert!(launches_mstsc(&app.update(Message::OpenRdpWith {
@@ -331,15 +369,76 @@ fn remote_desktop_connection_and_an_rd_gateway_are_not_held() {
         mode: RdpMode::External,
     })));
     assert_eq!(refusals(&app), 0);
-    // An external profile opened in a tab this once is held to it.
+
+    // Not known yet: held for the one check, then launched or refused.
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = required(dir.path());
+    assert!(open(&mut app, "mstsc").is_empty(), "waits for the check");
+    assert!(launches_mstsc(
+        &app.update(Message::CredentialGuard(Status::Active))
+    ));
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = required(dir.path());
+    assert!(open(&mut app, "rdg").is_empty());
     assert!(
-        app.update(Message::OpenRdpWith {
-            id: ProfileId::new("mstsc"),
-            mode: RdpMode::Embedded,
-        })
-        .is_empty()
+        app.update(Message::CredentialGuard(Status::Inactive))
+            .is_empty()
     );
     assert_eq!(refusals(&app), 1);
+}
+
+/// The launch of `routed` through its SSH gateway opened with the setting off, the
+/// gateway's unknown key shown, and the setting then turned on; returns the application and
+/// the effects of the user trusting the key.
+fn trusted_key_after(dir: &Path, status: Option<Status>) -> (App, Vec<Effect>) {
+    let mut app = app(dir);
+    let effects = open(&mut app, "routed");
+    let [Effect::OpenMstscRoute { id, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let id = *id;
+    let key = PublicKey::from_openssh(HOST_KEY.trim()).expect("key");
+    app.update(Message::MstscRoute {
+        id,
+        event: MstscRouteEvent::Route(ConnectionEvent::UnknownHostKey {
+            host: "gw.lab".to_owned(),
+            port: 22,
+            fingerprint: "SHA256:x".to_owned(),
+            key: std::sync::Arc::new(key),
+        }),
+    });
+    assert!(checks(&app.update(Message::Settings(
+        SettingsMessage::RequireCredentialGuard(true)
+    ))));
+    if let Some(status) = status {
+        assert!(app.update(Message::CredentialGuard(status)).is_empty());
+    }
+    let effects = app.update(Message::Tunnel(TunnelMessage::TrustKeyOnce));
+    (app, effects)
+}
+
+#[test]
+fn a_launch_tried_again_once_the_gateway_key_is_trusted_does_not_walk_round_the_gate() {
+    // The setting came on while the dialog was open and nothing answered yet: refused.
+    let dir = tempfile::tempdir().expect("dir");
+    let (app, effects) = trusted_key_after(dir.path(), None);
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(refusals(&app), 1);
+
+    // Known not to run: refused.
+    let dir = tempfile::tempdir().expect("dir");
+    let (app, effects) = trusted_key_after(dir.path(), Some(Status::Inactive));
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(refusals(&app), 1);
+
+    // Running: the route is tried again.
+    let dir = tempfile::tempdir().expect("dir");
+    let (app, effects) = trusted_key_after(dir.path(), Some(Status::Active));
+    assert!(
+        matches!(effects.as_slice(), [Effect::OpenMstscRoute { .. }]),
+        "{effects:?}"
+    );
+    assert_eq!(refusals(&app), 0);
 }
 
 /// A desktop of `a` opened then failed with `error`, before the setting was on.

@@ -103,6 +103,17 @@ impl App {
         profile: RdpProfile,
         gateway: ProfileId,
     ) -> Vec<Effect> {
+        // Re-run after a gateway's key was trusted, the dialog long after the gate let the
+        // open message through: never a way round "Require Credential Guard". Not running
+        // when the setting was turned on meanwhile; the first run passed the gate already.
+        if self.credential_guard_needed() {
+            log::warn!(
+                "RDP launch blocked: Credential Guard not running or not verifiable for {}",
+                profile.name
+            );
+            self.tell(Notice::CredentialGuardRequired);
+            return Vec::new();
+        }
         let route = match self.store.route(Some(&gateway)) {
             Ok(route) => route,
             Err(error) => {
