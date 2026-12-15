@@ -670,9 +670,9 @@ pub struct Settings {
     pub rdp_default_width: u32,
     /// Height of that desktop, as the C# `DefaultResolutionHeight`, within the same range.
     pub rdp_default_height: u32,
-    /// An embedded RDP session opens only while Credential Guard runs on this computer, as
-    /// the C# `RequireCredentialGuard`: off unless chosen. Remote Desktop Connection's own
-    /// window is not concerned.
+    /// Every RDP session, embedded or in Remote Desktop Connection (an RD Gateway included),
+    /// opens only while Credential Guard runs on this computer, as the C#
+    /// `RequireCredentialGuard` since 695eec82: off unless chosen.
     pub require_credential_guard: bool,
     /// The built-in RDP client offers bulk compression to the server, when the profile in
     /// effect asks for it: on by default ([`BUILTIN_RDP_COMPRESSION_DEFAULT`]), turned off
