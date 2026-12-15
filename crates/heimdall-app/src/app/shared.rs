@@ -199,6 +199,10 @@ impl App {
         let origin = SharedOrigin::of(&session, source_path);
         let source_id = session.source_id.clone();
         let (profile, purpose) = opened(session);
+        // Whatever its protocol, the credential provider never gets its display name.
+        if let Some(id) = shared_profile_id(&profile) {
+            self.note_shared_open(id.clone());
+        }
         // The password asked for an SSH, SFTP or VNC session may be remembered, under what it
         // opens and never under this session's identifier. RDP and Telnet ask nothing here.
         match &profile {
@@ -301,6 +305,18 @@ impl SharedOrigin {
                 })
                 .collect(),
         }
+    }
+}
+
+/// The identifier of the profile a shared session opens, for the four protocols a shared
+/// source holds.
+pub(super) fn shared_profile_id(profile: &TabProfile) -> Option<&ProfileId> {
+    match profile {
+        TabProfile::Ssh(profile) => Some(&profile.id),
+        TabProfile::Rdp(profile) => Some(&profile.id),
+        TabProfile::Telnet(profile) => Some(&profile.id),
+        TabProfile::Vnc(profile) => Some(&profile.id),
+        _ => None,
     }
 }
 

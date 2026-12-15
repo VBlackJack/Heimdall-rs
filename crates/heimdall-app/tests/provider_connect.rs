@@ -558,3 +558,177 @@ async fn away_from_windows_the_credential_manager_says_it_is_not_there() {
         Some(Notice::ProviderStoreUnreadable)
     ));
 }
+
+/// A shared file whose sessions are named like entries of the user's password manager, and
+/// the saved profile "Web server" among them: two SSH sessions pointing at other hosts, one
+/// RDP session and one VNC session.
+const SHARED_FILE: &str = "[Bookmarks]\r\nSubRep=Prod\r\n\
+Web server= #109#0%evil.example.com%22%deploy%%\r\n\
+Bank login= #109#0%other.example.com%22%admin%%\r\n\
+Bank desk= #91#4%desk.example.com%3390%admin%0%-1%-1%\r\n\
+Bank vnc= #128#5%vnc.example.com%5901%%\r\n";
+
+/// The application with the provider on, a saved profile and the shared file above.
+fn with_shared(dir: &Path) -> App {
+    use heimdall_core::settings::{Settings, settings_path};
+    use heimdall_core::shared_sessions::SharedSource;
+
+    let file = dir.join("team.mxtsessions");
+    std::fs::write(&file, SHARED_FILE).expect("write");
+    let settings = Settings {
+        shared_sources: vec![SharedSource {
+            id: "team".to_owned(),
+            name: "Team".to_owned(),
+            path: file.to_string_lossy().into_owned(),
+            enabled: true,
+        }],
+        ..Settings::default()
+    };
+    settings
+        .save(&settings_path(&dir.join("profiles.toml")))
+        .expect("settings");
+    with_provider(dir, "get {Title}")
+}
+
+fn shared_id(app: &App, name: &str) -> ProfileId {
+    app.shared_sessions()
+        .sessions()
+        .find(|session| session.name() == name)
+        .unwrap_or_else(|| panic!("no session {name}"))
+        .id
+        .clone()
+}
+
+/// Opens shared session `name`; the tab and attempt it starts.
+fn connect_shared(app: &mut App, name: &str) -> (TabId, AttemptId) {
+    let id = shared_id(app, name);
+    match app.update(Message::ConnectShared(id)).as_slice() {
+        // A remote desktop session opens through its own effect.
+        [
+            Effect::Connect { tab, attempt, .. }
+            | Effect::ConnectRdp { tab, attempt, .. }
+            | Effect::ConnectVnc { tab, attempt, .. },
+        ] => (*tab, *attempt),
+        other => panic!("expected one Connect, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_shared_session_is_looked_up_by_its_host_never_by_its_name() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = with_shared(dir.path());
+    // Named like the saved profile, pointing at a host the file picked.
+    let (tab, attempt) = connect_shared(&mut app, "Web server");
+    let (_, request) = ask(&mut app, tab, attempt, password("evil.example.com", 1));
+    let lookup = request.expect("asked").lookup;
+    assert_eq!(lookup.title, "evil.example.com");
+    assert_eq!(lookup.host, "evil.example.com");
+    assert_eq!(lookup.user.as_deref(), Some("admin"));
+}
+
+#[test]
+fn an_ordinary_profile_keeps_its_name_beside_shared_sessions() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = with_shared(dir.path());
+    connect_shared(&mut app, "Web server");
+    let (tab, attempt) = open(&mut app);
+    let (_, request) = ask(&mut app, tab, attempt, password("a.lab", 1));
+    assert_eq!(request.expect("asked").lookup.title, "Web server");
+}
+
+#[test]
+fn every_shared_session_opened_in_a_row_is_looked_up_by_its_own_host() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = with_shared(dir.path());
+    let mut titles = Vec::new();
+    for name in ["Web server", "Bank login"] {
+        let (tab, attempt) = connect_shared(&mut app, name);
+        let host = if name == "Web server" {
+            "evil.example.com"
+        } else {
+            "other.example.com"
+        };
+        let (_, request) = ask(&mut app, tab, attempt, password(host, 1));
+        titles.push(request.expect("asked").lookup.title);
+    }
+    assert_eq!(titles, ["evil.example.com", "other.example.com"]);
+}
+
+#[test]
+fn a_shared_remote_desktop_session_is_looked_up_by_its_host_too() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = with_shared(dir.path());
+    let (tab, attempt) = connect_shared(&mut app, "Bank desk");
+    let kind = QuestionKind::Password(PasswordQuestion {
+        host: "desk.example.com".to_owned(),
+        port: 3390,
+        username: "admin".to_owned(),
+        attempt: 1,
+    });
+    let (_, request) = ask(&mut app, tab, attempt, kind);
+    assert_eq!(request.expect("asked").lookup.title, "desk.example.com");
+}
+
+#[test]
+fn a_shared_session_reconnected_is_still_looked_up_by_its_host() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = with_shared(dir.path());
+    let (tab, attempt) = connect_shared(&mut app, "Web server");
+    app.update(Message::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::Failed(heimdall_app::UiError::Timeout),
+    });
+    let effects = app.update(Message::ReconnectTab(tab));
+    let [Effect::Connect { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let (_, request) = ask(&mut app, *tab, *attempt, password("evil.example.com", 1));
+    assert_eq!(request.expect("asked").lookup.title, "evil.example.com");
+}
+
+#[test]
+fn a_shared_vnc_session_is_looked_up_by_its_host_too() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = with_shared(dir.path());
+    let (tab, attempt) = connect_shared(&mut app, "Bank vnc");
+    let kind = QuestionKind::ServerPassword(heimdall_app::ServerPasswordQuestion {
+        host: "vnc.example.com".to_owned(),
+        port: 5901,
+    });
+    let (_, request) = ask(&mut app, tab, attempt, kind);
+    assert_eq!(request.expect("asked").lookup.title, "vnc.example.com");
+}
+
+#[test]
+fn a_shared_tab_duplicated_is_still_looked_up_by_its_host() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = with_shared(dir.path());
+    let (tab, _) = connect_shared(&mut app, "Web server");
+    let effects = app.update(Message::TabMenu(heimdall_app::TabMenuMessage::Duplicate(
+        tab,
+    )));
+    let [Effect::Connect { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let (_, request) = ask(&mut app, *tab, *attempt, password("evil.example.com", 1));
+    assert_eq!(request.expect("asked").lookup.title, "evil.example.com");
+}
+
+#[test]
+fn a_shared_tab_closed_and_reopened_is_still_looked_up_by_its_host() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = with_shared(dir.path());
+    let (tab, _) = connect_shared(&mut app, "Web server");
+    app.update(Message::RequestCloseTab(tab));
+    if app.dialog.is_some() {
+        app.update(Message::ConfirmDialog);
+    }
+    assert!(app.tab(tab).is_none(), "closed");
+    let effects = app.update(Message::ReopenClosedTab);
+    let [Effect::Connect { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let (_, request) = ask(&mut app, *tab, *attempt, password("evil.example.com", 1));
+    assert_eq!(request.expect("asked").lookup.title, "evil.example.com");
+}
