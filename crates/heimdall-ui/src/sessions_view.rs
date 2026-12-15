@@ -103,11 +103,14 @@ pub async fn parse_file(path: PathBuf) -> Result<Parsed, String> {
 fn describe(error: ExpandError) -> String {
     match error {
         ExpandError::Unreadable { path, reason } => format!("{}: {reason}", path.display()),
-        ExpandError::TooLarge { path, limit } => fl!(
-            "ui-openssh-too-large",
-            path = path.display().to_string(),
-            limit = limit / BYTES_PER_MIB
-        ),
+        ExpandError::TooLarge { path, limit } => {
+            let mebibytes = limit / BYTES_PER_MIB;
+            fl!(
+                "ui-openssh-too-large",
+                path = path.display().to_string(),
+                limit = mebibytes
+            )
+        }
     }
 }
 

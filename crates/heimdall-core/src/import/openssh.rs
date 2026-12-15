@@ -222,115 +222,43 @@ pub fn parse(contents: &str, home: Option<&Path>) -> Parsed {
 /// Reads `items`, the lines of one file or of a file and the files it includes.
 #[must_use]
 pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -> Parsed {
-    let mut diagnostics = Vec::new();
-    let mut blocks = Vec::new();
-    let mut seen = HashSet::new();
-    let mut current: Option<Block> = None;
-    let mut in_match = false;
+    let mut reader = Reader {
+        home,
+        diagnostics: Vec::new(),
+        blocks: Vec::new(),
+        seen: HashSet::new(),
+        current: None,
+        in_match: false,
+    };
     // Where each line is in the stream, to say what was found in the order it was read.
     let mut positions: HashMap<(Option<Arc<str>>, usize), usize> = HashMap::new();
-    let say = |diagnostics: &mut Vec<Diagnostic>, level, line, code, context: Option<&str>| {
-        diagnostics.push(Diagnostic {
-            level,
-            file: None,
-            line,
-            code,
-            context: context.map(str::to_owned),
-        });
-    };
     for (position, item) in items.into_iter().enumerate() {
-        let (file, line, raw) = match item {
+        match item {
             Item::ScopeEnd => {
-                blocks.extend(current.take());
-                in_match = false;
-                continue;
+                reader.blocks.extend(reader.current.take());
+                reader.in_match = false;
             }
             Item::Diagnostic(diagnostic) => {
                 let key = (diagnostic.file.as_deref().map(Arc::from), diagnostic.line);
                 positions.entry(key).or_insert(position);
-                diagnostics.push(diagnostic);
-                continue;
+                reader.diagnostics.push(diagnostic);
             }
-            Item::Line { file, line, text } => (file, line, text),
-        };
-        positions.entry((file.clone(), line)).or_insert(position);
-        let before = diagnostics.len();
-        'line: {
-            let Some((directive, value, quoted)) = split_directive(strip_comment(&raw).trim())
-            else {
-                break 'line;
-            };
-            // Matched whatever its case; named as written.
-            let keyword = directive.to_ascii_lowercase();
-            if in_match {
-                match keyword.as_str() {
-                    "host" => in_match = false,
-                    "match" => {
-                        say(
-                            &mut diagnostics,
-                            Level::Warning,
-                            line,
-                            Code::MatchBlockIgnored,
-                            None,
-                        );
-                        break 'line;
-                    }
-                    _ => break 'line,
+            Item::Line { file, line, text } => {
+                positions.entry((file.clone(), line)).or_insert(position);
+                let before = reader.diagnostics.len();
+                reader.read(file.as_ref(), line, &text);
+                for diagnostic in &mut reader.diagnostics[before..] {
+                    diagnostic.file = file.as_deref().map(str::to_owned);
                 }
             }
-            match keyword.as_str() {
-                "host" => {
-                    blocks.extend(current.take());
-                    current =
-                        host_block(&value, line, &mut diagnostics, &mut seen).map(|block| Block {
-                            file: file.clone(),
-                            ..block
-                        });
-                }
-                "match" => {
-                    blocks.extend(current.take());
-                    say(
-                        &mut diagnostics,
-                        Level::Warning,
-                        line,
-                        Code::MatchBlockIgnored,
-                        None,
-                    );
-                    in_match = true;
-                }
-                "include" => say(
-                    &mut diagnostics,
-                    Level::Warning,
-                    line,
-                    Code::IncludeIgnored,
-                    Some(&value),
-                ),
-                _ => match current.as_mut() {
-                    Some(block) => {
-                        apply(
-                            block,
-                            &directive,
-                            value,
-                            quoted,
-                            home,
-                            line,
-                            &mut diagnostics,
-                        );
-                    }
-                    None => say(
-                        &mut diagnostics,
-                        Level::Info,
-                        line,
-                        Code::UnknownDirectiveIgnored,
-                        Some(&directive),
-                    ),
-                },
-            }
-        }
-        for diagnostic in &mut diagnostics[before..] {
-            diagnostic.file = file.as_deref().map(str::to_owned);
         }
     }
+    let Reader {
+        mut diagnostics,
+        mut blocks,
+        current,
+        ..
+    } = reader;
     blocks.extend(current);
     let candidates = candidates(&blocks, &mut diagnostics);
     // Said in the order read, whenever each was found.
@@ -341,6 +269,82 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
     Parsed {
         candidates,
         diagnostics,
+    }
+}
+
+/// What reading the lines has found so far.
+struct Reader<'a> {
+    home: Option<&'a Path>,
+    diagnostics: Vec<Diagnostic>,
+    blocks: Vec<Block>,
+    seen: HashSet<String>,
+    current: Option<Block>,
+    in_match: bool,
+}
+
+impl Reader<'_> {
+    fn say(&mut self, level: Level, line: usize, code: Code, context: Option<&str>) {
+        self.diagnostics.push(Diagnostic {
+            level,
+            file: None,
+            line,
+            code,
+            context: context.map(str::to_owned),
+        });
+    }
+
+    /// One line, `file` being where it is.
+    fn read(&mut self, file: Option<&Arc<str>>, line: usize, raw: &str) {
+        let Some((directive, value, quoted)) = split_directive(strip_comment(raw).trim()) else {
+            return;
+        };
+        // Matched whatever its case; named as written.
+        let keyword = directive.to_ascii_lowercase();
+        if self.in_match {
+            match keyword.as_str() {
+                "host" => self.in_match = false,
+                "match" => {
+                    self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
+                    return;
+                }
+                _ => return,
+            }
+        }
+        match keyword.as_str() {
+            "host" => {
+                self.blocks.extend(self.current.take());
+                self.current =
+                    host_block(&value, line, &mut self.diagnostics, &mut self.seen).map(|block| {
+                        Block {
+                            file: file.cloned(),
+                            ..block
+                        }
+                    });
+            }
+            "match" => {
+                self.blocks.extend(self.current.take());
+                self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
+                self.in_match = true;
+            }
+            "include" => self.say(Level::Warning, line, Code::IncludeIgnored, Some(&value)),
+            _ => match self.current.as_mut() {
+                Some(block) => apply(
+                    block,
+                    &directive,
+                    value,
+                    quoted,
+                    self.home,
+                    line,
+                    &mut self.diagnostics,
+                ),
+                None => self.say(
+                    Level::Info,
+                    line,
+                    Code::UnknownDirectiveIgnored,
+                    Some(&directive),
+                ),
+            },
+        }
     }
 }
 

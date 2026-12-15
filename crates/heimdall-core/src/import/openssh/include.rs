@@ -171,7 +171,7 @@ enum Included {
 struct Expander {
     root_dir: PathBuf,
     home: Option<PathBuf>,
-    trusted_uid: Option<u32>,
+    trusted_uid: u32,
     /// The files being read, to stop a cycle.
     active: HashSet<String>,
     files: usize,
@@ -501,27 +501,28 @@ fn is_link(meta: &fs::Metadata) -> bool {
 }
 
 #[cfg(unix)]
-fn owner(meta: &fs::Metadata) -> Option<u32> {
+fn owner(meta: &fs::Metadata) -> u32 {
     use std::os::unix::fs::MetadataExt as _;
-    Some(meta.uid())
+    meta.uid()
 }
 
+/// No owner is checked off Unix.
 #[cfg(not(unix))]
-fn owner(_meta: &fs::Metadata) -> Option<u32> {
-    None
+fn owner(_meta: &fs::Metadata) -> u32 {
+    0
 }
 
 /// Whether a file is one OpenSSH reads: its owner is root or the user, and neither group
 /// nor others can write it.
 #[cfg(unix)]
-fn secure(meta: &fs::Metadata, trusted: Option<u32>) -> bool {
+fn secure(meta: &fs::Metadata, trusted: u32) -> bool {
     use std::os::unix::fs::MetadataExt as _;
-    let owned = meta.uid() == ROOT_UID || trusted.is_none_or(|uid| meta.uid() == uid);
+    let owned = meta.uid() == ROOT_UID || meta.uid() == trusted;
     owned && meta.mode() & GROUP_OTHERS_WRITE == 0
 }
 
 #[cfg(not(unix))]
-fn secure(_meta: &fs::Metadata, _trusted: Option<u32>) -> bool {
+fn secure(_meta: &fs::Metadata, _trusted: u32) -> bool {
     true
 }
 
@@ -568,13 +569,12 @@ fn glob_match(pattern: &[char], name: &[char]) -> bool {
                         n += 1;
                         continue;
                     }
-                    Some((false, _)) => {}
                     None if name[n] == '[' => {
                         p += 1;
                         n += 1;
                         continue;
                     }
-                    None => {}
+                    _ => {}
                 },
                 c if c != '?' && c != '[' && n < name.len() && c == name[n] => {
                     p += 1;

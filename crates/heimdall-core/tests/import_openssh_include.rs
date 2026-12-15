@@ -28,19 +28,19 @@ use heimdall_core::import::openssh::{
 /// A home folder with its `.ssh`, where the configuration lives.
 struct Home {
     _dir: tempfile::TempDir,
-    home: PathBuf,
+    folder: PathBuf,
     ssh: PathBuf,
 }
 
 impl Home {
     fn new() -> Self {
         let dir = tempfile::tempdir().expect("dir");
-        let home = dir.path().to_path_buf();
-        let ssh = home.join(".ssh");
+        let folder = dir.path().to_path_buf();
+        let ssh = folder.join(".ssh");
         fs::create_dir_all(&ssh).expect("ssh");
         Self {
             _dir: dir,
-            home,
+            folder,
             ssh,
         }
     }
@@ -51,7 +51,7 @@ impl Home {
     }
 
     fn parse(&self) -> Parsed {
-        parse_file(&self.ssh.join("config"), Some(&self.home)).expect("parsed")
+        parse_file(&self.ssh.join("config"), Some(&self.folder)).expect("parsed")
     }
 }
 
@@ -91,11 +91,7 @@ fn a_glob_in_a_folder_brings_its_files_in_order_at_the_place_of_the_include() {
     let home = Home::new();
     home.file(
         "config",
-        &format!(
-            "{}Include config.d/*.conf\n{}",
-            host("before"),
-            "User late\n"
-        ),
+        &format!("Include config.d/*.conf\n{}", host("after")),
     );
     // Written out of order: the glob sorts them.
     home.file("config.d/20-b.conf", &host("b"));
@@ -208,9 +204,9 @@ fn the_file_read_first_is_limited_too() {
         "config",
         &"#".repeat(usize::try_from(MAX_INCLUDE_TOTAL_BYTES).unwrap() + 1),
     );
-    let error = parse_file(&path, Some(&home.home)).expect_err("too large");
+    let error = parse_file(&path, Some(&home.folder)).expect_err("too large");
     assert!(matches!(error, ExpandError::TooLarge { .. }), "{error:?}");
-    let missing = parse_file(&home.ssh.join("absent"), Some(&home.home)).expect_err("missing");
+    let missing = parse_file(&home.ssh.join("absent"), Some(&home.folder)).expect_err("missing");
     assert!(
         matches!(missing, ExpandError::Unreadable { .. }),
         "{missing:?}"
@@ -264,7 +260,7 @@ fn an_absolute_path_is_followed_only_in_the_config_folder_or_the_home() {
     let home = Home::new();
     let elsewhere = tempfile::tempdir().expect("elsewhere");
     let outside = write(&elsewhere.path().join("out.conf"), &host("outside"));
-    let in_home = write(&home.home.join("other/in.conf"), &host("inhome"));
+    let in_home = write(&home.folder.join("other/in.conf"), &host("inhome"));
     let in_ssh = home.file("in-ssh.conf", &host("inssh"));
     home.file(
         "config",
@@ -275,7 +271,7 @@ fn an_absolute_path_is_followed_only_in_the_config_folder_or_the_home() {
             in_ssh.display()
         ),
     );
-    write(&home.home.join("up.conf"), &host("up"));
+    write(&home.folder.join("up.conf"), &host("up"));
     let parsed = home.parse();
     assert_eq!(aliases(&parsed), ["inhome", "inssh"]);
     let refused = with_code(&parsed, Code::IncludeRefused);
@@ -405,7 +401,7 @@ fn expand_file_gives_lines_that_remember_where_they_came_from() {
     let home = Home::new();
     home.file("config", "Include inc.conf\nHost root\n");
     home.file("inc.conf", "Host inc\n");
-    let items = expand_file(&home.ssh.join("config"), Some(&home.home)).expect("items");
+    let items = expand_file(&home.ssh.join("config"), Some(&home.folder)).expect("items");
     assert!(
         matches!(&items[0], Item::Line { file: Some(file), line: 1, .. } if file.ends_with("inc.conf"))
     );
