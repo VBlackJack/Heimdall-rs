@@ -113,20 +113,197 @@ pub fn visible_line(text: &str) -> String {
     written_out(text, true)
 }
 
-/// `text` with every character that would not show as itself written out, tabs kept when
-/// `keep_tabs`.
-fn written_out(text: &str, keep_tabs: bool) -> String {
-    let mut shown = String::with_capacity(text.len());
-    for c in text.chars() {
-        let hidden = !(keep_tabs && c == '\t')
-            && (c.is_control() || (c.is_whitespace() && c != ' ') || is_invisible(c));
-        if hidden {
-            let _ = write!(shown, "\\u{{{:04X}}}", u32::from(c));
-        } else {
-            shown.push(c);
+/// The longest run of plain spaces written as it is; a longer run is written out, as the C#
+/// `UntrustedText.MaxPlainSpaceRun`, so a wide gap cannot push text out of sight.
+const MAX_PLAIN_SPACE_RUN: usize = 16;
+
+/// The longest run of one escaped character written one escape at a time; a longer run is
+/// written once with its count, `\u{0020*300}` (the C# `MaxRepeatedEscapesWrittenOut`).
+const MAX_REPEATED_ESCAPES_WRITTEN_OUT: usize = 3;
+
+/// Separates the code point of an escape from its repeat count.
+const REPEAT_SEPARATOR: char = '*';
+
+/// Characters that draw nothing yet are letters or marks: combining grapheme joiner, Hangul
+/// fillers, Khmer inherent vowels, Mongolian variation selectors, the braille blank, the
+/// Khitan small script filler, the musical null notehead. The list is the C#'s; unassigned code
+/// points are not covered (that needs a Unicode table).
+const INVISIBLE_LETTERS: [char; 14] = [
+    '\u{034F}',
+    '\u{115F}',
+    '\u{1160}',
+    '\u{17B4}',
+    '\u{17B5}',
+    '\u{180B}',
+    '\u{180C}',
+    '\u{180D}',
+    '\u{180F}',
+    '\u{2800}',
+    '\u{3164}',
+    '\u{FFA0}',
+    '\u{16FE4}',
+    '\u{1D159}',
+];
+
+/// The ASCII characters a variation selector may follow: the bases of an emoji keycap sequence.
+const KEYCAP_BASES: &str = "0123456789#*";
+
+/// What a character written as it is offers a variation selector that follows it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BaseKind {
+    /// Nothing: a space, an escape, a combining mark, a selector, an ordinary ASCII character.
+    None,
+    /// A character a basic selector may follow (emoji, symbol, keycap base).
+    Basic,
+    /// An ideograph: a supplementary selector may follow as well.
+    Ideograph,
+}
+
+/// A basic variation selector (`FE00` to `FE0F`) or a supplementary one (`E0100` to `E01EF`).
+fn is_variation_selector(c: char) -> bool {
+    matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// Whether `c` is a combining mark (the main blocks), which no selector may follow.
+fn is_combining_mark(c: char) -> bool {
+    matches!(c,
+        '\u{0300}'..='\u{036F}'
+        | '\u{1AB0}'..='\u{1AFF}'
+        | '\u{1DC0}'..='\u{1DFF}'
+        | '\u{20D0}'..='\u{20FF}'
+        | '\u{FE20}'..='\u{FE2F}')
+}
+
+/// Whether `c` is an ideograph (the CJK blocks), the base of an ideographic variation sequence.
+fn is_ideograph(c: char) -> bool {
+    matches!(c,
+        '\u{3400}'..='\u{4DBF}'
+        | '\u{4E00}'..='\u{9FFF}'
+        | '\u{F900}'..='\u{FAFF}'
+        | '\u{20000}'..='\u{2FA1F}'
+        | '\u{30000}'..='\u{323AF}')
+}
+
+/// What a character shown as itself offers a variation selector that follows.
+fn base_kind(c: char) -> BaseKind {
+    if is_combining_mark(c) {
+        BaseKind::None
+    } else if is_ideograph(c) {
+        BaseKind::Ideograph
+    } else if !c.is_ascii() || KEYCAP_BASES.contains(c) {
+        BaseKind::Basic
+    } else {
+        BaseKind::None
+    }
+}
+
+/// Whether a variation selector `selector` may stay as it is behind `preceding`.
+fn selector_can_follow(preceding: BaseKind, selector: char) -> bool {
+    if u32::from(selector) >= 0xE0100 {
+        preceding == BaseKind::Ideograph
+    } else {
+        preceding != BaseKind::None
+    }
+}
+
+/// Builds the shown text: merges a run of one escaped character into a pending escape and
+/// remembers what the last piece offers a variation selector.
+struct VisibleWriter {
+    shown: String,
+    pending: Option<(char, usize)>,
+    preceding: BaseKind,
+}
+
+impl VisibleWriter {
+    fn new(capacity: usize) -> Self {
+        Self {
+            shown: String::with_capacity(capacity),
+            pending: None,
+            preceding: BaseKind::None,
         }
     }
-    shown
+
+    fn plain(&mut self, c: char, kind: BaseKind) {
+        self.flush();
+        self.shown.push(c);
+        self.preceding = kind;
+    }
+
+    fn escape(&mut self, c: char) {
+        self.preceding = BaseKind::None;
+        match &mut self.pending {
+            Some((pending, count)) if *pending == c => *count += 1,
+            _ => {
+                self.flush();
+                self.pending = Some((c, 1));
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        let Some((c, count)) = self.pending.take() else {
+            return;
+        };
+        if count <= MAX_REPEATED_ESCAPES_WRITTEN_OUT {
+            for _ in 0..count {
+                let _ = write!(self.shown, "\\u{{{:04X}}}", u32::from(c));
+            }
+        } else {
+            let _ = write!(
+                self.shown,
+                "\\u{{{:04X}{REPEAT_SEPARATOR}{count}}}",
+                u32::from(c)
+            );
+        }
+    }
+
+    fn finish(mut self) -> String {
+        self.flush();
+        self.shown
+    }
+}
+
+/// `text` with every character that would not show as itself written out, tabs kept when
+/// `keep_tabs`. As the C# `UntrustedText.MakeVisible`: the letters of [`INVISIBLE_LETTERS`] are
+/// written out, a variation selector only stays behind a base it can modify, a run of more than
+/// [`MAX_PLAIN_SPACE_RUN`] spaces is written out, and a long run of one escaped character is
+/// written once with its count. Nothing is cut.
+fn written_out(text: &str, keep_tabs: bool) -> String {
+    let mut writer = VisibleWriter::new(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == ' ' {
+            let mut run = 1;
+            while chars.next_if_eq(&' ').is_some() {
+                run += 1;
+            }
+            for _ in 0..run {
+                if run > MAX_PLAIN_SPACE_RUN {
+                    writer.escape(' ');
+                } else {
+                    writer.plain(' ', BaseKind::None);
+                }
+            }
+            continue;
+        }
+        let hidden = !(keep_tabs && c == '\t')
+            && (c.is_control()
+                || c.is_whitespace()
+                || is_invisible(c)
+                || INVISIBLE_LETTERS.contains(&c));
+        if hidden {
+            writer.escape(c);
+        } else if is_variation_selector(c) {
+            if selector_can_follow(writer.preceding, c) {
+                writer.plain(c, BaseKind::None);
+            } else {
+                writer.escape(c);
+            }
+        } else {
+            writer.plain(c, base_kind(c));
+        }
+    }
+    writer.finish()
 }
 
 /// The character that starts a terminal escape sequence.
@@ -291,6 +468,72 @@ mod tests {
         let long = "x".repeat(10_000) + "tail";
         assert!(visible_text(&long).ends_with("tail"), "nothing is cut");
         assert_eq!(visible_text(r#"C:\a b\x.exe "é""#), r#"C:\a b\x.exe "é""#);
+    }
+
+    #[test]
+    fn letters_that_draw_nothing_are_written_out() {
+        for c in [
+            '\u{034F}',
+            '\u{115F}',
+            '\u{1160}',
+            '\u{17B4}',
+            '\u{17B5}',
+            '\u{180B}',
+            '\u{180F}',
+            '\u{2800}',
+            '\u{3164}',
+            '\u{FFA0}',
+            '\u{16FE4}',
+            '\u{1D159}',
+        ] {
+            assert_eq!(
+                visible_text(&format!("a{c}b")),
+                format!("a\\u{{{:04X}}}b", u32::from(c))
+            );
+        }
+    }
+
+    #[test]
+    fn a_stray_variation_selector_is_written_out_but_an_emoji_one_stays() {
+        assert_eq!(visible_text("note\u{FE0F}pad.exe"), r"note\u{FE0F}pad.exe");
+        assert_eq!(visible_text("\u{2764}\u{FE0F}"), "\u{2764}\u{FE0F}");
+        assert_eq!(visible_text("1\u{FE0F}\u{20E3}"), "1\u{FE0F}\u{20E3}");
+        assert_eq!(visible_text("\u{FE0F}x"), r"\u{FE0F}x");
+        assert_eq!(visible_text("\u{4E00}\u{E0100}"), "\u{4E00}\u{E0100}");
+        assert_eq!(
+            visible_text("\u{2764}\u{E0100}"),
+            "\u{2764}\\u{E0100}",
+            "a supplementary selector needs an ideograph"
+        );
+    }
+
+    #[test]
+    fn a_long_run_of_spaces_is_written_out_with_its_count() {
+        let sixteen = " ".repeat(16);
+        assert_eq!(
+            visible_text(&format!("a{sixteen}b")),
+            format!("a{sixteen}b")
+        );
+        assert_eq!(
+            visible_text(&format!("a{}b", " ".repeat(17))),
+            r"a\u{0020*17}b"
+        );
+    }
+
+    #[test]
+    fn a_run_of_one_invisible_character_is_counted() {
+        assert_eq!(
+            visible_text("a\u{200B}\u{200B}\u{200B}b"),
+            r"a\u{200B}\u{200B}\u{200B}b"
+        );
+        assert_eq!(
+            visible_text(&format!("a{}b", "\u{200B}".repeat(4000))),
+            r"a\u{200B*4000}b"
+        );
+        assert_eq!(
+            visible_text("\u{200B}\u{200B}\u{200B}\u{200B}\u{200C}"),
+            r"\u{200B*4}\u{200C}"
+        );
     }
 
     #[test]
