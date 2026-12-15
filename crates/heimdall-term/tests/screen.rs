@@ -614,3 +614,30 @@ fn the_cursor_line_tail_joins_wrapped_rows_and_ignores_the_scroll_position() {
     term.feed(b"\r\nab");
     assert_eq!(term.cursor_line_tail(512), "ab");
 }
+
+#[test]
+fn the_cursor_line_tail_keeps_the_character_in_the_last_column() {
+    // "Kennwort:" is nine characters: the colon is in column 9 of ten, the cursor waits there.
+    let mut term = terminal(10, 3);
+    term.feed(b"Kennwort:");
+    term.feed(b"x");
+    assert_eq!(term.cursor_line_tail(512), "Kennwort:x");
+    let mut term = terminal(9, 3);
+    term.feed(b"Kennwort:");
+    assert_eq!(term.cursor_line_tail(512), "Kennwort:");
+    let mut term = terminal(10, 3);
+    term.feed(b"ab Kennwort:");
+    assert_eq!(term.cursor_line_tail(512), "ab Kennwort:");
+}
+
+#[test]
+fn the_cursor_line_tail_reads_wide_characters_once_even_wrapped_at_the_edge() {
+    let mut term = terminal(10, 3);
+    term.feed("\u{4e2d}\u{6587}ab".as_bytes());
+    assert_eq!(term.cursor_line_tail(512), "\u{4e2d}\u{6587}ab");
+    // A wide character that does not fit the last column goes to the next row and leaves a
+    // leading spacer behind: the row is joined without it.
+    let mut term = terminal(5, 3);
+    term.feed("abcd\u{4e2d}x".as_bytes());
+    assert_eq!(term.cursor_line_tail(512), "abcd\u{4e2d}x");
+}

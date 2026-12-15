@@ -837,7 +837,13 @@ impl Terminal {
         for line in first.0..=cursor.line.0 {
             let row = &grid[Line(line)];
             let end = if line == cursor.line.0 {
-                cursor.column.0.min(columns)
+                // A character in the last column leaves the cursor there, waiting to wrap:
+                // that character is before the cursor, not under it.
+                if grid.cursor.input_needs_wrap {
+                    (cursor.column.0 + 1).min(columns)
+                } else {
+                    cursor.column.0.min(columns)
+                }
             } else {
                 columns
             };

@@ -177,8 +177,9 @@ fn is_hidden_format(c: char) -> bool {
         .any(|(first, last)| (*first..=*last).contains(&c))
 }
 
-/// The code points no Unicode version has assigned (category Cn), found with the tables of
-/// the regex crate; they draw nothing, or whatever a later version gives them.
+/// The code points unassigned (category Cn) in the Unicode tables of the regex crate; they draw
+/// nothing, or whatever a later version gives them. Those tables may lag behind the standard
+/// library's, so a newly assigned character can be written out too: over-escaping is safe.
 static UNASSIGNED: std::sync::LazyLock<regex::Regex> =
     std::sync::LazyLock::new(|| regex::Regex::new(r"^\p{Cn}$").expect("a valid pattern"));
 
@@ -310,9 +311,9 @@ impl VisibleWriter {
 
 /// `text` with every character that would not show as itself written out, tabs kept when
 /// `keep_tabs`. As the C# `UntrustedText.MakeVisible`: the letters of [`INVISIBLE_LETTERS`] are
-/// written out, a variation selector only stays behind a base it can modify, a run of more than
-/// [`MAX_PLAIN_SPACE_RUN`] spaces is written out, and a long run of one escaped character is
-/// written once with its count. Nothing is cut.
+/// written out and a variation selector only stays behind a base it can modify; when
+/// `confirmation`, a run of more than [`MAX_PLAIN_SPACE_RUN`] spaces is written out too, and a
+/// long run of one escaped character is written once with its count. Nothing is cut.
 fn written_out(text: &str, keep_tabs: bool, confirmation: bool) -> String {
     let mut writer = VisibleWriter::new(text.len(), confirmation);
     let mut chars = text.chars().peekable();

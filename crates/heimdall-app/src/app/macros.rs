@@ -420,6 +420,15 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_ending_at_the_last_column_is_still_a_prompt() {
+        let mut term = Terminal::new(GridSize { cols: 9, rows: 4 }, TerminalConfig::default());
+        let mut recording = MacroRecording::new();
+        term.feed(b"Kennwort:");
+        recording.note_typed(b"secret\r", &term);
+        assert_eq!(recorded(&recording), "");
+    }
+
+    #[test]
     fn ctrl_c_and_ctrl_d_end_the_skipped_input() {
         for key in [b"\x03", b"\x04"] {
             let mut term = terminal();

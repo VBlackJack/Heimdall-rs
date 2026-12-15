@@ -2102,3 +2102,12 @@ fn a_terminal_line_asking_for_hidden_input_is_a_prompt() {
     // A prompt inside a match rejected for the letter before it is still found.
     assert!(is_hidden_input_prompt("xpassword passphrase:"));
 }
+
+#[test]
+fn a_very_long_line_is_read_by_its_end_only() {
+    let long = "password ".repeat(50_000);
+    assert!(!is_hidden_input_prompt(&long));
+    assert!(is_hidden_input_prompt(&format!("{long}Password: ")));
+    let multibyte = "\u{e9}".repeat(10_000);
+    assert!(is_hidden_input_prompt(&format!("{multibyte}Password: ")));
+}

@@ -204,6 +204,13 @@ pub fn shown_lines(text: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn aligned_spaces_of_a_report_are_kept_as_they_are() {
+        let aligned = format!("host{}up", " ".repeat(20));
+        assert_eq!(shown_lines(&aligned), [aligned]);
+        assert_eq!(shown_lines("a\u{200B}b"), [r"a\u{200B}b"]);
+    }
+
     #[tokio::test]
     async fn an_address_literal_is_not_looked_up() {
         assert_eq!(

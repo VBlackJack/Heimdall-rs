@@ -425,6 +425,10 @@ fn cap_input(text: &str, max_bytes: usize) -> (&str, bool) {
     (&text[start..], true)
 }
 
+/// How much of the end of a line [`is_hidden_input_prompt`] reads, in characters, as the C#
+/// `MacroRecordingBuffer.MaxLineTailChars`.
+pub const HIDDEN_INPUT_LINE_TAIL_CHARS: usize = 512;
+
 /// What asks for hidden input at the end of a terminal line: a password or passphrase word (also
 /// `pass phrase`, `pass-phrase`, and the French, German and Spanish ones), anything but a line
 /// break for up to 160 characters (`(empty for no passphrase)`, `for x.key`, `(again)`), then a
@@ -442,6 +446,16 @@ static HIDDEN_INPUT_PATTERN: std::sync::LazyLock<regex::Regex> =
 /// not an ASCII letter (the regex crate has no look-behind, so it is checked here).
 #[must_use]
 pub fn is_hidden_input_prompt(line: &str) -> bool {
+    // Only the end of a line can be a prompt, and the retry loop below would be quadratic on
+    // a long one: read the last characters only.
+    let line = match line
+        .char_indices()
+        .rev()
+        .nth(HIDDEN_INPUT_LINE_TAIL_CHARS - 1)
+    {
+        Some((start, _)) => &line[start..],
+        None => line,
+    };
     let mut from = 0;
     while let Some(found) = HIDDEN_INPUT_PATTERN.find_at(line, from) {
         let after_a_letter = line[..found.start()]
