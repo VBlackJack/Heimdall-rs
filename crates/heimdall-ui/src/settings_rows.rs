@@ -234,6 +234,7 @@ impl SettingRow {
             Self::PowerShellPolicy
             | Self::SessionLogging
             | Self::SftpAutoOpen
+            | Self::SftpCompanionWidth
             | Self::DockLocalBrowser => Some(Applies::NewSessions),
             Self::SshAgentPreference
             | Self::KeepAlive
@@ -482,6 +483,8 @@ pub enum SettingRow {
     SftpAutoOpen,
     /// The SFTP pane follows the shell's working folder.
     SftpFollow,
+    /// The share of the session area the SFTP pane takes.
+    SftpCompanionWidth,
     /// A local shell gets a file browser beside it.
     DockLocalBrowser,
     /// That browser follows the shell's working folder.
@@ -552,7 +555,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 81] = [
+    pub const ALL: [Self; 82] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -601,6 +604,7 @@ impl SettingRow {
         Self::SftpBrowser,
         Self::SftpAutoOpen,
         Self::SftpFollow,
+        Self::SftpCompanionWidth,
         Self::DockLocalBrowser,
         Self::LocalFollow,
         Self::X11ServerPath,
@@ -683,6 +687,7 @@ impl SettingRow {
             Self::SftpBrowser
             | Self::SftpAutoOpen
             | Self::SftpFollow
+            | Self::SftpCompanionWidth
             | Self::DockLocalBrowser
             | Self::LocalFollow => SettingsCard::Sftp,
             Self::X11ServerPath | Self::X11AutoStart => SettingsCard::X11,
@@ -752,6 +757,7 @@ impl SettingRow {
             Self::RdpKeepAlive => SessionField::RdpKeepAlive,
             Self::RdpDefaultWidth => SessionField::RdpDefaultWidth,
             Self::RdpDefaultHeight => SessionField::RdpDefaultHeight,
+            Self::SftpCompanionWidth => SessionField::SftpCompanionWidth,
             _ => return None,
         })
     }
@@ -785,6 +791,8 @@ impl SettingRow {
     pub fn number_enabled(self, settings: &Settings) -> bool {
         match self {
             Self::WindowsHelloGrace => settings.windows_hello.require_on_connect,
+            // As the C# `IsSftpCompanionWidthEditable`: the browser and its auto-open on.
+            Self::SftpCompanionWidth => settings.sftp_browser.auto_opens(),
             _ => true,
         }
     }
@@ -1518,6 +1526,7 @@ mod tests {
                 (SettingRow::KeepAlive, Applies::NewConnections),
                 (SettingRow::PuttyPath, Applies::NewConnections),
                 (SettingRow::SftpAutoOpen, Applies::NewSessions),
+                (SettingRow::SftpCompanionWidth, Applies::NewSessions),
                 (SettingRow::DockLocalBrowser, Applies::NewSessions),
                 (SettingRow::RdpConnectTimeout, Applies::NewConnections),
                 (SettingRow::RdpKeepAlive, Applies::NewConnections),
@@ -1569,6 +1578,49 @@ mod tests {
         assert!(!SettingRow::RdpResolutionPresets.is_modified(&settings));
         settings.rdp_resolution_presets = vec![(800, 600)];
         assert!(SettingRow::RdpResolutionPresets.is_modified(&settings));
+    }
+
+    #[test]
+    fn the_sftp_companion_width_is_a_number_enabled_with_the_browser_and_its_auto_open() {
+        let row = SettingRow::SftpCompanionWidth;
+        assert_eq!(row.session_field(), Some(SessionField::SftpCompanionWidth));
+        assert_eq!(row.card(), SettingsCard::Sftp);
+        assert_eq!(row.applies(), Some(Applies::NewSessions));
+        let field = SessionField::SftpCompanionWidth;
+        assert!(field.accepted(25) && field.accepted(80));
+        assert!(!field.accepted(24) && !field.accepted(81));
+        assert_eq!(field.applied(50), SettingsMessage::SftpCompanionWidth(50));
+        let defaults = Settings::default();
+        assert!(row.number_enabled(&defaults));
+        assert!(!row.is_modified(&defaults));
+        for sftp in [
+            SftpBrowser {
+                enabled: false,
+                ..SftpBrowser::default()
+            },
+            SftpBrowser {
+                auto_open_on_ssh: false,
+                ..SftpBrowser::default()
+            },
+        ] {
+            let settings = Settings {
+                sftp_browser: sftp,
+                ..Settings::default()
+            };
+            assert!(!row.number_enabled(&settings), "{sftp:?}");
+        }
+        let changed = Settings {
+            sftp_browser: SftpBrowser {
+                companion_width_percent: 50,
+                ..SftpBrowser::default()
+            },
+            ..Settings::default()
+        };
+        assert!(row.is_modified(&changed));
+        assert_eq!(
+            row.reset(&changed),
+            Some(SettingsMessage::SftpCompanionWidth(33))
+        );
     }
 
     #[test]

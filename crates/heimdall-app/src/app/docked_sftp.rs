@@ -24,14 +24,15 @@
 //! said in the status bar and the shell is left alone.
 //!
 //! Here the pane is a Files tab of the profile docked in the shell's tab, side by side, as
-//! the second pane at an even share, the keyboard staying where it was. It docks at once and
+//! the second pane at the share the settings give it (`companion_width_percent`, 33 by
+//! default, as the C# `SftpCompanionWidthPercent`), the keyboard staying where it was. It docks at once and
 //! connects in its pane, asking there what it must; one that fails before it connects is
 //! closed, as the C# never shows it. A shell already split has no room for it: a reconnect
 //! keeps the pane it had rather than docking another.
 
 use heimdall_core::profile::SshProfile;
 
-use super::split::{Axis, Placement, SplitMessage};
+use super::split::{Axis, Placement};
 use super::{App, Effect, Notice, TabProfile};
 use crate::driver::Purpose;
 use crate::error::UiError;
@@ -62,12 +63,17 @@ impl App {
             // Half a tab wide: the server's files alone, as the C# pane shows them.
             files.show_local(false);
         }
-        effects.extend(self.split_message(SplitMessage::Merge {
-            host: shell,
-            tab: pane,
-            axis: Axis::SideBySide,
-            placement: Placement::Second,
-        }));
+        // The shell's share is what the setting leaves the pane, taken from the settings and
+        // not from a share remembered for this profile with itself: a drag of an earlier
+        // pane must not override the setting, as the C# companion never reads it.
+        let share = self.settings.sftp_browser.shell_share();
+        effects.extend(self.merge(
+            shell,
+            pane,
+            Axis::SideBySide,
+            Placement::Second,
+            Some(share),
+        ));
         // The keyboard stays on the shell, and on the tab shown when another one is.
         if let Some(layout) = self.tab_mut(shell).and_then(|tab| tab.layout.as_mut()) {
             layout.focus = shell;

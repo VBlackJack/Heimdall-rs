@@ -3833,6 +3833,10 @@ ui-settings-sftp-auto-open = Ouvrir le panneau SFTP automatiquement lors d'une c
 ui-settings-sftp-follow = Le SFTP suit le répertoire courant SSH
 ui-settings-dock-local-browser = Ancrer un explorateur de fichiers à côté des shells locaux
 ui-settings-local-follow = L'explorateur local suit le répertoire courant du shell
+ui-settings-sftp-companion-width = Largeur du panneau SFTP
+ui-settings-sftp-companion-width-hint = Part de la zone de session que prend le panneau SFTP à côté d'un shell SSH. S'applique aux panneaux ouverts après la modification ; modifiable quand le navigateur SFTP et son ouverture automatique sont activés.
+ui-settings-sftp-companion-width-refused = La largeur du panneau SFTP doit être comprise entre { $min } et { $max } pour cent.
+ui-settings-percent-unit = %
 ui-settings-ssh-tmout-reset-interval = Intervalle de réinitialisation TMOUT (0 = désactivé)
 ui-settings-ssh-tmout-reset-refused = L'intervalle de réinitialisation TMOUT SSH doit être compris entre { $min } et { $max } secondes.
 ui-status-link-not-a-folder = { $name } ne pointe pas vers un dossier.

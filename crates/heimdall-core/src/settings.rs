@@ -873,6 +873,24 @@ pub struct ToolsSettings {
     pub collapsed_categories: Vec<String>,
 }
 
+/// The SFTP companion pane's width by default, in percent of the session area, as the C#
+/// `DefaultSftpCompanionWidthPercent`.
+pub const SFTP_COMPANION_WIDTH_DEFAULT: u8 = 33;
+/// The narrowest share of the session area the SFTP companion pane takes, as the C# setting's
+/// range.
+pub const SFTP_COMPANION_WIDTH_MIN: u8 = 25;
+/// The widest share of the session area the SFTP companion pane takes, as the C# setting's
+/// range.
+pub const SFTP_COMPANION_WIDTH_MAX: u8 = 80;
+/// The whole session area, in percent: the terminal takes what the companion leaves.
+const SFTP_COMPANION_TOTAL_PERCENT: f32 = 100.0;
+
+/// Whether `percent` is a companion width the settings accept, within the C# range.
+#[must_use]
+pub fn sftp_companion_width_accepted(percent: u32) -> bool {
+    (u32::from(SFTP_COMPANION_WIDTH_MIN)..=u32::from(SFTP_COMPANION_WIDTH_MAX)).contains(&percent)
+}
+
 /// The SFTP browser's settings, as the C# `SftpBrowserEnabled`, `SftpAutoOpenOnSsh` and
 /// `SftpFollowSshDirectory`: the last two only apply while the first is on. With them, the
 /// file browser docked beside a local shell, which the C# always docks, and whether it
@@ -903,9 +921,30 @@ pub struct SftpBrowser {
     /// shell that never reports moves nothing. It seeds each local browser's "cwd" toggle
     /// when the browser docks.
     pub follow_local_directory: bool,
+    /// The share of the session area, in percent, the SFTP pane docked beside an SSH shell
+    /// takes, as the C# `SftpCompanionWidthPercent`: [`SFTP_COMPANION_WIDTH_DEFAULT`]. Read
+    /// through [`SftpBrowser::companion_width`], which holds it in range; it applies to the
+    /// panes docked after the change.
+    pub companion_width_percent: u8,
 }
 
 impl SftpBrowser {
+    /// The companion's width in percent, held within [`SFTP_COMPANION_WIDTH_MIN`] and
+    /// [`SFTP_COMPANION_WIDTH_MAX`], as the C# clamps the stored value when it reads it.
+    #[must_use]
+    pub fn companion_width(self) -> u8 {
+        self.companion_width_percent
+            .clamp(SFTP_COMPANION_WIDTH_MIN, SFTP_COMPANION_WIDTH_MAX)
+    }
+
+    /// The share of a split the shell takes when the companion is docked beside it: what the
+    /// companion's width leaves, as the C# stores the complement of the clamped setting.
+    #[must_use]
+    pub fn shell_share(self) -> f32 {
+        (SFTP_COMPANION_TOTAL_PERCENT - f32::from(self.companion_width()))
+            / SFTP_COMPANION_TOTAL_PERCENT
+    }
+
     /// Whether an SSH shell connected opens its files beside it: the browser on, and the
     /// auto-open on.
     #[must_use]
@@ -922,6 +961,7 @@ impl Default for SftpBrowser {
             follow_ssh_directory: false,
             dock_local_browser: true,
             follow_local_directory: true,
+            companion_width_percent: SFTP_COMPANION_WIDTH_DEFAULT,
         }
     }
 }
@@ -1921,6 +1961,9 @@ struct FilesSection {
     dock_local_browser: Option<bool>,
     #[serde(default)]
     follow_local_directory: Option<bool>,
+    /// Absent from a file written before the setting existed: the default.
+    #[serde(default)]
+    sftp_companion_width_percent: Option<u8>,
 }
 
 impl FilesSection {
@@ -1939,6 +1982,10 @@ impl FilesSection {
             follow_local_directory: self
                 .follow_local_directory
                 .unwrap_or(defaults.follow_local_directory),
+            companion_width_percent: self
+                .sftp_companion_width_percent
+                .unwrap_or(defaults.companion_width_percent)
+                .clamp(SFTP_COMPANION_WIDTH_MIN, SFTP_COMPANION_WIDTH_MAX),
         }
     }
 }
@@ -2749,6 +2796,7 @@ impl Settings {
                 follow_ssh_directory: Some(self.sftp_browser.follow_ssh_directory),
                 dock_local_browser: Some(self.sftp_browser.dock_local_browser),
                 follow_local_directory: Some(self.sftp_browser.follow_local_directory),
+                sftp_companion_width_percent: Some(self.sftp_browser.companion_width()),
             },
             external_tools: ExternalToolsSection {
                 tools: self.external_tools.clone(),

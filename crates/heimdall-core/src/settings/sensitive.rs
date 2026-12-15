@@ -230,6 +230,7 @@ pub(super) const CLASSIFIED: &[(&str, Review)] = &[
     ("files.follow_ssh_directory", PLAIN),
     ("files.dock_local_browser", PLAIN),
     ("files.follow_local_directory", PLAIN),
+    ("files.sftp_companion_width_percent", PLAIN),
     // C# `ExternalTools`, a `SensitiveKeys` entry: programs started from the menus.
     ("external_tools.tools", RUNS),
     // C# `SharedSessionSources`: files other people write, whose sessions this computer then

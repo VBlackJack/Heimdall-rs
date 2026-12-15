@@ -191,6 +191,30 @@ fn a_preference_changed_here_is_kept_and_said() {
 }
 
 #[test]
+fn the_sftp_companion_width_is_taken_within_the_csharp_range_only() {
+    let taken = read(&settings_json(r#""sftpCompanionWidthPercent": 50"#));
+    assert_eq!(taken.settings.sftp_browser.companion_width_percent, 50);
+    assert_eq!(
+        outcome(&taken, "SftpCompanionWidthPercent"),
+        Some(PreferenceOutcome::Taken)
+    );
+    let default = read(&settings_json(r#""sftpCompanionWidthPercent": 33"#));
+    assert_eq!(default.settings, Settings::default(), "the C# default");
+    assert_eq!(outcome(&default, "SftpCompanionWidthPercent"), None);
+    for typed in ["24", "81", "-5", r#""50""#, "50.5"] {
+        let refused = read(&settings_json(&format!(
+            r#""sftpCompanionWidthPercent": {typed}"#
+        )));
+        assert_eq!(refused.settings, Settings::default(), "{typed}");
+        assert_eq!(
+            outcome(&refused, "SftpCompanionWidthPercent"),
+            Some(PreferenceOutcome::Invalid),
+            "{typed}"
+        );
+    }
+}
+
+#[test]
 fn a_value_heimdall_rs_does_not_read_is_invalid_and_changes_nothing() {
     let read = read(&settings_json(
         r#""defaultTheme": "Neon", "terminalFontSize": 200, "rdpDefaultColorDepth": 8,
@@ -463,6 +487,7 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
     ("SftpBrowserEnabled", "false"),
     ("SftpAutoOpenOnSsh", "false"),
     ("SftpFollowSshDirectory", "true"),
+    ("SftpCompanionWidthPercent", "50"),
     ("ExternalEditorPath", r#""C:\\Tools\\edit.exe""#),
     ("MobaXtermUserVariables", r#"{"DAS": "jbombled"}"#),
     ("PreventSleepDuringSession", "false"),
