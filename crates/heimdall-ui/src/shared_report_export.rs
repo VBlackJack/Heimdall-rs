@@ -25,13 +25,16 @@
 
 use std::path::Path;
 
-use heimdall_app::shared_report::{ImportReport, ReportEntry};
+use heimdall_app::shared_report::{Finding, ImportReport, ReportEntry};
 use heimdall_core::tools::csv_cell;
 use iced::{Task, window};
 
 use crate::file_dialog::FileDialog;
 use crate::i18n::fl;
-use crate::shared_report_view::{check_label, checks, entry_text};
+use crate::shared_report_view::{
+    check_label, checks, finding_folder, finding_session, finding_text, group_header,
+    severity_label, total_text,
+};
 use crate::shell::Message;
 
 /// Ends a CSV record, as the C# `CsvLineEnd` (RFC 4180).
@@ -60,16 +63,6 @@ fn folder_label(folder: &str) -> String {
     } else {
         folder.to_owned()
     }
-}
-
-/// What `entry` found, in one sentence.
-fn explain(entry: &ReportEntry) -> String {
-    entry_text(entry)
-}
-
-/// "3 findings": the total of a report, worded by its number.
-fn total_text(report: &ImportReport) -> String {
-    fl!("ui-shared-report-total", count = report.entries.len())
 }
 
 /// What replaces a control or bidirectional control character in the plain text.
@@ -107,43 +100,66 @@ fn cleaned(entry: &ReportEntry) -> ReportEntry {
     }
 }
 
-/// The report as plain text: the title, the counts per check, then every entry by check, as
-/// the C# `ToPlainText`. `source` is the name of the source the report is about. Every text of
-/// the file is cleaned of control characters, since the text is pasted into other programs.
+/// `report` with every text of the file made safe to paste.
+fn cleaned_report(report: &ImportReport) -> ImportReport {
+    ImportReport {
+        entries: report.entries.iter().map(cleaned).collect(),
+    }
+}
+
+/// The report as plain text: the title, the totals by severity, the counts per check, then
+/// every finding by check under a heading that names its severity, as the C# `ToPlainText`. A
+/// finding about several sessions (a variable with no value) is followed by one line per
+/// session. `source` is the name of the source the report is about. Every text of the file is
+/// cleaned of control characters, since the text is pasted into other programs.
 #[must_use]
 pub fn plain_text(source: &str, report: &ImportReport) -> String {
+    let report = cleaned_report(report);
+    let grouped = report.grouped();
+    let count_of = |check| {
+        grouped
+            .iter()
+            .filter(|finding| finding.entry.check == check)
+            .count()
+    };
     let mut lines = vec![
         fl!("ui-shared-report-title", name = plain(source)),
-        total_text(report),
+        total_text(&report),
     ];
-    let summary = |check| {
+    lines.extend(checks().into_iter().map(|check| {
         fl!(
             "ui-shared-report-summary-line",
             check = check_label(check),
-            count = report.count_of(check)
+            count = count_of(check)
         )
-    };
-    lines.extend(checks().into_iter().map(summary));
+    }));
     for check in checks() {
-        let entries: Vec<ReportEntry> = report
-            .entries
+        let findings: Vec<&Finding> = grouped
             .iter()
-            .filter(|entry| entry.check == check)
-            .map(cleaned)
+            .filter(|finding| finding.entry.check == check)
             .collect();
-        if entries.is_empty() {
+        if findings.is_empty() {
             continue;
         }
         lines.push(String::new());
-        lines.push(summary(check));
-        lines.extend(entries.iter().map(|entry| {
-            fl!(
+        lines.push(group_header(check, findings.len()));
+        for finding in findings {
+            lines.push(fl!(
                 "ui-shared-report-plain-entry",
-                folder = folder_label(&entry.folder),
-                session = entry.session.as_str(),
-                explanation = explain(entry)
-            )
-        }));
+                folder = folder_label(&finding_folder(finding)),
+                session = finding_session(finding),
+                explanation = finding_text(finding)
+            ));
+            if finding.sessions.len() > 1 {
+                lines.extend(finding.sessions.iter().map(|session| {
+                    fl!(
+                        "ui-shared-report-plain-session",
+                        folder = folder_label(&session.folder),
+                        session = session.session.as_str()
+                    )
+                }));
+            }
+        }
     }
     let mut text = lines.join(TEXT_LINE_END);
     text.push_str(TEXT_LINE_END);
@@ -161,25 +177,32 @@ fn record(cells: &[String]) -> String {
     line
 }
 
-/// The report as CSV, as the C# `ToCsv`: one row per entry with its check, folder, session,
-/// detail and explanation, under a header row in the language shown.
+/// The report as CSV, as the C# `ToCsv`: one row per session of each finding, with its
+/// severity, check, folder, session, detail and explanation, under a header row in the language
+/// shown. A finding about several sessions gives one row per session with the same explanation,
+/// so a spreadsheet can still filter and sort them.
 #[must_use]
 pub fn csv(report: &ImportReport) -> String {
     let mut csv = record(&[
+        fl!("ui-shared-report-column-severity"),
         fl!("ui-shared-report-column-check"),
         fl!("ui-shared-report-column-folder"),
         fl!("ui-shared-report-column-session"),
         fl!("ui-shared-report-column-detail"),
         fl!("ui-shared-report-column-explanation"),
     ]);
-    for entry in &report.entries {
-        csv.push_str(&record(&[
-            check_label(entry.check),
-            folder_label(&entry.folder),
-            entry.session.clone(),
-            entry.detail.clone(),
-            explain(entry),
-        ]));
+    for finding in report.grouped() {
+        let explanation = finding_text(&finding);
+        for session in &finding.sessions {
+            csv.push_str(&record(&[
+                severity_label(finding.entry.check.severity()),
+                check_label(finding.entry.check),
+                folder_label(&session.folder),
+                session.session.clone(),
+                finding.entry.detail.clone(),
+                explanation.clone(),
+            ]));
+        }
     }
     csv
 }
@@ -311,20 +334,21 @@ mod tests {
         let text = plain_text("Team", &report());
         let expected = "\
 Import report: Team
-3 findings
+2 warnings, 1 info
 Skipped sessions: 1
 Unresolved variables: 0
+Likely copy errors: 0
 Name and host mismatch: 1
-Gateway outliers: 1
 Duplicate hosts: 0
+Gateway outliers: 1
 
-Skipped sessions: 1
+Skipped sessions (Warning): 1
 Prod / odd box: Session type 12 is not supported, only SSH, SFTP, RDP, Telnet and VNC are taken.
 
-Name and host mismatch: 1
+Name and host mismatch (Warning): 1
 (top level) / web01: The name is not the host db01.example.com nor its first label.
 
-Gateway outliers: 1
+Gateway outliers (Info): 1
 Prod / api: It connects through no gateway (direct connection), while most of its folder connects through bastion-a.
 ";
         assert_eq!(text, expected);
@@ -334,29 +358,118 @@ Prod / api: It connects through no gateway (direct connection), while most of it
     fn an_empty_report_is_the_title_and_the_zero_counts() {
         let text = plain_text("Team", &ImportReport::default());
         assert!(
-            text.starts_with("Import report: Team\n0 findings\n"),
+            text.starts_with("Import report: Team\n0 warnings, 0 info\n"),
             "{text}"
         );
-        assert!(text.ends_with("Duplicate hosts: 0\n"), "{text}");
+        assert!(text.ends_with("Gateway outliers: 0\n"), "{text}");
         let one = ImportReport {
             entries: vec![entry(ReportCheck::DuplicateHost, "A", "x", "h", "y", None)],
         };
-        assert!(plain_text("T", &one).contains("\n1 finding\n"));
+        assert!(plain_text("T", &one).contains("\n1 warning, 0 info\n"));
+        let info = ImportReport {
+            entries: vec![entry(ReportCheck::GatewayOutlier, "A", "x", "g", "y", None)],
+        };
+        assert!(plain_text("T", &info).contains("\n0 warnings, 1 info\n"));
     }
 
     #[test]
     fn the_csv_is_a_header_and_a_quoted_row_per_entry_ended_by_crlf() {
         let expected = concat!(
-            "\"Check\",\"Folder\",\"Session\",\"Detail\",\"Explanation\"\r\n",
-            "\"Skipped sessions\",\"Prod\",\"odd box\",\"12\",",
+            "\"Severity\",\"Check\",\"Folder\",\"Session\",\"Detail\",\"Explanation\"\r\n",
+            "\"Warning\",\"Skipped sessions\",\"Prod\",\"odd box\",\"12\",",
             "\"Session type 12 is not supported, only SSH, SFTP, RDP, Telnet and VNC are taken.\"\r\n",
-            "\"Name and host mismatch\",\"(top level)\",\"web01\",\"db01.example.com\",",
+            "\"Warning\",\"Name and host mismatch\",\"(top level)\",\"web01\",\"db01.example.com\",",
             "\"The name is not the host db01.example.com nor its first label.\"\r\n",
-            "\"Gateway outliers\",\"Prod\",\"api\",\"\",",
+            "\"Info\",\"Gateway outliers\",\"Prod\",\"api\",\"\",",
             "\"It connects through no gateway (direct connection), while most of its folder ",
             "connects through bastion-a.\"\r\n",
         );
         assert_eq!(csv(&report()), expected);
+    }
+
+    fn das_report(sessions: usize) -> ImportReport {
+        ImportReport::build(
+            Vec::new(),
+            (0..sessions)
+                .map(|at| {
+                    (
+                        if at % 2 == 0 { "A" } else { "B" }.to_owned(),
+                        format!("s{at:02}"),
+                        "DAS".to_owned(),
+                    )
+                })
+                .collect(),
+            &[],
+        )
+    }
+
+    #[test]
+    fn a_variable_used_by_79_sessions_is_one_finding_and_79_csv_rows() {
+        let report = das_report(79);
+        assert_eq!(report.entries.len(), 79);
+        let text = plain_text("Team", &report);
+        assert!(text.contains("\n1 warning, 0 info\n"), "{text}");
+        assert!(text.contains("Unresolved variables: 1\n"), "{text}");
+        assert!(
+            text.contains("Unresolved variables (Warning): 1\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "(several folders) / 79 sessions: [DAS] has no value in the MobaXterm import variables: 79 sessions loaded with the token as written.\n"
+            ),
+            "{text}"
+        );
+        // The sessions are listed under the finding, in folder then name order.
+        assert!(text.contains("\n  - A / s00\n  - A / s02\n"), "{text}");
+        assert_eq!(text.matches("\n  - ").count(), 79, "{text}");
+        let document = csv(&report);
+        let rows: Vec<&str> = document
+            .split(CSV_LINE_END)
+            .filter(|l| !l.is_empty())
+            .collect();
+        assert_eq!(rows.len(), 80, "the header and one row per session");
+        assert!(
+            rows[1].starts_with(
+                "\"Warning\",\"Unresolved variables\",\"A\",\"s00\",\"DAS\",\"[DAS] has no value"
+            ),
+            "{}",
+            rows[1]
+        );
+    }
+
+    #[test]
+    fn a_copy_error_reads_as_one_finding_with_its_severity() {
+        let report = ImportReport::build(
+            Vec::new(),
+            Vec::new(),
+            &[
+                heimdall_app::shared_report::Taken {
+                    folder: "Prod",
+                    name: "db01",
+                    host: "db01.example.com",
+                    protocol: "SSH",
+                    route: "",
+                    route_name: "",
+                },
+                heimdall_app::shared_report::Taken {
+                    folder: "Prod",
+                    name: "db01-bis",
+                    host: "db01.example.com",
+                    protocol: "SSH",
+                    route: "",
+                    route_name: "",
+                },
+            ],
+        );
+        let text = plain_text("Team", &report);
+        assert!(text.contains("\n1 warning, 0 info\n"), "{text}");
+        assert!(text.contains("Likely copy errors (Warning): 1\n"), "{text}");
+        assert!(
+            text.contains("Prod / db01-bis: Named db01-bis but reaches db01.example.com, which is session db01 in this folder: likely copy error.\n"),
+            "{text}"
+        );
+        assert!(csv(&report).contains("\"Warning\",\"Likely copy errors\",\"Prod\",\"db01-bis\""));
     }
 
     #[test]
@@ -436,7 +549,10 @@ Prod / api: It connects through no gateway (direct connection), while most of it
         assert!(text.contains("a?+1+1?b??=2?x"), "{text:?}");
         assert!(text.contains("GH?OST"), "{text:?}");
         assert!(text.contains("So?urce"), "{text:?}");
-        assert!(text.contains("h?ost is also used by o?ther"), "{text:?}");
+        assert!(
+            text.contains("Reaches h?ost, same host as session o?ther"),
+            "{text:?}"
+        );
     }
 
     #[test]

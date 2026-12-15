@@ -18,6 +18,9 @@
 //! variables (`SettingsViewModel.MobaXtermVariables.cs`): one row per variable with its
 //! name, its value and what the value resolves to, Add and Remove.
 //!
+//! A line above the rows names the variables the enabled shared sources use and no row defines
+//! (the C# `MissingMobaXtermVariable`), with a button that adds the row with an empty value.
+//!
 //! Every choice applies at once on this page, where the C# waits for Save: a list in which
 //! every row passes the C# row checks (a name the import recognises, not used twice in any
 //! case, and a value) is applied as it is edited; one that does not stays edited here, each
@@ -25,6 +28,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use heimdall_app::shared_report::ReportCheck;
+use heimdall_app::shared_sessions::{SharedSessions, SourceStatus};
 use heimdall_core::import::mobaxterm::{is_valid_variable_name, resolve_value};
 use iced::widget::{Column, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
@@ -51,6 +56,62 @@ pub enum VariablesEdit {
     Name(usize, String),
     /// The value of the row at this place typed.
     Value(usize, String),
+    /// Add a row named after a variable the shared sources use, with an empty value for the
+    /// user to fill: nothing is applied until it has one.
+    AddNamed(String),
+}
+
+/// A variable the enabled shared sources use, with the names of the sources that use it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsedVariable {
+    /// The variable, spelled as the first source that uses it writes it.
+    pub name: String,
+    /// The sources that use it, in order.
+    pub sources: Vec<String>,
+}
+
+/// The variables the sources `shared` holds use and could not resolve, sorted by name without
+/// case, each with its sources. Only a source whose sessions are held counts: a disabled one,
+/// or one that could not be read, uses nothing. The variables are the ones its import report
+/// found with no value (the C# reads every variable the parser met; the report is what Rust
+/// keeps of them).
+#[must_use]
+pub fn used_variables(shared: &SharedSessions) -> Vec<UsedVariable> {
+    let mut used: Vec<UsedVariable> = Vec::new();
+    for state in shared.sources() {
+        if state.status != SourceStatus::Loaded {
+            continue;
+        }
+        let Some(report) = shared.report_of(&state.id) else {
+            continue;
+        };
+        let source = if state.name.trim().is_empty() {
+            state.id.clone()
+        } else {
+            state.name.clone()
+        };
+        for entry in report
+            .entries
+            .iter()
+            .filter(|entry| entry.check == ReportCheck::UnresolvedVariable)
+        {
+            let known = used
+                .iter()
+                .position(|known| known.name.eq_ignore_ascii_case(&entry.detail));
+            let at = known.unwrap_or_else(|| {
+                used.push(UsedVariable {
+                    name: entry.detail.clone(),
+                    sources: Vec::new(),
+                });
+                used.len() - 1
+            });
+            if !used[at].sources.contains(&source) {
+                used[at].sources.push(source.clone());
+            }
+        }
+    }
+    used.sort_by_key(|variable| variable.name.to_lowercase());
+    used
 }
 
 /// Why a row cannot be saved, as the C# `MobaXtermVariableErrorKeys`.
@@ -155,8 +216,32 @@ impl MobaxtermVariablesEditor {
             }
             VariablesEdit::Name(at, name) => self.rows.get_mut(at)?.0 = name,
             VariablesEdit::Value(at, value) => self.rows.get_mut(at)?.1 = value,
+            VariablesEdit::AddNamed(name) => {
+                if self.defines(&name) {
+                    return None;
+                }
+                self.rows.push((name, String::new()));
+            }
         }
         self.checked()
+    }
+
+    /// Whether a row is named `name`, compared without case after trimming. A row with an
+    /// empty value is a definition still being written: it counts, as the C# does, so the
+    /// button that added it goes.
+    fn defines(&self, name: &str) -> bool {
+        let name = name.trim();
+        self.rows
+            .iter()
+            .any(|(row, _)| row.trim().eq_ignore_ascii_case(name))
+    }
+
+    /// The variables of `used` that no row names, in the order given.
+    #[must_use]
+    pub fn missing<'a>(&self, used: &'a [UsedVariable]) -> Vec<&'a UsedVariable> {
+        used.iter()
+            .filter(|variable| !self.defines(&variable.name))
+            .collect()
     }
 
     /// The rows as the settings keep them, trimmed as the C# Save trims them.
@@ -180,8 +265,9 @@ impl MobaxtermVariablesEditor {
         Some(saved)
     }
 
-    /// The card: the hint, the rows with their errors, and Add.
-    pub fn view(&self) -> Element<'_, Message> {
+    /// The card: the hint, what the shared sources use and no row defines, the rows with their
+    /// errors, and Add. `used` is [`used_variables`].
+    pub fn view<'a>(&'a self, used: &[UsedVariable]) -> Element<'a, Message> {
         let problems = self.problems();
         let mut content = Column::new().spacing(spacing::SM);
         content = content.push(
@@ -189,6 +275,27 @@ impl MobaxtermVariablesEditor {
                 .size(font_size::CAPTION)
                 .style(text::secondary),
         );
+        let missing = self.missing(used);
+        if !missing.is_empty() {
+            content = content.push(
+                text(missing_text(&missing))
+                    .size(font_size::CAPTION)
+                    .style(styles::warning_text),
+            );
+            let mut adds = row![].spacing(spacing::SM);
+            for variable in missing {
+                adds = adds.push(
+                    button(text(fl!(
+                        "ui-mobaxterm-variables-add-missing",
+                        name = variable.name.as_str()
+                    )))
+                    .padding(crate::tokens::BUTTON_PADDING)
+                    .style(styles::secondary)
+                    .on_press(send(VariablesEdit::AddNamed(variable.name.clone()))),
+                );
+            }
+            content = content.push(adds);
+        }
         if !self.rows.is_empty() {
             content = content.push(
                 row![
@@ -250,6 +357,24 @@ impl MobaxtermVariablesEditor {
     }
 }
 
+/// "Used by shared sources but not defined: DAS (Team)".
+#[must_use]
+pub fn missing_text(missing: &[&UsedVariable]) -> String {
+    let separator = fl!("ui-mobaxterm-variables-missing-separator");
+    let list = missing
+        .iter()
+        .map(|variable| {
+            fl!(
+                "ui-mobaxterm-variables-missing-item",
+                name = variable.name.as_str(),
+                sources = variable.sources.join(&separator)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(&separator);
+    fl!("ui-mobaxterm-variables-missing", list = list)
+}
+
 /// `edit` as the window's message.
 fn send(edit: VariablesEdit) -> Message {
     Message::MobaxtermVariablesEdit(edit)
@@ -302,6 +427,99 @@ mod tests {
                 Some(RowProblem::NameDuplicate)
             ],
             "the same name in any case"
+        );
+    }
+
+    fn used(name: &str, sources: &[&str]) -> UsedVariable {
+        UsedVariable {
+            name: name.to_owned(),
+            sources: sources.iter().map(|source| (*source).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_variable_a_source_uses_and_no_row_defines_is_missing_until_a_row_names_it() {
+        let used = [used("DAS", &["Test004"]), used("OTHER", &["Team"])];
+        let mut editor = editor(&[("other", "x")]);
+        let missing = editor.missing(&used);
+        assert_eq!(missing.len(), 1, "a name matches without case");
+        assert_eq!(missing[0].name, "DAS");
+        assert_eq!(
+            missing_text(&missing),
+            "Used by shared sources but not defined: DAS (Test004)"
+        );
+        // The row is added with an empty value and nothing is applied: it has no value yet.
+        assert_eq!(editor.edit(VariablesEdit::AddNamed("DAS".into())), None);
+        assert_eq!(
+            editor.rows(),
+            [
+                ("other".to_owned(), "x".to_owned()),
+                ("DAS".to_owned(), String::new())
+            ]
+        );
+        assert_eq!(editor.problems()[1], Some(RowProblem::ValueRequired));
+        // An empty value counts as defined, as the row is the user's to fill: no more button.
+        assert!(editor.missing(&used).is_empty());
+        // The same button pressed again adds nothing.
+        assert_eq!(editor.edit(VariablesEdit::AddNamed("das".into())), None);
+        assert_eq!(editor.rows().len(), 2);
+        // Typing the value applies it.
+        let applied = editor.edit(VariablesEdit::Value(1, "jdoe".into()));
+        assert_eq!(
+            applied,
+            Some(BTreeMap::from([
+                ("DAS".to_owned(), "jdoe".to_owned()),
+                ("other".to_owned(), "x".to_owned())
+            ]))
+        );
+    }
+
+    #[test]
+    fn several_missing_variables_are_listed_with_their_sources() {
+        let used = [used("A", &["One", "Two"]), used("B", &["One"])];
+        let editor = editor(&[]);
+        assert_eq!(
+            missing_text(&editor.missing(&used)),
+            "Used by shared sources but not defined: A (One, Two), B (One)"
+        );
+        let editor = editor_with_blank_name();
+        assert_eq!(
+            editor.missing(&used).len(),
+            2,
+            "a blank name defines nothing"
+        );
+    }
+
+    fn editor_with_blank_name() -> MobaxtermVariablesEditor {
+        let mut editor = editor(&[]);
+        let _ = editor.edit(VariablesEdit::Add);
+        editor
+    }
+
+    #[test]
+    fn only_a_loaded_source_names_the_variables_it_uses() {
+        use heimdall_app::shared_sessions::Variables;
+        use heimdall_core::shared_sessions::SharedSource;
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("team.mxtsessions");
+        std::fs::write(
+            &file,
+            "[Bookmarks]\r\na= #109#0%web.example.com%22%[DAS]%\r\nb= #109#0%db.example.com%22%[das]%\r\n",
+        )
+        .expect("write");
+        let source = |enabled| SharedSource {
+            id: "team".to_owned(),
+            name: "Team".to_owned(),
+            path: file.to_string_lossy().into_owned(),
+            enabled,
+        };
+        let mut shared = SharedSessions::default();
+        shared.load(&[source(true)], &Variables::default());
+        assert_eq!(used_variables(&shared), [used("DAS", &["Team"])]);
+        shared.load(&[source(false)], &Variables::default());
+        assert!(
+            used_variables(&shared).is_empty(),
+            "a disabled source uses nothing"
         );
     }
 

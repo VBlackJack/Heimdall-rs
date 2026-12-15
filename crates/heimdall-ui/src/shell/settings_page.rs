@@ -2291,7 +2291,12 @@ impl Shell {
                 crate::rdp_options::defaults(self.app.settings().rdp_defaults)
             }
             SettingRow::RdpResolutionPresets => self.presets.view(),
-            SettingRow::MobaxtermVariables => self.mobaxterm_variables.view(),
+            SettingRow::MobaxtermVariables => {
+                self.mobaxterm_variables
+                    .view(&crate::mobaxterm_variables_view::used_variables(
+                        self.app.shared_sessions(),
+                    ))
+            }
             SettingRow::SharedSources => self.shared_sources.view(&self.app),
             SettingRow::ExternalTools => self.external_tools.view(
                 self.external_tools
