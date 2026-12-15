@@ -425,6 +425,19 @@ fn cap_input(text: &str, max_bytes: usize) -> (&str, bool) {
     (&text[start..], true)
 }
 
+/// Whether `line`, one line of a terminal, holds a password prompt (a prompt word, optionally
+/// "for <who>", then a colon and a blank), the reading the `password-prompt` rule masks by.
+/// For a caller that must not keep what is typed there (a macro being recorded). Fails closed:
+/// a line the pattern could not be run on in time counts as a prompt.
+#[must_use]
+pub fn is_password_prompt(line: &str) -> bool {
+    patterns::warm_up();
+    let budget = Budget::new(rule_id::PASSWORD_PROMPT, RULE_TIME_BUDGET);
+    patterns::PASSWORD_PROMPT
+        .find_from(line, 0, &budget)
+        .map_or(true, |found| found.is_some())
+}
+
 /// The offset just after the next line feed at or after `from`, or the end of the text.
 fn after_next_newline(text: &str, from: usize) -> usize {
     text[from..]

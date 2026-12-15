@@ -2071,3 +2071,12 @@ fn log_prefix_limits_are_the_documented_ones() {
         "INFO token: [masked:key-value-secret]",
     )]);
 }
+
+#[test]
+fn a_terminal_line_asking_for_a_password_is_a_prompt() {
+    assert!(is_password_prompt("[sudo] password for julien:      "));
+    assert!(is_password_prompt("Password: "));
+    assert!(is_password_prompt("Mot de passe :"));
+    assert!(!is_password_prompt("julien@host:~$ ls -l   "));
+    assert!(!is_password_prompt("password policy updated"));
+}

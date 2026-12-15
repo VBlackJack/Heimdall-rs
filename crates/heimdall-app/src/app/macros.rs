@@ -21,6 +21,8 @@
 use std::time::{Duration, Instant};
 
 use heimdall_core::macros::{MacroEntry, TerminalMacro, macros_path};
+use heimdall_core::redaction::is_password_prompt;
+use heimdall_term::Terminal;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -36,6 +38,8 @@ const MERGE_WITHIN: Duration = Duration::from_millis(400);
 pub struct MacroRecording {
     entries: Vec<MacroEntry>,
     last: Instant,
+    /// Input typed at a password prompt is being left out, until the line is ended.
+    at_password_prompt: bool,
 }
 
 impl MacroRecording {
@@ -43,6 +47,7 @@ impl MacroRecording {
         Self {
             entries: Vec::new(),
             last: Instant::now(),
+            at_password_prompt: false,
         }
     }
 
@@ -56,6 +61,22 @@ impl MacroRecording {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// `bytes` typed now into `terminal`, left out when the cursor stands on a password prompt
+    /// (the C# macro recording does the same): the secret must not end up in a macro file. What
+    /// is left out includes the Enter that ends the line, and recording resumes after it.
+    pub(super) fn note_typed(&mut self, bytes: &[u8], terminal: &Terminal) {
+        if !self.at_password_prompt && cursor_row_is_password_prompt(terminal) {
+            self.at_password_prompt = true;
+        }
+        if self.at_password_prompt {
+            if bytes.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
+                self.at_password_prompt = false;
+            }
+            return;
+        }
+        self.note(bytes);
     }
 
     /// `bytes` typed now.
@@ -82,6 +103,13 @@ impl MacroRecording {
             expect: None,
         });
     }
+}
+
+/// Whether the row the cursor stands on holds a password prompt.
+fn cursor_row_is_password_prompt(terminal: &Terminal) -> bool {
+    let (line, _) = terminal.cursor_position();
+    // A negative line is in the history, which the cursor never is while typing.
+    usize::try_from(line).is_ok_and(|row| is_password_prompt(&terminal.snapshot().row_text(row)))
 }
 
 /// A macro being typed into a tab.
@@ -310,5 +338,55 @@ impl App {
             tab: tab_id,
             run: Box::pin(crate::macro_player::play(found.entries, sink, shown, stop)),
         }]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heimdall_term::{GridSize, Terminal, TerminalConfig};
+
+    use super::MacroRecording;
+
+    fn terminal() -> Terminal {
+        Terminal::new(GridSize { cols: 40, rows: 4 }, TerminalConfig::default())
+    }
+
+    fn recorded(recording: &MacroRecording) -> String {
+        recording
+            .entries
+            .iter()
+            .map(|entry| entry.input.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_password_typed_at_a_prompt_is_not_recorded_but_a_command_is() {
+        let mut term = terminal();
+        let mut recording = MacroRecording::new();
+        term.feed(b"user@host:~$ ");
+        recording.note_typed(b"ls\r", &term);
+        term.feed(b"ls\r\n[sudo] password for user: ");
+        recording.note_typed(b"hunter2", &term);
+        recording.note_typed(b"\r", &term);
+        term.feed(b"\r\nuser@host:~$ ");
+        recording.note_typed(b"whoami\r", &term);
+        assert_eq!(recorded(&recording), "ls\rwhoami\r");
+    }
+
+    #[test]
+    fn the_enter_ends_the_skipped_line_and_a_prompt_still_on_screen_skips_the_next() {
+        let mut term = terminal();
+        let mut recording = MacroRecording::new();
+        term.feed(b"Password: ");
+        recording.note_typed(b"secret\r", &term);
+        recording.note_typed(b"date\r", &term);
+        assert_eq!(
+            recorded(&recording),
+            "",
+            "the cursor still stands on the prompt"
+        );
+        term.feed(b"\r\n$ ");
+        recording.note_typed(b"date\r", &term);
+        assert_eq!(recorded(&recording), "date\r");
     }
 }
