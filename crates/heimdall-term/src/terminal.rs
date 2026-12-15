@@ -811,6 +811,52 @@ impl Terminal {
         (point.line.0, point.column.0)
     }
 
+    /// The text of the cursor's line up to the cursor, at most the last `max_chars` characters of
+    /// it, with the rows wrapped into it (a long prompt in a narrow pane) joined. Read from the
+    /// grid where the cursor is, not from what is in view: it does not depend on the scroll
+    /// position. For what must know what the cursor stands after (a password prompt).
+    #[must_use]
+    pub fn cursor_line_tail(&self, max_chars: usize) -> String {
+        let grid = self.term.grid();
+        let cursor = grid.cursor.point;
+        let columns = self.term.columns();
+        let Some(last_column) = columns.checked_sub(1) else {
+            return String::new();
+        };
+        let top = grid.topmost_line();
+        let mut first = cursor.line;
+        while first > top
+            && usize::try_from(cursor.line.0 - first.0).is_ok_and(|rows| rows * columns < max_chars)
+            && grid[Line(first.0 - 1)][Column(last_column)]
+                .flags
+                .contains(Flags::WRAPLINE)
+        {
+            first = Line(first.0 - 1);
+        }
+        let mut text = String::new();
+        for line in first.0..=cursor.line.0 {
+            let row = &grid[Line(line)];
+            let end = if line == cursor.line.0 {
+                cursor.column.0.min(columns)
+            } else {
+                columns
+            };
+            for col in 0..end {
+                let cell = &row[Column(col)];
+                if cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                text.push(cell.c);
+                text.extend(cell.zerowidth().into_iter().flatten());
+            }
+        }
+        let skip = text.chars().count().saturating_sub(max_chars);
+        text.chars().skip(skip).collect()
+    }
+
     /// Whether the cursor blinks: it does unless the application asked for a steady one
     /// (DECSCUSR, or DECRST 12), as xterm.js with `cursorBlink` on.
     #[must_use]

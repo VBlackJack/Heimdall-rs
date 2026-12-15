@@ -2073,10 +2073,32 @@ fn log_prefix_limits_are_the_documented_ones() {
 }
 
 #[test]
-fn a_terminal_line_asking_for_a_password_is_a_prompt() {
-    assert!(is_password_prompt("[sudo] password for julien:      "));
-    assert!(is_password_prompt("Password: "));
-    assert!(is_password_prompt("Mot de passe :"));
-    assert!(!is_password_prompt("julien@host:~$ ls -l   "));
-    assert!(!is_password_prompt("password policy updated"));
+fn a_terminal_line_asking_for_hidden_input_is_a_prompt() {
+    for prompt in [
+        "[sudo] password for julien:      ",
+        "Password: ",
+        "Mot de passe :",
+        "Enter passphrase (empty for no passphrase): ",
+        "Enter same passphrase again: ",
+        "Enter PEM pass phrase:",
+        "Enter pass phrase for x.key:",
+        "Password (again):",
+        "Kennwort:",
+        "Passwort: ",
+        "Contrase\u{f1}a:",
+        "Enter pass-phrase:",
+    ] {
+        assert!(is_hidden_input_prompt(prompt), "{prompt}");
+    }
+    for line in [
+        "julien@host:~$ ls -l   ",
+        "password policy updated",
+        "Password: hunter2 typed",
+        "mypassword:",
+        "",
+    ] {
+        assert!(!is_hidden_input_prompt(line), "{line}");
+    }
+    // A prompt inside a match rejected for the letter before it is still found.
+    assert!(is_hidden_input_prompt("xpassword passphrase:"));
 }

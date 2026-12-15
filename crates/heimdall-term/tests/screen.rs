@@ -597,3 +597,20 @@ fn the_underline_colour_is_not_adjusted() {
         off.snapshot().cell(0, 0).expect("cell").underline_color
     );
 }
+
+#[test]
+fn the_cursor_line_tail_joins_wrapped_rows_and_ignores_the_scroll_position() {
+    let mut term = terminal(10, 3);
+    for line in 0..8 {
+        term.feed(format!("row {line}\r\n").as_bytes());
+    }
+    term.feed(b"Enter passphrase: ");
+    assert_eq!(term.cursor_line_tail(512), "Enter passphrase: ");
+    assert_eq!(term.cursor_line_tail(5), "ase: ");
+    term.scroll(4);
+    assert!(term.display_offset() > 0);
+    assert_eq!(term.cursor_line_tail(512), "Enter passphrase: ");
+    // A line that did not wrap is not joined to the one above.
+    term.feed(b"\r\nab");
+    assert_eq!(term.cursor_line_tail(512), "ab");
+}

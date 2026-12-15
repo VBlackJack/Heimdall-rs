@@ -425,17 +425,40 @@ fn cap_input(text: &str, max_bytes: usize) -> (&str, bool) {
     (&text[start..], true)
 }
 
-/// Whether `line`, one line of a terminal, holds a password prompt (a prompt word, optionally
-/// "for <who>", then a colon and a blank), the reading the `password-prompt` rule masks by.
-/// For a caller that must not keep what is typed there (a macro being recorded). Fails closed:
-/// a line the pattern could not be run on in time counts as a prompt.
+/// What asks for hidden input at the end of a terminal line: a password or passphrase word (also
+/// `pass phrase`, `pass-phrase`, and the French, German and Spanish ones), anything but a line
+/// break for up to 160 characters (`(empty for no passphrase)`, `for x.key`, `(again)`), then a
+/// colon and only blanks to the end. Wider than the masking rule on purpose, as the C#
+/// `MacroRecordingBuffer.HiddenInputPrompt`: missing a prompt leaks a secret into a macro file,
+/// catching one too many only drops a line.
+const HIDDEN_INPUT_PROMPT: &str = "(?i)(?:pass(?:word|[ -]?phrase)|mot de passe|passwort|kennwort|contrase(?:n|\u{F1})a)[^\\r\\n]{0,160}:[ \\t]*$";
+
+static HIDDEN_INPUT_PATTERN: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(HIDDEN_INPUT_PROMPT).expect("a valid pattern"));
+
+/// Whether `line`, the end of a terminal line up to the cursor, is a prompt for hidden input
+/// (see [`HIDDEN_INPUT_PROMPT`]): a caller that must not keep what is typed there (a macro being
+/// recorded) leaves it out. The word must not continue a longer one: the character before it is
+/// not an ASCII letter (the regex crate has no look-behind, so it is checked here).
 #[must_use]
-pub fn is_password_prompt(line: &str) -> bool {
-    patterns::warm_up();
-    let budget = Budget::new(rule_id::PASSWORD_PROMPT, RULE_TIME_BUDGET);
-    patterns::PASSWORD_PROMPT
-        .find_from(line, 0, &budget)
-        .map_or(true, |found| found.is_some())
+pub fn is_hidden_input_prompt(line: &str) -> bool {
+    let mut from = 0;
+    while let Some(found) = HIDDEN_INPUT_PATTERN.find_at(line, from) {
+        let after_a_letter = line[..found.start()]
+            .chars()
+            .next_back()
+            .is_some_and(|before| before.is_ascii_alphabetic());
+        if !after_a_letter {
+            return true;
+        }
+        // Try again from the next character, so a prompt inside the rejected match is found.
+        from = found.start()
+            + line[found.start()..]
+                .chars()
+                .next()
+                .map_or(1, char::len_utf8);
+    }
+    false
 }
 
 /// The offset just after the next line feed at or after `from`, or the end of the text.

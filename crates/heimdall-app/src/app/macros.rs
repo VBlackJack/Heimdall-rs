@@ -21,7 +21,7 @@
 use std::time::{Duration, Instant};
 
 use heimdall_core::macros::{MacroEntry, TerminalMacro, macros_path};
-use heimdall_core::redaction::is_password_prompt;
+use heimdall_core::redaction::is_hidden_input_prompt;
 use heimdall_term::Terminal;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -32,6 +32,15 @@ use crate::macro_player::MacroOutcome;
 /// Inputs closer than this after one not ending a line are recorded as one: the letters of
 /// a word, not each a step.
 const MERGE_WITHIN: Duration = Duration::from_millis(400);
+
+/// How much of the cursor's line is read for a prompt, in characters, as the C#
+/// `MacroRecordingBuffer.MaxLineTailChars`.
+const PROMPT_LINE_TAIL_CHARS: usize = 512;
+
+/// The keys that end what is typed at a prompt without an Enter: end of text (Ctrl+C) and end of
+/// transmission (Ctrl+D).
+const END_OF_TEXT: u8 = 0x03;
+const END_OF_TRANSMISSION: u8 = 0x04;
 
 /// A macro being recorded from what is typed into a tab.
 #[derive(Debug)]
@@ -65,13 +74,17 @@ impl MacroRecording {
 
     /// `bytes` typed now into `terminal`, left out when the cursor stands on a password prompt
     /// (the C# macro recording does the same): the secret must not end up in a macro file. What
-    /// is left out includes the Enter that ends the line, and recording resumes after it.
+    /// is left out includes the Enter (or Ctrl+C, Ctrl+D) that ends the line, and recording resumes
+    /// after it.
     pub(super) fn note_typed(&mut self, bytes: &[u8], terminal: &Terminal) {
         if !self.at_password_prompt && cursor_row_is_password_prompt(terminal) {
             self.at_password_prompt = true;
         }
         if self.at_password_prompt {
-            if bytes.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
+            if bytes
+                .iter()
+                .any(|byte| matches!(*byte, b'\r' | b'\n' | END_OF_TEXT | END_OF_TRANSMISSION))
+            {
                 self.at_password_prompt = false;
             }
             return;
@@ -105,11 +118,10 @@ impl MacroRecording {
     }
 }
 
-/// Whether the row the cursor stands on holds a password prompt.
+/// Whether the cursor's line, wrapped rows joined, up to the cursor, ends in a prompt for
+/// hidden input.
 fn cursor_row_is_password_prompt(terminal: &Terminal) -> bool {
-    let (line, _) = terminal.cursor_position();
-    // A negative line is in the history, which the cursor never is while typing.
-    usize::try_from(line).is_ok_and(|row| is_password_prompt(&terminal.snapshot().row_text(row)))
+    is_hidden_input_prompt(&terminal.cursor_line_tail(PROMPT_LINE_TAIL_CHARS))
 }
 
 /// A macro being typed into a tab.
@@ -371,6 +383,54 @@ mod tests {
         term.feed(b"\r\nuser@host:~$ ");
         recording.note_typed(b"whoami\r", &term);
         assert_eq!(recorded(&recording), "ls\rwhoami\r");
+    }
+
+    #[test]
+    fn every_hidden_input_prompt_is_left_out_even_wrapped_or_pasted_while_scrolled_up() {
+        for prompt in [
+            "Enter passphrase (empty for no passphrase): ",
+            "Enter same passphrase again: ",
+            "Enter PEM pass phrase:",
+            "Password (again):",
+            "Kennwort:",
+        ] {
+            let mut term = terminal();
+            let mut recording = MacroRecording::new();
+            term.feed(prompt.as_bytes());
+            recording.note_typed(b"secret\r", &term);
+            assert_eq!(recorded(&recording), "", "{prompt}");
+        }
+        // A prompt wrapped over two rows of a narrow pane.
+        let mut term = Terminal::new(GridSize { cols: 12, rows: 6 }, TerminalConfig::default());
+        let mut recording = MacroRecording::new();
+        term.feed(b"Enter passphrase (empty for no passphrase): ");
+        recording.note_typed(b"secret\r", &term);
+        assert_eq!(recorded(&recording), "");
+        // A paste never scrolls to the bottom: the cursor line is read where the cursor is.
+        let mut term = Terminal::new(GridSize { cols: 40, rows: 3 }, TerminalConfig::default());
+        for line in 0..10 {
+            term.feed(format!("line {line}\r\n").as_bytes());
+        }
+        term.feed(b"Password: ");
+        term.scroll(5);
+        assert!(term.display_offset() > 0);
+        let mut recording = MacroRecording::new();
+        recording.note_typed(b"secret", &term);
+        assert_eq!(recorded(&recording), "");
+    }
+
+    #[test]
+    fn ctrl_c_and_ctrl_d_end_the_skipped_input() {
+        for key in [b"\x03", b"\x04"] {
+            let mut term = terminal();
+            let mut recording = MacroRecording::new();
+            term.feed(b"Password: ");
+            recording.note_typed(b"sec", &term);
+            recording.note_typed(key, &term);
+            term.feed(b"\r\n$ ");
+            recording.note_typed(b"ls\r", &term);
+            assert_eq!(recorded(&recording), "ls\r");
+        }
     }
 
     #[test]
