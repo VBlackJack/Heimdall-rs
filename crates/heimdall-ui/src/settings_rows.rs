@@ -543,7 +543,7 @@ pub enum SettingRow {
     DisconnectOnLock,
     /// The external credential provider.
     Provider,
-    /// An embedded RDP session opens only while Credential Guard runs.
+    /// An RDP session opens only while Credential Guard runs.
     RequireCredentialGuard,
     /// A connection waits for Windows Hello.
     RequireWindowsHello,
@@ -1128,7 +1128,7 @@ pub enum PostureKey {
     AutoLock,
     /// The sessions closed when the workspace locks.
     DisconnectOnLock,
-    /// Credential Guard required before an embedded RDP session.
+    /// Credential Guard required before an RDP session.
     CredentialGuard,
     /// Windows Hello asked before connecting.
     WindowsHelloOnConnect,
