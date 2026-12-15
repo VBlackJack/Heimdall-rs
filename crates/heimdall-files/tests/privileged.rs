@@ -69,8 +69,8 @@ mod run {
 
     use super::{TOKEN, sha256};
     use heimdall_files::privileged::{
-        AUTHENTICATION, CHANGED, HARD_LINK, NOT_A_FILE, PASSWORD_NEEDED, PATH_LINK, SPECIAL_FILE,
-        Sudo, TOO_LARGE, read_output, read_script, replace_script,
+        AUTHENTICATION, CHANGED, HARD_LINK, METADATA, NOT_A_FILE, PASSWORD_NEEDED, PATH_LINK,
+        SPECIAL_FILE, Sudo, TOO_LARGE, read_output, read_script, replace_script,
     };
 
     const PASSWORD: &str = "s3cret";
@@ -93,6 +93,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -f "$dir/nopasswd" ] && exec "$@"
+# A sudo whose rule needs no password for the command: with -S it reads nothing.
+[ -f "$dir/lazy" ] && [ "$n" != 1 ] && exec "$@"
 if [ "$n" = 1 ]; then echo "sudo: a password is required" >&2; exit 1; fi
 IFS= read -r line || { echo "sudo: no password was provided" >&2; exit 1; }
 if [ "$line" != "$(cat "$dir/password")" ]; then
@@ -447,6 +449,27 @@ exec "$@"
         assert_eq!(
             std::fs::read_to_string(bench.bin.join("locale")).expect("noted"),
             "C"
+        );
+    }
+    /// A sudo that does not read the password line (its rule needs none for the command) leaves
+    /// it at the head of the content: the save is refused, the file left as it is.
+    #[test]
+    fn a_password_line_left_in_the_content_is_refused_by_the_length() {
+        let bench = bench(b"old\n", 0o644);
+        std::fs::write(bench.bin.join("lazy"), b"").expect("lazy");
+        let output = save(&bench, b"new\n", b"old\n", Some(PASSWORD));
+        assert_eq!(
+            output.status.code(),
+            i32::try_from(METADATA).ok(),
+            "{output:?}"
+        );
+        assert_eq!(std::fs::read(&bench.file).expect("kept"), b"old\n");
+        assert!(!work_left(&bench.file));
+        std::fs::remove_file(bench.bin.join("lazy")).expect("removed");
+        assert!(
+            save(&bench, b"new\n", b"old\n", Some(PASSWORD))
+                .status
+                .success()
         );
     }
 }

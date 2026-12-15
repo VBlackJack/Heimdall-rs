@@ -50,7 +50,7 @@ use heimdall_sftp::path::{display_bytes, is_child_name};
 
 use crate::privileged::{
     Sudo, SudoScript, cleanup_fn, enter_work_folder, entry_stat, hex, leave_work_folder, pin_entry,
-    prelude, probe_head, probe_walk, regular_file_only, walk_to_parent,
+    prelude, probe_head, probe_walk, probe_work_ln, regular_file_only, walk_to_parent,
 };
 use crate::server_copy::{TOKEN_LEN, Unquotable, quote};
 use crate::{ItemKind, RemoteItem, Special};
@@ -204,6 +204,7 @@ pub(crate) const CHMOD: &str = concat!(
     regular_file_only!(),
     cleanup_fn!(),
     enter_work_folder!("chmod"),
+    probe_work_ln!(),
     pin_entry!("source"),
     "chmod -- \"$mode\" source; rm -f -- source; ",
     leave_work_folder!(),
@@ -751,29 +752,100 @@ mod tests {
             assert!(other.join("f").exists());
         }
 
+        /// Whether this computer mounts something of its own at `mount`, below `parent`.
+        fn is_mounted(mount: &str, parent: &str) -> bool {
+            match (
+                std::fs::symlink_metadata(mount),
+                std::fs::symlink_metadata(parent),
+            ) {
+                (Ok(inside), Ok(outside)) => inside.is_dir() && inside.dev() != outside.dev(),
+                _ => false,
+            }
+        }
+
         #[test]
         fn a_mount_point_is_refused_before_anything_is_removed() {
-            // /dev/shm and /proc are mounted of their own where they exist: a folder whose
-            // device is not its parent's. The script stops before it removes, and it could
-            // not remove them as an account anyway, so the status is the proof.
-            let mut found = false;
-            for (mount, parent) in [("/dev/shm", "/dev"), ("/proc", "/"), ("/sys", "/")] {
-                let (Ok(inside), Ok(outside)) = (
-                    std::fs::symlink_metadata(mount),
-                    std::fs::symlink_metadata(parent),
-                ) else {
-                    continue;
-                };
-                if !inside.is_dir() || inside.dev() == outside.dev() {
-                    continue;
-                }
-                found = true;
+            // /proc is a mount of its own wherever Linux runs; the script stops before it
+            // removes, and it could not remove it as an account anyway: the status is the proof.
+            let mounts: Vec<&str> = [("/dev/shm", "/dev"), ("/proc", "/"), ("/sys", "/")]
+                .into_iter()
+                .filter(|(mount, parent)| is_mounted(mount, parent))
+                .map(|(mount, _)| mount)
+                .collect();
+            if mounts.is_empty() {
+                assert!(
+                    !Path::new("/proc/self").exists(),
+                    "/proc is there and is no mount: the check cannot tell a mount point"
+                );
+                eprintln!("skipped: no mount point on this computer (no /proc)");
+                return;
+            }
+            for mount in mounts {
                 let out = remove(Path::new(mount), "d", 99999);
                 assert_eq!(code(&out), Some(MOUNT_POINT), "{mount}: {out:?}");
                 assert!(Path::new(mount).exists());
             }
-            // No mount to test on this computer (a container without /proc): nothing to say.
-            let _ = found;
+        }
+
+        /// A folder that holds a mount, found by the walk of `find` over what would be removed:
+        /// `/sys/fs` holds the cgroup file system where there is one.
+        #[test]
+        fn a_folder_holding_a_mount_is_refused_before_anything_is_removed() {
+            if !is_mounted("/sys/fs/cgroup", "/sys/fs") || is_mounted("/sys/fs", "/sys") {
+                eprintln!("skipped: /sys/fs holds no mount of its own on this computer");
+                return;
+            }
+            let out = remove(Path::new("/sys/fs"), "d", 99999);
+            assert_eq!(code(&out), Some(MOUNT_POINT), "{out:?}");
+            assert!(Path::new("/sys/fs/cgroup").exists());
+        }
+
+        /// A signal ends the permission change after its cleanup: nothing runs from `/`.
+        #[test]
+        fn a_signal_ends_the_permission_change_without_going_on() {
+            let dir = tempfile::tempdir().expect("dir");
+            let uid = my_uid(dir.path());
+            let file = dir.path().join("f");
+            std::fs::write(&file, b"x").expect("file");
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("mode");
+            let shim = "ln() { command ln \"$@\"; case \"$*\" in *../*) kill -TERM $$;; esac; }; ";
+            let out = run_word(
+                shim,
+                CHMOD,
+                &[
+                    file.to_str().expect("utf-8"),
+                    "777",
+                    TOKEN,
+                    &uid.to_string(),
+                ],
+                b"",
+            );
+            assert_eq!(out.status.code(), Some(129), "{out:?}");
+            assert_eq!(mode(&file), 0o600);
+            assert!(!leftovers(dir.path()));
+        }
+
+        /// A server whose `ln -P -T` fails (no hard links, a minimal `ln`) is a tooling refusal,
+        /// not a link refused.
+        #[test]
+        fn a_server_without_hard_links_stops_the_permission_change_with_tooling() {
+            let dir = tempfile::tempdir().expect("dir");
+            let uid = my_uid(dir.path());
+            let file = dir.path().join("f");
+            std::fs::write(&file, b"x").expect("file");
+            let out = run_word(
+                "ln() { return 1; }; ",
+                CHMOD,
+                &[
+                    file.to_str().expect("utf-8"),
+                    "777",
+                    TOKEN,
+                    &uid.to_string(),
+                ],
+                b"",
+            );
+            assert_eq!(out.status.code(), Some(77), "{out:?}");
+            assert!(!leftovers(dir.path()));
         }
 
         #[test]

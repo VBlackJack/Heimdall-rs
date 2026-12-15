@@ -134,7 +134,7 @@ macro_rules! probe_work_read {
     () => {
         concat!(
             "printf x > probe-a; ",
-            "ln -P -- probe-a probe-c 2>/dev/null || fail \"ln -P\"; ",
+            "ln -P -T -- probe-a probe-c 2>/dev/null || fail \"ln -P\"; ",
             "[ \"$(printf f | base64 2>/dev/null)\" = \"Zg==\" ] || fail base64; ",
             "rm -f -- probe-a probe-b probe-c probe-d; ",
         )
@@ -147,7 +147,7 @@ macro_rules! probe_work_replace {
     () => {
         concat!(
             "printf x > probe-a; chmod 640 probe-a; : > probe-b; printf y > probe-d; ",
-            "ln -P -- probe-a probe-c 2>/dev/null || fail \"ln -P\"; ",
+            "ln -P -T -- probe-a probe-c 2>/dev/null || fail \"ln -P\"; ",
             "mv -fT -- probe-c probe-d 2>/dev/null || fail \"mv -T\"; ",
             "sync -f probe-d 2>/dev/null || fail \"sync -f\"; ",
             "cp --attributes-only --preserve=mode,ownership,xattr -- probe-a probe-b 2>/dev/null ",
@@ -183,20 +183,25 @@ macro_rules! probe_walk {
 /// too and grants no write to group or others ([`PATH_LINK`] otherwise, 40 links at most), and
 /// a folder is entered with `cd -P`, then compared with what was read before the `cd`: a folder
 /// swapped for a link or another folder in between (the sticky `/tmp` attack) is
-/// [`CHANGED_DURING`]. A name that is not a folder is [`NOT_A_FOLDER`](crate::privileged_mode::NOT_A_FOLDER).
+/// [`CHANGED_DURING`]. A folder on another device after the `cd` (an automount) is accepted
+/// only when its `..` is the folder held before (the C# `HeldParentWalk`). A name that is
+/// missing or is not a folder is [`NOT_A_FOLDER`](crate::privileged_mode::NOT_A_FOLDER).
+/// `SUDO_UID`, when sudo sets it, is the account; else the uid given.
 macro_rules! walk_to_parent {
     () => {
         concat!(
             "open_folder() { case \"$1\" in 0|\"$uid\"|\"$3\") ;; *) return 0;; esac; ",
             "case \"$2\" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; *) return 0;; esac; ",
             "return $(( (0$2 & 022) == 0 )); }; ",
-            "me=$(id -u); case \"$uid\" in \"\"|*[!0-9]*) fail uid;; esac; ",
+            "uid=${SUDO_UID:-$uid}; me=$(id -u); case \"$uid\" in \"\"|*[!0-9]*) fail uid;; esac; ",
             "case \"$target\" in /*) ;; *) exit 73;; esac; ",
             "name=${target##*/}; case \"$name\" in \"\"|.|..) exit 73;; esac; ",
             "dir=${target%/*}; rest=${dir#/}; hops=0; cd /; ",
             "set -f; IFS=/; set -- $rest; unset IFS; set +f; ",
             "while [ $# -gt 0 ]; do c=$1; shift; ",
             "case \"$c\" in \"\"|.) continue;; esac; ",
+            "[ -e \"./$c\" ] || [ -L \"./$c\" ] || exit 74; ",
+            "before=$(stat -c %d:%i -- . 2>/dev/null) || exit 87; ",
             "info=$(stat -c \"%u %a %d:%i %F\" -- \"./$c\" 2>/dev/null) || exit 87; ",
             "o=${info%% *}; r=${info#* }; r=${r#* }; i=${r%% *}; k=${r#* }; ",
             "case \"$k\" in ",
@@ -204,11 +209,14 @@ macro_rules! walk_to_parent {
             "f=$(stat -c \"%u %a\" -- . 2>/dev/null) || exit 87; ",
             "case \"$o\" in 0|\"$uid\") ;; *) exit 83;; esac; ",
             "if open_folder \"${f%% *}\" \"${f#* }\" \"\"; then exit 83; fi; ",
-            "t=$(readlink -- \"./$c\" 2>/dev/null) || exit 87; ",
+            "t=$(readlink -- \"./$c\" 2>/dev/null && echo .) || exit 87; t=${t%?.}; ",
             "case \"$t\" in /*) cd /;; esac; ",
             "set -f; IFS=/; set -- $t \"$@\"; unset IFS; set +f; continue;; ",
             "directory) cd -P -- \"./$c\" 2>/dev/null || exit 87; ",
-            "[ \"$(stat -c %d:%i -- . 2>/dev/null)\" = \"$i\" ] || exit 87;; ",
+            "now=$(stat -c %d:%i -- . 2>/dev/null) || exit 87; ",
+            "if [ \"$now\" = \"$i\" ]; then :; ",
+            "elif [ \"${now%%:*}\" = \"${i%%:*}\" ]; then exit 87; ",
+            "else [ \"$(stat -c %d:%i -- .. 2>/dev/null)\" = \"$before\" ] || exit 87; fi;; ",
             "*) exit 74;; esac; done; ",
         )
     };
@@ -246,7 +254,8 @@ macro_rules! regular_file_only {
 
 /// The cleanup of a script that makes a folder of its own beside the entry. It removes by relative
 /// name only, in the folder of its own while that is entered, and then from the held folder, after
-/// checking that it is still the one held: never by a path that could lead elsewhere.
+/// checking that it is still the one held: never by a path that could lead elsewhere. A signal
+/// only exits (129): the cleanup then runs as the exit trap and the script goes no further.
 macro_rules! cleanup_fn {
     () => {
         concat!(
@@ -256,7 +265,7 @@ macro_rules! cleanup_fn {
             "if [ \"$(stat -c %d:%i -- . 2>/dev/null)\" = \"$held\" ]; then ",
             "rm -f -- \"./$w/original\" \"./$w/payload\" \"./$w/source\" || :; ",
             "rmdir -- \"./$w\" 2>/dev/null || :; fi; fi; cd /; }; ",
-            "trap cleanup EXIT HUP INT TERM; ",
+            "trap cleanup EXIT; trap \"exit 129\" HUP INT TERM; ",
         )
     };
 }
@@ -299,12 +308,12 @@ macro_rules! leave_work_folder {
 macro_rules! pin_entry {
     ($file:literal) => {
         concat!(
-            "ln -P -- \"../$name\" ",
+            "ln -P -T -- \"../$name\" ",
             $file,
             " 2>/dev/null || exit 73; ",
             "if [ -L ",
             $file,
-            " ]; then exit 73; fi; [ -f ",
+            " ]; then exit 87; fi; [ -f ",
             $file,
             " ] || exit 87; ",
             "pin=$(stat -c \"%d:%i %h\" -- ",
@@ -316,9 +325,22 @@ macro_rules! pin_entry {
     };
 }
 
+/// Probes, in the work folder, the hard link of the permission change, which a server without
+/// `ln -P -T` (`BusyBox`, a file system with no hard links) must stop with [`TOOLING`], and not
+/// have read as a link refused.
+macro_rules! probe_work_ln {
+    () => {
+        concat!(
+            "printf x > probe-a; ",
+            "ln -P -T -- probe-a probe-c 2>/dev/null || fail \"ln -P\"; ",
+            "rm -f -- probe-a probe-b probe-c probe-d; ",
+        )
+    };
+}
+
 pub(crate) use {
     cleanup_fn, enter_work_folder, entry_stat, leave_work_folder, pin_entry, probe_head,
-    probe_walk, regular_file_only, walk_to_parent,
+    probe_walk, probe_work_ln, regular_file_only, walk_to_parent,
 };
 
 /// The probe of `stat` on its own, for the tests.
@@ -336,11 +358,12 @@ const PROBE_WORK_REPLACE: &str = probe_work_replace!();
 /// read as `./name` from it, pinned by a link of its own in a folder made beside it, and the
 /// payload is renamed over `./name` from that same held folder, never by a path again.
 pub(crate) const REPLACE: &str = concat!(
-    "set -eu; umask 077; LC_ALL=C; export LC_ALL; target=$1; expected=$2; token=$3; uid=$4; held=; work=; entered=; ",
+    "set -eu; umask 077; LC_ALL=C; export LC_ALL; target=$1; expected=$2; token=$3; uid=$4; len=$5; held=; work=; entered=; ",
     "for t in stat cp sync mv ln mktemp chmod chown rm rmdir sha256sum cut cat readlink id; do ",
     "command -v \"$t\" >/dev/null 2>&1 || { echo \"missing: $t\" >&2; exit 77; }; done; ",
     probe_head!(),
     probe_walk!(),
+    "case \"$len\" in \"\"|*[!0-9]*) fail len;; esac; ",
     walk_to_parent!(),
     entry_stat!(73),
     regular_file_only!(),
@@ -350,7 +373,9 @@ pub(crate) const REPLACE: &str = concat!(
     pin_entry!("original"),
     "[ \"$(sha256sum < original | cut -d \" \" -f 1)\" = \"$expected\" ] || exit 81; ",
     "owner=$(stat -c %u:%g -- original); mode=$(stat -c %a -- original); ",
-    "cat > payload; size=$(stat -c %s -- payload); ",
+    // Exactly the content: sudo that does not read the password line leaves it at the head of
+    // the input (the C# fix of v2026.111201), and a cut input is no content either.
+    "cat > payload; size=$(stat -c %s -- payload); [ \"$size\" = \"$len\" ] || exit 76; ",
     "chown -- \"$owner\" payload; chmod -- \"$mode\" payload; ",
     "cp --attributes-only --preserve=mode,ownership,xattr -- original payload || exit 76; ",
     "[ \"$(stat -c %s -- payload)\" = \"$size\" ] || exit 76; ",
@@ -359,13 +384,15 @@ pub(crate) const REPLACE: &str = concat!(
     "[ \"$label\" = \"$(stat -c %C -- payload)\" ] || exit 76; fi; ",
     "if command -v getfacl >/dev/null 2>&1; then ",
     "[ \"$(getfacl -cp -- original 2>/dev/null)\" = \"$(getfacl -cp -- payload 2>/dev/null)\" ] || exit 76; fi; ",
-    "sync -f payload; rm -f -- original; entered=; cd -P .. 2>/dev/null || exit 87; ",
-    "[ \"$(stat -c %d:%i -- . 2>/dev/null)\" = \"$held\" ] || exit 87; ",
-    "if [ -L \"./$name\" ]; then exit 73; fi; ",
-    "[ \"$(sha256sum < \"./$name\" | cut -d \" \" -f 1)\" = \"$expected\" ] || exit 81; ",
-    "mv -fT -- \"./$work/payload\" \"./$name\"; ",
-    "w=$work; work=; trap - EXIT HUP INT TERM; rmdir -- \"./$w\" 2>/dev/null || :; ",
-    "sync -f .; cd /; ",
+    // Renamed from inside the work folder (the C# `mv -fT -- payload "$target"`): the folder
+    // above is the one held, the name in it is still the file opened (by inode, without opening
+    // it: a pipe put there would hang), and the content held is still the one expected.
+    "sync -f payload; ",
+    "[ \"$(stat -c %d:%i -- .. 2>/dev/null)\" = \"$held\" ] || exit 87; ",
+    "[ \"$(stat -c %d:%i -- \"../$name\" 2>/dev/null)\" = \"$ei\" ] || exit 87; ",
+    "[ \"$(sha256sum < original | cut -d \" \" -f 1)\" = \"$expected\" ] || exit 81; ",
+    "mv -fT -- payload \"../$name\"; rm -f -- original; sync -f ..; ",
+    leave_work_folder!(),
     "printf \"saved %s\\n\" \"$token\"",
 );
 
@@ -404,7 +431,7 @@ pub fn replace_script(
         REPLACE.as_bytes(),
         b"' sh ",
         target.as_slice(),
-        format!(" {} {token} \"$uid\"", hex(expected)).as_bytes(),
+        format!(" {} {token} \"$uid\" {}", hex(expected), content.len()).as_bytes(),
     ]
     .concat();
     line(b"if [ \"$m\" = S ]; then");
@@ -799,7 +826,7 @@ esac"#;
     fn the_trap_comes_first_and_the_metadata_is_checked_before_the_rename() {
         use super::REPLACE;
         let at = |needle: &str| REPLACE.find(needle).unwrap_or_else(|| panic!("{needle}"));
-        let rename = r#"mv -fT -- "./$work/payload" "./$name""#;
+        let rename = r#"mv -fT -- payload "../$name""#;
         assert!(at("trap cleanup") < at("mktemp -d"));
         assert!(at("trap cleanup") < at(r#"cd -P -- "$made""#));
         assert!(at("stat -c %C") < at(rename));
@@ -809,8 +836,15 @@ esac"#;
         // The folder is walked, and held, before anything is made in it, and the rename is
         // made from that held folder once it was checked to be the one walked.
         assert!(at("while [ $# -gt 0 ]") < at("mktemp -d"));
-        assert!(at(r"entered=; cd -P .. 2>/dev/null || exit 87") < at(rename));
-        assert!(at(r#"= "$held" ] || exit 87"#) < at(rename));
+        // Renamed from inside the work folder, once the folder above is the one held, the name
+        // is the entry opened (by inode, never by opening it) and the content is the expected.
+        let held = r#"stat -c %d:%i -- .. 2>/dev/null)" = "$held" ] || exit 87"#;
+        let entry = r#"stat -c %d:%i -- "../$name" 2>/dev/null)" = "$ei" ] || exit 87"#;
+        assert!(REPLACE.rfind(held).expect("held") < at(rename));
+        assert!(at(entry) < at(rename));
+        assert!(!REPLACE.contains(r#"sha256sum < "./$name""#));
+        // A signal only exits; the cleanup is the exit trap and nothing runs after it.
+        assert!(REPLACE.contains(r#"trap cleanup EXIT; trap "exit 129" HUP INT TERM;"#));
     }
 
     /// The cleanup runs as root: it removes by relative name, in the work folder only once
@@ -981,14 +1015,15 @@ esac"#;
                 };
                 let target = real.join("f");
                 let target = target.to_str().expect("utf-8");
-                let args: [&str; 4] = if word == READ {
-                    [target, "1048576", TOKEN, &uid]
+                let args: Vec<&str> = if word == READ {
+                    vec![target, "1048576", TOKEN, &uid]
                 } else {
-                    [
+                    vec![
                         target,
                         "0000000000000000000000000000000000000000000000000000000000000000",
                         TOKEN,
                         &uid,
+                        "3",
                     ]
                 };
                 let out = run_word(&swap, word, &args, b"new");
@@ -1046,5 +1081,138 @@ esac"#;
             assert!(word.contains("LC_ALL=C; export LC_ALL"), "{word}");
             assert!(!word.contains('\''), "one single-quoted word");
         }
+    }
+    /// Runs `word` over a file of a folder of its own, with `shim` ahead of it; the folder and the
+    /// status it ended with.
+    #[cfg(unix)]
+    fn run_over_file(
+        word: &str,
+        shim: &str,
+        folder: &std::path::Path,
+    ) -> (Option<i32>, std::process::Output) {
+        use super::harness::{TOKEN, my_uid, run_word};
+        let uid = my_uid(folder).to_string();
+        let file = folder.join("f");
+        let args: Vec<&str> = if word == super::READ {
+            vec![file.to_str().expect("utf-8"), "1048576", TOKEN, &uid]
+        } else {
+            vec![
+                file.to_str().expect("utf-8"),
+                // The SHA-256 of "content".
+                "ed7002b439e9ac845f22357d822bac1444730fbdb6016d3ec9432297b9ec9f73",
+                TOKEN,
+                &uid,
+                "3",
+            ]
+        };
+        let out = run_word(shim, word, &args, b"new");
+        (out.status.code(), out)
+    }
+
+    /// A signal ends the script, after its cleanup and not past it: it does not go on from `/`.
+    #[cfg(unix)]
+    #[test]
+    fn a_signal_ends_the_script_after_the_cleanup_and_nothing_runs_after() {
+        use super::{READ, REPLACE};
+        for word in [READ, REPLACE] {
+            let dir = tempfile::tempdir().expect("dir");
+            std::fs::write(dir.path().join("f"), b"content").expect("file");
+            // TERM to the shell once the entry is pinned.
+            let shim = "ln() { command ln \"$@\"; case \"$*\" in *../*) kill -TERM $$;; esac; }; ";
+            let (status, out) = run_over_file(word, shim, dir.path());
+            assert_eq!(status, Some(129), "{out:?}");
+            assert!(out.stdout.is_empty(), "{out:?}");
+            assert_eq!(
+                std::fs::read(dir.path().join("f")).expect("kept"),
+                b"content"
+            );
+            assert!(!work_folders(dir.path()), "the cleanup ran");
+        }
+    }
+
+    /// The entry swapped between the check of the entry and the pin, or the rename, for a pipe,
+    /// a link to another file or a hard link to another file: refused, nothing hangs, and the
+    /// other file is untouched.
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_swapped_for_something_else_is_refused_and_never_opened() {
+        use super::{CHANGED_DURING, HARD_LINK, READ, REPLACE};
+        let swaps = [
+            ("fifo", "mkfifo ../f"),
+            ("link", "command ln -s \"$OTHER\" ../f"),
+            ("hard link", "command ln \"$OTHER\" ../f"),
+        ];
+        for (word, hook) in [(READ, "ln"), (REPLACE, "ln"), (REPLACE, "sync")] {
+            for (what, swap) in swaps {
+                let dir = tempfile::tempdir().expect("dir");
+                std::fs::write(dir.path().join("f"), b"content").expect("file");
+                let other = dir.path().join("other");
+                std::fs::write(&other, b"other").expect("other");
+                let call = if hook == "ln" {
+                    "case \"$*\" in *../*) swap;; esac; command ln \"$@\""
+                } else {
+                    "case \"$*\" in *payload) swap;; esac; command sync \"$@\""
+                };
+                let shim = format!(
+                    "OTHER={other}; swap() {{ rm -f ../f; {swap}; }}; {hook}() {{ {call}; }}; ",
+                    other = other.display()
+                );
+                let (status, out) = run_over_file(word, &shim, dir.path());
+                let refused = [CHANGED_DURING, HARD_LINK]
+                    .map(|code| Some(i32::try_from(code).expect("fits")));
+                assert!(refused.contains(&status), "{hook} {what}: {out:?}");
+                assert_eq!(std::fs::read(&other).expect("kept"), b"other", "{what}");
+                assert!(!String::from_utf8_lossy(&out.stdout).contains("other"));
+            }
+        }
+    }
+
+    /// A folder or a file missing on the way is not there, and says so; it is not a swap.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_folder_or_a_file_on_the_way_is_not_found() {
+        use super::harness::{TOKEN, my_uid, run_word};
+        use super::{READ, REPLACE};
+        use crate::privileged_mode::NOT_A_FOLDER;
+        let dir = tempfile::tempdir().expect("dir");
+        let uid = my_uid(dir.path()).to_string();
+        std::fs::write(dir.path().join("file"), b"x").expect("file");
+        let expected = Some(i32::try_from(NOT_A_FOLDER).expect("fits"));
+        for through in ["missing/f", "file/f", "missing/deeper/f"] {
+            let path = dir.path().join(through);
+            let path = path.to_str().expect("utf-8");
+            let out = run_word("", READ, &[path, "1", TOKEN, &uid], b"");
+            assert_eq!(out.status.code(), expected, "read {through}: {out:?}");
+            let out = run_word("", REPLACE, &[path, &"0".repeat(64), TOKEN, &uid, "0"], b"");
+            assert_eq!(out.status.code(), expected, "replace {through}: {out:?}");
+        }
+    }
+
+    /// A folder on another device once entered (an automount) is taken when its `..` is the
+    /// folder held before, and refused when it is not.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_on_another_device_is_taken_only_when_its_parent_is_the_folder_held() {
+        use super::{CHANGED_DURING, READ};
+        let stat = |dotdot: &str| {
+            format!(
+                "stat() {{ case \"$*\" in \"-c %d:%i -- .\"{dotdot}) o=$(command stat \"$@\") || return 1; \
+                 echo \"99:${{o#*:}}\";; *) command stat \"$@\";; esac; }}; "
+            )
+        };
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::create_dir(dir.path().join("sub")).expect("sub");
+        std::fs::write(dir.path().join("sub/f"), b"content").expect("file");
+        let target = dir.path().join("sub");
+        // Both `.` and `..` say device 99: what an automount that mounted shows.
+        let (status, out) = run_over_file(READ, &stat("|\"-c %d:%i -- ..\""), &target);
+        assert_eq!(status, Some(0), "{out:?}");
+        // Only `.` does: the folder entered is not under the one held.
+        let (status, out) = run_over_file(READ, &stat(""), &target);
+        assert_eq!(
+            status,
+            Some(i32::try_from(CHANGED_DURING).expect("fits")),
+            "{out:?}"
+        );
     }
 }

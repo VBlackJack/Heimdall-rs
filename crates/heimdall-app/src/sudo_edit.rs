@@ -20,12 +20,14 @@
 
 use std::time::Duration;
 
+use heimdall_files::Refusal;
 use heimdall_files::RemotePath;
 use heimdall_files::privileged::{
     AUTHENTICATION, CHANGED, CHANGED_DURING, HARD_LINK, METADATA, MOUNT_POINT, NOT_A_FILE,
     PASSWORD_NEEDED, PATH_LINK, SPECIAL_FILE, Sudo, TOO_LARGE, TOOLING, UNTRUSTED_SUDO,
     read_output, read_script, replace_script,
 };
+use heimdall_files::privileged_mode::NOT_A_FOLDER;
 use heimdall_files::server_copy::random_token;
 use heimdall_ssh::{CommandEnd, ConnectError, Connection};
 use tokio_util::sync::CancellationToken;
@@ -190,6 +192,11 @@ fn classify(status: Option<u32>, said: &str) -> FilesError {
         Some(UNTRUSTED_SUDO) => FilesError::SudoUntrusted,
         Some(CHANGED) => FilesError::ChangedOnServer,
         Some(PASSWORD_NEEDED) => FilesError::SudoPasswordNeeded,
+        // A folder on the way, or the entry, is not there or is not a folder.
+        Some(NOT_A_FOLDER) => FilesError::Server {
+            refusal: Refusal::NoSuchFile,
+            message: String::new(),
+        },
         Some(PATH_LINK) => FilesError::SudoPathLink,
         Some(HARD_LINK) => FilesError::SudoHardLink,
         Some(SPECIAL_FILE) => FilesError::SudoSpecialFile,
@@ -397,6 +404,13 @@ mod tests {
         for (status, expected) in table {
             assert_eq!(classify(Some(status), ""), expected, "{status}");
         }
+        assert!(matches!(
+            classify(Some(74), ""),
+            FilesError::Server {
+                refusal: heimdall_files::Refusal::NoSuchFile,
+                ..
+            }
+        ));
         assert_eq!(classify(None, ""), FilesError::SudoFailed);
         assert_eq!(classify(Some(1), ""), FilesError::SudoFailed);
     }
