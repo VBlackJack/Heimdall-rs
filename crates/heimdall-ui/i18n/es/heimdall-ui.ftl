@@ -3348,6 +3348,7 @@ ui-tool-password-floor-set-length = Longitud ajustada a { $length } para garanti
 ui-tool-password-floor-set-syllable = Ajustado a { $length } caracteres, { $digits } dígitos y { $specials } caracteres especiales, para garantizar { $floor } bits.
 ui-tool-password-floor-set-passphrase = Ajustado a { $words } palabras, { $digits } dígitos y { $specials } caracteres especiales, para garantizar { $floor } bits.
 ui-tool-password-floor-set-leet = Ajustado a { $digits } dígitos y { $specials } caracteres especiales, para garantizar { $floor } bits.
+ui-tool-password-presets-unreadable = No se pudieron leer los preajustes guardados. Se dejan intactos, y los cambios de preajustes o de configuración no se guardarán.
 ui-tool-password-exclude-ambiguous = Excluir ambiguos (0O, 1lI)
 ui-tool-password-cli-safe = Seguro para CLI (excluir caracteres de shell)
 ui-tool-password-layout-safe = Compatible con disposición de teclado (AZERTY/QWERTY)

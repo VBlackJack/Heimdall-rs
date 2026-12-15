@@ -1205,6 +1205,9 @@ impl PasswordPane {
         if !notices.is_empty() {
             panel = panel.push(key_parts::hint(notices.join(NOTICE_SEPARATOR)));
         }
+        if self.engine.presets_unreadable() {
+            panel = panel.push(key_parts::hint(fl!("ui-tool-password-presets-unreadable")));
+        }
         Some(panel.into())
     }
 
