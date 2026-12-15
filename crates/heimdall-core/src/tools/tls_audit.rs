@@ -34,6 +34,8 @@
 
 use std::fmt;
 
+use super::legacy_tls::RENEGOTIATION_INFO_SCSV;
+
 /// Overall TLS configuration grade (A+ is best, F is worst, T is unreachable).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TlsGrade {
@@ -298,6 +300,11 @@ pub enum WeakStep {
 /// Reads one answer of the repeated weak-suite offer against what is still offered
 /// (C# `ProbeWeakCipherSuitesAsync`): a suite outside the offer ends the probe unfinished, a
 /// refusal or an ended connection finishes it.
+///
+/// A reset (`WeakHello::Gone`) counts as complete on purpose, which diverges from the C#
+/// probe: a server that tears the connection down once nothing it likes is offered (Windows
+/// `SChannel` does) is refusing the rest of the offer, and treating that as unfinished would
+/// cap every such server's grade for a probe that had in fact run to its end.
 #[must_use]
 pub fn weak_probe_step(hello: WeakHello, remaining: &[u16]) -> WeakStep {
     match hello {
@@ -801,11 +808,14 @@ pub fn build_client_hello(protocol: TlsProtocol, host: &str, ciphers: &[u16]) ->
     hello.push(0x00);
 
     // Cipher suites
-    let ciphers_bytes_len = (ciphers.len() * 2) as u16;
+    // The signalling suite of secure renegotiation closes every offer, as the C#
+    // `TlsHelloProbe` does: a server that insists on it is not refused for its absence.
+    let ciphers_bytes_len = ((ciphers.len() + 1) * 2) as u16;
     hello.extend_from_slice(&ciphers_bytes_len.to_be_bytes());
     for suite in ciphers {
         hello.extend_from_slice(&suite.to_be_bytes());
     }
+    hello.extend_from_slice(&RENEGOTIATION_INFO_SCSV.to_be_bytes());
 
     // Compression methods: 1 method, 0x00 (null)
     hello.push(0x01);
@@ -846,21 +856,23 @@ pub fn build_client_hello(protocol: TlsProtocol, host: &str, ciphers: &[u16]) ->
         extensions.push(0x01); // 1 format
         extensions.push(0x00); // uncompressed
 
-        // Signature algorithms (0x000D)
-        let sig_algs: [u16; 6] = [
-            0x0804, // rsa_pss_rsae_sha256
-            0x0403, // ecdsa_secp256r1_sha256
-            0x0401, // rsa_pkcs1_sha256
-            0x0501, // rsa_pkcs1_sha384
-            0x0601, // rsa_pkcs1_sha512
-            0x0201, // rsa_pkcs1_sha1
-        ];
-        extensions.extend_from_slice(&0x000Du16.to_be_bytes());
-        let sig_bytes_len = (sig_algs.len() * 2) as u16;
-        extensions.extend_from_slice(&(sig_bytes_len + 2).to_be_bytes());
-        extensions.extend_from_slice(&sig_bytes_len.to_be_bytes());
-        for sa in sig_algs {
-            extensions.extend_from_slice(&sa.to_be_bytes());
+        // Signature algorithms (0x000D), only from TLS 1.2 on, where the extension exists.
+        if matches!(protocol, TlsProtocol::Tls12 | TlsProtocol::Tls13) {
+            let sig_algs: [u16; 6] = [
+                0x0804, // rsa_pss_rsae_sha256
+                0x0403, // ecdsa_secp256r1_sha256
+                0x0401, // rsa_pkcs1_sha256
+                0x0501, // rsa_pkcs1_sha384
+                0x0601, // rsa_pkcs1_sha512
+                0x0201, // rsa_pkcs1_sha1
+            ];
+            extensions.extend_from_slice(&0x000Du16.to_be_bytes());
+            let sig_bytes_len = (sig_algs.len() * 2) as u16;
+            extensions.extend_from_slice(&(sig_bytes_len + 2).to_be_bytes());
+            extensions.extend_from_slice(&sig_bytes_len.to_be_bytes());
+            for sa in sig_algs {
+                extensions.extend_from_slice(&sa.to_be_bytes());
+            }
         }
 
         // If probing TLS 1.3: add supported_versions extension (0x002B) and key_share (0x0033)
@@ -1211,6 +1223,27 @@ mod tests {
         assert!(packet.len() > 40);
         assert_eq!(packet[0], 0x16); // Handshake
         assert_eq!(packet[5], 0x01); // ClientHello
+    }
+
+    #[test]
+    fn every_offer_ends_with_the_renegotiation_signal() {
+        let packet = build_client_hello(TlsProtocol::Tls12, "example.com", &[0xC030, 0x002F]);
+        // record header 5, handshake header 4, version 2, random 32, session id length 1.
+        let at = 5 + 4 + 2 + 32 + 1;
+        let len = usize::from(u16::from_be_bytes([packet[at], packet[at + 1]]));
+        assert_eq!(len, 6);
+        assert_eq!(
+            &packet[at + 2..at + 8],
+            &[0xC0, 0x30, 0x00, 0x2F, 0x00, 0xFF]
+        );
+    }
+
+    #[test]
+    fn signature_algorithms_are_sent_from_tls_12_on_only() {
+        let signature_algorithms = 18;
+        let old = build_client_hello(TlsProtocol::Tls10, "example.com", &[0x002F]);
+        let tls12 = build_client_hello(TlsProtocol::Tls12, "example.com", &[0x002F]);
+        assert_eq!(tls12.len() - old.len(), signature_algorithms);
     }
 
     #[test]

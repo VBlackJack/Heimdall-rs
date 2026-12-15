@@ -25,7 +25,7 @@ use std::io::ErrorKind;
 use std::time::Duration;
 
 use heimdall_app::net_tools::connect_routed;
-use heimdall_core::tools::legacy_tls::{ChoiceReader, LegacyTlsError};
+use heimdall_core::tools::legacy_tls::{ChoiceReader, LegacyTlsError, MAX_RECORD_LEN};
 use heimdall_core::tools::tls_audit::{
     self, HelloOutcome, TlsProtocol, WEAK_CIPHER_SUITES, WeakHello, WeakProbeResult, WeakStep,
 };
@@ -37,6 +37,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const FIRST_ANSWER_BYTES: usize = 4096;
 /// The bytes read of a server's whole first flight, up to its certificate.
 const FLIGHT_BYTES: usize = 16_384;
+/// The length of a TLS record header.
+const RECORD_HEADER_BYTES: usize = 5;
+/// The content types of a TLS record: change cipher spec, alert, handshake, application data.
+const TLS_CONTENT_TYPES: [u8; 4] = [20, 21, 22, 23];
+/// The major version of every TLS record.
+const TLS_MAJOR_VERSION: u8 = 3;
 /// The bytes read at a time while a `ServerHello` is awaited.
 const READ_CHUNK_BYTES: usize = 2048;
 
@@ -140,15 +146,62 @@ pub async fn exchange<O: Opener>(
         Ok(stream) => stream,
         Err(done) => return done,
     };
+    let deadline = tokio::time::Instant::now() + timeout;
     let mut buf = vec![0u8; FIRST_ANSWER_BYTES];
-    match tokio::time::timeout(timeout, stream.read(&mut buf)).await {
-        Ok(Ok(n)) if n > 0 => {
-            buf.truncate(n);
-            Exchange::Answer(buf)
+    let first = match tokio::time::timeout(timeout, stream.read(&mut buf)).await {
+        Ok(Ok(n)) if n > 0 => n,
+        Ok(Ok(_)) => return Exchange::Eof,
+        Ok(Err(error)) => return broken(&error),
+        Err(_) => return Exchange::TimedOut,
+    };
+    buf.truncate(first);
+    // A TLS answer is judged on its first record, whole: a server may send it in several
+    // writes, and a hello cut short must never read as a refusal.
+    while let Some(missing) = missing_record_bytes(&buf) {
+        let mut chunk = vec![0u8; missing];
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, stream.read(&mut chunk)).await {
+            Ok(Ok(n)) if n > 0 => buf.extend_from_slice(&chunk[..n]),
+            // Fewer bytes than the record declares arrived: nothing can be said of it.
+            Ok(Ok(_)) | Err(_) => return Exchange::TimedOut,
+            Ok(Err(error)) => return broken(&error),
         }
-        Ok(Ok(_)) => Exchange::Eof,
-        Ok(Err(error)) => broken(&error),
-        Err(_) => Exchange::TimedOut,
+    }
+    Exchange::Answer(buf)
+}
+
+/// How many bytes of the first TLS record `answer` still lacks, when it is one and not whole.
+/// Bytes that do not start a TLS record, or a record longer than a TLS record can be, are
+/// left to the reader of the answer.
+fn missing_record_bytes(answer: &[u8]) -> Option<usize> {
+    let is_record = answer
+        .first()
+        .is_some_and(|kind| TLS_CONTENT_TYPES.contains(kind))
+        && answer
+            .get(1)
+            .is_none_or(|major| *major == TLS_MAJOR_VERSION);
+    if !is_record {
+        return None;
+    }
+    let Some(header) = answer.get(..RECORD_HEADER_BYTES) else {
+        return Some(RECORD_HEADER_BYTES - answer.len());
+    };
+    let declared = usize::from(u16::from_be_bytes([header[3], header[4]]));
+    if declared > MAX_RECORD_LEN {
+        return None;
+    }
+    (RECORD_HEADER_BYTES + declared)
+        .checked_sub(answer.len())
+        .filter(|missing| *missing > 0)
+}
+
+/// The suite a server chose, read from `answer` with the bounded reader of the legacy TLS
+/// module; `None` when the answer holds no `ServerHello`.
+#[must_use]
+pub fn chosen_suite(answer: &[u8]) -> Option<u16> {
+    match ChoiceReader::new().feed(answer) {
+        Ok(Some(choice)) => Some(choice.cipher_suite),
+        Ok(None) | Err(_) => None,
     }
 }
 
@@ -331,6 +384,8 @@ mod tests {
 
     const TIMEOUT: Duration = Duration::from_secs(5);
     const TLS12: u16 = 0x0303;
+    /// A whole alert record: handshake failure.
+    const ALERT: [u8; 7] = [0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28];
 
     /// A `ServerHello` record of `version` choosing `suite`.
     fn server_hello(version: u16, suite: u16) -> Vec<u8> {
@@ -390,11 +445,81 @@ mod tests {
             let (mut socket, _) = listener.accept().await.expect("accept");
             let mut hello = [0_u8; 16];
             let _ = socket.read(&mut hello).await;
-            socket.write_all(&[0x16, 0x03, 0x03]).await.expect("write");
+            socket.write_all(&ALERT).await.expect("write");
         });
         let gateway = ToolGateway::over(Loopback(address), 4);
         let answered = exchange(Some(&gateway), "tls.internal", 443, &[1, 2, 3], TIMEOUT).await;
-        assert_eq!(answered, Exchange::Answer(vec![0x16, 0x03, 0x03]));
+        assert_eq!(answered, Exchange::Answer(ALERT.to_vec()));
+    }
+
+    /// A server sending `parts` one write after the other, with a pause between.
+    async fn piecewise(parts: Vec<Vec<u8>>) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut hello = vec![0u8; 4096];
+                let _ = socket.read(&mut hello).await;
+                for part in &parts {
+                    let _ = socket.write_all(part).await;
+                    let _ = socket.flush().await;
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn a_server_hello_sent_in_two_writes_is_read_whole() {
+        let hello = server_hello(TLS12, 0xC02F);
+        let (head, tail) = hello.split_at(3);
+        let address = piecewise(vec![head.to_vec(), tail.to_vec()]).await;
+        let gateway = ToolGateway::over(Loopback(address), 4);
+        let probe = probe_hello(
+            Some(&gateway),
+            "lab.internal",
+            443,
+            TlsProtocol::Tls12,
+            &TLS12_VERSION_SUITES,
+            TIMEOUT,
+        )
+        .await;
+        assert_eq!(probe.outcome, HelloOutcome::Accepted);
+        assert_eq!(chosen_suite(&probe.answer.expect("answer")), Some(0xC02F));
+    }
+
+    #[tokio::test]
+    async fn a_hello_cut_short_is_unread_and_never_a_refusal() {
+        let hello = server_hello(TLS12, 0xC02F);
+        let address = piecewise(vec![hello[..hello.len() - 4].to_vec()]).await;
+        let gateway = ToolGateway::over(Loopback(address), 4);
+        let probe = probe_hello(
+            Some(&gateway),
+            "lab.internal",
+            443,
+            TlsProtocol::Tls12,
+            &TLS12_VERSION_SUITES,
+            Duration::from_millis(800),
+        )
+        .await;
+        assert_eq!(probe.outcome, HelloOutcome::Unread);
+        assert_eq!(
+            tls_audit::classify_outcome(probe.outcome, true),
+            heimdall_core::tools::tls_audit::TlsProbeStatus::NotTested
+        );
+    }
+
+    #[test]
+    fn only_a_tls_record_is_waited_for() {
+        assert_eq!(missing_record_bytes(b"SSH-2.0-x\r\n"), None);
+        assert_eq!(missing_record_bytes(&ALERT), None);
+        assert_eq!(missing_record_bytes(&ALERT[..3]), Some(2));
+        assert_eq!(missing_record_bytes(&ALERT[..6]), Some(1));
+        assert_eq!(
+            missing_record_bytes(&[0x16, 0x03, 0x03, 0xFF, 0xFF, 0]),
+            None
+        );
     }
 
     #[tokio::test]

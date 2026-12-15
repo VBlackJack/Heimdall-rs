@@ -330,6 +330,9 @@ pub const HTTP_PORTS: &[u16] = &[80, 443, 8080, 8443, 9443];
 
 /// Signature algorithm names a certificate must not be signed with (SHA-1, MD5, MD2), in
 /// the friendly names .NET and sealvault give them.
+/// Where the number stands in [`HtmlLabels::percent_label`].
+pub const PERCENT_PLACEHOLDER: &str = "{percent}";
+
 const WEAK_SIGNATURE_PARTS: [&str; 4] = ["sha1", "sha-1", "md5", "md2"];
 
 /// The dotted OIDs of the weak signature algorithms, for the names sealvault leaves as an OID:
@@ -956,6 +959,8 @@ pub struct HtmlLabels {
     pub error_label: String,
     /// What is shown instead of a percentage when no check counts.
     pub no_score_label: String,
+    /// How a percentage is written, `{percent}` standing for the number.
+    pub percent_label: String,
     /// Word after a check's clause saying it is informational and not scored.
     pub informational_label: String,
     /// Word preceding a check's SecNumCloud clause.
@@ -1001,7 +1006,9 @@ pub fn build_html_export(report: &AuditReport, labels: &HtmlLabels) -> String {
         escape_html(&labels.compliance_label),
         report.compliance_percent().map_or_else(
             || escape_html(&labels.no_score_label),
-            |percent| format!("{percent}%")
+            |percent| labels
+                .percent_label
+                .replace(PERCENT_PLACEHOLDER, &percent.to_string())
         ),
         escape_html(&labels.pass_label),
         report.total_pass(),
@@ -1301,6 +1308,7 @@ mod tests {
             fail_label: "Fail".to_string(),
             error_label: "Error".to_string(),
             no_score_label: "No score".to_string(),
+            percent_label: "{percent} %".to_string(),
             informational_label: "Informational".to_string(),
             clause_label: "Clause".to_string(),
             generated_by: "g".to_string(),
@@ -1397,6 +1405,7 @@ mod tests {
             fail_label: "Echec".to_string(),
             error_label: "Erreur".to_string(),
             no_score_label: "Pas de score".to_string(),
+            percent_label: "{percent} %".to_string(),
             informational_label: "Informatif".to_string(),
             clause_label: "Clause".to_string(),
             generated_by: "Genere par Heimdall".to_string(),

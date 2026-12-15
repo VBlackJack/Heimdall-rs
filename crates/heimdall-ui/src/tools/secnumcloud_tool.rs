@@ -431,9 +431,12 @@ impl SecNumCloudPane {
                             .size(font_size::BODY)
                             .style(text::secondary)
                             .width(Length::Fill),
-                        text(format!("{:.0}%", fraction * 100.0))
-                            .size(font_size::BODY)
-                            .style(text::secondary),
+                        text(fl!(
+                            "ui-tool-secnumcloud-percent",
+                            percent = format!("{:.0}", fraction * 100.0)
+                        ))
+                        .size(font_size::BODY)
+                        .style(text::secondary),
                     ]
                     .align_y(Alignment::Center),
                     progress_bar(0.0..=1.0, *fraction)
@@ -719,7 +722,7 @@ impl SecNumCloudPane {
 fn compliance_text(report: &AuditReport) -> String {
     report.compliance_percent().map_or_else(
         || fl!("ui-tool-secnumcloud-no-score"),
-        |percent| format!("{percent}%"),
+        |percent| fl!("ui-tool-secnumcloud-percent", percent = percent),
     )
 }
 
@@ -837,7 +840,7 @@ fn audit_stream(
             ];
             let mut ch = build_crypto_chapter(chapter_name, check_names);
             let tls_services = inspect_tls_services(gateway, &discovered_hosts).await;
-            run_crypto_checks(&mut ch, &discovered_hosts, &tls_services);
+            run_crypto_checks(&mut ch, &tls_services);
             chapters.push(ch);
         }
 
@@ -992,6 +995,10 @@ fn html_labels() -> HtmlLabels {
         fail_label: fl!("ui-tool-secnumcloud-status-fail"),
         error_label: fl!("ui-tool-secnumcloud-status-error"),
         no_score_label: fl!("ui-tool-secnumcloud-no-score"),
+        percent_label: fl!(
+            "ui-tool-secnumcloud-percent",
+            percent = heimdall_core::tools::secnumcloud::PERCENT_PLACEHOLDER
+        ),
         informational_label: fl!("ui-tool-secnumcloud-informational"),
         clause_label: fl!("ui-tool-secnumcloud-html-clause"),
         generated_by: fl!("ui-tool-secnumcloud-html-generated-by"),
@@ -1227,18 +1234,23 @@ async fn run_network_checks<O: Opener>(
     // NET-04: Network segmentation
     if let Some(c) = chapter.checks.get_mut(3) {
         let mut subnets = HashSet::new();
-        for host in hosts {
+        for host in hosts.iter().filter(|h| h.reachable) {
             let parts: Vec<&str> = host.ip_address.split('.').collect();
             if parts.len() == 4 {
                 subnets.insert(format!("{}.{}.{}.0/24", parts[0], parts[1], parts[2]));
             }
         }
-        c.status = if subnets.len() > 1 {
-            AuditStatus::Pass
+        if reached == 0 {
+            c.status = AuditStatus::Skipped;
+            c.summary = fl!("ui-tool-secnumcloud-no-answer");
         } else {
-            AuditStatus::Warning
-        };
-        c.summary = fl!("ui-tool-secnumcloud-net04-summary", count = subnets.len());
+            c.status = if subnets.len() > 1 {
+                AuditStatus::Pass
+            } else {
+                AuditStatus::Warning
+            };
+            c.summary = fl!("ui-tool-secnumcloud-net04-summary", count = subnets.len());
+        }
     }
 }
 
@@ -1352,6 +1364,25 @@ impl TlsService {
             .unwrap_or_default()
     }
 
+    /// Whether TLS 1.3 is supported and SSL 3.0 to TLS 1.2 are all refused, for certain.
+    fn only_tls13(&self) -> bool {
+        let status_of = |protocol: TlsProtocol| {
+            self.protocols
+                .iter()
+                .find(|result| result.name == protocol.name())
+                .map(|result| result.status)
+        };
+        status_of(TlsProtocol::Tls13) == Some(TlsProbeStatus::Supported)
+            && [
+                TlsProtocol::Ssl3,
+                TlsProtocol::Tls10,
+                TlsProtocol::Tls11,
+                TlsProtocol::Tls12,
+            ]
+            .into_iter()
+            .all(|protocol| status_of(protocol) == Some(TlsProbeStatus::NotSupported))
+    }
+
     /// Whether CRY-02 could say something: a weak suite was seen, the offer ran to its end,
     /// or the server speaks only TLS 1.3 (no weak suite exists there).
     fn suites_tested(&self) -> bool {
@@ -1360,7 +1391,9 @@ impl TlsService {
         }
         match &self.weak {
             Some(weak) => weak.completed,
-            None => self.protocols.iter().any(TlsProtocolTestResult::supported),
+            // No weak probe ran: no version up to TLS 1.2 was seen speaking. Only a server
+            // seen speaking TLS 1.3 and refusing every older version has no weak suite.
+            None => self.only_tls13(),
         }
     }
 }
@@ -1451,11 +1484,7 @@ fn now_unix() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-fn run_crypto_checks(
-    chapter: &mut AuditChapter,
-    hosts: &[DiscoveredHost],
-    tls_services: &[TlsService],
-) {
+fn run_crypto_checks(chapter: &mut AuditChapter, tls_services: &[TlsService]) {
     let total = tls_services.len();
 
     // CRY-01: TLS protocol versions, really offered: SSL 3.0, TLS 1.0 and TLS 1.1 are asked for
@@ -1598,7 +1627,11 @@ fn run_crypto_checks(
             AuditStatus::Skipped => fl!("ui-tool-secnumcloud-not-read", total = total),
             AuditStatus::Fail => fl!("ui-tool-secnumcloud-cry03-fail", count = findings),
             AuditStatus::Warning if expiring > 0 => {
-                fl!("ui-tool-secnumcloud-cry03-warn-soon", count = expiring)
+                fl!(
+                    "ui-tool-secnumcloud-cry03-warn-soon",
+                    count = expiring,
+                    days = CERT_EXPIRES_SOON_DAYS
+                )
             }
             AuditStatus::Warning => fl!(
                 "ui-tool-secnumcloud-partial",
@@ -1610,39 +1643,11 @@ fn run_crypto_checks(
         };
     }
 
-    // CRY-04: SSH key strength
+    // CRY-04: SSH key strength. The key exchange is not probed yet, and an SSH banner never
+    // names a key algorithm, so nothing is known: skipped, never a pass.
     if let Some(c) = chapter.checks.get_mut(3) {
-        let mut weak_ssh = 0;
-        let mut checked_ssh = 0;
-        for host in hosts {
-            for svc in host.services.iter().filter(|s| s.is_open && s.port == 22) {
-                checked_ssh += 1;
-                if let Some(b) = &svc.banner {
-                    if b.to_ascii_lowercase().contains("dsa") || b.contains("ssh-dss") {
-                        weak_ssh += 1;
-                        c.evidence.push(AuditEvidence {
-                            host: host.ip_address.clone(),
-                            detail: fl!("ui-tool-secnumcloud-cry04-evidence"),
-                            raw_data: b.clone(),
-                        });
-                    }
-                }
-            }
-        }
-        if checked_ssh == 0 {
-            c.status = AuditStatus::Skipped;
-            c.summary = fl!("ui-tool-secnumcloud-cry04-skipped");
-        } else if weak_ssh > 0 {
-            c.status = AuditStatus::Fail;
-            c.summary = fl!(
-                "ui-tool-secnumcloud-cry04-fail",
-                weak = weak_ssh,
-                checked = checked_ssh
-            );
-        } else {
-            c.status = AuditStatus::Pass;
-            c.summary = fl!("ui-tool-secnumcloud-cry04-pass", checked = checked_ssh);
-        }
+        c.status = AuditStatus::Skipped;
+        c.summary = fl!("ui-tool-secnumcloud-cry04-not-tested");
     }
 }
 
@@ -1711,9 +1716,11 @@ fn run_operations_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHost]) {
     // OPS-03: Known CVE detection
     if let Some(c) = chapter.checks.get_mut(2) {
         let mut matched_cves = 0;
+        let mut checked_banners = 0;
         for host in hosts {
             for svc in host.services.iter().filter(|s| s.is_open) {
                 if let Some(banner) = &svc.banner {
+                    checked_banners += 1;
                     if let Some((software, version)) = parse_banner(banner) {
                         let cves = find_cves_for_software(software, &version);
                         for cve in cves {
@@ -1735,12 +1742,17 @@ fn run_operations_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHost]) {
                 }
             }
         }
-        if matched_cves == 0 {
+        // A match is a warning to verify (a banner can lie or be out of date), and no banner
+        // read means nothing was matched.
+        if checked_banners == 0 {
+            c.status = AuditStatus::Skipped;
+            c.summary = fl!("ui-tool-secnumcloud-ops03-not-tested");
+        } else if matched_cves == 0 {
             c.status = AuditStatus::Pass;
             c.summary = fl!("ui-tool-secnumcloud-ops03-pass");
         } else {
-            c.status = AuditStatus::Fail;
-            c.summary = fl!("ui-tool-secnumcloud-ops03-fail", count = matched_cves);
+            c.status = AuditStatus::Warning;
+            c.summary = fl!("ui-tool-secnumcloud-ops03-warn", count = matched_cves);
         }
     }
 
@@ -1889,8 +1901,86 @@ mod tests {
             !host.reachable,
             "a refused channel is no answer from the host"
         );
-        let read = read_web_headers(Some(&gateway), "127.0.0.1", 80).await;
+        // A web port is read through the channel too: a listener nobody may reach from here
+        // is never connected to.
+        let (port, watch) = super::super::route_bar::doubles::bait().await;
+        let read = read_web_headers(Some(&gateway), "127.0.0.1", port).await;
         assert_eq!(read, WebRead::NotRead);
+        assert!(!watch.await.expect("watch"), "nothing connected from here");
+    }
+
+    #[test]
+    fn ssh_key_strength_is_never_passed_on_a_banner() {
+        // The SSH banner of a host never reaches the check: it is not a key probe.
+        let mut chapter = chapter_of("CRY", 4);
+        run_crypto_checks(&mut chapter, &[]);
+        assert_eq!(chapter.checks[3].status, AuditStatus::Skipped);
+        assert_eq!(
+            chapter.checks[3].summary,
+            fl!("ui-tool-secnumcloud-cry04-not-tested")
+        );
+    }
+
+    #[tokio::test]
+    async fn segmentation_counts_the_hosts_that_answered_only() {
+        let none: Option<&ToolGateway<Loopback>> = None;
+        let mut silent = chapter_of("NET", 4);
+        run_network_checks(
+            &mut silent,
+            &[host("10.0.0.1", false), host("10.0.1.1", false)],
+            none,
+        )
+        .await;
+        assert_eq!(silent.checks[3].status, AuditStatus::Skipped);
+        let mut one = chapter_of("NET", 4);
+        run_network_checks(
+            &mut one,
+            &[host("10.0.0.1", true), host("10.0.1.1", false)],
+            none,
+        )
+        .await;
+        assert_eq!(one.checks[3].status, AuditStatus::Warning);
+        let mut two = chapter_of("NET", 4);
+        run_network_checks(
+            &mut two,
+            &[host("10.0.0.1", true), host("10.0.1.1", true)],
+            none,
+        )
+        .await;
+        assert_eq!(two.checks[3].status, AuditStatus::Pass);
+    }
+
+    #[test]
+    fn a_cve_match_is_a_warning_and_no_banner_is_not_tested() {
+        let mut bare = host("10.0.0.1", true);
+        bare.services = vec![open(80)];
+        let mut chapter = chapter_of("OPS", 4);
+        run_operations_checks(&mut chapter, &[bare]);
+        assert_eq!(chapter.checks[2].status, AuditStatus::Skipped);
+
+        let mut old = host("10.0.0.1", true);
+        let mut ssh = open(22);
+        ssh.banner = Some("SSH-2.0-OpenSSH_7.2p2".to_owned());
+        old.services = vec![ssh];
+        let mut chapter = chapter_of("OPS", 4);
+        run_operations_checks(&mut chapter, &[old]);
+        assert!(matches!(
+            chapter.checks[2].status,
+            AuditStatus::Warning | AuditStatus::Pass
+        ));
+        assert_ne!(chapter.checks[2].status, AuditStatus::Fail);
+    }
+
+    #[test]
+    fn weak_suites_are_untested_unless_the_server_speaks_only_tls_13() {
+        // Nothing seen up to TLS 1.2 and TLS 1.3 not tested: nothing is known.
+        let unknown = tls_service([NT, NT, NT, NT, NS], None, None);
+        assert!(!unknown.suites_tested());
+        // TLS 1.3 and a version not refused for certain: not known either.
+        let doubtful = tls_service([NS, NS, NS, NT, SU], None, None);
+        assert!(!doubtful.suites_tested());
+        let only13 = tls_service([NS, NS, NS, NS, SU], None, None);
+        assert!(only13.suites_tested());
     }
 
     /// A server that answers every connection with `answer`, then closes.
@@ -2066,7 +2156,7 @@ mod tests {
 
     fn crypto(services: &[TlsService]) -> AuditChapter {
         let mut chapter = chapter_of("CRY", 4);
-        run_crypto_checks(&mut chapter, &[], services);
+        run_crypto_checks(&mut chapter, services);
         chapter
     }
 

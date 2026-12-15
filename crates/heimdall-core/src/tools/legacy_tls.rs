@@ -73,7 +73,7 @@ const MAX_SESSION_ID_LEN: usize = 32;
 /// The only compression offered: none.
 const NULL_COMPRESSION: u8 = 0;
 /// The signalling suite of secure renegotiation (RFC 5746): offered, never a choice.
-const RENEGOTIATION_INFO_SCSV: u16 = 0x00FF;
+pub const RENEGOTIATION_INFO_SCSV: u16 = 0x00FF;
 /// The handshake type of a `ClientHello`.
 const CLIENT_HELLO: u8 = 1;
 /// The record version of a client hello, TLS 1.0, which every server of 1.0 to 1.2 reads.

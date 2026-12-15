@@ -43,7 +43,9 @@ use iced::futures::SinkExt as _;
 use iced::widget::{column, container, progress_bar, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Task, Theme};
 
-use super::tls_probe::{self, probe_handshake_flight, probe_hello, probe_weak_suites};
+use super::tls_probe::{
+    self, chosen_suite, probe_handshake_flight, probe_hello, probe_weak_suites,
+};
 use super::{CopySlot, ToolMessage, ToolPane, key_parts};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -853,7 +855,14 @@ fn audit_stream(
                     PROBE_TIMEOUT,
                 )
                 .await;
-                if probe.outcome == HelloOutcome::Accepted {
+                // A suite counts only when the server chose the very suite offered.
+                let answer_chose = probe.answer.as_deref().and_then(chosen_suite);
+                if probe.outcome == HelloOutcome::Accepted && answer_chose.is_none() {
+                    any_not_tested = true;
+                } else if probe.outcome == HelloOutcome::Accepted && answer_chose != Some(suite.id)
+                {
+                    // Another suite chosen: this one is not accepted.
+                } else if probe.outcome == HelloOutcome::Accepted {
                     accepted += 1;
                     cipher_results.push(tls_audit::build_cipher_info(suite.name));
                     if cert_der.is_none() {
