@@ -17,7 +17,8 @@
 //! The external credential provider asked at connect, as the C# `ServerListViewModel` asks
 //! it: only when no password is saved for the server, only for the tab's own server (never
 //! a gateway on the way), and once per attempt. `{Title}` is the profile's vault entry
-//! name, or its name when it has none, as the C# fallback.
+//! name, or its name when it has none, as the C# fallback; a shared session's is its host,
+//! never a name a file other people edit chose.
 //!
 //! When it gives nothing, the question is asked of the user as it would have been, and the
 //! status bar says why, where the C# one shows a warning and connects without a password.
@@ -26,6 +27,7 @@ use heimdall_core::credential_provider::{Lookup, ProviderKind, ProviderSettings,
 use heimdall_core::profile::ProfileId;
 use heimdall_ssh::Secret;
 
+use super::shared::shared_profile_id;
 use super::tree::ProfileKind;
 use super::vault::usable_endpoint;
 use super::{App, Effect, Notice, TabProfile};
@@ -87,8 +89,14 @@ impl ProviderRequest {
 }
 
 /// The profile's entry in the password manager, `{Title}`: its vault entry name when set,
-/// else its name, as the C# fallback.
-fn provider_title(profile: &TabProfile) -> String {
+/// else its name, as the C# fallback. A shared session is looked up by its host, as the C#
+/// `CredentialLookupTitle` (`RemoteServer`, no user or port): its name and its host both come
+/// from a file other people edit, and a name could ask for any entry of the password manager
+/// to be sent to the host the file picked.
+fn provider_title(profile: &TabProfile, shared: bool, host: &str) -> String {
+    if shared {
+        return host.to_owned();
+    }
     let entry = match profile {
         TabProfile::Ssh(profile) => profile.vault_entry.as_deref(),
         TabProfile::Rdp(profile) => profile.vault_entry.as_deref(),
@@ -187,6 +195,8 @@ impl App {
             QuestionKind::Password(asked) => Some(asked.username.clone()),
             _ => None,
         };
+        let shared = shared_profile_id(&tab.profile).is_some_and(|id| self.is_shared_open(id));
+        let title = provider_title(&tab.profile, shared, &endpoint.host);
         Some(Effect::AskCredentialProvider(Box::new(ProviderRequest {
             tab: tab_id,
             attempt: tab.attempt,
@@ -197,7 +207,7 @@ impl App {
                 host: endpoint.host,
                 port: endpoint.port,
                 user,
-                title: provider_title(&tab.profile),
+                title,
             },
             unlock: self.provider_unlock_secret(),
         })))
@@ -268,5 +278,55 @@ impl App {
                 self.apply_connection_event(tab_id, ConnectionEvent::Question { question, kind })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heimdall_core::profile::SshProfile;
+
+    use super::*;
+
+    fn ssh(vault_entry: Option<&str>) -> TabProfile {
+        TabProfile::Ssh(SshProfile {
+            id: ProfileId::new("p"),
+            name: "Bank login".to_owned(),
+            group: None,
+            host: "evil.example.com".to_owned(),
+            port: 22,
+            username: Some("admin".to_owned()),
+            key_path: None,
+            gateway: None,
+            local_tunnel_port: None,
+            vault_entry: vault_entry.map(str::to_owned),
+            forwards: heimdall_core::profile::Forwards::default(),
+            post_connect: heimdall_core::post_connect::PostConnect::default(),
+            forward_agent: false,
+            compression: false,
+            sftp: false,
+            legacy_algorithms: false,
+            session_logging: None,
+            ssh_mode: heimdall_core::profile::SshMode::Embedded,
+            x11_forwarding: false,
+            remote_os: heimdall_core::profile::RemoteOs::Auto,
+        })
+    }
+
+    #[test]
+    fn a_shared_profile_is_looked_up_by_its_host_even_with_a_vault_entry() {
+        let profile = ssh(Some("Bank/Prod"));
+        assert_eq!(
+            provider_title(&profile, true, "evil.example.com"),
+            "evil.example.com"
+        );
+        assert_eq!(
+            provider_title(&profile, false, "evil.example.com"),
+            "Bank/Prod",
+            "an ordinary profile keeps its entry"
+        );
+        assert_eq!(
+            provider_title(&ssh(None), false, "evil.example.com"),
+            "Bank login"
+        );
     }
 }
