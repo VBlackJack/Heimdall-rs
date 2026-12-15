@@ -1185,6 +1185,7 @@ impl fmt::Debug for Message {
             Self::ExportSessions => f.write_str("ExportSessions"),
             // The file's text is the user's configuration: never shown.
             Self::Sessions(SessionsMessage::Read(_)) => f.write_str("Sessions(Read(..))"),
+            Self::Sessions(SessionsMessage::Parsed(_)) => f.write_str("Sessions(Parsed(..))"),
             Self::Sessions(SessionsMessage::PuttyRead(_)) => f.write_str("Sessions(PuttyRead(..))"),
             Self::Sessions(message) => write!(f, "Sessions({message:?})"),
             // A file's text may name servers and accounts: never shown.
@@ -1637,7 +1638,7 @@ pub enum Effect {
     /// copied.
     WriteClipboardImage(std::sync::Arc<[u8]>),
     /// Ask which OpenSSH configuration to import, as the C# open dialog, then read it;
-    /// answered with [`SessionsMessage::Read`], or nothing when no file is picked.
+    /// answered with [`SessionsMessage::Parsed`], or nothing when no file is picked.
     PickOpenSshConfig,
     /// Read `PuTTY`'s saved sessions: the registry on Windows, `~/.putty/sessions`
     /// elsewhere; answered with [`SessionsMessage::PuttyRead`].

@@ -890,6 +890,9 @@ ui-openssh-diagnostics = Diagnostics ({ $count })
 ui-openssh-diag-line = Line { $line }: { $said }
 ui-openssh-diag-match = Match block not read
 ui-openssh-diag-include = Include directive not followed: { $value }
+ui-openssh-diag-include-refused = Include refused (outside the allowed folders, a network path, a link, a file another user owns or others can write, or a limit reached): { $value }
+ui-openssh-diag-include-nomatch = No file matches the Include: { $value }
+ui-openssh-diag-file-line = { $file }, line { $line }: { $said }
 ui-openssh-diag-wildcard = Wildcard alias ignored: { $value }
 ui-openssh-diag-unknown = Unknown directive ignored: { $value }
 ui-openssh-diag-port = Invalid port { $value }; falling back to 22
@@ -912,6 +915,7 @@ ui-openssh-done-gateways = { $count ->
    *[other] { $count } SSH gateways created for the ProxyJump chains.
 }
 ui-openssh-unreadable = Unable to read the selected file: { $detail }
+ui-openssh-too-large = The selected file is larger than { $limit } MiB: { $path }
 ui-openssh-empty = The selected file contains no importable entries.
 ui-tree-import-putty = Import PuTTY sessions...
 ui-tree-import-citrix = Import Citrix Apps

@@ -23,7 +23,9 @@ use std::path::{Path, PathBuf};
 use heimdall_app::{
     Dialog, Message as AppMessage, SessionsMessage, SessionsPreview, SessionsRow, SessionsSource,
 };
-use heimdall_core::import::openssh::{Code, Diagnostic, GatewayStep, Level, Status};
+use heimdall_core::import::openssh::{
+    self, Code, Diagnostic, ExpandError, GatewayStep, Level, Parsed, Status,
+};
 use heimdall_core::import::putty;
 use heimdall_core::paths;
 use iced::widget::{Column, checkbox, column, container, row, text};
@@ -34,6 +36,9 @@ use crate::i18n::fl;
 use crate::shell::Message;
 use crate::styles;
 use crate::tokens::{font_size, spacing};
+
+/// Bytes in a MiB, to say the size limit of a configuration as a person counts it.
+const BYTES_PER_MIB: u64 = 1024 * 1024;
 
 /// The file OpenSSH reads, offered first.
 const CONFIG_FILE_NAME: &str = "config";
@@ -69,13 +74,40 @@ pub fn pick(title: String, parent: Option<&dyn iced::window::Window>) -> Pick {
     dialog.pick_file()
 }
 
-/// The picked file's text, or why it could not be read, or why no dialog could be shown;
-/// `None` when none was picked.
-pub async fn read(pick: Pick) -> Option<Result<String, String>> {
+/// The picked file read with the files it includes, and parsed, or why that could not be
+/// done, or why no dialog could be shown; `None` when none was picked.
+pub async fn read_parsed(pick: Pick) -> Option<Result<Parsed, String>> {
     match pick.await {
-        Ok(Some(path)) => Some(read_file(&path).await),
+        Ok(Some(path)) => Some(parse_file(path).await),
         Ok(None) => None,
         Err(unavailable) => Some(Err(unavailable.message())),
+    }
+}
+
+/// The file at `path` and the files it includes, parsed off the window's thread: following
+/// an `Include` asks the file system many times.
+///
+/// # Errors
+///
+/// The path and why the file could not be read, or that it is too large.
+pub async fn parse_file(path: PathBuf) -> Result<Parsed, String> {
+    let home = paths::home_dir();
+    tokio::task::spawn_blocking(move || {
+        openssh::parse_file(&path, home.as_deref()).map_err(describe)
+    })
+    .await
+    .unwrap_or_else(|error| Err(error.to_string()))
+}
+
+/// Why the file read first could not be given, in the user's language.
+fn describe(error: ExpandError) -> String {
+    match error {
+        ExpandError::Unreadable { path, reason } => format!("{}: {reason}", path.display()),
+        ExpandError::TooLarge { path, limit } => fl!(
+            "ui-openssh-too-large",
+            path = path.display().to_string(),
+            limit = limit / BYTES_PER_MIB
+        ),
     }
 }
 
@@ -255,6 +287,8 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
     let said = match diagnostic.code {
         Code::MatchBlockIgnored => fl!("ui-openssh-diag-match"),
         Code::IncludeIgnored => fl!("ui-openssh-diag-include", value = value),
+        Code::IncludeRefused => fl!("ui-openssh-diag-include-refused", value = value),
+        Code::IncludeNoMatch => fl!("ui-openssh-diag-include-nomatch", value = value),
         Code::WildcardAliasIgnored => fl!("ui-openssh-diag-wildcard", value = value),
         Code::UnknownDirectiveIgnored => fl!("ui-openssh-diag-unknown", value = value),
         Code::InvalidPort => fl!("ui-openssh-diag-port", value = value),
@@ -269,16 +303,22 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         Code::HostNameToken => fl!("ui-openssh-diag-host-token", value = value),
     };
     let warning = diagnostic.level == Level::Warning;
-    text(fl!(
-        "ui-openssh-diag-line",
-        line = diagnostic.line,
-        said = said
-    ))
-    .size(font_size::BODY)
-    .style(move |theme: &Theme| text::Style {
-        color: warning.then(|| styles::error_text_color(theme)),
-    })
-    .into()
+    // A line of an included file is told with the file it is in.
+    let located = match &diagnostic.file {
+        Some(file) => fl!(
+            "ui-openssh-diag-file-line",
+            file = file.as_str(),
+            line = diagnostic.line,
+            said = said
+        ),
+        None => fl!("ui-openssh-diag-line", line = diagnostic.line, said = said),
+    };
+    text(located)
+        .size(font_size::BODY)
+        .style(move |theme: &Theme| text::Style {
+            color: warning.then(|| styles::error_text_color(theme)),
+        })
+        .into()
 }
 
 /// What a `PuTTY` session said, as the C# preview names it.

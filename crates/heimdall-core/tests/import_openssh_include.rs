@@ -1,0 +1,485 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+//! `Include` in an OpenSSH configuration, followed from a file on disk, as the C#
+//! `OpenSshConfigParser.ParseFile` follows it, with what the Rust import adds.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use heimdall_core::import::openssh::{
+    Code, ExpandError, Item, Level, MAX_INCLUDE_DEPTH, MAX_INCLUDE_TOTAL_BYTES, MAX_INCLUDED_FILES,
+    Parsed, expand_file, parse_file, parse_lines,
+};
+
+/// A home folder with its `.ssh`, where the configuration lives.
+struct Home {
+    _dir: tempfile::TempDir,
+    home: PathBuf,
+    ssh: PathBuf,
+}
+
+impl Home {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("dir");
+        let home = dir.path().to_path_buf();
+        let ssh = home.join(".ssh");
+        fs::create_dir_all(&ssh).expect("ssh");
+        Self {
+            _dir: dir,
+            home,
+            ssh,
+        }
+    }
+
+    /// A file under `.ssh`, with the permissions OpenSSH asks for.
+    fn file(&self, name: &str, text: &str) -> PathBuf {
+        write(&self.ssh.join(name), text)
+    }
+
+    fn parse(&self) -> Parsed {
+        parse_file(&self.ssh.join("config"), Some(&self.home)).expect("parsed")
+    }
+}
+
+fn write(path: &Path, text: &str) -> PathBuf {
+    fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+    fs::write(path, text).expect("file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).expect("mode");
+    }
+    path.to_path_buf()
+}
+
+fn aliases(parsed: &Parsed) -> Vec<&str> {
+    parsed
+        .candidates
+        .iter()
+        .map(|candidate| candidate.alias.as_str())
+        .collect()
+}
+
+fn host(alias: &str) -> String {
+    format!("Host {alias}\n    HostName {alias}.example\n")
+}
+
+fn with_code(parsed: &Parsed, code: Code) -> Vec<&heimdall_core::import::openssh::Diagnostic> {
+    parsed
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == code)
+        .collect()
+}
+
+#[test]
+fn a_glob_in_a_folder_brings_its_files_in_order_at_the_place_of_the_include() {
+    let home = Home::new();
+    home.file(
+        "config",
+        &format!(
+            "{}Include config.d/*.conf\n{}",
+            host("before"),
+            "User late\n"
+        ),
+    );
+    // Written out of order: the glob sorts them.
+    home.file("config.d/20-b.conf", &host("b"));
+    home.file("config.d/10-a.conf", &host("a"));
+    home.file("config.d/notes.txt", &host("ignored"));
+    let parsed = home.parse();
+    assert_eq!(aliases(&parsed), ["a", "b", "after"]);
+    assert!(parsed.diagnostics.iter().all(|d| d.level == Level::Info));
+}
+
+#[test]
+fn a_glob_reads_question_marks_classes_and_leaves_dot_files_alone() {
+    let home = Home::new();
+    home.file("config", "Include d/[ab]?.conf d/c[!x].conf\n");
+    home.file("d/a1.conf", &host("a1"));
+    home.file("d/b2.conf", &host("b2"));
+    home.file("d/c9.conf", &host("c9"));
+    home.file("d/cx.conf", &host("cx"));
+    home.file("d/.a3.conf", &host("hidden"));
+    assert_eq!(aliases(&home.parse()), ["a1", "b2", "c9"]);
+}
+
+#[test]
+fn a_path_is_relative_to_the_folder_of_the_file_read_first_and_tilde_is_the_home() {
+    let home = Home::new();
+    home.file("config", "Include one.conf\nInclude ~/.ssh/two.conf\n");
+    home.file(
+        "one.conf",
+        &format!("Include sub/three.conf\n{}", host("one")),
+    );
+    home.file("two.conf", &host("two"));
+    // Relative to `.ssh`, not to the folder of the file that includes it.
+    home.file("sub/three.conf", &host("three"));
+    assert_eq!(aliases(&home.parse()), ["three", "one", "two"]);
+}
+
+#[test]
+fn a_file_that_includes_itself_or_its_parent_is_read_once() {
+    let home = Home::new();
+    home.file("config", "Include a.conf\n");
+    home.file("a.conf", &format!("Include b.conf\n{}", host("a")));
+    home.file(
+        "b.conf",
+        &format!("Include a.conf\nInclude config\n{}", host("b")),
+    );
+    let parsed = home.parse();
+    assert_eq!(aliases(&parsed), ["b", "a"]);
+}
+
+#[test]
+fn the_depth_stops_at_the_limit_and_says_where() {
+    let home = Home::new();
+    home.file("config", "Include f1.conf\n");
+    for level in 1..=MAX_INCLUDE_DEPTH + 2 {
+        home.file(
+            &format!("f{level}.conf"),
+            &format!(
+                "Include f{}.conf\n{}",
+                level + 1,
+                host(&format!("h{level}"))
+            ),
+        );
+    }
+    let parsed = home.parse();
+    assert_eq!(aliases(&parsed), ["h4", "h3", "h2", "h1"]);
+    let refused = with_code(&parsed, Code::IncludeRefused);
+    assert_eq!(refused.len(), 1, "{:?}", parsed.diagnostics);
+    assert_eq!(refused[0].level, Level::Warning);
+    assert_eq!(refused[0].line, 1);
+    assert!(refused[0].file.as_deref().unwrap().ends_with("f4.conf"));
+}
+
+#[test]
+fn the_number_of_files_is_limited() {
+    let home = Home::new();
+    home.file("config", "Include many/*.conf\n");
+    for index in 0..=MAX_INCLUDED_FILES {
+        home.file(
+            &format!("many/{index:03}.conf"),
+            &host(&format!("h{index:03}")),
+        );
+    }
+    let parsed = home.parse();
+    assert_eq!(parsed.candidates.len(), MAX_INCLUDED_FILES);
+    assert_eq!(parsed.candidates[0].alias, "h000");
+    let refused = with_code(&parsed, Code::IncludeRefused);
+    assert_eq!(refused.len(), 1, "{:?}", parsed.diagnostics);
+    assert_eq!((refused[0].file.as_deref(), refused[0].line), (None, 1));
+}
+
+#[test]
+fn the_bytes_of_all_the_files_together_are_limited() {
+    let home = Home::new();
+    home.file("config", "Include a.conf b.conf\n");
+    let filler = "#".repeat(1023) + "\n";
+    let big = filler.repeat(1200);
+    home.file("a.conf", &format!("{big}{}", host("a")));
+    home.file("b.conf", &format!("{big}{}", host("b")));
+    let parsed = home.parse();
+    assert_eq!(aliases(&parsed), ["a"]);
+    let refused = with_code(&parsed, Code::IncludeRefused);
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].context.as_deref().unwrap().ends_with("b.conf"));
+}
+
+#[test]
+fn the_file_read_first_is_limited_too() {
+    let home = Home::new();
+    let path = home.file(
+        "config",
+        &"#".repeat(usize::try_from(MAX_INCLUDE_TOTAL_BYTES).unwrap() + 1),
+    );
+    let error = parse_file(&path, Some(&home.home)).expect_err("too large");
+    assert!(matches!(error, ExpandError::TooLarge { .. }), "{error:?}");
+    let missing = parse_file(&home.ssh.join("absent"), Some(&home.home)).expect_err("missing");
+    assert!(
+        matches!(missing, ExpandError::Unreadable { .. }),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn a_file_that_is_not_there_is_ignored_silently() {
+    let home = Home::new();
+    home.file("config", &format!("Include nothing.conf\n{}", host("x")));
+    let parsed = home.parse();
+    assert_eq!(aliases(&parsed), ["x"]);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+}
+
+#[test]
+fn a_glob_that_matches_nothing_is_said_as_information() {
+    let home = Home::new();
+    fs::create_dir_all(home.ssh.join("empty.d")).expect("folder");
+    home.file(
+        "config",
+        "\nInclude empty.d/*.conf\nInclude absent.d/*.conf\n",
+    );
+    let parsed = home.parse();
+    let none = with_code(&parsed, Code::IncludeNoMatch);
+    assert_eq!(none.len(), 2, "{:?}", parsed.diagnostics);
+    assert!(
+        none.iter()
+            .all(|d| d.level == Level::Info && d.file.is_none())
+    );
+    assert_eq!((none[0].line, none[1].line), (2, 3));
+    assert_eq!(none[0].context.as_deref(), Some("empty.d/*.conf"));
+}
+
+#[test]
+fn a_network_path_is_refused_before_any_file_system_call() {
+    let home = Home::new();
+    home.file(
+        "config",
+        "Include \\\\attacker\\share\\x.conf\nInclude //attacker/share/x.conf\nInclude \\/attacker/share/*.conf\n",
+    );
+    let parsed = home.parse();
+    let refused = with_code(&parsed, Code::IncludeRefused);
+    assert_eq!(refused.len(), 3, "{:?}", parsed.diagnostics);
+    assert!(refused.iter().all(|d| d.level == Level::Warning));
+    assert!(parsed.candidates.is_empty());
+}
+
+#[test]
+fn an_absolute_path_is_followed_only_in_the_config_folder_or_the_home() {
+    let home = Home::new();
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    let outside = write(&elsewhere.path().join("out.conf"), &host("outside"));
+    let in_home = write(&home.home.join("other/in.conf"), &host("inhome"));
+    let in_ssh = home.file("in-ssh.conf", &host("inssh"));
+    home.file(
+        "config",
+        &format!(
+            "Include {}\nInclude {}\nInclude {}\nInclude ../.ssh/../../escape.conf\nInclude ../up.conf\n",
+            outside.display(),
+            in_home.display(),
+            in_ssh.display()
+        ),
+    );
+    write(&home.home.join("up.conf"), &host("up"));
+    let parsed = home.parse();
+    assert_eq!(aliases(&parsed), ["inhome", "inssh"]);
+    let refused = with_code(&parsed, Code::IncludeRefused);
+    assert_eq!(
+        refused.iter().map(|d| d.line).collect::<Vec<_>>(),
+        [1, 4, 5],
+        "{:?}",
+        parsed.diagnostics
+    );
+}
+
+#[test]
+fn a_glob_in_a_folder_part_is_refused() {
+    let home = Home::new();
+    home.file("config", "Include */x.conf\nInclude d?/x.conf\n");
+    home.file("a/x.conf", &host("a"));
+    let parsed = home.parse();
+    assert!(parsed.candidates.is_empty());
+    assert_eq!(with_code(&parsed, Code::IncludeRefused).len(), 2);
+}
+
+#[test]
+fn diagnostics_of_an_included_file_name_it() {
+    let home = Home::new();
+    home.file("config", "Include inc.conf\nHost root\n    HostName r\n");
+    let included = home.file(
+        "inc.conf",
+        "# one\n\nHost inc\n    HostName i\n    Port 99999\n    Bogus x\n",
+    );
+    let parsed = home.parse();
+    let file = included.to_string_lossy().into_owned();
+    let port = parsed
+        .diagnostics
+        .iter()
+        .find(|d| d.code == Code::InvalidPort)
+        .expect("port");
+    assert_eq!((port.file.as_deref(), port.line), (Some(file.as_str()), 5));
+    let unknown = parsed
+        .diagnostics
+        .iter()
+        .find(|d| d.code == Code::UnknownDirectiveIgnored)
+        .expect("unknown");
+    assert_eq!(
+        (unknown.file.as_deref(), unknown.line),
+        (Some(file.as_str()), 6)
+    );
+    // In the order read.
+    assert_eq!(
+        parsed
+            .diagnostics
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+        [Code::InvalidPort, Code::UnknownDirectiveIgnored]
+    );
+}
+
+#[test]
+fn a_block_of_an_included_file_does_not_take_the_lines_that_follow_the_include() {
+    let home = Home::new();
+    home.file(
+        "config",
+        "Include inc.conf\nUser leaked\nHost root\n    HostName r\n    User kept\n",
+    );
+    home.file("inc.conf", "Host inc\n    HostName i\n");
+    let parsed = home.parse();
+    let by = |alias: &str| parsed.candidates.iter().find(|c| c.alias == alias).unwrap();
+    assert_eq!(by("inc").user, None);
+    assert_eq!(by("root").user.as_deref(), Some("kept"));
+    let unknown = with_code(&parsed, Code::UnknownDirectiveIgnored);
+    assert_eq!((unknown[0].file.as_deref(), unknown[0].line), (None, 2));
+}
+
+#[test]
+fn an_include_inside_a_host_block_is_still_not_followed() {
+    let home = Home::new();
+    home.file(
+        "config",
+        "Host a\n    HostName a\n    Include inc.conf\nMatch all\n    Include inc.conf\n",
+    );
+    home.file("inc.conf", &host("inc"));
+    let parsed = home.parse();
+    assert_eq!(aliases(&parsed), ["a"]);
+    let ignored = with_code(&parsed, Code::IncludeIgnored);
+    assert_eq!(ignored.len(), 1, "{:?}", parsed.diagnostics);
+    assert_eq!(ignored[0].line, 3);
+}
+
+#[test]
+fn an_include_after_the_first_host_of_an_included_file_is_not_followed_either() {
+    let home = Home::new();
+    home.file("config", "Include one.conf\n");
+    home.file("one.conf", &format!("{}Include two.conf\n", host("one")));
+    home.file("two.conf", &host("two"));
+    let parsed = home.parse();
+    assert_eq!(aliases(&parsed), ["one"]);
+    let ignored = with_code(&parsed, Code::IncludeIgnored);
+    assert_eq!(
+        (ignored[0].file.as_deref().is_some(), ignored[0].line),
+        (true, 3)
+    );
+}
+
+#[test]
+fn parse_lines_ends_the_scope_of_a_block_at_a_scope_end() {
+    let line = |number: usize, text: &str| Item::Line {
+        file: None,
+        line: number,
+        text: text.to_owned(),
+    };
+    let parsed = parse_lines(
+        [
+            line(1, "Host a"),
+            line(2, "HostName a.example"),
+            Item::ScopeEnd,
+            line(3, "User late"),
+        ],
+        None,
+    );
+    assert_eq!(parsed.candidates[0].user, None);
+    assert_eq!(parsed.diagnostics.len(), 1);
+    assert_eq!(parsed.diagnostics[0].code, Code::UnknownDirectiveIgnored);
+}
+
+#[test]
+fn expand_file_gives_lines_that_remember_where_they_came_from() {
+    let home = Home::new();
+    home.file("config", "Include inc.conf\nHost root\n");
+    home.file("inc.conf", "Host inc\n");
+    let items = expand_file(&home.ssh.join("config"), Some(&home.home)).expect("items");
+    assert!(
+        matches!(&items[0], Item::Line { file: Some(file), line: 1, .. } if file.ends_with("inc.conf"))
+    );
+    let end = items
+        .iter()
+        .position(|item| matches!(item, Item::ScopeEnd))
+        .expect("scope end");
+    assert!(matches!(
+        &items[end + 1],
+        Item::Line {
+            file: None,
+            line: 2,
+            ..
+        }
+    ));
+}
+
+#[cfg(unix)]
+mod unix {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    use super::*;
+
+    #[test]
+    fn a_symbolic_link_is_refused_as_a_file_and_as_a_folder() {
+        let home = Home::new();
+        let elsewhere = tempfile::tempdir().expect("elsewhere");
+        let target = write(&elsewhere.path().join("t.conf"), &host("target"));
+        write(&elsewhere.path().join("d/x.conf"), &host("viafolder"));
+        symlink(&target, home.ssh.join("link.conf")).expect("link");
+        symlink(elsewhere.path().join("d"), home.ssh.join("linked.d")).expect("folder link");
+        home.file("real.conf", &host("real"));
+        home.file("pick/real.conf", &host("globbed"));
+        symlink(&target, home.ssh.join("pick/link.conf")).expect("glob link");
+        home.file(
+            "config",
+            "Include link.conf\nInclude linked.d/x.conf\nInclude linked.d/*.conf\nInclude real.conf\nInclude pick/*.conf\n",
+        );
+        let parsed = home.parse();
+        assert_eq!(aliases(&parsed), ["real", "globbed"]);
+        let lines: Vec<usize> = with_code(&parsed, Code::IncludeRefused)
+            .iter()
+            .map(|d| d.line)
+            .collect();
+        assert_eq!(lines, [1, 2, 3, 5], "{:?}", parsed.diagnostics);
+    }
+
+    #[test]
+    fn a_file_that_group_or_others_can_write_is_refused() {
+        let home = Home::new();
+        let loose = home.file("loose.conf", &host("loose"));
+        let group = home.file("group.conf", &host("group"));
+        let fine = home.file("fine.conf", &host("fine"));
+        fs::set_permissions(&loose, fs::Permissions::from_mode(0o666)).expect("mode");
+        fs::set_permissions(&group, fs::Permissions::from_mode(0o620)).expect("mode");
+        fs::set_permissions(&fine, fs::Permissions::from_mode(0o644)).expect("mode");
+        home.file("config", "Include loose.conf group.conf fine.conf\n");
+        let parsed = home.parse();
+        assert_eq!(aliases(&parsed), ["fine"]);
+        assert_eq!(with_code(&parsed, Code::IncludeRefused).len(), 2);
+    }
+
+    #[test]
+    fn a_file_another_user_owns_is_refused() {
+        let home = Home::new();
+        let theirs = home.file("theirs.conf", &host("theirs"));
+        home.file("config", "Include theirs.conf\n");
+        // Only root can give a file away; as another user there is nothing to test.
+        if std::os::unix::fs::chown(&theirs, Some(54_321), None).is_err() {
+            return;
+        }
+        // The file read first stays the user's.
+        let parsed = home.parse();
+        assert!(parsed.candidates.is_empty());
+        assert_eq!(with_code(&parsed, Code::IncludeRefused).len(), 1);
+    }
+}
