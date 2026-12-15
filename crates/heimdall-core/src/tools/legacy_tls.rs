@@ -562,6 +562,107 @@ fn certificates(body: &[u8]) -> Result<Vec<Vec<u8>>, LegacyTlsError> {
     Ok(chain)
 }
 
+/// What a `ServerHello` chose, whatever it is: the wire version and the suite. The TLS
+/// audit reads it for suites that carry no certificate (anonymous ones) or that the legacy
+/// hello never offers (export, DES, NULL), which [`LegacyReader`] refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerChoice {
+    /// The version of the `ServerHello`, as on the wire.
+    pub version_code: u16,
+    /// The suite it chose.
+    pub cipher_suite: u16,
+}
+
+/// The server's answer read up to its `ServerHello` alone, with the same bounds as
+/// [`LegacyReader`]: a record, a handshake message and the whole answer have caps, and a
+/// server's bytes never panic the reader.
+#[derive(Debug, Default)]
+pub struct ChoiceReader {
+    /// Every byte fed so far, kept because a `ServerHello` may be cut across records.
+    answer: Vec<u8>,
+}
+
+impl ChoiceReader {
+    /// A reader at the start of the answer.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `bytes` of the answer read: the choice once its `ServerHello` is whole, `None` while
+    /// more is needed.
+    ///
+    /// # Errors
+    ///
+    /// Why the answer holds no `ServerHello`: an alert (a fatal one is a refusal), no TLS,
+    /// a cap passed, or a close notice. Once an error is returned the reader is done with.
+    pub fn feed(&mut self, bytes: &[u8]) -> Result<Option<ServerChoice>, LegacyTlsError> {
+        if self.answer.len().saturating_add(bytes.len()) > MAX_ANSWER_BYTES {
+            return Err(LegacyTlsError::TooLarge);
+        }
+        self.answer.extend_from_slice(bytes);
+        let mut handshake = Vec::new();
+        let mut at = 0;
+        loop {
+            let Some(header) = self.answer.get(at..at + RECORD_HEADER_LEN) else {
+                return Ok(None);
+            };
+            let content_type = header[0];
+            if header[1] != RECORD_MAJOR_VERSION {
+                return Err(LegacyTlsError::NotTls);
+            }
+            let length = usize::from(u16::from_be_bytes([header[3], header[4]]));
+            if length > MAX_RECORD_LEN {
+                return Err(LegacyTlsError::TooLarge);
+            }
+            let body = at + RECORD_HEADER_LEN;
+            let Some(fragment) = self.answer.get(body..body + length) else {
+                return Ok(None);
+            };
+            match content_type {
+                CONTENT_ALERT => LegacyReader::alert(fragment)?,
+                CONTENT_HANDSHAKE if fragment.is_empty() => return Err(LegacyTlsError::Malformed),
+                CONTENT_HANDSHAKE => handshake.extend_from_slice(fragment),
+                _ => return Err(LegacyTlsError::NotTls),
+            }
+            at = body + length;
+            if let Some(choice) = Self::choice(&handshake)? {
+                return Ok(Some(choice));
+            }
+        }
+    }
+
+    /// The choice of the first handshake message when it is a whole `ServerHello`.
+    fn choice(handshake: &[u8]) -> Result<Option<ServerChoice>, LegacyTlsError> {
+        let Some(header) = handshake.get(..HANDSHAKE_HEADER_LEN) else {
+            return Ok(None);
+        };
+        if header[0] != SERVER_HELLO {
+            return Err(LegacyTlsError::Malformed);
+        }
+        let length = u24(&header[1..]);
+        if length > MAX_HANDSHAKE_MESSAGE_LEN {
+            return Err(LegacyTlsError::TooLarge);
+        }
+        let Some(body) = handshake.get(HANDSHAKE_HEADER_LEN..HANDSHAKE_HEADER_LEN + length) else {
+            return Ok(None);
+        };
+        let mut cursor = Cursor(body);
+        let version_code = cursor.u16()?;
+        cursor.take(RANDOM_LEN)?;
+        let session_id_len = usize::from(cursor.byte()?);
+        if session_id_len > MAX_SESSION_ID_LEN {
+            return Err(LegacyTlsError::Malformed);
+        }
+        cursor.take(session_id_len)?;
+        let cipher_suite = cursor.u16()?;
+        Ok(Some(ServerChoice {
+            version_code,
+            cipher_suite,
+        }))
+    }
+}
+
 /// What a server's answer is made of, for the tests: a TLS server speaking `version` and
 /// choosing `cipher_suite`, then presenting `chain`.
 #[cfg(test)]
@@ -653,6 +754,54 @@ mod tests {
     /// What a reader makes of `wire` fed whole.
     fn read(wire: &[u8]) -> Result<Option<LegacyHandshake>, LegacyTlsError> {
         LegacyReader::new().feed(wire)
+    }
+
+    #[test]
+    fn the_choice_reader_reads_a_suite_the_legacy_reader_refuses() {
+        // An export suite is no suite of the legacy hello, and SSL 3.0 no version it shows.
+        let wire = records(
+            0x0300,
+            &message(SERVER_HELLO, &server_hello_body(0x0300, 0x0003)),
+            MAX_RECORD_LEN,
+        );
+        assert_eq!(
+            ChoiceReader::new().feed(&wire),
+            Ok(Some(ServerChoice {
+                version_code: 0x0300,
+                cipher_suite: 0x0003
+            }))
+        );
+        assert!(read(&wire).is_err());
+    }
+
+    #[test]
+    fn the_choice_reader_needs_no_certificate_and_follows_a_cut_hello() {
+        // An anonymous suite: a hello, then a key exchange, never a certificate.
+        let hello = message(SERVER_HELLO, &server_hello_body(TLS12, 0x0034));
+        let wire = records(TLS12, &hello, 7);
+        let mut reader = ChoiceReader::new();
+        let (head, tail) = wire.split_at(wire.len() - 3);
+        assert_eq!(reader.feed(head), Ok(None));
+        let choice = reader.feed(tail).expect("read").expect("whole");
+        assert_eq!(choice.cipher_suite, 0x0034);
+    }
+
+    #[test]
+    fn the_choice_reader_reports_an_alert_and_never_trusts_the_bytes() {
+        let fatal = [CONTENT_ALERT, 3, 3, 0, 2, 2, 40];
+        assert_eq!(
+            ChoiceReader::new().feed(&fatal),
+            Err(LegacyTlsError::Alert(40))
+        );
+        assert_eq!(
+            ChoiceReader::new().feed(b"HTTP/1.1 400 Bad Request\r\n"),
+            Err(LegacyTlsError::NotTls)
+        );
+        let big = vec![0_u8; MAX_ANSWER_BYTES + 1];
+        assert_eq!(
+            ChoiceReader::new().feed(&big),
+            Err(LegacyTlsError::TooLarge)
+        );
     }
 
     #[test]

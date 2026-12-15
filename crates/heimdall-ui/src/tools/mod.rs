@@ -89,6 +89,7 @@ mod system_tables;
 mod tcp_ping_tool;
 mod tcp_traceroute_tool;
 mod text_case_tool;
+mod tls_probe;
 mod tlsaudit_tool;
 mod totp_tool;
 mod ulid_tool;
