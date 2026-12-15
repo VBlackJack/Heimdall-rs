@@ -419,6 +419,83 @@ fn expand_file_gives_lines_that_remember_where_they_came_from() {
     ));
 }
 
+#[test]
+fn device_style_and_network_paths_are_refused_on_every_platform() {
+    let home = Home::new();
+    home.file(
+        "config",
+        "Include \\\\.\\COM1\nInclude \\\\?\\C:\\x.conf\nInclude //?/C:/x.conf\n",
+    );
+    let parsed = home.parse();
+    assert_eq!(with_code(&parsed, Code::IncludeRefused).len(), 3);
+}
+
+#[test]
+fn a_glob_is_sorted_by_name_and_on_windows_by_name_ignoring_case() {
+    let home = Home::new();
+    home.file("config", "Include d/*.conf\n");
+    home.file("d/B.conf", &host("upper"));
+    home.file("d/a.conf", &host("lower"));
+    let expected = if cfg!(windows) {
+        ["lower", "upper"]
+    } else {
+        ["upper", "lower"]
+    };
+    assert_eq!(aliases(&home.parse()), expected);
+}
+
+#[test]
+fn the_file_read_first_must_be_a_file() {
+    let home = Home::new();
+    let error = parse_file(&home.ssh, Some(&home.folder)).expect_err("a folder");
+    assert!(matches!(error, ExpandError::NotAFile { .. }), "{error:?}");
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::process::Command;
+
+    use super::*;
+
+    #[test]
+    fn a_folder_junction_is_refused() {
+        let home = Home::new();
+        let elsewhere = tempfile::tempdir().expect("elsewhere");
+        write(&elsewhere.path().join("x.conf"), &host("viajunction"));
+        let link = home.ssh.join("junction.d");
+        let made = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(elsewhere.path())
+            .output()
+            .expect("cmd");
+        assert!(made.status.success(), "{made:?}");
+        home.file(
+            "config",
+            "Include junction.d/x.conf\nInclude junction.d/*.conf\n",
+        );
+        let parsed = home.parse();
+        assert!(parsed.candidates.is_empty());
+        assert_eq!(with_code(&parsed, Code::IncludeRefused).len(), 2);
+    }
+
+    #[test]
+    fn rooted_without_a_drive_and_drive_relative_paths_are_refused() {
+        let home = Home::new();
+        home.file(
+            "config",
+            "Include \\x.conf\nInclude C:x.conf\nInclude NUL\nInclude d/con.conf\n",
+        );
+        let parsed = home.parse();
+        assert_eq!(
+            with_code(&parsed, Code::IncludeRefused).len(),
+            4,
+            "{:?}",
+            parsed.diagnostics
+        );
+    }
+}
+
 #[cfg(unix)]
 mod unix {
     use std::os::unix::fs::{PermissionsExt as _, symlink};
@@ -465,17 +542,49 @@ mod unix {
     }
 
     #[test]
+    #[ignore = "needs root to chown"]
     fn a_file_another_user_owns_is_refused() {
         let home = Home::new();
         let theirs = home.file("theirs.conf", &host("theirs"));
         home.file("config", "Include theirs.conf\n");
-        // Only root can give a file away; as another user there is nothing to test.
-        if std::os::unix::fs::chown(&theirs, Some(54_321), None).is_err() {
-            return;
-        }
-        // The file read first stays the user's.
+        std::os::unix::fs::chown(&theirs, Some(54_321), None).expect("chown needs root");
         let parsed = home.parse();
         assert!(parsed.candidates.is_empty());
         assert_eq!(with_code(&parsed, Code::IncludeRefused).len(), 1);
+    }
+
+    #[test]
+    fn the_file_read_first_that_others_can_write_is_not_read() {
+        let home = Home::new();
+        let path = home.file("config", &host("x"));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).expect("mode");
+        let error = parse_file(&path, Some(&home.folder)).expect_err("insecure");
+        assert!(matches!(error, ExpandError::Insecure { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn a_pattern_over_a_folder_of_refused_files_says_it_once_and_stops_at_the_cap() {
+        let home = Home::new();
+        home.file("config", "Include ~/*\n");
+        for index in 0..200 {
+            let file = write(&home.folder.join(format!("a{index:03}")), &host("loose"));
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o666)).expect("mode");
+        }
+        // Sorted after all of them: past the cap, never reached.
+        write(&home.folder.join("zgood"), &host("good"));
+        let parsed = home.parse();
+        assert!(parsed.candidates.is_empty(), "{:?}", aliases(&parsed));
+        let refused = with_code(&parsed, Code::IncludeRefused);
+        assert_eq!(refused.len(), 1, "{:?}", parsed.diagnostics);
+        assert_eq!(refused[0].context.as_deref(), Some("~/*"));
+    }
+
+    #[test]
+    fn a_backslash_is_a_letter_of_a_name_on_unix() {
+        let home = Home::new();
+        home.file("config", "Include ~/a\\b.conf c\\d.conf\n");
+        write(&home.folder.join("a\\b.conf"), &host("tilde"));
+        home.file("c\\d.conf", &host("relative"));
+        assert_eq!(aliases(&home.parse()), ["tilde", "relative"]);
     }
 }

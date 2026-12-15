@@ -24,8 +24,16 @@
 //! and a glob is on the file name only.
 //!
 //! Beyond the C#: on Unix a file another user owns, or that group or others can write, is
-//! refused, as OpenSSH's `secure_permissions` does; the user is taken to be the owner of the
-//! file read first, no system call being needed for it.
+//! refused, as OpenSSH's `secure_permissions` does ("Bad owner or permissions"), the file
+//! read first included; the user is taken to be the owner of the home folder, or of the file
+//! read first when no home is known, no system call being needed for it. On Windows nothing
+//! of the kind is checked (ACLs are not read), as the C#: the user's folders are trusted.
+//!
+//! One `IncludeRefused` is said per `Include` pattern, however many files it refused, and
+//! every file tried, refused or not, counts toward [`MAX_INCLUDED_FILES`], so a pattern over
+//! a folder of refused files stops at the cap. An included file is decoded lossily (an
+//! invalid byte becomes U+FFFD), the limits counting its raw bytes; the file read first must
+//! be UTF-8.
 
 use std::collections::HashSet;
 use std::fs;
@@ -56,6 +64,13 @@ const NETWORK_PREFIX: &str = "//";
 /// The folder of the user, in a pattern.
 const HOME_PREFIX: &str = "~/";
 
+/// The names Windows reserves for devices, whatever their extension or case; a name ending in
+/// `COM` or `LPT` followed by a digit from 1 to 9 is one too.
+const DEVICE_NAMES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+
+/// The names Windows reserves for devices that take a number.
+const NUMBERED_DEVICE_PREFIXES: [&str; 2] = ["COM", "LPT"];
+
 /// The Windows file attribute of a symbolic link, a junction or any other reparse point.
 #[cfg(windows)]
 const REPARSE_POINT_ATTRIBUTE: u32 = 0x400;
@@ -77,6 +92,17 @@ pub enum ExpandError {
         path: PathBuf,
         /// The system's reason.
         reason: String,
+    },
+    /// The path is not a regular file.
+    NotAFile {
+        /// The path.
+        path: PathBuf,
+    },
+    /// On Unix, the file belongs to another user or group or others can write it: OpenSSH
+    /// refuses it ("Bad owner or permissions").
+    Insecure {
+        /// The file.
+        path: PathBuf,
     },
     /// The file is larger than [`MAX_INCLUDE_TOTAL_BYTES`].
     TooLarge {
@@ -110,8 +136,28 @@ pub fn expand_file(path: &Path, home: Option<&Path>) -> Result<Vec<Item>, Expand
         reason: error.to_string(),
     };
     let root = std::path::absolute(path).map_err(|error| unreadable(&error))?;
+    // Before opening: opening a pipe would wait for a writer.
+    let before = fs::metadata(&root).map_err(|error| unreadable(&error))?;
+    if !before.is_file() {
+        return Err(ExpandError::NotAFile {
+            path: path.to_path_buf(),
+        });
+    }
     let file = fs::File::open(&root).map_err(|error| unreadable(&error))?;
     let meta = file.metadata().map_err(|error| unreadable(&error))?;
+    let home = home
+        .and_then(|home| std::path::absolute(home).ok())
+        .map(|home| normalize(&home));
+    // The user is who owns the home folder; failing that, who owns the file.
+    let trusted_uid = home
+        .as_ref()
+        .and_then(|home| fs::metadata(home).ok())
+        .map_or_else(|| owner(&meta), |home| owner(&home));
+    if !secure(&meta, trusted_uid) {
+        return Err(ExpandError::Insecure {
+            path: path.to_path_buf(),
+        });
+    }
     let too_large = || ExpandError::TooLarge {
         path: path.to_path_buf(),
         limit: MAX_INCLUDE_TOTAL_BYTES,
@@ -129,12 +175,10 @@ pub fn expand_file(path: &Path, home: Option<&Path>) -> Result<Vec<Item>, Expand
     }
     let mut expander = Expander {
         root_dir: normalize(root.parent().unwrap_or(&root)),
-        home: home
-            .and_then(|home| std::path::absolute(home).ok())
-            .map(|home| normalize(&home)),
-        trusted_uid: owner(&meta),
+        home,
+        trusted_uid,
         active: HashSet::from([key(&root)]),
-        files: 0,
+        tried: 0,
         bytes: size,
         items: Vec::new(),
     };
@@ -162,9 +206,18 @@ enum Resolved {
 
 /// What reading an included file gave.
 enum Included {
-    Text(String),
+    /// Its text, and the bytes it had before decoding.
+    Text(String, u64),
     Refused,
     /// Unreadable or not a file: OpenSSH ignores it.
+    Silent,
+}
+
+/// What became of a file an `Include` named.
+#[derive(PartialEq, Eq)]
+enum Outcome {
+    Read,
+    Refused,
     Silent,
 }
 
@@ -174,7 +227,8 @@ struct Expander {
     trusted_uid: u32,
     /// The files being read, to stop a cycle.
     active: HashSet<String>,
-    files: usize,
+    /// The files tried: read or refused, so a folder of refused files has an end.
+    tried: usize,
     bytes: u64,
     items: Vec<Item>,
 }
@@ -216,54 +270,54 @@ impl Expander {
             return;
         }
         for pattern in split_tokens(value) {
-            if self.files >= MAX_INCLUDED_FILES {
+            if self.tried >= MAX_INCLUDED_FILES {
                 self.say(Level::Warning, Code::IncludeRefused, site, &pattern);
                 return;
             }
+            // Said once for the pattern, whatever number of files it refused.
+            let mut refused = false;
             match self.resolve(&pattern) {
-                Resolved::Refused => self.say(Level::Warning, Code::IncludeRefused, site, &pattern),
+                Resolved::Refused => refused = true,
                 Resolved::NoMatch => self.say(Level::Info, Code::IncludeNoMatch, site, &pattern),
                 Resolved::Missing => {}
                 Resolved::Files(paths, links) => {
-                    if links > 0 {
-                        self.say(Level::Warning, Code::IncludeRefused, site, &pattern);
-                    }
+                    refused = links > 0;
                     for path in paths {
-                        if self.files >= MAX_INCLUDED_FILES {
-                            self.say(Level::Warning, Code::IncludeRefused, site, &pattern);
-                            return;
+                        if self.tried >= MAX_INCLUDED_FILES {
+                            refused = true;
+                            break;
                         }
-                        self.include(&path, depth + 1, site);
+                        refused |= self.include(&path, depth + 1) == Outcome::Refused;
                     }
                 }
+            }
+            if refused {
+                self.say(Level::Warning, Code::IncludeRefused, site, &pattern);
             }
         }
     }
 
     /// One included file: its lines in place, then the end of its scope.
-    fn include(&mut self, path: &Path, depth: usize, site: &Site) {
+    fn include(&mut self, path: &Path, depth: usize) -> Outcome {
         let key = key(path);
         // A file that includes itself, however far round: left out without a word, as the C#.
         if !self.active.insert(key.clone()) {
-            return;
+            return Outcome::Silent;
         }
-        match self.read_included(path) {
-            Included::Text(text) => {
-                self.files += 1;
-                self.bytes += text.len() as u64;
+        self.tried += 1;
+        let outcome = match self.read_included(path) {
+            Included::Text(text, raw_bytes) => {
+                self.bytes += raw_bytes;
                 let name: Arc<str> = Arc::from(path.to_string_lossy().as_ref());
                 self.read_text(&text, Some(&name), depth);
                 self.items.push(Item::ScopeEnd);
+                Outcome::Read
             }
-            Included::Refused => self.say(
-                Level::Warning,
-                Code::IncludeRefused,
-                site,
-                &path.to_string_lossy(),
-            ),
-            Included::Silent => {}
-        }
+            Included::Refused => Outcome::Refused,
+            Included::Silent => Outcome::Silent,
+        };
         self.active.remove(&key);
+        outcome
     }
 
     fn read_included(&self, path: &Path) -> Included {
@@ -282,6 +336,10 @@ impl Expander {
         let Ok(meta) = file.metadata() else {
             return Included::Silent;
         };
+        // What was opened is what was looked at: not a pipe, not a file put in its place.
+        if !meta.is_file() || !same_file(&link, &meta) {
+            return Included::Refused;
+        }
         if !secure(&meta, self.trusted_uid) {
             return Included::Refused;
         }
@@ -296,7 +354,10 @@ impl Expander {
         if bytes.len() as u64 > room {
             return Included::Refused;
         }
-        Included::Text(String::from_utf8_lossy(&bytes).into_owned())
+        Included::Text(
+            String::from_utf8_lossy(&bytes).into_owned(),
+            bytes.len() as u64,
+        )
     }
 
     fn say(&mut self, level: Level, code: Code, site: &Site, context: &str) {
@@ -321,7 +382,17 @@ impl Expander {
         if unified.starts_with(NETWORK_PREFIX) {
             return Resolved::Refused;
         }
-        let (path, allowed) = if let Some(rest) = unified.strip_prefix(HOME_PREFIX) {
+        // A device name opened as a file would reach the device, not a file.
+        if cfg!(windows) && unified.split('/').any(is_device_name) {
+            return Resolved::Refused;
+        }
+        // A backslash is a separator on Windows only.
+        let home_rest = if cfg!(windows) {
+            unified.strip_prefix(HOME_PREFIX)
+        } else {
+            pattern.strip_prefix(HOME_PREFIX)
+        };
+        let (path, allowed) = if let Some(rest) = home_rest {
             let Some(home) = &self.home else {
                 return Resolved::Refused;
             };
@@ -394,13 +465,34 @@ impl Expander {
                 found.push((entry_name, entry.path()));
             }
         }
-        // As the shell sorts a glob.
-        found.sort();
+        // As the shell sorts a glob on Unix; case ignored on Windows, as the C#.
+        if cfg!(windows) {
+            found.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
+        } else {
+            found.sort();
+        }
         if found.is_empty() && links == 0 {
             return Resolved::NoMatch;
         }
         Resolved::Files(found.into_iter().map(|(_, path)| path).collect(), links)
     }
+}
+
+/// Whether a path component names a Windows device, whatever its case, extension or trailing
+/// dots and spaces.
+fn is_device_name(component: &str) -> bool {
+    let trimmed = component.trim_end_matches(['.', ' ']);
+    let stem = trimmed
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    DEVICE_NAMES.contains(&stem.as_str())
+        || NUMBERED_DEVICE_PREFIXES.iter().any(|prefix| {
+            stem.strip_prefix(prefix)
+                .is_some_and(|digit| matches!(digit.as_bytes(), [b'1'..=b'9']))
+        })
 }
 
 /// What lies between a folder and the folder it is allowed in.
@@ -512,6 +604,19 @@ fn owner(_meta: &fs::Metadata) -> u32 {
     0
 }
 
+/// Whether the file opened is the one looked at before: the same device and inode.
+#[cfg(unix)]
+fn same_file(link: &fs::Metadata, opened: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    link.dev() == opened.dev() && link.ino() == opened.ino()
+}
+
+/// Nothing to compare off Unix.
+#[cfg(not(unix))]
+fn same_file(_link: &fs::Metadata, _opened: &fs::Metadata) -> bool {
+    true
+}
+
 /// Whether a file is one OpenSSH reads: its owner is root or the user, and neither group
 /// nor others can write it.
 #[cfg(unix)]
@@ -618,6 +723,61 @@ fn class(pattern: &[char], c: char) -> Option<(bool, usize)> {
         } else {
             matched |= item == c;
             i += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_device_name;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_secure_when_root_or_the_user_owns_it_and_others_cannot_write() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("f");
+        std::fs::write(&path, "x").expect("file");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("mode");
+        let meta = std::fs::metadata(&path).expect("meta");
+        let uid = meta.uid();
+        assert!(super::secure(&meta, uid));
+        // Owned by someone who is neither root nor the user: only root can be that owner of
+        // a file it made, so the check is made as an ordinary user, and root's own run is
+        // covered by the ignored `chown` test.
+        if uid != super::ROOT_UID {
+            assert!(!super::secure(&meta, uid + 1));
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o620)).expect("mode");
+        let loose = std::fs::metadata(&path).expect("meta");
+        assert!(!super::secure(&loose, uid));
+    }
+
+    #[test]
+    fn windows_device_names_are_known_whatever_their_case_extension_or_tail() {
+        for name in [
+            "CON",
+            "con",
+            "Prn",
+            "AUX.conf",
+            "nul",
+            "COM1",
+            "com9.txt",
+            "LPT5",
+            "CONIN$",
+            "conout$",
+            "con.",
+            "CON ",
+            "NUL . .",
+            "aux.tar.gz",
+        ] {
+            assert!(is_device_name(name), "{name}");
+        }
+        for name in [
+            "config", "COM0", "COM10", "LPT", "COM", "console", "xcon", "aux1", "a.con", "",
+        ] {
+            assert!(!is_device_name(name), "{name}");
         }
     }
 }

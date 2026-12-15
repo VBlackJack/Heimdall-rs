@@ -111,8 +111,9 @@ impl SessionsPreview {
 pub enum SessionsMessage {
     /// "OpenSSH config...": pick the file.
     Start,
-    /// The OpenSSH file picked, read; or why it could not be. No `Include` is followed: the
-    /// text has no place on disk.
+    /// The text of an OpenSSH file, read; or why it could not be. For the tests and for a
+    /// dropped file, whose text has no place on disk: no `Include` is followed. The picked
+    /// file comes as [`SessionsMessage::Parsed`].
     Read(Result<String, String>),
     /// The OpenSSH file picked, read with the files it includes, and parsed; or why it could
     /// not be.

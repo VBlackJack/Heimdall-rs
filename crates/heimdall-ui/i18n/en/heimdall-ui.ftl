@@ -916,6 +916,8 @@ ui-openssh-done-gateways = { $count ->
 }
 ui-openssh-unreadable = Unable to read the selected file: { $detail }
 ui-openssh-too-large = The selected file is larger than { $limit } MiB: { $path }
+ui-openssh-not-file = The selected path is not a regular file: { $path }
+ui-openssh-insecure = The selected file belongs to another user, or others can write it, and is not read: { $path }
 ui-openssh-empty = The selected file contains no importable entries.
 ui-tree-import-putty = Import PuTTY sessions...
 ui-tree-import-citrix = Import Citrix Apps
