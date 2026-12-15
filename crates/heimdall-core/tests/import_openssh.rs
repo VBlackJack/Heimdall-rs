@@ -72,6 +72,7 @@ fn without_hostname_the_alias_is_the_host_and_it_is_said() {
         parsed.diagnostics,
         [Diagnostic {
             level: Level::Info,
+            file: None,
             line: 1,
             code: Code::HostNameFallbackToAlias,
             context: Some("prod".to_owned()),
@@ -170,6 +171,7 @@ fn include_is_not_followed_and_the_rest_is_read() {
         parsed.diagnostics,
         [Diagnostic {
             level: Level::Warning,
+            file: None,
             line: 1,
             code: Code::IncludeIgnored,
             context: Some("~/.ssh/config.d/*".to_owned()),

@@ -111,8 +111,13 @@ impl SessionsPreview {
 pub enum SessionsMessage {
     /// "OpenSSH config...": pick the file.
     Start,
-    /// The OpenSSH file picked, read; or why it could not be.
+    /// The text of an OpenSSH file, read; or why it could not be. For the tests and for a
+    /// dropped file, whose text has no place on disk: no `Include` is followed. The picked
+    /// file comes as [`SessionsMessage::Parsed`].
     Read(Result<String, String>),
+    /// The OpenSSH file picked, read with the files it includes, and parsed; or why it could
+    /// not be.
+    Parsed(Result<openssh::Parsed, String>),
     /// "`PuTTY` sessions...": read them.
     Putty,
     /// `PuTTY`'s sessions read; or why they could not be.
@@ -143,6 +148,14 @@ impl App {
                     Vec::new(),
                 ));
             }
+            SessionsMessage::Parsed(Ok(parsed)) => {
+                self.dialog = Some(self.sessions_preview(
+                    SessionsSource::OpenSsh,
+                    &parsed.candidates,
+                    parsed.diagnostics,
+                    Vec::new(),
+                ));
+            }
             SessionsMessage::PuttyRead(Ok(sessions)) => {
                 let parsed = putty::parse(&sessions);
                 self.dialog = Some(self.sessions_preview(
@@ -152,7 +165,7 @@ impl App {
                     parsed.diagnostics,
                 ));
             }
-            SessionsMessage::Read(Err(detail)) => {
+            SessionsMessage::Read(Err(detail)) | SessionsMessage::Parsed(Err(detail)) => {
                 self.dialog = Some(Dialog::SessionsUnreadable {
                     source: SessionsSource::OpenSsh,
                     detail,
