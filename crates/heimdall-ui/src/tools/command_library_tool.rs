@@ -1417,8 +1417,17 @@ impl CommandLibraryPane {
                     self.opened = None;
                 }
                 let before = self.library.clone();
+                let public_id = self
+                    .library
+                    .get(&id)
+                    .map(|command| command.public_id.clone());
                 if self.library.delete(&id) {
-                    self.keep(&before);
+                    // Only a delete that was written travels to the repository.
+                    if self.keep(&before)
+                        && let Some(public_id) = public_id
+                    {
+                        self.sync_record_delete(&public_id);
+                    }
                     let key = command_activity::user_key(&id);
                     if self.activity.is_favorite(&key) {
                         self.activity.toggle_favorite(&key);
@@ -1629,7 +1638,17 @@ impl CommandLibraryPane {
                 if matches!(other, RunbookMessage::RunStop | RunbookMessage::RunSkip) {
                     self.awaited.retain(|each| each.run_step.is_none());
                 }
+                let deleting = match &other {
+                    RunbookMessage::ConfirmDelete(id) if self.runbooks.has(id) => Some(id.clone()),
+                    _ => None,
+                };
                 self.runbooks.update(other, &self.library);
+                // A runbook that is gone after the delete was written: the repository is told.
+                if let Some(id) = deleting
+                    && !self.runbooks.has(&id)
+                {
+                    self.sync_record_delete(&id);
+                }
                 // The terminal is pinned when the run starts.
                 let tab = self.effective_target().map(|target| target.tab);
                 self.runbooks.pin(tab);
