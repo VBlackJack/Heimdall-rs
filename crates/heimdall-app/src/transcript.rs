@@ -199,17 +199,19 @@ impl Transcript {
         if text.is_empty() {
             return Ok(());
         }
-        self.pending.push_str(text);
-        // Past the bound the oldest text goes, from a character boundary.
+        // Past the bound the oldest text goes, from a character boundary; the text being
+        // written now never does, even when a single chunk is larger than the bound.
         let bound = usize::try_from(self.max_bytes.saturating_mul(PENDING_BUFFER_FACTOR))
             .unwrap_or(usize::MAX);
-        if self.pending.len() > bound {
-            let mut cut = self.pending.len() - bound;
+        let room = bound.saturating_sub(text.len());
+        if self.pending.len() > room {
+            let mut cut = self.pending.len() - room;
             while !self.pending.is_char_boundary(cut) {
                 cut += 1;
             }
             self.pending.drain(..cut);
         }
+        self.pending.push_str(text);
         self.write_pending()
     }
 

@@ -387,3 +387,25 @@ fn text_a_failed_rollover_could_not_write_is_written_with_the_next_chunk() {
     assert_eq!(read(&first), "0123456789");
     assert_eq!(read(&second), "abcdefghijKLM");
 }
+
+#[test]
+fn the_text_kept_after_a_failure_is_bounded_and_the_oldest_goes_first() {
+    let dir = tempfile::tempdir().expect("dir");
+    // The cap is 4 bytes, so 16 are kept.
+    let mut transcript =
+        Transcript::start(dir.path(), &context("web.lab"), None, 4).expect("started");
+    let first = transcript.path().to_owned();
+    transcript.write(b"abcd").expect("first chunk");
+    let second = first.with_extension("1.log");
+    std::fs::create_dir(&second).expect("blocker");
+    for chunk in ["0123456789", "ABCDEFGHIJ"] {
+        assert!(transcript.write(chunk.as_bytes()).is_err());
+    }
+    std::fs::remove_dir(&second).expect("unblock");
+    transcript.write(b"Z").expect("retried");
+    drop(transcript);
+    assert_eq!(read(&first), "abcd");
+    let kept = read(&second);
+    assert!(kept.len() <= 16 + 1, "{kept}");
+    assert!(kept.ends_with("ABCDEFGHIJZ"), "{kept}");
+}
