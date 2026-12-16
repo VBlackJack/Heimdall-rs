@@ -272,12 +272,25 @@ pub fn question<'a>(
     body: String,
     confirm: String,
 ) -> Element<'a, Message> {
-    choice(
+    question_defaulting(severity, title, body, confirm, false)
+}
+
+/// [`question`] whose default answer, the one Enter gives, is Cancel when `declines`: the
+/// accent follows the default, as the C# 2026.111601 emphasised button.
+pub fn question_defaulting<'a>(
+    severity: Severity,
+    title: String,
+    body: String,
+    confirm: String,
+    declines: bool,
+) -> Element<'a, Message> {
+    choice_defaulting(
         severity,
         title,
         self::body(body),
         fl!("ui-dialog-cancel-button"),
         confirm,
+        declines,
     )
 }
 
@@ -291,18 +304,39 @@ pub fn choice<'a>(
     decline: String,
     confirm: String,
 ) -> Element<'a, Message> {
-    let style = if severity == Severity::Danger {
+    choice_defaulting(severity, title, body, decline, confirm, false)
+}
+
+/// [`choice`] whose default answer is `decline` when `declines`: Enter closes the question,
+/// so the accent is on `decline` and `confirm` is drawn plain, red when `severity` is
+/// [`Severity::Danger`].
+pub fn choice_defaulting<'a>(
+    severity: Severity,
+    title: String,
+    body: impl Into<Element<'a, Message>>,
+    decline: String,
+    confirm: String,
+    declines: bool,
+) -> Element<'a, Message> {
+    let confirm_style = if severity == Severity::Danger {
         styles::danger
+    } else if declines {
+        styles::secondary
     } else {
         styles::primary
+    };
+    let decline_style = if declines {
+        styles::primary
+    } else {
+        styles::secondary
     };
     message(
         severity,
         title,
         body,
         buttons([
-            action(decline, styles::secondary).on_press(Message::App(AppMessage::DismissDialog)),
-            action(confirm, style).on_press(Message::App(AppMessage::ConfirmDialog)),
+            action(decline, decline_style).on_press(Message::App(AppMessage::DismissDialog)),
+            action(confirm, confirm_style).on_press(Message::App(AppMessage::ConfirmDialog)),
         ]),
     )
 }

@@ -1081,7 +1081,7 @@ pub fn sudo_delete_question<'a>(names: &[String], more: usize) -> Element<'a, Me
         listed = listed
             .push(text(fl!("ui-dialog-sudo-delete-more", count = more)).size(font_size::CAPTION));
     }
-    crate::dialog_parts::choice(
+    crate::dialog_parts::choice_defaulting(
         crate::dialog_parts::Severity::Danger,
         fl!("ui-dialog-sudo-delete-title"),
         column![
@@ -1091,6 +1091,7 @@ pub fn sudo_delete_question<'a>(names: &[String], more: usize) -> Element<'a, Me
         .spacing(spacing::SM),
         fl!("ui-dialog-cancel-button"),
         fl!("ui-dialog-sudo-delete-confirm"),
+        true,
     )
 }
 

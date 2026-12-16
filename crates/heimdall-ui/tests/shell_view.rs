@@ -1735,6 +1735,41 @@ fn the_tree_keys_move_connect_rename_delete_and_edit_as_the_csharp_ones() {
 }
 
 #[test]
+fn enter_declines_a_profile_deletion_and_a_click_on_its_named_button_agrees() {
+    use heimdall_app::Dialog;
+    use heimdall_app::files::FilesKey;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = Shell::with_app(app(dir.path()));
+    let profiles = shell.app().profiles().len();
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    let _ = shell.update(Message::FilesKey(FilesKey::Delete));
+    assert!(matches!(
+        shell.app().dialog,
+        Some(Dialog::ConfirmDeleteProfile { .. })
+    ));
+    // The dialog names its act, and its default is the safe button.
+    simulator(&shell).find("Delete").expect("named button");
+    simulator(&shell).find("Cancel").expect("safe button");
+
+    let _ = shell.update(Message::DialogKey { confirm: true });
+    assert!(shell.app().dialog.is_none(), "Enter closed the question");
+    assert_eq!(
+        shell.app().profiles().len(),
+        profiles,
+        "and deleted nothing"
+    );
+
+    let _ = shell.update(Message::FilesKey(FilesKey::Delete));
+    let _ = shell.update(Message::App(AppMessage::ConfirmDialog));
+    assert_eq!(
+        shell.app().profiles().len(),
+        profiles - 1,
+        "the click agrees"
+    );
+}
+
+#[test]
 fn ctrl_k_opens_quick_connect_which_finds_a_session_or_a_host_and_opens_it() {
     use heimdall_app::files::FilesKey;
     use heimdall_ui::shell::TreeShortcut;
