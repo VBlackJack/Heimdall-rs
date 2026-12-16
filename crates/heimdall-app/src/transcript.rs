@@ -252,9 +252,12 @@ impl Transcript {
     /// Queues the line saying how many characters were left out, once, when some were.
     fn queue_dropped_marker(&mut self) {
         let count = std::mem::take(&mut self.dropped);
-        if let (Some(TranscriptLines {
-            dropped: Some(say), ..
-        }), true) = (&self.lines, count > 0)
+        if let (
+            Some(TranscriptLines {
+                dropped: Some(say), ..
+            }),
+            true,
+        ) = (&self.lines, count > 0)
         {
             self.pending.push_str(NEWLINE);
             self.pending.push_str(&say(count));

@@ -559,7 +559,11 @@ impl LogFile {
         if self.dropped == 0 {
             return;
         }
-        let key = if self.first.file_name().is_some_and(|name| name == SESSION_OPERATIONS_FILE) {
+        let key = if self
+            .first
+            .file_name()
+            .is_some_and(|name| name == SESSION_OPERATIONS_FILE)
+        {
             "op"
         } else {
             "event"
@@ -1185,8 +1189,7 @@ mod tests {
         log.max_bytes = 1024;
         // Nothing comes after: the line is written as the log ends.
         log.close();
-        let text =
-            std::fs::read_to_string(blocker.join(SESSION_OPERATIONS_FILE)).expect("written");
+        let text = std::fs::read_to_string(blocker.join(SESSION_OPERATIONS_FILE)).expect("written");
         let last = text.lines().last().expect("a line");
         assert!(
             last.contains("\"op\":\"linesDropped\"") && !last.contains("\"event\""),
