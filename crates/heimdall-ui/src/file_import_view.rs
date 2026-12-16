@@ -206,6 +206,21 @@ pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {
                 session = session.as_str(),
                 host = host.as_str()
             ),
+            FileWarning::TrustSwitchesTurnedOff { profile, switches } => fl!(
+                "ui-import-trust-switches-off",
+                profile = profile.as_str(),
+                switches = crate::texts::trust_switches(switches)
+            ),
+            FileWarning::PathCleared {
+                profile,
+                field,
+                value,
+            } => fl!(
+                "ui-import-path-cleared",
+                profile = profile.as_str(),
+                field = crate::texts::path_field(*field),
+                value = value.as_str()
+            ),
         })
         .collect()
 }

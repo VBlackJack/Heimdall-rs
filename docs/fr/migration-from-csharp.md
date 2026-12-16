@@ -41,6 +41,15 @@ seule fois, à l'import, et écrit le résultat dans chaque profil. Modifier ens
 par défaut de dossier dans le C# ne change pas les profils déjà importés : importez de
 nouveau pour la reprendre.
 
+Importer un fichier que vous avez choisi, y compris votre propre export C# ou `servers.json`,
+réinitialise les réglages qui donnent à un hôte distant une prise sur cet ordinateur : le
+transfert de l'agent SSH, le transfert X11 et la redirection RDP des lecteurs, de l'USB, de
+la webcam et des ports série sont désactivés, et un chemin de clé ou de fichier ICA sur un
+partage réseau ou un périphérique est effacé. Réimporter votre propre export réinitialise donc
+ces réglages ; le résumé d'import les liste par profil, et vous les réactivez dans le profil.
+L'**Import des connexions** automatique des données C# de cet ordinateur sous Windows les
+conserve.
+
 ### Ce qui n'est pas importé
 
 - **Mots de passe, phrases secrètes, code PIN et autres secrets.** Le C# les protège avec

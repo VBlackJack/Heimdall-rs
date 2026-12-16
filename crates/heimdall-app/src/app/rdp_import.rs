@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use heimdall_core::import::rdp_file::{self, Conflict, Patch, Refusal};
+use heimdall_core::import::trust::{self, TrustSwitch};
 use heimdall_core::metadata::ProfileOrigin;
 use heimdall_core::profile::{ProfileId, RdpProfile};
 
@@ -59,6 +60,8 @@ pub struct RdpRow {
     pub password: bool,
     /// Settings of the file the profile does not carry.
     pub partial: bool,
+    /// The redirections the file turns on that the import turns off, for the preview.
+    pub reset: Vec<TrustSwitch>,
     /// Keys not known.
     pub unknown: usize,
 }
@@ -72,6 +75,14 @@ pub struct RdpPreview {
     pub unreadable: Vec<String>,
     /// The words for names.
     pub names: RdpNames,
+}
+
+impl RdpRow {
+    /// Whether the file turns Network Level Authentication off: said in the preview, as the C#.
+    #[must_use]
+    pub fn turns_nla_off(&self) -> bool {
+        self.patch.as_ref().is_ok_and(Patch::turns_nla_off)
+    }
 }
 
 impl RdpPreview {
@@ -258,6 +269,7 @@ impl App {
                 .replace("{n}", &n.to_string())
         };
         let mut done = RdpOutcome::default();
+        let mut reset: Vec<(String, Vec<TrustSwitch>)> = Vec::new();
         let mut written: Vec<RdpProfile> = Vec::new();
         for row in preview.rows.iter().filter(|row| row.chosen) {
             let Ok(patch) = &row.patch else {
@@ -270,7 +282,10 @@ impl App {
             let key = row.name.to_lowercase();
             if !taken.contains(&key) {
                 taken.insert(key);
-                written.push(patch.new_profile(new_id(), row.name.clone()));
+                written.push(distrusted(
+                    patch.new_profile(new_id(), row.name.clone()),
+                    &mut reset,
+                ));
                 done.imported += 1;
                 continue;
             }
@@ -287,7 +302,14 @@ impl App {
             match (conflict, replaced) {
                 (Conflict::Skip, _) => done.skipped += 1,
                 (Conflict::Replace, Some(mut profile)) => {
+                    // A switch the user had already turned on stays theirs: only what the
+                    // file turns on is turned off again, as the C# `ResetTurnedOn`.
+                    let before = profile.clone();
                     patch.apply(&mut profile);
+                    let off = trust::reset_turned_on(&before, &mut profile);
+                    if !off.is_empty() {
+                        reset.push((profile.name.clone(), off));
+                    }
                     written.retain(|kept| kept.id != profile.id);
                     written.push(profile);
                     done.replaced += 1;
@@ -297,7 +319,7 @@ impl App {
                 (Conflict::Replace | Conflict::AutoRename, _) => {
                     let name = rdp_file::auto_rename(&row.name, &taken, &rename);
                     taken.insert(name.to_lowercase());
-                    written.push(patch.new_profile(new_id(), name));
+                    written.push(distrusted(patch.new_profile(new_id(), name), &mut reset));
                     done.imported += 1;
                     done.renamed += 1;
                 }
@@ -311,6 +333,10 @@ impl App {
                 store.set_origin(id, ProfileOrigin::RdpFile);
             }
         });
+        done.reset = reset
+            .into_iter()
+            .map(|(name, switches)| (super::server_text(&name), switches))
+            .collect();
         self.dialog = Some(match saved {
             Ok(()) => Dialog::RdpDone(done),
             Err(error) => Dialog::save_failed(&error),
@@ -329,7 +355,7 @@ impl App {
 }
 
 /// What the import did, as the C# summary counts it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RdpOutcome {
     /// Profiles added, renamed ones included.
     pub imported: usize,
@@ -341,6 +367,18 @@ pub struct RdpOutcome {
     pub skipped: usize,
     /// Stored passwords not imported.
     pub passwords: usize,
+    /// For each profile written, its name made safe and the redirections the file turned on
+    /// that were turned off: webcam, serial ports, drives and USB devices.
+    pub reset: Vec<(String, Vec<TrustSwitch>)>,
+}
+
+/// `profile` with the redirections a file turned on turned off, noted in `reset`.
+fn distrusted(mut profile: RdpProfile, reset: &mut Vec<(String, Vec<TrustSwitch>)>) -> RdpProfile {
+    let off = trust::reset_rdp(&mut profile);
+    if !off.is_empty() {
+        reset.push((profile.name.clone(), off));
+    }
+    profile
 }
 
 fn row_of(source: PathBuf, text: &str, fallback: &str) -> RdpRow {
@@ -354,6 +392,10 @@ fn row_of(source: PathBuf, text: &str, fallback: &str) -> RdpRow {
         name: rdp_file::proposed_name(&stem, &file, fallback),
         chosen: patch.is_ok(),
         partial: patch.as_ref().is_ok_and(|patch| patch.is_partial(&file)),
+        reset: patch
+            .as_ref()
+            .map(Patch::trust_switches)
+            .unwrap_or_default(),
         patch,
         conflict_with: None,
         conflict: Conflict::AutoRename,

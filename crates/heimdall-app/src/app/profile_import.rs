@@ -722,6 +722,19 @@ impl App {
             folder_colors: report.folder_colors,
             folder_defaults: report.folder_defaults,
             scheduled: Vec::new(),
+            // What was taken from the profiles written, and from the file's gateways when
+            // one is written, as `gateways` above.
+            trust_reset: report
+                .trust_reset
+                .into_iter()
+                .filter(|reset| {
+                    if reset.gateway {
+                        written_any
+                    } else {
+                        names.contains(reset.name.trim())
+                    }
+                })
+                .collect(),
         };
         (chosen, replacing)
     }

@@ -38,6 +38,10 @@ const PASSWORD_SECTIONS: [&str; 2] = ["Passwords", "Credentials"];
 const BOOKMARKS_PREFIX: &str = "Bookmarks";
 
 /// Keys of a bookmarks section that are not sessions.
+/// Lowest and highest TCP port a session may name; any other number is the protocol's default.
+const MIN_PORT: i64 = 1;
+const MAX_PORT: i64 = 65535;
+
 const FOLDER_KEY: &str = "SubRep";
 const ICON_KEY: &str = "ImgNum";
 
@@ -625,8 +629,13 @@ fn session(
             set_text(&mut dto, "rdpGateway", &route.server);
         }
     }
-    // A port that is not a positive number is the protocol's default, as the C#.
-    let port = field(1).trim().parse::<i64>().ok().filter(|port| *port > 0);
+    // A port that is not a number from 1 to 65535 is the protocol's default, as the C#: one
+    // above 65535 used to be carried and refuse the whole session.
+    let port = field(1)
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|port| (MIN_PORT..=MAX_PORT).contains(port));
     let user = replace_variables(field(2), resolve, unresolved);
     let user = user.as_str();
     match *connection_type {

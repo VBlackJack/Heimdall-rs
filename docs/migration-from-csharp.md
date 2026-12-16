@@ -38,6 +38,14 @@ of the profile, deepest folder first. Heimdall-rs resolves them once, at import,
 writes the result into each profile. Changing a folder default in the C# afterwards does
 not change the profiles already imported; import again to take it over.
 
+Importing a file you picked, your own C# export or `servers.json` included, resets the
+switches that give a remote host a reach into this computer: SSH agent forwarding, X11
+forwarding, and RDP drive, USB, webcam and serial port redirection are turned off, and a
+key or ICA file path on a network share or a device is cleared. Re-importing your own
+export therefore resets these switches; the import summary lists them per profile, and you
+turn them back on in the profile. The automatic **Import Connections** of this computer's
+own C# data on Windows keeps them.
+
 ### What is not imported
 
 - **Passwords, passphrases, the PIN and other secrets.** The C# protects them with

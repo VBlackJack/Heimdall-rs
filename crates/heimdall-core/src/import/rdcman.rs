@@ -30,6 +30,12 @@ use super::foreign::{FileWarning, Parsed, set_text};
 /// What a gateway's `enabled` holds when it is off.
 const DISABLED: &str = "False";
 
+/// The `inherit` attribute of a section that takes its parent's: the C# `InheritFromParent`.
+const INHERIT_FROM_PARENT: &str = "FromParent";
+
+/// The element a file's sections stop at: nothing above it belongs to the file.
+const FILE_ELEMENT: &str = "file";
+
 /// Reads an `RDCMan` file.
 #[must_use]
 pub fn parse(text: &str) -> Parsed {
@@ -81,7 +87,7 @@ fn group(element: Node<'_, '_>, path: &str, parsed: &mut Parsed) {
     for node in element.children() {
         match node.tag_name().name() {
             "server" => {
-                if let Some(fields) = server(node, &path, element) {
+                if let Some(fields) = server(node, &path) {
                     parsed.push(fields);
                 }
             }
@@ -91,8 +97,27 @@ fn group(element: Node<'_, '_>, path: &str, parsed: &mut Parsed) {
     }
 }
 
+/// The section `name` that applies to `node`, as the C# `ResolveInherited`: the nearest one,
+/// from the server up through every parent group to the file, that does not itself say it
+/// takes its parent's.
+fn inherited_section<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
+    for current in node.ancestors() {
+        if let Some(section) = child(current, name)
+            && !section
+                .attribute("inherit")
+                .is_some_and(|inherit| inherit.eq_ignore_ascii_case(INHERIT_FROM_PARENT))
+        {
+            return Some(section);
+        }
+        if current.tag_name().name() == FILE_ELEMENT {
+            break;
+        }
+    }
+    None
+}
+
 /// A server as the C# `ParseServer`: `None` when it has no name.
-fn server(node: Node<'_, '_>, path: &str, parent: Node<'_, '_>) -> Option<Map<String, Value>> {
+fn server(node: Node<'_, '_>, path: &str) -> Option<Map<String, Value>> {
     let name = value(node, "displayName").or_else(|| value(node, "name"))?;
     let host = value(node, "name").unwrap_or(name);
     let mut dto = Map::new();
@@ -100,7 +125,7 @@ fn server(node: Node<'_, '_>, path: &str, parent: Node<'_, '_>) -> Option<Map<St
     set_text(&mut dto, "remoteServer", host);
     dto.insert("connectionType".to_owned(), Value::String("RDP".to_owned()));
     set_text(&mut dto, "group", path);
-    let inherited = |name: &str| child(node, name).or_else(|| child(parent, name));
+    let inherited = |name: &str| inherited_section(node, name);
     if let Some(credentials) = inherited("logonCredentials")
         && let Some(user) = value(credentials, "userName")
     {
@@ -119,8 +144,8 @@ fn server(node: Node<'_, '_>, path: &str, parent: Node<'_, '_>) -> Option<Map<St
         dto.insert("remotePort".to_owned(), Value::from(port));
     }
     // A gateway switched off is not one, unlike the C# which reads the name alone.
-    if let Some(gateway) = child(node, "gatewaySettings")
-        && value(gateway, "enabled") != Some(DISABLED)
+    if let Some(gateway) = inherited("gatewaySettings")
+        && !value(gateway, "enabled").is_some_and(|enabled| enabled.eq_ignore_ascii_case(DISABLED))
     {
         set_text(
             &mut dto,
