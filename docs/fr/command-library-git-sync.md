@@ -33,6 +33,46 @@ pour la dernière fois : l'exécuter ou l'importer ne compte donc jamais comme u
 Après une récupération, la bibliothèque dit combien d'actions et de runbooks ont été conservés et
 en liste les titres ; ils partent vers le dépôt à l'envoi suivant.
 
+## Suppressions
+
+Supprimer une action ou un runbook est consigné dans `_deleted.json`, à la racine du dépôt, dans
+la même forme que celle écrite par Heimdall C#. Une suppression faite sur un ordinateur atteint
+ainsi les autres au lieu d'être annulée par leur prochaine synchronisation. Chaque entrée porte
+l'identité publique et l'heure de la suppression.
+
+- Le fichier est fusionné par union et jamais purgé : un ordinateur qui synchronise un an plus
+  tard apprend quand même la suppression. Il est lu jusqu'à 4 Mio ; un fichier illisible est
+  laissé exactement tel quel (il n'est jamais écrasé), aucune suppression n'est appliquée et la
+  bibliothèque le dit.
+- Une action est supprimée quand son `updatedAt` n'est pas postérieur à la suppression : une
+  modification faite après la suppression l'emporte. Une heure de suppression postérieure à
+  maintenant de plus de 5 minutes est ramenée à cette limite, si bien qu'une horloge très en
+  avance ne peut pas supprimer pour toujours des modifications plus récentes.
+- Un runbook n'a pas d'horodatage : il n'est supprimé que s'il est tel qu'il était quand le dépôt
+  a été d'accord avec lui pour la dernière fois. Un runbook que vous avez modifié ici depuis
+  (son accord enregistré diffère) survit à la suppression, tout comme une action modifiée après la
+  suppression ; l'envoi suivant retire la suppression de `_deleted.json`, si bien qu'aucun autre
+  ordinateur ne supprime la nouvelle copie. Un runbook sans accord enregistré (un ordinateur qui
+  arrive avec une ancienne copie, une sauvegarde restaurée) n'est pas supprimé par la
+  récupération et ne retire jamais une suppression pour les autres. Les suppressions ne sont
+  jamais retirées par ancienneté, seulement de cette façon.
+- Une suppression n'est envoyée qu'une fois : après un envoi qui l'a écrite ou confirmée, elle
+  quitte la liste gardée à côté des réglages (le dépôt la détient). Elle y reste tant que le
+  fichier du dépôt n'a pas pu être lu ou dépasserait 4 Mio. Dans ce dernier cas, la bibliothèque
+  dit que la liste est pleine : les suppressions faites ici sont conservées et envoyées quand le
+  fichier aura diminué. Vous pouvez démarrer un nouveau dépôt, ou faire réduire le fichier à la
+  main par la personne qui gère le dépôt.
+- Tout client Heimdall-rs qui partage une bibliothèque doit être mis à jour : un client plus
+  ancien ignore le fichier et remet les éléments supprimés.
+
+## Une application par dépôt
+
+Heimdall C# garde dans son dépôt une arborescence de dossiers (`actions`, `batches`,
+`templates`, `categories`) ; cette application garde le seul fichier `command-library.json`.
+Les deux ne lisent pas le contenu l'une de l'autre : un dépôt de synchronisation appartient donc
+à une seule application. Quand une récupération trouve ces dossiers dans le dépôt, la
+bibliothèque vous en avertit ; utilisez un dépôt distinct pour chaque application.
+
 ## Sécurité
 
 - Le programme `git` installé est appelé, trouvé dans le `PATH`, avec une liste d'arguments et

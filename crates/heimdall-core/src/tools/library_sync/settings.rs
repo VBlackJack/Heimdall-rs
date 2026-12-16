@@ -32,6 +32,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::tombstones::Tombstones;
 use crate::tools::private_file::write_private;
 use crate::tools::runbooks::is_hidden;
 use crate::tools::user_commands::MAX_FILE_BYTES;
@@ -418,6 +419,10 @@ pub struct SyncState {
     /// tell a local edit by (the C# compares `UpdatedAt`), so it is compared with this: a run
     /// or an import changes nothing in the runbook and so never looks like an edit.
     pub runbook_bases: BTreeMap<String, u64>,
+    /// The actions and runbooks deleted here, which the next push adds to the repository's
+    /// `_deleted.json`. Kept for ever, as the file is: a delete is only ever forgotten by the
+    /// repository the day it is forgotten by everyone.
+    pub tombstones: Tombstones,
 }
 
 impl SyncState {

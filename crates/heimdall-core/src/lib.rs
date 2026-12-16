@@ -37,6 +37,7 @@ pub mod instance;
 pub mod invisible;
 pub mod last_good_copy;
 pub mod lockout;
+pub mod log_scrub;
 pub mod macros;
 pub mod metadata;
 pub mod paths;
