@@ -114,7 +114,7 @@ impl App {
             return Vec::new();
         };
         let effects = self.open_transient(transient.clone(), purpose);
-        self.reopened_by(Reopen::Transient(Box::new(transient), purpose));
+        self.reopened_by(Reopen::Transient(Box::new(transient), purpose, None));
         effects
     }
 

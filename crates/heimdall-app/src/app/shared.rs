@@ -198,6 +198,7 @@ impl App {
             .unwrap_or_default();
         let origin = SharedOrigin::of(&session, source_path);
         let source_id = session.source_id.clone();
+        let shared_id = session.id.clone();
         let (profile, purpose) = opened(session);
         // Whatever its protocol, the credential provider never gets its display name.
         if let Some(id) = shared_profile_id(&profile) {
@@ -222,7 +223,11 @@ impl App {
         // How the tab reopens is recorded on the tab this opened, if it opened one: a question
         // asked first makes no tab yet, and the last tab is some other session's.
         if self.tabs.len() > tabs {
-            self.reopened_by(Reopen::Transient(Box::new(profile), purpose));
+            self.reopened_by(Reopen::Transient(
+                Box::new(profile),
+                purpose,
+                Some(shared_id),
+            ));
         }
         effects
     }
@@ -232,9 +237,11 @@ impl App {
     /// that a reconnect looks the approval up again.
     pub(super) fn remember_shared_reopen(&mut self, profile: SshProfile) {
         if self.shared_origins.contains_key(&profile.id) {
+            let shared = self.shared_origins.get(&profile.id).map(|o| o.shared.clone());
             self.reopened_by(Reopen::Transient(
                 Box::new(TabProfile::Ssh(profile)),
                 Purpose::Shell,
+                shared,
             ));
         }
     }

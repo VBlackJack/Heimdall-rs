@@ -69,7 +69,7 @@ impl ClosedTab {
                 id: id.clone(),
                 purpose: tab.purpose,
             }),
-            Reopen::Transient(profile, purpose)
+            Reopen::Transient(profile, purpose, _)
                 if !matches!(**profile, TabProfile::Local(_) | TabProfile::Tool(_)) =>
             {
                 Some(Self::Transient {
@@ -210,7 +210,7 @@ impl App {
             let (reopen, purpose) = match tab {
                 ClosedTab::Profile { id, purpose } => (Reopen::Profile(id), purpose),
                 ClosedTab::Transient { profile, purpose } => {
-                    (Reopen::Transient(profile, purpose), purpose)
+                    (Reopen::Transient(profile, purpose, None), purpose)
                 }
             };
             effects.extend(self.open_again(reopen, purpose));

@@ -720,7 +720,7 @@ impl App {
             ),
         };
         let effects = self.open_transient(profile.clone(), purpose);
-        self.reopened_by(Reopen::Transient(Box::new(profile), purpose));
+        self.reopened_by(Reopen::Transient(Box::new(profile), purpose, None));
         effects
     }
 }
