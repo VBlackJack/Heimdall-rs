@@ -32,12 +32,17 @@
 //! - both changed, or there is no base (never synchronized): the user's is kept and named,
 //!   as the C# names the actions it kept.
 //!
+//! A runbook another computer deleted (a tombstone, see [`super::tombstones`]) is deleted here
+//! only when it is as it was at the last agreement: a runbook edited here since survives the
+//! remote delete, which has no timestamp to compare (see [`apply_runbook_tombstones`]).
+//!
 //! Nothing is run; a runbook is only kept, through the same checks as an import.
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use super::tombstones::Tombstones;
 use crate::tools::library_transfer::{self, RunbookRefusal, shown_text};
 use crate::tools::runbooks::{ActionLookup, Runbook, RunbookStore};
 
@@ -176,4 +181,37 @@ fn take(
             bases.insert(key, digest(kept));
         }
     }
+}
+
+/// Deletes from `store` the runbooks `tombstones` names that the user has not changed since the
+/// repository last agreed with them: a runbook has no timestamp, so "not changed" is "its digest
+/// is the one kept in `bases`". A runbook with no base (never synchronized) or a different
+/// digest is a local edit and survives. The base of a runbook deleted goes with it. The names of
+/// the runbooks deleted. Nothing is written: the caller keeps the store.
+pub fn apply_runbook_tombstones(
+    store: &mut RunbookStore,
+    tombstones: &Tombstones,
+    bases: &mut BTreeMap<String, u64>,
+) -> Vec<String> {
+    let doomed: Vec<(String, String, String)> = store
+        .runbooks()
+        .iter()
+        .filter(|runbook| tombstones.deleted_at(&runbook.public_id).is_some())
+        .filter(|runbook| bases.get(&key_of(&runbook.public_id)).copied() == Some(digest(runbook)))
+        .map(|runbook| {
+            (
+                runbook.public_id.clone(),
+                key_of(&runbook.public_id),
+                shown_text(&runbook.name),
+            )
+        })
+        .collect();
+    let mut names = Vec::new();
+    for (public_id, key, name) in doomed {
+        if store.delete(&public_id) {
+            bases.remove(&key);
+            names.push(name);
+        }
+    }
+    names
 }

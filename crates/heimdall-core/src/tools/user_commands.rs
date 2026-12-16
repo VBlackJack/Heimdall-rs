@@ -37,6 +37,7 @@ use serde_json::{Map, Value};
 
 use super::command_library;
 use super::date_time::{Instant, round_trip_utc};
+use super::library_sync::Tombstones;
 use super::library_transfer;
 use super::private_file::write_private;
 use super::uuid_generator::{self, UuidFormat, UuidVersion};
@@ -1922,6 +1923,24 @@ impl UserLibrary {
             report.updated += 1;
         }
         Ok(report)
+    }
+
+    /// Deletes the commands another computer deleted: those `tombstones` names whose `updatedAt`
+    /// is not after the delete (a command edited after it wins, and a missing timestamp reads
+    /// as the oldest, as the C# `DateTime.MinValue`). The titles of those deleted.
+    pub fn apply_tombstones(&mut self, tombstones: &Tombstones) -> Vec<String> {
+        let mut titles = Vec::new();
+        self.commands.retain(|command| {
+            let Some(deleted_at) = tombstones.deleted_at(&command.public_id) else {
+                return true;
+            };
+            if stamp_of(command.updated_at.as_deref()) > Some(deleted_at) {
+                return true;
+            }
+            titles.push(library_transfer::shown_text(&command.title));
+            false
+        });
+        titles
     }
 
     /// Raises to [`Criticality::Dangerous`] every command of `ids` with a pattern `destructive` says

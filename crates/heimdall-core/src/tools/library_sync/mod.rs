@@ -32,7 +32,11 @@
 //! programs to run. If the remote or the branch is changed in the settings the mirror is made
 //! again, which costs nothing.
 //!
-//! This module only moves the file. Merging it is [`super::user_commands::UserLibrary::sync_merge`]
+//! Beside it the repository may hold `_deleted.json`, the deletes (see [`tombstones`]), in the
+//! shape the C# writes. The repository belongs to one application: the C# keeps a folder
+//! tree there, which this build does not read (a pull says so when it finds one).
+//!
+//! This module only moves the files. Merging the library is [`super::user_commands::UserLibrary::sync_merge`]
 //! for the actions and [`merge::merge_runbooks`] for the runbooks.
 //!
 //! Nothing pulled is ever run: the file is read from git's object database, not checked out,
@@ -48,11 +52,17 @@ use super::user_commands::{LIBRARY_FILE, MAX_FILE_BYTES, now_text};
 pub mod git;
 pub mod merge;
 pub mod settings;
+pub mod tombstones;
 
-pub use merge::{RunbookMerge, bases_of, bases_of_runbooks, digest, merge_runbooks};
+pub use merge::{
+    RunbookMerge, apply_runbook_tombstones, bases_of, bases_of_runbooks, digest, merge_runbooks,
+};
 pub use settings::{
     SETTINGS_FILE, SettingsIssue, StateError, SyncSettings, SyncState, ValidSettings,
     mask_credentials,
+};
+pub use tombstones::{
+    MAX_TOMBSTONE_FILE_BYTES, TOMBSTONE_FILE, TombstoneError, Tombstones, canonical,
 };
 
 /// The file the library is kept in inside the repository.
@@ -132,21 +142,36 @@ pub enum SyncFailure {
     Git(String),
 }
 
+/// The folders of the C# layout (`SyncServiceBase`): a repository that holds one of them at its
+/// root is shared with the C# application, which does not read `command-library.json`.
+pub const CSHARP_LAYOUT_FOLDERS: [&str; 4] = ["actions", "batches", "templates", "categories"];
+
 /// What a pull brought.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PullOutput {
     /// The library file of the remote, as it is; `None` when the remote has no such branch or
     /// the branch has no such file yet.
     pub text: Option<String>,
     /// How many commits of the remote were new to the folder.
     pub commits: usize,
+    /// The deletes of the remote's `_deleted.json`, clamped; empty when it has none or it
+    /// could not be read.
+    pub tombstones: Tombstones,
+    /// The remote has a `_deleted.json` that could not be read (too large, not a tombstone
+    /// file): no delete was applied, and the file is left as it is.
+    pub tombstones_unreadable: bool,
+    /// The remote holds folders of the C# layout: that layout is not read here.
+    pub csharp_layout: bool,
 }
 
 /// What a push did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PushOutput {
     /// Whether anything was sent; false when the remote already held this library.
     pub pushed: bool,
+    /// The remote's `_deleted.json` could not be read: it was left as it is, and the deletes
+    /// made here were not added to it.
+    pub tombstones_unreadable: bool,
 }
 
 /// The global Git identity of the person.
@@ -209,10 +234,7 @@ pub fn pull(state_folder: &Path, settings: &SyncSettings) -> Result<PullOutput, 
         Some((&valid.author_name, &valid.author_email)),
     );
     if !remote_has_branch(&runner, &valid.branch)? {
-        return Ok(PullOutput {
-            text: None,
-            commits: 0,
-        });
+        return Ok(PullOutput::default());
     }
     fetch(&runner, &valid.branch)?;
     let head = head_exists(&runner)?;
@@ -225,8 +247,20 @@ pub fn pull(state_folder: &Path, settings: &SyncSettings) -> Result<PullOutput, 
         },
     )?;
     let text = fetched_text(&runner)?;
+    let (tombstones, tombstones_unreadable) = match fetched_tombstones(&runner)? {
+        Fetched::Absent => (Tombstones::default(), false),
+        Fetched::Readable(tombstones, _) => (tombstones, false),
+        Fetched::Unreadable => (Tombstones::default(), true),
+    };
+    let csharp_layout = has_csharp_layout(&runner)?;
     advance(&runner)?;
-    Ok(PullOutput { text, commits })
+    Ok(PullOutput {
+        text,
+        commits,
+        tombstones,
+        tombstones_unreadable,
+        csharp_layout,
+    })
 }
 
 /// Writes `text`, the export of the library, into the repository and sends it. Refused when
@@ -239,6 +273,22 @@ pub fn push(
     state_folder: &Path,
     settings: &SyncSettings,
     text: &str,
+) -> Result<PushOutput, SyncFailure> {
+    push_with_tombstones(state_folder, settings, text, &Tombstones::default())
+}
+
+/// [`push`], and the deletes made here are added to the repository's `_deleted.json` (a union:
+/// the remote's own are kept, and none is ever dropped). A `_deleted.json` that cannot be read
+/// is not written over.
+///
+/// # Errors
+///
+/// [`SyncFailure`], told in the person's language by the caller.
+pub fn push_with_tombstones(
+    state_folder: &Path,
+    settings: &SyncSettings,
+    text: &str,
+    deleted: &Tombstones,
 ) -> Result<PushOutput, SyncFailure> {
     let state = std::path::absolute(state_folder).map_err(io_failure)?;
     let _only = acquire(&state)?;
@@ -256,6 +306,7 @@ pub fn push(
         Some((&valid.author_name, &valid.author_email)),
     );
     let remote_has = remote_has_branch(&runner, &valid.branch)?;
+    let mut remote_deleted = Fetched::Absent;
     if remote_has {
         fetch(&runner, &valid.branch)?;
         // The remote moved since the last pull: sending now would erase its edits.
@@ -268,15 +319,30 @@ pub fn push(
             Some(NOT_AN_ANCESTOR) => return Err(SyncFailure::PushRejected),
             _ => return Err(git::classify(&contained.stderr)),
         }
+        remote_deleted = fetched_tombstones(&runner)?;
     }
     fs::write(folder.join(REPOSITORY_FILE), text).map_err(io_failure)?;
-    expect(&runner, &git::args::stage(), git::LOCAL_TIMEOUT)?;
-    let staged = call(&runner, &git::args::staged_changes(), git::LOCAL_TIMEOUT)?;
+    let (with_tombstones, tombstones_unreadable) =
+        write_tombstones(&folder, &remote_deleted, deleted)?;
+    expect(
+        &runner,
+        &git::args::stage_files(with_tombstones),
+        git::LOCAL_TIMEOUT,
+    )?;
+    let staged = call(
+        &runner,
+        &git::args::staged_changes_of(with_tombstones),
+        git::LOCAL_TIMEOUT,
+    )?;
     match staged.code {
         Some(0) => {}
         Some(DIFFERENCES) => {
             let message = format!("{COMMIT_MESSAGE}: {}", now_text());
-            expect(&runner, &git::args::commit(&message), git::LOCAL_TIMEOUT)?;
+            expect(
+                &runner,
+                &git::args::commit_of(&message, with_tombstones),
+                git::LOCAL_TIMEOUT,
+            )?;
         }
         _ => return Err(git::classify(&staged.stderr)),
     }
@@ -286,7 +352,10 @@ pub fn push(
         head_exists(&runner)?
     };
     if !to_send {
-        return Ok(PushOutput { pushed: false });
+        return Ok(PushOutput {
+            pushed: false,
+            tombstones_unreadable,
+        });
     }
     let sent = call(
         &runner,
@@ -296,7 +365,10 @@ pub fn push(
     if !sent.ok() {
         return Err(git::classify(&sent.stderr));
     }
-    Ok(PushOutput { pushed: true })
+    Ok(PushOutput {
+        pushed: true,
+        tombstones_unreadable,
+    })
 }
 
 /// The failure of an I/O error.
@@ -506,6 +578,89 @@ fn fetched_text(runner: &git::Runner<'_>) -> Result<Option<String>, SyncFailure>
     }
     let text = String::from_utf8_lossy(&content.stdout);
     Ok(Some(text.trim_start_matches('\u{feff}').to_owned()))
+}
+
+/// What the last fetch holds of the tombstone file.
+enum Fetched {
+    /// There is none.
+    Absent,
+    /// It was read: the deletes, and the text they came from.
+    Readable(Tombstones, String),
+    /// It is there but cannot be used: too large, or not a tombstone file.
+    Unreadable,
+}
+
+/// The tombstone file of the last fetch, read from git's objects like the library file. The
+/// deletes are clamped to the believed now.
+fn fetched_tombstones(runner: &git::Runner<'_>) -> Result<Fetched, SyncFailure> {
+    let size = call(
+        runner,
+        &git::args::fetched_tombstone_size(),
+        git::LOCAL_TIMEOUT,
+    )?;
+    if !size.ok() {
+        return Ok(Fetched::Absent);
+    }
+    let bytes: u64 = size
+        .first_line()
+        .parse()
+        .map_err(|_| SyncFailure::Git(size.first_line()))?;
+    if bytes > MAX_TOMBSTONE_FILE_BYTES {
+        return Ok(Fetched::Unreadable);
+    }
+    let cap =
+        usize::try_from(MAX_TOMBSTONE_FILE_BYTES).map_or(usize::MAX, |cap| cap.saturating_add(1));
+    let content = runner.run(
+        &git::args::fetched_tombstone_content(),
+        git::LOCAL_TIMEOUT,
+        cap,
+    )?;
+    if !content.ok() || content.truncated {
+        return Ok(Fetched::Unreadable);
+    }
+    let text = String::from_utf8_lossy(&content.stdout).into_owned();
+    Ok(match Tombstones::parse(&text) {
+        Ok(mut tombstones) => {
+            tombstones.clamp();
+            Fetched::Readable(tombstones, text)
+        }
+        Err(_) => Fetched::Unreadable,
+    })
+}
+
+/// Whether the last fetch holds a folder of the C# layout at its root.
+fn has_csharp_layout(runner: &git::Runner<'_>) -> Result<bool, SyncFailure> {
+    let listing = call(runner, &git::args::fetched_root(), git::LOCAL_TIMEOUT)?;
+    Ok(listing.ok()
+        && String::from_utf8_lossy(&listing.stdout)
+            .lines()
+            .any(|name| CSHARP_LAYOUT_FOLDERS.contains(&name.trim())))
+}
+
+/// Writes the repository's `_deleted.json` as the union of the remote's deletes and `deleted`
+/// when that adds something. Returns whether the file was written, and whether the remote's
+/// could not be read (then it is not touched, whatever was deleted here).
+fn write_tombstones(
+    folder: &Path,
+    remote: &Fetched,
+    deleted: &Tombstones,
+) -> Result<(bool, bool), SyncFailure> {
+    let (mut merged, remote_text) = match remote {
+        Fetched::Unreadable => return Ok((false, true)),
+        Fetched::Absent => (Tombstones::default(), None),
+        Fetched::Readable(tombstones, text) => (tombstones.clone(), Some(text)),
+    };
+    let known = merged.clone();
+    let mut local = deleted.clone();
+    local.clamp();
+    merged.merge(&local);
+    // Nothing new, or nothing at all: the file stays as the remote has it, whatever its
+    // formatting.
+    if merged == known && (remote_text.is_some() || merged.is_empty()) {
+        return Ok((false, false));
+    }
+    fs::write(folder.join(TOMBSTONE_FILE), merged.to_text()).map_err(io_failure)?;
+    Ok((true, false))
 }
 
 /// Moves the branch to the last fetch. Nothing is checked out: the files of the folder are not

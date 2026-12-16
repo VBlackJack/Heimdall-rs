@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+use super::super::RunbookMessage;
 use super::*;
 use heimdall_core::tools::runbooks::{Runbook, RunbookStore, Step};
 use heimdall_core::tools::user_commands::{
@@ -73,6 +74,7 @@ fn pulled(text: &str) -> SyncMessage {
         Ok(PullOutput {
             text: Some(text.to_owned()),
             commits: 2,
+            ..PullOutput::default()
         }),
         false,
     )
@@ -93,7 +95,7 @@ fn configure(pane: &mut CommandLibraryPane) {
 
 fn done(pane: &CommandLibraryPane) -> (Option<Pulled>, Option<bool>) {
     match &pane.notice {
-        Some(Notice::Sync(SyncNotice::Done { pulled, pushed })) => (pulled.clone(), *pushed),
+        Some(Notice::Sync(SyncNotice::Done { pulled, pushed, .. })) => (pulled.clone(), *pushed),
         other => panic!("not a completed synchronization: {other:?}"),
     }
 }
@@ -261,6 +263,7 @@ fn a_remote_without_a_library_is_not_a_failure() {
         Ok(PullOutput {
             text: None,
             commits: 0,
+            ..PullOutput::default()
         }),
         false,
     ));
@@ -344,6 +347,7 @@ fn a_sync_pulls_merges_and_then_pushes_the_merged_library() {
         Ok(PullOutput {
             text: Some(remote),
             commits: 1,
+            ..PullOutput::default()
         }),
         true,
     )) else {
@@ -355,7 +359,10 @@ fn a_sync_pulls_merges_and_then_pushes_the_merged_library() {
     let mut received = UserLibrary::default();
     assert_eq!(received.sync_merge(&text).expect("merged").imported, 2);
     assert!(pane.sync.busy);
-    pane.sync_message(SyncMessage::Pushed(Ok(PushOutput { pushed: true })));
+    pane.sync_message(SyncMessage::Pushed(Ok(PushOutput {
+        pushed: true,
+        ..PushOutput::default()
+    })));
     assert!(!pane.sync.busy);
     let (pulled, pushed) = done(&pane);
     assert_eq!(pushed, Some(true));
@@ -500,6 +507,7 @@ fn every_message_of_the_synchronization_is_translated() {
         SyncNotice::Done {
             pulled: None,
             pushed: Some(false),
+            tombstones_unreadable: false,
         },
     ];
     notices.extend(issues.into_iter().map(SyncNotice::Settings));
@@ -510,4 +518,205 @@ fn every_message_of_the_synchronization_is_translated() {
         // A key that is missing shows as its own name.
         assert!(!said.contains("ui-tool-cmdlib-sync"), "{notice:?}: {said}");
     }
+}
+
+// ----- the deletes -----
+
+const GONE_X: &str = "4f4c2d6a-9e5b-4a97-8e98-6b8d7d1a3b55";
+const GONE_Y: &str = "5a5d3e7b-0f6c-4ba8-9fa9-7c9e8e2b4c66";
+const KEPT_W: &str = "6b6e4f8c-1a7d-4cb9-8ab0-8d0f9f3c5d77";
+
+/// Deletes dated after `NEW` and before `NEWER`.
+fn deleted(identities: &[&str]) -> Tombstones {
+    let listed: Vec<String> = identities
+        .iter()
+        .map(|id| format!(r#"{{"id":"{id}","deletedAt":"2026-07-01T00:00:00.0000000Z"}}"#))
+        .collect();
+    Tombstones::parse(&format!(r#"{{"tombstones":[{}]}}"#, listed.join(","))).expect("tombstones")
+}
+
+fn pulled_with(text: &str, tombstones: Tombstones) -> SyncMessage {
+    SyncMessage::Pulled(
+        Ok(PullOutput {
+            text: Some(text.to_owned()),
+            commits: 1,
+            tombstones,
+            ..PullOutput::default()
+        }),
+        false,
+    )
+}
+
+#[test]
+fn a_pulled_delete_removes_what_was_not_edited_after_it_and_the_unchanged_runbook() {
+    let folder = tempfile::tempdir().expect("folder");
+    let mut pane = pane(folder.path());
+    let text = file(
+        &[
+            action(GONE_X, "Deleted elsewhere", NEW, "ls", "Info"),
+            action(GONE_Y, "Edited after the delete", NEWER, "pwd", "Info"),
+            action(KEPT_W, "Never deleted", NEW, "id", "Info"),
+        ],
+        &[runbook("Restart it", "systemctl restart x")],
+    );
+    pane.sync_message(pulled(&text));
+    assert_eq!(pane.library.commands().len(), 3);
+    // The repository still holds the file as it was, with the deletes of another computer:
+    // what the file brings is deleted too, last.
+    pane.sync_message(pulled_with(&text, deleted(&[GONE_X, GONE_Y, RUNBOOK_ID])));
+    let (pulled, _) = done(&pane);
+    assert_eq!(pulled.expect("a pull").deleted, 2);
+    assert!(pane.library.get(GONE_X).is_none());
+    assert!(pane.library.get(GONE_Y).is_some());
+    assert!(pane.library.get(KEPT_W).is_some());
+    let reloaded = UserLibrary::load(&folder.path().join(LIBRARY_FILE)).expect("saved");
+    assert_eq!(reloaded.commands().len(), 2);
+    let store =
+        RunbookStore::load(&folder.path().join("runbooks.json"), &|_| None).expect("runbooks");
+    assert!(store.runbooks().is_empty());
+    let state = SyncState::load(&folder.path().join(SETTINGS_FILE)).expect("state");
+    assert!(state.runbook_bases.is_empty());
+    let Some(Notice::Sync(notice)) = &pane.notice else {
+        panic!("no notice");
+    };
+    let (said, failed) = notice_text(notice);
+    assert!(!failed && !said.contains("ui-tool-cmdlib-sync"), "{said}");
+}
+
+#[test]
+fn a_runbook_edited_here_survives_a_pulled_delete() {
+    let folder = tempfile::tempdir().expect("folder");
+    let mut pane = pane(folder.path());
+    pane.sync_message(pulled(&file(
+        &[],
+        &[runbook("Restart", "systemctl restart x")],
+    )));
+    let path = folder.path().join("runbooks.json");
+    let mut store = RunbookStore::load(&path, &|_| None).expect("store");
+    store
+        .keep(runbook("Restart mine", "systemctl restart x"), &|_| None)
+        .expect("kept");
+    store.save(&path).expect("saved");
+    pane.sync_message(pulled_with(&file(&[], &[]), deleted(&[RUNBOOK_ID])));
+    let (pulled, _) = done(&pane);
+    assert_eq!(pulled.expect("a pull").deleted, 0);
+    let store = RunbookStore::load(&path, &|_| None).expect("runbooks");
+    assert_eq!(store.runbooks().len(), 1);
+    assert_eq!(store.runbooks()[0].name, "Restart mine");
+}
+
+#[test]
+fn the_deletes_alone_are_applied_when_the_repository_has_no_library_file() {
+    let folder = tempfile::tempdir().expect("folder");
+    let mut pane = pane(folder.path());
+    pane.sync_message(pulled(&file(
+        &[action(GONE_X, "Deleted elsewhere", NEW, "ls", "Info")],
+        &[],
+    )));
+    pane.sync_message(SyncMessage::Pulled(
+        Ok(PullOutput {
+            tombstones: deleted(&[GONE_X]),
+            ..PullOutput::default()
+        }),
+        false,
+    ));
+    let (pulled, _) = done(&pane);
+    let pulled = pulled.expect("a pull");
+    assert!(pulled.empty);
+    assert_eq!(pulled.deleted, 1);
+    assert!(pane.library.commands().is_empty());
+}
+
+#[test]
+fn an_unreadable_tombstone_file_and_the_csharp_layout_are_told() {
+    let folder = tempfile::tempdir().expect("folder");
+    let mut pane = pane(folder.path());
+    pane.sync_message(SyncMessage::Pulled(
+        Ok(PullOutput {
+            text: Some(file(&[action(KEPT_W, "Kept", NEW, "id", "Info")], &[])),
+            commits: 1,
+            tombstones_unreadable: true,
+            csharp_layout: true,
+            ..PullOutput::default()
+        }),
+        false,
+    ));
+    let Some(Notice::Sync(notice)) = &pane.notice else {
+        panic!("no notice");
+    };
+    let (said, failed) = notice_text(notice);
+    assert!(!failed);
+    assert!(said.contains("_deleted.json"), "{said}");
+    assert!(said.contains("C#"), "{said}");
+    assert!(!said.contains("ui-tool-cmdlib-sync"), "{said}");
+    // The library was merged all the same.
+    assert!(pane.library.get(KEPT_W).is_some());
+    // The push that left an unreadable file alone says so too.
+    let (said, _) = notice_text(&SyncNotice::Done {
+        pulled: None,
+        pushed: Some(true),
+        tombstones_unreadable: true,
+    });
+    assert!(said.contains("_deleted.json"), "{said}");
+}
+
+#[test]
+fn an_action_deleted_here_is_recorded_sent_and_not_brought_back_by_a_stale_pull() {
+    let folder = tempfile::tempdir().expect("folder");
+    let mut pane = pane(folder.path());
+    configure(&mut pane);
+    let text = file(
+        &[
+            action(GONE_X, "Delete me", NEW, "ls", "Info"),
+            action(KEPT_W, "Keep me", NEW, "id", "Info"),
+        ],
+        &[],
+    );
+    pane.sync_message(pulled(&text));
+    let local_id = pane.library.get(GONE_X).expect("imported").id.clone();
+    pane.update(CommandLibraryMessage::AskDelete(local_id.clone()));
+    pane.update(CommandLibraryMessage::ConfirmDelete(local_id));
+    assert!(pane.library.get(GONE_X).is_none());
+    // Written down in the settings file, in the shape of the repository's.
+    let state = SyncState::load(&folder.path().join(SETTINGS_FILE)).expect("state");
+    assert!(state.tombstones.deleted_at(GONE_X).is_some());
+    assert!(state.tombstones.deleted_at(KEPT_W).is_none());
+    // The repository's file is stale (it still holds the action): the pull does not bring it
+    // back, and the push carries the delete.
+    let Outcome::Sync(SyncJob::Push {
+        text: sent,
+        tombstones,
+        ..
+    }) = pane.sync_message(SyncMessage::Pulled(
+        Ok(PullOutput {
+            text: Some(text),
+            commits: 1,
+            ..PullOutput::default()
+        }),
+        true,
+    ))
+    else {
+        panic!("a push was expected");
+    };
+    assert!(pane.library.get(GONE_X).is_none());
+    assert!(!sent.contains("Delete me") && sent.contains("Keep me"));
+    assert!(tombstones.deleted_at(GONE_X).is_some());
+}
+
+#[test]
+fn a_runbook_deleted_here_is_recorded() {
+    let folder = tempfile::tempdir().expect("folder");
+    let mut pane = pane(folder.path());
+    pane.sync_message(pulled(&file(
+        &[],
+        &[runbook("Restart", "systemctl restart x")],
+    )));
+    pane.update(CommandLibraryMessage::Runbooks(RunbookMessage::AskDelete(
+        RUNBOOK_ID.to_owned(),
+    )));
+    pane.update(CommandLibraryMessage::Runbooks(
+        RunbookMessage::ConfirmDelete(RUNBOOK_ID.to_owned()),
+    ));
+    let state = SyncState::load(&folder.path().join(SETTINGS_FILE)).expect("state");
+    assert!(state.tombstones.deleted_at(RUNBOOK_ID).is_some());
 }

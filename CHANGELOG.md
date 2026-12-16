@@ -35,6 +35,7 @@ work can be followed. It is not usable yet and no official release is published.
   library's export (actions and runbooks); a pulled file is untrusted and goes through the
   checks of an import. A copy newer here than the repository's is kept and listed. See
   `docs/command-library-git-sync.md`.
+- Command Library sync tombstones: deletes travel in a root `_deleted.json` in the C# shape (union, never pruned, 4 MiB cap); every Rust client on a shared library must upgrade, as older clients ignore tombstones and resurrect deleted items.
 - RDP and VNC: remote desktop sessions, with an `mstsc` fallback on Windows.
 - Protocols: SSH tunnels, jump hosts, agents (Pageant and the Windows OpenSSH agent included)
   and X11 forwarding; FTP/FTPS file panes and a sudo mode in the file panes; the built-in RDP

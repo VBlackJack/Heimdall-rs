@@ -26,12 +26,13 @@
 use std::path::{Path, PathBuf};
 
 use heimdall_app::TabId;
+use heimdall_core::tools::date_time::Instant;
 use heimdall_core::tools::library_sync::{
     self, GitIdentity, PullOutput, PushOutput, RunbookMerge, SETTINGS_FILE, SettingsIssue,
-    SyncFailure, SyncSettings, SyncState, bases_of_runbooks,
+    SyncFailure, SyncSettings, SyncState, Tombstones, bases_of_runbooks,
 };
-use heimdall_core::tools::library_transfer::{self, RunbookImport};
-use heimdall_core::tools::user_commands::ImportReport;
+use heimdall_core::tools::library_transfer::{self, FileRunbooks, RunbookImport};
+use heimdall_core::tools::user_commands::{ImportReport, SyncReport};
 use iced::widget::{button, column, row, text, text_input};
 use iced::{Element, Task};
 
@@ -102,7 +103,7 @@ pub enum SyncJob {
         /// Whether a push follows the merge.
         then_push: bool,
     },
-    /// Push `text`, the export of the library.
+    /// Push `text`, the export of the library, and the deletes made here.
     Push {
         /// The folder the settings are kept in.
         folder: PathBuf,
@@ -110,6 +111,8 @@ pub enum SyncJob {
         settings: SyncSettings,
         /// The export.
         text: String,
+        /// The deletes made here, added to the repository's `_deleted.json`.
+        tombstones: Tombstones,
     },
 }
 
@@ -147,10 +150,11 @@ impl SyncJob {
                 folder,
                 settings,
                 text,
+                tombstones,
             } => Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || {
-                        library_sync::push(&folder, &settings, &text)
+                        library_sync::push_with_tombstones(&folder, &settings, &text, &tombstones)
                     })
                     .await
                     .unwrap_or_else(|error| Err(SyncFailure::Io(error.to_string())))
@@ -175,6 +179,12 @@ pub struct Pulled {
     /// The titles of the actions and the names of the runbooks kept because the copy here is
     /// newer.
     kept_local: Vec<String>,
+    /// How many actions and runbooks were deleted here because another computer deleted them.
+    deleted: usize,
+    /// The repository's `_deleted.json` could not be read: no delete was applied.
+    tombstones_unreadable: bool,
+    /// The repository holds folders of the C# layout, which this build does not read.
+    csharp_layout: bool,
 }
 
 /// What a synchronization tells.
@@ -204,6 +214,8 @@ pub enum SyncNotice {
         pulled: Option<Pulled>,
         /// Whether the push sent anything, when there was one.
         pushed: Option<bool>,
+        /// The push found a `_deleted.json` it could not read and left it as it is.
+        tombstones_unreadable: bool,
     },
 }
 
@@ -397,6 +409,7 @@ impl CommandLibraryPane {
             folder,
             settings: self.sync.state.settings.clone(),
             text: library_transfer::export_text(&commands, &runbooks),
+            tombstones: self.sync.state.tombstones.clone(),
         })
     }
 
@@ -424,6 +437,7 @@ impl CommandLibraryPane {
         self.sync_tell(SyncNotice::Done {
             pulled: Some(pulled),
             pushed: None,
+            tombstones_unreadable: false,
         });
         Outcome::None
     }
@@ -440,6 +454,7 @@ impl CommandLibraryPane {
                     SyncNotice::Done {
                         pulled,
                         pushed: Some(output.pushed),
+                        tombstones_unreadable: output.tombstones_unreadable,
                     }
                 } else {
                     SyncNotice::StateUnsaved
@@ -455,48 +470,78 @@ impl CommandLibraryPane {
     }
 
     /// Merges what a pull brought into the library and the runbooks, the file being untrusted:
-    /// it is held to the checks of an import, and nothing in it is run.
+    /// it is held to the checks of an import, and nothing in it is run. Then the deletes are
+    /// applied, last, so a copy the file just brought is deleted too when its tombstone is
+    /// newer: the repository's `_deleted.json` and the deletes made here.
     fn sync_merge(&mut self, output: PullOutput) -> Result<Pulled, SyncNotice> {
-        let Some(text) = output.text else {
-            return Ok(Pulled {
-                commits: output.commits,
-                empty: true,
-                ..Pulled::default()
-            });
+        let PullOutput {
+            text,
+            commits,
+            tombstones: mut deleted,
+            tombstones_unreadable,
+            csharp_layout,
+        } = output;
+        let mut local = self.sync.state.tombstones.clone();
+        local.clamp();
+        deleted.merge(&local);
+        let flags = Pulled {
+            commits,
+            empty: text.is_none(),
+            tombstones_unreadable,
+            csharp_layout,
+            ..Pulled::default()
         };
-        let carried = library_transfer::precheck(&text)
-            .map_err(|error| SyncNotice::File(transfer_error(error)))?;
+        if text.is_none() && deleted.is_empty() {
+            return Ok(flags);
+        }
+        let carried = match &text {
+            Some(text) => library_transfer::precheck(text)
+                .map_err(|error| SyncNotice::File(transfer_error(error)))?,
+            None => FileRunbooks::default(),
+        };
         if !carried.is_empty() && !self.runbooks.can_edit() {
             return Err(SyncNotice::File(TransferError::RunbooksUnsaved));
         }
         let before = self.library.clone();
-        let report = self
-            .library
-            .sync_merge(&text)
-            .map_err(|error| SyncNotice::File(transfer_error(error)))?;
+        let report = match &text {
+            Some(text) => self
+                .library
+                .sync_merge(text)
+                .map_err(|error| SyncNotice::File(transfer_error(error)))?,
+            None => SyncReport::default(),
+        };
         // A level in a file is its author's claim: a destructive pattern is dangerous
         // whatever the file says.
         self.library.raise_dangerous(&report.touched, |pattern| {
             heimdall_app::dangerous_command(pattern).is_some()
         });
-        if (report.imported + report.updated > 0) && !self.keep(&before) {
+        let removed = self.library.apply_tombstones(&deleted);
+        if (report.imported + report.updated + removed.len() > 0) && !self.keep(&before) {
             return Err(SyncNotice::LibraryUnsaved);
         }
-        let merged: Option<RunbookMerge> = if carried.is_empty() {
-            None
-        } else {
-            let merged =
-                self.runbooks
-                    .sync(&carried, &self.library, &mut self.sync.state.runbook_bases);
-            if merged.is_none() {
-                // The runbooks could not be kept: the actions go back too, so a file is never
-                // half merged.
-                self.library = before.clone();
-                self.keep(&before);
-                return Err(SyncNotice::File(TransferError::RunbooksUnsaved));
-            }
-            merged
-        };
+        // The runbooks of the file are merged, then those deleted elsewhere are deleted, in one
+        // write. With none in the file and the store unreadable there is nothing to delete.
+        let mut runbooks_deleted = 0;
+        let merged: Option<RunbookMerge> =
+            if carried.is_empty() && (deleted.is_empty() || !self.runbooks.can_edit()) {
+                None
+            } else {
+                let done = self.runbooks.sync(
+                    &carried,
+                    &self.library,
+                    &mut self.sync.state.runbook_bases,
+                    &deleted,
+                );
+                let Some((merged, removed_runbooks)) = done else {
+                    // The runbooks could not be kept: the actions go back too, so a file is never
+                    // half merged.
+                    self.library = before.clone();
+                    self.keep(&before);
+                    return Err(SyncNotice::File(TransferError::RunbooksUnsaved));
+                };
+                runbooks_deleted = removed_runbooks.len();
+                (!carried.is_empty()).then_some(merged)
+            };
         // The digests the runbooks now agree with are kept; losing them only makes the next
         // sync keep a differing runbook instead of replacing it.
         self.sync.persist();
@@ -505,8 +550,6 @@ impl CommandLibraryPane {
             kept_local.extend(merged.kept_local.iter().cloned());
         }
         Ok(Pulled {
-            commits: output.commits,
-            empty: false,
             actions: ImportReport {
                 imported: report.imported,
                 updated: report.updated,
@@ -522,7 +565,19 @@ impl CommandLibraryPane {
                 first_skipped: merged.first_skipped,
             }),
             kept_local,
+            deleted: removed.len() + runbooks_deleted,
+            ..flags
         })
+    }
+
+    /// Remembers that the action or runbook of `public_id` was deleted here, so the next push
+    /// carries the delete to the repository's `_deleted.json`. Kept in the settings file; a
+    /// delete that cannot be written down only costs the propagation, never the delete itself.
+    pub(super) fn sync_record_delete(&mut self, public_id: &str) {
+        let recorded = self.sync.state.tombstones.record(public_id, Instant::now());
+        if recorded && !self.sync.unreadable {
+            self.sync.persist();
+        }
     }
 
     /// The panel: the settings and the three buttons.
@@ -618,12 +673,19 @@ pub(super) fn notice_text(notice: &SyncNotice) -> (String, bool) {
         SyncNotice::NothingToPush => (fl!("ui-tool-cmdlib-sync-nothing-to-push"), true),
         SyncNotice::File(error) => (super::transfer_error_text(error), true),
         SyncNotice::Failed(failure) => (failure_text(failure), true),
-        SyncNotice::Done { pulled, pushed } => (done_text(pulled.as_ref(), *pushed), false),
+        SyncNotice::Done {
+            pulled,
+            pushed,
+            tombstones_unreadable,
+        } => (
+            done_text(pulled.as_ref(), *pushed, *tombstones_unreadable),
+            false,
+        ),
     }
 }
 
 /// What a completed synchronization says: the pull, the push, then what was kept.
-fn done_text(pulled: Option<&Pulled>, pushed: Option<bool>) -> String {
+fn done_text(pulled: Option<&Pulled>, pushed: Option<bool>, push_unreadable: bool) -> String {
     let mut lines: Vec<String> = Vec::new();
     if let Some(pulled) = pulled {
         lines.push(if pulled.empty {
@@ -643,6 +705,15 @@ fn done_text(pulled: Option<&Pulled>, pushed: Option<bool>) -> String {
     }
     if let Some(pulled) = pulled.filter(|pulled| !pulled.kept_local.is_empty()) {
         lines.push(kept_local_text(&pulled.kept_local));
+    }
+    if let Some(pulled) = pulled.filter(|pulled| pulled.deleted > 0) {
+        lines.push(fl!("ui-tool-cmdlib-sync-deleted", count = pulled.deleted));
+    }
+    if push_unreadable || pulled.is_some_and(|pulled| pulled.tombstones_unreadable) {
+        lines.push(fl!("ui-tool-cmdlib-sync-tombstones-unreadable"));
+    }
+    if pulled.is_some_and(|pulled| pulled.csharp_layout) {
+        lines.push(fl!("ui-tool-cmdlib-sync-csharp-layout"));
     }
     lines.join("\n")
 }
