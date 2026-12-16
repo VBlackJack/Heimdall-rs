@@ -821,7 +821,16 @@ async fn each_certificate_decision_is_in_the_diagnostics_log_and_never_the_passw
         "{outcome:?}"
     );
 
-    let lines = logged_with(&target);
+    // The log names the server by its short id (the first 8 hex digits of the SHA-256 of its
+    // address), never by its name.
+    let digest =
+        sealvault::hash::sha256(heimdall_core::profile::display_address(HOST, LOG_PORT).as_bytes());
+    let id = data_encoding::HEXLOWER.encode(&digest[..4]);
+    let lines = logged_with(&format!("server={id}"));
+    assert!(
+        logged_with(HOST).is_empty(),
+        "the host name is never logged"
+    );
     let pin = expected_pin().to_string();
     assert!(
         lines.iter().any(|line| line.starts_with("INFO")

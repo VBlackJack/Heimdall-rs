@@ -545,14 +545,14 @@ async fn connect_in_place(
     .await;
     match first {
         Err(RdpError::CompressionRefused) if config.compression => {
-            let target = heimdall_core::profile::display_address(&config.host, config.port);
+            let server = crate::log_id::server(&config.host, config.port);
             // Asked and answered once: the same account again, never asked twice.
             let Some((username, password)) = kept.lock().ok().and_then(|mut slot| slot.take())
             else {
                 return Err(RdpError::CompressionRefused);
             };
             log::warn!(
-                "{target} bulk-compressed a PDU of the connection finalization: compression turned off for this connection, connecting again"
+                "{server} bulk-compressed a PDU of the connection finalization: compression turned off for this connection, connecting again"
             );
             let uncompressed = RdpConfig {
                 compression: false,
@@ -840,19 +840,19 @@ fn trust(
     validated: bool,
 ) -> Result<Passed, RdpError> {
     let (presented, whole) = (certificate.fingerprint, certificate.certificate);
-    let target = heimdall_core::profile::display_address(&config.host, config.port);
+    let server = crate::log_id::server(&config.host, config.port);
     // Strict: the system's certificate authorities decide alone, as Windows does for the C#
     // at its `AuthenticationLevel` 1, where Heimdall's certificate check does not run. A pin
     // lets nothing through they do not validate, and nothing is asked or recorded.
     if authenticated_by_system(config) {
         if validated {
             log::info!(
-                "the certificate of {target} is validated by this computer's authorities: {whole}, key {presented}"
+                "the certificate of {server} is validated by this computer's authorities: {whole}, key {presented}"
             );
             return Ok(Passed::Trusted);
         }
         log::warn!(
-            "the certificate of {target} is not validated by this computer's authorities: refused"
+            "the certificate of {server} is not validated by this computer's authorities: refused"
         );
         return Err(RdpError::ServerNotAuthenticated);
     }
@@ -868,18 +868,18 @@ fn trust(
     };
     let verdict = match verdict {
         CertificateVerdict::Known => {
-            log::info!("the certificate of {target} is the one trusted: {whole}, key {presented}");
+            log::info!("the certificate of {server} is the one trusted: {whole}, key {presented}");
             return Ok(Passed::Trusted);
         }
         CertificateVerdict::KeyOnly => {
             log::info!(
-                "the certificate of {target} carries the key trusted alone {presented}: {whole}, adopted once the connection is up"
+                "the certificate of {server} carries the key trusted alone {presented}: {whole}, adopted once the connection is up"
             );
             return Ok(Passed::KeyOnly);
         }
         CertificateVerdict::Changed { recorded } => {
             log::warn!(
-                "the certificate of {target} changed: trusted {recorded}, presented {presented}: refused"
+                "the certificate of {server} changed: trusted {recorded}, presented {presented}: refused"
             );
             return Err(RdpError::CertificateChanged {
                 recorded,
@@ -906,9 +906,9 @@ fn unsettled(
     verdict: CertificateVerdict,
 ) -> Result<Passed, RdpError> {
     let (presented, whole) = (certificate.fingerprint, certificate.certificate);
-    let target = heimdall_core::profile::display_address(&config.host, config.port);
+    let server = crate::log_id::server(&config.host, config.port);
     if config.trusted_for_run.contains(&whole) {
-        log::info!("the certificate of {target} is trusted for this run: {whole}, key {presented}");
+        log::info!("the certificate of {server} is trusted for this run: {whole}, key {presented}");
         return Ok(Passed::Trusted);
     }
     match config.accepted {
@@ -923,7 +923,7 @@ fn unsettled(
                 )
                 .map_err(RdpError::KnownHosts)?;
             log::info!(
-                "the certificate of {target} accepted by the user is recorded: {whole}, key {presented}"
+                "the certificate of {server} accepted by the user is recorded: {whole}, key {presented}"
             );
             return Ok(Passed::Trusted);
         }
@@ -932,7 +932,7 @@ fn unsettled(
         // about each certificate of a pool it does not trust yet.
         Some(accepted) if accepted.key != presented && !config.several_servers => {
             log::warn!(
-                "the certificate of {target} changed since it was accepted: accepted {}, presented {presented}: refused",
+                "the certificate of {server} changed since it was accepted: accepted {}, presented {presented}: refused",
                 accepted.key
             );
             return Err(RdpError::CertificateChanged {
@@ -947,7 +947,7 @@ fn unsettled(
     Err(match verdict {
         CertificateVerdict::Renewed { recorded } => {
             log::info!(
-                "{target} presented a renewed certificate {whole}: the same key {presented}, another certificate than the one trusted"
+                "{server} presented a renewed certificate {whole}: the same key {presented}, another certificate than the one trusted"
             );
             RdpError::RenewedCertificate {
                 presented: Box::new(certificate.clone()),
@@ -956,7 +956,7 @@ fn unsettled(
         }
         CertificateVerdict::OtherCertificate { recorded } => {
             log::info!(
-                "{target} presented the certificate {whole}, key {presented}, another than the one carried over from the C# Heimdall {recorded}: asked about"
+                "{server} presented the certificate {whole}, key {presented}, another than the one carried over from the C# Heimdall {recorded}: asked about"
             );
             RdpError::OtherCertificate {
                 recorded,
@@ -973,9 +973,10 @@ fn unsettled(
 /// C# `RdpCertificatePersistence` logs a trust it could not save and keeps the session.
 fn adopt_or_keep(config: &RdpConfig, pin: (Fingerprint, CertificateHash, Validity)) {
     if let Err(error) = adopt(config, pin) {
+        let server = crate::log_id::server(&config.host, config.port);
+        let failure = crate::log_id::error_id(&error);
         log::warn!(
-            "the certificate of the RDP server {} could not be adopted, the connection is kept and it is checked on its key again next time: {error}",
-            heimdall_core::profile::display_address(&config.host, config.port)
+            "the certificate of the RDP {server} could not be adopted, the connection is kept and it is checked on its key again next time: {failure}"
         );
     }
 }
@@ -998,9 +999,9 @@ fn adopt(
         .adopt_certificate(&config.host, config.port, &key, (&whole, Some(&validity)))
         .map_err(RdpError::KnownHosts)?;
     if adopted {
+        let server = crate::log_id::server(&config.host, config.port);
         log::info!(
-            "the RDP server {}, trusted by its key {key} alone, is now pinned by its whole certificate {whole}",
-            heimdall_core::profile::display_address(&config.host, config.port)
+            "the RDP {server}, trusted by its key {key} alone, is now pinned by its whole certificate {whole}"
         );
     }
     Ok(())

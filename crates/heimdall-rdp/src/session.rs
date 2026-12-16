@@ -524,7 +524,8 @@ impl Shared {
                     ToWriter::Do(command) => {
                         let done = writer.apply(command);
                         if let Err(error) = &done {
-                            log::warn!("server's files not saved: {error}");
+                            let failure = io_failure(error);
+                            log::warn!("server's files not saved: {failure}");
                         }
                         if written.send((save, done.is_ok())).is_err() {
                             break;
@@ -610,7 +611,8 @@ impl Shared {
         match channel.initiate_paste(format) {
             Ok(messages) => outcome.messages = Some(messages),
             Err(error) => {
-                log::warn!("server's files not listed: {error}");
+                let failure = crate::log_id::error_id(&error);
+                log::warn!("server's files not listed: {failure}");
                 if let Some(backend) = channel.downcast_backend_mut::<ClipboardBackend>() {
                     backend.withdraw();
                 }
@@ -682,7 +684,8 @@ impl Shared {
                         return outcome;
                     }
                     Err(error) => {
-                        log::warn!("server's files not asked for: {error}");
+                        let failure = crate::log_id::error_id(&error);
+                        log::warn!("server's files not asked for: {failure}");
                         download.lost()
                     }
                 },
@@ -804,6 +807,26 @@ fn failure_reason(compression_refused: bool, description: String) -> CloseReason
         Some(ending) => CloseReason::Disconnected(ending),
         None => CloseReason::Failed(description),
     }
+}
+
+/// What a log line says of a session failure: the class of the ending when the server gave
+/// one, and the id of the text, which can carry an address.
+fn failure_for_log(description: &str) -> String {
+    let class = match reason::ending_in_failure(description) {
+        Some(Ending::Logoff) => "logoff",
+        Some(Ending::AdminDisconnect) => "ended by the remote computer",
+        Some(Ending::BadCredentials) => "account refused after logon",
+        Some(Ending::License) => "licensing",
+        Some(Ending::Other(_)) => "another reason from the server",
+        None => "connection failure",
+    };
+    format!("{class}, {}", crate::log_id::error_id(&description))
+}
+
+/// What a log line says of an I/O failure while saving: its kind, never the path or the OS
+/// message.
+fn io_failure(error: &std::io::Error) -> String {
+    format!("kind {}", crate::log_id::io_kind(error))
 }
 
 /// How a session closes when the server (or this side) terminates it gracefully, and the
@@ -948,7 +971,9 @@ impl Running {
             Err(description) => {
                 // Said here, before the mapping: a Set Error Info of a logoff turns into a
                 // plain `Server` end, which says nothing of what the connection died of.
-                log::warn!("RDP session failed: {description}");
+                // The text of the failure can carry an address: its id and its class only.
+                let failure = failure_for_log(&description);
+                log::warn!("RDP session failed: {failure}");
                 failure_reason(self.compression_refused, description)
             }
         };
@@ -1197,7 +1222,8 @@ impl Running {
                             // The channel not ready yet: the copy is offered again the next
                             // time the tab is shown, the session kept.
                             Err(error) => {
-                                log::warn!("clipboard files not offered: {error}");
+                                let failure = crate::log_id::error_id(&error);
+                                log::warn!("clipboard files not offered: {failure}");
                                 offer_files(channel, None);
                                 shared.forget_files();
                                 return Ok(());

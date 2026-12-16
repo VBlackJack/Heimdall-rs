@@ -245,7 +245,10 @@ fn speakers(feed: &QueueSink, started: &std::sync::mpsc::Sender<bool>) {
             .build_output_stream(
                 config,
                 move |out: &mut [f32], _| data.take(out),
-                |error| log::warn!("sound output failed: {error}"),
+                |error| {
+                    let failure = crate::log_id::error_id(&error);
+                    log::warn!("sound output failed: {failure}");
+                },
                 None,
             )
             .ok()

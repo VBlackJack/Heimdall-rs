@@ -52,12 +52,25 @@ impl SystemTrust {
     }
 }
 
+/// What a log line says of a system certificate that could not be read: the step and the
+/// kind of failure, never the file path or the OS message the error carries.
+fn unreadable_certificate(error: &rustls_native_certs::Error) -> (&'static str, &'static str) {
+    let kind = match &error.kind {
+        rustls_native_certs::ErrorKind::Io { .. } => "io",
+        rustls_native_certs::ErrorKind::Os(_) => "os",
+        rustls_native_certs::ErrorKind::Pem(_) => "pem",
+        _ => "other",
+    };
+    (error.context, kind)
+}
+
 /// The check of the system's certificate store; `None` when it has nothing to read.
 fn system_verifier(provider: &Arc<CryptoProvider>) -> Option<Arc<WebPkiServerVerifier>> {
     let mut roots = RootCertStore::empty();
     let loaded = rustls_native_certs::load_native_certs();
     for error in &loaded.errors {
-        log::debug!("a system certificate could not be read: {error}");
+        let (context, kind) = unreadable_certificate(error);
+        log::debug!("a system certificate could not be read: {context} ({kind})");
     }
     let _ = roots.add_parsable_certificates(loaded.certs);
     if roots.is_empty() {

@@ -654,11 +654,8 @@ impl FtpClient {
         if matches!(self.entry_locked(control, temporary).await, Ok(None)) {
             return;
         }
-        log::warn!(
-            "FTP temporary upload file {:?} could not be removed: {:?}",
-            temporary.display(),
-            error.to_string()
-        );
+        let failure = crate::log_id::error_id(&error);
+        log::warn!("FTP temporary upload file could not be removed: {failure}");
     }
 
     /// Whether `path` is still the regular file `expected` describes.

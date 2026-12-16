@@ -97,6 +97,9 @@ fn capture_log() {
 }
 
 /// The warnings and errors logged so far that name `needle`.
+/// What the log says when an upload file could not be removed.
+const LEFT_BEHIND_LINE: &str = "FTP temporary upload file could not be removed";
+
 fn logged_with(needle: &str) -> Vec<String> {
     LOGGED
         .lock()
@@ -436,10 +439,15 @@ async fn an_upload_file_left_behind_by_a_refused_upload_is_said_in_the_log() {
         "{refused:?}"
     );
     assert!(temporary.is_dir(), "still there");
-    let warned = logged_with(".heimdall-upload-stuck.bin");
+    // The line says that a file was left, never which: a path stays out of the log.
+    let warned = logged_with(LEFT_BEHIND_LINE);
     assert!(
         warned.iter().any(|line| line.starts_with("WARN")),
         "{warned:?}"
+    );
+    assert!(
+        logged_with(".heimdall-upload-").is_empty(),
+        "no path in the log"
     );
 
     // One whose upload file went away says nothing: there is nothing left to remove, as
@@ -468,10 +476,7 @@ async fn an_upload_file_left_behind_by_a_refused_upload_is_said_in_the_log() {
         "{refused:?}"
     );
     assert!(!temporary.exists());
-    assert_eq!(
-        logged_with(".heimdall-upload-gone.bin"),
-        Vec::<String>::new()
-    );
+    assert_eq!(logged_with(LEFT_BEHIND_LINE), warned);
 }
 
 #[tokio::test]
