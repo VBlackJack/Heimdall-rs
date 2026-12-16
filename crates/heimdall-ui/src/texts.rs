@@ -832,6 +832,7 @@ impl FileFailure {
     /// only "not found" or "other".
     #[must_use]
     pub fn of(error: &std::io::Error) -> Self {
+        use std::io::ErrorKind;
         #[cfg(windows)]
         if let Some(code) = error.raw_os_error() {
             let among = |codes: &[i32]| codes.contains(&code);
@@ -851,7 +852,6 @@ impl FileFailure {
                 return Self::AlreadyExists;
             }
         }
-        use std::io::ErrorKind;
         match error.kind() {
             ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Self::DiskFull,
             ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => Self::AccessDenied,
