@@ -824,7 +824,9 @@ async fn dial(
         ProxyType::Http => ProxyKind::Http,
         ProxyType::Socks4 => ProxyKind::Socks4,
         ProxyType::Socks4a => ProxyKind::Socks4a,
-        ProxyType::Socks5 | ProxyType::None => ProxyKind::Socks5,
+        ProxyType::Socks5 => ProxyKind::Socks5,
+        // `endpoint` is `None` for no proxy, above: a proxy without a type is incomplete.
+        ProxyType::None => return Err(HandlerError::Proxy(ProxyFailure::Incomplete)),
     };
     let password = options.proxy_passwords.get(&profile.id);
     let credentials = profile.proxy.account().map(|username| ProxyCredentials {

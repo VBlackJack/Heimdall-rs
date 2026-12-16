@@ -109,6 +109,7 @@ fn proxy_reason_text(reason: ProxyReason) -> String {
         ProxyReason::TargetRefused => fl!("ui-error-proxy-target-refused"),
         ProxyReason::HttpStatus(code) => fl!("ui-error-proxy-http-status", code = code.to_string()),
         ProxyReason::Unsendable => fl!("ui-error-proxy-unsendable"),
+        ProxyReason::TargetLookup => fl!("ui-error-proxy-target-lookup"),
     }
 }
 
@@ -679,6 +680,7 @@ pub fn draft_error(error: DraftError) -> String {
         DraftError::GatewayLoop => fl!("ui-gateway-error-loop"),
         DraftError::ProxyHostInvalid => fl!("ui-profile-error-proxy-host"),
         DraftError::ProxyPortInvalid => fl!("ui-profile-error-proxy-port"),
+        DraftError::ProxyTargetNotAscii => fl!("ui-profile-error-proxy-host-ascii"),
         DraftError::ProxyUsernameInvalid => fl!("ui-profile-error-proxy-username"),
         DraftError::SocksPortInvalid => fl!("ui-profile-error-socks-port"),
         DraftError::ArgumentsInvalid => fl!("ui-profile-error-local-arguments"),

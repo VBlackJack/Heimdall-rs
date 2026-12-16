@@ -167,8 +167,22 @@ impl ProxyDraft {
     /// [`DraftError::ProxyUsernameInvalid`], as the C# `ImportedProfileValidator` refuses a
     /// proxy that is on without a usable host and port.
     pub fn settings(&self) -> Result<ProxySettings, DraftError> {
+        self.settings_to("")
+    }
+
+    /// As [`Self::settings`], for a connection to `target`, the server or gateway typed in
+    /// the same form: a proxy that is on is sent the name as ASCII, so a name that is not
+    /// is refused here, with [`DraftError::ProxyTargetNotAscii`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::settings`], and the one above.
+    pub fn settings_to(&self, target: &str) -> Result<ProxySettings, DraftError> {
         if self.kind.is_none() {
             return Ok(ProxySettings::default());
+        }
+        if !target.trim().is_ascii() {
+            return Err(DraftError::ProxyTargetNotAscii);
         }
         let host = host(&self.host).map_err(|_| DraftError::ProxyHostInvalid)?;
         let port = self

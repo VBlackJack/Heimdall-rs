@@ -31,13 +31,14 @@
 //!   with the domain name type, HTTP CONNECT): the name does not leave this computer's
 //!   resolver. Plain SOCKS4 has no domain type and looks the name up here.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
+use zeroize::Zeroizing;
 
 /// The most an HTTP answer's status line and headers may take before the proxy is refused.
 pub const MAX_HTTP_HEAD: usize = 8 * 1024;
@@ -58,6 +59,10 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 const SOCKS5_VERSION: u8 = 5;
 const SOCKS5_AUTH_VERSION: u8 = 1;
+/// The bytes of a SOCKS5 username/password request besides the account: version and two lengths.
+const SOCKS5_AUTH_FRAMING: usize = 3;
+/// Room for the fixed text of an HTTP CONNECT request and its authorization header.
+const HTTP_REQUEST_SLACK: usize = 128;
 const SOCKS5_METHOD_NONE: u8 = 0;
 const SOCKS5_METHOD_PASSWORD: u8 = 2;
 const SOCKS5_METHOD_REFUSED: u8 = 0xFF;
@@ -151,6 +156,9 @@ pub enum ProxyError {
     InvalidCredentials,
     /// The address is of a kind this protocol cannot name (an IPv6 address through SOCKS4).
     UnsupportedAddress,
+    /// SOCKS4 names no host: the name was to be looked up here, and has no IPv4 address or
+    /// could not be looked up.
+    TargetLookup,
 }
 
 /// How a proxy refused to carry a connection.
@@ -199,6 +207,7 @@ impl fmt::Display for ProxyError {
                 f.write_str("the proxy user name or password cannot be sent")
             }
             Self::UnsupportedAddress => f.write_str("the proxy cannot name this address"),
+            Self::TargetLookup => f.write_str("the host name has no IPv4 address to send"),
         }
     }
 }
@@ -343,7 +352,18 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let authority = target.authority(port);
-    let mut request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
+    // Sized for the account too, so that the buffer never moves and leaves a copy behind.
+    let account = credentials.map_or(0, |credentials| {
+        credentials.username.len() + credentials.password.len()
+    });
+    let mut request = Zeroizing::new(String::with_capacity(
+        2 * authority.len() + 2 * account + HTTP_REQUEST_SLACK,
+    ));
+    // Writing into a `String` cannot fail.
+    let _ = write!(
+        &mut *request,
+        "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n"
+    );
     if let Some(credentials) = credentials {
         // RFC 7617: the user name holds no colon, and nothing a header cannot carry.
         let carryable = |text: &str| text.bytes().all(|byte| !byte.is_ascii_control());
@@ -353,7 +373,7 @@ where
         {
             return Err(ProxyError::InvalidCredentials);
         }
-        let pair = format!("{}:{}", credentials.username, credentials.password);
+        let pair = Zeroizing::new(format!("{}:{}", credentials.username, credentials.password));
         request.push_str("Proxy-Authorization: Basic ");
         request.push_str(&base64(pair.as_bytes()));
         request.push_str("\r\n");
@@ -411,10 +431,10 @@ fn status(head: &[u8]) -> Result<u16, ProxyError> {
 }
 
 /// `bytes` in the base64 of RFC 4648, padded.
-fn base64(bytes: &[u8]) -> String {
+fn base64(bytes: &[u8]) -> Zeroizing<String> {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     const PADDING: char = '=';
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    let mut out = Zeroizing::new(String::with_capacity(bytes.len().div_ceil(3) * 4));
     for chunk in bytes.chunks(3) {
         let group = (u32::from(chunk[0]) << 16)
             | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
@@ -486,12 +506,12 @@ where
 async fn lookup_v4(host: &str, port: u16) -> Result<Ipv4Addr, ProxyError> {
     tokio::net::lookup_host((host, port))
         .await
-        .map_err(ProxyError::Connect)?
+        .map_err(|_| ProxyError::TargetLookup)?
         .find_map(|address| match address {
             SocketAddr::V4(address) => Some(*address.ip()),
             SocketAddr::V6(_) => None,
         })
-        .ok_or(ProxyError::UnsupportedAddress)
+        .ok_or(ProxyError::TargetLookup)
 }
 
 // --- SOCKS5 ---------------------------------------------------------------------------
@@ -602,7 +622,10 @@ where
         credentials.username.as_bytes(),
         credentials.password.as_bytes(),
     );
-    let mut request = vec![SOCKS5_AUTH_VERSION];
+    let mut request = Zeroizing::new(Vec::with_capacity(
+        SOCKS5_AUTH_FRAMING + username.len() + password.len(),
+    ));
+    request.push(SOCKS5_AUTH_VERSION);
     request.push(u8::try_from(username.len()).map_err(|_| ProxyError::InvalidCredentials)?);
     request.extend_from_slice(username);
     request.push(u8::try_from(password.len()).map_err(|_| ProxyError::InvalidCredentials)?);
@@ -713,7 +736,7 @@ mod tests {
             ("fooba", "Zm9vYmE="),
             ("foobar", "Zm9vYmFy"),
         ] {
-            assert_eq!(base64(plain.as_bytes()), coded);
+            assert_eq!(base64(plain.as_bytes()).as_str(), coded);
         }
     }
 
@@ -1128,6 +1151,8 @@ mod tests {
         .await;
         assert!(matches!(outcome, Err(ProxyError::Timeout)), "{outcome:?}");
         silent.abort();
+        // Joined, so that the listener is gone before the port is dialled again.
+        let _ = silent.await;
         let outcome = connect_through(
             ProxyKind::Http,
             "127.0.0.1",

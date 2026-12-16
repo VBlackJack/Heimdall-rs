@@ -120,9 +120,10 @@ pub fn card(proxy: &ProxyDraft, place: Place, blocked: Option<String>) -> Elemen
         .spacing(spacing::XS),
     ]
     .spacing(spacing::MD);
-    if place == Place::Profile {
-        card = card.push(dialog_parts::hint(fl!("ui-proxy-hint-gateway")));
-    }
+    card = card.push(dialog_parts::hint(match place {
+        Place::Profile => fl!("ui-proxy-hint-gateway"),
+        Place::Gateway => fl!("ui-proxy-hint-nested"),
+    }));
     if proxy.kind.is_none() {
         return card.into();
     }

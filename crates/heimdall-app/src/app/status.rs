@@ -149,6 +149,8 @@ pub enum Notice {
     ResolutionSaved,
     /// The session has no saved profile to keep its size in.
     ResolutionSaveUnavailable,
+    /// A profile that goes out through an outbound proxy is not tested from this computer.
+    ReachabilityThroughProxy,
     /// A profile's address is being tested.
     ReachabilityTesting {
         /// Address.

@@ -23,9 +23,9 @@
 use std::collections::HashMap;
 
 use heimdall_core::credentials::{CredentialProtocol, Endpoint, SavedPassword, decode, encode};
-use heimdall_core::profile::ProfileId;
+use heimdall_core::profile::{ProfileId, SshGateway, SshProfile};
 use heimdall_core::proxy::{ProxySettings, proxy_password_entry};
-use heimdall_ssh::Secret;
+use heimdall_ssh::{ConnectOptions, Secret};
 use zeroize::Zeroizing;
 
 use super::App;
@@ -95,26 +95,68 @@ impl App {
         }
     }
 
-    /// The password of the proxy each profile and gateway goes through, for the connections
-    /// that follow: only those saved for the proxy the profile names now.
-    pub(super) fn proxy_passwords(&self) -> HashMap<ProfileId, Secret> {
-        let store = &self.store;
-        let proxies = store
-            .ssh_profiles()
-            .iter()
-            .map(|profile| (&profile.id, &profile.proxy))
-            .chain(
-                store
-                    .gateways()
-                    .iter()
-                    .map(|gateway| (&gateway.id, &gateway.proxy)),
-            );
-        proxies
-            .filter(|(_, proxy)| !proxy.is_none())
-            .filter_map(|(id, proxy)| {
-                let password = self.saved_proxy_password(id, proxy)?;
-                Some((id.clone(), Secret::new(password.to_string())))
-            })
-            .collect()
+    /// The passwords of the proxies one connection goes through, and no others: the proxy of
+    /// `own` when it connects straight to its server (behind a gateway the profile's own
+    /// proxy is not used), and the proxy of each gateway on the route that ends at
+    /// `gateway`. Only those saved for the proxy the profile or gateway names now.
+    fn proxy_passwords_for(
+        &self,
+        own: Option<&SshProfile>,
+        gateway: Option<&ProfileId>,
+    ) -> HashMap<ProfileId, Secret> {
+        let mut passwords = HashMap::new();
+        let mut give = |id: &ProfileId, proxy: &ProxySettings| {
+            if proxy.is_none() {
+                return;
+            }
+            if let Some(password) = self.saved_proxy_password(id, proxy) {
+                passwords.insert(id.clone(), Secret::new(password.to_string()));
+            }
+        };
+        if let (Some(profile), None) = (own, gateway) {
+            give(&profile.id, &profile.proxy);
+        }
+        if gateway.is_some() {
+            // A route that cannot be followed gets no connection at all, so none is needed.
+            for hop in self.store.route(gateway).unwrap_or_default() {
+                give(&hop.id, &hop.proxy);
+            }
+        }
+        passwords
+    }
+
+    /// The options of a connection of `own` (when it is an SSH profile) through `gateway`:
+    /// [`App::ssh_options`] and the proxy passwords of that route alone.
+    pub(super) fn ssh_options_for(
+        &self,
+        own: Option<&SshProfile>,
+        gateway: Option<&ProfileId>,
+    ) -> ConnectOptions {
+        let mut options = self.ssh_options();
+        options.proxy_passwords = self.proxy_passwords_for(own, gateway);
+        options
+    }
+
+    /// `options` with the password of the proxy of `gateway`, a gateway not saved yet, as
+    /// typed in its form; else the one saved for it.
+    pub(super) fn with_gateway_proxy_password(
+        &self,
+        mut options: ConnectOptions,
+        gateway: &SshGateway,
+        draft: &ProxyDraft,
+    ) -> ConnectOptions {
+        let typed = draft.password.expose();
+        let password = if typed.is_empty() {
+            self.saved_proxy_password(&gateway.id, &gateway.proxy)
+                .map(|saved| saved.to_string())
+        } else {
+            Some(typed.to_owned())
+        };
+        if let Some(password) = password.filter(|_| !gateway.proxy.is_none()) {
+            options
+                .proxy_passwords
+                .insert(gateway.id.clone(), Secret::new(password));
+        }
+        options
     }
 }

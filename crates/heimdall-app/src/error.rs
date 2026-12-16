@@ -78,6 +78,8 @@ pub enum ProxyReason {
     HttpStatus(u16),
     /// The destination or the account cannot be sent through this kind of proxy.
     Unsendable,
+    /// SOCKS4 sends an address: the destination's name could not be looked up here.
+    TargetLookup,
 }
 
 impl From<&ProxyFailure> for ProxyReason {
@@ -93,6 +95,7 @@ impl From<&ProxyFailure> for ProxyReason {
             ProxyError::AuthRequired => Self::AuthRequired,
             ProxyError::AuthRefused => Self::AuthRefused,
             ProxyError::NoAcceptableMethod => Self::NoMethod,
+            ProxyError::TargetLookup => Self::TargetLookup,
             ProxyError::InvalidTarget
             | ProxyError::InvalidCredentials
             | ProxyError::UnsupportedAddress => Self::Unsendable,

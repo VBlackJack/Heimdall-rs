@@ -92,7 +92,8 @@ impl ProxyType {
     }
 
     /// The C# `SshProxyType` number of this type, for an export the C# reads. `SOCKS4a`, which
-    /// the C# lacks, goes as SOCKS4.
+    /// the C# lacks, goes as SOCKS4: read back, the server name is then looked up on this
+    /// side, not by the proxy. The export dialog says so.
     #[must_use]
     pub fn csharp_number(self) -> i64 {
         match self {

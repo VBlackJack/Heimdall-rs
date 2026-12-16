@@ -723,6 +723,8 @@ pub enum DraftError {
     ProxyPortInvalid,
     /// The outbound proxy's user name holds a control character.
     ProxyUsernameInvalid,
+    /// The outbound proxy is on and the server's name is not ASCII.
+    ProxyTargetNotAscii,
     /// The SOCKS port is not a number from 0 to 65535.
     SocksPortInvalid,
     /// The remote forward's gateway port is not a number from 0 to 65535.
@@ -763,6 +765,7 @@ impl DraftError {
             Self::ProxyHostInvalid => ProfileField::ProxyHost,
             Self::ProxyPortInvalid => ProfileField::ProxyPort,
             Self::ProxyUsernameInvalid => ProfileField::ProxyUsername,
+            Self::ProxyTargetNotAscii => ProfileField::Host,
             Self::SocksPortInvalid => ProfileField::SocksPort,
             Self::RemoteBindPortInvalid => ProfileField::RemoteBindPort,
             Self::RemoteLocalPortInvalid => ProfileField::RemoteLocalPort,
@@ -1867,7 +1870,7 @@ impl ProfileDraft {
                 ssh_mode: self.saved_ssh_mode(),
                 x11_forwarding: self.saved_x11_forwarding(),
                 remote_os: self.remote_os,
-                proxy: self.proxy.settings()?,
+                proxy: self.proxy.settings_to(&self.host)?,
             }),
             DraftProtocol::Rdp => DraftProfile::Rdp(RdpProfile {
                 extras: RdpExtras {
@@ -2202,7 +2205,7 @@ impl ProfileDraft {
             ssh_mode: self.saved_ssh_mode(),
             x11_forwarding: self.saved_x11_forwarding(),
             remote_os: self.remote_os,
-            proxy: self.proxy.settings()?,
+            proxy: self.proxy.settings_to(&self.host)?,
         })
     }
 }

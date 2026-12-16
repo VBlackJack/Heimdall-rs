@@ -312,7 +312,7 @@ impl GatewayDraft {
             username: Some(username.to_owned()),
             key_path: (!key_path.is_empty()).then(|| PathBuf::from(key_path)),
             parent,
-            proxy: self.proxy.settings()?,
+            proxy: self.proxy.settings_to(&self.host)?,
         })
     }
 

@@ -451,6 +451,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             Notice::ResolutionInvalid => fl!("ui-resolution-custom-invalid"),
             Notice::ResolutionSaved => fl!("ui-resolution-save-default-done"),
             Notice::ResolutionSaveUnavailable => fl!("ui-resolution-save-default-unavailable"),
+            Notice::ReachabilityThroughProxy => fl!("ui-status-reachability-proxy"),
             Notice::ReachabilityTesting { host, port } => fl!(
                 "ui-status-reachability-testing",
                 host = server_text(host),

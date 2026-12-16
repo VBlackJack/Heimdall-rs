@@ -10845,6 +10845,7 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
             vec![
                 text(fl!("ui-dialog-export-done", count = count.to_owned())),
                 text(fl!("ui-dialog-export-credentials")),
+                text(fl!("ui-dialog-export-proxy")),
             ],
         ),
         Dialog::ExportFailed { detail } => (

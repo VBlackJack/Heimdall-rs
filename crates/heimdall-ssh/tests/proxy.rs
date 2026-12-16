@@ -53,6 +53,7 @@ enum Mode {
     Socks5Password,
     HttpBasic,
     HttpRefuse,
+    Socks4,
 }
 
 /// A proxy of `mode` that carries every connection it accepts to `server_port` on loopback.
@@ -79,95 +80,128 @@ async fn fake_proxy(mode: Mode, server_port: u16) -> (u16, Arc<Mutex<Seen>>) {
 
 async fn serve(client: &mut TcpStream, mode: Mode, seen: &Mutex<Seen>) -> Option<()> {
     match mode {
-        Mode::Socks5 | Mode::Socks5Password => {
-            let mut greeting = [0_u8; 2];
-            client.read_exact(&mut greeting).await.ok()?;
-            let mut methods = vec![0_u8; usize::from(greeting[1])];
-            client.read_exact(&mut methods).await.ok()?;
-            if matches!(mode, Mode::Socks5Password) {
-                client.write_all(&[5, 2]).await.ok()?;
-                let mut head = [0_u8; 2];
-                client.read_exact(&mut head).await.ok()?;
-                let mut user = vec![0_u8; usize::from(head[1])];
-                client.read_exact(&mut user).await.ok()?;
-                let mut length = [0_u8; 1];
-                client.read_exact(&mut length).await.ok()?;
-                let mut password = vec![0_u8; usize::from(length[0])];
-                client.read_exact(&mut password).await.ok()?;
-                let good = user == PROXY_USER.as_bytes() && password == PROXY_PASSWORD.as_bytes();
-                client.write_all(&[1, u8::from(!good)]).await.ok()?;
-                if !good {
-                    return None;
-                }
-            } else {
-                client.write_all(&[5, 0]).await.ok()?;
-            }
-            let mut head = [0_u8; 4];
-            client.read_exact(&mut head).await.ok()?;
-            let host = match head[3] {
-                3 => {
-                    let mut length = [0_u8; 1];
-                    client.read_exact(&mut length).await.ok()?;
-                    let mut name = vec![0_u8; usize::from(length[0])];
-                    client.read_exact(&mut name).await.ok()?;
-                    String::from_utf8(name).ok()?
-                }
-                1 => {
-                    let mut address = [0_u8; 4];
-                    client.read_exact(&mut address).await.ok()?;
-                    std::net::Ipv4Addr::from(address).to_string()
-                }
-                _ => return None,
-            };
-            let mut port = [0_u8; 2];
-            client.read_exact(&mut port).await.ok()?;
-            seen.lock().ok()?.target = Some(format!("{host}:{}", u16::from_be_bytes(port)));
-            client
-                .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
-                .await
-                .ok()?;
-            Some(())
+        Mode::Socks5 | Mode::Socks5Password => serve_socks5(client, mode, seen).await,
+        Mode::Socks4 => serve_socks4(client, seen).await,
+        Mode::HttpBasic | Mode::HttpRefuse => serve_http(client, mode, seen).await,
+    }
+}
+
+async fn serve_socks5(client: &mut TcpStream, mode: Mode, seen: &Mutex<Seen>) -> Option<()> {
+    let mut greeting = [0_u8; 2];
+    client.read_exact(&mut greeting).await.ok()?;
+    let mut methods = vec![0_u8; usize::from(greeting[1])];
+    client.read_exact(&mut methods).await.ok()?;
+    if matches!(mode, Mode::Socks5Password) {
+        client.write_all(&[5, 2]).await.ok()?;
+        let mut head = [0_u8; 2];
+        client.read_exact(&mut head).await.ok()?;
+        let mut user = vec![0_u8; usize::from(head[1])];
+        client.read_exact(&mut user).await.ok()?;
+        let mut length = [0_u8; 1];
+        client.read_exact(&mut length).await.ok()?;
+        let mut password = vec![0_u8; usize::from(length[0])];
+        client.read_exact(&mut password).await.ok()?;
+        let good = user == PROXY_USER.as_bytes() && password == PROXY_PASSWORD.as_bytes();
+        client.write_all(&[1, u8::from(!good)]).await.ok()?;
+        if !good {
+            return None;
         }
-        Mode::HttpBasic | Mode::HttpRefuse => {
-            let mut head = Vec::new();
+    } else {
+        client.write_all(&[5, 0]).await.ok()?;
+    }
+    let mut head = [0_u8; 4];
+    client.read_exact(&mut head).await.ok()?;
+    let host = match head[3] {
+        3 => {
+            let mut length = [0_u8; 1];
+            client.read_exact(&mut length).await.ok()?;
+            let mut name = vec![0_u8; usize::from(length[0])];
+            client.read_exact(&mut name).await.ok()?;
+            String::from_utf8(name).ok()?
+        }
+        1 => {
+            let mut address = [0_u8; 4];
+            client.read_exact(&mut address).await.ok()?;
+            std::net::Ipv4Addr::from(address).to_string()
+        }
+        _ => return None,
+    };
+    let mut port = [0_u8; 2];
+    client.read_exact(&mut port).await.ok()?;
+    seen.lock().ok()?.target = Some(format!("{host}:{}", u16::from_be_bytes(port)));
+    client
+        .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+        .await
+        .ok()?;
+    Some(())
+}
+
+async fn serve_socks4(client: &mut TcpStream, seen: &Mutex<Seen>) -> Option<()> {
+    let mut head = [0_u8; 8];
+    client.read_exact(&mut head).await.ok()?;
+    if head[0] != 4 || head[1] != 1 {
+        return None;
+    }
+    let port = u16::from_be_bytes([head[2], head[3]]);
+    // The user id, then for SOCKS4a (address 0.0.0.x) the name.
+    let read_text = async |client: &mut TcpStream| {
+        let mut text = Vec::new();
+        loop {
             let mut byte = [0_u8; 1];
-            while !head.ends_with(b"\r\n\r\n") && head.len() < HEAD_LIMIT {
-                client.read_exact(&mut byte).await.ok()?;
-                head.push(byte[0]);
+            client.read_exact(&mut byte).await.ok()?;
+            if byte[0] == 0 {
+                return String::from_utf8(text).ok();
             }
-            let text = String::from_utf8_lossy(&head).into_owned();
-            let target = text.split_whitespace().nth(1).map(str::to_owned);
-            let authorization = text
-                .lines()
-                .find_map(|line| line.strip_prefix("Proxy-Authorization: "))
-                .map(str::to_owned);
-            {
-                let mut seen = seen.lock().ok()?;
-                seen.target = target;
-                seen.authorization.clone_from(&authorization);
-            }
-            let allowed = matches!(mode, Mode::HttpBasic)
-                && authorization.as_deref() == Some("Basic YWxpY2U6czNjcmV0");
-            if allowed {
-                client
-                    .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                    .await
-                    .ok()?;
-                Some(())
-            } else {
-                let status = if matches!(mode, Mode::HttpBasic) {
-                    "407 Proxy Authentication Required"
-                } else {
-                    "403 Forbidden"
-                };
-                let _ = client
-                    .write_all(
-                        format!("HTTP/1.1 {status}\r\nContent-Length: 6\r\n\r\nsecret").as_bytes(),
-                    )
-                    .await;
-                None
-            }
+            text.push(byte[0]);
         }
+    };
+    let _user = read_text(client).await?;
+    let host = if head[4..7] == [0, 0, 0] && head[7] != 0 {
+        read_text(client).await?
+    } else {
+        std::net::Ipv4Addr::new(head[4], head[5], head[6], head[7]).to_string()
+    };
+    seen.lock().ok()?.target = Some(format!("{host}:{port}"));
+    client.write_all(&[0, 0x5a, 0, 0, 0, 0, 0, 0]).await.ok()?;
+    Some(())
+}
+
+async fn serve_http(client: &mut TcpStream, mode: Mode, seen: &Mutex<Seen>) -> Option<()> {
+    let mut head = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !head.ends_with(b"\r\n\r\n") && head.len() < HEAD_LIMIT {
+        client.read_exact(&mut byte).await.ok()?;
+        head.push(byte[0]);
+    }
+    let text = String::from_utf8_lossy(&head).into_owned();
+    let target = text.split_whitespace().nth(1).map(str::to_owned);
+    let authorization = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Proxy-Authorization: "))
+        .map(str::to_owned);
+    {
+        let mut seen = seen.lock().ok()?;
+        seen.target = target;
+        seen.authorization.clone_from(&authorization);
+    }
+    let allowed = matches!(mode, Mode::HttpBasic)
+        && authorization.as_deref() == Some("Basic YWxpY2U6czNjcmV0");
+    if allowed {
+        client
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .await
+            .ok()?;
+        Some(())
+    } else {
+        let status = if matches!(mode, Mode::HttpBasic) {
+            "407 Proxy Authentication Required"
+        } else {
+            "403 Forbidden"
+        };
+        let _ = client
+            .write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 6\r\n\r\nsecret").as_bytes())
+            .await;
+        None
     }
 }
 
@@ -334,4 +368,85 @@ async fn a_proxy_that_is_down_or_unfinished_never_lets_the_connection_go_out_dir
 
     let direct = tokio::time::timeout(Duration::from_millis(300), bait.accept()).await;
     assert!(direct.is_err(), "a direct connection was made");
+}
+
+#[tokio::test]
+async fn ssh_signs_in_through_socks4_with_the_address_and_through_socks4a_with_the_name() {
+    let server = start(Spec::default()).await;
+    let dir = tempfile::tempdir().expect("temp dir");
+
+    let (proxy_port, seen) = fake_proxy(Mode::Socks4, server.port).await;
+    let options = options_for(dir.path(), LOOPBACK, server.port);
+    let profile = proxied(server.port, ProxyType::Socks4, proxy_port, LOOPBACK);
+    let session = sign_in(&profile, &options).await;
+    assert!(session.is_ok(), "{:?}", session.err());
+    assert_eq!(
+        seen.lock().expect("seen").target,
+        Some(format!("{LOOPBACK}:{}", server.port)),
+        "SOCKS4 names an address"
+    );
+
+    let (proxy_port, seen) = fake_proxy(Mode::Socks4, server.port).await;
+    let options = options_for(dir.path(), REMOTE_NAME, server.port);
+    let profile = proxied(server.port, ProxyType::Socks4a, proxy_port, REMOTE_NAME);
+    let session = sign_in(&profile, &options).await;
+    assert!(session.is_ok(), "{:?}", session.err());
+    assert_eq!(
+        seen.lock().expect("seen").target,
+        Some(format!("{REMOTE_NAME}:{}", server.port)),
+        "SOCKS4a leaves the name to the proxy"
+    );
+}
+
+#[tokio::test]
+async fn a_gateway_is_reached_through_its_proxy_and_the_servers_own_proxy_is_ignored() {
+    let gateway = start(Spec {
+        methods: vec![russh::MethodKind::Password],
+        forwarding: true,
+        ..Spec::default()
+    })
+    .await;
+    let server = start(Spec {
+        methods: vec![russh::MethodKind::Password],
+        ..Spec::default()
+    })
+    .await;
+    let (proxy_port, seen) = fake_proxy(Mode::HttpBasic, gateway.port).await;
+    // Where the server's own proxy would be, were it used: nothing listens.
+    let closed = TcpListener::bind((LOOPBACK, 0)).await.expect("bind");
+    let closed_port = closed.local_addr().expect("address").port();
+    drop(closed);
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut options = options_for(dir.path(), LOOPBACK, gateway.port);
+    heimdall_ssh::KnownHosts::new(&options.known_hosts)
+        .learn(LOOPBACK, server.port, &host_public_key("host-ed25519"))
+        .expect("learn");
+    let mut hop = proxied(gateway.port, ProxyType::Http, proxy_port, LOOPBACK);
+    hop.id = heimdall_core::profile::ProfileId::new("gw");
+    hop.proxy.username = Some(PROXY_USER.to_owned());
+    options
+        .proxy_passwords
+        .insert(hop.id.clone(), Secret::new(PROXY_PASSWORD.to_owned()));
+    let target = proxied(server.port, ProxyType::Socks5, closed_port, LOOPBACK);
+
+    let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD, PASSWORD]));
+    let connection = tokio::time::timeout(
+        STEP_TIMEOUT,
+        heimdall_ssh::establish_via(
+            &[hop],
+            &target,
+            &options,
+            prompter,
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("connected in time");
+    assert!(connection.is_ok(), "{:?}", connection.err());
+    assert_eq!(
+        seen.lock().expect("seen").target,
+        Some(format!("{LOOPBACK}:{}", gateway.port)),
+        "the first hop went through the gateway's proxy"
+    );
 }

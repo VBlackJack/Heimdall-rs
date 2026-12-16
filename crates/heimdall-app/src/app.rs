@@ -4445,7 +4445,7 @@ impl App {
             .store
             .route(profile.gateway.as_ref())
             .map_err(UiError::Route)?;
-        let mut options = self.ssh_options();
+        let mut options = self.ssh_options_for(Some(profile), profile.gateway.as_ref());
         options.initial_size = terminal_size(grid, None);
         options.forward_agent = profile.forward_agent;
         options.compression = profile.compression;
