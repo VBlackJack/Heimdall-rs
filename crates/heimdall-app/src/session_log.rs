@@ -31,7 +31,10 @@
 //! break a line, or show as something else, is written as a JSON `\u` escape.
 //!
 //! The lines are written by a thread of their own, buffered, so a caller on the window's
-//! thread only hands a line over.
+//! thread only hands a line over. A line a failed write could not place is kept and tried
+//! again, up to four times the size cap; past that the newest lines are left out and one
+//! line says how many (`linesDropped`, under the file's own `event` or `op`). The C#
+//! `NdjsonAppendLog` has no bound and no such line: this is a Rust-only safeguard.
 //!
 //! Each file is readable by the user alone before a line goes in it, as the C#
 //! `RestrictedLogFile` makes it (`NdjsonAppendLog.cs:204-211`): mode 0600 on Unix, and on
@@ -84,7 +87,9 @@ const NANOS_PER_TICK: u32 = 100;
 /// left out, as the C# `Enqueue` drops them, and a line says how many once writing resumes.
 const PENDING_BUFFER_FACTOR: u64 = 4;
 
-/// The `event` of the line saying how many lines were left out while the disk refused them.
+/// The `event` (or `op`, in the operations log) of the line saying how many lines were left
+/// out while the disk refused them. The C# `NdjsonAppendLog` has no bound and no such line:
+/// this is a Rust-only safeguard, so a log never grows without limit in memory.
 const DROPPED_EVENT: &str = "linesDropped";
 
 /// A session's connect or disconnect, as the C# `SessionEventKind` names it in the log.
@@ -468,8 +473,7 @@ fn write_lines(receiver: &Receiver<Command>, max_bytes: u64) {
     }
     // One last try for what a failure kept, as the thread ends.
     for log in logs.values_mut() {
-        log.write_pending();
-        log.flush();
+        log.close();
     }
 }
 
@@ -534,7 +538,8 @@ impl LogFile {
         self.write_pending();
     }
 
-    /// Queues `line`; past the bound it is left out, and counted.
+    /// Queues `line`; past the bound it is left out, and counted. The line saying how many
+    /// were left out goes in first, before the next line that is kept.
     fn hold(&mut self, line: &str) {
         let bound = self.max_bytes.saturating_mul(PENDING_BUFFER_FACTOR);
         let size = u64::try_from(line.len()).unwrap_or(u64::MAX);
@@ -542,12 +547,44 @@ impl LogFile {
             self.dropped = self.dropped.saturating_add(1);
             return;
         }
+        self.queue_dropped_marker();
         self.pending_bytes = self.pending_bytes.saturating_add(size);
         self.pending.push_back(line.to_owned());
     }
 
-    /// Writes the waiting lines in order, each one off the queue only once it is flushed;
-    /// then, once, the line saying how many were left out.
+    /// Queues the line saying how many lines were left out, once, when some were. It keeps
+    /// the shape of the file's own lines: `event` in the events log, `op` in the operations
+    /// log.
+    fn queue_dropped_marker(&mut self) {
+        if self.dropped == 0 {
+            return;
+        }
+        let key = if self.first.file_name().is_some_and(|name| name == SESSION_OPERATIONS_FILE) {
+            "op"
+        } else {
+            "event"
+        };
+        let mut marker = JsonLine::new();
+        marker.text("ts", &round_trip_utc(SystemTime::now()));
+        marker.text(key, DROPPED_EVENT);
+        marker.number("count", self.dropped);
+        let marker = marker.end();
+        self.pending_bytes = self
+            .pending_bytes
+            .saturating_add(u64::try_from(marker.len()).unwrap_or(u64::MAX));
+        self.pending.push_back(marker);
+        self.dropped = 0;
+    }
+
+    /// The last try, as the log ends: what waits is written, after the line saying what was
+    /// left out when nothing came after it.
+    fn close(&mut self) {
+        self.queue_dropped_marker();
+        self.write_pending();
+        self.flush();
+    }
+
+    /// Writes the waiting lines in order, each one off the queue only once it is flushed.
     fn write_pending(&mut self) {
         while let Some(line) = self.pending.front().cloned() {
             if !self.write_or_fail(&line) {
@@ -557,15 +594,6 @@ impl LogFile {
             self.pending_bytes = self
                 .pending_bytes
                 .saturating_sub(u64::try_from(line.len()).unwrap_or(u64::MAX));
-        }
-        if self.dropped > 0 {
-            let mut marker = JsonLine::new();
-            marker.text("ts", &round_trip_utc(SystemTime::now()));
-            marker.text("event", DROPPED_EVENT);
-            marker.number("count", self.dropped);
-            if self.write_or_fail(&marker.end()) {
-                self.dropped = 0;
-            }
         }
     }
 
@@ -1135,9 +1163,33 @@ mod tests {
         let text = std::fs::read_to_string(blocker.join("a.log")).expect("log");
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 7, "{text}");
-        assert_eq!(lines[5], "after");
+        // The marker comes right after what was kept, before the line that came next.
+        assert_eq!(lines[4], "line-04");
         assert!(
-            lines[6].contains("\"event\":\"linesDropped\"") && lines[6].contains("\"count\":15"),
+            lines[5].contains("\"event\":\"linesDropped\"") && lines[5].contains("\"count\":15"),
+            "{text}"
+        );
+        assert_eq!(lines[6], "after");
+    }
+
+    #[test]
+    fn the_operations_log_says_what_was_left_out_in_its_own_shape() {
+        let folder = tempfile::tempdir().expect("folder");
+        let blocker = folder.path().join("blocked");
+        std::fs::write(&blocker, b"x").expect("blocker");
+        let mut log = super::LogFile::new(blocker.join(SESSION_OPERATIONS_FILE), 10);
+        for index in 0..20 {
+            log.append(&format!("line-{index:02}"));
+        }
+        std::fs::remove_file(&blocker).expect("unblock");
+        log.max_bytes = 1024;
+        // Nothing comes after: the line is written as the log ends.
+        log.close();
+        let text =
+            std::fs::read_to_string(blocker.join(SESSION_OPERATIONS_FILE)).expect("written");
+        let last = text.lines().last().expect("a line");
+        assert!(
+            last.contains("\"op\":\"linesDropped\"") && !last.contains("\"event\""),
             "{text}"
         );
     }

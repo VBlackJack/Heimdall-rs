@@ -205,10 +205,15 @@ impl Transcript {
         let rest = self.text.finish();
         // What a failure kept is tried once more, footer or none.
         self.put(&rest)?;
+        // Nothing came after what was left out: its line goes before the footer.
+        self.queue_dropped_marker();
         if let Some(lines) = self.lines.clone() {
             let lasted = now.duration_since(self.started).unwrap_or_default();
             let footer = format!("{NEWLINE}{}{NEWLINE}", (lines.footer)(now, lasted));
-            self.put(&footer)?;
+            // Not session output: left out without being counted when the buffer is full.
+            self.put_counted(&footer, false)?;
+        } else {
+            self.write_pending()?;
         }
         self.file.flush()
     }
@@ -217,38 +222,51 @@ impl Transcript {
     /// larger than the cap fills a file of its own. A failed write keeps the text, with what
     /// was waiting before it, for the next call (`cf3ba49d`, `SessionLogService.cs`).
     fn put(&mut self, text: &str) -> io::Result<()> {
+        self.put_counted(text, true)
+    }
+
+    /// As [`Self::put`]; `output` says the text is the session's, so that what is left out
+    /// is counted: the footer is not output.
+    fn put_counted(&mut self, text: &str, output: bool) -> io::Result<()> {
         // Past the bound the new text is left out and counted, as the C# `Enqueue` drops it;
         // a chunk written with nothing waiting is kept whole, however large.
         let bound = usize::try_from(self.max_bytes.saturating_mul(PENDING_BUFFER_FACTOR))
             .unwrap_or(usize::MAX);
-        if !self.pending.is_empty() && self.pending.len().saturating_add(text.len()) > bound {
-            self.dropped = self
-                .dropped
-                .saturating_add(u64::try_from(text.chars().count()).unwrap_or(u64::MAX));
-        } else {
+        if !text.is_empty()
+            && !self.pending.is_empty()
+            && self.pending.len().saturating_add(text.len()) > bound
+        {
+            if output {
+                self.dropped = self
+                    .dropped
+                    .saturating_add(u64::try_from(text.chars().count()).unwrap_or(u64::MAX));
+            }
+        } else if !text.is_empty() {
+            // The line saying what was left out goes in before the next text that is kept.
+            self.queue_dropped_marker();
             self.pending.push_str(text);
         }
         self.write_pending()
     }
 
+    /// Queues the line saying how many characters were left out, once, when some were.
+    fn queue_dropped_marker(&mut self) {
+        let count = std::mem::take(&mut self.dropped);
+        if let (Some(TranscriptLines {
+            dropped: Some(say), ..
+        }), true) = (&self.lines, count > 0)
+        {
+            self.pending
+                .push_str(&format!("{NEWLINE}{}{NEWLINE}", say(count)));
+        }
+    }
+
     /// Writes what is waiting; it stays waiting until the file has taken it.
     fn write_pending(&mut self) -> io::Result<()> {
-        // The line saying what was left out goes with the text that waited, once.
-        let marker = match (&self.lines, self.dropped) {
-            (
-                Some(TranscriptLines {
-                    dropped: Some(say), ..
-                }),
-                count,
-            ) if count > 0 => {
-                format!("{NEWLINE}{}{NEWLINE}", say(count))
-            }
-            _ => String::new(),
-        };
-        if self.pending.is_empty() && marker.is_empty() {
+        if self.pending.is_empty() {
             return Ok(());
         }
-        let size = u64::try_from(self.pending.len() + marker.len()).unwrap_or(u64::MAX);
+        let size = u64::try_from(self.pending.len()).unwrap_or(u64::MAX);
         if self.written > 0 && self.written.saturating_add(size) > self.max_bytes {
             let part = self.part + 1;
             let path = PathBuf::from(format!("{}.{part}.{EXTENSION}", self.stem.display()));
@@ -259,10 +277,8 @@ impl Transcript {
             self.part = part;
         }
         self.file.write_all(self.pending.as_bytes())?;
-        self.file.write_all(marker.as_bytes())?;
         self.written += size;
         self.pending.clear();
-        self.dropped = 0;
         self.failed = false;
         Ok(())
     }

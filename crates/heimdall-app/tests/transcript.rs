@@ -416,6 +416,8 @@ fn the_text_kept_after_a_failure_is_bounded_the_newest_is_left_out_and_said_once
         "{kept}"
     );
     assert_eq!(kept.matches("left out 20").count(), 1, "{kept}");
+    // Its line comes before the text kept after it.
+    assert!(kept.find("left out") < kept.find('Z'), "{kept}");
 }
 
 #[test]
