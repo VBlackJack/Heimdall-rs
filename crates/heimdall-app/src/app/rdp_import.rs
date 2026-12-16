@@ -177,6 +177,37 @@ impl App {
         if let Some(Dialog::RdpPreview(preview)) = &mut self.dialog {
             change(&mut preview.rows);
         }
+        self.refresh_resets();
+    }
+
+    /// What each row's file would turn off: every redirection it turns on, but for a row
+    /// that replaces a profile, only those the profile did not have, as the import does.
+    fn refresh_resets(&mut self) {
+        let defaults = self.settings.rdp_defaults;
+        let saved: Vec<RdpProfile> = self.store.rdp_profiles().to_vec();
+        let Some(Dialog::RdpPreview(preview)) = &mut self.dialog else {
+            return;
+        };
+        for row in &mut preview.rows {
+            let Ok(patch) = &row.patch else {
+                continue;
+            };
+            let existing = (row.conflict == Conflict::Replace && row.conflict_with.is_some())
+                .then(|| {
+                    saved
+                        .iter()
+                        .find(|profile| profile.name.eq_ignore_ascii_case(&row.name))
+                })
+                .flatten();
+            row.reset = match existing {
+                Some(profile) => {
+                    let mut after = profile.clone();
+                    patch.apply(&mut after);
+                    trust::reset_turned_on(profile, &mut after, &defaults)
+                }
+                None => patch.trust_switches(),
+            };
+        }
     }
 
     /// Adds the files read to the preview, opening it when none is: files dropped one by
@@ -216,6 +247,7 @@ impl App {
         } else {
             Dialog::RdpPreview(Box::new(preview))
         });
+        self.refresh_resets();
     }
 
     /// Marks the rows whose name a profile or another row of the batch has, as the C#
@@ -270,6 +302,7 @@ impl App {
         };
         let mut done = RdpOutcome::default();
         let mut reset: Vec<(String, Vec<TrustSwitch>)> = Vec::new();
+        let defaults = self.settings.rdp_defaults;
         let mut written: Vec<RdpProfile> = Vec::new();
         for row in preview.rows.iter().filter(|row| row.chosen) {
             let Ok(patch) = &row.patch else {
@@ -306,7 +339,7 @@ impl App {
                     // file turns on is turned off again, as the C# `ResetTurnedOn`.
                     let before = profile.clone();
                     patch.apply(&mut profile);
-                    let off = trust::reset_turned_on(&before, &mut profile);
+                    let off = trust::reset_turned_on(&before, &mut profile, &defaults);
                     if !off.is_empty() {
                         reset.push((profile.name.clone(), off));
                     }

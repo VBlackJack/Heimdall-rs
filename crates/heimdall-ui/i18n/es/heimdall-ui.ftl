@@ -575,6 +575,7 @@ ui-import-trust-webcam = redirección de la cámara web
 ui-import-trust-com-ports = redirección de puertos serie
 ui-import-path-ssh-key = de la clave privada
 ui-import-path-gateway-key = de la clave privada de la puerta de enlace
+ui-import-path-folder-key = de la clave privada predeterminada de la carpeta
 ui-import-path-ica-file = del archivo ICA
 
 ui-tab-files-title = { $name } (archivos)

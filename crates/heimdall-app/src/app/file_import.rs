@@ -360,7 +360,7 @@ fn nothing(report: ImportReport, warnings: Vec<FileWarning>) -> Dialog {
 
 /// What an import took from the profiles, as the lines of its summary: per profile, the paths
 /// cleared and then the switches turned off.
-fn trust_warnings(reset: Vec<TrustReset>) -> Vec<FileWarning> {
+pub(super) fn trust_warnings(reset: Vec<TrustReset>) -> Vec<FileWarning> {
     let mut warnings = Vec::new();
     for item in reset {
         let profile = server_text(&item.name);
@@ -368,7 +368,10 @@ fn trust_warnings(reset: Vec<TrustReset>) -> Vec<FileWarning> {
             warnings.push(FileWarning::PathCleared {
                 profile: profile.clone(),
                 field: cleared.field,
-                value: server_text(&cleared.value),
+                // Shown as it is, every invisible character written out: the value is a
+                // path the user may enter again, and a name that hides part of itself is
+                // how a look-alike path passes.
+                value: crate::text::visible_text(&cleared.value),
             });
         }
         if !item.switches.is_empty() {

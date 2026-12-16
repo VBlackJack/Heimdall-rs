@@ -693,6 +693,7 @@ ui-import-trust-webcam = webcam redirection
 ui-import-trust-com-ports = serial port redirection
 ui-import-path-ssh-key = private key
 ui-import-path-gateway-key = gateway private key
+ui-import-path-folder-key = the folder's default private key
 ui-import-path-ica-file = ICA file
 
 ui-tab-files-title = { $name } (files)

@@ -23,8 +23,8 @@
 use std::path::{Path, PathBuf};
 
 use heimdall_app::{
-    App, AppConfig, Dialog, ImportFile, Message, RdpMessage, RdpNames, SessionsMessage,
-    SystemCredentials,
+    App, AppConfig, Dialog, ImportFile, Message, ProfileImportMessage, RdpMessage, RdpNames,
+    SessionsMessage, SystemCredentials,
 };
 use heimdall_core::import::foreign::FileWarning;
 use heimdall_core::import::rdp_file::{self, Conflict, Patch};
@@ -221,6 +221,7 @@ fn replacing_a_profile_with_an_rdp_file_keeps_the_switch_the_user_had_on() {
         .expect("patch")
         .new_profile(ProfileId::new("desk-id"), "desk".to_owned());
     desk.redirect_drives = true;
+    desk.follow_defaults = false;
     saved.merge_rdp([desk]);
     saved.save().expect("save");
 
@@ -257,7 +258,77 @@ fn the_automatic_import_of_the_c_sharp_data_keeps_its_switches_on_windows_only()
     let kept = app.profiles()[0].forward_agent;
     assert_eq!(kept, cfg!(windows), "kept on Windows, reset elsewhere");
     assert_eq!(app.rdp_profiles()[0].redirect_drives, cfg!(windows));
-    if !cfg!(windows) {
+    if cfg!(windows) {
+        assert!(
+            summary_warnings(&app).is_empty(),
+            "this computer's own data lists nothing: {:?}",
+            summary_warnings(&app)
+        );
+    } else {
         assert_reset_listed(summary_warnings(&app));
     }
+}
+
+#[test]
+fn only_the_chosen_profiles_are_listed_in_the_summary() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = App::new(config(dir.path()));
+    read(&mut app, "servers.json", SERVERS);
+    // Rows are in the file's order: "jump" first, "desk" second. Only "desk" is kept.
+    app.update(Message::ProfileImport(ProfileImportMessage::Choose(0)));
+    app.update(Message::ConfirmDialog);
+    assert_eq!(app.profiles().len(), 0);
+    let warnings = summary_warnings(&app);
+    assert!(
+        warnings.iter().all(|warning| !matches!(
+            warning,
+            FileWarning::TrustSwitchesTurnedOff { profile, .. }
+                | FileWarning::PathCleared { profile, .. } if profile == "jump"
+        )),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|warning| matches!(
+            warning,
+            FileWarning::TrustSwitchesTurnedOff { profile, .. } if profile == "desk"
+        )),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_replace_row_of_the_preview_lists_only_what_it_turns_on() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut saved =
+        heimdall_core::store::ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
+    let mut desk = Patch::of(&rdp_file::parse("full address:s:h.lab\n"))
+        .expect("patch")
+        .new_profile(ProfileId::new("desk-id"), "desk".to_owned());
+    desk.redirect_drives = true;
+    desk.follow_defaults = false;
+    saved.merge_rdp([desk]);
+    saved.save().expect("save");
+    let mut app = App::new(config(dir.path()));
+    read_rdp(
+        &mut app,
+        &[(
+            "a/desk.rdp",
+            "full address:s:h.lab\nredirectdrives:i:1\nusbdevicestoredirect:s:*\n",
+        )],
+    );
+    let switches = |app: &App| match &app.dialog {
+        Some(Dialog::RdpPreview(preview)) => preview.rows[0].reset.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        switches(&app),
+        [TrustSwitch::Drives, TrustSwitch::Usb],
+        "renamed by default: everything the file turns on goes"
+    );
+    app.update(Message::Rdp(RdpMessage::Conflict(0, Conflict::Replace)));
+    assert_eq!(
+        switches(&app),
+        [TrustSwitch::Usb],
+        "the drive was the user's"
+    );
 }

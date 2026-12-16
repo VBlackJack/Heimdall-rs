@@ -5695,10 +5695,11 @@ impl App {
                 return;
             }
         };
-        // This computer's own C# store keeps its switches on Windows: that decision was made
-        // here. Elsewhere the folder is a copy made by hand, which decided nothing here.
+        // This computer's own C# store keeps its trust decisions on Windows: they were made
+        // here. Elsewhere the folder is a copy made by hand, which decided nothing here, and
+        // is read as a picked file is.
         if !cfg!(windows) {
-            report.reset_trust();
+            file_import::distrust(&mut report);
         }
         let host_keys = std::mem::take(&mut report.host_keys);
         let scheduled = std::mem::take(&mut report.scheduled);

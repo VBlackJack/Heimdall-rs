@@ -239,6 +239,18 @@ fn migrating_the_csharp_store_carries_its_trusted_servers_over_once() {
     let Some(Dialog::ImportDone(summary)) = &app.dialog else {
         panic!("{:?}", app.dialog);
     };
+    if !cfg!(windows) {
+        // A copy made by hand elsewhere is read as a picked file: no server is trusted by it.
+        assert_eq!(
+            summary.host_keys,
+            Some(Ok(Carried {
+                keys: 0,
+                pins: 0,
+                left: 0
+            }))
+        );
+        return;
+    }
     assert_eq!(
         summary.host_keys,
         Some(Ok(Carried {

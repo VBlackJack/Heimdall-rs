@@ -10912,6 +10912,7 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
             let (title, lines) = crate::rdp_view::report_lines(other)
                 .map(|lines| (fl!("ui-rdp-title"), lines))
                 .or_else(|| crate::sessions_view::report_lines(other))
+                .map(|report| crate::file_import_view::with_sessions_reset(report, other))
                 .or_else(|| crate::hostkeys_view::report_lines(other))
                 .or_else(|| crate::citrix_import_view::report_lines(other))
                 .unwrap_or_default();

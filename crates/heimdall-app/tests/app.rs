@@ -1152,6 +1152,13 @@ fn the_csharp_scheduled_connections_are_carried_over_timed_from_now() {
     let Some(Dialog::ImportDone(summary)) = &app.dialog else {
         panic!("expected ImportDone, got {:?}", app.dialog);
     };
+    if !cfg!(windows) {
+        // Off Windows the folder is a copy made by hand: read as a picked file, it carries
+        // no connection opened unattended on another machine's schedule.
+        assert_eq!(summary.scheduled, None);
+        assert!(!path.exists());
+        return;
+    }
     assert_eq!(summary.scheduled, Some(Ok(2)));
     let tasks = ScheduledTasks::load(&path).expect("written");
     let ids: Vec<&str> = tasks.tasks().iter().map(|task| task.id.as_str()).collect();
@@ -1203,9 +1210,11 @@ fn the_csharp_profiles_of_this_machine_keep_skipping_a_certificate_check() {
     config.legacy_dir = Some(legacy);
     let mut app = App::new(config);
     app.update(Message::ImportLegacy);
-    assert!(
+    assert_eq!(
         app.winrm_profiles()[0].skip_certificate_check,
-        "decided on this machine, by this user, in the C# Heimdall"
+        cfg!(windows),
+        "decided on this machine, by this user, in the C# Heimdall: kept on Windows, and \
+         not carried from a copy made by hand elsewhere"
     );
 }
 

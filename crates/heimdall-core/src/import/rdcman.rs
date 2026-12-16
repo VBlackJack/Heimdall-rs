@@ -27,8 +27,9 @@ use serde_json::{Map, Value};
 
 use super::foreign::{FileWarning, Parsed, set_text};
 
-/// What a gateway's `enabled` holds when it is off.
-const DISABLED: &str = "False";
+/// What a gateway's `enabled` holds when it is on: anything else, a missing value aside, is off,
+/// as the C# parses it as a boolean.
+const ENABLED: &str = "True";
 
 /// The `inherit` attribute of a section that takes its parent's: the C# `InheritFromParent`.
 const INHERIT_FROM_PARENT: &str = "FromParent";
@@ -143,9 +144,9 @@ fn server(node: Node<'_, '_>, path: &str) -> Option<Map<String, Value>> {
     {
         dto.insert("remotePort".to_owned(), Value::from(port));
     }
-    // A gateway switched off is not one, unlike the C# which reads the name alone.
+    // As the C#: a gateway is used when `enabled` is absent or reads as true.
     if let Some(gateway) = inherited("gatewaySettings")
-        && !value(gateway, "enabled").is_some_and(|enabled| enabled.eq_ignore_ascii_case(DISABLED))
+        && value(gateway, "enabled").is_none_or(|enabled| enabled.eq_ignore_ascii_case(ENABLED))
     {
         set_text(
             &mut dto,

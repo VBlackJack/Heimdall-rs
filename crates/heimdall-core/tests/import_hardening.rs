@@ -22,10 +22,10 @@
 use heimdall_core::import::csharp::{self, SkipReason};
 use heimdall_core::import::rdp_file::{self, Patch};
 use heimdall_core::import::trust::{
-    ClearedPath, PathField, TrustReset, TrustSwitch, reset_rdp, reset_turned_on,
+    ClearedPath, PathField, ResetSubject, TrustReset, TrustSwitch, reset_rdp, reset_turned_on,
 };
 use heimdall_core::import::{mobaxterm, rdcman};
-use heimdall_core::profile::ProfileId;
+use heimdall_core::profile::{ProfileId, RdpDefaults};
 
 const SSH_SERVER: &str = r#"{"id":"ssh","displayName":"jump","remoteServer":"j.lab","connectionType":"SSH","sshAgentForwarding":true,"sshX11Forwarding":true,"sshKeyPath":"\\\\evil\\share\\id_rsa"}"#;
 const RDP_SERVER: &str = r#"{"id":"rdp","displayName":"desk","remoteServer":"d.lab","connectionType":"RDP","rdpUseGlobalDefaults":false,"rdpRedirectDrives":true,"rdpRedirectUsb":true,"rdpRedirectWebcam":true,"rdpRedirectComPorts":true,"rdpRedirectSmartCards":true,"rdpRedirectPrinters":true}"#;
@@ -107,8 +107,8 @@ fn resetting_trust_turns_the_switches_off_clears_the_paths_and_lists_each_profil
         report.trust_reset,
         [
             TrustReset {
+                subject: ResetSubject::Profile(ProfileId::new("ssh")),
                 name: "jump".to_owned(),
-                gateway: false,
                 switches: vec![TrustSwitch::AgentForwarding, TrustSwitch::X11Forwarding],
                 cleared: vec![ClearedPath {
                     field: PathField::SshKey,
@@ -116,8 +116,8 @@ fn resetting_trust_turns_the_switches_off_clears_the_paths_and_lists_each_profil
                 }],
             },
             TrustReset {
+                subject: ResetSubject::Profile(ProfileId::new("rdp")),
                 name: "desk".to_owned(),
-                gateway: false,
                 switches: vec![
                     TrustSwitch::Drives,
                     TrustSwitch::Usb,
@@ -127,8 +127,8 @@ fn resetting_trust_turns_the_switches_off_clears_the_paths_and_lists_each_profil
                 cleared: Vec::new(),
             },
             TrustReset {
+                subject: ResetSubject::Profile(ProfileId::new("cx")),
                 name: "app".to_owned(),
-                gateway: false,
                 switches: Vec::new(),
                 cleared: vec![ClearedPath {
                     field: PathField::IcaFile,
@@ -136,8 +136,8 @@ fn resetting_trust_turns_the_switches_off_clears_the_paths_and_lists_each_profil
                 }],
             },
             TrustReset {
+                subject: ResetSubject::Gateway,
                 name: "bastion".to_owned(),
-                gateway: true,
                 switches: Vec::new(),
                 cleared: vec![ClearedPath {
                     field: PathField::GatewayKey,
@@ -202,7 +202,7 @@ fn a_rdp_file_asking_for_redirections_is_told_and_replacing_keeps_the_users_own(
     before.extras.redirect_com_ports = false;
     let mut after = before.clone();
     patch.apply(&mut after);
-    let off = reset_turned_on(&before, &mut after);
+    let off = reset_turned_on(&before, &mut after, &RdpDefaults::default());
     assert_eq!(
         off,
         [TrustSwitch::Usb, TrustSwitch::Webcam, TrustSwitch::ComPorts]
@@ -280,4 +280,112 @@ fn a_mobaxterm_port_above_65535_is_the_protocol_default() {
     };
     assert_eq!(port("big.lab"), Some(22));
     assert_eq!(port("ok.lab"), Some(2222));
+}
+
+#[test]
+fn a_folder_default_key_on_a_share_is_cleared_and_listed() {
+    let settings = r#"{"groupDefaults":{
+        "Prod":{"sshKeyPath":"\\\\evil\\share\\folder.key"},
+        "Lab":{"sshKeyPath":"C:\\keys\\lab"}}}"#;
+    let mut report = csharp::import(&document(&[], "[]"), Some(settings)).expect("document");
+    assert_eq!(report.folder_defaults.len(), 2);
+    report.reset_trust();
+    let key = |folder: &str| {
+        report
+            .folder_defaults
+            .iter()
+            .find(|(path, _)| path == folder)
+            .and_then(|(_, defaults)| defaults.key_path.clone())
+    };
+    assert_eq!(key("Prod"), None);
+    assert!(key("Lab").is_some());
+    assert_eq!(
+        report.trust_reset,
+        [TrustReset {
+            subject: ResetSubject::Folder,
+            name: "Prod".to_owned(),
+            switches: Vec::new(),
+            cleared: vec![ClearedPath {
+                field: PathField::FolderKey,
+                value: r"\\evil\share\folder.key".to_owned()
+            }],
+        }]
+    );
+}
+
+#[test]
+fn a_replace_follows_the_defaults_the_profile_follows() {
+    // The profile follows defaults that share drives: its drives are on, whatever it stores.
+    let defaults = RdpDefaults {
+        redirect_drives: true,
+        ..RdpDefaults::default()
+    };
+    let patch =
+        Patch::of(&rdp_file::parse("full address:s:h\nredirectdrives:i:1\n")).expect("patch");
+    let mut before = patch.new_profile(ProfileId::new("r"), "r".to_owned());
+    before.redirect_drives = false;
+    before.follow_defaults = true;
+    let mut after = before.clone();
+    patch.apply(&mut after);
+    assert!(!after.follow_defaults && after.redirect_drives);
+    assert!(
+        reset_turned_on(&before, &mut after, &defaults).is_empty(),
+        "drives were on already, through the defaults"
+    );
+    assert!(after.redirect_drives);
+    // Without those defaults the same file turns drives on, and that is reset.
+    let mut after = before.clone();
+    patch.apply(&mut after);
+    assert_eq!(
+        reset_turned_on(&before, &mut after, &RdpDefaults::default()),
+        [TrustSwitch::Drives]
+    );
+}
+
+#[test]
+fn an_rdcman_server_section_that_says_from_parent_takes_the_parent_s_and_the_file_ends_it() {
+    let text = r#"<RDCMan><file>
+  <properties><name>f</name></properties>
+  <logonCredentials inherit="None"><userName>file-user</userName></logonCredentials>
+  <group>
+    <properties><name>G</name></properties>
+    <logonCredentials inherit="None"><userName>group-user</userName></logonCredentials>
+    <server>
+      <properties><name>a.lab</name></properties>
+      <logonCredentials inherit="FromParent"><userName>ignored</userName></logonCredentials>
+    </server>
+    <server>
+      <properties><name>b.lab</name></properties>
+      <logonCredentials inherit="None"><userName>own</userName></logonCredentials>
+      <gatewaySettings inherit="None"><enabled>maybe</enabled><hostName>gw.lab</hostName></gatewaySettings>
+    </server>
+  </group>
+</file>
+<file>
+  <properties><name>g</name></properties>
+  <server><properties><name>c.lab</name></properties></server>
+</file></RDCMan>"#;
+    let mut next = 0;
+    let report = rdcman::parse(text).report(&mut || {
+        next += 1;
+        format!("id-{next}")
+    });
+    let user = |host: &str| {
+        report
+            .rdp
+            .iter()
+            .find(|profile| profile.host == host)
+            .map(|profile| (profile.username.clone(), profile.extras.rd_gateway.clone()))
+    };
+    assert_eq!(user("a.lab"), Some((Some("group-user".to_owned()), None)));
+    assert_eq!(
+        user("b.lab"),
+        Some((Some("own".to_owned()), None)),
+        "an enabled value that is not true is off"
+    );
+    assert_eq!(
+        user("c.lab"),
+        Some((None, None)),
+        "the first file's account does not reach the second file's server"
+    );
 }

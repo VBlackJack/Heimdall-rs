@@ -518,6 +518,7 @@ pub fn path_field(field: PathField) -> String {
         PathField::SshKey => fl!("ui-import-path-ssh-key"),
         PathField::GatewayKey => fl!("ui-import-path-gateway-key"),
         PathField::IcaFile => fl!("ui-import-path-ica-file"),
+        PathField::FolderKey => fl!("ui-import-path-folder-key"),
     }
 }
 
@@ -1105,7 +1106,12 @@ mod tests {
             joined.contains(&trust_switch(TrustSwitch::ComPorts)),
             "{joined}"
         );
-        for field in [PathField::SshKey, PathField::GatewayKey, PathField::IcaFile] {
+        for field in [
+            PathField::SshKey,
+            PathField::GatewayKey,
+            PathField::IcaFile,
+            PathField::FolderKey,
+        ] {
             assert!(!path_field(field).is_empty());
         }
     }

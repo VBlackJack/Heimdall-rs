@@ -35,6 +35,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use heimdall_core::import::csharp::{ImportReport, SkipReason};
 use heimdall_core::import::rdp_file::{self, Conflict};
+use heimdall_core::import::trust::ResetSubject;
 use heimdall_core::profile::ProfileId;
 use heimdall_core::store::ProfileStore;
 
@@ -722,17 +723,16 @@ impl App {
             folder_colors: report.folder_colors,
             folder_defaults: report.folder_defaults,
             scheduled: Vec::new(),
-            // What was taken from the profiles written, and from the file's gateways when
-            // one is written, as `gateways` above.
+            // What was taken from the profiles written (by the identifier the file gave
+            // them), from the file's gateways when one is written, as `gateways` above, and
+            // from the folders' defaults, which are kept whole.
             trust_reset: report
                 .trust_reset
                 .into_iter()
-                .filter(|reset| {
-                    if reset.gateway {
-                        written_any
-                    } else {
-                        names.contains(reset.name.trim())
-                    }
+                .filter(|reset| match &reset.subject {
+                    ResetSubject::Profile(id) => renamed.contains_key(id),
+                    ResetSubject::Gateway => written_any,
+                    ResetSubject::Folder => true,
                 })
                 .collect(),
         };

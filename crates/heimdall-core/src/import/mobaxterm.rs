@@ -38,10 +38,6 @@ const PASSWORD_SECTIONS: [&str; 2] = ["Passwords", "Credentials"];
 const BOOKMARKS_PREFIX: &str = "Bookmarks";
 
 /// Keys of a bookmarks section that are not sessions.
-/// Lowest and highest TCP port a session may name; any other number is the protocol's default.
-const MIN_PORT: i64 = 1;
-const MAX_PORT: i64 = 65535;
-
 const FOLDER_KEY: &str = "SubRep";
 const ICON_KEY: &str = "ImgNum";
 
@@ -633,9 +629,10 @@ fn session(
     // above 65535 used to be carried and refuse the whole session.
     let port = field(1)
         .trim()
-        .parse::<i64>()
+        .parse::<u16>()
         .ok()
-        .filter(|port| (MIN_PORT..=MAX_PORT).contains(port));
+        .filter(|port| *port > 0)
+        .map(i64::from);
     let user = replace_variables(field(2), resolve, unresolved);
     let user = user.as_str();
     match *connection_type {

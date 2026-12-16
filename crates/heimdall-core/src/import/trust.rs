@@ -21,7 +21,7 @@
 //! chooses neither. Each profile that lost something is listed, for the import summary.
 
 use super::csharp::ImportReport;
-use crate::profile::{CitrixProfile, RdpProfile, SshGateway, SshProfile};
+use crate::profile::{CitrixProfile, ProfileId, RdpDefaults, RdpProfile, SshGateway, SshProfile};
 
 /// The NT object-manager prefix, also accepted as a device path.
 const NT_OBJECT_PREFIX: &str = r"\??\";
@@ -53,6 +53,8 @@ pub enum PathField {
     GatewayKey,
     /// A Citrix profile's ICA file.
     IcaFile,
+    /// The key a folder gives the SSH sessions made in it.
+    FolderKey,
 }
 
 /// A path cleared, with the value the file gave, so a user who trusts it can enter it again.
@@ -64,13 +66,24 @@ pub struct ClearedPath {
     pub value: String,
 }
 
-/// What the import took away from one profile or gateway.
+/// What the thing an import took something from is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResetSubject {
+    /// A profile, by the identifier the file gave it.
+    Profile(ProfileId),
+    /// An SSH gateway: kept in the report only when a profile is written, as its gateways are.
+    Gateway,
+    /// A folder's defaults: kept whole, as they are.
+    Folder,
+}
+
+/// What the import took away from one profile, gateway or folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustReset {
-    /// The profile's or gateway's name.
+    /// What it was taken from.
+    pub subject: ResetSubject,
+    /// Its name, or the folder's path.
     pub name: String,
-    /// It is a gateway: kept in the report only when a profile is written, as its gateways are.
-    pub gateway: bool,
     /// The switches that were on and are now off.
     pub switches: Vec<TrustSwitch>,
     /// The paths cleared.
@@ -125,24 +138,31 @@ pub fn reset_rdp(profile: &mut RdpProfile) -> Vec<TrustSwitch> {
     turned_off
 }
 
-/// Turns off, on `after`, the redirections it has on that `before` did not: a file written
-/// onto a profile that already shared a drive leaves the user's own choice alone, as the C#
-/// `ImportedTrustFlags.ResetTurnedOn`. Returns what was turned off.
-pub fn reset_turned_on(before: &RdpProfile, after: &mut RdpProfile) -> Vec<TrustSwitch> {
+/// Turns off, on `after`, the redirections it has on that `before` did not, each as the
+/// session would have it (a profile that follows the defaults takes the defaults'): a file
+/// written onto a profile that already shared a drive leaves the user's own choice alone, as
+/// the C# `ImportedTrustFlags.ResetTurnedOn`. Returns what was turned off.
+pub fn reset_turned_on(
+    before: &RdpProfile,
+    after: &mut RdpProfile,
+    defaults: &RdpDefaults,
+) -> Vec<TrustSwitch> {
+    let before = before.clone().effective(defaults);
+    let now = after.clone().effective(defaults);
     let mut turned_off = Vec::new();
-    if after.redirect_drives && !before.redirect_drives {
+    if now.redirect_drives && !before.redirect_drives {
         after.redirect_drives = false;
         turned_off.push(TrustSwitch::Drives);
     }
-    if after.extras.redirect_usb && !before.extras.redirect_usb {
+    if now.extras.redirect_usb && !before.extras.redirect_usb {
         after.extras.redirect_usb = false;
         turned_off.push(TrustSwitch::Usb);
     }
-    if after.extras.redirect_webcam && !before.extras.redirect_webcam {
+    if now.extras.redirect_webcam && !before.extras.redirect_webcam {
         after.extras.redirect_webcam = false;
         turned_off.push(TrustSwitch::Webcam);
     }
-    if after.extras.redirect_com_ports && !before.extras.redirect_com_ports {
+    if now.extras.redirect_com_ports && !before.extras.redirect_com_ports {
         after.extras.redirect_com_ports = false;
         turned_off.push(TrustSwitch::ComPorts);
     }
@@ -167,13 +187,28 @@ fn clear_path<T: AsRef<std::ffi::OsStr>>(
     }
 }
 
-fn reset_gateway(gateway: &mut SshGateway) -> Option<TrustReset> {
+/// Clears the key of `gateway` when it names a share or a device, saying so.
+pub fn reset_gateway(gateway: &mut SshGateway) -> Option<TrustReset> {
     let mut cleared = Vec::new();
     clear_path(&mut gateway.key_path, PathField::GatewayKey, &mut cleared);
     (!cleared.is_empty()).then(|| TrustReset {
+        subject: ResetSubject::Gateway,
         name: gateway.name.clone(),
-        gateway: true,
         switches: Vec::new(),
+        cleared,
+    })
+}
+
+/// Turns off the switches of `profile` and clears its key when it names a share or a device,
+/// saying what it took.
+pub fn reset_ssh_profile(profile: &mut SshProfile) -> Option<TrustReset> {
+    let mut cleared = Vec::new();
+    clear_path(&mut profile.key_path, PathField::SshKey, &mut cleared);
+    let switches = reset_ssh(profile);
+    (!switches.is_empty() || !cleared.is_empty()).then(|| TrustReset {
+        subject: ResetSubject::Profile(profile.id.clone()),
+        name: profile.name.clone(),
+        switches,
         cleared,
     })
 }
@@ -182,8 +217,22 @@ fn reset_citrix(profile: &mut CitrixProfile) -> Option<TrustReset> {
     let mut cleared = Vec::new();
     clear_path(&mut profile.ica_file, PathField::IcaFile, &mut cleared);
     (!cleared.is_empty()).then(|| TrustReset {
+        subject: ResetSubject::Profile(profile.id.clone()),
         name: profile.name.clone(),
-        gateway: false,
+        switches: Vec::new(),
+        cleared,
+    })
+}
+
+fn reset_folder(
+    path: &str,
+    defaults: &mut crate::folder_defaults::FolderDefaults,
+) -> Option<TrustReset> {
+    let mut cleared = Vec::new();
+    clear_path(&mut defaults.key_path, PathField::FolderKey, &mut cleared);
+    (!cleared.is_empty()).then(|| TrustReset {
+        subject: ResetSubject::Folder,
+        name: path.to_owned(),
         switches: Vec::new(),
         cleared,
     })
@@ -195,25 +244,13 @@ impl ImportReport {
     /// gateway that lost something is listed in [`ImportReport::trust_reset`].
     pub fn reset_trust(&mut self) {
         let mut listed = Vec::new();
-        for profile in &mut self.profiles {
-            let mut cleared = Vec::new();
-            clear_path(&mut profile.key_path, PathField::SshKey, &mut cleared);
-            let switches = reset_ssh(profile);
-            if !switches.is_empty() || !cleared.is_empty() {
-                listed.push(TrustReset {
-                    name: profile.name.clone(),
-                    gateway: false,
-                    switches,
-                    cleared,
-                });
-            }
-        }
+        listed.extend(self.profiles.iter_mut().filter_map(reset_ssh_profile));
         for profile in &mut self.rdp {
             let switches = reset_rdp(profile);
             if !switches.is_empty() {
                 listed.push(TrustReset {
+                    subject: ResetSubject::Profile(profile.id.clone()),
                     name: profile.name.clone(),
-                    gateway: false,
                     switches,
                     cleared: Vec::new(),
                 });
@@ -221,6 +258,11 @@ impl ImportReport {
         }
         listed.extend(self.citrix.iter_mut().filter_map(reset_citrix));
         listed.extend(self.gateways.iter_mut().filter_map(reset_gateway));
+        listed.extend(
+            self.folder_defaults
+                .iter_mut()
+                .filter_map(|(path, defaults)| reset_folder(path, defaults)),
+        );
         self.trust_reset.extend(listed);
     }
 }
