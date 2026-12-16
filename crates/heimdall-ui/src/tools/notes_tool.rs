@@ -121,7 +121,7 @@ fn failure_text(operation: &str, error: &std::io::Error) -> String {
         error.kind(),
         error.raw_os_error()
     );
-    crate::texts::file_failure(error)
+    crate::texts::file_failure_named(error)
 }
 
 /// What waits for the changes of the note shown to be written: they could not be, and going
@@ -754,6 +754,13 @@ mod tests {
         );
         assert!(pane.dirty);
         assert!(matches!(pane.status, Status::WriteFailed(_)));
+        // The real failure of the save, shown as a fixed sentence: no path, no system text.
+        let (shown, _) = pane.status_text().expect("a status");
+        let folder = dir.path().to_string_lossy().into_owned();
+        assert!(
+            !shown.contains(&folder) && !shown.contains("os error"),
+            "{shown}"
+        );
         assert_eq!(pane.blocked, Some(Leave::Select(b.clone())));
         // Retried while it still fails: still kept.
         pane.update(NotesMessage::RetrySave);

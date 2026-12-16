@@ -2572,8 +2572,20 @@ mod tests {
     }
 
     #[test]
-    fn the_clear_delay_is_thirty_seconds() {
-        assert_eq!(SECRET_CLEAR_AFTER, Duration::from_secs(30));
+    fn the_clear_of_an_older_write_leaves_the_newer_secret_and_the_current_one_takes_it() {
+        use heimdall_app::tools::ToolId;
+        let (tab, app, _dir) = a_tab();
+        let mut panes = ToolPanes::default();
+        panes.sync(&app);
+        let state = panes.panes.get_mut(&tab).expect("its pane");
+        assert_eq!(state.tool, ToolId::Totp);
+        state.timed_held = Some((2, zeroize::Zeroizing::new("654321".to_owned())));
+        let _ = panes.update(tab, ToolMessage::SecretClear(1), None, &app);
+        let state = panes.panes.get(&tab).expect("its pane");
+        assert_eq!(state.timed_held.as_ref().map(|held| held.0), Some(2));
+        let _ = panes.update(tab, ToolMessage::SecretClear(2), None, &app);
+        let state = panes.panes.get(&tab).expect("its pane");
+        assert!(state.timed_held.is_none(), "handed over to the clear");
     }
 
     #[test]

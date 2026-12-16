@@ -42,7 +42,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Write as _};
+use std::io::{self, BufWriter, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -80,8 +80,12 @@ const WRITER_THREAD: &str = "session-logs";
 const NANOS_PER_TICK: u32 = 100;
 
 /// How much unwritten text a log keeps, as a multiple of its size cap, while the disk
-/// refuses it (`PendingBufferFactor`, `SessionLogService.cs`). Past this the oldest lines go.
+/// refuses it (`PendingBufferFactor`, `SessionLogService.cs`). Past this the newest lines are
+/// left out, as the C# `Enqueue` drops them, and a line says how many once writing resumes.
 const PENDING_BUFFER_FACTOR: u64 = 4;
+
+/// The `event` of the line saying how many lines were left out while the disk refused them.
+const DROPPED_EVENT: &str = "linesDropped";
 
 /// A session's connect or disconnect, as the C# `SessionEventKind` names it in the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -462,7 +466,9 @@ fn write_lines(receiver: &Receiver<Command>, max_bytes: u64) {
             let _ = done.send(());
         }
     }
+    // One last try for what a failure kept, as the thread ends.
     for log in logs.values_mut() {
+        log.write_pending();
         log.flush();
     }
 }
@@ -482,6 +488,11 @@ struct LogFile {
     pending: VecDeque<String>,
     /// Bytes held in `pending`.
     pending_bytes: u64,
+    /// Lines left out because the buffer was full, said in a line once writing resumes
+    /// (`SessionLogOutputDropped`).
+    dropped: u64,
+    /// A write failed since the file was last opened: its last line may be torn.
+    reopened_after_failure: bool,
     /// A failure was logged: the next ones are not.
     failed: bool,
 }
@@ -496,6 +507,8 @@ impl LogFile {
             file: None,
             pending: VecDeque::new(),
             pending_bytes: 0,
+            dropped: 0,
+            reopened_after_failure: false,
             failed: false,
         }
     }
@@ -521,28 +534,53 @@ impl LogFile {
         self.write_pending();
     }
 
-    /// Queues `line`; the oldest lines go once the buffer passes its bound.
+    /// Queues `line`; past the bound it is left out, and counted.
     fn hold(&mut self, line: &str) {
         let bound = self.max_bytes.saturating_mul(PENDING_BUFFER_FACTOR);
-        self.pending_bytes = self
-            .pending_bytes
-            .saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
+        let size = u64::try_from(line.len()).unwrap_or(u64::MAX);
+        if !self.pending.is_empty() && self.pending_bytes.saturating_add(size) > bound {
+            self.dropped = self.dropped.saturating_add(1);
+            return;
+        }
+        self.pending_bytes = self.pending_bytes.saturating_add(size);
         self.pending.push_back(line.to_owned());
-        while self.pending_bytes > bound && self.pending.len() > 1 {
-            if let Some(dropped) = self.pending.pop_front() {
-                self.pending_bytes = self
-                    .pending_bytes
-                    .saturating_sub(u64::try_from(dropped.len()).unwrap_or(u64::MAX));
+    }
+
+    /// Writes the waiting lines in order, each one off the queue only once it is flushed;
+    /// then, once, the line saying how many were left out.
+    fn write_pending(&mut self) {
+        while let Some(line) = self.pending.front().cloned() {
+            if !self.write_or_fail(&line) {
+                return;
+            }
+            self.pending.pop_front();
+            self.pending_bytes = self
+                .pending_bytes
+                .saturating_sub(u64::try_from(line.len()).unwrap_or(u64::MAX));
+        }
+        if self.dropped > 0 {
+            let mut marker = JsonLine::new();
+            marker.text("ts", &round_trip_utc(SystemTime::now()));
+            marker.text("event", DROPPED_EVENT);
+            marker.number("count", self.dropped);
+            if self.write_or_fail(&marker.end()) {
+                self.dropped = 0;
             }
         }
     }
 
-    /// Writes the waiting lines in order, each one off the queue only once it is flushed.
-    fn write_pending(&mut self) {
-        while let Some(line) = self.pending.front().cloned() {
-            if let Err(error) = self.try_append(&line) {
-                // Opened again for the next attempt.
-                self.file = None;
+    /// Writes `line`; a failure is said once in the diagnostics log, its buffered bytes are
+    /// discarded so they are not written again, and the file is opened again next time.
+    fn write_or_fail(&mut self, line: &str) -> bool {
+        match self.try_append(line) {
+            Ok(()) => {
+                self.failed = false;
+                true
+            }
+            Err(error) => {
+                // Dropped without a flush: a torn line is not completed by the next one.
+                drop(self.file.take().map(BufWriter::into_parts));
+                self.reopened_after_failure = true;
                 if !self.failed {
                     self.failed = true;
                     log::warn!(
@@ -550,14 +588,33 @@ impl LogFile {
                         self.first.display()
                     );
                 }
-                return;
+                false
             }
-            self.pending.pop_front();
-            self.pending_bytes = self
-                .pending_bytes
-                .saturating_sub(u64::try_from(line.len()).unwrap_or(u64::MAX));
-            self.failed = false;
         }
+    }
+
+    /// The line end a torn last line lacks, written first when the file is opened again after
+    /// a failure.
+    fn complete_torn_line(&mut self, path: &Path) -> io::Result<()> {
+        if !std::mem::take(&mut self.reopened_after_failure) {
+            return Ok(());
+        }
+        let mut found = File::open(path)?;
+        if found.metadata()?.len() == 0 {
+            return Ok(());
+        }
+        found.seek(SeekFrom::End(-1))?;
+        let mut last = [0_u8; 1];
+        found.read_exact(&mut last)?;
+        if last != *LINE_END.as_bytes() {
+            if let Some(file) = self.file.as_mut() {
+                file.write_all(LINE_END.as_bytes())?;
+            }
+            self.written = self
+                .written
+                .saturating_add(u64::try_from(LINE_END.len()).unwrap_or(u64::MAX));
+        }
+        Ok(())
     }
 
     fn try_append(&mut self, line: &str) -> io::Result<()> {
@@ -584,6 +641,7 @@ impl LogFile {
                 fs::create_dir_all(folder)?;
             }
             self.file = Some(BufWriter::new(open(&path)?));
+            self.complete_torn_line(&path)?;
         }
         if let Some(file) = self.file.as_mut() {
             file.write_all(line.as_bytes())?;
@@ -1056,7 +1114,7 @@ mod tests {
     }
 
     #[test]
-    fn the_lines_kept_after_a_failure_are_bounded_and_the_oldest_go_first() {
+    fn the_lines_kept_after_a_failure_are_bounded_the_newest_are_left_out_and_counted() {
         let folder = tempfile::tempdir().expect("folder");
         let blocker = folder.path().join("blocked");
         std::fs::write(&blocker, b"x").expect("blocker");
@@ -1064,10 +1122,58 @@ mod tests {
         for index in 0..20 {
             log.append(&format!("line-{index:02}"));
         }
-        // 4 x 10 bytes at 7 bytes a line.
+        // 4 x 10 bytes at 7 bytes a line: the first five are kept, the other fifteen counted.
         assert_eq!(log.pending.len(), 5);
-        assert_eq!(log.pending.back().map(String::as_str), Some("line-19"));
-        assert_eq!(log.pending.front().map(String::as_str), Some("line-15"));
+        assert_eq!(log.pending.front().map(String::as_str), Some("line-00"));
+        assert_eq!(log.pending.back().map(String::as_str), Some("line-04"));
+        assert_eq!(log.dropped, 15);
+        std::fs::remove_file(&blocker).expect("unblock");
+        log.append("after");
+        assert_eq!(log.dropped, 0, "said once");
+        let text = std::fs::read_to_string(blocker.join("a.log")).expect("log");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 7, "{text}");
+        assert_eq!(lines[4], "line-04");
+        assert!(
+            lines[5].contains("\"event\":\"linesDropped\"") && lines[5].contains("\"count\":15"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_torn_last_line_is_ended_before_the_next_one_after_a_failure() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("a.log");
+        std::fs::write(&path, b"whole\ntorn").expect("torn");
+        let mut log = super::LogFile::new(path.clone(), 1024);
+        log.reopened_after_failure = true;
+        log.append("next");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("log"),
+            "whole\ntorn\nnext\n"
+        );
+        // A file that ends its line is left as it is.
+        log.file = None;
+        log.reopened_after_failure = true;
+        log.append("more");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("log"),
+            "whole\ntorn\nnext\nmore\n"
+        );
+    }
+
+    #[test]
+    fn a_line_a_failure_kept_is_tried_once_more_when_the_logs_end() {
+        let root = tempfile::tempdir().expect("folder");
+        let folder = root.path().join("logs");
+        std::fs::write(&folder, b"x").expect("blocker");
+        let logs = SessionLogs::with_max_bytes(1024);
+        logs.event(&folder, &event(SessionEventKind::Connected));
+        logs.sync();
+        std::fs::remove_file(&folder).expect("unblock");
+        drop(logs);
+        let text = std::fs::read_to_string(folder.join(SESSION_EVENTS_FILE)).expect("written");
+        assert!(text.contains("\"event\":\"Connected\""), "{text}");
     }
 
     #[test]
