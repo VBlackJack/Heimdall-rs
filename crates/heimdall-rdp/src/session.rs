@@ -611,7 +611,7 @@ impl Shared {
         match channel.initiate_paste(format) {
             Ok(messages) => outcome.messages = Some(messages),
             Err(error) => {
-                let failure = crate::log_id::error_id(&error);
+                let failure = crate::log_id::variant_name(&error);
                 log::warn!("server's files not listed: {failure}");
                 if let Some(backend) = channel.downcast_backend_mut::<ClipboardBackend>() {
                     backend.withdraw();
@@ -684,7 +684,7 @@ impl Shared {
                         return outcome;
                     }
                     Err(error) => {
-                        let failure = crate::log_id::error_id(&error);
+                        let failure = crate::log_id::variant_name(&error);
                         log::warn!("server's files not asked for: {failure}");
                         download.lost()
                     }
@@ -809,18 +809,40 @@ fn failure_reason(compression_refused: bool, description: String) -> CloseReason
     }
 }
 
+/// How a log line names a failure with no ending the server gave.
+const CLASS_CONNECTION_FAILURE: &str = "connection failure";
+/// The user logged off.
+const CLASS_LOGOFF: &str = "logoff";
+/// The remote computer ended the session.
+const CLASS_ADMIN_DISCONNECT: &str = "ended by the remote computer";
+/// The server refused the account after the logon.
+const CLASS_BAD_CREDENTIALS: &str = "account refused after logon";
+/// A Remote Desktop licensing error.
+const CLASS_LICENSE: &str = "licensing";
+/// Another reason the server gave.
+const CLASS_OTHER_REASON: &str = "another reason from the server";
+
 /// What a log line says of a session failure: the class of the ending when the server gave
-/// one, and the id of the text, which can carry an address.
+/// one, the variant of the `IronRDP` error when there was one, and the id of the text, which
+/// can carry an address.
 fn failure_for_log(description: &str) -> String {
     let class = match reason::ending_in_failure(description) {
-        Some(Ending::Logoff) => "logoff",
-        Some(Ending::AdminDisconnect) => "ended by the remote computer",
-        Some(Ending::BadCredentials) => "account refused after logon",
-        Some(Ending::License) => "licensing",
-        Some(Ending::Other(_)) => "another reason from the server",
-        None => "connection failure",
+        Some(Ending::Logoff) => CLASS_LOGOFF,
+        Some(Ending::AdminDisconnect) => CLASS_ADMIN_DISCONNECT,
+        Some(Ending::BadCredentials) => CLASS_BAD_CREDENTIALS,
+        Some(Ending::License) => CLASS_LICENSE,
+        Some(Ending::Other(_)) => CLASS_OTHER_REASON,
+        None => CLASS_CONNECTION_FAILURE,
     };
-    format!("{class}, {}", crate::log_id::error_id(&description))
+    let kind = LAST_ERROR_KIND
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let id = crate::log_id::error_id(&description);
+    match kind {
+        Some(kind) => format!("{class}, {kind}, {id}"),
+        None => format!("{class}, {id}"),
+    }
 }
 
 /// What a log line says of an I/O failure while saving: its kind, never the path or the OS
@@ -858,8 +880,17 @@ fn is_disconnect_ultimatum(action: Action, frame: &[u8]) -> bool {
 
 /// A session error in plain words: its kind, without the source location `IronRDP` adds.
 fn described(error: &ironrdp::session::SessionError) -> String {
-    error.kind().to_string()
+    let kind = error.kind();
+    // The variant of the last session error, for the line that says the session failed: a
+    // hint for the log, so a session ending in a plain text still says its kind.
+    *LAST_ERROR_KIND
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(crate::log_id::variant_name(kind));
+    kind.to_string()
 }
+
+/// The variant name of the last [`described`] session error.
+static LAST_ERROR_KIND: Mutex<Option<String>> = Mutex::new(None);
 
 /// [`described`], `refused` set when what the server bulk-compressed could not be read.
 fn noted(refused: &mut bool, error: &ironrdp::session::SessionError) -> String {
@@ -1222,7 +1253,7 @@ impl Running {
                             // The channel not ready yet: the copy is offered again the next
                             // time the tab is shown, the session kept.
                             Err(error) => {
-                                let failure = crate::log_id::error_id(&error);
+                                let failure = crate::log_id::variant_name(&error);
                                 log::warn!("clipboard files not offered: {failure}");
                                 offer_files(channel, None);
                                 shared.forget_files();

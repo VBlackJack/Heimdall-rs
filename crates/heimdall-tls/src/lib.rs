@@ -475,14 +475,23 @@ impl ServerCertVerifier for Trust {
     }
 }
 
+/// How a log line names the kind of a system certificate that could not be read.
+const KIND_IO: &str = "io";
+/// A failure of the operating system's certificate store.
+const KIND_OS: &str = "os";
+/// A certificate file that is not valid PEM.
+const KIND_PEM: &str = "pem";
+/// Any other failure.
+const KIND_OTHER: &str = "other";
+
 /// What a log line says of a system certificate that could not be read: the step and the
 /// kind of failure, never the file path or the OS message the error carries.
 fn unreadable_certificate(error: &rustls_native_certs::Error) -> (&'static str, &'static str) {
     let kind = match &error.kind {
-        rustls_native_certs::ErrorKind::Io { .. } => "io",
-        rustls_native_certs::ErrorKind::Os(_) => "os",
-        rustls_native_certs::ErrorKind::Pem(_) => "pem",
-        _ => "other",
+        rustls_native_certs::ErrorKind::Io { .. } => KIND_IO,
+        rustls_native_certs::ErrorKind::Os(_) => KIND_OS,
+        rustls_native_certs::ErrorKind::Pem(_) => KIND_PEM,
+        _ => KIND_OTHER,
     };
     (error.context, kind)
 }

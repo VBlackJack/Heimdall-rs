@@ -62,7 +62,9 @@ async fn session(root: &Path) -> RemoteSession {
 
 /// The lines the tests log: each test looks for those naming what it is about, so tests
 /// running side by side do not mix them up.
-static LOGGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// With the name of the thread that logged it: a test runs on a thread of its own, named
+/// after it.
+static LOGGED: std::sync::Mutex<Vec<(Option<String>, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// Keeps each warning and error in [`LOGGED`], as `LEVEL message`. Not the rest: the test
 /// server's own lines come through whatever the maximum level says.
@@ -78,7 +80,10 @@ impl log::Log for Capture {
             return;
         }
         if let Ok(mut lines) = LOGGED.lock() {
-            lines.push(format!("{} {}", record.level(), record.args()));
+            lines.push((
+                std::thread::current().name().map(str::to_owned),
+                format!("{} {}", record.level(), record.args()),
+            ));
         }
     }
 
@@ -96,18 +101,31 @@ fn capture_log() {
     });
 }
 
-/// The warnings and errors logged so far that name `needle`.
 /// What the log says when an upload file could not be removed.
 const LEFT_BEHIND_LINE: &str = "FTP temporary upload file could not be removed";
 
+/// The warnings and errors logged so far that name `needle`.
 fn logged_with(needle: &str) -> Vec<String> {
+    logged_matching(needle, false)
+}
+
+/// [`logged_with`], by the calling test only: a line logged by a test running side by side
+/// is not counted.
+fn logged_here(needle: &str) -> Vec<String> {
+    logged_matching(needle, true)
+}
+
+fn logged_matching(needle: &str, this_test_only: bool) -> Vec<String> {
+    let here = std::thread::current().name().map(str::to_owned);
     LOGGED
         .lock()
         .map(|lines| {
             lines
                 .iter()
-                .filter(|line| line.contains(needle))
-                .cloned()
+                .filter(|(thread, line)| {
+                    line.contains(needle) && (!this_test_only || *thread == here)
+                })
+                .map(|(_, line)| line.clone())
                 .collect()
         })
         .unwrap_or_default()
@@ -440,7 +458,7 @@ async fn an_upload_file_left_behind_by_a_refused_upload_is_said_in_the_log() {
     );
     assert!(temporary.is_dir(), "still there");
     // The line says that a file was left, never which: a path stays out of the log.
-    let warned = logged_with(LEFT_BEHIND_LINE);
+    let warned = logged_here(LEFT_BEHIND_LINE);
     assert!(
         warned.iter().any(|line| line.starts_with("WARN")),
         "{warned:?}"
@@ -476,7 +494,7 @@ async fn an_upload_file_left_behind_by_a_refused_upload_is_said_in_the_log() {
         "{refused:?}"
     );
     assert!(!temporary.exists());
-    assert_eq!(logged_with(LEFT_BEHIND_LINE), warned);
+    assert_eq!(logged_here(LEFT_BEHIND_LINE), warned);
 }
 
 #[tokio::test]

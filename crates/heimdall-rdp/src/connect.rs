@@ -840,6 +840,8 @@ fn trust(
     validated: bool,
 ) -> Result<Passed, RdpError> {
     let (presented, whole) = (certificate.fingerprint, certificate.certificate);
+    // The server by id; the certificate and key fingerprints stay in the lines below: they
+    // are what a trust problem is diagnosed from, and name no host.
     let server = crate::log_id::server(&config.host, config.port);
     // Strict: the system's certificate authorities decide alone, as Windows does for the C#
     // at its `AuthenticationLevel` 1, where Heimdall's certificate check does not run. A pin
@@ -974,10 +976,19 @@ fn unsettled(
 fn adopt_or_keep(config: &RdpConfig, pin: (Fingerprint, CertificateHash, Validity)) {
     if let Err(error) = adopt(config, pin) {
         let server = crate::log_id::server(&config.host, config.port);
-        let failure = crate::log_id::error_id(&error);
+        let failure = adoption_failure(&error);
         log::warn!(
             "the certificate of the RDP {server} could not be adopted, the connection is kept and it is checked on its key again next time: {failure}"
         );
+    }
+}
+
+/// What a log line says of a certificate that could not be adopted: the kind of the I/O
+/// failure of the known-hosts file, never its path or the OS message.
+fn adoption_failure(error: &RdpError) -> String {
+    match error {
+        RdpError::KnownHosts(io) => format!("known hosts file: {}", crate::log_id::io_kind(io)),
+        other => crate::log_id::error_id(other),
     }
 }
 
