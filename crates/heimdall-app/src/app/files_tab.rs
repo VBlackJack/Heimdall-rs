@@ -2560,28 +2560,28 @@ impl App {
             shell,
             password: files.sudo_password.clone(),
         };
+        let client = files.client.clone();
         let pane = &files.remote;
         let home = pane.home.clone();
-        // The names the question lists keep every hidden character written out, never the
-        // listing's cleaned label: a name must not forge a line or hide a part of itself in
-        // a question about deleting as root (C# 2026.111601).
-        let mut shown_names: Vec<String> = Vec::new();
         let targets: Option<Vec<(String, FileOperation)>> = pane
             .chosen()
             .into_iter()
             .filter_map(|index| pane.entries.get(index))
             .map(|entry| {
-                shown_names.push(visible_text(&display_bytes(&entry.name)));
                 let path = pane.entries_folder().join(&entry.name);
                 deletable_as_root(path.as_bytes(), home.as_ref().map(RemotePath::as_bytes)).ok()?;
                 let removal = FileOperation::RemoteSudoRemove {
+                    client: client.clone(),
                     access: access.clone(),
                     path,
                     kind: entry.kind,
                     inode: entry.inode,
                     home: home.clone(),
                 };
-                Some((entry.label.clone(), removal))
+                // The name the question, the progress line and the failure list share keeps
+                // every hidden character written out, never the listing's cleaned label: a
+                // name must not forge a line or hide a part of itself (C# 2026.111601).
+                Some((visible_text(&display_bytes(&entry.name)), removal))
             })
             .collect();
         let Some(targets) = targets else {
@@ -2591,7 +2591,11 @@ impl App {
         if targets.is_empty() {
             return Vec::new();
         }
-        let names = shown_names.into_iter().take(SUDO_DELETE_NAMED).collect();
+        let names = targets
+            .iter()
+            .take(SUDO_DELETE_NAMED)
+            .map(|(name, _)| name.clone())
+            .collect();
         let more = targets.len().saturating_sub(SUDO_DELETE_NAMED);
         self.pending_operation = Some(PendingOperation {
             tab,
@@ -2794,6 +2798,14 @@ impl App {
         let Some(files) = self.files_mut(tab) else {
             return Vec::new();
         };
+        // A password sudo refused is not kept: the next run asks again, as an edit does.
+        if result
+            .as_ref()
+            .err()
+            .is_some_and(super::files_edit::is_password_error)
+        {
+            files.sudo_password = None;
+        }
         let Some(batch) = files.batch.as_mut() else {
             return Vec::new();
         };

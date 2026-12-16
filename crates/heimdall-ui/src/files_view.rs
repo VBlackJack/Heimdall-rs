@@ -1075,7 +1075,12 @@ fn sudo_toggle<'a>(tab: TabId, on: bool) -> Element<'a, Message> {
 pub fn sudo_delete_question<'a>(names: &[String], more: usize) -> Element<'a, Message> {
     let mut listed = Column::new().spacing(2.0);
     for name in names {
-        listed = listed.push(text(name.clone()).size(font_size::CAPTION));
+        // A long name wraps at a glyph when it has no word break, never out of the dialog.
+        listed = listed.push(
+            text(name.clone())
+                .size(font_size::CAPTION)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        );
     }
     if more > 0 {
         listed = listed

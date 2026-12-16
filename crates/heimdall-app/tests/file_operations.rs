@@ -2612,6 +2612,7 @@ async fn a_run_says_where_it_is_can_be_stopped_and_sums_up_what_failed() {
             total: 2,
             first: "logs".to_owned(),
             reason: FilesError::Exists,
+            not_tried_as_root: 0,
         }))
     );
 

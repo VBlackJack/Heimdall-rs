@@ -1902,6 +1902,9 @@ ui-files-error-sudo-needs-terminal = sudo requiere un terminal en este servidor 
 ui-files-error-sudo-untrusted = El sudo encontrado en el servidor no es el del sistema (no es set-user-id root): nada se ejecutó como root.
 ui-files-error-sudo-tooling = Transferencia privilegiada rechazada: al servidor le falta una herramienta que necesita (GNU coreutils: stat, cp, sync, mv). Consulta el registro para ver el nombre de la herramienta.
 ui-files-error-sudo-failed = Falló la autenticación de sudo.
+ui-files-error-sudo-not-permitted = Esta cuenta no tiene permiso para usar sudo en el servidor.
+ui-files-error-sudo-missing = No se encuentra sudo en el servidor: no está instalado o no está en la ruta de esta cuenta.
+ui-files-error-sudo-locked-out = La cuenta está bloqueada en el servidor: ninguna contraseña servirá hasta que se desbloquee.
 ui-files-error-sudo-protected = No eliminado como root: "/", una carpeta de sistema de primer nivel, una carpeta personal en sí, o una ruta que no es absoluta o que sube con "..".
 ui-files-error-sudo-path-link = No se ejecutó nada como root: un enlace simbólico en la ruta de esta entrada no es de confianza (no pertenece a root ni a ti, o su carpeta puede ser modificada por otros). Abre la carpeta por su ruta real.
 ui-files-error-sudo-hard-link = No se ejecutó nada como root: este archivo tiene otro enlace físico, en una carpeta que otras cuentas pueden modificar.
@@ -2299,6 +2302,11 @@ ui-status-files-permissions-partial = { $failed ->
     [one] No se pudieron cambiar los permisos de { $failed } elemento de { $total }. "{ $name }": { $reason }
    *[other] No se pudieron cambiar los permisos de { $failed } elementos de { $total }. El primero, "{ $name }": { $reason }
 }
+ui-status-files-sudo-batch-stopped =
+    { $summary } { $count ->
+        [one] No se volvió a intentar como root con { $count } elemento restante que lo necesitaba.
+       *[other] No se volvió a intentar como root con los { $count } elementos restantes que lo necesitaban.
+    }
 ui-status-files-delete-stopped = { $total ->
     [one] Eliminación cancelada: { $done } de { $total } elemento eliminado.
    *[other] Eliminación cancelada: { $done } de { $total } elementos eliminados.

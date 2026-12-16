@@ -1770,6 +1770,42 @@ fn enter_declines_a_profile_deletion_and_a_click_on_its_named_button_agrees() {
 }
 
 #[test]
+fn enter_declines_the_destructive_questions_and_leaves_the_others_as_they_were() {
+    use heimdall_app::Dialog;
+
+    let declining = [
+        Dialog::ConfirmDeleteMacro("m".to_owned()),
+        Dialog::ConfirmResetAllSettings,
+        Dialog::ConfirmResetRdpDefaults,
+        Dialog::ConfirmDeleteFolder {
+            path: "f".to_owned(),
+            name: "f".to_owned(),
+            count: 2,
+        },
+    ];
+    for dialog in declining {
+        assert!(dialog.declines_on_enter(), "{dialog:?}");
+        assert!(!dialog.confirms_on_enter(), "{dialog:?}");
+        let dir = tempfile::tempdir().expect("dir");
+        let mut core = app(dir.path());
+        core.dialog = Some(dialog);
+        let mut shell = Shell::with_app(core);
+        let _ = shell.update(Message::DialogKey { confirm: true });
+        assert!(shell.app().dialog.is_none(), "Enter closed it");
+    }
+    // Unchanged: leaving the window and the Hello enrolment keep their old Enter.
+    for dialog in [
+        Dialog::ConfirmExit {
+            live: 1,
+            unsaved: 0,
+        },
+        Dialog::ConfirmVaultHelloEnrolAgain,
+    ] {
+        assert!(!dialog.declines_on_enter(), "{dialog:?}");
+    }
+}
+
+#[test]
 fn ctrl_k_opens_quick_connect_which_finds_a_session_or_a_host_and_opens_it() {
     use heimdall_app::files::FilesKey;
     use heimdall_ui::shell::TreeShortcut;

@@ -13233,7 +13233,11 @@ fn folder_dialog(dialog: &Dialog) -> Element<'_, Message> {
             Severity::Danger,
             fl!("ui-dialog-delete-selection-title"),
             std::iter::once(fl!("ui-dialog-delete-selection-body", count = ids.len()))
-                .chain(names.iter().map(|name| format!("- {name}")))
+                .chain(
+                    names
+                        .iter()
+                        .map(|name| format!("- {}", heimdall_app::visible_text(name))),
+                )
                 .collect::<Vec<_>>()
                 .join("\n"),
             fl!("ui-dialog-delete-profile-confirm"),
@@ -13368,7 +13372,7 @@ fn tab_dialog(dialog: &Dialog) -> Element<'_, Message> {
             fl!("ui-dialog-close-tab-confirm"),
         ),
     };
-    dialog_parts::question(severity, title, body, action)
+    dialog_parts::question_defaulting(severity, title, body, action, dialog.declines_on_enter())
 }
 
 /// Pasting several lines into a shell that would run them, or a command that can destroy
@@ -13690,13 +13694,14 @@ fn send_command_dialog(confirmation: &SendConfirmation) -> Element<'_, Message> 
         fl!("ui-dialog-send-command-title"),
         body,
         dialog_parts::buttons([
-            dialog_parts::cancel(),
+            dialog_parts::safe_cancel(),
             dialog_parts::action(
                 fl!("ui-dialog-send-command-confirm"),
                 if confirmation.dangerous {
                     styles::danger
                 } else {
-                    styles::primary
+                    // Enter declines it: the accent is on Cancel.
+                    styles::secondary
                 },
             )
             .on_press(Message::App(AppMessage::ConfirmDialog)),
@@ -13743,13 +13748,14 @@ fn broadcast_command_dialog(confirmation: &BroadcastConfirmation) -> Element<'_,
         fl!("ui-dialog-broadcast-command-title"),
         body,
         dialog_parts::buttons([
-            dialog_parts::cancel(),
+            dialog_parts::safe_cancel(),
             dialog_parts::action(
                 fl!("ui-dialog-broadcast-command-confirm"),
                 if confirmation.dangerous {
                     styles::danger
                 } else {
-                    styles::primary
+                    // Enter declines it: the accent is on Cancel.
+                    styles::secondary
                 },
             )
             .on_press(Message::App(AppMessage::ConfirmDialog)),

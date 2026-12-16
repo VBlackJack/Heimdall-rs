@@ -3482,6 +3482,20 @@ impl Dialog {
                 | Self::ConfirmDeleteProfile { .. }
                 | Self::ConfirmDeleteProfiles { .. }
                 | Self::ConfirmCitrixTerminate { .. }
+                | Self::ConfirmDeleteFolder { .. }
+                | Self::ConfirmDeleteMacro(_)
+                | Self::ConfirmDeleteGateway { .. }
+                | Self::ConfirmDeleteScheduled { .. }
+                | Self::ForgetTrustedKey(_)
+                | Self::ForgetTrustedServer { .. }
+                | Self::ConfirmResetAllSettings
+                | Self::ConfirmResetRdpDefaults
+                | Self::ConfirmSendCommand(_)
+                | Self::ConfirmBroadcastCommand(_)
+                | Self::ConfirmDiscardEditor { .. }
+                | Self::ConfirmDiscardScheduled(_)
+                // Enter there would discard the editor's unsaved text.
+                | Self::ConfirmCloseEditor { .. }
         )
     }
 }

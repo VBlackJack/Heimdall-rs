@@ -318,18 +318,7 @@ pub fn choice_defaulting<'a>(
     confirm: String,
     declines: bool,
 ) -> Element<'a, Message> {
-    let confirm_style = if severity == Severity::Danger {
-        styles::danger
-    } else if declines {
-        styles::secondary
-    } else {
-        styles::primary
-    };
-    let decline_style = if declines {
-        styles::primary
-    } else {
-        styles::secondary
-    };
+    let (decline_style, confirm_style) = answer_styles(severity, declines);
     message(
         severity,
         title,
@@ -341,8 +330,71 @@ pub fn choice_defaulting<'a>(
     )
 }
 
+/// The Cancel of a dialog whose default answer is to decline, in the accent: Enter closes it,
+/// and the accent follows the default.
+pub fn safe_cancel<'a>() -> Button<'a, Message> {
+    action(fl!("ui-dialog-cancel-button"), styles::primary)
+        .on_press(Message::App(AppMessage::DismissDialog))
+}
+
+/// The styles of a question's decline and confirm buttons: when `declines`, the accent is on
+/// the decline, the default Enter gives, and the confirm is red for a danger, plain otherwise.
+#[must_use]
+pub fn answer_styles(severity: Severity, declines: bool) -> (ButtonStyle, ButtonStyle) {
+    let confirm = if severity == Severity::Danger {
+        styles::danger
+    } else if declines {
+        styles::secondary
+    } else {
+        styles::primary
+    };
+    let decline = if declines {
+        styles::primary
+    } else {
+        styles::secondary
+    };
+    (decline, confirm)
+}
+
+/// The style of a dialog's button.
+pub type ButtonStyle = fn(&iced::Theme, button::Status) -> button::Style;
+
 /// The OK that closes a dialog which only informs.
 pub fn ok<'a>() -> Button<'a, Message> {
     action(fl!("ui-dialog-ok-button"), styles::primary)
         .on_press(Message::App(AppMessage::DismissDialog))
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::Theme;
+    use iced::widget::button::Status;
+
+    use super::{Severity, answer_styles};
+    use crate::styles;
+
+    /// What a style paints at rest, to tell two styles apart without comparing functions.
+    fn painted(style: super::ButtonStyle) -> Option<iced::Background> {
+        style(&Theme::Dark, Status::Active).background
+    }
+
+    #[test]
+    fn a_question_that_declines_on_enter_puts_the_accent_on_cancel_and_the_danger_on_its_action() {
+        let (decline, confirm) = answer_styles(Severity::Danger, true);
+        assert_eq!(
+            painted(decline),
+            painted(styles::primary),
+            "the safe button"
+        );
+        assert_eq!(painted(confirm), painted(styles::danger), "the action");
+        assert_ne!(painted(decline), painted(confirm));
+        // A warning has no red: its action is plain, so the accent stays on one button.
+        let (decline, confirm) = answer_styles(Severity::Warning, true);
+        assert_eq!(painted(decline), painted(styles::primary));
+        assert_eq!(painted(confirm), painted(styles::secondary));
+        // Where Enter confirms, the accent is on the action as before.
+        let (decline, confirm) = answer_styles(Severity::Warning, false);
+        assert_eq!(painted(decline), painted(styles::secondary));
+        assert_eq!(painted(confirm), painted(styles::primary));
+    }
 }
