@@ -58,7 +58,7 @@ fn the_built_in_rules_are_the_csharp_four_and_all_compile() {
 }
 
 #[test]
-fn an_earlier_rule_wins_a_stretch_a_later_one_also_matches() {
+fn the_earliest_match_wins_and_a_tie_goes_to_the_earlier_rule() {
     let rules = HighlightRules::compile(&[
         rule("error code", HighlightColor::Red),
         rule("error", HighlightColor::Blue),
@@ -70,7 +70,36 @@ fn an_earlier_rule_wins_a_stretch_a_later_one_also_matches() {
             ("error code".to_owned(), HighlightColor::Red),
             ("error".to_owned(), HighlightColor::Blue),
         ],
-        "the later rules only take what the first left"
+        "a tie at one position goes to the earlier rule, the rest is read on from its end"
+    );
+    // The match that begins first wins, whatever the order of the rules.
+    let rules = HighlightRules::compile(&[
+        rule("bc", HighlightColor::Red),
+        rule("abc", HighlightColor::Blue),
+    ]);
+    assert_eq!(
+        found(&rules, "abc"),
+        [("abc".to_owned(), HighlightColor::Blue)]
+    );
+}
+
+#[test]
+fn an_empty_match_before_a_real_one_does_not_use_up_the_stretches() {
+    let rules = HighlightRules::compile(&[rule(r"\d*", HighlightColor::Red)]);
+    let line = "a1 ".repeat(MAX_SPANS_PER_LINE + 8);
+    let spans = rules.spans(&line);
+    assert_eq!(
+        spans.len(),
+        MAX_SPANS_PER_LINE,
+        "every kept stretch is a real match"
+    );
+    assert!(spans.iter().all(|span| span.start < span.end));
+    assert_eq!(
+        found(&rules, "x 12 y 3"),
+        [
+            ("12".to_owned(), HighlightColor::Red),
+            ("3".to_owned(), HighlightColor::Red),
+        ]
     );
 }
 

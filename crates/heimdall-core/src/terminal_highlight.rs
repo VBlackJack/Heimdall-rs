@@ -25,6 +25,12 @@
 //! refused as the syntax errors they are. Matching is done on the lines as drawn, never on the
 //! stream: the terminal's buffer, the transcript and the clipboard keep the bytes the server
 //! sent.
+//!
+//! Which match wins is the C#'s: from the start of a line, the match that begins earliest among
+//! all the rules, the earlier rule on a tie, then on from its end. Two deliberate differences:
+//! a list the user emptied stays empty (the C# reloads the built-in rules when its list is
+//! empty), and matching is done on one terminal row at a time, so a line the terminal wrapped
+//! over two rows is matched in two pieces.
 
 use std::fmt;
 
@@ -359,10 +365,12 @@ impl HighlightRules {
         self.compiled.len()
     }
 
-    /// The stretches of `line` to colour, in order of position and never overlapping. A rule
-    /// earlier in the list wins a stretch a later one also matches; an empty match is no
-    /// stretch. Only the first [`MAX_LINE_BYTES`] of `line` are looked at, and at most
-    /// [`MAX_SPANS_PER_LINE`] stretches are kept.
+    /// The stretches of `line` to colour, in order of position and never overlapping, chosen
+    /// as the C# `terminal.html` chooses them: from the start of the line, the match that
+    /// begins earliest among all the rules wins, a tie goes to the rule earlier in the list,
+    /// and the search goes on after its end. An empty match is no match. Only the first
+    /// [`MAX_LINE_BYTES`] of `line` are looked at, and at most [`MAX_SPANS_PER_LINE`]
+    /// stretches are kept.
     #[must_use]
     pub fn spans(&self, line: &str) -> Vec<HighlightSpan> {
         let mut spans: Vec<HighlightSpan> = Vec::new();
@@ -370,33 +378,50 @@ impl HighlightRules {
             return spans;
         }
         let line = &line[..floor_boundary(line, MAX_LINE_BYTES)];
-        for (regex, color) in &self.compiled {
-            for found in regex.find_iter(line).take(MAX_SPANS_PER_LINE) {
-                if spans.len() >= MAX_SPANS_PER_LINE {
-                    break;
+        // Each rule's next match at or after the cursor, found again only once the cursor
+        // has gone past it: the work stays bounded by the line, not by the stretches.
+        let mut next: Vec<Option<(usize, usize)>> = vec![None; self.compiled.len()];
+        let mut stale = vec![true; self.compiled.len()];
+        let mut cursor = 0;
+        while cursor < line.len() && spans.len() < MAX_SPANS_PER_LINE {
+            let mut best: Option<(usize, usize, usize)> = None;
+            for (at, (regex, _)) in self.compiled.iter().enumerate() {
+                if stale[at] || next[at].is_some_and(|(start, _)| start < cursor) {
+                    next[at] = next_non_empty(regex, line, cursor);
+                    stale[at] = false;
                 }
-                let (start, end) = (found.start(), found.end());
-                if start == end {
-                    continue;
+                if let Some((start, end)) = next[at]
+                    && best.is_none_or(|(best_start, _, _)| start < best_start)
+                {
+                    best = Some((start, end, at));
                 }
-                // Kept sorted: the first span that ends after `start` is the only one that
-                // can overlap, with the next.
-                let place = spans.partition_point(|span| span.end <= start);
-                if spans.get(place).is_some_and(|next| next.start < end) {
-                    continue;
-                }
-                spans.insert(
-                    place,
-                    HighlightSpan {
-                        start,
-                        end,
-                        color: *color,
-                    },
-                );
             }
+            let Some((start, end, at)) = best else {
+                break;
+            };
+            spans.push(HighlightSpan {
+                start,
+                end,
+                color: self.compiled[at].1,
+            });
+            cursor = end;
         }
         spans
     }
+}
+
+/// The first match of `regex` in `line` that begins at or after `from` and is not empty.
+fn next_non_empty(regex: &Regex, line: &str, from: usize) -> Option<(usize, usize)> {
+    let mut at = from;
+    while at <= line.len() {
+        let found = regex.find_at(line, at)?;
+        if found.start() != found.end() {
+            return Some((found.start(), found.end()));
+        }
+        // Past the empty match, by one character.
+        at = found.end() + line[found.end()..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
 }
 
 /// The largest index at most `limit` that is a character boundary of `text`.

@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use heimdall_core::terminal_highlight::{
     HighlightColor, HighlightRules, MAX_NAME_LENGTH, MAX_PATTERN_LENGTH, MAX_RULE_COUNT,
-    PatternError, RuleProblem, TerminalHighlightRule, default_rules, rules_accepted,
+    PatternError, RuleProblem, TerminalHighlightRule, default_rules,
 };
 use iced::widget::{Column, button, checkbox, column, container, pick_list, row, text};
 use iced::{Alignment, Element, Length};
@@ -118,6 +118,9 @@ pub struct HighlightsEditor {
     seen: Vec<TerminalHighlightRule>,
     /// `seen`, compiled; replaced, never changed, so a terminal can tell it is new.
     compiled: Arc<HighlightRules>,
+    /// Why each of `rows` cannot be kept, found when the row last changed and never while
+    /// drawing; `None` for a row that can.
+    problems: Vec<Option<RuleProblem>>,
 }
 
 impl HighlightsEditor {
@@ -128,6 +131,7 @@ impl HighlightsEditor {
             rows: rules.to_vec(),
             seen: rules.to_vec(),
             compiled: Arc::new(HighlightRules::compile(rules)),
+            problems: rules.iter().map(TerminalHighlightRule::problem).collect(),
         }
     }
 
@@ -153,11 +157,8 @@ impl HighlightsEditor {
 
     /// Why each rule cannot be kept, in order; `None` for one that can.
     #[must_use]
-    pub fn problems(&self) -> Vec<Option<RuleProblem>> {
-        self.rows
-            .iter()
-            .map(TerminalHighlightRule::problem)
-            .collect()
+    pub fn problems(&self) -> &[Option<RuleProblem>] {
+        &self.problems
     }
 
     /// Applies `edit`. The rules to apply when every one passes the checks and they differ
@@ -168,31 +169,51 @@ impl HighlightsEditor {
                 if self.rows.len() >= MAX_RULE_COUNT {
                     return None;
                 }
-                self.rows.push(TerminalHighlightRule::default());
+                let rule = TerminalHighlightRule::default();
+                self.problems.push(rule.problem());
+                self.rows.push(rule);
             }
             HighlightsEdit::Remove(at) => {
                 if at >= self.rows.len() {
                     return None;
                 }
                 self.rows.remove(at);
+                self.problems.remove(at);
             }
             HighlightsEdit::Up(at) => {
                 if at == 0 || at >= self.rows.len() {
                     return None;
                 }
                 self.rows.swap(at - 1, at);
+                self.problems.swap(at - 1, at);
             }
             HighlightsEdit::Down(at) => {
                 if at + 1 >= self.rows.len() {
                     return None;
                 }
                 self.rows.swap(at, at + 1);
+                self.problems.swap(at, at + 1);
             }
-            HighlightsEdit::Name(at, name) => self.rows.get_mut(at)?.name = name,
-            HighlightsEdit::Pattern(at, pattern) => self.rows.get_mut(at)?.pattern = pattern,
+            HighlightsEdit::Name(at, name) => {
+                let rule = self.rows.get_mut(at)?;
+                rule.name = name;
+                self.problems[at] = rule.problem();
+            }
+            HighlightsEdit::Pattern(at, pattern) => {
+                let rule = self.rows.get_mut(at)?;
+                rule.pattern = pattern;
+                self.problems[at] = rule.problem();
+            }
             HighlightsEdit::Color(at, color) => self.rows.get_mut(at)?.color = color,
             HighlightsEdit::Enabled(at, on) => self.rows.get_mut(at)?.enabled = on,
-            HighlightsEdit::Reset => self.rows = default_rules(),
+            HighlightsEdit::Reset => {
+                self.rows = default_rules();
+                self.problems = self
+                    .rows
+                    .iter()
+                    .map(TerminalHighlightRule::problem)
+                    .collect();
+            }
         }
         self.checked()
     }
@@ -207,7 +228,7 @@ impl HighlightsEditor {
 
     /// The rules to apply when every one passes and they are not the ones applied.
     fn checked(&mut self) -> Option<Vec<TerminalHighlightRule>> {
-        if !rules_accepted(&self.rows) {
+        if self.rows.len() > MAX_RULE_COUNT || self.problems.iter().any(Option::is_some) {
             return None;
         }
         let saved = self.saved();
@@ -385,10 +406,10 @@ mod tests {
         let mut editor = HighlightsEditor::new(&rules);
         assert_eq!(editor.edit(HighlightsEdit::Add), None);
         assert_eq!(editor.rows().len(), MAX_RULE_COUNT);
-        let mut over = HighlightsEditor::new(&[]);
-        over.rows = (0..=MAX_RULE_COUNT)
+        let too_many: Vec<_> = (0..=MAX_RULE_COUNT)
             .map(|n| rule(&format!("w{n}")))
             .collect();
+        let mut over = HighlightsEditor::new(&too_many);
         assert_eq!(over.edit(HighlightsEdit::Name(0, "x".into())), None);
     }
 

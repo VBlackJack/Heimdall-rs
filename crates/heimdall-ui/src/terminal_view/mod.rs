@@ -580,10 +580,9 @@ impl<M> Widget<M, Theme, iced::Renderer> for TerminalView<'_, M> {
         let mut memo = state.highlight_memo.borrow_mut();
         for row in 0..screen.rows {
             let cells = &screen.cells[row * screen.cols..(row + 1) * screen.cols];
-            let highlighted = self
-                .highlighting
-                .as_ref()
-                .and_then(|highlighting| memo.row(highlighting, row, cells, alternate));
+            let highlighted = self.highlighting.as_ref().and_then(|highlighting| {
+                memo.row(highlighting, row, cells, screen.background, alternate)
+            });
             let cells = highlighted.as_deref().unwrap_or(cells);
             for run in runs::backgrounds(cells, screen.background, screen.selection) {
                 fill(
