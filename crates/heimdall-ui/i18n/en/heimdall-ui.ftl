@@ -1629,6 +1629,33 @@ ui-status-transcript-stopped = Transcript stopped
 ui-status-transcript-failed = The transcript could not be written and stopped: { $reason }
 ui-transcript-header = ===== Session started { $started } | { $protocol } | host { $host } | { $title } =====
 ui-transcript-footer = ===== Session ended { $ended } | duration { $duration } =====
+
+## Session recording (.cast), as the C# asciinema recorder.
+ui-tab-menu-start-cast = Record session (.cast)
+ui-tab-menu-stop-cast = Stop recording and export...
+ui-tab-menu-export-cast = Export the last recording...
+ui-cast-export-title = Mask secrets in .cast recording?
+ui-cast-export-message = Export the asciinema (.cast) recording with detected secrets (tokens, passwords, private keys) masked, or unmasked? Cancel or Esc discards the recording without exporting it.
+ui-cast-export-message-kept = Export the last asciinema (.cast) recording with detected secrets (tokens, passwords, private keys) masked, or unmasked? Cancel or Esc keeps the recording so it can be exported later.
+ui-cast-export-best-effort = The recording holds what the server displayed, never what you typed. Masking is best effort: a secret of a shape no rule knows is not masked. Read a masked file before you share it.
+ui-cast-export-truncated = The recording reached its size limit and stops at that point.
+ui-cast-export-working = Preparing the recording...
+ui-cast-export-mask = Mask secrets
+ui-cast-export-unmasked = Export unmasked
+ui-cast-export-save-title = Save the recording
+ui-cast-export-filter = asciinema v2 (*.cast)
+ui-status-cast-started = Recording the session (.cast)...
+ui-status-cast-empty = The recording was empty, so it was not kept.
+ui-status-cast-kept = A recording was kept. Use "Export the last recording" in a tab's menu.
+ui-status-cast-saved = Recording saved to { $path } ({ $events ->
+    [one] { $events } event
+   *[other] { $events } events
+}).
+ui-status-cast-cancelled = Export cancelled; the last recording is still kept.
+ui-status-cast-refused = Export refused: the masking rule "{ $rule }" took too long. Nothing was written and the recording is kept.
+ui-status-cast-too-large = The recording is too long to be masked, so nothing was written. It is kept: export it unmasked if you accept that.
+ui-status-cast-failed = The recording could not be saved: { $reason }. It is kept.
+ui-status-cast-not-prepared = The recording could not be prepared. It is kept.
 ui-settings-session-logging = Session Logging
 ui-settings-session-logging-record = Record session transcripts (what each terminal shows, typed input included)
 ui-settings-session-logging-warning = Transcripts keep what you type as well as what is shown, including passwords or tokens echoed to the terminal. Keep the log folder private.

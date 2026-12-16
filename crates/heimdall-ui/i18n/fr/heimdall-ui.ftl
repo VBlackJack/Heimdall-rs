@@ -1485,6 +1485,33 @@ ui-status-transcript-stopped = Transcription arrêtée
 ui-status-transcript-failed = La transcription n'a pas pu être écrite et s'est arrêtée : { $reason }
 ui-transcript-header = ===== Session démarrée { $started } | { $protocol } | hôte { $host } | { $title } =====
 ui-transcript-footer = ===== Session terminée { $ended } | durée { $duration } =====
+
+## Enregistrement de session (.cast), comme l'enregistreur asciinema du C#.
+ui-tab-menu-start-cast = Enregistrer la session (.cast)
+ui-tab-menu-stop-cast = Arrêter l'enregistrement et exporter...
+ui-tab-menu-export-cast = Exporter le dernier enregistrement...
+ui-cast-export-title = Masquer les secrets dans l'enregistrement .cast ?
+ui-cast-export-message = Exporter l'enregistrement asciinema (.cast) avec les secrets détectés (jetons, mots de passe, clés privées) masqués, ou non masqués ? Annuler ou Échap abandonne l'enregistrement sans l'exporter.
+ui-cast-export-message-kept = Exporter le dernier enregistrement asciinema (.cast) avec les secrets détectés (jetons, mots de passe, clés privées) masqués, ou non masqués ? Annuler ou Échap conserve l'enregistrement pour l'exporter plus tard.
+ui-cast-export-best-effort = L'enregistrement contient ce que le serveur a affiché, jamais ce que vous avez tapé. Le masquage est fait au mieux : un secret d'une forme qu'aucune règle ne connaît n'est pas masqué. Relisez un fichier masqué avant de le partager.
+ui-cast-export-truncated = L'enregistrement a atteint sa limite de taille et s'arrête à ce point.
+ui-cast-export-working = Préparation de l'enregistrement...
+ui-cast-export-mask = Masquer les secrets
+ui-cast-export-unmasked = Exporter sans masquer
+ui-cast-export-save-title = Enregistrer la session
+ui-cast-export-filter = asciinema v2 (*.cast)
+ui-status-cast-started = Enregistrement de la session (.cast) en cours...
+ui-status-cast-empty = L'enregistrement était vide, il n'a donc pas été conservé.
+ui-status-cast-kept = Un enregistrement a été conservé. Utilisez "Exporter le dernier enregistrement" dans le menu d'un onglet.
+ui-status-cast-saved = Enregistrement sauvegardé dans { $path } ({ $events ->
+    [one] { $events } événement
+   *[other] { $events } événements
+}).
+ui-status-cast-cancelled = Export annulé ; le dernier enregistrement est toujours conservé.
+ui-status-cast-refused = Export refusé : la règle de masquage "{ $rule }" a pris trop de temps. Rien n'a été écrit et l'enregistrement est conservé.
+ui-status-cast-too-large = L'enregistrement est trop long pour être masqué, rien n'a donc été écrit. Il est conservé : exportez-le sans masquer si vous l'acceptez.
+ui-status-cast-failed = L'enregistrement n'a pas pu être sauvegardé : { $reason }. Il est conservé.
+ui-status-cast-not-prepared = L'enregistrement n'a pas pu être préparé. Il est conservé.
 ui-settings-session-logging = Journalisation des sessions
 ui-settings-ssh-auto-reconnect = Reconnexion auto SSH
 ui-settings-ssh-auto-reconnect-description = Tente automatiquement de rétablir une session SSH déconnectée. Désactivé par défaut.

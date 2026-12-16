@@ -77,6 +77,7 @@ mod auto_reconnect;
 mod broadcast;
 mod bulk_edit;
 mod bulk_password;
+mod cast_recording;
 mod citrix_import;
 mod citrix_launch;
 mod command_capture;
@@ -173,6 +174,9 @@ pub use auto_reconnect::Retry;
 pub use broadcast::BroadcastMessage;
 pub use bulk_edit::{BulkField, BulkRefusal};
 pub use bulk_password::{BulkPasswordRefusal, BulkPasswordSkips, bulk_password_refusal};
+pub use cast_recording::{
+    CastChoice, CastEffect, CastExport, CastMessage, CastNotice, CastSaved, CastStage,
+};
 pub use citrix_import::CitrixImportOutcome;
 pub use command_capture::{
     CapturedCommand, LINUX_LINE_SEPARATOR, WINDOWS_LINE_SEPARATOR, capture_platform,
@@ -556,6 +560,8 @@ pub enum Message {
     Share(ShareMessage),
     /// Something about "Copy output, secrets masked".
     MaskedCopy(MaskedCopyMessage),
+    /// Something about recording a session as a `.cast` file.
+    Cast(CastMessage),
     /// Keep the selection of a session of text for the command library, as the C#
     /// "Save selection to Command Library": the window then opens the library on it.
     CaptureCommand(TabId),
@@ -1113,6 +1119,7 @@ impl fmt::Debug for Message {
             Self::Tunnel(message) => write!(f, "Tunnel({message:?})"),
             Self::Share(message) => write!(f, "Share({message:?})"),
             Self::MaskedCopy(message) => write!(f, "MaskedCopy({message:?})"),
+            Self::Cast(message) => write!(f, "Cast({message:?})"),
             Self::CaptureCommand(tab) => write!(f, "CaptureCommand({})", tab.value()),
             Self::Scheduled(_) => f.write_str("Scheduled"),
             Self::SelectTab(tab) => write!(f, "SelectTab({})", tab.value()),
@@ -1479,6 +1486,8 @@ pub enum Effect {
         /// What it is asked to do.
         options: heimdall_core::redaction::RedactionOptions,
     },
+    /// Serialize or save a `.cast` recording.
+    Cast(CastEffect),
     /// Put text on the clipboard.
     WriteClipboard(String),
     /// Put a secret on the clipboard, kept out of the clipboard history, the cloud clipboard
@@ -2070,6 +2079,7 @@ impl fmt::Debug for Effect {
             Self::Answer { question, answer } => {
                 write!(f, "Answer({}, {answer:?})", question.value())
             }
+            Self::Cast(effect) => write!(f, "{effect:?}"),
             Self::WriteClipboard(_) => f.write_str("WriteClipboard(..)"),
             Self::WriteSensitiveClipboard { .. } => f.write_str("WriteSensitiveClipboard(..)"),
             Self::Redact { run, text, .. } => write!(f, "Redact({run}, {} bytes)", text.len()),
@@ -2340,6 +2350,8 @@ pub struct Tab {
     pub find_found: Option<heimdall_term::Found>,
     /// The transcript it keeps, while it keeps one.
     pub transcript: Option<Transcript>,
+    /// The `.cast` recording it makes, while it makes one.
+    pub cast: Option<heimdall_core::cast::CastRecorder>,
     /// Its server health panel, for an SSH shell.
     pub health: crate::server_health::HealthPane,
     /// Connection state.
@@ -2584,6 +2596,7 @@ impl Tab {
             find_missed: false,
             find_found: None,
             transcript: None,
+            cast: None,
             health: crate::server_health::HealthPane::default(),
             pinned: false,
             tunnels_panel: None,
@@ -2902,6 +2915,8 @@ pub enum Dialog {
     ShareFolder(Box<crate::share::ShareForm>),
     /// "Copy output, secrets masked": the masked text of a terminal, for review.
     MaskedCopy(Box<MaskedCopy>),
+    /// "Mask secrets in .cast recording?": the export of a recording.
+    CastExport(Box<CastExport>),
     /// The share started: its warning, URL and `curl` command.
     ShareStarted,
     /// The dialog adding or editing a scheduled connection, as filled.
@@ -3622,6 +3637,11 @@ pub struct App {
     split_layouts: heimdall_core::split_layouts::SplitLayouts,
     /// The transcripts' first and last lines, as the window words them.
     transcript_lines: Option<TranscriptLines>,
+    /// The last `.cast` recording kept, for "Export the last recording".
+    kept_cast: Option<cast_recording::KeptCast>,
+    /// The numbers of the recordings kept and of the serializations asked.
+    cast_serial: u64,
+    cast_run: u64,
     /// The folder the connection history is written in, when the window has one.
     connection_history: Option<PathBuf>,
     /// Broadcast input: on or off, and the tabs marked.
@@ -3749,6 +3769,9 @@ impl App {
             files_state,
             split_layouts,
             transcript_lines: None,
+            kept_cast: None,
+            cast_serial: 0,
+            cast_run: 0,
             connection_history: None,
             broadcast: broadcast::Broadcast::default(),
             viewport: config.initial_grid,
@@ -4052,6 +4075,7 @@ impl App {
             Message::Tunnel(message) => self.tunnel_message(message),
             Message::Share(message) => self.share_message(message),
             Message::MaskedCopy(message) => self.masked_copy_message(message),
+            Message::Cast(message) => self.cast_message(message),
             Message::CaptureCommand(tab) => {
                 self.capture_command(tab);
                 Vec::new()
@@ -4413,6 +4437,7 @@ impl App {
             }) => effects = self.sudo_mode_off(tab),
             // "Don't restore": answered, the snapshot goes.
             Some(Dialog::RestoreSessions(_)) => self.forget_snapshot(),
+            Some(Dialog::CastExport(export)) => self.cast_export_dismissed(&export),
             // Closed: the sweep stops, its probes and programs with it.
             Some(Dialog::NetworkScan(_)) => {
                 self.dialog = None;
@@ -4586,6 +4611,7 @@ impl App {
         }
         if let ConnectionEvent::Output(bytes) = &event {
             self.record(tab_id, bytes);
+            self.record_cast(tab_id, bytes);
             self.read_winrm_output(tab_id, bytes);
         }
         let was_connected = self
@@ -4616,6 +4642,7 @@ impl App {
             tab.time_session(was_connected, Instant::now());
         }
         self.follow_transcript(tab_id, was_connected);
+        self.follow_cast(tab_id);
         if !was_connected {
             self.note_recent(tab_id);
         }
@@ -5062,6 +5089,9 @@ impl App {
         }
         // The grid follows the drawing at once; the server is told after, coalesced.
         let grid = tab.terminal.resize(grid);
+        if let Some(cast) = tab.cast.as_mut() {
+            cast.write_resize(grid.cols, grid.rows);
+        }
         if let Some(sink) = &tab.sink {
             let _ = sink.resize(terminal_size(grid, Some(cell)));
         }
@@ -5329,6 +5359,9 @@ impl App {
         if let Some(Dialog::MaskedCopy(_)) = &self.dialog {
             return self.confirm_masked_copy();
         }
+        if let Some(Dialog::CastExport(_)) = &self.dialog {
+            return self.confirm_cast_export();
+        }
         let effects = self.confirm_open_dialog();
         // A transfer's question waits for any other to be answered.
         self.ask_next_conflicts();
@@ -5568,6 +5601,8 @@ impl App {
                 | Dialog::NewTunnel(_)
                 | Dialog::ShareFolder(_)
                 | Dialog::MaskedCopy(_)
+                // Confirmed before: see `confirm_dialog`.
+                | Dialog::CastExport(_)
                 // Its button only closes the dialog: the share goes on.
                 | Dialog::ShareStarted
                 | Dialog::TunnelHostKey { .. },
