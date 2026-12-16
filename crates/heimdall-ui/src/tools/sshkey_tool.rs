@@ -210,7 +210,7 @@ impl Outcome {
                         SshSave::Public => engine::write_public_key(&path, &content),
                         SshSave::Private => engine::write_private_key(&path, &content),
                     }
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| save_failure_text(&error))
                 },
                 move |written| {
                     send(SshKeyMessage::Saved(
@@ -220,6 +220,17 @@ impl Outcome {
             ),
         }
     }
+}
+
+/// The fixed sentence for a key file that could not be written; the system's code goes to the
+/// log, its text never to the screen, as it can name a folder under the user profile.
+fn save_failure_text(error: &std::io::Error) -> String {
+    log::warn!(
+        "ssh key tool: write failed: {:?} (code {:?})",
+        error.kind(),
+        error.raw_os_error()
+    );
+    crate::texts::file_failure(error)
 }
 
 /// What the line under the button says.
@@ -552,6 +563,13 @@ mod tests {
             !shown.contains("s3cret") && !shown.contains("PRIVATE"),
             "{shown}"
         );
+    }
+
+    #[test]
+    fn a_key_file_that_cannot_be_written_shows_a_fixed_sentence() {
+        let shown = save_failure_text(&std::io::Error::other("cannot open /home/jdoe/.ssh/id"));
+        assert!(!shown.is_empty());
+        assert!(!shown.contains("jdoe") && !shown.contains("cannot open"), "{shown}");
     }
 
     fn made(pane: &mut SshKeyPane) {

@@ -113,6 +113,17 @@ enum Status {
     WriteFailed(String),
 }
 
+/// The fixed sentence for a failed file operation, `operation` named in the log with the kind
+/// and the system code of `error`, never its text (`FileFailureText`, `NotesToolViewModel`).
+fn failure_text(operation: &str, error: &std::io::Error) -> String {
+    log::warn!(
+        "notes: {operation} failed: {:?} (code {:?})",
+        error.kind(),
+        error.raw_os_error()
+    );
+    crate::texts::file_failure(error)
+}
+
 /// What waits for the changes of the note shown to be written: they could not be, and going
 /// on would lose them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,7 +192,7 @@ impl NotesPane {
         };
         match notes_storage::list_notes(dir) {
             Ok(notes) => self.notes = notes,
-            Err(error) => self.status = Status::ListFailed(error.to_string()),
+            Err(error) => self.status = Status::ListFailed(failure_text("list", &error)),
         }
     }
 
@@ -354,7 +365,7 @@ impl NotesPane {
                 true
             }
             Err(error) => {
-                self.status = Status::WriteFailed(error.to_string());
+                self.status = Status::WriteFailed(failure_text("write", &error));
                 false
             }
         }
@@ -376,7 +387,7 @@ impl NotesPane {
                 self.search.clear();
                 self.show(&path);
             }
-            Err(error) => self.status = Status::WriteFailed(error.to_string()),
+            Err(error) => self.status = Status::WriteFailed(failure_text("write", &error)),
         }
     }
 
@@ -394,7 +405,7 @@ impl NotesPane {
         match notes_storage::delete_note(&path) {
             Ok(()) => self.notes.retain(|note| note.path != path),
             Err(error) => {
-                self.status = Status::WriteFailed(error.to_string());
+                self.status = Status::WriteFailed(failure_text("write", &error));
                 self.reload();
             }
         }
@@ -713,6 +724,20 @@ mod tests {
         let _ = typed(&mut pane, "mine ");
         unwritable(&a);
         (pane, a, b)
+    }
+
+    #[test]
+    fn a_failure_is_shown_as_a_fixed_sentence_without_the_path_or_the_system_text() {
+        let secret = "/home/jdoe/notes/a.md";
+        let error = std::io::Error::other(format!("cannot write {secret}"));
+        let mut pane = NotesPane::new(Some(PathBuf::from("/nowhere-heimdall-test")));
+        pane.status = Status::WriteFailed(failure_text("write", &error));
+        let (shown, is_error) = pane.status_text().expect("a status");
+        assert!(is_error);
+        assert!(
+            !shown.contains("jdoe") && !shown.contains("cannot write"),
+            "{shown}"
+        );
     }
 
     #[test]
