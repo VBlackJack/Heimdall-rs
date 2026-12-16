@@ -159,15 +159,17 @@ fn shown(value: Option<&SettingValue>) -> String {
         Some(SettingValue::Text(text)) if text.trim().is_empty() => {
             fl!("ui-settings-value-empty")
         }
-        Some(SettingValue::Text(text)) => heimdall_app::server_text(text),
+        // Written out whole with every hidden character as a code, as the C#
+        // `MakeVisible`: a value from the file is never rendered raw.
+        Some(SettingValue::Text(text)) => heimdall_app::visible_text(text),
         Some(SettingValue::List(count)) => fl!("ui-settings-value-items", count = (*count)),
         // Tool by tool, as the C# `DescribeFullValue`: what would run, never a count.
         Some(SettingValue::Programs(programs)) => programs
             .iter()
             .map(|shown| {
                 let (name, program) = (
-                    heimdall_app::server_text(&shown.name),
-                    heimdall_app::server_text(&shown.program),
+                    heimdall_app::visible_text(&shown.name),
+                    heimdall_app::visible_text(&shown.program),
                 );
                 if shown.administrator {
                     fl!(
@@ -188,7 +190,7 @@ fn shown(value: Option<&SettingValue>) -> String {
 fn change_line(change: &SettingChange) -> String {
     fl!(
         "ui-dialog-settings-import-line",
-        key = change.key.as_str(),
+        key = heimdall_app::visible_text(&change.key),
         before = shown(change.before.as_ref()),
         after = shown(change.after.as_ref())
     )
@@ -240,17 +242,14 @@ fn sensitive_part(read: &SettingsImport) -> Option<Element<'_, Message>> {
     ))
 }
 
-/// The settings the file holds but does not import, named, the first
-/// [`MAX_IGNORED_SHOWN`] of them; `None` when there is none.
-fn ignored_part(read: &SettingsImport) -> Option<Element<'_, Message>> {
-    if read.ignored.is_empty() {
-        return None;
-    }
+/// The names of the settings not imported as the preview lists them: the first
+/// [`MAX_IGNORED_SHOWN`], each with its hidden characters written out, then how many more.
+fn ignored_names(read: &SettingsImport) -> String {
     let mut names = read
         .ignored
         .iter()
         .take(MAX_IGNORED_SHOWN)
-        .map(|name| heimdall_app::server_text(name))
+        .map(|name| heimdall_app::visible_text(name))
         .collect::<Vec<_>>()
         .join(LIST_SEPARATOR);
     let rest = read.ignored.len().saturating_sub(MAX_IGNORED_SHOWN);
@@ -258,6 +257,16 @@ fn ignored_part(read: &SettingsImport) -> Option<Element<'_, Message>> {
         names.push_str(LIST_SEPARATOR);
         names.push_str(&fl!("ui-dialog-settings-import-more", count = rest));
     }
+    names
+}
+
+/// The settings the file holds but does not import, named, the first
+/// [`MAX_IGNORED_SHOWN`] of them; `None` when there is none.
+fn ignored_part(read: &SettingsImport) -> Option<Element<'_, Message>> {
+    if read.ignored.is_empty() {
+        return None;
+    }
+    let names = ignored_names(read);
     Some(
         column![
             dialog_parts::note(fl!(
@@ -308,4 +317,58 @@ pub fn export_question<'a>(count: usize) -> Element<'a, Message> {
         fl!("ui-dialog-settings-export-without"),
         fl!("ui-dialog-settings-export-with"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use heimdall_core::settings::ProgramShown;
+
+    /// A bidi override, a zero-width space and a control character, as a file could hold them.
+    const HIDDEN: &str = "a\u{202E}b\u{200B}c\u{0007}d";
+    const HIDDEN_SHOWN: &str = "a\\u{202E}b\\u{200B}c\\u{0007}d";
+
+    fn change(key: &str, after: SettingValue) -> SettingChange {
+        SettingChange {
+            key: key.to_owned(),
+            before: None,
+            after: Some(after),
+            sensitivity: None,
+        }
+    }
+
+    #[test]
+    fn a_text_value_from_the_file_shows_its_hidden_characters_as_codes() {
+        let value = SettingValue::Text(HIDDEN.to_owned());
+        assert_eq!(shown(Some(&value)), HIDDEN_SHOWN);
+    }
+
+    #[test]
+    fn a_tool_name_and_program_from_the_file_show_their_hidden_characters() {
+        let value = SettingValue::Programs(vec![ProgramShown {
+            name: HIDDEN.to_owned(),
+            program: HIDDEN.to_owned(),
+            administrator: false,
+        }]);
+        let line = shown(Some(&value));
+        assert_eq!(line.matches(HIDDEN_SHOWN).count(), 2, "{line}");
+        assert!(!line.contains('\u{202E}') && !line.contains('\u{200B}'));
+    }
+
+    #[test]
+    fn a_setting_name_from_the_file_shows_its_hidden_characters() {
+        let line = change_line(&change(HIDDEN, SettingValue::Flag(true)));
+        assert!(line.contains(HIDDEN_SHOWN), "{line}");
+        assert!(!line.contains('\u{202E}') && !line.contains('\u{0007}'));
+    }
+
+    #[test]
+    fn an_ignored_setting_name_shows_its_hidden_characters() {
+        let read = SettingsImport {
+            settings: heimdall_core::settings::Settings::default(),
+            changes: Vec::new(),
+            ignored: vec![HIDDEN.to_owned()],
+        };
+        assert_eq!(ignored_names(&read), HIDDEN_SHOWN);
+    }
 }
