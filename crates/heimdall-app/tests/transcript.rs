@@ -369,3 +369,21 @@ fn a_link_named_as_a_transcript_is_never_followed_nor_removed() {
     assert!(link.symlink_metadata().is_ok(), "the link stays");
     assert!(target.exists(), "what it points to stays");
 }
+
+#[test]
+fn text_a_failed_rollover_could_not_write_is_written_with_the_next_chunk() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut transcript =
+        Transcript::start(dir.path(), &context("web.lab"), None, 16).expect("started");
+    let first = transcript.path().to_owned();
+    transcript.write(b"0123456789").expect("first chunk");
+    // A folder where the continuation belongs: the rollover cannot open it.
+    let second = first.with_extension("1.log");
+    std::fs::create_dir(&second).expect("blocker");
+    assert!(transcript.write(b"abcdefghij").is_err());
+    std::fs::remove_dir(&second).expect("unblock");
+    transcript.write(b"KLM").expect("retried");
+    drop(transcript);
+    assert_eq!(read(&first), "0123456789");
+    assert_eq!(read(&second), "abcdefghijKLM");
+}

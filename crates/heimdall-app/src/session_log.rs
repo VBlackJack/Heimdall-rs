@@ -39,7 +39,7 @@
 //! user chose allows. A file that cannot be restricted is not written: the line is dropped,
 //! said once in the diagnostics log, and the next one tries again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write as _};
@@ -78,6 +78,10 @@ const WRITER_THREAD: &str = "session-logs";
 
 /// Nanoseconds in one tick of the C# round-trip time format.
 const NANOS_PER_TICK: u32 = 100;
+
+/// How much unwritten text a log keeps, as a multiple of its size cap, while the disk
+/// refuses it (`PendingBufferFactor`, `SessionLogService.cs`). Past this the oldest lines go.
+const PENDING_BUFFER_FACTOR: u64 = 4;
 
 /// A session's connect or disconnect, as the C# `SessionEventKind` names it in the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -473,6 +477,11 @@ struct LogFile {
     /// Bytes in the file written.
     written: u64,
     file: Option<BufWriter<File>>,
+    /// Lines not written yet: kept after a failed write and tried again with the next line
+    /// (`cf3ba49d`, `SessionLogService.cs`), within `PENDING_BUFFER_FACTOR` times the cap.
+    pending: VecDeque<String>,
+    /// Bytes held in `pending`.
+    pending_bytes: u64,
     /// A failure was logged: the next ones are not.
     failed: bool,
 }
@@ -485,6 +494,8 @@ impl LogFile {
             part: None,
             written: 0,
             file: None,
+            pending: VecDeque::new(),
+            pending_bytes: 0,
             failed: false,
         }
     }
@@ -503,18 +514,49 @@ impl LogFile {
             .with_file_name(format!("{stem}.{part}.{EXTENSION}"))
     }
 
-    /// Adds `line` and a line end; a failure drops it, said once in the diagnostics log.
+    /// Adds `line` and a line end. A failure keeps it, and what was waiting before it, for
+    /// the next call, said once in the diagnostics log.
     fn append(&mut self, line: &str) {
-        if let Err(error) = self.try_append(line) {
-            // Opened again for the next line.
-            self.file = None;
-            if !self.failed {
-                self.failed = true;
-                log::warn!(
-                    "a line of {} could not be written: {error}",
-                    self.first.display()
-                );
+        self.hold(line);
+        self.write_pending();
+    }
+
+    /// Queues `line`; the oldest lines go once the buffer passes its bound.
+    fn hold(&mut self, line: &str) {
+        let bound = self.max_bytes.saturating_mul(PENDING_BUFFER_FACTOR);
+        self.pending_bytes = self
+            .pending_bytes
+            .saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
+        self.pending.push_back(line.to_owned());
+        while self.pending_bytes > bound && self.pending.len() > 1 {
+            if let Some(dropped) = self.pending.pop_front() {
+                self.pending_bytes = self
+                    .pending_bytes
+                    .saturating_sub(u64::try_from(dropped.len()).unwrap_or(u64::MAX));
             }
+        }
+    }
+
+    /// Writes the waiting lines in order, each one off the queue only once it is flushed.
+    fn write_pending(&mut self) {
+        while let Some(line) = self.pending.front().cloned() {
+            if let Err(error) = self.try_append(&line) {
+                // Opened again for the next attempt.
+                self.file = None;
+                if !self.failed {
+                    self.failed = true;
+                    log::warn!(
+                        "a line of {} could not be written: {error}",
+                        self.first.display()
+                    );
+                }
+                return;
+            }
+            self.pending.pop_front();
+            self.pending_bytes = self
+                .pending_bytes
+                .saturating_sub(u64::try_from(line.len()).unwrap_or(u64::MAX));
+            self.failed = false;
         }
     }
 
@@ -546,6 +588,8 @@ impl LogFile {
         if let Some(file) = self.file.as_mut() {
             file.write_all(line.as_bytes())?;
             file.write_all(LINE_END.as_bytes())?;
+            // Flushed with the line: a failure here keeps the line in the queue.
+            file.flush()?;
         }
         self.written = self.written.saturating_add(bytes);
         Ok(())
@@ -993,6 +1037,37 @@ mod tests {
         );
         let parsed: serde_json::Value = serde_json::from_str(&line).expect("JSON");
         assert_eq!(parsed["remotePath"], path);
+    }
+
+    #[test]
+    fn a_failed_write_keeps_its_line_for_the_next_write() {
+        let folder = tempfile::tempdir().expect("folder");
+        // A file where the log's folder should be: the first write cannot succeed.
+        let blocker = folder.path().join("blocked");
+        std::fs::write(&blocker, b"x").expect("blocker");
+        let mut log = super::LogFile::new(blocker.join("a.log"), 1024);
+        log.append("first");
+        assert_eq!(log.pending.len(), 1);
+        std::fs::remove_file(&blocker).expect("unblock");
+        log.append("second");
+        assert!(log.pending.is_empty());
+        let text = std::fs::read_to_string(blocker.join("a.log")).expect("log");
+        assert_eq!(text.lines().collect::<Vec<_>>(), ["first", "second"]);
+    }
+
+    #[test]
+    fn the_lines_kept_after_a_failure_are_bounded_and_the_oldest_go_first() {
+        let folder = tempfile::tempdir().expect("folder");
+        let blocker = folder.path().join("blocked");
+        std::fs::write(&blocker, b"x").expect("blocker");
+        let mut log = super::LogFile::new(blocker.join("a.log"), 10);
+        for index in 0..20 {
+            log.append(&format!("line-{index:02}"));
+        }
+        // 4 x 10 bytes at 7 bytes a line.
+        assert_eq!(log.pending.len(), 5);
+        assert_eq!(log.pending.back().map(String::as_str), Some("line-19"));
+        assert_eq!(log.pending.front().map(String::as_str), Some("line-15"));
     }
 
     #[test]

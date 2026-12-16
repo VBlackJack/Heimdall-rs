@@ -57,6 +57,10 @@ const NOT_IN_NAMES: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
 /// that does not open with it was not written here, whatever its name.
 pub const HEADER_MARKER: &str = "=====";
 
+/// How much unwritten text is kept, as a multiple of the size cap, while the disk refuses it
+/// (`PendingBufferFactor`, `SessionLogService.cs`).
+const PENDING_BUFFER_FACTOR: u64 = 4;
+
 /// The byte order mark a file written by another tool may open with, before its text.
 const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 
@@ -113,6 +117,8 @@ pub struct Transcript {
     lines: Option<TranscriptLines>,
     /// Its footer is written: nothing more goes in.
     finished: bool,
+    /// Text a failed write left, tried again with the next.
+    pending: String,
 }
 
 impl Transcript {
@@ -142,6 +148,7 @@ impl Transcript {
             max_bytes,
             lines: lines.cloned(),
             finished: false,
+            pending: String::new(),
         };
         if let Some(lines) = lines {
             transcript.put(&format!("{}{NEWLINE}", (lines.header)(context)))?;
@@ -186,20 +193,44 @@ impl Transcript {
     }
 
     /// Writes `text`, continuing in a new file first when it would pass the cap; a chunk
-    /// larger than the cap fills a file of its own.
+    /// larger than the cap fills a file of its own. A failed write keeps the text, with what
+    /// was waiting before it, for the next call (`cf3ba49d`, `SessionLogService.cs`).
     fn put(&mut self, text: &str) -> io::Result<()> {
         if text.is_empty() {
             return Ok(());
         }
-        let size = u64::try_from(text.len()).unwrap_or(u64::MAX);
-        if self.written > 0 && self.written.saturating_add(size) > self.max_bytes {
-            self.part += 1;
-            let path = PathBuf::from(format!("{}.{}.{EXTENSION}", self.stem.display(), self.part));
-            self.file = open(&path, false)?;
-            self.written = self.file.metadata()?.len();
+        self.pending.push_str(text);
+        // Past the bound the oldest text goes, from a character boundary.
+        let bound = usize::try_from(self.max_bytes.saturating_mul(PENDING_BUFFER_FACTOR))
+            .unwrap_or(usize::MAX);
+        if self.pending.len() > bound {
+            let mut cut = self.pending.len() - bound;
+            while !self.pending.is_char_boundary(cut) {
+                cut += 1;
+            }
+            self.pending.drain(..cut);
         }
-        self.file.write_all(text.as_bytes())?;
+        self.write_pending()
+    }
+
+    /// Writes what is waiting; it stays waiting until the file has taken it.
+    fn write_pending(&mut self) -> io::Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let size = u64::try_from(self.pending.len()).unwrap_or(u64::MAX);
+        if self.written > 0 && self.written.saturating_add(size) > self.max_bytes {
+            let part = self.part + 1;
+            let path = PathBuf::from(format!("{}.{part}.{EXTENSION}", self.stem.display()));
+            // The continuation counts only once it is open: a retry opens it again.
+            let file = open(&path, false)?;
+            self.written = file.metadata()?.len();
+            self.file = file;
+            self.part = part;
+        }
+        self.file.write_all(self.pending.as_bytes())?;
         self.written += size;
+        self.pending.clear();
         Ok(())
     }
 }
