@@ -273,6 +273,29 @@ pub enum FilesMessage {
         /// It differs.
         dirty: bool,
     },
+    /// The integrated editor's text was left alone for a few seconds while it differs from
+    /// the file's: kept sealed on disk.
+    EditorSealDue {
+        /// Tab.
+        tab: TabId,
+        /// The editor.
+        id: crate::ids::EditorId,
+        /// The text.
+        text: String,
+    },
+    /// The texts of the integrated editors not saved, handed over just before a lock that
+    /// seals them.
+    EditorTexts {
+        /// Tab, editor and text of each.
+        texts: Vec<(TabId, crate::ids::EditorId, String)>,
+    },
+    /// The integrated editor was opened from a copy kept sealed: its text is the copy's.
+    EditorRecovered {
+        /// Tab.
+        tab: TabId,
+        /// The editor.
+        id: crate::ids::EditorId,
+    },
     /// Save the integrated editor's text.
     EditorSave {
         /// Tab.
@@ -765,6 +788,9 @@ impl std::fmt::Debug for FilesMessage {
             Self::EditorChanged { tab, dirty, .. } => {
                 write!(f, "EditorChanged({}, {dirty})", tab.value())
             }
+            Self::EditorSealDue { tab, .. } => write!(f, "EditorSealDue({})", tab.value()),
+            Self::EditorTexts { texts } => write!(f, "EditorTexts({})", texts.len()),
+            Self::EditorRecovered { tab, .. } => write!(f, "EditorRecovered({})", tab.value()),
             Self::EditorSave { tab, overwrite, .. } => {
                 write!(f, "EditorSave({}, {overwrite})", tab.value())
             }

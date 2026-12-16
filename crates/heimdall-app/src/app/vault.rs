@@ -562,6 +562,46 @@ impl VaultState {
         self.system.remove(&vault_hello::entry_name(&self.path))
     }
 
+    /// Whether nothing keeps a secret: no master password, and no credential store.
+    pub(super) fn keeps_nothing(&self) -> bool {
+        !self.exists() && !self.system.available()
+    }
+
+    /// The key the copies of the integrated editor's unsaved text are sealed under, in the
+    /// vault when a master password is set and in the system's store otherwise; made on
+    /// first use when `create`.
+    pub(super) fn draft_key(&mut self, create: bool) -> super::recovered_edits::DraftKey {
+        use super::recovered_edits::DraftKey;
+        use crate::recovered_edit::KEY_ENTRY;
+        if self.keeps_nothing() {
+            return DraftKey::NoStore;
+        }
+        match self.read_checked(KEY_ENTRY) {
+            Err(error) => {
+                log::warn!("the key of the recovered edits could not be read: {error}");
+                DraftKey::Failed
+            }
+            Ok(Some(bytes)) => match sealvault::aead::Key::from_slice(&bytes) {
+                Ok(key) => DraftKey::Ready(key),
+                Err(_) => DraftKey::Failed,
+            },
+            Ok(None) if !create => DraftKey::Missing,
+            Ok(None) => {
+                let Ok(key) = sealvault::random::secret_key::<{ sealvault::aead::KEY_LEN }>()
+                else {
+                    return DraftKey::Failed;
+                };
+                match self.write(KEY_ENTRY, Some(key.as_bytes())) {
+                    Ok(()) => DraftKey::Ready(key),
+                    Err(error) => {
+                        log::warn!("the key of the recovered edits could not be kept: {error}");
+                        DraftKey::Failed
+                    }
+                }
+            }
+        }
+    }
+
     /// Whether passwords can be read and saved now.
     pub(super) fn usable(&self) -> bool {
         if self.exists() {
@@ -1218,6 +1258,9 @@ impl App {
             )
             .collect();
         names.extend(self.shared_password_entries());
+        // The key of the recovered edits moves with the passwords, into the vault being
+        // made and back out of it.
+        names.push(crate::recovered_edit::KEY_ENTRY.to_owned());
         names
     }
 
@@ -1229,9 +1272,13 @@ impl App {
         if self.vault_status() != VaultStatus::Open {
             return;
         }
+        // The text not saved is sealed first: the vault holds the key, and the sessions hold
+        // the editors.
+        self.seal_dirty_editors();
         self.vault.open = None;
         if self.settings.disconnect_on_lock {
             self.close_all_for_lock();
+            self.keep_closed_drafts();
         }
         // Whoever unlocks it finds nothing of what was closed before, as nothing of the
         // sessions shown is drawn behind the lock screen.

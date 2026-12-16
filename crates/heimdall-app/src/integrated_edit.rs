@@ -73,6 +73,12 @@ pub enum EditorNotice {
     SessionEnded,
     /// The save failed.
     Failed(FilesError),
+    /// Nothing can keep a copy of the unsaved text, were this application to end: no
+    /// credential store, no master password. Said once.
+    NoRecoveryCopy,
+    /// The text was put back from a copy kept sealed; the server's file may have changed
+    /// since, and is written over by a save.
+    Recovered,
 }
 
 /// A server's file read for the editor.

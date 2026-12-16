@@ -2137,6 +2137,8 @@ ui-editor-notice-unencodable = Not saved: the character at line { $line }, colum
 ui-editor-notice-save-running = The save is still running.
 ui-editor-notice-session-ended = The session ended: your changes are kept. Reconnect to save them.
 ui-editor-notice-failed = Failed to save: { $reason }
+ui-editor-notice-no-recovery-copy = Nothing can keep a copy of this unsaved text if Heimdall ends unexpectedly: there is no system credential store and no master password.
+ui-editor-notice-recovered = Recovered from a copy kept before Heimdall closed. The server's file may have changed since: check it before saving.
 ui-dialog-discard-editor-title = Unsaved Changes
 ui-dialog-discard-editor-body = File has unsaved changes. Close anyway?
 ui-dialog-close-editor-body = The editor on "{ $name }" has unsaved changes. Close and discard them?
@@ -2442,6 +2444,18 @@ ui-restore-missing = Missing server ({ $id })
 ui-restore-files = { $protocol } files
 ui-restore-dont = Don't restore
 ui-restore-selected = Restore selected
+ui-recovered-title = Recovered edits
+ui-recovered-message = These changes were not saved on the server when Heimdall locked or ended. They are kept sealed on this computer for 7 days.
+ui-recovered-saved-at = Kept { $time }
+ui-recovered-unreadable = { $count ->
+    [one] { $count } kept copy could not be read and was deleted.
+   *[other] { $count } kept copies could not be read and were deleted.
+}
+ui-recovered-profile-missing = The server this file came from is no longer in your list: it can only be discarded.
+ui-recovered-restore = Restore
+ui-recovered-discard = Discard
+ui-recovered-discard-all = Discard all
+ui-recovered-close = Decide later
 ui-profile-field-environment = Environment
 ui-profile-environment-none = (None)
 ui-profile-environment-production = Production
