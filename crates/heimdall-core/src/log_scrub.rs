@@ -208,13 +208,14 @@ impl PathMasker {
     pub fn from_environment() -> Self {
         let profile = resolve_profile(
             |name| std::env::var(name).ok(),
-            std::env::home_dir(),
+            crate::paths::home_dir(),
             cfg!(windows),
         );
         let user = env_text(&["USERNAME", "USER"]);
         let short = profile
             .as_deref()
-            .and_then(|profile| short_form_of(profile, &std::env::temp_dir().to_string_lossy()));
+            .zip(crate::paths::temp_dir())
+            .and_then(|(profile, temp)| short_form_of(profile, &temp.to_string_lossy()));
         Self::new(profile.as_deref(), short.as_deref(), user.as_deref())
     }
 
