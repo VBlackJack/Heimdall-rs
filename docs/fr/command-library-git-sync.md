@@ -50,13 +50,18 @@ l'identité publique et l'heure de la suppression.
   avance ne peut pas supprimer pour toujours des modifications plus récentes.
 - Un runbook n'a pas d'horodatage : il n'est supprimé que s'il est tel qu'il était quand le dépôt
   a été d'accord avec lui pour la dernière fois. Un runbook que vous avez modifié ici depuis
-  survit à la suppression, tout comme une action modifiée après la suppression ; l'envoi suivant
-  retire la suppression de `_deleted.json`, si bien qu'aucun autre ordinateur ne supprime la
-  nouvelle copie. Les suppressions ne sont jamais retirées par ancienneté, seulement de cette
-  façon.
+  (son accord enregistré diffère) survit à la suppression, tout comme une action modifiée après la
+  suppression ; l'envoi suivant retire la suppression de `_deleted.json`, si bien qu'aucun autre
+  ordinateur ne supprime la nouvelle copie. Un runbook sans accord enregistré (un ordinateur qui
+  arrive avec une ancienne copie, une sauvegarde restaurée) n'est pas supprimé par la
+  récupération et ne retire jamais une suppression pour les autres. Les suppressions ne sont
+  jamais retirées par ancienneté, seulement de cette façon.
 - Une suppression n'est envoyée qu'une fois : après un envoi qui l'a écrite ou confirmée, elle
   quitte la liste gardée à côté des réglages (le dépôt la détient). Elle y reste tant que le
-  fichier du dépôt n'a pas pu être lu ou dépasserait 4 Mio.
+  fichier du dépôt n'a pas pu être lu ou dépasserait 4 Mio. Dans ce dernier cas, la bibliothèque
+  dit que la liste est pleine : les suppressions faites ici sont conservées et envoyées quand le
+  fichier aura diminué. Vous pouvez démarrer un nouveau dépôt, ou faire réduire le fichier à la
+  main par la personne qui gère le dépôt.
 - Tout client Heimdall-rs qui partage une bibliothèque doit être mis à jour : un client plus
   ancien ignore le fichier et remet les éléments supprimés.
 

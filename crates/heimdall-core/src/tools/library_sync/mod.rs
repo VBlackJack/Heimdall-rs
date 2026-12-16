@@ -173,6 +173,9 @@ pub struct PushOutput {
     /// The remote's `_deleted.json` could not be read: it was left as it is, and the deletes
     /// made here were not added to it.
     pub tombstones_unreadable: bool,
+    /// The deletes would make the repository's `_deleted.json` pass the cap: it was left as it
+    /// is, and the deletes made here are held until it shrinks.
+    pub tombstones_full: bool,
 }
 
 /// The global Git identity of the person.
@@ -333,8 +336,10 @@ pub fn push_with_tombstones(
         remote_deleted = fetched_tombstones(&runner)?;
     }
     fs::write(folder.join(REPOSITORY_FILE), text).map_err(io_failure)?;
-    let (with_tombstones, tombstones_unreadable) =
+    let (with_tombstones, left_alone) =
         write_tombstones(&folder, &remote_deleted, deleted, revivals)?;
+    let tombstones_unreadable = left_alone == LeftAlone::Unreadable;
+    let tombstones_full = left_alone == LeftAlone::Full;
     expect(
         &runner,
         &git::args::stage_files(with_tombstones),
@@ -366,6 +371,7 @@ pub fn push_with_tombstones(
         return Ok(PushOutput {
             pushed: false,
             tombstones_unreadable,
+            tombstones_full,
         });
     }
     let sent = call(
@@ -379,6 +385,7 @@ pub fn push_with_tombstones(
     Ok(PushOutput {
         pushed: true,
         tombstones_unreadable,
+        tombstones_full,
     })
 }
 
@@ -649,19 +656,29 @@ fn has_csharp_layout(runner: &git::Runner<'_>) -> Result<bool, SyncFailure> {
             .any(|name| CSHARP_LAYOUT_FOLDERS.contains(&name.trim())))
 }
 
+/// Why the repository's `_deleted.json` was left as it is, when it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LeftAlone {
+    /// It was not: written, or there was nothing to change.
+    No,
+    /// It cannot be read.
+    Unreadable,
+    /// The union would pass the cap.
+    Full,
+}
+
 /// Writes the repository's `_deleted.json` as the union of the remote's deletes and `deleted`,
 /// less what `revivals` takes back, when that differs from the file as the remote has it (the
 /// clamp of a far-future time counts: it is written, so it does not delete later edits at
-/// every pull). Returns whether the file was written, and whether it was left alone because the
-/// remote's could not be read or the union would pass the cap.
+/// every pull). Returns whether the file was written, and why it was left alone when it was.
 fn write_tombstones(
     folder: &Path,
     remote: &Fetched,
     deleted: &Tombstones,
     revivals: &Revivals,
-) -> Result<(bool, bool), SyncFailure> {
+) -> Result<(bool, LeftAlone), SyncFailure> {
     let (clamped, raw, has_file) = match remote {
-        Fetched::Unreadable => return Ok((false, true)),
+        Fetched::Unreadable => return Ok((false, LeftAlone::Unreadable)),
         Fetched::Absent => (Tombstones::default(), Tombstones::default(), false),
         Fetched::Readable(clamped, raw) => (clamped.clone(), raw.clone(), true),
     };
@@ -671,14 +688,14 @@ fn write_tombstones(
     // Nothing new, or nothing at all: the file stays as the remote has it, whatever its
     // formatting.
     if merged == raw && (has_file || merged.is_empty()) {
-        return Ok((false, false));
+        return Ok((false, LeftAlone::No));
     }
     let text = merged.to_text();
     if u64::try_from(text.len()).map_or(true, |size| size > MAX_TOMBSTONE_FILE_BYTES) {
-        return Ok((false, true));
+        return Ok((false, LeftAlone::Full));
     }
     fs::write(folder.join(TOMBSTONE_FILE), text).map_err(io_failure)?;
-    Ok((true, false))
+    Ok((true, LeftAlone::No))
 }
 
 /// Moves the branch to the last fetch. Nothing is checked out: the files of the folder are not

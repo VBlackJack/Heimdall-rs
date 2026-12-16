@@ -510,6 +510,7 @@ fn every_message_of_the_synchronization_is_translated() {
             pulled: None,
             pushed: Some(false),
             tombstones_unreadable: false,
+            tombstones_full: true,
         },
     ];
     notices.extend(issues.into_iter().map(SyncNotice::Settings));
@@ -658,6 +659,7 @@ fn an_unreadable_tombstone_file_and_the_csharp_layout_are_told() {
         pulled: None,
         pushed: Some(true),
         tombstones_unreadable: true,
+        tombstones_full: false,
     });
     assert!(said.contains("_deleted.json"), "{said}");
 }
@@ -716,6 +718,12 @@ fn the_outbox_is_kept_when_the_push_left_the_repositorys_file_alone_or_failed() 
         Ok(PushOutput {
             pushed: true,
             tombstones_unreadable: true,
+            ..PushOutput::default()
+        }),
+        Ok(PushOutput {
+            pushed: true,
+            tombstones_full: true,
+            ..PushOutput::default()
         }),
         Err(SyncFailure::PushRejected),
     ] {
@@ -886,4 +894,17 @@ fn a_runbook_deleted_here_is_recorded() {
     ));
     let state = SyncState::load(&folder.path().join(SETTINGS_FILE)).expect("state");
     assert!(state.tombstones.deleted_at(RUNBOOK_ID).is_some());
+}
+
+#[test]
+fn a_full_deletes_list_is_told() {
+    let (said, failed) = notice_text(&SyncNotice::Done {
+        pulled: None,
+        pushed: Some(true),
+        tombstones_unreadable: false,
+        tombstones_full: true,
+    });
+    assert!(!failed);
+    assert!(said.contains("4 MiB"), "{said}");
+    assert!(!said.contains("ui-tool-cmdlib-sync"), "{said}");
 }

@@ -1887,6 +1887,11 @@ fn a_repository_with_the_folders_of_the_csharp_is_told() {
     assert!(pulled.text.is_some());
 }
 
+/// What the repository last agreed with: the runbook as it was before the edit.
+fn agreed_with_original() -> BTreeMap<String, u64> {
+    bases_of_runbooks(&[runbook(GONE_B, "Original", "ls -a")])
+}
+
 fn deleted_file_of(remote_parent: &Path) -> String {
     plain_git(
         git::program().expect("git"),
@@ -1915,8 +1920,10 @@ fn what_was_edited_after_its_delete_has_its_tombstone_withdrawn_by_the_push() {
             "Info",
         )]))
         .expect("merge");
-    let revivals = Revivals::of_actions(library.commands())
-        .with_runbooks(&[runbook(GONE_B, "Edited runbook", "ls")], &BTreeMap::new());
+    let revivals = Revivals::of_actions(library.commands()).with_runbooks(
+        &[runbook(GONE_B, "Edited runbook", "ls")],
+        &agreed_with_original(),
+    );
     let written = union_for_push(&remote, &Tombstones::default(), &revivals);
     assert_eq!(written.deleted_at(GONE_A), None, "{a}");
     assert_eq!(written.deleted_at(GONE_B), None);
@@ -1944,7 +1951,7 @@ fn what_was_edited_after_its_delete_has_its_tombstone_withdrawn_by_the_push() {
 }
 
 #[test]
-fn a_push_withdraws_a_revived_tombstone_from_the_file_and_the_outbox_is_sent_once() {
+fn a_push_withdraws_a_revived_tombstone_from_the_file() {
     let _turn = TURN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1978,8 +1985,10 @@ fn a_push_withdraws_a_revived_tombstone_from_the_file_and_the_outbox_is_sent_onc
     library
         .sync_merge(&file(&[action(GONE_A, "Edited", NEWER, "ls -l", "Info")]))
         .expect("merge");
-    let revivals = Revivals::of_actions(library.commands())
-        .with_runbooks(&[runbook(GONE_B, "Edited runbook", "ls")], &BTreeMap::new());
+    let revivals = Revivals::of_actions(library.commands()).with_runbooks(
+        &[runbook(GONE_B, "Edited runbook", "ls")],
+        &agreed_with_original(),
+    );
     let exported = file(&[action(GONE_A, "Edited", NEWER, "ls -l", "Info")]);
     let sent = push_with_tombstones(
         editor.state.path(),
@@ -2032,6 +2041,10 @@ fn a_far_future_delete_is_clamped_in_the_file_so_it_does_not_delete_later_edits_
     let believed = stored.deleted_at(GONE_A).expect("kept").unix_seconds();
     let now = crate::tools::date_time::Instant::now().unix_seconds();
     assert!(believed <= now + CLOCK_SKEW_SECONDS + 1, "{believed} {now}");
+    // A later push with nothing to add leaves the file byte for byte as it is.
+    let three = file(&[action("a3", "Three", NEWER, "id", "Info")]);
+    assert!(push_from(&local, &three).expect("pushed").pushed);
+    assert_eq!(deleted_file_of(remote_parent.path()), written);
 }
 
 #[test]
@@ -2069,7 +2082,7 @@ fn a_union_that_would_pass_the_cap_is_not_written_and_is_reported() {
         &Revivals::default(),
     )
     .expect("pushed");
-    assert!(sent.pushed && sent.tombstones_unreadable);
+    assert!(sent.pushed && sent.tombstones_full && !sent.tombstones_unreadable);
     assert_eq!(deleted_file_of(remote_parent.path()), big);
 }
 
@@ -2085,5 +2098,58 @@ fn sent_deletes_leave_the_outbox_and_later_ones_stay() {
     assert_eq!(
         outbox.deleted_at(GONE_B),
         Some(instant("2026-10-03T00:00:00Z"))
+    );
+}
+
+#[test]
+fn a_runbook_with_no_base_never_withdraws_a_delete_and_is_not_deleted_by_the_pull() {
+    // A computer that joins with an old copy, or lost its state file: no base.
+    let old = runbook(GONE_B, "Old copy", "ls");
+    let mut remote = Tombstones::default();
+    remote.record(GONE_B, instant("2026-07-01T00:00:00Z"));
+    let revivals = Revivals::default().with_runbooks(std::slice::from_ref(&old), &BTreeMap::new());
+    assert!(
+        union_for_push(&remote, &Tombstones::default(), &revivals)
+            .deleted_at(GONE_B)
+            .is_some()
+    );
+    // The pull does not delete it either: nothing proves it is unedited.
+    let mut store = store_of(&[old]);
+    assert!(apply_runbook_tombstones(&mut store, &remote, &mut BTreeMap::new()).is_empty());
+    assert_eq!(store.runbooks().len(), 1);
+    // A base that differs is an edit: the delete is withdrawn.
+    let edited = runbook(GONE_B, "Edited", "ls -l");
+    let revivals = Revivals::default().with_runbooks(&[edited], &agreed_with_original());
+    assert!(
+        union_for_push(&remote, &Tombstones::default(), &revivals)
+            .deleted_at(GONE_B)
+            .is_none()
+    );
+}
+
+#[test]
+fn an_undated_pulled_action_is_judged_by_its_own_date_not_by_now() {
+    let mut undated = action(GONE_A, "Undated", NEW, "ls", "Info");
+    undated.as_object_mut().expect("object").remove("updatedAt");
+    let text = file(&[undated]);
+    let deleted = one_deleted(GONE_A, "2026-07-01T00:00:00Z");
+    // A delete covers it (no date reads as the oldest): it is not brought in, so it cannot
+    // pass for an edit made after the delete.
+    let mut library = UserLibrary::default();
+    let report = library.sync_merge_with(&text, &deleted).expect("merge");
+    assert_eq!((report.imported, report.updated), (0, 0));
+    assert!(library.commands().is_empty());
+    // With no delete it is taken, and dated now.
+    let report = library.sync_merge(&text).expect("merge");
+    assert_eq!(report.imported, 1);
+    // One dated after its delete is taken.
+    let mut library = UserLibrary::default();
+    let after = file(&[action(GONE_A, "Dated", NEWER, "ls", "Info")]);
+    assert_eq!(
+        library
+            .sync_merge_with(&after, &deleted)
+            .expect("merge")
+            .imported,
+        1
     );
 }

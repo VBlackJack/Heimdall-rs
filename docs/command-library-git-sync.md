@@ -46,12 +46,17 @@ of the delete.
   delete wins. A delete time later than now by more than 5 minutes is brought back to that
   limit, so a clock set far ahead cannot delete newer edits for ever.
 - A runbook has no timestamp: it is deleted only when it is as it was when the repository last
-  agreed with it. A runbook you edited here since survives the delete, and so does an action
-  edited after the delete; the next push withdraws the delete from `_deleted.json`, so no other
-  computer deletes the new copy. Deletes are never removed by age, only withdrawn this way.
+  agreed with it. A runbook you edited here since (its recorded agreement differs) survives the
+  delete, and so does an action edited after the delete; the next push withdraws the delete from
+  `_deleted.json`, so no other computer deletes the new copy. A runbook with no recorded
+  agreement (a computer that joins with an old copy, a restored backup) is not deleted by the
+  pull and never withdraws a delete for the others. Deletes are never removed by age, only
+  withdrawn this way.
 - A delete is sent once: after a push that wrote or confirmed it, it leaves the list kept
   beside the settings (the repository holds it). It stays there while the repository's file
-  could not be read or would pass 4 MiB.
+  could not be read or would pass 4 MiB. In that last case the library says the list is full:
+  the deletes made here are held and sent once the file has shrunk. You can start a new
+  repository, or have the file trimmed by hand by whoever manages the repository.
 - Every Heimdall-rs client that shares a library must be upgraded: an older one ignores the
   file and puts deleted items back.
 

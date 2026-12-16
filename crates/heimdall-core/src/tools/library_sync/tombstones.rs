@@ -253,8 +253,8 @@ impl Tombstones {
 pub struct Revivals {
     /// The exported actions with a date, by identity.
     actions: Vec<(String, Instant)>,
-    /// The exported runbooks that the pull would keep against a delete: no base, or one that
-    /// differs from the digest.
+    /// The exported runbooks that were edited here since the last agreement: a base that differs
+    /// from the digest.
     runbooks: Vec<String>,
 }
 
@@ -277,7 +277,9 @@ impl Revivals {
     }
 
     /// Adds the runbooks of an export that were changed here since the repository last agreed
-    /// with them (`bases`, as [`super::merge`] keeps them).
+    /// with them (`bases`, as [`super::merge`] keeps them): a base exists and differs. A
+    /// runbook with no base (a computer that joins with an old copy, a restored backup, a lost
+    /// state file) proves nothing about an edit and never withdraws a delete for everyone.
     #[must_use]
     pub fn with_runbooks(
         mut self,
@@ -289,7 +291,8 @@ impl Revivals {
                 continue;
             };
             let base = bases.get(&runbook.public_id.replace('-', ""));
-            if base != Some(&super::merge::digest(runbook)) {
+            let digest = super::merge::digest(runbook);
+            if base.is_some_and(|base| *base != digest) {
                 self.runbooks.push(digits);
             }
         }

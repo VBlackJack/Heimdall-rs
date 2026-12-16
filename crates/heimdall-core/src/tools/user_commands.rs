@@ -1870,6 +1870,22 @@ impl UserLibrary {
     ///
     /// [`LibraryError::Format`] or [`LibraryError::TooManyActions`]; the library is untouched.
     pub fn sync_merge(&mut self, json: &str) -> Result<SyncReport, LibraryError> {
+        self.sync_merge_with(json, &Tombstones::default())
+    }
+
+    /// [`Self::sync_merge`], knowing the deletes of the repository: an action of the file that
+    /// a delete covers, judged by the file's own date (none reads as the oldest), is left out.
+    /// It must be judged before it is dated now, or an undated action would pass for an edit
+    /// made after its delete.
+    ///
+    /// # Errors
+    ///
+    /// [`LibraryError::Format`] or [`LibraryError::TooManyActions`]; the library is untouched.
+    pub fn sync_merge_with(
+        &mut self,
+        json: &str,
+        tombstones: &Tombstones,
+    ) -> Result<SyncReport, LibraryError> {
         let actions = Self::parse_actions(json)?;
         if Self::too_many_actions(&actions) {
             return Err(LibraryError::TooManyActions);
@@ -1886,6 +1902,12 @@ impl UserLibrary {
             }
             action.is_user_created = true;
             clamp_future(&mut action);
+            if tombstones
+                .deleted_at(&action.public_id)
+                .is_some_and(|deleted| stamp_of(action.updated_at.as_deref()) <= Some(deleted))
+            {
+                continue;
+            }
             let now = now_text();
             let Some(index) = self.position_of(&action) else {
                 if action.id.is_empty() {

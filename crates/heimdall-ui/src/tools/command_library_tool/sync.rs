@@ -226,6 +226,8 @@ pub enum SyncNotice {
         pushed: Option<bool>,
         /// The push found a `_deleted.json` it could not read and left it as it is.
         tombstones_unreadable: bool,
+        /// The push left the repository's `_deleted.json` alone: it would pass the cap.
+        tombstones_full: bool,
     },
 }
 
@@ -454,6 +456,7 @@ impl CommandLibraryPane {
             pulled: Some(pulled),
             pushed: None,
             tombstones_unreadable: false,
+            tombstones_full: false,
         });
         Outcome::None
     }
@@ -470,7 +473,9 @@ impl CommandLibraryPane {
                 // forgotten here, what was deleted since stays, and everything stays when the
                 // repository's file was left alone.
                 let sent = self.sync.pending_tombstones.take();
-                if let Some(sent) = sent.filter(|_| !output.tombstones_unreadable) {
+                if let Some(sent) =
+                    sent.filter(|_| !output.tombstones_unreadable && !output.tombstones_full)
+                {
                     self.sync.state.tombstones.remove_sent(&sent);
                 }
                 let notice = if self.sync.persist() {
@@ -478,6 +483,7 @@ impl CommandLibraryPane {
                         pulled,
                         pushed: Some(output.pushed),
                         tombstones_unreadable: output.tombstones_unreadable,
+                        tombstones_full: output.tombstones_full,
                     }
                 } else {
                     SyncNotice::StateUnsaved
@@ -530,7 +536,7 @@ impl CommandLibraryPane {
         let report = match &text {
             Some(text) => self
                 .library
-                .sync_merge(text)
+                .sync_merge_with(text, &deleted)
                 .map_err(|error| SyncNotice::File(transfer_error(error)))?,
             None => SyncReport::default(),
         };
@@ -701,15 +707,26 @@ pub(super) fn notice_text(notice: &SyncNotice) -> (String, bool) {
             pulled,
             pushed,
             tombstones_unreadable,
+            tombstones_full,
         } => (
-            done_text(pulled.as_ref(), *pushed, *tombstones_unreadable),
+            done_text(
+                pulled.as_ref(),
+                *pushed,
+                *tombstones_unreadable,
+                *tombstones_full,
+            ),
             false,
         ),
     }
 }
 
 /// What a completed synchronization says: the pull, the push, then what was kept.
-fn done_text(pulled: Option<&Pulled>, pushed: Option<bool>, push_unreadable: bool) -> String {
+fn done_text(
+    pulled: Option<&Pulled>,
+    pushed: Option<bool>,
+    push_unreadable: bool,
+    push_full: bool,
+) -> String {
     let mut lines: Vec<String> = Vec::new();
     if let Some(pulled) = pulled {
         lines.push(if pulled.empty {
@@ -740,6 +757,9 @@ fn done_text(pulled: Option<&Pulled>, pushed: Option<bool>, push_unreadable: boo
     if push_unreadable || pulled.is_some_and(|pulled| pulled.tombstones_unreadable) {
         lines.push(fl!("ui-tool-cmdlib-sync-tombstones-unreadable"));
     }
+    if push_full {
+        lines.push(fl!("ui-tool-cmdlib-sync-tombstones-full"));
+    }
     if pulled.is_some_and(|pulled| pulled.csharp_layout) {
         lines.push(fl!("ui-tool-cmdlib-sync-csharp-layout"));
     }
@@ -766,7 +786,7 @@ fn listed_titles(titles: &[String]) -> String {
     if titles.len() > MAX_LISTED_TITLES {
         let unlisted = titles.len() - MAX_LISTED_TITLES;
         fl!(
-            "ui-tool-cmdlib-sync-kept-local-more",
+            "ui-tool-cmdlib-sync-titles-more",
             titles = listed,
             count = unlisted
         )
