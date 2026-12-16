@@ -256,8 +256,9 @@ impl Transcript {
             dropped: Some(say), ..
         }), true) = (&self.lines, count > 0)
         {
-            self.pending
-                .push_str(&format!("{NEWLINE}{}{NEWLINE}", say(count)));
+            self.pending.push_str(NEWLINE);
+            self.pending.push_str(&say(count));
+            self.pending.push_str(NEWLINE);
         }
     }
 
