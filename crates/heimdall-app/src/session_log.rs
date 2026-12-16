@@ -1128,6 +1128,8 @@ mod tests {
         assert_eq!(log.pending.back().map(String::as_str), Some("line-04"));
         assert_eq!(log.dropped, 15);
         std::fs::remove_file(&blocker).expect("unblock");
+        // One file takes it all.
+        log.max_bytes = 1024;
         log.append("after");
         assert_eq!(log.dropped, 0, "said once");
         let text = std::fs::read_to_string(blocker.join("a.log")).expect("log");

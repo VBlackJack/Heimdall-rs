@@ -235,7 +235,12 @@ impl Transcript {
     fn write_pending(&mut self) -> io::Result<()> {
         // The line saying what was left out goes with the text that waited, once.
         let marker = match (&self.lines, self.dropped) {
-            (Some(TranscriptLines { dropped: Some(say), .. }), count) if count > 0 => {
+            (
+                Some(TranscriptLines {
+                    dropped: Some(say), ..
+                }),
+                count,
+            ) if count > 0 => {
                 format!("{NEWLINE}{}{NEWLINE}", say(count))
             }
             _ => String::new(),

@@ -411,7 +411,10 @@ fn the_text_kept_after_a_failure_is_bounded_the_newest_is_left_out_and_said_once
     let kept = read(&second);
     // The first chunk waited, the second did not fit with it, the third neither.
     assert!(kept.starts_with("0123456789"), "{kept}");
-    assert!(!kept.contains("ABCDEFGHIJ") && !kept.contains("KLMNOPQRST"), "{kept}");
+    assert!(
+        !kept.contains("ABCDEFGHIJ") && !kept.contains("KLMNOPQRST"),
+        "{kept}"
+    );
     assert_eq!(kept.matches("left out 20").count(), 1, "{kept}");
 }
 

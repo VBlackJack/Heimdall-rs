@@ -325,7 +325,16 @@ fn a_quick_connect_session_reopens_as_typed_without_the_password_typed() {
     // What is kept: the target and its options, and nothing else. A profile has no field
     // for a secret; its whole printed form is searched, whatever field it might be in.
     let gestures: Vec<&[ClosedTab]> = app.recently_closed().gestures().collect();
-    let [[ClosedTab::Transient { profile, purpose, shared }]] = gestures.as_slice() else {
+    let [
+        [
+            ClosedTab::Transient {
+                profile,
+                purpose,
+                shared,
+            },
+        ],
+    ] = gestures.as_slice()
+    else {
         panic!("{gestures:?}");
     };
     let TabProfile::Ssh(kept) = profile.as_ref() else {

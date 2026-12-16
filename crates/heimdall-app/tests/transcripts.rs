@@ -445,20 +445,31 @@ fn a_write_that_fails_keeps_the_transcript_on_the_tab_and_the_text_reaches_the_f
     // A folder where the continuation belongs: a chunk past the cap cannot be written.
     let second = first.with_extension("1.log");
     std::fs::create_dir(&second).expect("blocker");
-    let past_the_cap = usize::try_from(heimdall_app::transcript::TRANSCRIPT_MAX_BYTES)
-        .expect("small")
-        + 1;
+    let past_the_cap =
+        usize::try_from(heimdall_app::transcript::TRANSCRIPT_MAX_BYTES).expect("small") + 1;
     event(
         &mut app,
         tab,
         attempt,
         ConnectionEvent::Output(vec![b'a'; past_the_cap]),
     );
-    assert!(recording(&app, tab), "the failure does not end the transcript");
+    assert!(
+        recording(&app, tab),
+        "the failure does not end the transcript"
+    );
     assert_eq!(app.notice(), None, "and says nothing more than the log");
     std::fs::remove_dir(&second).expect("unblock");
-    event(&mut app, tab, attempt, ConnectionEvent::Output(b"bbb".to_vec()));
+    event(
+        &mut app,
+        tab,
+        attempt,
+        ConnectionEvent::Output(b"bbb".to_vec()),
+    );
     assert!(recording(&app, tab));
     let text = read(&second);
-    assert!(text.len() > past_the_cap && text.ends_with("bbb"), "{}", text.len());
+    assert!(
+        text.len() > past_the_cap && text.ends_with("bbb"),
+        "{}",
+        text.len()
+    );
 }

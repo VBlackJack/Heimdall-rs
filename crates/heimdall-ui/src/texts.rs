@@ -880,7 +880,7 @@ impl FileFailure {
 /// The sentence a toolbox status line shows when a file operation fails: the family of the
 /// failure in the user's language, never the system's own text, which can name a folder
 /// under the user profile (`FileFailureText.Describe`). A failure of no known family says
-/// its system error number, as the C# says its type and HResult.
+/// its system error number, as the C# says its type and `HResult`.
 #[must_use]
 pub fn file_failure(error: &std::io::Error) -> String {
     describe_failure(FileFailure::of(error), error)
@@ -914,7 +914,7 @@ mod tests {
     use heimdall_core::import::csharp::SkipReason;
     use heimdall_ssh::AuthMethod;
 
-    use super::{FileFailure, error, file_failure, skip_reason};
+    use super::{FileFailure, error, file_failure, file_failure_named, skip_reason};
 
     #[test]
     fn a_gateway_s_refusal_says_what_the_agents_offered_as_the_csharp() {
@@ -1245,5 +1245,4 @@ mod tests {
             FileFailure::InUse
         );
     }
-
 }
