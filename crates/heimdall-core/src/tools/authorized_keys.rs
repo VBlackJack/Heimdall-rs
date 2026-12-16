@@ -62,6 +62,7 @@ const SYMLINK_REFUSED_MARKER: &str = "HEIMDALL_AK_SYMLINK";
 const NO_AWK_MARKER: &str = "HEIMDALL_AK_NO_AWK";
 const KEY_NOT_FOUND_MARKER: &str = "HEIMDALL_AK_NOT_FOUND";
 const LAST_KEY_REFUSED_MARKER: &str = "HEIMDALL_AK_LAST_KEY";
+const UNSAFE_FILE_MARKER: &str = "HEIMDALL_AK_UNSAFE_FILE";
 const KEY_ADDED_MARKER: &str = "HEIMDALL_AK_ADDED";
 const KEY_EXISTS_MARKER: &str = "HEIMDALL_AK_EXISTS";
 const KEY_REMOVED_MARKER: &str = "HEIMDALL_AK_REMOVED";
@@ -195,6 +196,9 @@ pub enum KeysError {
     SymlinkRefused,
     /// Refused to remove the last remaining key without confirmation.
     LastKeyProtected,
+    /// The file is not one this account can safely replace: not writable, owned by someone
+    /// else, hard-linked elsewhere, or not a regular file. Nothing was changed.
+    UnsafeFile,
     /// The server answered but the command failed; its exit status when it gave one.
     RemoteCommandFailed {
         /// The command's exit status.
@@ -240,6 +244,11 @@ pub struct Mutation {
     pub result: Result<MutationKind, KeysError>,
     /// The list as it is now. Also given for a key that was not found: the view was stale.
     pub list: Option<KeyList>,
+    /// The file the operation was about, as it may be shown (a `%u` stays unexpanded); `None`
+    /// when it did not get as far as one.
+    pub file: Option<String>,
+    /// Where the file list came from, when the operation got as far as resolving it.
+    pub files_source: Option<FilesSource>,
 }
 
 /// What a script run on the server left.
@@ -491,16 +500,17 @@ pub fn is_safe_relative_path(relative: &str) -> bool {
 }
 
 /// The resolver script. It never uses sudo: it asks the plain sshd binary for its effective
-/// settings, with the three connection keys taken from the session, and prints the connection
-/// context first. Fixed text, as the C#.
+/// settings, with the connection keys (user, client address, local address and port) taken from
+/// the session, and prints the connection context first. Fixed text, as the C#.
 const RESOLVE_SCRIPT: &str = concat!(
-    "p=; for c in /usr/sbin/sshd /usr/local/sbin/sshd /sbin/sshd; do [ -x \"$c\" ] && { p=$c; break; }; done; ",
+    "p=; for c in \"$(command -v sshd 2>/dev/null)\" /usr/sbin/sshd /usr/local/sbin/sshd /sbin/sshd; do [ -n \"$c\" ] && [ -x \"$c\" ] && { p=$c; break; }; done; ",
     "u=$(id -un); i=$(id -u); set -- $SSH_CONNECTION; ",
     "printf 'HEIMDALL_AK_CTX\\t%s\\t%s\\t%s\\t%s\\n' \"$HOME\" \"$u\" \"$i\" \"$4\"; ",
-    "case \"$u$1\" in ''|*[!A-Za-z0-9._@:-]*) exit 0;; esac; ",
+    "case \"$u$1$3\" in ''|*[!A-Za-z0-9._@:-]*) exit 0;; esac; ",
+    "case \"$4\" in ''|*[!0-9]*) exit 0;; esac; ",
     "[ -n \"$p\" ] || exit 0; ",
     "t=; command -v timeout >/dev/null 2>&1 && t=\"timeout 10\"; ",
-    "$t \"$p\" -T -C \"user=$u,host=$1,addr=$1\" </dev/null 2>/dev/null | grep -iE '^(authorizedkeysfile|port) '"
+    "$t \"$p\" -T -C \"user=$u,host=$1,addr=$1,laddr=$3,lport=$4\" </dev/null 2>/dev/null | grep -iE '^(authorizedkeysfile|port) '"
 );
 
 /// Turns the output of the resolver script into the file set to inspect. Any answer that is
@@ -728,11 +738,9 @@ fn parse_list_response(
         });
     }
     let count = files.relative_paths.len();
-    // Text before any section marker belongs to the first file.
+    // Text before the first section marker (a banner, say) belongs to no file and is dropped:
+    // a section exists only once its own marker has been read.
     let mut contents: Vec<Option<String>> = vec![None; count];
-    if let Some(first) = contents.first_mut() {
-        *first = Some(String::new());
-    }
     let mut symlinks = vec![false; count];
     let mut unreadable = vec![false; count];
     let mut current = 0_usize;
@@ -846,9 +854,57 @@ pub fn classify_add(
     }
 }
 
+/// The shell text that refuses (marker, exit 1) when a folder on the way to `relative` below
+/// the home is a symbolic link, so no `chmod`, `mkdir`, `mktemp` or `mv` follows it. The home
+/// itself may be a link (`/home` is one on some systems); only the folders under it count.
+fn folder_symlink_guard(relative: &str) -> String {
+    let mut guard = String::new();
+    let mut prefix = String::new();
+    let segments: Vec<&str> = relative.split('/').collect();
+    for segment in &segments[..segments.len().saturating_sub(1)] {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(segment);
+        guard.push_str(&format!(
+            "if [ -L \"$HOME/\"{} ]; then echo {SYMLINK_REFUSED_MARKER}; exit 1; fi; ",
+            shell_quote(&prefix)
+        ));
+    }
+    guard
+}
+
+/// The shell text that refuses (marker, exit 1) a file this account cannot safely replace: not
+/// a regular file, not writable, owned by someone else, or hard-linked elsewhere (a rename
+/// would silently detach the link and a write would change the other name). With
+/// `may_be_missing` a file that does not exist is accepted (an add creates it). POSIX `find`
+/// only, so it also runs on BusyBox.
+fn file_safety_guard(may_be_missing: bool) -> String {
+    let checks = "[ ! -f \"$ak\" ] || [ ! -w \"$ak\" ] \
+         || [ \"$(find \"$ak\" -prune -user \"$(id -u)\" 2>/dev/null)\" != \"$ak\" ] \
+         || [ -n \"$(find \"$ak\" -prune -links +1 2>/dev/null)\" ]";
+    if may_be_missing {
+        format!(
+            "if [ -e \"$ak\" ] && {{ {checks}; }}; then echo {UNSAFE_FILE_MARKER}; exit 1; fi; "
+        )
+    } else {
+        format!("if {checks}; then echo {UNSAFE_FILE_MARKER}; exit 1; fi; ")
+    }
+}
+
+/// The awk check of the add script: succeeds when a non-comment line of its input carries the
+/// key as its own type and blob fields (options and comment are tokenised as sshd does), never
+/// when the pair only appears inside a comment or an option value.
+const AWK_ADD_BEGIN: &str = concat!(
+    r#"BEGIN { q = "\042"; bs = "\134"; split("", f); ty = ENVIRON["ktype"]; kb = ENVIRON["kblob"] }; "#,
+    r##"{ n = trim($0); if (n != "" && substr(n, 1, 1) != "#") { k = tok(n, f); if ((f[1] == ty && f[2] == kb) || (k >= 3 && f[2] == ty && f[3] == kb)) { found = 1; exit } }; split("", f) }; "##,
+    r#"END { exit (found ? 0 : 1) }"#
+);
+
 /// The add script: the key line travels as Base64, the first file is created with mode 600 (its
-/// folder 700 when it is `.ssh`), a symbolic link is refused, and a key that is in any
-/// inspected file is not appended a second time.
+/// folder 700 when it is `.ssh`), a symbolic link (the file or a folder above it) and any file
+/// this account cannot safely write are refused, and a key that is in any inspected file (as
+/// its own type and blob fields) is not appended a second time.
 fn add_script(key_line: &str, options: &str, files: &FileSet) -> Option<String> {
     let primary = files.primary()?;
     if !is_safe_relative_path(primary)
@@ -865,10 +921,10 @@ fn add_script(key_line: &str, options: &str, files: &FileSet) -> Option<String> 
         format!("{options} {key_line}")
     };
     let parts = split_fields(key_line, KEY_LINE_FIELDS);
-    let identity = if parts.len() >= 2 {
-        format!("{} {}", parts[0], parts[1])
+    let (key_type, key_blob) = if parts.len() >= 2 {
+        (parts[0].to_owned(), parts[1].to_owned())
     } else {
-        key_line.to_owned()
+        return None;
     };
     let directory = primary
         .rfind('/')
@@ -883,20 +939,27 @@ fn add_script(key_line: &str, options: &str, files: &FileSet) -> Option<String> 
     for other in files.relative_paths.iter().skip(1) {
         others.push_str(&format!(" \"$HOME/\"{}", shell_quote(other)));
     }
+    let awk = format!("{AWK_HELPERS}{AWK_ADD_BEGIN}");
     Some(format!(
-        "key=$(printf '%s' '{payload}' | base64 -d) && \
-         key_id=$(printf '%s' '{identity}' | base64 -d) && \
-         {prepare}\
+        "command -v awk >/dev/null 2>&1 || {{ echo {NO_AWK_MARKER}; exit 1; }}; \
+         key=$(printf '%s' '{payload}' | base64 -d) && \
+         ktype=$(printf '%s' '{ktype}' | base64 -d) && \
+         kblob=$(printf '%s' '{kblob}' | base64 -d) && \
          ak=\"$HOME/\"{primary_quoted} && \
+         {{ {folders}{safety}true; }} && \
+         {prepare}\
          if [ -L \"$ak\" ]; then echo {SYMLINK_REFUSED_MARKER}; exit 1; fi && \
          touch \"$ak\" && chmod 600 \"$ak\" && \
          (({{ for f in \"$ak\"{others}; do if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then \
-         grep -Ev '^[[:space:]]*(#|$)' \"$f\"; fi; done; }} | grep -Fq -- \"$key_id\") \
+         cat \"$f\"; echo; fi; done; }} | ktype=\"$ktype\" kblob=\"$kblob\" LC_ALL=C awk '{awk}') \
          && echo {KEY_EXISTS_MARKER} || \
          ((! [ -s \"$ak\" ] || [ -z \"$(tail -c 1 \"$ak\")\" ] || printf '\\n' >> \"$ak\") && \
          printf '%s\\n' \"$key\" >> \"$ak\" && echo {KEY_ADDED_MARKER}))",
         payload = base64_of(&full_line),
-        identity = base64_of(&identity),
+        ktype = base64_of(&key_type),
+        kblob = base64_of(&key_blob),
+        folders = folder_symlink_guard(primary),
+        safety = file_safety_guard(true),
         primary_quoted = shell_quote(primary),
     ))
 }
@@ -904,6 +967,12 @@ fn add_script(key_line: &str, options: &str, files: &FileSet) -> Option<String> 
 fn parse_add_response(output: &RemoteOutput) -> Result<MutationKind, KeysError> {
     if output.stdout.contains(SYMLINK_REFUSED_MARKER) {
         return Err(KeysError::SymlinkRefused);
+    }
+    if output.stdout.contains(UNSAFE_FILE_MARKER) {
+        return Err(KeysError::UnsafeFile);
+    }
+    if output.stdout.contains(NO_AWK_MARKER) {
+        return Err(KeysError::NoAwk);
     }
     if output.status == Some(0) && output.stdout.contains(KEY_EXISTS_MARKER) {
         return Ok(MutationKind::AlreadyPresent);
@@ -1018,8 +1087,10 @@ fn removal_script(
          ktype=$(printf '%s' '{ktype}' | base64 -d); \
          kblob=$(printf '%s' '{kblob}' | base64 -d); \
          ak=\"$HOME/\"{file}; \
+         {folders}\
          if [ -L \"$ak\" ]; then echo {SYMLINK_REFUSED_MARKER}; exit 1; fi; \
          if [ ! -f \"$ak\" ]; then echo {KEY_NOT_FOUND_MARKER}; exit 1; fi; \
+         {safety}\
          tmp=$(mktemp \"${{ak%/*}}/.authorized_keys.heimdall.XXXXXX\") || exit 1; \
          chmod 600 \"$tmp\" || {{ rm -f \"$tmp\"; exit 1; }}; \
          cnt=$(mode=\"$mode\" target=\"$target\" ktype=\"$ktype\" kblob=\"$kblob\" LC_ALL=C \
@@ -1035,6 +1106,8 @@ fn removal_script(
         ktype = base64_of(identity_type),
         kblob = base64_of(identity_blob),
         file = shell_quote(relative_path),
+        folders = folder_symlink_guard(relative_path),
+        safety = file_safety_guard(false),
     ))
 }
 
@@ -1042,6 +1115,9 @@ fn parse_remove_response(output: &RemoteOutput) -> Result<MutationKind, KeysErro
     let stdout = &output.stdout;
     if stdout.contains(SYMLINK_REFUSED_MARKER) {
         return Err(KeysError::SymlinkRefused);
+    }
+    if stdout.contains(UNSAFE_FILE_MARKER) {
+        return Err(KeysError::UnsafeFile);
     }
     if stdout.contains(LAST_KEY_REFUSED_MARKER) {
         return Err(KeysError::LastKeyProtected);
@@ -1174,28 +1250,53 @@ pub async fn list_keys(shell: &dyn RemoteShell) -> Result<KeyList, KeysError> {
 /// then reads the list again. A key already there is never appended a second time, and one
 /// there with other options is reported, not changed.
 pub async fn add_key(shell: &dyn RemoteShell, public_key_line: &str, options: &str) -> Mutation {
-    fail_with(add_key_inner(shell, public_key_line, options).await)
+    let mut about = About::default();
+    let outcome = add_key_inner(shell, public_key_line, options, &mut about).await;
+    fail_with(outcome, about)
+}
+
+/// What an operation learnt on the way, so its end can say which file and where the list of
+/// files came from, also when it failed after resolving them.
+#[derive(Default)]
+struct About {
+    file: Option<String>,
+    files_source: Option<FilesSource>,
 }
 
 async fn add_key_inner(
     shell: &dyn RemoteShell,
     public_key_line: &str,
     options: &str,
+    about: &mut About,
 ) -> Result<(MutationKind, Option<KeyList>), KeysError> {
     let key = validate_public_key_line(public_key_line).ok_or(KeysError::InvalidPublicKey)?;
     let options = validate_options(options).ok_or(KeysError::InvalidOptions)?;
     let files = resolve_files(shell).await;
-    if files.primary().is_none() {
+    about.files_source = Some(files.source);
+    let Some(primary) = files.primary() else {
         return Err(KeysError::FilesDisabled);
-    }
+    };
+    about.file = Some(files.display_of(primary));
     // Look first, on this same connection: a key that is already there is never appended again.
     let before = list_on(shell, &files).await?;
     match classify_add(&before.entries, &key, &options) {
-        AddClassification::AlreadyPresent => {
-            return Ok((MutationKind::AlreadyPresent, Some(before)));
-        }
-        AddClassification::PresentWithOtherOptions => {
-            return Ok((MutationKind::PresentWithOtherOptions, Some(before)));
+        AddClassification::AlreadyPresent | AddClassification::PresentWithOtherOptions => {
+            let parts = split_fields(&key, KEY_LINE_FIELDS);
+            if let Some(carrier) = before
+                .entries
+                .iter()
+                .find(|entry| entry.key_type == parts[0] && entry.key_base64 == parts[1])
+            {
+                about.file = Some(carrier.source_file_display.clone());
+            }
+            let kind = if classify_add(&before.entries, &key, &options)
+                == AddClassification::AlreadyPresent
+            {
+                MutationKind::AlreadyPresent
+            } else {
+                MutationKind::PresentWithOtherOptions
+            };
+            return Ok((kind, Some(before)));
         }
         AddClassification::Absent => {}
     }
@@ -1213,6 +1314,10 @@ pub async fn remove_key(
     target: &AuthorizedKeyEntry,
     allow_remove_last_key: bool,
 ) -> Mutation {
+    let mut about = About {
+        file: Some(target.source_file_display.clone()),
+        files_source: None,
+    };
     // Checked before anything runs.
     if let Err(error) = removal_script(
         &target.key_type,
@@ -1221,12 +1326,10 @@ pub async fn remove_key(
         &target.source_file,
         "",
     ) {
-        return Mutation {
-            result: Err(error),
-            list: None,
-        };
+        return fail_with(Err(error), about);
     }
     let files = resolve_files(shell).await;
+    about.files_source = Some(files.source);
     let guard = if allow_remove_last_key {
         String::new()
     } else {
@@ -1242,12 +1345,7 @@ pub async fn remove_key(
         &guard,
     ) {
         Ok(script) => script,
-        Err(error) => {
-            return Mutation {
-                result: Err(error),
-                list: None,
-            };
-        }
+        Err(error) => return fail_with(Err(error), about),
     };
     let result = match run(shell, &script).await {
         Ok(output) => parse_remove_response(&output),
@@ -1259,18 +1357,27 @@ pub async fn remove_key(
     } else {
         None
     };
-    Mutation { result, list }
+    Mutation {
+        result,
+        list,
+        file: about.file,
+        files_source: about.files_source,
+    }
 }
 
-fn fail_with(result: Result<(MutationKind, Option<KeyList>), KeysError>) -> Mutation {
+fn fail_with(result: Result<(MutationKind, Option<KeyList>), KeysError>, about: About) -> Mutation {
     match result {
         Ok((kind, list)) => Mutation {
             result: Ok(kind),
             list,
+            file: about.file,
+            files_source: about.files_source,
         },
         Err(error) => Mutation {
             result: Err(error),
             list: None,
+            file: about.file,
+            files_source: about.files_source,
         },
     }
 }

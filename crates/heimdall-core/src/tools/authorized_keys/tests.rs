@@ -539,6 +539,71 @@ fn the_response_markers_map_to_fixed_errors() {
         parse_add_response(&output(1, "HEIMDALL_AK_SYMLINK\n")),
         Err(KeysError::SymlinkRefused)
     );
+    assert_eq!(
+        parse_add_response(&output(1, "HEIMDALL_AK_UNSAFE_FILE\n")),
+        Err(KeysError::UnsafeFile)
+    );
+    assert_eq!(
+        parse_remove_response(&output(1, "HEIMDALL_AK_UNSAFE_FILE\n")),
+        Err(KeysError::UnsafeFile)
+    );
+    assert_eq!(
+        parse_add_response(&output(1, "HEIMDALL_AK_NO_AWK\n")),
+        Err(KeysError::NoAwk)
+    );
+}
+
+#[test]
+fn text_before_the_first_section_marker_belongs_to_no_file() {
+    // A banner or a forged line ahead of the first marker is dropped, never attributed.
+    let forged = key_line(7, "forged");
+    let a = key_line(1, "a");
+    let text =
+        format!("{forged}\nHEIMDALL_AK_FILE_{NONCE} 0\n{a}\n\nHEIMDALL_AK_FILE_{NONCE} 1\n\n");
+    let list = parse_list_response(&output(0, &text), &listing_files(), NONCE).expect("list");
+    assert_eq!(list.entries.len(), 1);
+    assert_eq!(list.entries[0].comment, "a");
+}
+
+#[test]
+fn the_resolver_names_the_local_address_and_port_of_the_session() {
+    assert!(RESOLVE_SCRIPT.contains("laddr=$3,lport=$4"));
+    // Both are checked before they reach a command line.
+    assert!(RESOLVE_SCRIPT.contains("*[!0-9]*) exit 0"));
+    assert!(RESOLVE_SCRIPT.contains("$u$1$3"));
+}
+
+#[test]
+fn every_mutating_script_guards_the_folders_and_the_file_before_it_writes() {
+    let key = key_line(1, "k");
+    let files = FileSet::default_files();
+    let add = add_script(&key, "", &files).expect("add");
+    let guard = add.find("HEIMDALL_AK_UNSAFE_FILE").expect("safety guard");
+    assert!(guard < add.find("mkdir").expect("mkdir"));
+    assert!(guard < add.find("touch").expect("touch"));
+    assert!(
+        add.find("[ -L \"$HOME/\"'.ssh' ]").expect("folder guard")
+            < add.find("mkdir").expect("mkdir")
+    );
+    let removal = removal_script(
+        "ssh-ed25519",
+        &blob_of(&key),
+        Some(&key),
+        ".ssh/authorized_keys",
+        "",
+    )
+    .expect("removal");
+    let guard = removal
+        .find("HEIMDALL_AK_UNSAFE_FILE")
+        .expect("safety guard");
+    assert!(guard < removal.find("mktemp").expect("mktemp"));
+    assert!(
+        removal
+            .find("[ -L \"$HOME/\"'.ssh' ]")
+            .expect("folder guard")
+            < removal.find("mktemp").expect("mktemp")
+    );
+    assert!(removal.contains("-links +1") && removal.contains("-user"));
 }
 
 // ----- A shell that fails ------------------------------------------------------------
@@ -594,14 +659,29 @@ mod on_this_computer {
 
     struct LocalShell {
         home: PathBuf,
+        /// A folder put first on `PATH` (a fake `sshd` or `find`).
+        bin: Option<PathBuf>,
+        /// The session's `SSH_CONNECTION`, as sshd sets it.
+        connection: Option<String>,
     }
 
     impl RemoteShell for LocalShell {
         fn run<'a>(&'a self, script: &'a str) -> RunFuture<'a> {
-            let mut child = Command::new("sh")
-                .arg("-s")
-                .env("HOME", &self.home)
-                .env_remove("SSH_CONNECTION")
+            let mut command = Command::new("sh");
+            command.arg("-s").env("HOME", &self.home);
+            match &self.connection {
+                Some(connection) => command.env("SSH_CONNECTION", connection),
+                None => command.env_remove("SSH_CONNECTION"),
+            };
+            if let Some(bin) = &self.bin {
+                let path = std::env::var_os("PATH").unwrap_or_default();
+                let joined = std::env::join_paths(
+                    std::iter::once(bin.clone()).chain(std::env::split_paths(&path)),
+                )
+                .expect("path");
+                command.env("PATH", joined);
+            }
+            let mut child = command
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -641,7 +721,28 @@ mod on_this_computer {
         fn shell(&self) -> LocalShell {
             LocalShell {
                 home: self.dir.path().to_path_buf(),
+                bin: None,
+                connection: None,
             }
+        }
+
+        /// A shell with a folder of fake commands first on `PATH` and an sshd session.
+        fn shell_with(&self, bin: &Path, connection: &str) -> LocalShell {
+            LocalShell {
+                bin: Some(bin.to_path_buf()),
+                connection: Some(connection.to_owned()),
+                ..self.shell()
+            }
+        }
+
+        /// A folder holding one executable fake command.
+        fn fake(&self, name: &str, body: &str) -> PathBuf {
+            let bin = self.dir.path().join("bin");
+            fs::create_dir_all(&bin).expect("bin");
+            let file = bin.join(name);
+            fs::write(&file, format!("#!/bin/sh\n{body}\n")).expect("fake");
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).expect("exec");
+            bin
         }
 
         fn ssh(&self) -> PathBuf {
@@ -951,5 +1052,262 @@ mod on_this_computer {
             home.read("authorized_keys"),
             format!("{weird}\n{}\n", key_line(2, "b"))
         );
+    }
+
+    /// Runs every script on this computer and keeps them, to say what was sent.
+    struct Recording<'s> {
+        inner: &'s LocalShell,
+        scripts: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl RemoteShell for Recording<'_> {
+        fn run<'a>(&'a self, script: &'a str) -> RunFuture<'a> {
+            self.scripts.lock().expect("lock").push(script.to_owned());
+            self.inner.run(script)
+        }
+    }
+
+    fn is_root() -> bool {
+        Command::new("id")
+            .arg("-u")
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim() == "0")
+            .unwrap_or(false)
+    }
+
+    const FAKE_SSHD: &str = "printf '%s\\n' \"$*\" > \"$HOME/sshd-args\"; \
+        printf 'port 22\\nauthorizedkeysfile .ssh/authorized_keys %%h/.ssh/extra\\n'";
+    const SESSION: &str = "192.0.2.1 50000 192.0.2.2 22";
+
+    #[test]
+    fn a_removal_is_sent_with_the_server_guard_unless_the_last_key_was_confirmed() {
+        let home = Home::new();
+        home.write(
+            "authorized_keys",
+            &format!("{}\n{}\n", key_line(1, "a"), key_line(2, "b")),
+        );
+        let local = home.shell();
+        let entries = list(&home).entries;
+        let recording = Recording {
+            inner: &local,
+            scripts: std::sync::Mutex::new(Vec::new()),
+        };
+        // A key that is not the last one: removed, and the script carried the guard.
+        let removed = block_on(remove_key(&recording, &entries[0], false));
+        assert_eq!(removed.result, Ok(MutationKind::Removed));
+        assert_eq!(removed.file.as_deref(), Some(".ssh/authorized_keys"));
+        let seen = recording.scripts.lock().expect("lock").clone();
+        let removal = seen.iter().find(|s| s.contains("mktemp")).expect("removal");
+        assert!(removal.contains("HEIMDALL_AK_LAST_KEY"));
+        recording.scripts.lock().expect("lock").clear();
+
+        // The last one: refused by the guard unless the caller says the user confirmed.
+        let last = list(&home).entries.remove(0);
+        let refused = block_on(remove_key(&recording, &last, false));
+        assert_eq!(refused.result, Err(KeysError::LastKeyProtected));
+        recording.scripts.lock().expect("lock").clear();
+        let confirmed = block_on(remove_key(&recording, &last, true));
+        assert_eq!(confirmed.result, Ok(MutationKind::Removed));
+        let seen = recording.scripts.lock().expect("lock").clone();
+        let removal = seen.iter().find(|s| s.contains("mktemp")).expect("removal");
+        assert!(!removal.contains("HEIMDALL_AK_LAST_KEY"));
+    }
+
+    #[test]
+    fn the_effective_files_come_from_a_fake_sshd_end_to_end() {
+        let home = Home::new();
+        let a = key_line(1, "a");
+        let b = key_line(2, "b");
+        home.write("authorized_keys", &format!("{a}\n"));
+        home.write("extra", &format!("{b}\n"));
+        let bin = home.fake("sshd", FAKE_SSHD);
+        let shell = home.shell_with(&bin, SESSION);
+
+        let found = block_on(list_keys(&shell)).expect("list");
+        assert_eq!(found.files_source, FilesSource::Effective);
+        assert_eq!(
+            found.inspected_files,
+            [".ssh/authorized_keys", ".ssh/extra"]
+        );
+        assert_eq!(found.entries.len(), 2);
+        let args = fs::read_to_string(home.dir.path().join("sshd-args")).expect("args");
+        assert!(
+            args.contains("addr=192.0.2.1,laddr=192.0.2.2,lport=22"),
+            "{args}"
+        );
+
+        // Both files are read by the server: the primary's only key is not the last one.
+        let removed = block_on(remove_key(&shell, &found.entries[0], false));
+        assert_eq!(removed.result, Ok(MutationKind::Removed));
+        assert_eq!(removed.files_source, Some(FilesSource::Effective));
+        // Now the other file's key is the last of all: refused until confirmed.
+        let rest = block_on(list_keys(&shell)).expect("list");
+        let refused = block_on(remove_key(&shell, &rest.entries[0], false));
+        assert_eq!(refused.result, Err(KeysError::LastKeyProtected));
+        assert_eq!(refused.file.as_deref(), Some(".ssh/extra"));
+
+        // An add goes to the first file of the setting.
+        let added = block_on(add_key(&shell, &key_line(3, "c"), ""));
+        assert_eq!(added.result, Ok(MutationKind::Added));
+        assert_eq!(added.file.as_deref(), Some(".ssh/authorized_keys"));
+        assert!(home.read("authorized_keys").contains(" c"));
+    }
+
+    #[test]
+    fn a_fake_sshd_for_another_port_is_not_believed() {
+        let home = Home::new();
+        let bin = home.fake(
+            "sshd",
+            "printf 'port 2222\\nauthorizedkeysfile .ssh/other\\n'",
+        );
+        let shell = home.shell_with(&bin, SESSION);
+        let found = block_on(list_keys(&shell)).expect("list");
+        assert_eq!(found.files_source, FilesSource::Default);
+        assert_eq!(found.inspected_files.len(), 2);
+    }
+
+    #[test]
+    fn a_symlinked_ssh_folder_is_never_written_through() {
+        let home = Home::new();
+        let real = home.dir.path().join("real-ssh");
+        fs::create_dir_all(&real).expect("dir");
+        let key = key_line(1, "a");
+        fs::write(real.join("authorized_keys"), format!("{key}\n")).expect("file");
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).expect("mode");
+        symlink(&real, home.ssh()).expect("link");
+
+        let added = block_on(add_key(&home.shell(), &key_line(2, "b"), ""));
+        assert_eq!(added.result, Err(KeysError::SymlinkRefused));
+        let entry = parse_lines(&format!("{key}\n")).remove(0);
+        let removed = block_on(remove_key(
+            &home.shell(),
+            &AuthorizedKeyEntry {
+                source_file: DEFAULT_PRIMARY_PATH.to_owned(),
+                ..entry
+            },
+            true,
+        ));
+        assert_eq!(removed.result, Err(KeysError::SymlinkRefused));
+        // Neither the folder's mode nor the file changed, and nothing was left behind.
+        assert_eq!(Home::mode(&real), 0o755);
+        assert_eq!(
+            fs::read_to_string(real.join("authorized_keys")).expect("read"),
+            format!("{key}\n")
+        );
+        assert_eq!(fs::read_dir(&real).expect("dir").count(), 1);
+    }
+
+    #[test]
+    fn a_read_only_file_is_refused() {
+        if is_root() {
+            // A superuser can write anything: the writable test cannot fail there.
+            return;
+        }
+        let home = Home::new();
+        let key = key_line(1, "a");
+        home.write("authorized_keys", &format!("{key}\n{}\n", key_line(2, "b")));
+        fs::set_permissions(home.keys(), fs::Permissions::from_mode(0o400)).expect("mode");
+        let entries = list(&home).entries;
+        let removed = block_on(remove_key(&home.shell(), &entries[0], false));
+        assert_eq!(removed.result, Err(KeysError::UnsafeFile));
+        let added = block_on(add_key(&home.shell(), &key_line(3, "c"), ""));
+        assert_eq!(added.result, Err(KeysError::UnsafeFile));
+        assert_eq!(Home::mode(&home.keys()), 0o400);
+        assert!(home.leftovers().is_empty());
+    }
+
+    #[test]
+    fn a_hard_linked_file_is_refused() {
+        let home = Home::new();
+        home.write("authorized_keys", &format!("{}\n", key_line(1, "a")));
+        let twin = home.dir.path().join("twin");
+        fs::hard_link(home.keys(), &twin).expect("link");
+        let before = home.read("authorized_keys");
+        let entries = list(&home).entries;
+        let removed = block_on(remove_key(&home.shell(), &entries[0], true));
+        assert_eq!(removed.result, Err(KeysError::UnsafeFile));
+        let added = block_on(add_key(&home.shell(), &key_line(2, "b"), ""));
+        assert_eq!(added.result, Err(KeysError::UnsafeFile));
+        assert_eq!(home.read("authorized_keys"), before);
+        assert_eq!(fs::read_to_string(&twin).expect("twin"), before);
+        assert!(home.leftovers().is_empty());
+    }
+
+    #[test]
+    fn a_file_owned_by_someone_else_is_refused() {
+        let home = Home::new();
+        home.write("authorized_keys", &format!("{}\n", key_line(1, "a")));
+        let before = home.read("authorized_keys");
+        // A `find` that finds no file of this user stands for a file of another owner, which a
+        // test run without privileges cannot create.
+        let bin = home.fake(
+            "find",
+            "case \"$*\" in *-user*) exit 0;; esac; exec /usr/bin/find \"$@\"",
+        );
+        let shell = home.shell_with(&bin, SESSION);
+        let entries = block_on(list_keys(&shell)).expect("list").entries;
+        let removed = block_on(remove_key(&shell, &entries[0], true));
+        assert_eq!(removed.result, Err(KeysError::UnsafeFile));
+        let added = block_on(add_key(&shell, &key_line(2, "b"), ""));
+        assert_eq!(added.result, Err(KeysError::UnsafeFile));
+        assert_eq!(home.read("authorized_keys"), before);
+    }
+
+    #[test]
+    fn a_named_pipe_is_refused_and_never_blocks() {
+        let home = Home::new();
+        fs::create_dir_all(home.ssh()).expect("dir");
+        let made = Command::new("mkfifo")
+            .arg(home.keys())
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        let added = block_on(add_key(&home.shell(), &key_line(1, "a"), ""));
+        assert_eq!(added.result, Err(KeysError::UnsafeFile));
+        let victim = parse_lines(&format!("{}\n", key_line(1, "a"))).remove(0);
+        let removed = block_on(remove_key(
+            &home.shell(),
+            &AuthorizedKeyEntry {
+                source_file: DEFAULT_PRIMARY_PATH.to_owned(),
+                ..victim
+            },
+            true,
+        ));
+        assert_eq!(removed.result, Err(KeysError::KeyNotFound));
+        assert!(list(&home).entries.is_empty());
+    }
+
+    #[test]
+    fn a_key_inside_another_keys_comment_is_not_taken_for_a_duplicate() {
+        let home = Home::new();
+        let wanted = key_line(1, "");
+        // Another key whose comment mentions the wanted key's type and blob.
+        home.write(
+            "authorized_keys",
+            &format!("{} note {wanted}\n", key_line(2, "other")),
+        );
+        let added = block_on(add_key(&home.shell(), &wanted, ""));
+        assert_eq!(added.result, Ok(MutationKind::Added));
+        assert_eq!(home.read("authorized_keys").lines().count(), 2);
+        // The same key again is now really there.
+        let again = block_on(add_key(&home.shell(), &wanted, ""));
+        assert_eq!(again.result, Ok(MutationKind::AlreadyPresent));
+        assert_eq!(again.file.as_deref(), Some(".ssh/authorized_keys"));
+        assert_eq!(home.read("authorized_keys").lines().count(), 2);
+    }
+
+    #[test]
+    fn the_shell_guard_alone_never_takes_a_comment_for_a_key() {
+        // The pre-listing sees the comment as a comment; the script's own check, which runs
+        // again at write time, must agree.
+        let home = Home::new();
+        let wanted = key_line(1, "");
+        home.write(
+            "authorized_keys",
+            &format!("{} {wanted}\n", key_line(2, "other")),
+        );
+        let script = add_script(&wanted, "", &FileSet::default_files()).expect("script");
+        let ran = block_on(home.shell().run(&script)).expect("ran");
+        assert!(ran.stdout.contains("HEIMDALL_AK_ADDED"), "{}", ran.stdout);
     }
 }

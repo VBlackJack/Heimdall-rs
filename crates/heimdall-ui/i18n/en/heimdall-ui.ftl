@@ -5462,10 +5462,12 @@ ui-tool-authkeys-status-loaded =
         [one] { $count } authorized key loaded.
        *[other] { $count } authorized keys loaded.
     }
-ui-tool-authkeys-status-added = Public key added to remote authorized_keys.
-ui-tool-authkeys-status-already = Public key is already present in remote authorized_keys.
-ui-tool-authkeys-status-other-options = The key is already present with other options. Nothing was written.
-ui-tool-authkeys-status-removed = Public key removed from remote authorized_keys.
+ui-tool-authkeys-status-added = Public key added to { $file }.
+ui-tool-authkeys-status-already = Public key is already present in { $file }.
+ui-tool-authkeys-status-other-options = The key is already present in { $file } with other options. Nothing was written.
+ui-tool-authkeys-status-removed = Public key removed from { $file }.
+ui-tool-authkeys-status-default-files = The server's effective key file could not be read, so the default files were used.
+ui-tool-authkeys-file-unknown = the remote authorized_keys
 ui-tool-authkeys-confirm-remove = Remove authorized key { $fingerprint } from this server?
 ui-tool-authkeys-confirm-remove-last = Warning: { $fingerprint } is the last remaining authorized key on this server. Removing it may lock you out of key-based SSH login. Remove anyway?
 ui-tool-authkeys-confirm-remove-last-in-file = Warning: { $fingerprint } is the last remaining key in { $file }. Removing it may lock you out of key-based SSH login. Remove anyway?
@@ -5477,6 +5479,7 @@ ui-tool-authkeys-files-not-inspected = Not inspected (symbolic link or unreadabl
 ui-tool-authkeys-error-invalid-key = Invalid OpenSSH public key line.
 ui-tool-authkeys-error-invalid-options = Invalid authorized_keys options: use comma-separated options without unquoted spaces, control characters or hidden characters.
 ui-tool-authkeys-error-symlink = Remote authorized_keys is a symbolic link and was left untouched.
+ui-tool-authkeys-error-unsafe-file = Remote authorized_keys is not safe to change (not writable, owned by someone else, hard-linked or not a regular file). It was left untouched.
 ui-tool-authkeys-error-last-key = Refused to remove the last remaining key in remote authorized_keys.
 ui-tool-authkeys-error-not-found = The key was not found in remote authorized_keys, so nothing was removed. It may already have been removed; the list was refreshed.
 ui-tool-authkeys-error-no-awk = awk is not available on the remote host, so the key cannot be removed safely. authorized_keys was left untouched.

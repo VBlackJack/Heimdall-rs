@@ -126,6 +126,9 @@ pub struct AuthorizedKeysPane {
     status: Option<(String, bool)>,
     /// A removal asked about.
     pending: Option<PendingRemoval>,
+    /// The listing under way follows a failure whose words must stay on screen: the outcome of
+    /// the operation is unknown, so the list is read again, and the failure is not overwritten.
+    keep_status: bool,
 }
 
 impl AuthorizedKeysPane {
@@ -185,7 +188,9 @@ impl AuthorizedKeysPane {
             return Task::none();
         }
         self.busy = true;
-        self.status = None;
+        if !self.keep_status {
+            self.status = None;
+        }
         self.generation += 1;
         let generation = self.generation;
         Task::perform(
@@ -198,9 +203,11 @@ impl AuthorizedKeysPane {
     pub fn update(&mut self, tab: TabId, message: AuthorizedKeysMessage) -> Task<Message> {
         match message {
             AuthorizedKeysMessage::SessionChosen(chosen) => {
-                if !self.shells.iter().any(|shell| shell.tab == chosen) {
+                // Never while a command runs: it would end on the session just left.
+                if self.busy || !self.shells.iter().any(|shell| shell.tab == chosen) {
                     return Task::none();
                 }
+                self.keep_status = false;
                 self.chosen_once = true;
                 self.selected = Some(chosen);
                 self.list = None;
@@ -215,13 +222,16 @@ impl AuthorizedKeysPane {
                     return Task::none();
                 }
                 self.busy = false;
+                let keep = std::mem::take(&mut self.keep_status);
                 match result {
                     Ok(list) => {
                         let count = list.entries.len();
                         self.list = Some(list);
                         self.pending = None;
-                        self.status =
-                            Some((fl!("ui-tool-authkeys-status-loaded", count = count), false));
+                        if !keep {
+                            self.status =
+                                Some((fl!("ui-tool-authkeys-status-loaded", count = count), false));
+                        }
                     }
                     Err(error) => {
                         self.list = None;
@@ -244,7 +254,13 @@ impl AuthorizedKeysPane {
                     return Task::none();
                 }
                 self.busy = false;
+                let unknown = Self::outcome_unknown(&mutation);
                 self.mutated(*mutation);
+                if unknown {
+                    // The connection broke mid-way: what the host holds now is not known.
+                    self.keep_status = true;
+                    return self.refresh(tab);
+                }
                 Task::none()
             }
             AuthorizedKeysMessage::AskRemove(index) => {
@@ -284,6 +300,7 @@ impl AuthorizedKeysPane {
             return Task::none();
         }
         self.busy = true;
+        self.keep_status = false;
         self.status = None;
         self.pending = None;
         self.generation += 1;
@@ -316,6 +333,7 @@ impl AuthorizedKeysPane {
             return Task::none();
         };
         self.busy = true;
+        self.keep_status = false;
         self.status = None;
         self.generation += 1;
         let generation = self.generation;
@@ -332,28 +350,58 @@ impl AuthorizedKeysPane {
         )
     }
 
-    /// Says how an add or a removal ended, and shows the list read again.
+    /// Whether a mutation ended without telling what the host holds now: the connection broke
+    /// while it ran, so it may or may not have been done.
+    fn outcome_unknown(mutation: &Mutation) -> bool {
+        mutation.result == Err(KeysError::ConnectionFailed)
+    }
+
+    /// The name of the file an operation was about, as shown.
+    fn file_text(file: Option<&str>) -> String {
+        file.map_or_else(
+            || fl!("ui-tool-authkeys-file-unknown"),
+            |file| visible_text(&keys::format_display_path(file)),
+        )
+    }
+
+    /// Says how an add or a removal ended, and shows the list read again. The file is named, and
+    /// when the server's own list of files could not be used, that is said too.
     fn mutated(&mut self, mutation: Mutation) {
+        let file = Self::file_text(mutation.file.as_deref());
+        let default_files = matches!(
+            mutation
+                .files_source
+                .or(mutation.list.as_ref().map(|l| l.files_source)),
+            Some(FilesSource::Default | FilesSource::EffectiveUnsupported)
+        );
         if let Some(list) = mutation.list {
             self.list = Some(list);
         }
-        self.status = Some(match mutation.result {
+        let (mut said, error) = match mutation.result {
             Ok(MutationKind::Added) => {
                 self.key_input.clear();
                 self.options_input.clear();
-                (fl!("ui-tool-authkeys-status-added"), false)
+                (fl!("ui-tool-authkeys-status-added", file = file), false)
             }
             Ok(MutationKind::AlreadyPresent) => {
                 self.key_input.clear();
                 self.options_input.clear();
-                (fl!("ui-tool-authkeys-status-already"), false)
+                (fl!("ui-tool-authkeys-status-already", file = file), false)
             }
-            Ok(MutationKind::PresentWithOtherOptions) => {
-                (fl!("ui-tool-authkeys-status-other-options"), true)
+            Ok(MutationKind::PresentWithOtherOptions) => (
+                fl!("ui-tool-authkeys-status-other-options", file = file),
+                true,
+            ),
+            Ok(MutationKind::Removed) => {
+                (fl!("ui-tool-authkeys-status-removed", file = file), false)
             }
-            Ok(MutationKind::Removed) => (fl!("ui-tool-authkeys-status-removed"), false),
             Err(error) => (error_text(error), true),
-        });
+        };
+        if default_files && !error {
+            said.push('\n');
+            said.push_str(&fl!("ui-tool-authkeys-status-default-files"));
+        }
+        self.status = Some((said, error));
     }
 
     /// The words about the files read.
@@ -425,12 +473,26 @@ impl AuthorizedKeysPane {
             .iter()
             .find(|choice| Some(choice.tab) == self.selected)
             .cloned();
-        let sessions = pick_list(choices, selected, move |choice: ShellChoice| {
-            send(AuthorizedKeysMessage::SessionChosen(choice.tab))
-        })
-        .placeholder(fl!("ui-tool-authkeys-session-placeholder"))
-        .style(styles::pick_list)
-        .width(Length::Fill);
+        // While a command runs the session is shown, not offered: choosing another one would
+        // let the end of the command land on a host it did not run on.
+        let sessions: Element<'_, Message> = if self.busy {
+            text(
+                selected
+                    .as_ref()
+                    .map(|choice| visible_text(&choice.name))
+                    .unwrap_or_default(),
+            )
+            .width(Length::Fill)
+            .into()
+        } else {
+            pick_list(choices, selected, move |choice: ShellChoice| {
+                send(AuthorizedKeysMessage::SessionChosen(choice.tab))
+            })
+            .placeholder(fl!("ui-tool-authkeys-session-placeholder"))
+            .style(styles::pick_list)
+            .width(Length::Fill)
+            .into()
+        };
         let refresh = if self.busy {
             super::action_button(fl!("ui-tool-authkeys-refreshing"), false, None)
         } else {
@@ -655,6 +717,7 @@ fn error_text(error: KeysError) -> String {
         KeysError::InvalidPublicKey => fl!("ui-tool-authkeys-error-invalid-key"),
         KeysError::InvalidOptions => fl!("ui-tool-authkeys-error-invalid-options"),
         KeysError::SymlinkRefused => fl!("ui-tool-authkeys-error-symlink"),
+        KeysError::UnsafeFile => fl!("ui-tool-authkeys-error-unsafe-file"),
         KeysError::LastKeyProtected => fl!("ui-tool-authkeys-error-last-key"),
         KeysError::KeyNotFound => fl!("ui-tool-authkeys-error-not-found"),
         KeysError::NoAwk => fl!("ui-tool-authkeys-error-no-awk"),
@@ -709,6 +772,7 @@ mod tests {
             KeysError::InvalidPublicKey,
             KeysError::InvalidOptions,
             KeysError::SymlinkRefused,
+            KeysError::UnsafeFile,
             KeysError::LastKeyProtected,
             KeysError::RemoteCommandFailed {
                 exit_status: Some(3),
@@ -776,5 +840,115 @@ mod tests {
         let _ = pane.update(tab, AuthorizedKeysMessage::CancelRemove);
         assert!(pane.pending.is_none());
         assert!(!pane.busy);
+    }
+
+    #[test]
+    fn a_key_that_is_not_the_last_is_not_flagged_as_the_last() {
+        use heimdall_core::tools::authorized_keys::{KeyList, parse_lines};
+        let text = format!(
+            "ssh-ed25519 {} one\nssh-ed25519 {} two\n",
+            "A".repeat(68),
+            "B".repeat(68)
+        );
+        let list = KeyList {
+            entries: parse_lines(&text),
+            inspected_files: vec![".ssh/authorized_keys".to_owned()],
+            files_source: FilesSource::Default,
+            not_inspected: Vec::new(),
+        };
+        assert_eq!(list.entries.len(), 2);
+        let mut pane = AuthorizedKeysPane {
+            list: Some(list),
+            ..AuthorizedKeysPane::default()
+        };
+        let tab = a_tab();
+        // Only a yes to the last-key warning lifts the server-side guard; here there is none.
+        let _ = pane.update(tab, AuthorizedKeysMessage::AskRemove(1));
+        assert!(!pane.pending.clone().expect("asked").last);
+    }
+
+    fn done(result: Result<MutationKind, KeysError>, file: &str, source: FilesSource) -> Mutation {
+        Mutation {
+            result,
+            list: None,
+            file: Some(file.to_owned()),
+            files_source: Some(source),
+        }
+    }
+
+    #[test]
+    fn a_success_names_the_file_and_says_when_the_default_files_were_used() {
+        let mut pane = AuthorizedKeysPane::default();
+        pane.mutated(done(
+            Ok(MutationKind::Removed),
+            ".ssh/extra",
+            FilesSource::Effective,
+        ));
+        let (said, error) = pane.status.clone().expect("status");
+        assert!(!error);
+        assert!(said.contains(".ssh/extra"), "{said}");
+        assert!(
+            !said.contains('\n'),
+            "no extra line when the server's files were read"
+        );
+
+        pane.mutated(done(
+            Ok(MutationKind::Added),
+            ".ssh/authorized_keys",
+            FilesSource::Default,
+        ));
+        let (said, error) = pane.status.clone().expect("status");
+        assert!(!error);
+        assert!(said.contains(".ssh/authorized_keys"), "{said}");
+        assert_eq!(said.lines().count(), 2, "{said}");
+        assert!(said.ends_with(&fl!("ui-tool-authkeys-status-default-files")));
+
+        // A server-supplied name is shown written out, never raw.
+        pane.mutated(done(
+            Ok(MutationKind::Removed),
+            ".ssh/a\u{202E}b",
+            FilesSource::Effective,
+        ));
+        let (said, _) = pane.status.clone().expect("status");
+        assert!(!said.contains('\u{202E}'), "{said}");
+    }
+
+    #[test]
+    fn a_broken_connection_leaves_the_outcome_unknown_so_the_list_is_read_again() {
+        assert!(AuthorizedKeysPane::outcome_unknown(&done(
+            Err(KeysError::ConnectionFailed),
+            ".ssh/authorized_keys",
+            FilesSource::Default,
+        )));
+        for result in [
+            Ok(MutationKind::Added),
+            Err(KeysError::LastKeyProtected),
+            Err(KeysError::UnsafeFile),
+        ] {
+            assert!(!AuthorizedKeysPane::outcome_unknown(&done(
+                result,
+                ".ssh/authorized_keys",
+                FilesSource::Default,
+            )));
+        }
+        // The listing that follows does not overwrite the failure's words.
+        let mut pane = AuthorizedKeysPane::default();
+        pane.mutated(done(
+            Err(KeysError::ConnectionFailed),
+            ".ssh/authorized_keys",
+            FilesSource::Default,
+        ));
+        let failure = pane.status.clone().expect("status");
+        pane.keep_status = true;
+        pane.busy = true;
+        let list = KeyList {
+            entries: Vec::new(),
+            inspected_files: Vec::new(),
+            files_source: FilesSource::Default,
+            not_inspected: Vec::new(),
+        };
+        let _ = pane.update(a_tab(), AuthorizedKeysMessage::Listed(0, Ok(list)));
+        assert_eq!(pane.status, Some(failure));
+        assert!(pane.list.is_some() && !pane.keep_status && !pane.busy);
     }
 }

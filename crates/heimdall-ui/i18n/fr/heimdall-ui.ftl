@@ -5518,10 +5518,12 @@ ui-tool-authkeys-status-loaded =
         [one] { $count } clé autorisée chargée.
        *[other] { $count } clés autorisées chargées.
     }
-ui-tool-authkeys-status-added = Clé publique ajoutée dans authorized_keys distant.
-ui-tool-authkeys-status-already = Cette clé publique est déjà présente dans authorized_keys distant.
-ui-tool-authkeys-status-other-options = La clé est déjà présente avec d'autres options. Rien n'a été écrit.
-ui-tool-authkeys-status-removed = Clé publique retirée de authorized_keys distant.
+ui-tool-authkeys-status-added = Clé publique ajoutée dans { $file }.
+ui-tool-authkeys-status-already = Cette clé publique est déjà présente dans { $file }.
+ui-tool-authkeys-status-other-options = La clé est déjà présente dans { $file } avec d'autres options. Rien n'a été écrit.
+ui-tool-authkeys-status-removed = Clé publique retirée de { $file }.
+ui-tool-authkeys-status-default-files = Le fichier de clés effectif du serveur n'a pas pu être lu : les fichiers par défaut ont été utilisés.
+ui-tool-authkeys-file-unknown = le fichier authorized_keys distant
 ui-tool-authkeys-confirm-remove = Retirer la clé autorisée { $fingerprint } de ce serveur ?
 ui-tool-authkeys-confirm-remove-last = Attention : { $fingerprint } est la dernière clé autorisée restante sur ce serveur. La retirer risque de bloquer la connexion SSH par clé. Confirmer la suppression ?
 ui-tool-authkeys-confirm-remove-last-in-file = Attention : { $fingerprint } est la dernière clé présente dans { $file }. La retirer risque de bloquer la connexion SSH par clé. Confirmer la suppression ?
@@ -5533,6 +5535,7 @@ ui-tool-authkeys-files-not-inspected = Non inspecté (lien symbolique ou illisib
 ui-tool-authkeys-error-invalid-key = Ligne de clé publique OpenSSH invalide.
 ui-tool-authkeys-error-invalid-options = Options authorized_keys invalides : utilisez des options séparées par des virgules sans espace hors guillemets, sans caractère de contrôle ni caractère masqué.
 ui-tool-authkeys-error-symlink = Le fichier distant authorized_keys est un lien symbolique et n'a pas été modifié.
+ui-tool-authkeys-error-unsafe-file = Le fichier distant authorized_keys ne peut pas être modifié sans risque (non inscriptible, appartenant à un autre compte, lié en dur ou ce n'est pas un fichier ordinaire). Il n'a pas été modifié.
 ui-tool-authkeys-error-last-key = Suppression refusée : c'est la dernière clé restante dans authorized_keys.
 ui-tool-authkeys-error-not-found = La clé est introuvable dans authorized_keys distant : rien n'a été supprimé. Elle a peut-être déjà été retirée ; la liste a été actualisée.
 ui-tool-authkeys-error-no-awk = awk n'est pas disponible sur l'hôte distant : la clé ne peut pas être supprimée en toute sécurité. authorized_keys n'a pas été modifié.

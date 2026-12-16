@@ -5507,10 +5507,12 @@ ui-tool-authkeys-status-loaded =
         [one] { $count } clave autorizada cargada.
        *[other] { $count } claves autorizadas cargadas.
     }
-ui-tool-authkeys-status-added = Clave pública añadida al archivo remoto authorized_keys.
-ui-tool-authkeys-status-already = La clave pública ya existe en el archivo remoto authorized_keys.
-ui-tool-authkeys-status-other-options = La clave ya está presente con otras opciones. No se escribió nada.
-ui-tool-authkeys-status-removed = Clave pública eliminada del archivo remoto authorized_keys.
+ui-tool-authkeys-status-added = Clave pública añadida a { $file }.
+ui-tool-authkeys-status-already = La clave pública ya existe en { $file }.
+ui-tool-authkeys-status-other-options = La clave ya está presente en { $file } con otras opciones. No se escribió nada.
+ui-tool-authkeys-status-removed = Clave pública eliminada de { $file }.
+ui-tool-authkeys-status-default-files = No se pudo leer el archivo de claves efectivo del servidor, por lo que se usaron los archivos predeterminados.
+ui-tool-authkeys-file-unknown = el archivo remoto authorized_keys
 ui-tool-authkeys-confirm-remove = ¿Eliminar la clave autorizada { $fingerprint } de este servidor?
 ui-tool-authkeys-confirm-remove-last = Advertencia: { $fingerprint } es la última clave autorizada restante en este servidor. Eliminarla puede impedir el acceso SSH por clave. ¿Eliminar de todos modos?
 ui-tool-authkeys-confirm-remove-last-in-file = Advertencia: { $fingerprint } es la última clave restante en { $file }. Eliminarla puede impedir el acceso SSH por clave. ¿Eliminar de todos modos?
@@ -5522,6 +5524,7 @@ ui-tool-authkeys-files-not-inspected = No inspeccionado (enlace simbólico o ile
 ui-tool-authkeys-error-invalid-key = Línea de clave pública OpenSSH no válida.
 ui-tool-authkeys-error-invalid-options = Opciones de authorized_keys no válidas: use opciones separadas por comas sin espacios fuera de comillas, sin caracteres de control ni caracteres ocultos.
 ui-tool-authkeys-error-symlink = El archivo remoto authorized_keys es un enlace simbólico y no se modificó.
+ui-tool-authkeys-error-unsafe-file = El archivo remoto authorized_keys no se puede modificar de forma segura (sin permiso de escritura, de otro propietario, con enlace duro o no es un archivo normal). No se modificó.
 ui-tool-authkeys-error-last-key = Se rechazó eliminar la última clave restante en authorized_keys.
 ui-tool-authkeys-error-not-found = No se encontró la clave en authorized_keys remoto, así que no se eliminó nada. Puede que ya se haya eliminado; se actualizó la lista.
 ui-tool-authkeys-error-no-awk = awk no está disponible en el host remoto, por lo que la clave no se puede eliminar de forma segura. authorized_keys no se modificó.
