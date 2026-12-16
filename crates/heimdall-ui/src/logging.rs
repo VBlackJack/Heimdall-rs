@@ -19,8 +19,9 @@
 //! A release build has no console on Windows, so the log file and the crash report are
 //! the only traces a user can send. What reaches them is what the code formats: messages,
 //! answers, typed input and clipboard text have redacted `Debug` forms, and nothing logs
-//! terminal output. Levels above `info` for other crates (russh logs packets at `trace`)
-//! are opt-in through `HEIMDALL_LOG`.
+//! terminal output. Whatever a call site formats, `FileLogger::log` and the crash report pass
+//! it through `heimdall_core::log_scrub` before it is written. Levels above `info` for other
+//! crates (russh logs packets at `trace`) are opt-in through `HEIMDALL_LOG`.
 
 use std::backtrace::Backtrace;
 use std::fmt::Write as _;
@@ -176,12 +177,14 @@ impl Log for FileLogger {
         if !ENABLED.load(Ordering::Relaxed) || !self.enabled(record.metadata()) {
             return;
         }
+        // The one place every line passes through: secrets and personal paths are scrubbed
+        // here, whatever the call site formatted.
         let line = format!(
             "{} {:<5} {}: {}\n",
             timestamp(),
             record.level(),
             record.target(),
-            record.args()
+            heimdall_core::log_scrub::scrub(&record.args().to_string())
         );
         if let Ok(mut state) = self.state.lock() {
             // A log that cannot be written must not take the application down.
@@ -336,7 +339,7 @@ fn install_panic_hook(dir: PathBuf) {
         log::error!("panic: {}", first_line(&report));
         let path = dir.join(format!("crash-{}.txt", timestamp().replace('.', "-")));
         if let Ok(mut file) = private_file().write(true).truncate(true).open(path) {
-            let _ = file.write_all(report.as_bytes());
+            let _ = file.write_all(heimdall_core::log_scrub::scrub(&report).as_bytes());
         }
         previous(info);
     }));
@@ -591,6 +594,35 @@ mod tests {
             retention,
             SystemTime::now()
         ));
+    }
+
+    #[test]
+    fn a_line_written_through_the_logger_is_scrubbed() {
+        use log::{Log as _, Record};
+
+        let dir = tempfile::tempdir().expect("dir");
+        let logger = super::FileLogger {
+            state: std::sync::Mutex::new(state_in(dir.path(), super::MAX_LOG_BYTES)),
+            own: log::LevelFilter::Info,
+            others: log::LevelFilter::Warn,
+            fullscreen_trace: false,
+        };
+        let secret_url = "https://deploy:hunter2@git.example.com/x.git";
+        logger.log(
+            &Record::builder()
+                .args(format_args!(
+                    "clone {secret_url} failed, password=s3cretValue9"
+                ))
+                .level(Level::Warn)
+                .target("heimdall_app::sync")
+                .build(),
+        );
+        logger.flush();
+        let written = std::fs::read_to_string(dir.path().join(super::LOG_FILE_NAME)).expect("log");
+        assert!(!written.contains("hunter2"), "{written}");
+        assert!(!written.contains("s3cretValue9"), "{written}");
+        assert!(written.contains("git.example.com"), "{written}");
+        assert!(written.contains("heimdall_app::sync"), "{written}");
     }
 
     #[test]
