@@ -1135,9 +1135,9 @@ mod tests {
         let text = std::fs::read_to_string(blocker.join("a.log")).expect("log");
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 7, "{text}");
-        assert_eq!(lines[4], "line-04");
+        assert_eq!(lines[5], "after");
         assert!(
-            lines[5].contains("\"event\":\"linesDropped\"") && lines[5].contains("\"count\":15"),
+            lines[6].contains("\"event\":\"linesDropped\"") && lines[5].contains("\"count\":15"),
             "{text}"
         );
     }
