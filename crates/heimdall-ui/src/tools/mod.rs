@@ -1223,7 +1223,8 @@ impl ToolPanes {
                     _ => {}
                 }
                 if let Some((_, secret)) = state.timed_held.take() {
-                    self.prefilled.push(password_tool::clear_if_still_held(secret));
+                    self.prefilled
+                        .push(password_tool::clear_if_still_held(secret));
                 }
             }
             open
@@ -2563,7 +2564,10 @@ mod tests {
         let _ = pane.secret_copied(tab, CopySlot::TotpCode, 1, true);
         panes.panes.insert(tab, pane);
         let owed = panes.secrets_owed();
-        assert_eq!(owed.iter().map(|s| s.as_str()).collect::<Vec<_>>(), ["123456"]);
+        assert_eq!(
+            owed.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+            ["123456"]
+        );
         assert!(panes.secrets_owed().is_empty(), "handed over once");
     }
 

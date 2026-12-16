@@ -840,9 +840,9 @@ impl FileFailure {
             ErrorKind::NotFound => return Self::NotFound,
             ErrorKind::InvalidFilename | ErrorKind::FilesystemLoop => return Self::InvalidName,
             ErrorKind::AlreadyExists => return Self::AlreadyExists,
-            ErrorKind::HostUnreachable
-            | ErrorKind::NetworkUnreachable
-            | ErrorKind::NetworkDown => return Self::NetworkUnavailable,
+            ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => {
+                return Self::NetworkUnavailable;
+            }
             _ => {}
         }
         #[cfg(windows)]
@@ -1175,14 +1175,20 @@ mod tests {
             (ErrorKind::NotFound, FileFailure::NotFound),
             (ErrorKind::InvalidFilename, FileFailure::InvalidName),
             (ErrorKind::AlreadyExists, FileFailure::AlreadyExists),
-            (ErrorKind::NetworkUnreachable, FileFailure::NetworkUnavailable),
+            (
+                ErrorKind::NetworkUnreachable,
+                FileFailure::NetworkUnavailable,
+            ),
             (ErrorKind::BrokenPipe, FileFailure::Other),
         ] {
             assert_eq!(FileFailure::of(&Error::from(kind)), family, "{kind:?}");
         }
         let secret = r"C:\Users\jdoe\AppData\notes\a.md";
         let shown = file_failure(&Error::other(format!("cannot open {secret}")));
-        assert!(!shown.contains("jdoe") && !shown.contains("cannot open"), "{shown}");
+        assert!(
+            !shown.contains("jdoe") && !shown.contains("cannot open"),
+            "{shown}"
+        );
         assert!(!shown.is_empty());
     }
 }

@@ -153,7 +153,8 @@ impl App {
                 Purpose::Shell
             };
             // Saved profiles first; the shared namespace never collides with theirs.
-            if self.profile_summary(&row.profile).is_none() && self.shared.find(&row.profile).is_some()
+            if self.profile_summary(&row.profile).is_none()
+                && self.shared.find(&row.profile).is_some()
             {
                 effects.extend(self.connect_shared(&row.profile));
             } else {

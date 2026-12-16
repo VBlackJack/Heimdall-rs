@@ -237,7 +237,10 @@ impl App {
     /// that a reconnect looks the approval up again.
     pub(super) fn remember_shared_reopen(&mut self, profile: SshProfile) {
         if self.shared_origins.contains_key(&profile.id) {
-            let shared = self.shared_origins.get(&profile.id).map(|o| o.shared.clone());
+            let shared = self
+                .shared_origins
+                .get(&profile.id)
+                .map(|o| o.shared.clone());
             self.reopened_by(Reopen::Transient(
                 Box::new(TabProfile::Ssh(profile)),
                 Purpose::Shell,

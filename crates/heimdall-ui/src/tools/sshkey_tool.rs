@@ -569,7 +569,10 @@ mod tests {
     fn a_key_file_that_cannot_be_written_shows_a_fixed_sentence() {
         let shown = save_failure_text(&std::io::Error::other("cannot open /home/jdoe/.ssh/id"));
         assert!(!shown.is_empty());
-        assert!(!shown.contains("jdoe") && !shown.contains("cannot open"), "{shown}");
+        assert!(
+            !shown.contains("jdoe") && !shown.contains("cannot open"),
+            "{shown}"
+        );
     }
 
     fn made(pane: &mut SshKeyPane) {
