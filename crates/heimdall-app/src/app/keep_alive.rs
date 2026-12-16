@@ -44,6 +44,7 @@ impl App {
             other => other.clone(),
         };
         options.run_trust = self.run_trust.clone();
+        options.proxy_passwords = self.proxy_passwords();
         options.keepalive_interval =
             Duration::from_secs(u64::from(self.settings.ssh_keep_alive_interval));
         options

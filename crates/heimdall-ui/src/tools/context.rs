@@ -675,6 +675,7 @@ mod tests {
             ssh_mode: heimdall_core::profile::SshMode::Embedded,
             x11_forwarding: false,
             remote_os: heimdall_core::profile::RemoteOs::Auto,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         };
         store.merge([ssh("good", " web.lab "), ssh("bad", "-oProxyCommand=x")]);
         store.save().expect("save");
@@ -725,6 +726,7 @@ mod tests {
             ssh_mode: heimdall_core::profile::SshMode::Embedded,
             x11_forwarding: false,
             remote_os,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         };
         store.merge([
             ssh("win", " win.lab ", RemoteOs::Windows),

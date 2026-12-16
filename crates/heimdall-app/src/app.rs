@@ -123,6 +123,7 @@ mod profile_menu;
 mod profiles;
 mod provider;
 mod provider_connect;
+mod proxy_secret;
 mod putty_launch;
 mod quick_connect;
 mod rdp_import;

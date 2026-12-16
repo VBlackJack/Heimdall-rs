@@ -977,6 +977,7 @@ fn the_certificate_question_counts_the_other_certificates_and_names_the_route() 
         username: None,
         key_path: None,
         parent: parent.map(ProfileId::new),
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     };
     store.merge_gateways([
         gateway("edge", "Edge", None),

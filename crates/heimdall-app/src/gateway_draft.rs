@@ -25,6 +25,7 @@ use heimdall_core::profile::{ProfileId, SshGateway};
 use heimdall_ssh::Step;
 
 use crate::profile_draft::{DEFAULT_SSH_PORT, DraftError, ProfileField, SavedSecret, host};
+use crate::proxy_draft::ProxyDraft;
 
 /// A field of the gateway dialog; the profile form's names, as the fields are the same.
 pub const GATEWAY_FIELDS: [ProfileField; 5] = [
@@ -52,6 +53,8 @@ pub struct GatewayDraft {
     pub key_path: String,
     /// The gateway this one is reached through.
     pub parent: Option<ProfileId>,
+    /// The outbound proxy this gateway is reached through, as typed.
+    pub proxy: ProxyDraft,
     /// A password is saved for the gateway: the dialog says so, its field stays empty.
     pub password_saved: bool,
     /// The saved password is to be removed when the dialog is saved.
@@ -119,6 +122,7 @@ impl Default for GatewayDraft {
             username: String::new(),
             key_path: String::new(),
             parent: None,
+            proxy: ProxyDraft::default(),
             password_saved: false,
             clear_password: false,
             passphrase: SavedSecret::Absent,
@@ -146,6 +150,7 @@ impl GatewayDraft {
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
             parent: gateway.parent.clone(),
+            proxy: ProxyDraft::of(&gateway.proxy),
             ..Self::default()
         }
     }
@@ -159,6 +164,10 @@ impl GatewayDraft {
             ProfileField::Port => &self.port,
             ProfileField::Username => &self.username,
             ProfileField::KeyPath => &self.key_path,
+            ProfileField::ProxyHost
+            | ProfileField::ProxyPort
+            | ProfileField::ProxyUsername
+            | ProfileField::ProxyPassword => self.proxy.value(field),
             ProfileField::Group
             | ProfileField::StoreFrontUrl
             | ProfileField::AppName
@@ -192,6 +201,10 @@ impl GatewayDraft {
             ProfileField::Port => self.port = value,
             ProfileField::Username => self.username = value,
             ProfileField::KeyPath => self.key_path = value,
+            ProfileField::ProxyHost
+            | ProfileField::ProxyPort
+            | ProfileField::ProxyUsername
+            | ProfileField::ProxyPassword => self.proxy.set(field, value),
             ProfileField::Group
             | ProfileField::StoreFrontUrl
             | ProfileField::AppName
@@ -299,6 +312,7 @@ impl GatewayDraft {
             username: Some(username.to_owned()),
             key_path: (!key_path.is_empty()).then(|| PathBuf::from(key_path)),
             parent,
+            proxy: self.proxy.settings()?,
         })
     }
 

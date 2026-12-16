@@ -11615,6 +11615,10 @@ fn labelled_field(
             fl!("ui-profile-field-mac-address"),
             fl!("ui-profile-mac-address-placeholder"),
         ),
+        ProfileField::ProxyHost
+        | ProfileField::ProxyPort
+        | ProfileField::ProxyUsername
+        | ProfileField::ProxyPassword => crate::proxy_form::field_text(field),
     };
     let placeholder = shown.unwrap_or(placeholder);
     let inherited = match field {
@@ -12135,6 +12139,11 @@ fn gateway_dialog<'a>(
             forms,
         ))
         .push(parent_gateway(draft, forms))
+        .push(crate::proxy_form::card(
+            &draft.proxy,
+            crate::proxy_form::Place::Gateway,
+            forms.passwords.blocked(),
+        ))
         .push(host_key_fingerprint(draft))
         .push(crate::route_test_view::card(draft, forms.gateways));
     if let Some(error) = error {
@@ -12698,7 +12707,11 @@ fn profile_form<'a>(
             forms.rdp_sub_tab,
         )
         .into(),
-        ProfileTab::Network => network_section(draft, forms.gateways),
+        ProfileTab::Network => crate::proxy_form::with_proxy(
+            network_section(draft, forms.gateways),
+            draft,
+            forms.passwords.blocked(),
+        ),
         ProfileTab::Info => info_tab(draft).into(),
     };
     // Once a save was refused, what is left to fix, as the C# counts it on each tab; a

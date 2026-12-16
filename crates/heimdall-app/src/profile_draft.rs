@@ -32,9 +32,11 @@ use heimdall_core::profile::{
     SUGGESTED_WINRM_TUNNEL_PORT, SshMode, SshProfile, TelnetProfile, VncProfile, WebProfile,
     WinRmProfile, fixed_desktop,
 };
+use heimdall_core::proxy::ProxyType;
 use heimdall_core::settings::rdp_resize_enable_delay_accepted;
 
 use crate::local_draft;
+use crate::proxy_draft::ProxyDraft;
 use crate::reachability::{Reached, Unreached};
 use crate::steps_draft::StepsDraft;
 
@@ -111,11 +113,19 @@ pub enum ProfileField {
     Tags,
     /// The MAC address Wake-on-LAN wakes it with.
     MacAddress,
+    /// SSH: the host of the outbound proxy the connection leaves through.
+    ProxyHost,
+    /// SSH: its port.
+    ProxyPort,
+    /// SSH: the account it asks for, if any.
+    ProxyUsername,
+    /// SSH: that account's password, kept in the vault.
+    ProxyPassword,
 }
 
 impl ProfileField {
     /// Every field, in form order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 29] = [
         Self::Name,
         Self::Group,
         Self::Host,
@@ -141,6 +151,10 @@ impl ProfileField {
         Self::WorkingDirectory,
         Self::Tags,
         Self::MacAddress,
+        Self::ProxyHost,
+        Self::ProxyPort,
+        Self::ProxyUsername,
+        Self::ProxyPassword,
     ];
 }
 
@@ -227,7 +241,12 @@ impl DraftProtocol {
             | ProfileField::FixedHeight
             | ProfileField::ResizeDelay
             | ProfileField::RdGateway => self == Self::Rdp,
-            ProfileField::KeyPath => self.is_ssh_family(),
+            // The C# "Outbound Proxy" group is SSH's and SFTP's, and their gateways'.
+            ProfileField::KeyPath
+            | ProfileField::ProxyHost
+            | ProfileField::ProxyPort
+            | ProfileField::ProxyUsername
+            | ProfileField::ProxyPassword => self.is_ssh_family(),
             // The protocols whose password the external credential provider gives: not
             // `WinRM`'s, which no server question asks for.
             ProfileField::VaultEntry => self.saves_password() && self != Self::WinRm,
@@ -456,6 +475,10 @@ pub enum ProfileChoice {
     SshMode(SshMode),
     /// SSH and Telnet: the operating system of the far end, as the C# list of that name.
     RemoteOs(RemoteOs),
+    /// SSH: the type of the outbound proxy, as the C# "Outbound Proxy" list.
+    ProxyType(ProxyType),
+    /// SSH: the saved password of the outbound proxy is to be removed when the form is saved.
+    ProxyPasswordCleared,
     /// A common size, written into the width and height.
     Preset(u16, u16),
     /// Whether a fixed desktop is scaled into the tab.
@@ -554,6 +577,8 @@ pub struct ProfileDraft {
     pub resize_delay: String,
     /// The entry in the external password manager; empty uses the name.
     pub vault_entry: String,
+    /// SSH: the outbound proxy the connection leaves through, as typed.
+    pub proxy: ProxyDraft,
     /// The SOCKS proxy's local port, as typed; empty or 0 opens none, as the C# 0.
     pub socks_port: String,
     /// The remote forward's gateway port, as typed; empty or 0 opens none.
@@ -692,6 +717,12 @@ pub enum DraftError {
     ResizeDelayInvalid,
     /// A gateway's parents lead back to it.
     GatewayLoop,
+    /// The outbound proxy is on and its host is empty or not an address.
+    ProxyHostInvalid,
+    /// The outbound proxy is on and its port is not a number from 1 to 65535.
+    ProxyPortInvalid,
+    /// The outbound proxy's user name holds a control character.
+    ProxyUsernameInvalid,
     /// The SOCKS port is not a number from 0 to 65535.
     SocksPortInvalid,
     /// The remote forward's gateway port is not a number from 0 to 65535.
@@ -729,6 +760,9 @@ impl DraftError {
             Self::FixedWidthInvalid => ProfileField::FixedWidth,
             Self::FixedHeightInvalid => ProfileField::FixedHeight,
             Self::ResizeDelayInvalid => ProfileField::ResizeDelay,
+            Self::ProxyHostInvalid => ProfileField::ProxyHost,
+            Self::ProxyPortInvalid => ProfileField::ProxyPort,
+            Self::ProxyUsernameInvalid => ProfileField::ProxyUsername,
             Self::SocksPortInvalid => ProfileField::SocksPort,
             Self::RemoteBindPortInvalid => ProfileField::RemoteBindPort,
             Self::RemoteLocalPortInvalid => ProfileField::RemoteLocalPort,
@@ -758,6 +792,7 @@ impl ProfileDraft {
                 .unwrap_or_default(),
             gateway: profile.gateway.clone(),
             vault_entry: profile.vault_entry.clone().unwrap_or_default(),
+            proxy: ProxyDraft::of(&profile.proxy),
             socks_port: port_text(profile.forwards.socks_port),
             remote_bind_port: port_text(profile.forwards.remote_bind_port),
             remote_local_port: port_text(profile.forwards.remote_local_port),
@@ -1289,6 +1324,8 @@ impl ProfileDraft {
             ProfileChoice::External(on) => self.rdp_extras.external = on,
             ProfileChoice::SshMode(mode) => self.ssh_mode = mode,
             ProfileChoice::RemoteOs(remote_os) => self.remote_os = remote_os,
+            ProfileChoice::ProxyType(kind) => self.proxy.choose(kind),
+            ProfileChoice::ProxyPasswordCleared => self.proxy.clear_saved(),
             ProfileChoice::Preset(width, height) => {
                 self.fixed_width = width.to_string();
                 self.fixed_height = height.to_string();
@@ -1830,6 +1867,7 @@ impl ProfileDraft {
                 ssh_mode: self.saved_ssh_mode(),
                 x11_forwarding: self.saved_x11_forwarding(),
                 remote_os: self.remote_os,
+                proxy: self.proxy.settings()?,
             }),
             DraftProtocol::Rdp => DraftProfile::Rdp(RdpProfile {
                 extras: RdpExtras {
@@ -1965,6 +2003,10 @@ impl ProfileDraft {
             ProfileField::LocalProgram => &self.local_program,
             ProfileField::LocalArguments => &self.local_arguments,
             ProfileField::WorkingDirectory => &self.working_directory,
+            ProfileField::ProxyHost
+            | ProfileField::ProxyPort
+            | ProfileField::ProxyUsername
+            | ProfileField::ProxyPassword => self.proxy.value(field),
         }
     }
 
@@ -2051,6 +2093,10 @@ impl ProfileDraft {
 
     /// Replaces the text of `field`.
     pub fn set(&mut self, field: ProfileField, value: String) {
+        if ProxyDraft::owns(field) {
+            self.proxy.set(field, value);
+            return;
+        }
         match field {
             ProfileField::Username => self.forget_inherited(InheritedField::Username),
             ProfileField::KeyPath => self.forget_inherited(InheritedField::KeyPath),
@@ -2092,6 +2138,11 @@ impl ProfileDraft {
             ProfileField::LocalProgram => &mut self.local_program,
             ProfileField::LocalArguments => &mut self.local_arguments,
             ProfileField::WorkingDirectory => &mut self.working_directory,
+            // Taken by the proxy above.
+            ProfileField::ProxyHost
+            | ProfileField::ProxyPort
+            | ProfileField::ProxyUsername
+            | ProfileField::ProxyPassword => return,
         } = value;
     }
 
@@ -2151,6 +2202,7 @@ impl ProfileDraft {
             ssh_mode: self.saved_ssh_mode(),
             x11_forwarding: self.saved_x11_forwarding(),
             remote_os: self.remote_os,
+            proxy: self.proxy.settings()?,
         })
     }
 }
@@ -2354,6 +2406,7 @@ mod tests {
             ssh_mode: heimdall_core::profile::SshMode::Embedded,
             x11_forwarding: false,
             remote_os: heimdall_core::profile::RemoteOs::Auto,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         };
         let second = new_id(std::slice::from_ref(&taken));
         assert_ne!(second, first);

@@ -70,6 +70,7 @@ fn request(port: u16, known_hosts: std::path::PathBuf) -> ConnectRequest {
             ssh_mode: heimdall_core::profile::SshMode::Embedded,
             x11_forwarding: false,
             remote_os: heimdall_core::profile::RemoteOs::Auto,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         },
         options,
         x11: None,

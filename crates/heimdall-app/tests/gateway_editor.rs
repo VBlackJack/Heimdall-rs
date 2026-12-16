@@ -44,6 +44,7 @@ fn gateway(gateway_id: &str, parent: Option<&str>) -> SshGateway {
         username: Some("jump".to_owned()),
         key_path: None,
         parent: parent.map(id),
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
@@ -73,6 +74,7 @@ fn app(dir: &Path, route: Option<&str>, gateways: Vec<SshGateway>) -> App {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     App::new(AppConfig {
