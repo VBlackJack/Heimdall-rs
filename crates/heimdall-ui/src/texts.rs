@@ -838,7 +838,7 @@ impl FileFailure {
             }
             ErrorKind::ResourceBusy | ErrorKind::ExecutableFileBusy => return Self::InUse,
             ErrorKind::NotFound => return Self::NotFound,
-            ErrorKind::InvalidFilename | ErrorKind::FilesystemLoop => return Self::InvalidName,
+            ErrorKind::InvalidFilename => return Self::InvalidName,
             ErrorKind::AlreadyExists => return Self::AlreadyExists,
             ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => {
                 return Self::NetworkUnavailable;
