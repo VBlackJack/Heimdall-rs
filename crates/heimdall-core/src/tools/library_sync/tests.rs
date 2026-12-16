@@ -1719,6 +1719,7 @@ fn deletes_travel_through_the_repository_as_a_union_and_are_never_dropped() {
         &first.settings,
         &one,
         &one_deleted(GONE_A, "2026-10-28T00:01:38.1234567Z"),
+        &Revivals::default(),
     )
     .expect("pushed");
     let pulled = pull_from(&second).expect("pulled");
@@ -1733,8 +1734,14 @@ fn deletes_travel_through_the_repository_as_a_union_and_are_never_dropped() {
     let mut mine = one_deleted(GONE_B, "2026-11-02T10:00:00.0000000Z");
     mine.record(GONE_A, instant("2026-11-03T00:00:00Z"));
     let two = file(&[action("a2", "Two", NEWER, "pwd", "Info")]);
-    let sent =
-        push_with_tombstones(second.state.path(), &second.settings, &two, &mine).expect("pushed");
+    let sent = push_with_tombstones(
+        second.state.path(),
+        &second.settings,
+        &two,
+        &mine,
+        &Revivals::default(),
+    )
+    .expect("pushed");
     assert!(sent.pushed && !sent.tombstones_unreadable);
     let pulled = pull_from(&first).expect("pulled");
     assert_eq!(pulled.tombstones.len(), 2);
@@ -1750,6 +1757,7 @@ fn deletes_travel_through_the_repository_as_a_union_and_are_never_dropped() {
         &first.settings,
         &two,
         &Tombstones::default(),
+        &Revivals::default(),
     )
     .expect("pushed");
     assert!(!again.pushed);
@@ -1788,6 +1796,7 @@ fn a_tombstone_file_the_remote_wrote_in_its_own_formatting_is_not_rewritten() {
         &local.settings,
         &two,
         &one_deleted(GONE_A, "2026-10-01T00:00:00Z"),
+        &Revivals::default(),
     )
     .expect("pushed");
     let written = plain_git(
@@ -1833,6 +1842,7 @@ fn a_tombstone_file_that_cannot_be_read_is_reported_and_left_untouched() {
             &local.settings,
             &two,
             &one_deleted(GONE_A, "2026-10-01T00:00:00Z"),
+            &Revivals::default(),
         )
         .expect("pushed");
         assert!(sent.pushed && sent.tombstones_unreadable);
@@ -1875,4 +1885,205 @@ fn a_repository_with_the_folders_of_the_csharp_is_told() {
     assert!(pulled.csharp_layout);
     // The library file is still read: the folders are only reported.
     assert!(pulled.text.is_some());
+}
+
+fn deleted_file_of(remote_parent: &Path) -> String {
+    plain_git(
+        git::program().expect("git"),
+        &remote_parent.join("remote.git"),
+        &["show", &format!("main:{TOMBSTONE_FILE}")],
+    )
+}
+
+#[test]
+fn what_was_edited_after_its_delete_has_its_tombstone_withdrawn_by_the_push() {
+    // The deleter, then the editor: the delete is in the file, the editor's copy is newer than
+    // it, so its push takes the tombstone back and no other computer deletes the new copy.
+    let a = canonical(GONE_A).expect("guid");
+    let mut remote = Tombstones::default();
+    remote.record(GONE_A, instant("2026-07-01T00:00:00Z"));
+    remote.record(GONE_B, instant("2026-07-01T00:00:00Z"));
+    let other = "2d2a0b4e-7c3f-4e75-9c76-4f6b5b9e1f33";
+    remote.record(other, instant("2026-07-01T00:00:00Z"));
+    let mut library = UserLibrary::default();
+    library
+        .sync_merge(&file(&[action(
+            GONE_A,
+            "Edited after",
+            NEWER,
+            "ls",
+            "Info",
+        )]))
+        .expect("merge");
+    let revivals = Revivals::of_actions(library.commands())
+        .with_runbooks(&[runbook(GONE_B, "Edited runbook", "ls")], &BTreeMap::new());
+    let written = union_for_push(&remote, &Tombstones::default(), &revivals);
+    assert_eq!(written.deleted_at(GONE_A), None, "{a}");
+    assert_eq!(written.deleted_at(GONE_B), None);
+    // What nothing exports as changed stays for ever, whatever its age.
+    assert!(written.deleted_at(other).is_some());
+    // An action that is not newer than its delete does not revive it.
+    let mut old = UserLibrary::default();
+    old.sync_merge(&file(&[action(GONE_A, "Older", OLD, "ls", "Info")]))
+        .expect("merge");
+    let kept = union_for_push(
+        &remote,
+        &Tombstones::default(),
+        &Revivals::of_actions(old.commands()),
+    );
+    assert!(kept.deleted_at(GONE_A).is_some());
+    // A runbook as the repository last agreed with it does not either.
+    let agreed = runbook(GONE_B, "Same", "ls");
+    let bases = bases_of_runbooks(std::slice::from_ref(&agreed));
+    let same = Revivals::default().with_runbooks(&[agreed], &bases);
+    assert!(
+        union_for_push(&remote, &Tombstones::default(), &same)
+            .deleted_at(GONE_B)
+            .is_some()
+    );
+}
+
+#[test]
+fn a_push_withdraws_a_revived_tombstone_from_the_file_and_the_outbox_is_sent_once() {
+    let _turn = TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(program) = git_program() else {
+        return;
+    };
+    let remote_parent = tempfile::tempdir().expect("remote");
+    let url = bare_remote(program, remote_parent.path());
+    let deleter = place(&url);
+    let editor = place(&url);
+    let third = place(&url);
+    let one = file(&[action(GONE_A, "Edited", NEW, "ls", "Info")]);
+    push_from(&deleter, &one).expect("pushed");
+    pull_from(&editor).expect("pulled");
+    pull_from(&third).expect("pulled");
+    // The deleter deletes A and B, and sends the deletes.
+    let mut outbox = one_deleted(GONE_A, "2026-07-01T00:00:00Z");
+    outbox.record(GONE_B, instant("2026-07-01T00:00:00Z"));
+    let other = file(&[action("a9", "Other", NEW, "id", "Info")]);
+    push_with_tombstones(
+        deleter.state.path(),
+        &deleter.settings,
+        &other,
+        &outbox,
+        &Revivals::default(),
+    )
+    .expect("pushed");
+    assert_eq!(pull_from(&editor).expect("pulled").tombstones.len(), 2);
+    // The editor kept A and B (newer, and edited): its push exports them as changed.
+    let mut library = UserLibrary::default();
+    library
+        .sync_merge(&file(&[action(GONE_A, "Edited", NEWER, "ls -l", "Info")]))
+        .expect("merge");
+    let revivals = Revivals::of_actions(library.commands())
+        .with_runbooks(&[runbook(GONE_B, "Edited runbook", "ls")], &BTreeMap::new());
+    let exported = file(&[action(GONE_A, "Edited", NEWER, "ls -l", "Info")]);
+    let sent = push_with_tombstones(
+        editor.state.path(),
+        &editor.settings,
+        &exported,
+        &Tombstones::default(),
+        &revivals,
+    )
+    .expect("pushed");
+    assert!(sent.pushed && !sent.tombstones_unreadable);
+    assert!(!deleted_file_of(remote_parent.path()).contains(&canonical_hyphenated(GONE_A)));
+    // The third and the deleter pull: no tombstone is left to delete the new copies.
+    for each in [&third, &deleter] {
+        let pulled = pull_from(each).expect("pulled");
+        assert!(pulled.tombstones.is_empty());
+        assert_eq!(pulled.text.as_deref(), Some(exported.as_str()));
+    }
+}
+
+fn canonical_hyphenated(identity: &str) -> String {
+    identity.to_lowercase()
+}
+
+#[test]
+fn a_far_future_delete_is_clamped_in_the_file_so_it_does_not_delete_later_edits_at_each_pull() {
+    let _turn = TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(program) = git_program() else {
+        return;
+    };
+    let remote_parent = tempfile::tempdir().expect("remote");
+    let url = bare_remote(program, remote_parent.path());
+    let local = place(&url);
+    push_from(&local, &file(&[action("a1", "One", NEW, "ls", "Info")])).expect("pushed");
+    let theirs = one_deleted(GONE_A, "2099-01-01T00:00:00Z").to_text();
+    commit_to_remote(
+        program,
+        remote_parent.path(),
+        &url,
+        &[(TOMBSTONE_FILE, theirs)],
+    );
+    pull_from(&local).expect("pulled");
+    // The push that adds nothing of its own rewrites the file with the believed time.
+    let two = file(&[action("a2", "Two", NEWER, "pwd", "Info")]);
+    assert!(push_from(&local, &two).expect("pushed").pushed);
+    let written = deleted_file_of(remote_parent.path());
+    assert!(!written.contains("2099"), "{written}");
+    let stored = Tombstones::parse(&written).expect("readable");
+    let believed = stored.deleted_at(GONE_A).expect("kept").unix_seconds();
+    let now = crate::tools::date_time::Instant::now().unix_seconds();
+    assert!(believed <= now + CLOCK_SKEW_SECONDS + 1, "{believed} {now}");
+}
+
+#[test]
+fn a_union_that_would_pass_the_cap_is_not_written_and_is_reported() {
+    let _turn = TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(program) = git_program() else {
+        return;
+    };
+    // Compact, so it is under the cap; written back indented it is over.
+    let entries: Vec<String> = (1..=42_000_u32)
+        .map(|n| {
+            format!(r#"{{"id":"{n:08x}-0000-4000-8000-000000000000","deletedAt":"2026-01-01T00:00:00Z"}}"#)
+        })
+        .collect();
+    let big = format!(r#"{{"tombstones":[{}]}}"#, entries.join(","));
+    assert!(u64::try_from(big.len()).expect("fits") < MAX_TOMBSTONE_FILE_BYTES);
+    let remote_parent = tempfile::tempdir().expect("remote");
+    let url = bare_remote(program, remote_parent.path());
+    let local = place(&url);
+    push_from(&local, &file(&[action("a1", "One", NEW, "ls", "Info")])).expect("pushed");
+    commit_to_remote(
+        program,
+        remote_parent.path(),
+        &url,
+        &[(TOMBSTONE_FILE, big.clone())],
+    );
+    assert!(!pull_from(&local).expect("pulled").tombstones_unreadable);
+    let sent = push_with_tombstones(
+        local.state.path(),
+        &local.settings,
+        &file(&[action("a2", "Two", NEWER, "pwd", "Info")]),
+        &one_deleted(GONE_A, "2026-10-01T00:00:00Z"),
+        &Revivals::default(),
+    )
+    .expect("pushed");
+    assert!(sent.pushed && sent.tombstones_unreadable);
+    assert_eq!(deleted_file_of(remote_parent.path()), big);
+}
+
+#[test]
+fn sent_deletes_leave_the_outbox_and_later_ones_stay() {
+    let mut outbox = one_deleted(GONE_A, "2026-10-01T00:00:00Z");
+    outbox.record(GONE_B, instant("2026-10-02T00:00:00Z"));
+    let snapshot = outbox.clone();
+    // B is deleted again, later, while the push runs.
+    outbox.record(GONE_B, instant("2026-10-03T00:00:00Z"));
+    outbox.remove_sent(&snapshot);
+    assert_eq!(outbox.deleted_at(GONE_A), None);
+    assert_eq!(
+        outbox.deleted_at(GONE_B),
+        Some(instant("2026-10-03T00:00:00Z"))
+    );
 }

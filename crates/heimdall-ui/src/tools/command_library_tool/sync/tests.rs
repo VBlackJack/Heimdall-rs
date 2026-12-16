@@ -16,6 +16,8 @@
 
 use super::super::RunbookMessage;
 use super::*;
+use heimdall_core::tools::date_time::{Instant, round_trip_utc};
+use heimdall_core::tools::library_sync::union_for_push;
 use heimdall_core::tools::runbooks::{Runbook, RunbookStore, Step};
 use heimdall_core::tools::user_commands::{
     Criticality, LIBRARY_FILE, TemplatePlatform, UserLibrary,
@@ -565,7 +567,7 @@ fn a_pulled_delete_removes_what_was_not_edited_after_it_and_the_unchanged_runboo
     // what the file brings is deleted too, last.
     pane.sync_message(pulled_with(&text, deleted(&[GONE_X, GONE_Y, RUNBOOK_ID])));
     let (pulled, _) = done(&pane);
-    assert_eq!(pulled.expect("a pull").deleted, 2);
+    assert_eq!(pulled.expect("a pull").deleted.len(), 2);
     assert!(pane.library.get(GONE_X).is_none());
     assert!(pane.library.get(GONE_Y).is_some());
     assert!(pane.library.get(KEPT_W).is_some());
@@ -599,7 +601,7 @@ fn a_runbook_edited_here_survives_a_pulled_delete() {
     store.save(&path).expect("saved");
     pane.sync_message(pulled_with(&file(&[], &[]), deleted(&[RUNBOOK_ID])));
     let (pulled, _) = done(&pane);
-    assert_eq!(pulled.expect("a pull").deleted, 0);
+    assert!(pulled.expect("a pull").deleted.is_empty());
     let store = RunbookStore::load(&path, &|_| None).expect("runbooks");
     assert_eq!(store.runbooks().len(), 1);
     assert_eq!(store.runbooks()[0].name, "Restart mine");
@@ -623,7 +625,7 @@ fn the_deletes_alone_are_applied_when_the_repository_has_no_library_file() {
     let (pulled, _) = done(&pane);
     let pulled = pulled.expect("a pull");
     assert!(pulled.empty);
-    assert_eq!(pulled.deleted, 1);
+    assert_eq!(pulled.deleted, ["Deleted elsewhere"]);
     assert!(pane.library.commands().is_empty());
 }
 
@@ -701,6 +703,171 @@ fn an_action_deleted_here_is_recorded_sent_and_not_brought_back_by_a_stale_pull(
     assert!(pane.library.get(GONE_X).is_none());
     assert!(!sent.contains("Delete me") && sent.contains("Keep me"));
     assert!(tombstones.deleted_at(GONE_X).is_some());
+    // The push ended: the repository has the delete, so the outbox is empty. A delete
+    // recorded while the push ran would stay.
+    pane.sync_message(SyncMessage::Pushed(Ok(PushOutput::default())));
+    let state = SyncState::load(&folder.path().join(SETTINGS_FILE)).expect("state");
+    assert!(state.tombstones.is_empty());
+}
+
+#[test]
+fn the_outbox_is_kept_when_the_push_left_the_repositorys_file_alone_or_failed() {
+    for result in [
+        Ok(PushOutput {
+            pushed: true,
+            tombstones_unreadable: true,
+        }),
+        Err(SyncFailure::PushRejected),
+    ] {
+        let folder = tempfile::tempdir().expect("folder");
+        let mut pane = pane(folder.path());
+        configure(&mut pane);
+        let text = file(
+            &[
+                action(GONE_X, "Delete me", NEW, "ls", "Info"),
+                action(KEPT_W, "Keep me", NEW, "id", "Info"),
+            ],
+            &[],
+        );
+        pane.sync_message(pulled(&text));
+        let local_id = pane.library.get(GONE_X).expect("imported").id.clone();
+        pane.update(CommandLibraryMessage::AskDelete(local_id.clone()));
+        pane.update(CommandLibraryMessage::ConfirmDelete(local_id));
+        let Outcome::Sync(SyncJob::Push { .. }) = pane.sync_message(SyncMessage::Pulled(
+            Ok(PullOutput {
+                text: Some(text),
+                commits: 1,
+                ..PullOutput::default()
+            }),
+            true,
+        )) else {
+            panic!("a push was expected");
+        };
+        pane.sync_message(SyncMessage::Pushed(result));
+        let state = SyncState::load(&folder.path().join(SETTINGS_FILE)).expect("state");
+        assert!(state.tombstones.deleted_at(GONE_X).is_some());
+    }
+}
+
+/// The repository, as the three computers below see it.
+#[derive(Default)]
+struct Remote {
+    text: Option<String>,
+    tombstones: Tombstones,
+}
+
+/// A sync of `pane` against `remote`: a pull, a merge and a push, which the remote takes as
+/// the real one does (the union of the deletes, less what the push takes back).
+fn sync_round(pane: &mut CommandLibraryPane, remote: &mut Remote) {
+    let Outcome::Sync(SyncJob::Push {
+        text,
+        tombstones,
+        revivals,
+        ..
+    }) = pane.sync_message(SyncMessage::Pulled(
+        Ok(PullOutput {
+            text: remote.text.clone(),
+            commits: 1,
+            tombstones: remote.tombstones.clone(),
+            ..PullOutput::default()
+        }),
+        true,
+    ))
+    else {
+        panic!("a push was expected");
+    };
+    remote.text = Some(text);
+    remote.tombstones = union_for_push(&remote.tombstones, &tombstones, &revivals);
+    pane.sync_message(SyncMessage::Pushed(Ok(PushOutput::default())));
+}
+
+fn has_runbook(folder: &Path, name: &str) -> bool {
+    RunbookStore::load(&folder.join("runbooks.json"), &|_| None)
+        .expect("runbooks")
+        .runbooks()
+        .iter()
+        .any(|each| each.name == name)
+}
+
+#[test]
+fn what_is_edited_after_it_was_deleted_survives_on_all_three_computers() {
+    let mut remote = Remote::default();
+    let (deleter_folder, editor_folder, third_folder) = (
+        tempfile::tempdir().expect("deleter"),
+        tempfile::tempdir().expect("editor"),
+        tempfile::tempdir().expect("third"),
+    );
+    let mut deleter = pane(deleter_folder.path());
+    let mut editor = pane(editor_folder.path());
+    let mut third = pane(third_folder.path());
+    let original = file(
+        &[
+            action(GONE_X, "Original", NEW, "ls", "Info"),
+            action(KEPT_W, "Other", NEW, "id", "Info"),
+        ],
+        &[runbook("Restart", "systemctl restart x")],
+    );
+    for each in [&mut deleter, &mut editor, &mut third] {
+        each.sync_message(pulled(&original));
+    }
+    sync_round(&mut deleter, &mut remote);
+    sync_round(&mut editor, &mut remote);
+    sync_round(&mut third, &mut remote);
+
+    // The deleter deletes the action and the runbook, and syncs: the repository holds the
+    // deletes, and the deleter's outbox is empty.
+    let local_id = deleter.library.get(GONE_X).expect("action").id.clone();
+    deleter.update(CommandLibraryMessage::AskDelete(local_id.clone()));
+    deleter.update(CommandLibraryMessage::ConfirmDelete(local_id));
+    for message in [
+        RunbookMessage::AskDelete(RUNBOOK_ID.to_owned()),
+        RunbookMessage::ConfirmDelete(RUNBOOK_ID.to_owned()),
+    ] {
+        deleter.update(CommandLibraryMessage::Runbooks(message));
+    }
+    sync_round(&mut deleter, &mut remote);
+    assert_eq!(remote.tombstones.len(), 2);
+    assert!(deleter.library.get(GONE_X).is_none());
+    assert!(!has_runbook(deleter_folder.path(), "Restart"));
+    let state = SyncState::load(&deleter_folder.path().join(SETTINGS_FILE)).expect("state");
+    assert!(state.tombstones.is_empty());
+
+    // The editor changed both after the delete (the action is dated a little ahead of the
+    // delete, inside the allowed skew).
+    let after = round_trip_utc(Instant::from_unix_seconds(
+        Instant::now().unix_seconds() + 120,
+    ));
+    editor.sync_message(pulled(&file(
+        &[action(GONE_X, "Edited after", &after, "ls -l", "Info")],
+        &[],
+    )));
+    let path = editor_folder.path().join("runbooks.json");
+    let mut store = RunbookStore::load(&path, &|_| None).expect("store");
+    store
+        .keep(runbook("Restart mine", "systemctl restart x"), &|_| None)
+        .expect("kept");
+    store.save(&path).expect("saved");
+    // Its sync keeps them against the delete, and its push withdraws the tombstones.
+    sync_round(&mut editor, &mut remote);
+    assert!(editor.library.get(GONE_X).is_some());
+    assert!(has_runbook(editor_folder.path(), "Restart mine"));
+    assert!(remote.tombstones.is_empty(), "the deletes were taken back");
+
+    // The third and the deleter pull: both copies are there, and nothing deletes them.
+    sync_round(&mut third, &mut remote);
+    sync_round(&mut deleter, &mut remote);
+    for (pane, folder) in [
+        (&third, third_folder.path()),
+        (&deleter, deleter_folder.path()),
+        (&editor, editor_folder.path()),
+    ] {
+        assert_eq!(
+            pane.library.get(GONE_X).expect("action").title,
+            "Edited after"
+        );
+        assert!(has_runbook(folder, "Restart mine"));
+    }
+    assert!(remote.tombstones.is_empty());
 }
 
 #[test]

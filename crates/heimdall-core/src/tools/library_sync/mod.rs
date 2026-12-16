@@ -62,7 +62,8 @@ pub use settings::{
     mask_credentials,
 };
 pub use tombstones::{
-    MAX_TOMBSTONE_FILE_BYTES, TOMBSTONE_FILE, TombstoneError, Tombstones, canonical,
+    MAX_TOMBSTONE_FILE_BYTES, Revivals, TOMBSTONE_FILE, TombstoneError, Tombstones, canonical,
+    union_for_push,
 };
 
 /// The file the library is kept in inside the repository.
@@ -249,7 +250,7 @@ pub fn pull(state_folder: &Path, settings: &SyncSettings) -> Result<PullOutput, 
     let text = fetched_text(&runner)?;
     let (tombstones, tombstones_unreadable) = match fetched_tombstones(&runner)? {
         Fetched::Absent => (Tombstones::default(), false),
-        Fetched::Readable(tombstones, _) => (tombstones, false),
+        Fetched::Readable(clamped, _) => (clamped, false),
         Fetched::Unreadable => (Tombstones::default(), true),
     };
     let csharp_layout = has_csharp_layout(&runner)?;
@@ -274,12 +275,21 @@ pub fn push(
     settings: &SyncSettings,
     text: &str,
 ) -> Result<PushOutput, SyncFailure> {
-    push_with_tombstones(state_folder, settings, text, &Tombstones::default())
+    push_with_tombstones(
+        state_folder,
+        settings,
+        text,
+        &Tombstones::default(),
+        &Revivals::default(),
+    )
 }
 
 /// [`push`], and the deletes made here are added to the repository's `_deleted.json` (a union:
-/// the remote's own are kept, and none is ever dropped). A `_deleted.json` that cannot be read
-/// is not written over.
+/// the remote's own are kept, none is dropped by age). The deletes of what the push exports as
+/// changed since (`revivals`) are taken back, as the C# does when it exports an entry edited
+/// after its delete: otherwise every other computer would delete the new copy. A
+/// `_deleted.json` that cannot be read, or that the union would make larger than the cap, is
+/// not written over.
 ///
 /// # Errors
 ///
@@ -289,6 +299,7 @@ pub fn push_with_tombstones(
     settings: &SyncSettings,
     text: &str,
     deleted: &Tombstones,
+    revivals: &Revivals,
 ) -> Result<PushOutput, SyncFailure> {
     let state = std::path::absolute(state_folder).map_err(io_failure)?;
     let _only = acquire(&state)?;
@@ -323,7 +334,7 @@ pub fn push_with_tombstones(
     }
     fs::write(folder.join(REPOSITORY_FILE), text).map_err(io_failure)?;
     let (with_tombstones, tombstones_unreadable) =
-        write_tombstones(&folder, &remote_deleted, deleted)?;
+        write_tombstones(&folder, &remote_deleted, deleted, revivals)?;
     expect(
         &runner,
         &git::args::stage_files(with_tombstones),
@@ -584,8 +595,8 @@ fn fetched_text(runner: &git::Runner<'_>) -> Result<Option<String>, SyncFailure>
 enum Fetched {
     /// There is none.
     Absent,
-    /// It was read: the deletes, and the text they came from.
-    Readable(Tombstones, String),
+    /// It was read: the deletes clamped to the believed now, and as the file wrote them.
+    Readable(Tombstones, Tombstones),
     /// It is there but cannot be used: too large, or not a tombstone file.
     Unreadable,
 }
@@ -620,9 +631,10 @@ fn fetched_tombstones(runner: &git::Runner<'_>) -> Result<Fetched, SyncFailure> 
     }
     let text = String::from_utf8_lossy(&content.stdout).into_owned();
     Ok(match Tombstones::parse(&text) {
-        Ok(mut tombstones) => {
-            tombstones.clamp();
-            Fetched::Readable(tombstones, text)
+        Ok(raw) => {
+            let mut clamped = raw.clone();
+            clamped.clamp();
+            Fetched::Readable(clamped, raw)
         }
         Err(_) => Fetched::Unreadable,
     })
@@ -637,29 +649,35 @@ fn has_csharp_layout(runner: &git::Runner<'_>) -> Result<bool, SyncFailure> {
             .any(|name| CSHARP_LAYOUT_FOLDERS.contains(&name.trim())))
 }
 
-/// Writes the repository's `_deleted.json` as the union of the remote's deletes and `deleted`
-/// when that adds something. Returns whether the file was written, and whether the remote's
-/// could not be read (then it is not touched, whatever was deleted here).
+/// Writes the repository's `_deleted.json` as the union of the remote's deletes and `deleted`,
+/// less what `revivals` takes back, when that differs from the file as the remote has it (the
+/// clamp of a far-future time counts: it is written, so it does not delete later edits at
+/// every pull). Returns whether the file was written, and whether it was left alone because the
+/// remote's could not be read or the union would pass the cap.
 fn write_tombstones(
     folder: &Path,
     remote: &Fetched,
     deleted: &Tombstones,
+    revivals: &Revivals,
 ) -> Result<(bool, bool), SyncFailure> {
-    let (mut merged, remote_text) = match remote {
+    let (clamped, raw, has_file) = match remote {
         Fetched::Unreadable => return Ok((false, true)),
-        Fetched::Absent => (Tombstones::default(), None),
-        Fetched::Readable(tombstones, text) => (tombstones.clone(), Some(text)),
+        Fetched::Absent => (Tombstones::default(), Tombstones::default(), false),
+        Fetched::Readable(clamped, raw) => (clamped.clone(), raw.clone(), true),
     };
-    let known = merged.clone();
     let mut local = deleted.clone();
     local.clamp();
-    merged.merge(&local);
+    let merged = union_for_push(&clamped, &local, revivals);
     // Nothing new, or nothing at all: the file stays as the remote has it, whatever its
     // formatting.
-    if merged == known && (remote_text.is_some() || merged.is_empty()) {
+    if merged == raw && (has_file || merged.is_empty()) {
         return Ok((false, false));
     }
-    fs::write(folder.join(TOMBSTONE_FILE), merged.to_text()).map_err(io_failure)?;
+    let text = merged.to_text();
+    if u64::try_from(text.len()).map_or(true, |size| size > MAX_TOMBSTONE_FILE_BYTES) {
+        return Ok((false, true));
+    }
+    fs::write(folder.join(TOMBSTONE_FILE), text).map_err(io_failure)?;
     Ok((true, false))
 }
 

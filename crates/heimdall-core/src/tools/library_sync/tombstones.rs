@@ -161,6 +161,33 @@ impl Tombstones {
         serde_json::to_string_pretty(&model).unwrap_or_default()
     }
 
+    /// Takes back the deletes of items that have been changed since: an action whose
+    /// `updatedAt` is after its delete, a runbook in `revivals`. These are the items the pull
+    /// itself keeps (the C# `ApplyTombstonesToExportAsync`), so their tombstone has done its
+    /// work and no other computer should apply it to the new copy. Not a prune by age: the
+    /// others stay for ever.
+    pub fn revive(&mut self, revivals: &Revivals) {
+        for (digits, updated) in &revivals.actions {
+            if self
+                .entries
+                .get(digits)
+                .is_some_and(|deleted| updated > deleted)
+            {
+                self.entries.remove(digits);
+            }
+        }
+        for digits in &revivals.runbooks {
+            self.entries.remove(digits);
+        }
+    }
+
+    /// Forgets the deletes that were sent: those of `sent` that are still recorded with the
+    /// time they had. A delete recorded again since (a later time) stays.
+    pub fn remove_sent(&mut self, sent: &Self) {
+        self.entries
+            .retain(|digits, at| sent.entries.get(digits) != Some(at));
+    }
+
     fn insert(&mut self, digits: String, at: Instant) {
         self.entries
             .entry(digits)
@@ -219,6 +246,65 @@ impl Tombstones {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+}
+
+/// What a push exports that its tombstones must not delete: see [`Tombstones::revive`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Revivals {
+    /// The exported actions with a date, by identity.
+    actions: Vec<(String, Instant)>,
+    /// The exported runbooks that the pull would keep against a delete: no base, or one that
+    /// differs from the digest.
+    runbooks: Vec<String>,
+}
+
+impl Revivals {
+    /// The actions of an export.
+    #[must_use]
+    pub fn of_actions(commands: &[crate::tools::user_commands::UserCommand]) -> Self {
+        let actions = commands
+            .iter()
+            .filter_map(|command| {
+                let digits = canonical(&command.public_id)?;
+                let updated = crate::tools::user_commands::stamp_of(command.updated_at.as_deref())?;
+                Some((digits, updated))
+            })
+            .collect();
+        Self {
+            actions,
+            runbooks: Vec::new(),
+        }
+    }
+
+    /// Adds the runbooks of an export that were changed here since the repository last agreed
+    /// with them (`bases`, as [`super::merge`] keeps them).
+    #[must_use]
+    pub fn with_runbooks(
+        mut self,
+        runbooks: &[crate::tools::runbooks::Runbook],
+        bases: &BTreeMap<String, u64>,
+    ) -> Self {
+        for runbook in runbooks {
+            let Some(digits) = canonical(&runbook.public_id) else {
+                continue;
+            };
+            let base = bases.get(&runbook.public_id.replace('-', ""));
+            if base != Some(&super::merge::digest(runbook)) {
+                self.runbooks.push(digits);
+            }
+        }
+        self
+    }
+}
+
+/// The file a push writes: what the remote has, plus the deletes made here, less what this
+/// push exports as changed since its delete.
+#[must_use]
+pub fn union_for_push(remote: &Tombstones, outbox: &Tombstones, revivals: &Revivals) -> Tombstones {
+    let mut merged = remote.clone();
+    merged.merge(outbox);
+    merged.revive(revivals);
+    merged
 }
 
 /// Whether `identity` is the empty GUID in some writing.

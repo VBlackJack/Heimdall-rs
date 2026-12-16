@@ -2207,7 +2207,7 @@ fn stamp(action: &mut UserCommand, untrusted: bool) {
 
 /// When a timestamp of a file names; `None` for a missing or unreadable one, which reads as
 /// older than any.
-fn stamp_of(text: Option<&str>) -> Option<super::date_time::Instant> {
+pub(super) fn stamp_of(text: Option<&str>) -> Option<super::date_time::Instant> {
     text.and_then(|text| super::date_time::parse_written(text, &|_| 0))
         .map(|(instant, _)| instant)
 }
