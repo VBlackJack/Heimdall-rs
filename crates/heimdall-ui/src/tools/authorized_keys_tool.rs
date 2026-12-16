@@ -182,6 +182,8 @@ impl AuthorizedKeysPane {
     /// Reads the keys of the chosen session.
     fn refresh(&mut self, tab: TabId) -> Task<Message> {
         let Some(shell) = self.shell() else {
+            // Nothing will be read, so no failure's words are waiting to be kept.
+            self.keep_status = false;
             return Task::none();
         };
         if self.busy {
@@ -911,6 +913,20 @@ mod tests {
         ));
         let (said, _) = pane.status.clone().expect("status");
         assert!(!said.contains('\u{202E}'), "{said}");
+    }
+
+    #[test]
+    fn a_reread_with_no_session_does_not_keep_the_failure_for_later() {
+        let mut pane = AuthorizedKeysPane::default();
+        let failed = done(
+            Err(KeysError::ConnectionFailed),
+            ".ssh/authorized_keys",
+            FilesSource::Default,
+        );
+        let _ = pane.update(a_tab(), AuthorizedKeysMessage::Mutated(0, Box::new(failed)));
+        assert!(!pane.keep_status, "no shell: nothing was read again");
+        assert!(!pane.busy);
+        assert!(pane.status.as_ref().is_some_and(|(_, error)| *error));
     }
 
     #[test]

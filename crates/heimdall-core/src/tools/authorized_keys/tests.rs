@@ -603,7 +603,7 @@ fn every_mutating_script_guards_the_folders_and_the_file_before_it_writes() {
             .expect("folder guard")
             < removal.find("mktemp").expect("mktemp")
     );
-    assert!(removal.contains("-links +1") && removal.contains("-user"));
+    assert!(removal.contains("-links 1") && removal.contains("-user"));
 }
 
 // ----- A shell that fails ------------------------------------------------------------
@@ -1067,6 +1067,14 @@ mod on_this_computer {
         }
     }
 
+    /// The real program `name`, found on the `PATH` of this process.
+    fn real_tool(name: &str) -> PathBuf {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(name))
+            .find(|candidate| candidate.is_file())
+            .unwrap_or_else(|| panic!("{name} is not on the PATH"))
+    }
+
     fn is_root() -> bool {
         Command::new("id")
             .arg("-u")
@@ -1242,7 +1250,10 @@ mod on_this_computer {
         // test run without privileges cannot create.
         let bin = home.fake(
             "find",
-            "case \"$*\" in *-user*) exit 0;; esac; exec /usr/bin/find \"$@\"",
+            &format!(
+                "case \"$*\" in *-user*) exit 0;; esac; exec '{}' \"$@\"",
+                real_tool("find").display()
+            ),
         );
         let shell = home.shell_with(&bin, SESSION);
         let entries = block_on(list_keys(&shell)).expect("list").entries;
@@ -1251,6 +1262,59 @@ mod on_this_computer {
         let added = block_on(add_key(&shell, &key_line(2, "b"), ""));
         assert_eq!(added.result, Err(KeysError::UnsafeFile));
         assert_eq!(home.read("authorized_keys"), before);
+    }
+
+    #[test]
+    fn a_find_that_fails_is_a_refusal_never_a_pass() {
+        let home = Home::new();
+        home.write("authorized_keys", &format!("{}\n", key_line(1, "a")));
+        let before = home.read("authorized_keys");
+        // A `find` without the `-links` test (or failing for any reason) prints nothing: the
+        // positive check must read that as unsafe.
+        let bin = home.fake(
+            "find",
+            &format!(
+                "case \"$*\" in *-links*) exit 1;; esac; exec '{}' \"$@\"",
+                real_tool("find").display()
+            ),
+        );
+        let shell = home.shell_with(&bin, SESSION);
+        let entries = block_on(list_keys(&shell)).expect("list").entries;
+        let removed = block_on(remove_key(&shell, &entries[0], true));
+        assert_eq!(removed.result, Err(KeysError::UnsafeFile));
+        let added = block_on(add_key(&shell, &key_line(2, "b"), ""));
+        assert_eq!(added.result, Err(KeysError::UnsafeFile));
+        assert_eq!(home.read("authorized_keys"), before);
+        assert!(home.leftovers().is_empty());
+    }
+
+    #[test]
+    fn an_awk_that_fails_never_leads_to_an_append() {
+        let home = Home::new();
+        home.write("authorized_keys", &format!("{}\n", key_line(1, "a")));
+        let before = home.read("authorized_keys");
+        let bin = home.fake("awk", "cat > /dev/null; exit 2");
+        let shell = home.shell_with(&bin, SESSION);
+        let added = block_on(add_key(&shell, &key_line(2, "b"), ""));
+        assert_eq!(
+            added.result,
+            Err(KeysError::RemoteCommandFailed {
+                exit_status: Some(1)
+            })
+        );
+        assert_eq!(home.read("authorized_keys"), before);
+    }
+
+    #[test]
+    fn the_shell_check_reads_an_options_line_with_a_quoted_space() {
+        let home = Home::new();
+        let wanted = key_line(1, "");
+        home.write("authorized_keys", &format!("command=\"a b\" {wanted}\n"));
+        let script = add_script(&wanted, "", &FileSet::default_files()).expect("script");
+        let ran = block_on(home.shell().run(&script)).expect("ran");
+        assert!(ran.stdout.contains("HEIMDALL_AK_EXISTS"), "{}", ran.stdout);
+        assert!(!ran.stdout.contains("HEIMDALL_AK_ADDED"));
+        assert_eq!(home.read("authorized_keys").lines().count(), 1);
     }
 
     #[test]

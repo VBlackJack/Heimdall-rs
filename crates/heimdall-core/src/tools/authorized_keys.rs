@@ -63,6 +63,7 @@ const NO_AWK_MARKER: &str = "HEIMDALL_AK_NO_AWK";
 const KEY_NOT_FOUND_MARKER: &str = "HEIMDALL_AK_NOT_FOUND";
 const LAST_KEY_REFUSED_MARKER: &str = "HEIMDALL_AK_LAST_KEY";
 const UNSAFE_FILE_MARKER: &str = "HEIMDALL_AK_UNSAFE_FILE";
+const AWK_FAILED_MARKER: &str = "HEIMDALL_AK_AWK_FAILED";
 const KEY_ADDED_MARKER: &str = "HEIMDALL_AK_ADDED";
 const KEY_EXISTS_MARKER: &str = "HEIMDALL_AK_EXISTS";
 const KEY_REMOVED_MARKER: &str = "HEIMDALL_AK_REMOVED";
@@ -880,9 +881,11 @@ fn folder_symlink_guard(relative: &str) -> String {
 /// `may_be_missing` a file that does not exist is accepted (an add creates it). POSIX `find`
 /// only, so it also runs on BusyBox.
 fn file_safety_guard(may_be_missing: bool) -> String {
+    // One positive check: the file is a regular file of this user with a single name, and
+    // `find` said so. A `find` that fails, is missing or lacks an option prints nothing, which
+    // is a refusal, never a pass.
     let checks = "[ ! -f \"$ak\" ] || [ ! -w \"$ak\" ] \
-         || [ \"$(find \"$ak\" -prune -user \"$(id -u)\" 2>/dev/null)\" != \"$ak\" ] \
-         || [ -n \"$(find \"$ak\" -prune -links +1 2>/dev/null)\" ]";
+         || [ \"$(find \"$ak\" -prune -type f -user \"$(id -u)\" -links 1 2>/dev/null)\" != \"$ak\" ]";
     if may_be_missing {
         format!(
             "if [ -e \"$ak\" ] && {{ {checks}; }}; then echo {UNSAFE_FILE_MARKER}; exit 1; fi; "
@@ -950,11 +953,14 @@ fn add_script(key_line: &str, options: &str, files: &FileSet) -> Option<String> 
          {prepare}\
          if [ -L \"$ak\" ]; then echo {SYMLINK_REFUSED_MARKER}; exit 1; fi && \
          touch \"$ak\" && chmod 600 \"$ak\" && \
-         (({{ for f in \"$ak\"{others}; do if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then \
-         cat \"$f\"; echo; fi; done; }} | ktype=\"$ktype\" kblob=\"$kblob\" LC_ALL=C awk '{awk}') \
-         && echo {KEY_EXISTS_MARKER} || \
-         ((! [ -s \"$ak\" ] || [ -z \"$(tail -c 1 \"$ak\")\" ] || printf '\\n' >> \"$ak\") && \
-         printf '%s\\n' \"$key\" >> \"$ak\" && echo {KEY_ADDED_MARKER}))",
+         {{ {{ for f in \"$ak\"{others}; do if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then \
+         cat \"$f\"; echo; fi; done; }} | ktype=\"$ktype\" kblob=\"$kblob\" LC_ALL=C awk '{awk}'; \
+         rc=$?; \
+         if [ \"$rc\" -eq 0 ]; then echo {KEY_EXISTS_MARKER}; \
+         elif [ \"$rc\" -eq 1 ]; then \
+         (! [ -s \"$ak\" ] || [ -z \"$(tail -c 1 \"$ak\")\" ] || printf '\\n' >> \"$ak\") && \
+         printf '%s\\n' \"$key\" >> \"$ak\" && echo {KEY_ADDED_MARKER}; \
+         else echo {AWK_FAILED_MARKER}; exit 1; fi; }}",
         payload = base64_of(&full_line),
         ktype = base64_of(&key_type),
         kblob = base64_of(&key_blob),
