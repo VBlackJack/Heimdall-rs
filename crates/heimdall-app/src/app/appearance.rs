@@ -45,6 +45,12 @@ pub enum SettingsMessage {
     ColorScheme(ColorScheme),
     /// How much contrast terminal text keeps against its background.
     TerminalMinimumContrast(TerminalMinimumContrast),
+    /// Terminal text matching a highlight rule is drawn in its colour, or not.
+    TerminalHighlights(bool),
+    /// The highlight rules, in priority order, name and pattern trimmed; refused, as the C#
+    /// Add refuses a rule, when one has a pattern the matcher does not take, or when there
+    /// are more than the most kept.
+    TerminalHighlightRules(Vec<heimdall_core::terminal_highlight::TerminalHighlightRule>),
     /// Session logging on or off.
     SessionLogging(bool),
     /// The folder transcripts go to.
@@ -267,7 +273,8 @@ impl App {
     }
 
     /// The colours a new terminal draws with.
-    pub(super) fn terminal_palette(&self) -> Palette {
+    #[must_use]
+    pub fn terminal_palette(&self) -> Palette {
         palette_with_contrast(
             self.settings.color_scheme,
             self.settings.terminal_minimum_contrast,
@@ -573,6 +580,16 @@ impl App {
             SettingsMessage::ColorScheme(scheme) => self.settings.color_scheme = *scheme,
             SettingsMessage::TerminalMinimumContrast(contrast) => {
                 self.settings.terminal_minimum_contrast = *contrast;
+            }
+            SettingsMessage::TerminalHighlights(on) => self.settings.terminal_highlights = *on,
+            SettingsMessage::TerminalHighlightRules(rules) => {
+                if !heimdall_core::terminal_highlight::rules_accepted(rules) {
+                    return Vec::new();
+                }
+                self.settings.terminal_highlight_rules = rules
+                    .iter()
+                    .map(heimdall_core::terminal_highlight::TerminalHighlightRule::trimmed)
+                    .collect();
             }
             SettingsMessage::SessionLogging(on) => self.settings.session_logging = *on,
             SettingsMessage::SessionLogDirectory(_)

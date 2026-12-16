@@ -1427,6 +1427,30 @@ ui-settings-minimum-contrast-off = Désactivé
 ui-settings-minimum-contrast-low = 3:1 (grand texte)
 ui-settings-minimum-contrast-standard = 4,5:1
 ui-settings-minimum-contrast-high = 7:1 (strict)
+
+## Règles de surlignage du terminal dans la page Paramètres, comme les "Règles de surlignage" de la carte Terminal du C#.
+ui-settings-terminal-highlights = Surligner les mots-clés des journaux dans les terminaux
+ui-settings-terminal-highlights-hint = Affiche en couleur le texte qui correspond à une règle ci-dessous. Seul l'affichage change : la session, sa transcription et ce que vous copiez gardent le texte tel qu'il a été envoyé. Les programmes plein écran restent tels qu'ils se dessinent.
+ui-terminal-highlight-title = Règles de surlignage
+ui-terminal-highlight-description = La première règle de la liste l'emporte sur un morceau de texte que plusieurs règles reconnaissent. { $max } règles au plus ; chaque motif est une expression régulière, appliquée à une ligne de l'écran à la fois.
+ui-terminal-highlight-name = Nom
+ui-terminal-highlight-pattern = Motif (expression régulière)
+ui-terminal-highlight-add = Ajouter une règle
+ui-terminal-highlight-remove = Supprimer
+ui-terminal-highlight-up = Monter
+ui-terminal-highlight-down = Descendre
+ui-terminal-highlight-reset = Rétablir les règles par défaut
+ui-terminal-highlight-max-rules = { $max } règles de surlignage au plus.
+ui-terminal-highlight-pattern-required = Le motif est obligatoire.
+ui-terminal-highlight-pattern-too-long = Le motif ne peut pas dépasser { $max } caractères.
+ui-terminal-highlight-pattern-invalid = Motif non valide : { $reason }
+ui-terminal-highlight-name-too-long = Le nom ne peut pas dépasser { $max } caractères.
+ui-terminal-highlight-color-red = Rouge
+ui-terminal-highlight-color-yellow = Jaune
+ui-terminal-highlight-color-green = Vert
+ui-terminal-highlight-color-cyan = Cyan
+ui-terminal-highlight-color-magenta = Magenta
+ui-terminal-highlight-color-blue = Bleu
 ui-settings-appearance = Apparence
 ui-vault-problem-locked-out = Trop de tentatives incorrectes. Réessayez dans { $minutes ->
     [one] { $minutes } minute.

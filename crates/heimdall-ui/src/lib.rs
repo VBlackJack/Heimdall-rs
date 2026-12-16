@@ -115,6 +115,7 @@ pub mod status_bar;
 mod styles;
 pub mod tab_drag;
 pub mod tab_scroller;
+pub mod terminal_highlight_view;
 pub mod terminal_view;
 #[cfg(feature = "test-data-dir")]
 pub mod test_data;

@@ -62,6 +62,8 @@ pub enum SettingsCard {
     SessionLogging,
     /// The terminal macros kept.
     Macros,
+    /// Highlighting of terminal text by regular expressions, and its rules.
+    TerminalHighlights,
     /// SSH auto-reconnect and the SSH agent preferred.
     SshReconnect,
     /// The SSH keep-alive, `TMOUT` reset and anti-idle numbers.
@@ -101,7 +103,7 @@ pub enum SettingsCard {
 
 impl SettingsCard {
     /// Every card, in the page's order.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Appearance,
         Self::Behavior,
         Self::SessionTree,
@@ -115,6 +117,7 @@ impl SettingsCard {
         Self::Terminal,
         Self::SessionLogging,
         Self::Macros,
+        Self::TerminalHighlights,
         Self::SshReconnect,
         Self::SshSession,
         Self::Putty,
@@ -149,7 +152,10 @@ impl SettingsCard {
             | Self::SharedSources
             | Self::Onboarding
             | Self::Citrix => SettingsTab::General,
-            Self::Terminal | Self::SessionLogging | Self::Macros => SettingsTab::Terminal,
+            Self::Terminal
+            | Self::SessionLogging
+            | Self::Macros
+            | Self::TerminalHighlights => SettingsTab::Terminal,
             Self::SshReconnect
             | Self::SshSession
             | Self::Putty
@@ -193,7 +199,9 @@ impl SettingsCard {
             Self::ExternalTools | Self::Citrix => SettingsSection::Tools,
             Self::Onboarding => SettingsSection::Onboarding,
             // The C# gives Terminal one section for its single card.
-            Self::Terminal | Self::SessionLogging | Self::Macros => SettingsSection::Terminal,
+            Self::Terminal | Self::SessionLogging | Self::Macros | Self::TerminalHighlights => {
+                SettingsSection::Terminal
+            }
             Self::Putty => SettingsSection::SshConnection,
             Self::SshReconnect | Self::SshSession => SettingsSection::SshSession,
             // The editor opens a server's file over SFTP; the C# keeps it on Advanced.
@@ -440,6 +448,10 @@ pub enum SettingRow {
     ColorScheme,
     /// How much contrast terminal text keeps against its background.
     TerminalMinimumContrast,
+    /// Terminal text matching a highlight rule is drawn in its colour.
+    TerminalHighlights,
+    /// The highlight rules, listed and edited.
+    TerminalHighlightRules,
     /// What Ctrl+V does in a terminal.
     CtrlVPaste,
     /// What Ctrl+K does in a terminal.
@@ -552,7 +564,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 81] = [
+    pub const ALL: [Self; 83] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -587,6 +599,8 @@ impl SettingRow {
         Self::SessionLogDirectory,
         Self::TranscriptRetention,
         Self::Macros,
+        Self::TerminalHighlights,
+        Self::TerminalHighlightRules,
         Self::SshAutoReconnect,
         Self::SshAutoReconnectAttempts,
         Self::SshAutoReconnectFirstDelay,
@@ -672,6 +686,9 @@ impl SettingRow {
                 SettingsCard::SessionLogging
             }
             Self::Macros => SettingsCard::Macros,
+            Self::TerminalHighlights | Self::TerminalHighlightRules => {
+                SettingsCard::TerminalHighlights
+            }
             Self::SshAutoReconnect
             | Self::SshAutoReconnectAttempts
             | Self::SshAutoReconnectFirstDelay
@@ -805,6 +822,7 @@ impl SettingRow {
                 | Self::Onboarding
                 | Self::ExternalTools
                 | Self::MobaxtermVariables
+                | Self::TerminalHighlightRules
                 | Self::SharedSources
                 | Self::Macros
                 | Self::HostKeys
@@ -940,6 +958,7 @@ impl SettingRow {
             Self::UpdateChecks => settings.updates.enabled,
             Self::Reachability => settings.reachability.enabled,
             Self::SessionLogging => settings.session_logging,
+            Self::TerminalHighlights => settings.terminal_highlights,
             Self::SshAutoReconnect => settings.ssh_auto_reconnect,
             Self::DisconnectOnLock => settings.disconnect_on_lock,
             Self::SftpBrowser => sftp.enabled,
@@ -989,6 +1008,7 @@ impl SettingRow {
             Self::UpdateChecks => SettingsMessage::UpdateChecks(on),
             Self::Reachability => SettingsMessage::Reachability(on),
             Self::SessionLogging => SettingsMessage::SessionLogging(on),
+            Self::TerminalHighlights => SettingsMessage::TerminalHighlights(on),
             Self::SshAutoReconnect => SettingsMessage::SshAutoReconnect(on),
             Self::DisconnectOnLock => SettingsMessage::DisconnectOnLock(on),
             Self::X11AutoStart => SettingsMessage::X11AutoStart(on),

@@ -1165,6 +1165,8 @@ pub enum Message {
     ExternalToolsEdit(crate::external_tools_view::ToolsEdit),
     /// A change in the Settings page's `MobaXterm` import variables.
     MobaxtermVariablesEdit(crate::mobaxterm_variables_view::VariablesEdit),
+    /// A change in the Settings page's terminal highlight rules.
+    TerminalHighlightsEdit(crate::terminal_highlight_view::HighlightsEdit),
     /// A change in the Settings page's shared session sources.
     SharedSourcesEdit(crate::shared_sources_view::SourcesEdit),
     /// Close the import report of a shared source.
@@ -1429,6 +1431,7 @@ impl fmt::Debug for Message {
             Self::PresetsEdited(_) => f.write_str("PresetsEdited(..)"),
             Self::ExternalToolsEdit(_) => f.write_str("ExternalToolsEdit(..)"),
             Self::MobaxtermVariablesEdit(_) => f.write_str("MobaxtermVariablesEdit(..)"),
+            Self::TerminalHighlightsEdit(_) => f.write_str("TerminalHighlightsEdit(..)"),
             Self::SharedSourcesEdit(_) => f.write_str("SharedSourcesEdit(..)"),
             Self::SharedReportClose => f.write_str("SharedReportClose"),
             Self::SharedReportCopy => f.write_str("SharedReportCopy"),
@@ -1853,6 +1856,8 @@ pub struct Shell {
     external_tools: crate::external_tools_view::ExternalToolsEditor,
     /// The Settings page's `MobaXterm` import variables, as edited.
     mobaxterm_variables: crate::mobaxterm_variables_view::MobaxtermVariablesEditor,
+    /// The Settings page's terminal highlight rules, as edited, and compiled.
+    terminal_highlights: crate::terminal_highlight_view::HighlightsEditor,
     /// The Settings page's shared session sources, as edited.
     shared_sources: crate::shared_sources_view::SharedSourcesEditor,
     /// The shared source whose import report is open.
@@ -2123,6 +2128,9 @@ impl Shell {
         let mobaxterm_variables = crate::mobaxterm_variables_view::MobaxtermVariablesEditor::new(
             &app.settings().mobaxterm_variables,
         );
+        let terminal_highlights = crate::terminal_highlight_view::HighlightsEditor::new(
+            &app.settings().terminal_highlight_rules,
+        );
         let shared_sources =
             crate::shared_sources_view::SharedSourcesEditor::new(&app.settings().shared_sources);
         let language_shown = app.settings().language;
@@ -2204,6 +2212,7 @@ impl Shell {
             presets,
             external_tools,
             mobaxterm_variables,
+            terminal_highlights,
             shared_sources,
             shared_report: None,
             shared_report_status: None,
@@ -3324,6 +3333,7 @@ impl Shell {
             Message::Browse(target) => return self.browse(target),
             Message::ExternalToolsEdit(edit) => self.external_tools_edit(edit),
             Message::MobaxtermVariablesEdit(edit) => self.mobaxterm_variables_edit(edit),
+            Message::TerminalHighlightsEdit(edit) => self.terminal_highlights_edit(edit),
             Message::SharedSourcesEdit(edit) => self.shared_sources_edit(edit),
             Message::SharedReportClose => {
                 self.shared_report = None;
@@ -3568,6 +3578,9 @@ impl Shell {
         // And the `MobaXterm` variables.
         self.mobaxterm_variables
             .sync(&self.app.settings().mobaxterm_variables);
+        // And the terminal highlight rules.
+        self.terminal_highlights
+            .sync(&self.app.settings().terminal_highlight_rules);
         // And the shared session sources.
         self.shared_sources
             .sync(&self.app.settings().shared_sources);
@@ -4497,6 +4510,7 @@ impl Shell {
     #[must_use]
     pub fn terminal_view<'a>(&self, tab: &'a Tab, interactive: bool) -> TerminalView<'a, Message> {
         let view = TerminalView::new(&tab.terminal, tab.id, Message::App)
+            .highlighting(self.terminal_highlighting())
             .ctrl_v(self.app.settings().ctrl_v_paste)
             .ctrl_k(self.app.settings().ctrl_k_terminal)
             .interactive(interactive)
@@ -4511,6 +4525,20 @@ impl Shell {
         } else {
             view
         }
+    }
+
+    /// The highlight rules the terminals draw with, in the colours of the scheme; none while
+    /// the setting is off or no rule applies.
+    fn terminal_highlighting(&self) -> Option<crate::terminal_view::highlight::Highlighting> {
+        if !self.app.settings().terminal_highlights
+            || self.terminal_highlights.compiled().is_empty()
+        {
+            return None;
+        }
+        Some(crate::terminal_view::highlight::Highlighting::new(
+            std::sync::Arc::clone(self.terminal_highlights.compiled()),
+            &self.app.terminal_palette(),
+        ))
     }
 
     /// The font every terminal is drawn in, those open included: the family the settings
