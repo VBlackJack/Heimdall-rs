@@ -1137,7 +1137,7 @@ mod tests {
         assert_eq!(lines.len(), 7, "{text}");
         assert_eq!(lines[5], "after");
         assert!(
-            lines[6].contains("\"event\":\"linesDropped\"") && lines[5].contains("\"count\":15"),
+            lines[6].contains("\"event\":\"linesDropped\"") && lines[6].contains("\"count\":15"),
             "{text}"
         );
     }
