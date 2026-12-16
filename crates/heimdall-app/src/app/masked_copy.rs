@@ -180,7 +180,10 @@ impl App {
         let effect = Effect::Redact {
             run,
             text: Arc::clone(&source),
-            options: RedactionOptions { pseudonymize_hosts },
+            options: RedactionOptions {
+                pseudonymize_hosts,
+                ..RedactionOptions::default()
+            },
         };
         self.dialog = Some(Dialog::MaskedCopy(Box::new(MaskedCopy {
             tab: tab_id,
@@ -211,6 +214,7 @@ impl App {
             text: Arc::clone(&state.source),
             options: RedactionOptions {
                 pseudonymize_hosts: on,
+                ..RedactionOptions::default()
             },
         }]
     }
