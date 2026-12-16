@@ -316,14 +316,43 @@ impl App {
                 DraftProfile::WinRm(profile) => store.merge_winrm([profile]),
                 DraftProfile::Telnet(profile) => store.merge_telnet([profile]),
                 DraftProfile::Ftp(profile) => store.merge_ftp([profile]),
-                DraftProfile::Citrix(profile) => store.merge_citrix([profile]),
+                // An ICA file written or changed in the form is approved by the one who
+                // wrote it; one left as it was keeps what it had (see the local profile).
+                DraftProfile::Citrix(profile) => {
+                    let file = profile
+                        .ica_file
+                        .clone()
+                        .filter(|file| !file.trim().is_empty());
+                    let file_changed = store
+                        .citrix_profiles()
+                        .iter()
+                        .find(|existing| existing.id == profile.id)
+                        .is_none_or(|existing| existing.ica_file != profile.ica_file);
+                    let saved = profile.id.clone();
+                    let report = store.merge_citrix([profile]);
+                    if let Some(file) = file.filter(|_| file_changed) {
+                        store.approve_citrix_ica(&saved, &file);
+                    }
+                    report
+                }
                 DraftProfile::Web(profile) => store.merge_web([profile]),
                 // Written in the form: approved by the one who wrote it, the program as it is
                 // found now, as the C# dialog confirms it when it saves. A program found
                 // nowhere is saved unapproved; opening it says why it cannot run.
+                //
+                // Only a command the user wrote or changed counts as written: a saved
+                // profile whose command is unchanged (a rename, a folder, any other field)
+                // keeps the approval it has, or the lack of one, so that opening an imported
+                // profile to rename it never approves what it runs.
                 DraftProfile::Local(profile) => {
-                    let approval = local::program_path(profile.command.program.as_deref())
-                        .ok()
+                    let command_changed = store
+                        .local_profiles()
+                        .iter()
+                        .find(|existing| existing.id == profile.id)
+                        .is_none_or(|existing| existing.command != profile.command);
+                    let approval = command_changed
+                        .then(|| local::program_path(profile.command.program.as_deref()).ok())
+                        .flatten()
                         .map(|program_path| LocalApproval {
                             command: profile.command.clone(),
                             program_path,

@@ -31,6 +31,7 @@ use crate::citrix_session::{CitrixPane, ClientState, LaunchMethod, Launched, Pid
 use crate::citrix_terminate::{TerminateOffer, TerminateResult};
 use crate::driver::Purpose;
 use crate::ids::{AttemptId, TabId};
+use crate::text::{server_text, visible_text};
 
 /// What a Citrix tab's phase is, its client being `state`: connecting until a client is
 /// seen or cannot be looked for, closed once it ended or nothing ran.
@@ -56,6 +57,17 @@ fn follow(tab: &mut Tab) {
     tab.phase = phase_of(state);
 }
 
+/// What the user is asked before a Citrix profile launches an ICA file nobody approved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CitrixConfirmation {
+    /// The profile to launch, as shown.
+    pub profile: CitrixProfile,
+    /// Its name, made safe.
+    pub name: String,
+    /// The ICA file path as it is, every invisible character written out.
+    pub ica_file: String,
+}
+
 impl App {
     /// Launches saved Citrix profile `id`'s application and opens its status tab.
     pub(super) fn open_citrix(&mut self, id: &ProfileId) -> Vec<Effect> {
@@ -74,7 +86,41 @@ impl App {
     /// Launches `profile`'s application, with its cache launch line when the vault holds
     /// one: checked here, started off the UI thread, its status tab opened at once;
     /// refused, the status bar says why, as the C# error does, and no tab opens.
+    ///
+    /// A profile that runs an ICA file nobody approved is asked about first, as the C#
+    /// asks before an imported profile runs anything: the file is shown whole, and the
+    /// answer approves exactly that file.
     pub(super) fn open_citrix_profile(&mut self, profile: CitrixProfile) -> Vec<Effect> {
+        if !self.store.citrix_ica_approved(&profile) {
+            self.dialog = Some(Dialog::ConfirmCitrixIca(Box::new(CitrixConfirmation {
+                name: server_text(&profile.name),
+                ica_file: visible_text(profile.ica_file.as_deref().unwrap_or_default()),
+                profile,
+            })));
+            return Vec::new();
+        }
+        self.launch_citrix_profile(profile)
+    }
+
+    /// Records the approval of the ICA file shown, then launches what was shown. The
+    /// approval is saved only while the stored profile still names that file; edited
+    /// meanwhile, it launches as shown and the next launch asks again.
+    pub(super) fn confirm_citrix_ica(&mut self, confirmation: CitrixConfirmation) -> Vec<Effect> {
+        let CitrixConfirmation { profile, .. } = confirmation;
+        if let Some(file) = profile.ica_file.as_deref() {
+            let recorded = self
+                .store
+                .apply(|store| store.approve_citrix_ica(&profile.id, file));
+            if let Err(error) = recorded {
+                self.dialog = Some(Dialog::save_failed(&error));
+                return Vec::new();
+            }
+        }
+        self.launch_citrix_profile(profile)
+    }
+
+    /// Launches `profile` whose ICA file, if any, is approved.
+    fn launch_citrix_profile(&mut self, profile: CitrixProfile) -> Vec<Effect> {
         // A locked vault may hold a cache line it cannot give: the application is launched
         // another way when the profile has one, rather than refused as the C# refuses it;
         // with none, the vault is to be unlocked.

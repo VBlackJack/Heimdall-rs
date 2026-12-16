@@ -1762,3 +1762,104 @@ fn an_undeclared_far_end_os_is_not_written() {
     let text = fs::read_to_string(&path).expect("reads");
     assert!(!text.contains("remote_os"), "{text}");
 }
+
+#[test]
+fn a_yes_to_post_connect_steps_is_recorded_only_if_the_stored_steps_are_the_ones_shown() {
+    use heimdall_core::post_connect::{PostConnect, PostConnectStep};
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProfileStore::open(dir.path().join(PROFILES_FILE_NAME)).expect("opens");
+    let shown = vec![PostConnectStep::new("uptime").from_outside()];
+    let mut imported = profile("imported", "h1");
+    imported.post_connect = PostConnect {
+        steps: shown.clone(),
+        approved: None,
+    };
+    store.merge([imported.clone()]);
+
+    // The steps changed while the question was open: nothing is approved.
+    let mut edited = imported;
+    edited.post_connect.steps = vec![PostConnectStep::new("rm -rf /srv").from_outside()];
+    store.merge([edited]);
+    assert!(!store.trust_post_connect(&ProfileId::new("imported"), &shown));
+    assert!(!store.ssh_profiles()[0].post_connect.is_approved());
+
+    // Still what was shown: approved.
+    let current = store.ssh_profiles()[0].post_connect.steps.clone();
+    assert!(store.trust_post_connect(&ProfileId::new("imported"), &current));
+    assert!(store.ssh_profiles()[0].post_connect.is_approved());
+
+    // A profile deleted meanwhile is not there to approve.
+    assert!(!store.trust_post_connect(&ProfileId::new("gone"), &current));
+}
+
+#[test]
+fn a_store_from_before_ica_approvals_trusts_only_the_files_of_profiles_that_were_not_imported() {
+    use heimdall_core::metadata::{ProfileMetadata, ProfileOrigin};
+    use heimdall_core::profile::CitrixProfile;
+
+    let ica = |id: &str, file: &str| CitrixProfile {
+        remote_os: heimdall_core::profile::RemoteOs::default(),
+        id: ProfileId::new(id),
+        name: id.to_owned(),
+        group: None,
+        store_front_url: None,
+        app_name: None,
+        ica_file: Some(file.to_owned()),
+        seamless: true,
+        sso: true,
+        citrix_id: None,
+    };
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    let mut store = ProfileStore::open(&path).expect("opens");
+    store.merge_citrix([ica("own", r"C:\a.ica"), ica("brought", r"C:\b.ica")]);
+    store.set_metadata(
+        &ProfileId::new("brought"),
+        ProfileMetadata {
+            origin: Some(ProfileOrigin::MobaXterm),
+            ..ProfileMetadata::default()
+        },
+    );
+    store.save().expect("saves");
+    // Written by this build: nothing is approved by arriving.
+    let text = fs::read_to_string(&path).expect("reads");
+    assert!(text.contains("[citrix_ica_approved]"), "{text}");
+    let reopened = ProfileStore::open(&path).expect("reopens");
+    assert!(
+        reopened
+            .citrix_profiles()
+            .iter()
+            .all(|profile| !reopened.citrix_ica_approved(profile))
+    );
+
+    // The file as an older build wrote it: no approval table at all.
+    let legacy: String = text
+        .lines()
+        .filter(|line| !line.contains("citrix_ica_approved"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&path, legacy).expect("writes");
+    let legacy = ProfileStore::open(&path).expect("opens the older file");
+    let approved = |id: &str| {
+        let profile = legacy
+            .citrix_profiles()
+            .iter()
+            .find(|profile| profile.id.as_str() == id)
+            .expect(id);
+        legacy.citrix_ica_approved(profile)
+    };
+    assert!(approved("own"), "not imported: approved as before");
+    assert!(!approved("brought"), "imported: asked once");
+
+    // Approval names the file: changed, it asks again; the profile gone, it goes too.
+    let mut store = legacy;
+    let mut changed = store.citrix_profiles()[0].clone();
+    changed.ica_file = Some(r"C:\other.ica".to_owned());
+    store.merge_citrix([changed.clone()]);
+    assert!(!store.citrix_ica_approved(&changed));
+    assert!(!store.approve_citrix_ica(&ProfileId::new("own"), r"C:\a.ica"));
+    assert!(store.approve_citrix_ica(&ProfileId::new("own"), r"C:\other.ica"));
+    assert!(store.citrix_ica_approved(&changed));
+    assert!(store.remove(&ProfileId::new("own")));
+}

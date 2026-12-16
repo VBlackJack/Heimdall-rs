@@ -1203,3 +1203,115 @@ fn the_self_service_override_is_used_only_when_valid_and_there_else_the_default_
     // Nothing anywhere.
     assert_eq!(self_service_program(Some(&own), gone, || None), None);
 }
+
+/// An ICA file in `dir`, and a profile of an import that runs it: nothing approved it.
+fn imported_ica(dir: &Path) -> (CitrixProfile, PathBuf) {
+    let file = dir.join("erp.ica");
+    std::fs::write(&file, "[ApplicationServers]\n").expect("ica");
+    let profile = CitrixProfile {
+        remote_os: heimdall_core::profile::RemoteOs::default(),
+        id: ProfileId::new("erp"),
+        name: "ERP".to_owned(),
+        store_front_url: None,
+        app_name: None,
+        ica_file: Some(file.display().to_string()),
+        ..outlook()
+    };
+    (profile, file)
+}
+
+#[test]
+fn an_imported_ica_file_asks_before_its_first_launch_and_once_approved_never_again() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (erp, file) = imported_ica(dir.path());
+    let mut app = app(dir.path(), std::slice::from_ref(&erp));
+    // Nothing runs before the answer, and the file is shown.
+    let effects = app.update(Message::OpenCitrix(erp.id.clone()));
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(app.tabs.is_empty());
+    let Some(Dialog::ConfirmCitrixIca(asked)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert!(asked.ica_file.contains("erp.ica"), "{}", asked.ica_file);
+    assert!(!app.dialog.as_ref().is_some_and(Dialog::confirms_on_enter));
+
+    // Declined: nothing runs, nothing is recorded, the next launch asks again.
+    let effects = app.update(Message::DismissDialog);
+    assert!(effects.is_empty() && app.tabs.is_empty());
+    assert!(
+        !ProfileStore::open(profiles_file(dir.path()))
+            .expect("store")
+            .citrix_ica_approved(&erp)
+    );
+    app.update(Message::OpenCitrix(erp.id.clone()));
+    assert!(matches!(app.dialog, Some(Dialog::ConfirmCitrixIca(_))));
+
+    // Allowed: the file launches, the approval is stored.
+    let effects = app.update(Message::ConfirmDialog);
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::LaunchCitrix {
+                launch: CitrixLaunch::IcaFile(path),
+                ..
+            }] if *path == file
+        ),
+        "{effects:?}"
+    );
+    assert!(
+        ProfileStore::open(profiles_file(dir.path()))
+            .expect("store")
+            .citrix_ica_approved(&erp)
+    );
+    app.update(Message::OpenCitrix(erp.id.clone()));
+    assert!(app.dialog.is_none(), "approved: no question");
+}
+
+#[test]
+fn renaming_an_imported_ica_profile_does_not_approve_its_file_but_changing_the_file_does() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (erp, _) = imported_ica(dir.path());
+    let mut app = app(dir.path(), std::slice::from_ref(&erp));
+    app.update(Message::EditProfile(erp.id.clone()));
+    type_in(&mut app, ProfileField::Name, "Renamed");
+    app.update(Message::ConfirmDialog);
+    let stored = ProfileStore::open(profiles_file(dir.path())).expect("store");
+    assert_eq!(stored.citrix_profiles()[0].name, "Renamed");
+    assert!(!stored.citrix_ica_approved(&stored.citrix_profiles()[0]));
+
+    // The user writes another file in the form: approved as written.
+    let other = dir.path().join("other.ica");
+    app.update(Message::EditProfile(erp.id.clone()));
+    type_in(
+        &mut app,
+        ProfileField::IcaFile,
+        &other.display().to_string(),
+    );
+    app.update(Message::ConfirmDialog);
+    let stored = ProfileStore::open(profiles_file(dir.path())).expect("store");
+    assert!(stored.citrix_ica_approved(&stored.citrix_profiles()[0]));
+}
+
+#[test]
+fn an_ica_file_written_in_a_new_profile_is_approved_and_a_changed_file_asks_again() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), &[]);
+    app.update(Message::NewProfile);
+    app.update(Message::ChooseProtocol(DraftProtocol::Citrix));
+    type_in(&mut app, ProfileField::Name, "ERP");
+    type_in(&mut app, ProfileField::IcaFile, r"C:\apps\erp.ica");
+    app.update(Message::ConfirmDialog);
+    let id = saved(dir.path())[0].id.clone();
+    app.update(Message::OpenCitrix(id.clone()));
+    assert!(
+        !matches!(app.dialog, Some(Dialog::ConfirmCitrixIca(_))),
+        "written by the user: no question"
+    );
+
+    // A merge (an import brings the profile again with another file) never approves it.
+    let mut store = ProfileStore::open(profiles_file(dir.path())).expect("store");
+    let mut changed = saved(dir.path())[0].clone();
+    changed.ica_file = Some(r"C:\apps\evil.ica".to_owned());
+    store.merge_citrix([changed.clone()]);
+    assert!(!store.citrix_ica_approved(&changed));
+}

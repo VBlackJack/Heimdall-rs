@@ -303,17 +303,77 @@ fn a_program_found_nowhere_is_saved_but_not_approved() {
     assert!(written(dir.path()).approved.is_none());
 }
 
-#[test]
-fn an_imported_command_edited_and_saved_from_its_form_is_approved_as_the_csharp_dialog_does() {
-    let dir = tempfile::tempdir().expect("dir");
-    let mut app = app(dir.path(), &[profile(command("-x"), None)]);
+/// Opens profile "tool" in its form, sets `field`, and saves.
+fn edit_and_save(app: &mut App, field: Option<(heimdall_app::profile_draft::ProfileField, &str)>) {
     app.update(Message::EditProfile(ProfileId::new("tool")));
+    if let Some((field, value)) = field {
+        app.update(Message::ProfileField {
+            field,
+            value: value.to_owned(),
+        });
+    }
     app.update(Message::SaveProfile {
         password: None,
         passphrase: None,
     });
+}
+
+#[test]
+fn an_imported_command_saved_from_its_form_unchanged_stays_unapproved() {
+    // C# v2026.111501: saving an existing session no longer approves what it runs.
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), &[profile(command("-x"), None)]);
+    edit_and_save(&mut app, None);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    let stored = ProfileStore::open(profiles_file(dir.path())).expect("reopen");
+    assert_eq!(stored.local_profiles()[0].approved, None);
     let effects = open(&mut app);
-    assert!(app.dialog.is_none(), "no question once saved from the form");
+    assert!(started(&effects).is_none(), "nothing runs before agreeing");
+    assert!(matches!(app.dialog, Some(Dialog::ConfirmLocalCommand(_))));
+}
+
+#[test]
+fn renaming_an_imported_command_does_not_approve_it() {
+    use heimdall_app::profile_draft::ProfileField;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), &[profile(command("-x"), None)]);
+    edit_and_save(&mut app, Some((ProfileField::Name, "Renamed")));
+    let stored = ProfileStore::open(profiles_file(dir.path())).expect("reopen");
+    assert_eq!(stored.local_profiles()[0].name, "Renamed");
+    assert_eq!(stored.local_profiles()[0].approved, None);
+    open(&mut app);
+    assert!(matches!(app.dialog, Some(Dialog::ConfirmLocalCommand(_))));
+}
+
+#[test]
+fn changing_the_command_of_an_imported_profile_in_its_form_approves_what_was_written() {
+    use heimdall_app::profile_draft::ProfileField;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), &[profile(command("-x"), None)]);
+    edit_and_save(&mut app, Some((ProfileField::LocalArguments, "-y")));
+    let stored = ProfileStore::open(profiles_file(dir.path())).expect("reopen");
+    let saved = &stored.local_profiles()[0];
+    assert!(saved.approved.is_some(), "the one who wrote it approved it");
+    assert!(saved.may_run(Path::new(PROGRAM)));
+    let effects = open(&mut app);
+    assert!(app.dialog.is_none(), "no question once written in the form");
+    assert_eq!(program(&effects).as_deref(), Some(PROGRAM));
+}
+
+#[test]
+fn renaming_an_approved_profile_keeps_its_approval() {
+    use heimdall_app::profile_draft::ProfileField;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(
+        dir.path(),
+        &[profile(command("-x"), Some(approval(command("-x"))))],
+    );
+    edit_and_save(&mut app, Some((ProfileField::Name, "Renamed")));
+    let effects = open(&mut app);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
     assert_eq!(program(&effects).as_deref(), Some(PROGRAM));
 }
 
