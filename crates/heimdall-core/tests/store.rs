@@ -1794,8 +1794,7 @@ fn a_yes_to_post_connect_steps_is_recorded_only_if_the_stored_steps_are_the_ones
 }
 
 #[test]
-fn a_store_from_before_ica_approvals_trusts_only_the_files_of_profiles_that_were_not_imported() {
-    use heimdall_core::metadata::{ProfileMetadata, ProfileOrigin};
+fn a_store_from_before_ica_approvals_approves_nothing_and_an_approval_names_its_file() {
     use heimdall_core::profile::CitrixProfile;
 
     let ica = |id: &str, file: &str| CitrixProfile {
@@ -1813,47 +1812,35 @@ fn a_store_from_before_ica_approvals_trusts_only_the_files_of_profiles_that_were
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join(PROFILES_FILE_NAME);
     let mut store = ProfileStore::open(&path).expect("opens");
-    store.merge_citrix([ica("own", r"C:\a.ica"), ica("brought", r"C:\b.ica")]);
-    store.set_metadata(
-        &ProfileId::new("brought"),
-        ProfileMetadata {
-            origin: Some(ProfileOrigin::MobaXterm),
-            ..ProfileMetadata::default()
-        },
-    );
+    store.merge_citrix([ica("own", r"C:\a.ica"), ica("other", r"C:\b.ica")]);
     store.save().expect("saves");
-    // Written by this build: nothing is approved by arriving.
+    // Written by this build, even with nothing approved: the table marks the format.
     let text = fs::read_to_string(&path).expect("reads");
     assert!(text.contains("[citrix_ica_approved]"), "{text}");
+    assert!(store.approve_citrix_ica(&ProfileId::new("own"), r"C:\a.ica"));
+    store.save().expect("saves");
     let reopened = ProfileStore::open(&path).expect("reopens");
-    assert!(
-        reopened
-            .citrix_profiles()
-            .iter()
-            .all(|profile| !reopened.citrix_ica_approved(profile))
-    );
+    assert!(reopened.citrix_ica_approved(&reopened.citrix_profiles()[0]));
+    assert!(!reopened.citrix_ica_approved(&reopened.citrix_profiles()[1]));
 
-    // The file as an older build wrote it: no approval table at all.
-    let legacy: String = text
+    // The file as an older build wrote it: no approval table at all, nothing approved.
+    let legacy: String = fs::read_to_string(&path)
+        .expect("reads")
         .lines()
-        .filter(|line| !line.contains("citrix_ica_approved"))
+        .filter(|line| !line.contains("citrix_ica_approved") && !line.starts_with("own ="))
         .collect::<Vec<_>>()
         .join("\n");
     fs::write(&path, legacy).expect("writes");
     let legacy = ProfileStore::open(&path).expect("opens the older file");
-    let approved = |id: &str| {
-        let profile = legacy
+    assert!(
+        legacy
             .citrix_profiles()
             .iter()
-            .find(|profile| profile.id.as_str() == id)
-            .expect(id);
-        legacy.citrix_ica_approved(profile)
-    };
-    assert!(approved("own"), "not imported: approved as before");
-    assert!(!approved("brought"), "imported: asked once");
+            .all(|profile| !legacy.citrix_ica_approved(profile))
+    );
 
-    // Approval names the file: changed, it asks again; the profile gone, it goes too.
-    let mut store = legacy;
+    // Approval names the file: changed, it asks again.
+    let mut store = reopened;
     let mut changed = store.citrix_profiles()[0].clone();
     changed.ica_file = Some(r"C:\other.ica".to_owned());
     store.merge_citrix([changed.clone()]);
@@ -1861,5 +1848,13 @@ fn a_store_from_before_ica_approvals_trusts_only_the_files_of_profiles_that_were
     assert!(!store.approve_citrix_ica(&ProfileId::new("own"), r"C:\a.ica"));
     assert!(store.approve_citrix_ica(&ProfileId::new("own"), r"C:\other.ica"));
     assert!(store.citrix_ica_approved(&changed));
+
+    // Deleted and added again with the same file: not approved, in memory or on disk.
+    let again = store.citrix_profiles()[0].clone();
     assert!(store.remove(&ProfileId::new("own")));
+    store.merge_citrix([again.clone()]);
+    assert!(!store.citrix_ica_approved(&again));
+    store.save().expect("saves");
+    let reopened = ProfileStore::open(&path).expect("reopens");
+    assert!(!reopened.citrix_ica_approved(&again));
 }

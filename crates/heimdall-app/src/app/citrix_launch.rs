@@ -31,7 +31,7 @@ use crate::citrix_session::{CitrixPane, ClientState, LaunchMethod, Launched, Pid
 use crate::citrix_terminate::{TerminateOffer, TerminateResult};
 use crate::driver::Purpose;
 use crate::ids::{AttemptId, TabId};
-use crate::text::{server_text, visible_text};
+use crate::text::visible_text;
 
 /// What a Citrix tab's phase is, its client being `state`: connecting until a client is
 /// seen or cannot be looked for, closed once it ended or nothing ran.
@@ -93,7 +93,7 @@ impl App {
     pub(super) fn open_citrix_profile(&mut self, profile: CitrixProfile) -> Vec<Effect> {
         if !self.store.citrix_ica_approved(&profile) {
             self.dialog = Some(Dialog::ConfirmCitrixIca(Box::new(CitrixConfirmation {
-                name: server_text(&profile.name),
+                name: visible_text(&profile.name),
                 ica_file: visible_text(profile.ica_file.as_deref().unwrap_or_default()),
                 profile,
             })));

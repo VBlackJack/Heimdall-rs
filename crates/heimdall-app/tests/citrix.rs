@@ -1293,6 +1293,22 @@ fn renaming_an_imported_ica_profile_does_not_approve_its_file_but_changing_the_f
 }
 
 #[test]
+fn renaming_a_profile_whose_ica_path_has_spaces_around_it_does_not_approve_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut erp, file) = imported_ica(dir.path());
+    erp.ica_file = Some(format!(" {} ", file.display()));
+    let mut app = app(dir.path(), std::slice::from_ref(&erp));
+    app.update(Message::EditProfile(erp.id.clone()));
+    type_in(&mut app, ProfileField::Name, "Renamed");
+    app.update(Message::ConfirmDialog);
+    let stored = ProfileStore::open(profiles_file(dir.path())).expect("store");
+    let saved = &stored.citrix_profiles()[0];
+    assert_eq!(saved.name, "Renamed");
+    assert_eq!(saved.ica_file, erp.ica_file, "kept as stored");
+    assert!(!stored.citrix_ica_approved(saved));
+}
+
+#[test]
 fn an_ica_file_written_in_a_new_profile_is_approved_and_a_changed_file_asks_again() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path(), &[]);

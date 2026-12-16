@@ -347,6 +347,35 @@ fn renaming_an_imported_command_does_not_approve_it() {
 }
 
 #[test]
+fn a_rename_never_approves_whatever_form_the_stored_command_takes() {
+    use heimdall_app::profile_draft::ProfileField;
+
+    // A Windows line with a trailing space, a program and a folder with spaces around them:
+    // the form trims them when it saves, which must not read as a command written.
+    let mut spaced = command("-x");
+    spaced.arguments = LocalArguments::WindowsLine("-x ".to_owned());
+    spaced.program = Some(format!(" {PROGRAM} "));
+    spaced.working_directory = Some(PathBuf::from(" /tmp "));
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = app(dir.path(), &[profile(spaced.clone(), None)]);
+    edit_and_save(&mut shell, Some((ProfileField::Name, "Renamed")));
+    let stored = ProfileStore::open(profiles_file(dir.path())).expect("reopen");
+    assert_eq!(stored.local_profiles()[0].name, "Renamed");
+    assert_eq!(stored.local_profiles()[0].approved, None);
+    assert_eq!(stored.local_profiles()[0].command, spaced, "kept as stored");
+
+    // Approved as it was, renamed: still approved, whatever the platform makes of the line.
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = app(
+        dir.path(),
+        &[profile(spaced.clone(), Some(approval(spaced.clone())))],
+    );
+    edit_and_save(&mut shell, Some((ProfileField::Name, "Renamed")));
+    let stored = ProfileStore::open(profiles_file(dir.path())).expect("reopen");
+    assert_eq!(stored.local_profiles()[0].approved, Some(approval(spaced)));
+}
+
+#[test]
 fn changing_the_command_of_an_imported_profile_in_its_form_approves_what_was_written() {
     use heimdall_app::profile_draft::ProfileField;
 

@@ -13634,15 +13634,34 @@ fn local_command_dialog(confirmation: &LocalConfirmation) -> Element<'_, Message
 
 /// The ICA file a Citrix profile would hand to Citrix Workspace, shown whole before it does.
 fn citrix_ica_dialog(confirmation: &CitrixConfirmation) -> Element<'_, Message> {
-    command_question(
-        fl!("ui-dialog-citrix-ica-title"),
-        fl!(
+    let body = column![
+        dialog_parts::body(fl!(
             "ui-dialog-citrix-ica-body",
             name = confirmation.name.as_str()
-        ),
-        &confirmation.ica_file,
-        None,
-        false,
+        )),
+        container(
+            styles::scroll(
+                text(confirmation.ica_file.as_str())
+                    .font(iced::Font::MONOSPACE)
+                    .wrapping(text::Wrapping::Glyph)
+            )
+            .height(Length::Shrink)
+        )
+        .max_height(LOCAL_COMMAND_HEIGHT)
+        .padding(spacing::MD)
+        .style(container::rounded_box),
+    ]
+    .spacing(spacing::SM);
+    dialog_parts::message(
+        Severity::Warning,
+        fl!("ui-dialog-citrix-ica-title"),
+        body,
+        dialog_parts::buttons([
+            dialog_parts::action(fl!("ui-dialog-citrix-ica-decline"), styles::secondary)
+                .on_press(Message::App(AppMessage::DismissDialog)),
+            dialog_parts::action(fl!("ui-dialog-citrix-ica-confirm"), styles::danger)
+                .on_press(Message::App(AppMessage::ConfirmDialog)),
+        ]),
     )
 }
 

@@ -91,9 +91,9 @@ struct ProfileFile {
     /// What each profile says of its server, by identifier.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     metadata: BTreeMap<String, MetadataEntry>,
-    /// The ICA file the user approved for each Citrix profile, by identifier. Absent from a
-    /// file written before the approval existed: reading it then grandfathers the profiles
-    /// that did not come from an import (see [`ProfileStore::open`]). Always written since.
+    /// The ICA file the user approved for each Citrix profile, by identifier. Always written,
+    /// even empty, so its presence marks the format; a file without it approves nothing, as
+    /// the C# reads a profile serialized before `ExecutionConfirmed` existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     citrix_ica_approved: Option<BTreeMap<String, String>>,
 }
@@ -414,35 +414,13 @@ impl ProfileStore {
             recovered,
             citrix_ica_approved: BTreeMap::new(),
         };
-        store.citrix_ica_approved = match approved_ica {
-            Some(approved) => approved
-                .into_iter()
-                .map(|(id, file)| (ProfileId::new(id), file))
-                .collect(),
-            None => store.grandfathered_ica_files(),
-        };
+        // A file without the table approves nothing: the profiles ask once.
+        store.citrix_ica_approved = approved_ica
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, file)| (ProfileId::new(id), file))
+            .collect();
         Ok(store)
-    }
-
-    /// The ICA files of a store from before approvals existed that count as approved: those
-    /// of profiles that did not come from an import, as the C# reads a profile serialized
-    /// before `ExecutionConfirmed` existed as unconfirmed only when it was imported. A
-    /// profile whose file names an origin is not.
-    fn grandfathered_ica_files(&self) -> BTreeMap<ProfileId, String> {
-        self.citrix
-            .iter()
-            .filter(|profile| {
-                self.metadata
-                    .get(&profile.id)
-                    .is_none_or(|metadata| metadata.origin.is_none())
-            })
-            .filter_map(|profile| {
-                profile
-                    .ica_file
-                    .as_ref()
-                    .map(|file| (profile.id.clone(), file.clone()))
-            })
-            .collect()
     }
 
     /// Whether Citrix profile `profile` may launch without asking: it runs no ICA file, or
@@ -1631,6 +1609,13 @@ impl ProfileStore {
             citrix_ica_approved: Some(
                 self.citrix_ica_approved
                     .iter()
+                    // Only what a profile still names: an approval of a profile deleted and
+                    // added again with the same file is not one.
+                    .filter(|(id, file)| {
+                        self.citrix.iter().any(|profile| {
+                            profile.id == **id && profile.ica_file.as_ref() == Some(*file)
+                        })
+                    })
                     .map(|(id, file)| (id.as_str().to_owned(), file.clone()))
                     .collect(),
             ),

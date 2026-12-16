@@ -923,6 +923,26 @@ impl ProfileDraft {
         }
     }
 
+    /// Whether the form's command differs, as typed, from the form `original` fills: its
+    /// program, argument line, folder or administrator box. Decided on the text, before any
+    /// normalisation, so a form left as it was never counts as a command written.
+    #[must_use]
+    pub fn local_command_edited(&self, original: &LocalProfile) -> bool {
+        let before = Self::from_local(original);
+        self.local_program != before.local_program
+            || self.local_arguments != before.local_arguments
+            || self.working_directory != before.working_directory
+            || self.is_on(ProfileToggle::RunAsAdministrator)
+                != before.is_on(ProfileToggle::RunAsAdministrator)
+    }
+
+    /// Whether the form's ICA file path differs, as typed, from the one the form `original`
+    /// fills.
+    #[must_use]
+    pub fn ica_file_edited(&self, original: &CitrixProfile) -> bool {
+        self.ica_file != Self::from_citrix(original).ica_file
+    }
+
     /// The local shell profile this form describes, under `id`: never approved here; saving
     /// from the form approves it, the program found where it is now.
     ///

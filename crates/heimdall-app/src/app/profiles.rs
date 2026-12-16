@@ -318,16 +318,24 @@ impl App {
                 DraftProfile::Ftp(profile) => store.merge_ftp([profile]),
                 // An ICA file written or changed in the form is approved by the one who
                 // wrote it; one left as it was keeps what it had (see the local profile).
-                DraftProfile::Citrix(profile) => {
+                DraftProfile::Citrix(mut profile) => {
+                    let existing = store
+                        .citrix_profiles()
+                        .iter()
+                        .find(|existing| existing.id == profile.id)
+                        .cloned();
+                    // Decided on what was typed: the saved path is trimmed, so comparing it
+                    // would take a rename for a change.
+                    let file_changed = existing
+                        .as_ref()
+                        .is_none_or(|existing| draft.ica_file_edited(existing));
+                    if let Some(existing) = existing.filter(|_| !file_changed) {
+                        profile.ica_file = existing.ica_file;
+                    }
                     let file = profile
                         .ica_file
                         .clone()
                         .filter(|file| !file.trim().is_empty());
-                    let file_changed = store
-                        .citrix_profiles()
-                        .iter()
-                        .find(|existing| existing.id == profile.id)
-                        .is_none_or(|existing| existing.ica_file != profile.ica_file);
                     let saved = profile.id.clone();
                     let report = store.merge_citrix([profile]);
                     if let Some(file) = file.filter(|_| file_changed) {
@@ -344,12 +352,20 @@ impl App {
                 // profile whose command is unchanged (a rename, a folder, any other field)
                 // keeps the approval it has, or the lack of one, so that opening an imported
                 // profile to rename it never approves what it runs.
-                DraftProfile::Local(profile) => {
-                    let command_changed = store
+                DraftProfile::Local(mut profile) => {
+                    let existing = store
                         .local_profiles()
                         .iter()
                         .find(|existing| existing.id == profile.id)
-                        .is_none_or(|existing| existing.command != profile.command);
+                        .cloned();
+                    // Decided on what was typed, before the form normalises it: a form left
+                    // as it was keeps the command as stored.
+                    let command_changed = existing
+                        .as_ref()
+                        .is_none_or(|existing| draft.local_command_edited(existing));
+                    if let Some(existing) = existing.filter(|_| !command_changed) {
+                        profile.command = existing.command;
+                    }
                     let approval = command_changed
                         .then(|| local::program_path(profile.command.program.as_deref()).ok())
                         .flatten()
