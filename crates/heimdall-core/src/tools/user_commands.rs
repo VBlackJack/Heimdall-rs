@@ -37,6 +37,7 @@ use serde_json::{Map, Value};
 
 use super::command_library;
 use super::date_time::{Instant, round_trip_utc};
+use super::library_sync::Tombstones;
 use super::library_transfer;
 use super::private_file::write_private;
 use super::uuid_generator::{self, UuidFormat, UuidVersion};
@@ -1869,6 +1870,22 @@ impl UserLibrary {
     ///
     /// [`LibraryError::Format`] or [`LibraryError::TooManyActions`]; the library is untouched.
     pub fn sync_merge(&mut self, json: &str) -> Result<SyncReport, LibraryError> {
+        self.sync_merge_with(json, &Tombstones::default())
+    }
+
+    /// [`Self::sync_merge`], knowing the deletes of the repository: an action of the file that
+    /// a delete covers, judged by the file's own date (none reads as the oldest), is left out.
+    /// It must be judged before it is dated now, or an undated action would pass for an edit
+    /// made after its delete.
+    ///
+    /// # Errors
+    ///
+    /// [`LibraryError::Format`] or [`LibraryError::TooManyActions`]; the library is untouched.
+    pub fn sync_merge_with(
+        &mut self,
+        json: &str,
+        tombstones: &Tombstones,
+    ) -> Result<SyncReport, LibraryError> {
         let actions = Self::parse_actions(json)?;
         if Self::too_many_actions(&actions) {
             return Err(LibraryError::TooManyActions);
@@ -1885,6 +1902,12 @@ impl UserLibrary {
             }
             action.is_user_created = true;
             clamp_future(&mut action);
+            if tombstones
+                .deleted_at(&action.public_id)
+                .is_some_and(|deleted| stamp_of(action.updated_at.as_deref()) <= Some(deleted))
+            {
+                continue;
+            }
             let now = now_text();
             let Some(index) = self.position_of(&action) else {
                 if action.id.is_empty() {
@@ -1922,6 +1945,24 @@ impl UserLibrary {
             report.updated += 1;
         }
         Ok(report)
+    }
+
+    /// Deletes the commands another computer deleted: those `tombstones` names whose `updatedAt`
+    /// is not after the delete (a command edited after it wins, and a missing timestamp reads
+    /// as the oldest, as the C# `DateTime.MinValue`). The titles of those deleted.
+    pub fn apply_tombstones(&mut self, tombstones: &Tombstones) -> Vec<String> {
+        let mut titles = Vec::new();
+        self.commands.retain(|command| {
+            let Some(deleted_at) = tombstones.deleted_at(&command.public_id) else {
+                return true;
+            };
+            if stamp_of(command.updated_at.as_deref()) > Some(deleted_at) {
+                return true;
+            }
+            titles.push(library_transfer::shown_text(&command.title));
+            false
+        });
+        titles
     }
 
     /// Raises to [`Criticality::Dangerous`] every command of `ids` with a pattern `destructive` says
@@ -2188,7 +2229,7 @@ fn stamp(action: &mut UserCommand, untrusted: bool) {
 
 /// When a timestamp of a file names; `None` for a missing or unreadable one, which reads as
 /// older than any.
-fn stamp_of(text: Option<&str>) -> Option<super::date_time::Instant> {
+pub(super) fn stamp_of(text: Option<&str>) -> Option<super::date_time::Instant> {
     text.and_then(|text| super::date_time::parse_written(text, &|_| 0))
         .map(|(instant, _)| instant)
 }

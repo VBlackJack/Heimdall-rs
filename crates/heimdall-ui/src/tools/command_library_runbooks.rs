@@ -25,7 +25,9 @@ use std::path::{Path, PathBuf};
 
 use heimdall_app::TabId;
 use heimdall_core::tools::command_library::{self, CatalogueEntry};
-use heimdall_core::tools::library_sync::{RunbookMerge, merge_runbooks};
+use heimdall_core::tools::library_sync::{
+    RunbookMerge, Tombstones, apply_runbook_tombstones, merge_runbooks,
+};
 use heimdall_core::tools::library_transfer::{self, FileRunbooks, RunbookImport, RunbookRefusal};
 use heimdall_core::tools::runbooks::{
     self, FailureMode, KeepError, MAX_STEPS, MAX_TAG_LENGTH, MAX_TAGS, MAX_VARIABLES,
@@ -585,15 +587,17 @@ impl RunbooksPane {
 
     /// Merges the runbooks `values` of a pulled file into the file, by the rule of a Git
     /// synchronization: a runbook the user changed since the repository last agreed with it is
-    /// kept (see `library_sync::merge`). `bases` is updated for the runbooks now in agreement,
-    /// and only when the store was written. `None`, with nothing changed, when they cannot be
-    /// read or written.
+    /// kept (see `library_sync::merge`), then deletes the runbooks `deleted` names that the
+    /// user has not changed since. `bases` is updated for the runbooks now in agreement, and
+    /// only when the store was written. The merge, and the names of the runbooks deleted;
+    /// `None`, with nothing changed, when they cannot be read or written.
     pub(in crate::tools) fn sync(
         &mut self,
         values: &FileRunbooks,
         library: &UserLibrary,
         bases: &mut BTreeMap<String, u64>,
-    ) -> Option<RunbookMerge> {
+        deleted: &Tombstones,
+    ) -> Option<(RunbookMerge, Vec<String>)> {
         if !self.can_edit() {
             return None;
         }
@@ -601,11 +605,17 @@ impl RunbooksPane {
         let find = lookup(library);
         let mut next = bases.clone();
         let report = merge_runbooks(&mut self.store, values, &find, &mut next);
-        if report.changed() && !self.persist(before) {
+        let removed = apply_runbook_tombstones(&mut self.store, deleted, &mut next);
+        if (report.changed() || !removed.is_empty()) && !self.persist(before) {
             return None;
         }
         *bases = next;
-        Some(report)
+        Some((report, removed))
+    }
+
+    /// Whether a runbook of `id` is in the store.
+    pub(in crate::tools) fn has(&self, id: &str) -> bool {
+        self.store.get(id).is_some()
     }
 
     /// Applies `message`; `library` is where the actions of the user are found.
