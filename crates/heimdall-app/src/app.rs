@@ -3443,27 +3443,45 @@ impl Dialog {
     #[must_use]
     pub fn confirms_on_enter(&self) -> bool {
         // The vault's and the PIN's fields submit themselves.
-        !matches!(
+        !self.declines_on_enter()
+            && !matches!(
+                self,
+                Self::ConfirmLocalCommand(_)
+                    | Self::ConfirmRunScript(_)
+                    | Self::ConfirmSendCommand(_)
+                    | Self::ConfirmBroadcastCommand(_)
+                    | Self::ConfirmPostConnect(_)
+                    | Self::Vault(_)
+                    | Self::Pin(_)
+                    | Self::EditGateway { .. }
+                    // A link is opened by a click on its button, never by an Enter meant for the
+                    // terminal.
+                    | Self::ConfirmOpenLink { .. }
+                    // A file that runs is opened by a click too, never by an Enter meant for
+                    // the browser's list.
+                    | Self::ConfirmOpenRunnable { .. }
+                    // A key trusted for good is a click too, as a session's own key card.
+                    | Self::TunnelHostKey { .. }
+                    // A document's changes are lost by a click alone, never by an Enter meant
+                    // for its editor.
+                    | Self::ConfirmCloseTool { .. }
+            )
+    }
+
+    /// Whether Enter answers it with its safe answer: a destructive question where the default
+    /// button is the one that declines, so Enter closes it and changes nothing, as the C#
+    /// 2026.111601 and 2026.121001 confirmations. A deletion or an end of session is agreed
+    /// by a click on its named button, never by an Enter meant for whatever had the focus
+    /// when it appeared.
+    #[must_use]
+    pub fn declines_on_enter(&self) -> bool {
+        matches!(
             self,
-            Self::ConfirmLocalCommand(_)
-                | Self::ConfirmRunScript(_)
-                | Self::ConfirmSendCommand(_)
-                | Self::ConfirmBroadcastCommand(_)
-                | Self::ConfirmPostConnect(_)
-                | Self::Vault(_)
-                | Self::Pin(_)
-                | Self::EditGateway { .. }
-                // A link is opened by a click on its button, never by an Enter meant for the
-                // terminal.
-                | Self::ConfirmOpenLink { .. }
-                // A file that runs is opened by a click too, never by an Enter meant for
-                // the browser's list.
-                | Self::ConfirmOpenRunnable { .. }
-                // A key trusted for good is a click too, as a session's own key card.
-                | Self::TunnelHostKey { .. }
-                // A document's changes are lost by a click alone, never by an Enter meant
-                // for its editor.
-                | Self::ConfirmCloseTool { .. }
+            Self::ConfirmSudoDelete { .. }
+                | Self::ConfirmDelete { .. }
+                | Self::ConfirmDeleteProfile { .. }
+                | Self::ConfirmDeleteProfiles { .. }
+                | Self::ConfirmCitrixTerminate { .. }
         )
     }
 }

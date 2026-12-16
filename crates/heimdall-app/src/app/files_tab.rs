@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use heimdall_files::conflict::{Choice, Kind};
-use heimdall_files::{Plan, RemotePath, Root};
+use heimdall_files::{Plan, RemotePath, Root, display_bytes};
 use tokio_util::sync::CancellationToken;
 
 use super::{App, ConflictRow, Dialog, Effect, NameAction};
@@ -33,6 +33,7 @@ use crate::files::{
 };
 use crate::ids::TabId;
 use crate::sudo_mode::SudoAccess;
+use crate::text::visible_text;
 
 /// The entries a delete as root names in its question; past them, how many more go.
 pub const SUDO_DELETE_NAMED: usize = 10;
@@ -2561,11 +2562,16 @@ impl App {
         };
         let pane = &files.remote;
         let home = pane.home.clone();
+        // The names the question lists keep every hidden character written out, never the
+        // listing's cleaned label: a name must not forge a line or hide a part of itself in
+        // a question about deleting as root (C# 2026.111601).
+        let mut shown_names: Vec<String> = Vec::new();
         let targets: Option<Vec<(String, FileOperation)>> = pane
             .chosen()
             .into_iter()
             .filter_map(|index| pane.entries.get(index))
             .map(|entry| {
+                shown_names.push(visible_text(&display_bytes(&entry.name)));
                 let path = pane.entries_folder().join(&entry.name);
                 deletable_as_root(path.as_bytes(), home.as_ref().map(RemotePath::as_bytes)).ok()?;
                 let removal = FileOperation::RemoteSudoRemove {
@@ -2585,11 +2591,7 @@ impl App {
         if targets.is_empty() {
             return Vec::new();
         }
-        let names = targets
-            .iter()
-            .take(SUDO_DELETE_NAMED)
-            .map(|(name, _)| name.clone())
-            .collect();
+        let names = shown_names.into_iter().take(SUDO_DELETE_NAMED).collect();
         let more = targets.len().saturating_sub(SUDO_DELETE_NAMED);
         self.pending_operation = Some(PendingOperation {
             tab,

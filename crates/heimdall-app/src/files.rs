@@ -1218,6 +1218,22 @@ impl FilesError {
     pub fn local(error: &std::io::Error) -> Self {
         Self::from(&RemoteError::local(error))
     }
+
+    /// Whether no other entry of the same run could do better as root: sudo's password was
+    /// refused or is missing, sudo wants a terminal, is not the system's, or lacks its
+    /// tooling. The run then stops trying as root instead of asking again for each entry, as
+    /// the C# 2026.111601 does.
+    #[must_use]
+    pub const fn stops_sudo(&self) -> bool {
+        matches!(
+            self,
+            Self::SudoPasswordNeeded
+                | Self::SudoPasswordRejected
+                | Self::SudoNeedsTerminal
+                | Self::SudoUntrusted
+                | Self::SudoToolingMissing
+        )
+    }
 }
 
 impl From<&RemoteError> for FilesError {
@@ -1358,6 +1374,9 @@ pub struct Batch {
     pub failures: Vec<(String, FilesError)>,
     /// Stop asked: the entry being worked on finishes, no other starts.
     pub stopping: bool,
+    /// A sudo failure no later entry can change was met (see [`FilesError::stops_sudo`]):
+    /// no entry is tried as root any more in this run, as the C# stops asking per file.
+    pub sudo_stopped: bool,
     /// The entries left, in order, each with its name.
     left: VecDeque<(String, FileOperation)>,
 }
@@ -1383,6 +1402,7 @@ impl Batch {
                 current,
                 failures: Vec::new(),
                 stopping: false,
+                sudo_stopped: false,
                 left,
             },
             first,
@@ -1394,14 +1414,50 @@ impl Batch {
     pub fn step(&mut self, result: Result<(), FilesError>) -> Option<FileOperation> {
         self.done += 1;
         if let Err(error) = result {
+            self.sudo_stopped |= error.stops_sudo();
             self.failures.push((self.current.clone(), error));
         }
         if self.stopping {
             return None;
         }
-        let (name, next) = self.left.pop_front()?;
-        self.current = name;
-        Some(next)
+        loop {
+            let (name, next) = self.left.pop_front()?;
+            if !self.sudo_stopped {
+                self.current = name;
+                return Some(next);
+            }
+            match next {
+                // Only root could delete it: it is not tried, and says why with the failure
+                // that stopped sudo, instead of asking sudo again for each entry.
+                FileOperation::RemoteSudoRemove { .. } => {
+                    let reason = self
+                        .failures
+                        .iter()
+                        .map(|(_, error)| error)
+                        .find(|error| error.stops_sudo())
+                        .cloned()
+                        .unwrap_or(FilesError::SudoFailed);
+                    self.done += 1;
+                    self.failures.push((name, reason));
+                }
+                // Tried with the account's own rights, as the C# does for the rest.
+                FileOperation::RemoteSetPermissions {
+                    client, path, mode, ..
+                } => {
+                    self.current = name;
+                    return Some(FileOperation::RemoteSetPermissions {
+                        client,
+                        path,
+                        mode,
+                        sudo: None,
+                    });
+                }
+                other => {
+                    self.current = name;
+                    return Some(other);
+                }
+            }
+        }
     }
 
     /// What the run comes to, once over: nothing to say when every entry was done.
@@ -2516,6 +2572,46 @@ mod tests {
         );
         assert!(handed[1].cancel.is_cancelled(), "the run stops");
         assert_eq!(pane.running(), 0);
+    }
+
+    #[test]
+    fn a_sudo_failure_no_entry_can_change_stops_the_run_asking_root_but_not_the_others() {
+        let local = |name: &str| {
+            (
+                name.to_owned(),
+                super::FileOperation::LocalRemove {
+                    path: std::path::PathBuf::from(name),
+                },
+            )
+        };
+        let (mut batch, _) = super::Batch::start(
+            super::Side::Remote,
+            super::BatchKind::Delete,
+            vec![local("a"), local("b"), local("c")],
+        )
+        .expect("a run");
+        assert!(!batch.sudo_stopped);
+        let next = batch.step(Err(super::FilesError::SudoPasswordRejected));
+        assert!(batch.sudo_stopped, "the refused password is remembered");
+        assert!(
+            matches!(next, Some(super::FileOperation::LocalRemove { .. })),
+            "an entry that never needed root goes on"
+        );
+        assert_eq!(batch.current, "b");
+        for refused in [
+            super::FilesError::SudoPasswordNeeded,
+            super::FilesError::SudoPasswordRejected,
+            super::FilesError::SudoNeedsTerminal,
+            super::FilesError::SudoUntrusted,
+            super::FilesError::SudoToolingMissing,
+        ] {
+            assert!(refused.stops_sudo(), "{refused:?}");
+        }
+        assert!(
+            !super::FilesError::SudoFailed.stops_sudo(),
+            "that one is per entry"
+        );
+        assert!(!super::FilesError::SudoProtected.stops_sudo());
     }
 
     #[test]

@@ -1081,6 +1081,85 @@ async fn a_delete_as_root_names_the_entries_and_checks_each_as_confirmed() {
 }
 
 #[tokio::test]
+async fn the_delete_as_root_question_writes_hidden_characters_out() {
+    let server = ssh::start(ssh::Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = shell(&server, dir.path()).await;
+    let (mut app, tab) = tab(dir.path(), Some(connection)).await;
+    files(&mut app, FilesMessage::ToggleSudo { tab });
+    // A right-to-left override and a line break: the listing's label drops them, the
+    // question must show them as codes.
+    let mut tricky = entry("a\u{202E}b\nc", EntryKind::File, 7);
+    tricky.label = "abc".to_owned();
+    listed_as_root(&mut app, tab, "/srv", vec![tricky]);
+    select_first(&mut app, tab, 1);
+    files(
+        &mut app,
+        FilesMessage::AskDelete {
+            tab,
+            side: Side::Remote,
+        },
+    );
+    assert!(
+        matches!(
+            &app.dialog,
+            Some(Dialog::ConfirmSudoDelete { names, .. })
+                if names == &["a\\u{202E}b\\u{000A}c".to_owned()]
+        ),
+        "{:?}",
+        app.dialog
+    );
+    assert!(
+        app.dialog.as_ref().is_some_and(Dialog::declines_on_enter),
+        "and Enter declines it"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_sudo_password_stops_a_delete_as_root_instead_of_asking_per_entry() {
+    let server = ssh::start(ssh::Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = shell(&server, dir.path()).await;
+    let (mut app, tab) = tab(dir.path(), Some(connection)).await;
+    files(&mut app, FilesMessage::ToggleSudo { tab });
+    listed_as_root(
+        &mut app,
+        tab,
+        "/srv",
+        (0..4)
+            .map(|index| entry(&format!("f{index}"), EntryKind::File, 10 + index))
+            .collect(),
+    );
+    select_first(&mut app, tab, 4);
+    files(
+        &mut app,
+        FilesMessage::AskDelete {
+            tab,
+            side: Side::Remote,
+        },
+    );
+    let started = app.update(Message::ConfirmDialog);
+    assert!(
+        matches!(started.as_slice(), [Effect::FileBatchStep { .. }]),
+        "{started:?}"
+    );
+    let after = files(
+        &mut app,
+        FilesMessage::BatchStepDone {
+            tab,
+            result: Err(FilesError::SudoPasswordRejected),
+        },
+    );
+    assert!(
+        !after
+            .iter()
+            .any(|effect| matches!(effect, Effect::FileBatchStep { .. })),
+        "no second try as root: {after:?}"
+    );
+    assert!(pane(&app, tab).batch.is_none(), "the run is over");
+}
+
+#[tokio::test]
 async fn a_protected_root_among_the_entries_is_refused_before_asking() {
     let server = ssh::start(ssh::Spec::default()).await;
     let dir = tempfile::tempdir().expect("dir");
