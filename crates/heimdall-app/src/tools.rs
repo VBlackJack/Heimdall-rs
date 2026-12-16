@@ -138,6 +138,9 @@ pub enum ToolId {
     SshConfig,
     /// The SSH key auditor, the C# `SSHAUDIT`.
     SshAudit,
+    /// The remote `authorized_keys` manager of one connected host: the C# manage-keys
+    /// dialog of a server, here a tool working on an open SSH session.
+    AuthorizedKeys,
     /// The TLS auditor, the C# `TLSAUDIT`.
     TlsAudit,
     /// The DNS security checker, the C# `DNSSEC`.
@@ -253,7 +256,7 @@ impl ToolDescriptor {
 
 impl ToolId {
     /// Every tool ported, in the C# registry's order.
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 58] = [
         Self::Ping,
         Self::Dns,
         Self::Cert,
@@ -280,6 +283,7 @@ impl ToolId {
         Self::Totp,
         Self::PwdAudit,
         Self::SshAudit,
+        Self::AuthorizedKeys,
         Self::TlsAudit,
         Self::DnsSec,
         Self::Smb,
@@ -355,6 +359,13 @@ impl ToolId {
                 "SSHAUDIT",
                 ToolCategory::Security,
                 &["sshaudit", "keyaudit"],
+            ),
+            // Not a C# registry entry: the C# opens it from a server's menu. It reaches no host
+            // typed in a box; it works on the SSH session the user picks.
+            Self::AuthorizedKeys => ToolDescriptor::local(
+                "AUTHKEYS",
+                ToolCategory::Security,
+                &["authkeys", "authorized_keys", "authorizedkeys"],
             ),
             Self::TlsAudit => ToolDescriptor::network(
                 "TLSAUDIT",
@@ -751,5 +762,55 @@ impl SidebarTab {
             Self::Sessions => Self::Tools,
             Self::Tools => Self::Sessions,
         }
+    }
+}
+
+/// A connected SSH shell a tool can run commands on: what the remote `authorized_keys`
+/// manager works through, as the C# dialog connects to its server.
+#[derive(Debug, Clone)]
+pub struct SshShell {
+    /// The shell's tab.
+    pub tab: crate::ids::TabId,
+    /// Its name, made safe to show.
+    pub name: String,
+    /// Its connection, which the tool borrows for its commands: the session stays the tab's.
+    pub connection: heimdall_ssh::Connection,
+}
+
+/// What a script run on a server may take, as the C# `SshAuthorizedKeysService.CommandTimeout`.
+const SHELL_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The most of a script's output kept: the files a listing reads, each up to 512 KiB, four at
+/// most, and room for the markers. Output that reaches it was cut, so it is not used.
+const SHELL_OUTPUT_KEPT: usize = 4 * 1024 * 1024;
+
+/// What runs a script: a POSIX shell reading it on its input, as the other commands Heimdall
+/// runs on a server, so the account's login shell never matters.
+const SHELL_PROGRAM: &str = "sh -s";
+
+impl heimdall_core::tools::authorized_keys::RemoteShell for SshShell {
+    fn run<'a>(&'a self, script: &'a str) -> heimdall_core::tools::authorized_keys::RunFuture<'a> {
+        use heimdall_core::tools::authorized_keys::{RemoteOutput, RunFailure};
+        Box::pin(async move {
+            let end = self
+                .connection
+                .run_command_keeping(
+                    SHELL_PROGRAM,
+                    script.as_bytes(),
+                    SHELL_OUTPUT_KEPT,
+                    SHELL_COMMAND_TIMEOUT,
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+                .map_err(|_| RunFailure)?;
+            if end.stdout.len() >= SHELL_OUTPUT_KEPT {
+                return Err(RunFailure);
+            }
+            Ok(RemoteOutput {
+                status: end.status,
+                stdout: String::from_utf8_lossy(&end.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&end.stderr).into_owned(),
+            })
+        })
     }
 }

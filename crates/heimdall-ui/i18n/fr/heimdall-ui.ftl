@@ -5482,6 +5482,69 @@ ui-tool-cronjob-status-tasks =
        *[other] { $count } tâches planifiées trouvées.
     }
 
+## Gestionnaire de clés autorisées
+ui-tool-authkeys-name = Clés autorisées
+ui-tool-authkeys-description = Gérer le fichier authorized_keys d'une session SSH ouverte
+ui-tool-authkeys-title = authorized_keys distant
+ui-tool-authkeys-help =
+    authorized_keys distant
+
+    Liste, ajoute et retire les clés publiques qui permettent de se connecter à un serveur.
+
+    Utilisation :
+    Choisissez une session SSH ouverte : les clés des fichiers que son serveur lit réellement pour le compte connecté sont listées (le réglage AuthorizedKeysFile, lu sur le serveur ; les fichiers par défaut quand il ne peut pas être lu). Collez une clé publique, ajoutez des options si vous le souhaitez (par exemple from="10.0.0.0/8"), puis appuyez sur Ajouter la clé. Retirer demande d'abord confirmation, et prévient quand la clé est la dernière : la retirer risque de bloquer la connexion par clé. Un fichier qui est un lien symbolique n'est jamais modifié à travers le lien, et une clé déjà présente n'est jamais ajoutée deux fois.
+ui-tool-authkeys-session = Session
+ui-tool-authkeys-session-placeholder = Choisir une session SSH ouverte
+ui-tool-authkeys-no-session = Ouvrez une session SSH pour gérer les clés autorisées de son compte.
+ui-tool-authkeys-refresh = Actualiser
+ui-tool-authkeys-refreshing = En cours...
+ui-tool-authkeys-remove = Retirer
+ui-tool-authkeys-cancel = Annuler
+ui-tool-authkeys-add = Ajouter la clé
+ui-tool-authkeys-key-label = Clé publique
+ui-tool-authkeys-key-placeholder = ssh-ed25519 AAAA... commentaire
+ui-tool-authkeys-options-label = Options (facultatif)
+ui-tool-authkeys-options-placeholder = from="10.0.0.0/8",no-pty
+ui-tool-authkeys-col-type = Type
+ui-tool-authkeys-col-fingerprint = Empreinte SHA-256
+ui-tool-authkeys-col-options = Options
+ui-tool-authkeys-col-comment = Commentaire
+ui-tool-authkeys-col-file = Fichier
+ui-tool-authkeys-file-may-be-ignored = peut être ignoré par sshd
+ui-tool-authkeys-empty = Aucune clé autorisée dans les fichiers inspectés.
+ui-tool-authkeys-list-cut = Les { $shown } premières clés sur { $count } sont affichées.
+ui-tool-authkeys-status-loaded =
+    { $count ->
+        [one] { $count } clé autorisée chargée.
+       *[other] { $count } clés autorisées chargées.
+    }
+ui-tool-authkeys-status-added = Clé publique ajoutée dans authorized_keys distant.
+ui-tool-authkeys-status-already = Cette clé publique est déjà présente dans authorized_keys distant.
+ui-tool-authkeys-status-other-options = La clé est déjà présente avec d'autres options. Rien n'a été écrit.
+ui-tool-authkeys-status-removed = Clé publique retirée de authorized_keys distant.
+ui-tool-authkeys-confirm-remove = Retirer la clé autorisée { $fingerprint } de ce serveur ?
+ui-tool-authkeys-confirm-remove-last = Attention : { $fingerprint } est la dernière clé autorisée restante sur ce serveur. La retirer risque de bloquer la connexion SSH par clé. Confirmer la suppression ?
+ui-tool-authkeys-confirm-remove-last-in-file = Attention : { $fingerprint } est la dernière clé présente dans { $file }. La retirer risque de bloquer la connexion SSH par clé. Confirmer la suppression ?
+ui-tool-authkeys-files-inspected = Fichiers inspectés (configuration du serveur) : { $files }
+ui-tool-authkeys-files-default = La configuration effective du serveur n'a pas pu être lue ; fichiers par défaut inspectés : { $files }. Les clés de authorized_keys2 peuvent être ignorées par le serveur.
+ui-tool-authkeys-files-unsupported = Le serveur lit des fichiers de clés hors de votre répertoire personnel, que Heimdall ne modifie pas ; fichiers par défaut inspectés : { $files }.
+ui-tool-authkeys-files-disabled = Le serveur est configuré pour ne lire aucun fichier authorized_keys (AuthorizedKeysFile none) : il n'y a aucune liste de clés à gérer.
+ui-tool-authkeys-files-not-inspected = Non inspecté (lien symbolique ou illisible) : { $files }
+ui-tool-authkeys-error-invalid-key = Ligne de clé publique OpenSSH invalide.
+ui-tool-authkeys-error-invalid-options = Options authorized_keys invalides : utilisez des options séparées par des virgules sans espace hors guillemets, sans caractère de contrôle ni caractère masqué.
+ui-tool-authkeys-error-symlink = Le fichier distant authorized_keys est un lien symbolique et n'a pas été modifié.
+ui-tool-authkeys-error-last-key = Suppression refusée : c'est la dernière clé restante dans authorized_keys.
+ui-tool-authkeys-error-not-found = La clé est introuvable dans authorized_keys distant : rien n'a été supprimé. Elle a peut-être déjà été retirée ; la liste a été actualisée.
+ui-tool-authkeys-error-no-awk = awk n'est pas disponible sur l'hôte distant : la clé ne peut pas être supprimée en toute sécurité. authorized_keys n'a pas été modifié.
+ui-tool-authkeys-error-no-result = Le shell distant n'a renvoyé aucun résultat : rien n'a été modifié. Vérifiez que base64 est disponible sur l'hôte distant.
+ui-tool-authkeys-error-invalid-target = La ligne de clé sélectionnée ne peut pas servir de cible de suppression. Rien n'a été supprimé.
+ui-tool-authkeys-error-control-char = La ligne de clé sélectionnée contient un retour chariot ou un caractère NUL : elle ne peut pas être retrouvée exactement. Rien n'a été supprimé. Corrigez la ligne sur le serveur, ou supprimez-la là-bas.
+ui-tool-authkeys-error-files-disabled = Le serveur ne lit aucun fichier authorized_keys : rien n'a été écrit.
+ui-tool-authkeys-error-remote-exit = La commande distante s'est terminée avec le code { $code }.
+ui-tool-authkeys-error-remote-refused = Le serveur a refusé la commande ou n'a pas pu l'exécuter.
+ui-tool-authkeys-error-connection = La commande n'a pas pu être exécutée sur le serveur : la session est peut-être terminée.
+ui-tool-authkeys-error-unexpected = La réponse du serveur n'avait pas la forme attendue : rien n'a été modifié.
+
 ## Notes
 ui-tool-notes-name = Notes
 ui-tool-notes-description = Notes de travail en Markdown gardées en fichiers, avec étiquettes et export HTML

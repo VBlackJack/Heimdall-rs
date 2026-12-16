@@ -29,6 +29,7 @@
 #![allow(clippy::all, clippy::pedantic)]
 
 mod arp_monitor_tool;
+mod authorized_keys_tool;
 mod banner_tool;
 mod base64_tool;
 pub mod catalog;
@@ -111,6 +112,7 @@ use iced::widget::{Column, button, column, container, row, scrollable, text, too
 use iced::{Color, Element, Length, Subscription, Task, Theme, window};
 
 pub use arp_monitor_tool::ArpMonitorMessage;
+pub use authorized_keys_tool::AuthorizedKeysMessage;
 pub use banner_tool::BannerMessage;
 pub use base64_tool::Base64Message;
 pub use cert_inspector_tool::CertInspectorMessage;
@@ -283,6 +285,7 @@ pub fn label(tool: ToolId) -> String {
         ToolId::Crontab => fl!("ui-tool-crontab-name"),
         ToolId::SshConfig => fl!("ui-tool-sshconfig-name"),
         ToolId::SshAudit => fl!("ui-tool-sshaudit-name"),
+        ToolId::AuthorizedKeys => fl!("ui-tool-authkeys-name"),
         ToolId::TlsAudit => fl!("ui-tool-tlsaudit-name"),
         ToolId::DnsSec => fl!("ui-tool-dnssec-name"),
         ToolId::DefaultCreds => fl!("ui-tool-defaultcreds-name"),
@@ -347,6 +350,7 @@ pub fn description(tool: ToolId) -> String {
         ToolId::Crontab => fl!("ui-tool-crontab-description"),
         ToolId::SshConfig => fl!("ui-tool-sshconfig-description"),
         ToolId::SshAudit => fl!("ui-tool-sshaudit-description"),
+        ToolId::AuthorizedKeys => fl!("ui-tool-authkeys-description"),
         ToolId::TlsAudit => fl!("ui-tool-tlsaudit-description"),
         ToolId::DnsSec => fl!("ui-tool-dnssec-description"),
         ToolId::DefaultCreds => fl!("ui-tool-defaultcreds-description"),
@@ -411,6 +415,7 @@ pub const fn icon(tool: ToolId) -> Icon {
         ToolId::Crontab => Icon::ToolCrontab,
         ToolId::SshConfig => Icon::ToolSshConfig,
         ToolId::SshAudit => Icon::ToolSshAudit,
+        ToolId::AuthorizedKeys => Icon::ToolSshKeyGenerator,
         ToolId::TlsAudit => Icon::ToolTlsAudit,
         ToolId::DnsSec => Icon::ToolDnsSec,
         ToolId::DefaultCreds => Icon::ToolDefaultCreds,
@@ -764,6 +769,8 @@ pub enum ToolMessage {
     SshConfig(SshConfigMessage),
     /// The SSH key auditor's.
     SshAudit(SshAuditMessage),
+    /// The remote authorized_keys manager's.
+    AuthorizedKeys(AuthorizedKeysMessage),
     /// The TLS auditor's.
     TlsAudit(TlsAuditMessage),
     /// The DNS security checker's.
@@ -891,6 +898,7 @@ enum Pane {
     Crontab(crontab_tool::CrontabPane),
     SshConfig(ssh_config_tool::SshConfigPane),
     SshAudit(Box<sshaudit_tool::SshAuditPane>),
+    AuthorizedKeys(Box<authorized_keys_tool::AuthorizedKeysPane>),
     TlsAudit(Box<tlsaudit_tool::TlsAuditPane>),
     DnsSec(Box<dnssec_tool::DnsSecPane>),
     Cve(Box<cve_tool::CvePane>),
@@ -979,6 +987,7 @@ impl ToolPane {
             ToolId::Crontab => Pane::Crontab(crontab_tool::CrontabPane::new()),
             ToolId::SshConfig => Pane::SshConfig(ssh_config_tool::SshConfigPane::default()),
             ToolId::SshAudit => Pane::SshAudit(Box::default()),
+            ToolId::AuthorizedKeys => Pane::AuthorizedKeys(Box::default()),
             ToolId::TlsAudit => Pane::TlsAudit(Box::default()),
             ToolId::DnsSec => Pane::DnsSec(Box::default()),
             ToolId::DefaultCreds => Pane::DefaultCreds(Box::default()),
@@ -1222,6 +1231,19 @@ impl ToolPanes {
         for state in self.panes.values_mut() {
             if state.tool.route_support() != RouteSupport::NotOffered {
                 state.route.set_gateways(gateways.clone());
+            }
+        }
+        // The SSH sessions the authorized_keys manager can work on, as the core offers them
+        // now; the first time, the session the tool was opened from is chosen and read.
+        let shells = app.ssh_shells();
+        for (tab, state) in &mut self.panes {
+            if let Pane::AuthorizedKeys(pane) = &mut state.pane {
+                let preferred = app
+                    .tab(*tab)
+                    .and_then(|found| found.tool_context().session_tab);
+                if let Some(task) = pane.set_shells(*tab, shells.clone(), preferred) {
+                    self.prefilled.push(task);
+                }
             }
         }
         // The terminals a command can be sent to, as the core offers them now.
@@ -1778,6 +1800,9 @@ impl ToolPanes {
                     hosts_editor_tool::Outcome::None => Task::none(),
                 };
             }
+            (ToolMessage::AuthorizedKeys(message), Pane::AuthorizedKeys(pane)) => {
+                return pane.update(tab, message);
+            }
             (ToolMessage::Services(message), Pane::Services(pane)) => {
                 return match pane.update(tab, message) {
                     service_status_tool::Outcome::Copy(slot, content) => {
@@ -1972,6 +1997,7 @@ pub fn view<'a>(
             fl!("ui-tool-sshconfig-help"),
         ),
         ToolId::SshAudit => (fl!("ui-tool-sshaudit-title"), fl!("ui-tool-sshaudit-help")),
+        ToolId::AuthorizedKeys => (fl!("ui-tool-authkeys-title"), fl!("ui-tool-authkeys-help")),
         ToolId::TlsAudit => (fl!("ui-tool-tlsaudit-title"), fl!("ui-tool-tlsaudit-help")),
         ToolId::DnsSec => (fl!("ui-tool-dnssec-title"), fl!("ui-tool-dnssec-help")),
         ToolId::DefaultCreds => (
@@ -2055,6 +2081,7 @@ pub fn view<'a>(
         Pane::Crontab(pane) => (pane.view(tab, state), None),
         Pane::SshConfig(pane) => (pane.view(tab, state), None),
         Pane::SshAudit(pane) => (pane.view(tab, state, theme), None),
+        Pane::AuthorizedKeys(pane) => (pane.view(tab), None),
         Pane::TlsAudit(pane) => (pane.view(tab, state, theme), None),
         Pane::DnsSec(pane) => (pane.view(tab, state, theme), None),
         Pane::DefaultCreds(pane) => (pane.view(tab, state), None),

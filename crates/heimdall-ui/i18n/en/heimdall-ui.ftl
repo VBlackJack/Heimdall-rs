@@ -5426,6 +5426,69 @@ ui-tool-cronjob-status-tasks =
        *[other] { $count } scheduled tasks found.
     }
 
+## Authorized keys manager
+ui-tool-authkeys-name = Authorized Keys
+ui-tool-authkeys-description = Manage the authorized_keys of an open SSH session
+ui-tool-authkeys-title = Remote authorized_keys
+ui-tool-authkeys-help =
+    Remote authorized_keys
+
+    Lists, adds and removes the public keys that let you sign in to a server.
+
+    Usage:
+    Pick an open SSH session: the keys of the files its server really reads for the account you are connected as are listed (the AuthorizedKeysFile setting, read from the server; the default files when it cannot be read). Paste a public key, add options if you want (for example from="10.0.0.0/8"), and press Add Key. Remove asks first, and warns when the key is the last one: removing it may lock you out of key-based sign-in. A file that is a symbolic link is never written through, and a key already there is never added twice.
+ui-tool-authkeys-session = Session
+ui-tool-authkeys-session-placeholder = Choose an open SSH session
+ui-tool-authkeys-no-session = Open an SSH session to manage the authorized keys of its account.
+ui-tool-authkeys-refresh = Refresh
+ui-tool-authkeys-refreshing = Working...
+ui-tool-authkeys-remove = Remove
+ui-tool-authkeys-cancel = Cancel
+ui-tool-authkeys-add = Add Key
+ui-tool-authkeys-key-label = Public key
+ui-tool-authkeys-key-placeholder = ssh-ed25519 AAAA... comment
+ui-tool-authkeys-options-label = Options (optional)
+ui-tool-authkeys-options-placeholder = from="10.0.0.0/8",no-pty
+ui-tool-authkeys-col-type = Key Type
+ui-tool-authkeys-col-fingerprint = SHA-256 Fingerprint
+ui-tool-authkeys-col-options = Options
+ui-tool-authkeys-col-comment = Comment
+ui-tool-authkeys-col-file = File
+ui-tool-authkeys-file-may-be-ignored = may be ignored by sshd
+ui-tool-authkeys-empty = No authorized key in the files inspected.
+ui-tool-authkeys-list-cut = The first { $shown } of { $count } keys are shown.
+ui-tool-authkeys-status-loaded =
+    { $count ->
+        [one] { $count } authorized key loaded.
+       *[other] { $count } authorized keys loaded.
+    }
+ui-tool-authkeys-status-added = Public key added to remote authorized_keys.
+ui-tool-authkeys-status-already = Public key is already present in remote authorized_keys.
+ui-tool-authkeys-status-other-options = The key is already present with other options. Nothing was written.
+ui-tool-authkeys-status-removed = Public key removed from remote authorized_keys.
+ui-tool-authkeys-confirm-remove = Remove authorized key { $fingerprint } from this server?
+ui-tool-authkeys-confirm-remove-last = Warning: { $fingerprint } is the last remaining authorized key on this server. Removing it may lock you out of key-based SSH login. Remove anyway?
+ui-tool-authkeys-confirm-remove-last-in-file = Warning: { $fingerprint } is the last remaining key in { $file }. Removing it may lock you out of key-based SSH login. Remove anyway?
+ui-tool-authkeys-files-inspected = Files inspected (server configuration): { $files }
+ui-tool-authkeys-files-default = The effective server configuration could not be read; default files inspected: { $files }. Keys in authorized_keys2 may be ignored by the server.
+ui-tool-authkeys-files-unsupported = The server reads key files outside your home directory, which Heimdall does not touch; default files inspected: { $files }.
+ui-tool-authkeys-files-disabled = The server is configured to read no authorized_keys file (AuthorizedKeysFile none), so there is no key list to manage.
+ui-tool-authkeys-files-not-inspected = Not inspected (symbolic link or unreadable): { $files }
+ui-tool-authkeys-error-invalid-key = Invalid OpenSSH public key line.
+ui-tool-authkeys-error-invalid-options = Invalid authorized_keys options: use comma-separated options without unquoted spaces, control characters or hidden characters.
+ui-tool-authkeys-error-symlink = Remote authorized_keys is a symbolic link and was left untouched.
+ui-tool-authkeys-error-last-key = Refused to remove the last remaining key in remote authorized_keys.
+ui-tool-authkeys-error-not-found = The key was not found in remote authorized_keys, so nothing was removed. It may already have been removed; the list was refreshed.
+ui-tool-authkeys-error-no-awk = awk is not available on the remote host, so the key cannot be removed safely. authorized_keys was left untouched.
+ui-tool-authkeys-error-no-result = The remote shell returned no result, so nothing was changed. Check that base64 is available on the remote host.
+ui-tool-authkeys-error-invalid-target = The selected key line cannot be used as a removal target. Nothing was removed.
+ui-tool-authkeys-error-control-char = The selected key line holds a carriage return or a NUL character, so it cannot be matched exactly. Nothing was removed. Fix the line on the server, or remove it there.
+ui-tool-authkeys-error-files-disabled = The server reads no authorized_keys file, so nothing was written.
+ui-tool-authkeys-error-remote-exit = Remote command exited with status { $code }.
+ui-tool-authkeys-error-remote-refused = The server refused or could not run the command.
+ui-tool-authkeys-error-connection = The command could not be run on the server: the session may have ended.
+ui-tool-authkeys-error-unexpected = The server's answer was not in the expected form, so nothing was changed.
+
 ## Notes
 ui-tool-notes-name = Notes
 ui-tool-notes-description = Markdown work notes kept as files, with tags and HTML export
