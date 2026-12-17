@@ -890,6 +890,9 @@ ui-openssh-diagnostics = Diagnostics ({ $count })
 ui-openssh-diag-line = Line { $line }: { $said }
 ui-openssh-diag-match = Match block not read
 ui-openssh-diag-include = Include directive not followed: { $value }
+ui-openssh-diag-include-refused = Include refused (outside the allowed folders, a network path, a link, a file another user owns or others can write, or a limit reached): { $value }
+ui-openssh-diag-include-nomatch = No file matches the Include: { $value }
+ui-openssh-diag-file-line = { $file }, line { $line }: { $said }
 ui-openssh-diag-wildcard = Wildcard alias ignored: { $value }
 ui-openssh-diag-unknown = Unknown directive ignored: { $value }
 ui-openssh-diag-port = Invalid port { $value }; falling back to 22
@@ -912,6 +915,9 @@ ui-openssh-done-gateways = { $count ->
    *[other] { $count } SSH gateways created for the ProxyJump chains.
 }
 ui-openssh-unreadable = Unable to read the selected file: { $detail }
+ui-openssh-too-large = The selected file is larger than { $limit } MiB: { $path }
+ui-openssh-not-file = The selected path is not a regular file: { $path }
+ui-openssh-insecure = The selected file belongs to another user, or others can write it, and is not read: { $path }
 ui-openssh-empty = The selected file contains no importable entries.
 ui-tree-import-putty = Import PuTTY sessions...
 ui-tree-import-citrix = Import Citrix Apps
@@ -1115,6 +1121,8 @@ ui-profile-path-session-web = Web console in the browser
 ui-profile-path-client-web-tunnel = Local tunnel on an address of its own on 127.x.x.x, on a port the system picks
 ui-status-web-opened = Web console { $name } opened in the browser.
 ui-status-tool-unknown = The tool { $tool } is not available in this version.
+ui-status-tool-pack-off = { $pack } tools are turned off. Turn the pack on in Settings, under Tool packs.
+ui-status-tool-pack-policy = { $pack } tools are forbidden on this computer by your organization's policy.
 ui-status-web-opened-through = Web console { $name } opened in the browser through the SSH gateway's tunnel on port { $port }. The browser names the tunnel, not the console: a warning about the certificate's name is expected.
 ui-status-web-invalid-address = The host, port and path of this profile do not form a web address. Edit the profile: the host field takes a name or an address only, without http:// or a path.
 ui-status-web-not-loopback = The tunnel did not listen on this computer's loopback address: the browser was not opened.
@@ -2074,6 +2082,13 @@ ui-files-error-sudo-untrusted = The sudo found on the server is not the system's
 ui-files-error-sudo-tooling = Privileged transfer refused: the server is missing a tool it needs (GNU coreutils: stat, cp, sync, mv). See the log for the tool named.
 ui-files-error-sudo-failed = Sudo authentication failed.
 ui-files-error-sudo-protected = Not deleted as root: "/", a top-level system folder, a home folder itself, or a path that is not absolute or goes up with "..".
+ui-files-error-sudo-path-link = Nothing ran as root: a symbolic link on the way to this entry is not trusted (it is not owned by root or by you, or its folder can be written by others). Open the folder by its real path instead.
+ui-files-error-sudo-hard-link = Nothing ran as root: this file has another hard link, in a folder that other accounts can write to.
+ui-files-error-sudo-special-file = Nothing ran as root: this entry is a pipe, a socket or a device, not a file or a folder.
+ui-files-error-sudo-mount-point = Not deleted as root: this entry is a mount point, or a folder that holds one.
+ui-files-error-sudo-changed-during = Nothing was changed as root: a folder on the way, or the entry itself, was replaced while it was being checked.
+ui-files-error-sudo-incomplete = The content reached the server incomplete or with extra data; the file was left as it is.
+ui-files-error-sudo-pin-failed = Nothing ran as root on this file: the server would not link it for the check (it may be immutable, or have too many links).
 ui-files-menu-paste-explorer = Paste from Explorer
 ui-status-explorer-no-files = No files are copied in Explorer.
 ui-status-drag-out-several-folders = Not dragged out: the files are not all in the same folder.
@@ -2796,6 +2811,11 @@ ui-tools-category-security = Security
 ui-tools-category-encoding = Encoding & Format
 ui-tools-category-system = System
 ui-tools-category-external = External
+ui-tools-hidden-matches =
+    { $count ->
+        [one] { $count } matching tool is hidden because its pack is turned off. See Settings, under Tool packs.
+       *[other] { $count } matching tools are hidden because their pack is turned off. See Settings, under Tool packs.
+    }
 ui-tool-help-tooltip = Show help
 ui-tool-help-close = Close
 ui-tool-copy-tooltip = Copy to clipboard
@@ -5662,7 +5682,11 @@ ui-tool-cmdlib-sync-pulled-empty = Nothing to pull: the repository has no librar
 ui-tool-cmdlib-sync-pushed = Push completed: the library was sent to the repository.
 ui-tool-cmdlib-sync-pushed-nothing = Nothing to push: the repository already holds this library.
 ui-tool-cmdlib-sync-kept-local = Kept as they are here, newer than the repository's copy: { $count } ({ $titles }).
-ui-tool-cmdlib-sync-kept-local-more = { $titles } and { $count } more
+ui-tool-cmdlib-sync-titles-more = { $titles } and { $count } more
+ui-tool-cmdlib-sync-deleted = Deleted here because they were deleted elsewhere: { $count } ({ $titles }).
+ui-tool-cmdlib-sync-tombstones-unreadable = The repository's _deleted.json could not be read: no delete was applied, and the file was left as it is.
+ui-tool-cmdlib-sync-tombstones-full = The repository's list of deletes (_deleted.json) would pass 4 MiB, so it was left as it is. The deletes made here are kept and will be sent when it shrinks. You can start a new repository, or ask whoever manages it to trim the file by hand.
+ui-tool-cmdlib-sync-csharp-layout = The repository also holds folders of the C# application (actions, batches, templates or categories). This version does not read them: a repository belongs to one application. Use a separate repository for each.
 ui-tool-cmdlib-sync-issue-url-missing = Enter the address of the repository.
 ui-tool-cmdlib-sync-issue-url-option = The address of the repository cannot start with a dash.
 ui-tool-cmdlib-sync-issue-url-hidden = The address of the repository cannot hold a space, a control character or an invisible character.
@@ -5834,6 +5858,23 @@ ui-shortcuts-reopen-closed-tab = Reopen the tabs of the last close
 ## status bar, as the C# "External Tools".
 ui-external-tools-title = External Tools
 ui-external-tools-description = Programs started for a session from its menu, its tab's menu and Quick Connect. The placeholders below are filled with the session's values, each inside its own argument.
+ui-settings-tool-packs = Tool packs
+ui-settings-tool-pack-core = Core
+ui-settings-tool-pack-essentials = Essentials
+ui-settings-tool-pack-essentials-hint = Converters, generators and checkers that work offline on this computer: encoders, hashes, calculators, password and key generators, password and SSH key audits, CVE lookup.
+ui-settings-tool-pack-network-diagnostics = Network diagnostics
+ui-settings-tool-pack-network-diagnostics-hint = Ping, DNS, WHOIS, traceroute, HTTP headers, certificates, ARP table, DNS security check and similar diagnostics.
+ui-settings-tool-pack-administration = Administration
+ui-settings-tool-pack-administration-hint = Log viewer, hosts file, cron jobs and scheduled tasks, Windows services, diagram editor.
+ui-settings-tool-pack-audit = Audit and reconnaissance
+ui-settings-tool-pack-audit-hint = Port scanner, banner grabber, SNMP walker, firewall tester, network map, TLS audit, SMB enumerator, default credentials list, SecNumCloud audit.
+ui-settings-tool-pack-audit-warning = These tools probe or enumerate targets. Use them only where you are authorized.
+ui-settings-tool-pack-count =
+    { $count ->
+        [one] { $count } tool
+       *[other] { $count } tools
+    }
+ui-settings-tool-pack-policy = Set by your organization's policy: this pack cannot be turned on here. Ask whoever manages this computer.
 ui-external-tools-empty = No external tool yet.
 ui-external-tools-row = { $name } - { $program }
 ui-external-tools-add = Add

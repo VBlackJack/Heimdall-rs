@@ -26,6 +26,7 @@
 use heimdall_app::SettingsMessage;
 use heimdall_app::windows_hello;
 use heimdall_core::settings::{AUTO_LOCK_IDLE_MINUTES_OFF, ExecutionPolicy, Settings, SftpBrowser};
+use heimdall_core::tool_packs::ToolPack;
 
 use crate::session_settings::SessionField;
 use crate::shell::SettingsTab;
@@ -45,6 +46,9 @@ pub enum SettingsCard {
     Reachability,
     /// The user's external tools, as the C# "External Tools" card of its Advanced tab.
     ExternalTools,
+    /// The tool packs, as the C# "Tool packs" block of its Advanced tab: one switch per
+    /// optional pack.
+    ToolPacks,
     /// The values of the `[NAME]` variables of a `MobaXterm` file, as the C# card of the `MobaXterm` import
     /// variables.
     MobaxtermVariables,
@@ -101,13 +105,14 @@ pub enum SettingsCard {
 
 impl SettingsCard {
     /// Every card, in the page's order.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Appearance,
         Self::Behavior,
         Self::SessionTree,
         Self::Updates,
         Self::Reachability,
         Self::ExternalTools,
+        Self::ToolPacks,
         Self::MobaxtermVariables,
         Self::SharedSources,
         Self::Onboarding,
@@ -145,6 +150,7 @@ impl SettingsCard {
             | Self::Reachability
             // The C# keeps them on its Advanced tab, which this version does not have.
             | Self::ExternalTools
+            | Self::ToolPacks
             | Self::MobaxtermVariables
             | Self::SharedSources
             | Self::Onboarding
@@ -190,7 +196,7 @@ impl SettingsCard {
             Self::Updates => SettingsSection::Updates,
             Self::MobaxtermVariables => SettingsSection::Import,
             Self::SharedSources => SettingsSection::SharedSources,
-            Self::ExternalTools | Self::Citrix => SettingsSection::Tools,
+            Self::ExternalTools | Self::ToolPacks | Self::Citrix => SettingsSection::Tools,
             Self::Onboarding => SettingsSection::Onboarding,
             // The C# gives Terminal one section for its single card.
             Self::Terminal | Self::SessionLogging | Self::Macros => SettingsSection::Terminal,
@@ -421,6 +427,14 @@ pub enum SettingRow {
     ReachabilityProbes,
     /// The external tools, listed and edited.
     ExternalTools,
+    /// The Essentials tool pack switched on or off.
+    ToolPackEssentials,
+    /// The Network diagnostics tool pack switched on or off.
+    ToolPackNetworkDiagnostics,
+    /// The Administration tool pack switched on or off.
+    ToolPackAdministration,
+    /// The Audit and reconnaissance tool pack switched on or off.
+    ToolPackAudit,
     /// The `MobaXterm` import variables, listed and edited.
     MobaxtermVariables,
     /// The shared session sources, listed and edited.
@@ -555,7 +569,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 82] = [
+    pub const ALL: [Self; 86] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -573,6 +587,10 @@ impl SettingRow {
         Self::ReachabilityTimeout,
         Self::ReachabilityProbes,
         Self::ExternalTools,
+        Self::ToolPackEssentials,
+        Self::ToolPackNetworkDiagnostics,
+        Self::ToolPackAdministration,
+        Self::ToolPackAudit,
         Self::MobaxtermVariables,
         Self::SharedSources,
         Self::Onboarding,
@@ -658,6 +676,10 @@ impl SettingRow {
             | Self::ReachabilityTimeout
             | Self::ReachabilityProbes => SettingsCard::Reachability,
             Self::ExternalTools => SettingsCard::ExternalTools,
+            Self::ToolPackEssentials
+            | Self::ToolPackNetworkDiagnostics
+            | Self::ToolPackAdministration
+            | Self::ToolPackAudit => SettingsCard::ToolPacks,
             Self::MobaxtermVariables => SettingsCard::MobaxtermVariables,
             Self::SharedSources => SettingsCard::SharedSources,
             Self::CitrixSelfServicePath
@@ -962,8 +984,23 @@ impl SettingRow {
             Self::RdpBuiltinCompression => settings.builtin_rdp_compression,
             Self::RdpConfirmDisconnect => settings.rdp_confirm_disconnect,
             Self::RdpRedirectionIndicators => settings.rdp_redirection_indicators_expanded,
-            _ => return None,
+            _ => {
+                let pack = self.tool_pack()?;
+                !heimdall_core::tool_packs::lists_pack(&settings.disabled_tool_packs, pack)
+            }
         })
+    }
+
+    /// The tool pack it switches, when it is one of the pack switches.
+    #[must_use]
+    pub fn tool_pack(self) -> Option<ToolPack> {
+        match self {
+            Self::ToolPackEssentials => Some(ToolPack::Essentials),
+            Self::ToolPackNetworkDiagnostics => Some(ToolPack::NetworkDiagnostics),
+            Self::ToolPackAdministration => Some(ToolPack::Administration),
+            Self::ToolPackAudit => Some(ToolPack::Audit),
+            _ => None,
+        }
     }
 
     /// Whether its box can be ticked with `settings`: the SFTP pane's boxes only with the
@@ -1026,7 +1063,7 @@ impl SettingRow {
                 follow_local_directory: on,
                 ..sftp
             }),
-            _ => return None,
+            _ => SettingsMessage::ToolPack(self.tool_pack()?, on),
         })
     }
 }

@@ -77,6 +77,9 @@ pub enum SettingsMessage {
     /// Percent of the session area the SFTP pane docked beside an SSH shell takes, for the
     /// panes docked after; one out of the accepted range is ignored.
     SftpCompanionWidth(u32),
+    /// A tool pack switched on or off, as the C# "Tool packs" switches; one the machine
+    /// policy forbids is refused, and the user's own list is left as it is.
+    ToolPack(heimdall_core::tool_packs::ToolPack, bool),
     /// The lists of keys trusted for servers.
     TrustedKeys(TrustedKeysMessage),
     /// The size a new terminal's text starts at; one out of the accepted range is ignored.
@@ -593,6 +596,18 @@ impl App {
             | SettingsMessage::X11ServerPath(_)
             | SettingsMessage::X11AutoStart(_) => self.set_external_clients(message),
             SettingsMessage::SftpBrowser(sftp) => self.settings.sftp_browser = *sftp,
+            SettingsMessage::ToolPack(pack, on) => {
+                if self.pack_policy.forbids(*pack)
+                    || *pack == heimdall_core::tool_packs::ToolPack::Core
+                {
+                    return Vec::new();
+                }
+                self.settings.disabled_tool_packs = heimdall_core::tool_packs::with_pack_state(
+                    &self.settings.disabled_tool_packs,
+                    *pack,
+                    *on,
+                );
+            }
             SettingsMessage::TerminalFontSize(size) => {
                 if !terminal_font_size_accepted(*size) {
                     return Vec::new();
@@ -711,7 +726,15 @@ impl App {
             }
             SettingsMessage::ResetRdpDefaults => self.settings.reset_rdp(),
             SettingsMessage::ResetAllSettings => {
+                let packs = std::mem::take(&mut self.settings.disabled_tool_packs);
                 self.settings.reset_all();
+                // The packs the policy forbids keep what the user had chosen for them.
+                self.settings.disabled_tool_packs =
+                    heimdall_core::tool_packs::reset_keeping_forbidden(
+                        &packs,
+                        &self.settings.disabled_tool_packs,
+                        &self.pack_policy,
+                    );
                 // The agent preference may have changed: the chip says what the next
                 // connection reaches.
                 self.agent_chip = super::agent_chip::AgentChip::Unknown;

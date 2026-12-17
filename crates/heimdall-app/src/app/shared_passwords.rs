@@ -36,7 +36,7 @@
 //!
 //! RDP sessions remember nothing here, as in the C#: the RDP client asks for its password.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use heimdall_core::credentials::{Endpoint, SavedPassword, decode, encode};
 use heimdall_core::profile::ProfileId;
@@ -151,6 +151,11 @@ pub(super) struct Remembered {
     /// The source each shared SSH, SFTP or VNC tab's profile was opened from, by the
     /// identifier of the tab's profile: where its remembered password is looked up and kept.
     origins: HashMap<ProfileId, String>,
+    /// The identifier of the profile of every tab opened from a shared session, whatever its
+    /// protocol: what tells the credential provider's lookup a shared session from a saved
+    /// profile, as the C# `SharedSessionIds.IsSharedProfile`. Never pruned, on purpose:
+    /// duplicating a tab and reopening a closed one reuse the profile's identifier.
+    opened: HashSet<ProfileId>,
     /// How many are remembered per source, as far as can be read now.
     counts: HashMap<String, usize>,
     /// The sources the settings listed when last looked at; `None` before the first look.
@@ -194,6 +199,16 @@ impl App {
     /// its password remembered.
     pub(super) fn note_password_origin(&mut self, profile: ProfileId, source: &str) {
         self.vault.shared.origins.insert(profile, source.to_owned());
+    }
+
+    /// Records that `profile` is a session opened from a shared source, of any protocol.
+    pub(super) fn note_shared_open(&mut self, profile: ProfileId) {
+        self.vault.shared.opened.insert(profile);
+    }
+
+    /// Whether `profile` is a session opened from a shared source.
+    pub(super) fn is_shared_open(&self, profile: &ProfileId) -> bool {
+        self.vault.shared.opened.contains(profile)
     }
 
     /// Whether the question `kind` in `tab_id` offers to remember its answer: the password of

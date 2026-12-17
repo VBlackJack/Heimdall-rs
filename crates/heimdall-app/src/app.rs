@@ -152,6 +152,7 @@ mod tab_folders;
 mod tab_menu;
 mod telnet_tab;
 mod tool_entry;
+mod tool_pack_gate;
 mod tools;
 mod transcripts;
 mod tree;
@@ -1185,6 +1186,7 @@ impl fmt::Debug for Message {
             Self::ExportSessions => f.write_str("ExportSessions"),
             // The file's text is the user's configuration: never shown.
             Self::Sessions(SessionsMessage::Read(_)) => f.write_str("Sessions(Read(..))"),
+            Self::Sessions(SessionsMessage::Parsed(_)) => f.write_str("Sessions(Parsed(..))"),
             Self::Sessions(SessionsMessage::PuttyRead(_)) => f.write_str("Sessions(PuttyRead(..))"),
             Self::Sessions(message) => write!(f, "Sessions({message:?})"),
             // A file's text may name servers and accounts: never shown.
@@ -1637,7 +1639,7 @@ pub enum Effect {
     /// copied.
     WriteClipboardImage(std::sync::Arc<[u8]>),
     /// Ask which OpenSSH configuration to import, as the C# open dialog, then read it;
-    /// answered with [`SessionsMessage::Read`], or nothing when no file is picked.
+    /// answered with [`SessionsMessage::Parsed`], or nothing when no file is picked.
     PickOpenSshConfig,
     /// Read `PuTTY`'s saved sessions: the registry on Windows, `~/.putty/sessions`
     /// elsewhere; answered with [`SessionsMessage::PuttyRead`].
@@ -3558,6 +3560,8 @@ pub struct App {
     recent_hosts: Vec<(String, ProfileKind)>,
     /// The tools used lately, as the C# `RecentToolList`: for this run only.
     recent_tools: crate::tools::RecentTools,
+    /// What the organisation forbids of the tool packs, read once at the start.
+    pack_policy: heimdall_core::tool_packs::PackPolicy,
     /// The credentials kept for the session selected, as last read.
     detail: detail::DetailCache,
     /// The terminal macros kept.
@@ -3782,6 +3786,7 @@ impl App {
             pending_restore,
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
+            pack_policy: crate::tool_packs::machine_policy().clone(),
             detail: detail::DetailCache::default(),
             macros,
             monitor: reachability_monitor::Monitor::default(),

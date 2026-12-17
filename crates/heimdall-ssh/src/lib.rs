@@ -30,6 +30,7 @@ mod diagnose;
 mod error;
 mod forward;
 mod host_key_details;
+pub mod kex_probe;
 mod key_file;
 mod known_hosts;
 mod known_hosts_export;

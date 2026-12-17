@@ -69,8 +69,8 @@ mod run {
 
     use super::{TOKEN, sha256};
     use heimdall_files::privileged::{
-        AUTHENTICATION, CHANGED, NOT_A_FILE, PASSWORD_NEEDED, Sudo, TOO_LARGE, read_output,
-        read_script, replace_script,
+        AUTHENTICATION, CHANGED, HARD_LINK, LENGTH_MISMATCH, NOT_A_FILE, PASSWORD_NEEDED,
+        PATH_LINK, SPECIAL_FILE, Sudo, TOO_LARGE, read_output, read_script, replace_script,
     };
 
     const PASSWORD: &str = "s3cret";
@@ -80,6 +80,7 @@ mod run {
     /// kept in `extra`, which must never be the file's content.
     const FAKE_SUDO: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
+printf %s "${LC_ALL-unset}" > "$dir/locale"
 n=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -92,6 +93,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -f "$dir/nopasswd" ] && exec "$@"
+# A sudo whose rule needs no password for the command: with -S it reads nothing.
+[ -f "$dir/lazy" ] && [ "$n" != 1 ] && exec "$@"
 if [ "$n" = 1 ]; then echo "sudo: a password is required" >&2; exit 1; fi
 IFS= read -r line || { echo "sudo: no password was provided" >&2; exit 1; }
 if [ "$line" != "$(cat "$dir/password")" ]; then
@@ -104,7 +107,7 @@ exec "$@"
 "#;
 
     struct Bench {
-        _dir: tempfile::TempDir,
+        dir: tempfile::TempDir,
         bin: PathBuf,
         file: PathBuf,
     }
@@ -122,11 +125,7 @@ exec "$@"
         let file = etc.join("app.conf");
         std::fs::write(&file, content).expect("file");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).expect("mode");
-        Bench {
-            _dir: dir,
-            bin,
-            file,
-        }
+        Bench { dir, bin, file }
     }
 
     fn save(bench: &Bench, content: &[u8], opened: &[u8], password: Option<&str>) -> Output {
@@ -323,6 +322,154 @@ exec "$@"
         assert_eq!(
             read(&bench, 1 << 20, None),
             Err(i32::try_from(NOT_A_FILE).ok())
+        );
+    }
+
+    fn chmod(path: &Path, mode: u32) {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("mode");
+    }
+
+    fn exit(code: u32) -> Option<i32> {
+        i32::try_from(code).ok()
+    }
+
+    #[test]
+    fn a_hard_link_is_refused_in_a_folder_others_can_write_and_kept_working_in_a_closed_one() {
+        let bench = bench(b"old\n", 0o644);
+        let folder = bench.file.parent().expect("folder").to_owned();
+        std::fs::hard_link(&bench.file, folder.join("second")).expect("hard link");
+        chmod(&folder, 0o1777);
+        assert_eq!(read(&bench, 1 << 20, Some(PASSWORD)), Err(exit(HARD_LINK)));
+        let output = save(&bench, b"new\n", b"old\n", Some(PASSWORD));
+        assert_eq!(output.status.code(), exit(HARD_LINK), "{output:?}");
+        assert_eq!(std::fs::read(&bench.file).expect("kept"), b"old\n");
+        assert!(!work_left(&bench.file));
+        assert!(!work_left_of(&folder, ".heimdall-read"));
+        chmod(&folder, 0o755);
+        assert_eq!(read(&bench, 1 << 20, Some(PASSWORD)), Ok(b"old\n".to_vec()));
+        assert!(
+            save(&bench, b"new\n", b"old\n", Some(PASSWORD))
+                .status
+                .success()
+        );
+    }
+
+    fn work_left_of(folder: &Path, prefix: &str) -> bool {
+        std::fs::read_dir(folder)
+            .expect("listed")
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().starts_with(prefix))
+    }
+
+    #[test]
+    fn a_link_on_the_way_in_a_folder_others_can_write_is_refused() {
+        let bench = bench(b"old\n", 0o644);
+        let root = bench.dir.path().to_owned();
+        let etc = bench.file.parent().expect("folder").to_owned();
+        std::os::unix::fs::symlink(&etc, root.join("lnk")).expect("link");
+        let through = Bench {
+            file: root.join("lnk/app.conf"),
+            bin: bench.bin.clone(),
+            dir: tempfile::tempdir().expect("dir"),
+        };
+        // Followed while only the account can write the folder holding the link.
+        chmod(&root, 0o755);
+        assert_eq!(
+            read(&through, 1 << 20, Some(PASSWORD)),
+            Ok(b"old\n".to_vec())
+        );
+        chmod(&root, 0o777);
+        assert_eq!(
+            read(&through, 1 << 20, Some(PASSWORD)),
+            Err(exit(PATH_LINK))
+        );
+        let output = save(&through, b"mine\n", b"old\n", Some(PASSWORD));
+        assert_eq!(output.status.code(), exit(PATH_LINK), "{output:?}");
+        assert_eq!(std::fs::read(&bench.file).expect("kept"), b"old\n");
+        chmod(&root, 0o700);
+        assert!(
+            save(&through, b"mine\n", b"old\n", Some(PASSWORD))
+                .status
+                .success()
+        );
+        assert_eq!(std::fs::read(&bench.file).expect("saved"), b"mine\n");
+    }
+
+    #[test]
+    fn a_special_file_is_neither_read_nor_replaced() {
+        let bench = bench(b"old\n", 0o644);
+        let socket = bench.file.with_file_name("sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
+        let special = Bench {
+            file: socket,
+            bin: bench.bin.clone(),
+            dir: tempfile::tempdir().expect("dir"),
+        };
+        assert_eq!(
+            read(&special, 1 << 20, Some(PASSWORD)),
+            Err(exit(SPECIAL_FILE))
+        );
+        let output = save(&special, b"x", b"", Some(PASSWORD));
+        assert_eq!(output.status.code(), exit(SPECIAL_FILE), "{output:?}");
+    }
+
+    /// Whatever the server's locale is, sudo runs with `LC_ALL=C`: its messages are the ones
+    /// the application reads.
+    #[test]
+    fn sudo_runs_with_the_locale_forced_to_english() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let bench = bench(b"old\n", 0o644);
+        let sudo = bench.bin.join("sudo");
+        let read = read_script(
+            bench.file.as_os_str().as_bytes(),
+            1 << 20,
+            Some(PASSWORD.as_bytes()),
+            TOKEN,
+            Sudo::Unchecked(sudo.to_str().expect("utf-8")),
+        )
+        .expect("script");
+        let mut child = Command::new("sh")
+            .arg("-s")
+            .env("LC_ALL", "fr_FR.UTF-8")
+            .env("LANGUAGE", "fr")
+            .env("LANG", "fr_FR.UTF-8")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("sh");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(&read.script)
+            .expect("script");
+        let output = child.wait_with_output().expect("ran");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            std::fs::read_to_string(bench.bin.join("locale")).expect("noted"),
+            "C"
+        );
+    }
+    /// A sudo that does not read the password line (its rule needs none for the command) leaves
+    /// it at the head of the content: the save is refused, the file left as it is.
+    #[test]
+    fn a_password_line_left_in_the_content_is_refused_by_the_length() {
+        let bench = bench(b"old\n", 0o644);
+        std::fs::write(bench.bin.join("lazy"), b"").expect("lazy");
+        let output = save(&bench, b"new\n", b"old\n", Some(PASSWORD));
+        assert_eq!(
+            output.status.code(),
+            i32::try_from(LENGTH_MISMATCH).ok(),
+            "{output:?}"
+        );
+        assert_eq!(std::fs::read(&bench.file).expect("kept"), b"old\n");
+        assert!(!work_left(&bench.file));
+        std::fs::remove_file(bench.bin.join("lazy")).expect("removed");
+        assert!(
+            save(&bench, b"new\n", b"old\n", Some(PASSWORD))
+                .status
+                .success()
         );
     }
 }

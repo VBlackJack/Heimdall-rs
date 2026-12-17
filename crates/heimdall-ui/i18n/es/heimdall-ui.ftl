@@ -756,6 +756,9 @@ ui-openssh-diagnostics = Diagnóstico ({ $count })
 ui-openssh-diag-line = Línea { $line }: { $said }
 ui-openssh-diag-match = Bloque Match no leído
 ui-openssh-diag-include = Directiva Include no seguida: { $value }
+ui-openssh-diag-include-refused = Include rechazado (fuera de las carpetas permitidas, ruta de red, enlace, archivo de otro usuario o modificable por otros, o límite alcanzado): { $value }
+ui-openssh-diag-include-nomatch = Ningún archivo coincide con el Include: { $value }
+ui-openssh-diag-file-line = { $file }, línea { $line }: { $said }
 ui-openssh-diag-wildcard = Alias con comodín ignorado: { $value }
 ui-openssh-diag-unknown = Directiva desconocida ignorada: { $value }
 ui-openssh-diag-port = Puerto { $value } no válido; se usará 22 en su lugar
@@ -784,6 +787,9 @@ ui-openssh-done-gateways = { $count ->
    *[other] { $count } pasarelas SSH creadas para las cadenas ProxyJump.
 }
 ui-openssh-unreadable = No se puede leer el archivo seleccionado: { $detail }
+ui-openssh-too-large = El archivo seleccionado supera { $limit } MiB: { $path }
+ui-openssh-not-file = La ruta seleccionada no es un archivo normal: { $path }
+ui-openssh-insecure = El archivo seleccionado pertenece a otro usuario, u otros pueden escribir en él, y no se lee: { $path }
 ui-openssh-empty = El archivo seleccionado no contiene entradas importables.
 ui-tree-import-putty = Importar sesiones de PuTTY...
 ui-tree-import-citrix = Importar aplicaciones de Citrix
@@ -1017,6 +1023,8 @@ ui-profile-path-session-web = Consola web en el navegador
 ui-profile-path-client-web-tunnel = Túnel local en una dirección propia en 127.x.x.x, en un puerto elegido por el sistema
 ui-status-web-opened = Consola web { $name } abierta en el navegador.
 ui-status-tool-unknown = La herramienta { $tool } no está disponible en esta versión.
+ui-status-tool-pack-off = Las herramientas del paquete { $pack } están desactivadas. Activa el paquete en Configuración, en Paquetes de herramientas.
+ui-status-tool-pack-policy = Las herramientas del paquete { $pack } están prohibidas en este equipo por la política de tu organización.
 ui-status-web-opened-through = Consola web { $name } abierta en el navegador a través del túnel de la puerta de enlace SSH en el puerto { $port }. El navegador nombra el túnel, no la consola: es de esperar un aviso sobre el nombre del certificado.
 ui-status-web-invalid-address = El host, el puerto y la ruta de este perfil no forman una dirección web. Edite el perfil: el campo host solo admite un nombre o una dirección, sin http:// ni ruta.
 ui-status-web-not-loopback = El túnel no escuchaba en la dirección de bucle invertido de este equipo: no se abrió el navegador.
@@ -1897,6 +1905,13 @@ ui-files-error-sudo-untrusted = El sudo encontrado en el servidor no es el del s
 ui-files-error-sudo-tooling = Transferencia privilegiada rechazada: al servidor le falta una herramienta que necesita (GNU coreutils: stat, cp, sync, mv). Consulta el registro para ver el nombre de la herramienta.
 ui-files-error-sudo-failed = Falló la autenticación de sudo.
 ui-files-error-sudo-protected = No eliminado como root: "/", una carpeta de sistema de primer nivel, una carpeta personal en sí, o una ruta que no es absoluta o que sube con "..".
+ui-files-error-sudo-path-link = No se ejecutó nada como root: un enlace simbólico en la ruta de esta entrada no es de confianza (no pertenece a root ni a ti, o su carpeta puede ser modificada por otros). Abre la carpeta por su ruta real.
+ui-files-error-sudo-hard-link = No se ejecutó nada como root: este archivo tiene otro enlace físico, en una carpeta que otras cuentas pueden modificar.
+ui-files-error-sudo-special-file = No se ejecutó nada como root: esta entrada es una tubería, un socket o un dispositivo, no un archivo ni una carpeta.
+ui-files-error-sudo-mount-point = No eliminado como root: esta entrada es un punto de montaje, o una carpeta que contiene uno.
+ui-files-error-sudo-changed-during = No se cambió nada como root: una carpeta de la ruta, o la propia entrada, fue reemplazada mientras se comprobaba.
+ui-files-error-sudo-incomplete = El contenido llegó incompleto o con datos de más al servidor; el archivo no se modificó.
+ui-files-error-sudo-pin-failed = No se ejecutó nada como root en este archivo: el servidor no permitió enlazarlo para la comprobación (puede ser inmutable o tener demasiados enlaces).
 ui-files-menu-paste-explorer = Pegar desde el Explorador
 ui-status-explorer-no-files = No hay archivos copiados en el Explorador.
 ui-status-drag-out-several-folders = No arrastrados fuera de la ventana: los archivos no están todos en la misma carpeta.
@@ -2619,6 +2634,11 @@ ui-tools-category-security = Seguridad
 ui-tools-category-encoding = Codificación y formato
 ui-tools-category-system = Sistema
 ui-tools-category-external = Externo
+ui-tools-hidden-matches =
+    { $count ->
+        [one] { $count } herramienta coincidente está oculta porque su paquete está desactivado. Consulta Configuración, en Paquetes de herramientas.
+       *[other] { $count } herramientas coincidentes están ocultas porque su paquete está desactivado. Consulta Configuración, en Paquetes de herramientas.
+    }
 ui-tool-help-tooltip = Mostrar ayuda
 ui-tool-help-close = Cerrar
 ui-tool-copy-tooltip = Copiar al portapapeles
@@ -5707,7 +5727,11 @@ ui-tool-cmdlib-sync-pulled-empty = Nada que recuperar: el repositorio aún no ti
 ui-tool-cmdlib-sync-pushed = Envío terminado: la biblioteca se envió al repositorio.
 ui-tool-cmdlib-sync-pushed-nothing = Nada que enviar: el repositorio ya contiene esta biblioteca.
 ui-tool-cmdlib-sync-kept-local = Conservados tal cual aquí, más recientes que la copia del repositorio: { $count } ({ $titles }).
-ui-tool-cmdlib-sync-kept-local-more = { $titles } y { $count } más
+ui-tool-cmdlib-sync-titles-more = { $titles } y { $count } más
+ui-tool-cmdlib-sync-deleted = Eliminados aquí porque se eliminaron en otro lugar: { $count } ({ $titles }).
+ui-tool-cmdlib-sync-tombstones-unreadable = No se pudo leer el archivo _deleted.json del repositorio: no se aplicó ninguna eliminación y el archivo se dejó tal cual.
+ui-tool-cmdlib-sync-tombstones-full = La lista de eliminaciones del repositorio (_deleted.json) superaría los 4 MiB, por lo que se dejó tal cual. Las eliminaciones hechas aquí se conservan y se enviarán cuando se reduzca. Puede iniciar un nuevo repositorio o pedir a quien lo administra que recorte el archivo a mano.
+ui-tool-cmdlib-sync-csharp-layout = El repositorio también contiene carpetas de la aplicación C# (actions, batches, templates o categories). Esta versión no las lee: un repositorio pertenece a una sola aplicación. Use un repositorio distinto para cada una.
 ui-tool-cmdlib-sync-issue-url-missing = Indique la dirección del repositorio.
 ui-tool-cmdlib-sync-issue-url-option = La dirección del repositorio no puede empezar por un guion.
 ui-tool-cmdlib-sync-issue-url-hidden = La dirección del repositorio no puede contener espacios, caracteres de control ni caracteres invisibles.
@@ -5879,6 +5903,23 @@ ui-shortcuts-reopen-closed-tab = Reabrir las pestañas del último cierre
 ## status bar, as the C# "External Tools".
 ui-external-tools-title = Herramientas externas
 ui-external-tools-description = Programas iniciados para una sesión desde su menú, el menú de su pestaña y la conexión rápida. Las variables de abajo se sustituyen por los valores de la sesión, cada una dentro de su propio argumento.
+ui-settings-tool-packs = Paquetes de herramientas
+ui-settings-tool-pack-core = Núcleo
+ui-settings-tool-pack-essentials = Esenciales
+ui-settings-tool-pack-essentials-hint = Conversores, generadores y verificadores que funcionan sin conexión en este equipo: codificadores, hashes, calculadoras, generadores de contraseñas y claves, auditorías de contraseñas y claves SSH, búsqueda de CVE.
+ui-settings-tool-pack-network-diagnostics = Diagnóstico de red
+ui-settings-tool-pack-network-diagnostics-hint = Ping, DNS, WHOIS, traceroute, cabeceras HTTP, certificados, tabla ARP, comprobación de seguridad DNS y diagnósticos similares.
+ui-settings-tool-pack-administration = Administración
+ui-settings-tool-pack-administration-hint = Visor de registros, archivo hosts, tareas cron y programadas, servicios de Windows, editor de diagramas.
+ui-settings-tool-pack-audit = Auditoría y reconocimiento
+ui-settings-tool-pack-audit-hint = Escáner de puertos, lector de banners, explorador SNMP, probador de cortafuegos, mapa de red, auditoría TLS, enumerador SMB, lista de credenciales predeterminadas, auditoría SecNumCloud.
+ui-settings-tool-pack-audit-warning = Estas herramientas sondean o enumeran destinos. Úsalas solo donde estés autorizado.
+ui-settings-tool-pack-count =
+    { $count ->
+        [one] { $count } herramienta
+       *[other] { $count } herramientas
+    }
+ui-settings-tool-pack-policy = Definido por la política de tu organización: este paquete no se puede activar aquí. Consulta a quien administra este equipo.
 ui-external-tools-empty = Todavía no hay herramientas externas.
 ui-external-tools-row = { $name } - { $program }
 ui-external-tools-add = Añadir
