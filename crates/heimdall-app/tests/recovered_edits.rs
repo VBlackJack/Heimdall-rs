@@ -1005,3 +1005,85 @@ async fn a_text_handed_over_for_a_lock_that_did_not_come_is_not_kept() {
     assert!(app.is_locked());
     assert!(on_disk(dir.path()).is_empty(), "nothing was held");
 }
+
+#[tokio::test]
+async fn a_scan_with_nothing_to_keep_a_key_in_keeps_every_copy() {
+    let dir = tempfile::tempdir().expect("dir");
+    left_behind(dir.path(), &SystemCredentials::memory()).await;
+    // The credential store is gone for this start, and there is no master password.
+    let mut app = app(dir.path(), &SystemCredentials::Unavailable);
+    app.offer_recovered_edits();
+    assert!(app.dialog.is_none(), "nothing judged");
+    assert_eq!(on_disk(dir.path()).len(), 1, "nothing deleted");
+}
+
+#[tokio::test]
+async fn a_key_kept_in_memory_is_put_back_when_the_store_lost_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let SystemCredentials::Memory(entries) = &system else {
+        unreachable!()
+    };
+    left_behind(dir.path(), &system).await;
+    let mut app = app(dir.path(), &system);
+    let (tab, id) = editing(&mut app).await;
+    edited_and_left(&mut app, tab, id, TEXT);
+    entries.lock().expect("entries").clear();
+    app.offer_recovered_edits();
+    assert!(
+        entries
+            .lock()
+            .expect("entries")
+            .contains_key(recovered_edit::KEY_ENTRY),
+        "written back"
+    );
+    assert_eq!(
+        offered(&app),
+        ["a.conf"],
+        "the copy of the run before opens"
+    );
+}
+
+#[tokio::test]
+async fn a_pane_on_the_server_as_it_was_since_is_not_used_for_a_copy() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    left_behind(dir.path(), &system).await;
+    // The profile points elsewhere now, and a pane is connected there.
+    let mut app = app_at(dir.path(), &system, "elsewhere.lab");
+    let (old, _) = editing_without_selection(&mut app).await;
+    app.offer_recovered_edits();
+    let Some(Dialog::RecoveredEdits(dialog)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    let name = dialog.rows[0].name.clone();
+    assert_eq!(dialog.rows[0].block, Some(RecoveredBlock::HostChanged));
+    // The profile is edited back to the host the copy came from.
+    app.update(Message::EditProfile(ProfileId::new("a")));
+    app.update(Message::ProfileField {
+        field: heimdall_app::profile_draft::ProfileField::Host,
+        value: "a.lab".to_owned(),
+    });
+    app.update(Message::SaveProfile {
+        password: None,
+        passphrase: None,
+    });
+    let asked = app.update(Message::RecoveredRestore(name));
+    let [Effect::Connect { tab, .. }] = asked.as_slice() else {
+        panic!("a new pane, not the old one: {asked:?}");
+    };
+    assert_ne!(*tab, old);
+}
+
+/// A connected Files tab of `a`, nothing open in it.
+async fn editing_without_selection(app: &mut App) -> (TabId, AttemptId) {
+    let (tab, attempt) = match app
+        .update(Message::OpenFiles(ProfileId::new("a")))
+        .as_slice()
+    {
+        [Effect::Connect { tab, attempt, .. }] => (*tab, *attempt),
+        other => panic!("{other:?}"),
+    };
+    ready(app, tab, attempt).await;
+    (tab, attempt)
+}

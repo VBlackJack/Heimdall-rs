@@ -3948,6 +3948,7 @@ impl App {
         // their tab to connect start.
         self.sweep_drafts();
         effects.extend(self.start_pending_restores());
+        self.refresh_recovered_blocks();
         // On every change of the tabs, as the C# refresh on every change of the strip.
         self.refresh_session_load_notice();
         self.settle_tab_folds();

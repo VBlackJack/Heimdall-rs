@@ -26,10 +26,15 @@
 //! and the text. The magic and the copy's name are authenticated with it, so a copy renamed
 //! or moved to the name of another opens nothing. Nothing that describes a copy is ever
 //! logged, and nothing of it is readable without the key.
+//!
+//! Accepted limit: whoever can write to the folder can put back an older copy of the same
+//! name, which opens as it did; the folder is the user's own, and that is the user's access.
 
+use std::io::Read as _;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use heimdall_core::folder_acl::RestrictError;
@@ -343,12 +348,12 @@ fn take_field(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
 }
 
 /// The folder the copies are kept in.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Store {
     dir: PathBuf,
     /// Set once the folder is restricted to the user: that runs a program on Windows, so it
     /// is not run again, a lock least of all.
-    restricted: Arc<OnceLock<()>>,
+    restricted: Arc<AtomicBool>,
 }
 
 impl Store {
@@ -377,9 +382,13 @@ impl Store {
         &self,
         restrict: impl FnOnce(&Path) -> Result<(), RestrictError>,
     ) -> Result<(), DraftError> {
+        // A folder made now is a new one, whatever was restricted before it was removed.
+        if !self.dir.exists() {
+            self.restricted.store(false, Ordering::Release);
+        }
         make_private_folder(&self.dir).map_err(|_| DraftError::Io)?;
         crate::external_edit::private_base(&self.dir).map_err(|_| DraftError::Io)?;
-        if self.restricted.get().is_some() {
+        if self.restricted.load(Ordering::Acquire) {
             return Ok(());
         }
         // Windows: restricted to the user, the Administrators and SYSTEM, as the edit folders.
@@ -387,7 +396,7 @@ impl Store {
             log::warn!("the folder of the recovered edits is not restricted: {error}");
             DraftError::Io
         })?;
-        let _ = self.restricted.set(());
+        self.restricted.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -463,12 +472,27 @@ impl Store {
             return Err(DraftError::Io);
         }
         let path = self.copy_path(name);
-        let size = std::fs::metadata(&path).map_err(|_| DraftError::Io)?.len();
         let most = u64::try_from(MAX_TEXT_BYTES + COPY_OVERHEAD_BYTES).unwrap_or(u64::MAX);
-        if size > most {
+        // Only a regular file is opened: a link, a pipe or a device is not a copy, and
+        // opening a pipe would wait for a writer.
+        let listed = std::fs::symlink_metadata(&path).map_err(|_| DraftError::Io)?;
+        if !listed.is_file() {
             return Err(DraftError::Unreadable);
         }
-        std::fs::read(path).map_err(|_| DraftError::Io)
+        let file = std::fs::File::open(&path).map_err(|_| DraftError::Io)?;
+        let opened = file.metadata().map_err(|_| DraftError::Io)?;
+        if !opened.is_file() || opened.len() > most {
+            return Err(DraftError::Unreadable);
+        }
+        // Never more than the cap, whatever the file has grown to since.
+        let mut bytes = Vec::new();
+        file.take(most + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| DraftError::Io)?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > most {
+            return Err(DraftError::Unreadable);
+        }
+        Ok(bytes)
     }
 
     /// Deletes the copy `name`; one already gone is not a failure.
@@ -544,10 +568,13 @@ fn make_private_folder(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Whether `name` is one this store makes: hexadecimal only, so no path can be written into
-/// it.
+/// Whether `name` is one this store makes: lowercase hexadecimal only, so no path can be
+/// written into it.
 fn valid_name(name: &str) -> bool {
-    name.len() == NAME_RANDOM_BYTES * 2 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+    name.len() == NAME_RANDOM_BYTES * 2
+        && name
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Writes `bytes` to a file that must not exist, readable by the user only.
@@ -773,6 +800,37 @@ mod tests {
             again.prepare_by(|_| Err(RestrictError::NotMade(io::Error::other("refused"))));
         assert_eq!(refused, Err(DraftError::Io));
         assert!(again.prepare_by(|_| Ok(())).is_ok());
+    }
+
+    #[test]
+    fn a_folder_made_again_is_restricted_again() {
+        let dir = tempfile::tempdir().expect("folder");
+        let store = Store::in_folder(dir.path().join("copies"));
+        let mut runs = 0;
+        let mut count = |_: &Path| {
+            runs += 1;
+            Ok(())
+        };
+        store.prepare_by(&mut count).expect("prepared");
+        std::fs::remove_dir_all(store.folder()).expect("removed");
+        store.prepare_by(&mut count).expect("prepared");
+        assert_eq!(runs, 2);
+    }
+
+    #[test]
+    fn only_lowercase_hexadecimal_names_are_ours() {
+        assert!(valid_name(NAME));
+        assert!(!valid_name(&NAME.to_uppercase()));
+        assert!(!valid_name("../escape"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_device_is_not_read() {
+        let dir = tempfile::tempdir().expect("folder");
+        let store = Store::in_folder(dir.path().to_path_buf());
+        std::os::unix::fs::symlink("/dev/zero", store.copy_path(NAME)).expect("link");
+        assert_eq!(store.read(NAME), Err(DraftError::Unreadable));
     }
 
     #[test]

@@ -236,6 +236,22 @@ impl App {
         }
     }
 
+    /// The key is kept in memory but the store no longer has it (its entry was lost): written
+    /// back, so that the copies it sealed stay readable.
+    fn put_back_kept_key(&mut self) {
+        if self.drafts.key.is_none() {
+            return;
+        }
+        if matches!(self.vault.draft_key(false), DraftKey::Missing)
+            && let Some(key) = self.drafts.key.as_ref()
+            && let Err(error) = self
+                .vault
+                .write(recovered_edit::KEY_ENTRY, Some(key.as_bytes()))
+        {
+            log::warn!("the key of the recovered edits could not be put back: {error}");
+        }
+    }
+
     /// Makes the key of the copies available in memory; what keeps it from being, if not.
     fn load_draft_key(&mut self, create: bool) -> Result<(), DraftKey> {
         if self.drafts.key.is_some() {
@@ -404,6 +420,11 @@ impl App {
             self.drafts.scanned = true;
             return;
         };
+        // Nothing keeps a key now: the copies are not judged, and not deleted. Looked at
+        // again once something does.
+        if self.vault.keeps_nothing() {
+            return;
+        }
         self.drafts.scanned = true;
         store.purge(SystemTime::now());
         let live: Vec<&String> = self.drafts.names.values().collect();
@@ -415,11 +436,13 @@ impl App {
         if names.is_empty() {
             return;
         }
+        self.put_back_kept_key();
         match self.load_draft_key(false) {
-            Ok(()) | Err(DraftKey::Missing | DraftKey::NoStore) => {}
+            Ok(()) | Err(DraftKey::Missing) => {}
             // Not asked: nothing is deleted on a store that did not answer, tried next start.
-            Err(DraftKey::Failed | DraftKey::Ready(_)) => {
+            Err(DraftKey::Failed | DraftKey::NoStore | DraftKey::Ready(_)) => {
                 log::warn!("the recovered edits were not looked at: the key could not be read");
+                self.drafts.scanned = false;
                 return;
             }
         }
@@ -511,7 +534,7 @@ impl App {
             && !self
                 .tabs
                 .iter()
-                .any(|tab| files_free_for(tab, &draft.origin.profile, true)))
+                .any(|tab| files_free_for(tab, &draft.origin.profile, &draft.origin.host, true)))
         .then_some(RecoveredBlock::NeedsSudo)
     }
 
@@ -523,6 +546,7 @@ impl App {
         };
         let profile = offered.draft.origin.profile.clone();
         let sudo = offered.draft.sudo;
+        let host = offered.draft.origin.host.clone();
         let Ok(id) = self.restorable_profile(&offered.draft) else {
             return Vec::new();
         };
@@ -536,7 +560,7 @@ impl App {
         let usable = self
             .tabs
             .iter()
-            .any(|tab| files_free_for(tab, &profile, sudo));
+            .any(|tab| files_free_for(tab, &profile, &host, sudo));
         let mut effects = Vec::new();
         let mut tab = None;
         if !usable {
@@ -582,6 +606,29 @@ impl App {
         }
     }
 
+    /// Works out again why each row cannot be restored: a pane opened or closed since the
+    /// dialog was drawn changes it. Run after every message while the dialog shows.
+    pub(super) fn refresh_recovered_blocks(&mut self) {
+        let Some(Dialog::RecoveredEdits(dialog)) = &self.dialog else {
+            return;
+        };
+        let blocks: Vec<Option<RecoveredBlock>> = dialog
+            .rows
+            .iter()
+            .map(|row| {
+                self.drafts
+                    .offered
+                    .get(&row.name)
+                    .and_then(|offered| self.restore_block(&offered.draft))
+            })
+            .collect();
+        if let Some(Dialog::RecoveredEdits(dialog)) = self.dialog.as_mut() {
+            for (row, block) in dialog.rows.iter_mut().zip(blocks) {
+                row.block = block;
+            }
+        }
+    }
+
     /// Takes a row out of the dialog; the dialog closes with its last.
     fn drop_recovered_row(&mut self, name: &str) {
         let Some(Dialog::RecoveredEdits(dialog)) = self.dialog.as_mut() else {
@@ -616,7 +663,12 @@ impl App {
                 .iter()
                 .find(|tab| {
                     pending.tab.is_none_or(|opened| opened == tab.id)
-                        && files_free_for(tab, &pending.profile, pending.draft.sudo)
+                        && files_free_for(
+                            tab,
+                            &pending.profile,
+                            &pending.draft.origin.host,
+                            pending.draft.sudo,
+                        )
                 })
                 .map(|tab| tab.id);
             let Some(tab) = found else {
@@ -685,13 +737,14 @@ impl App {
 }
 
 /// Whether `tab` is a connected Files tab of `profile` with no editor open, and
-/// in the sudo mode `sudo` says: a copy goes back only into a pane as it was made in.
-fn files_free_for(tab: &super::Tab, profile: &str, sudo: bool) -> bool {
+/// on `host` as the copy was made, in the sudo mode `sudo` says: a copy goes back only into
+/// a pane as it was made in.
+fn files_free_for(tab: &super::Tab, profile: &str, host: &str, sudo: bool) -> bool {
     let Some(files) = tab.files.as_deref() else {
         return false;
     };
     files.client.is_some()
         && files.editor.is_none()
         && files.sudo_mode == sudo
-        && origin_of(&tab.profile).is_some_and(|(id, _)| id == profile)
+        && origin_of(&tab.profile).is_some_and(|(id, found)| id == profile && found == host)
 }
