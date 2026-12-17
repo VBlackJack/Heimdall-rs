@@ -1703,6 +1703,21 @@ struct FileShareSection {
     minutes: Option<u32>,
 }
 
+impl FilesSection {
+    /// The section `settings` write.
+    fn of(settings: &Settings) -> Self {
+        Self {
+            external_editor: settings.external_editor.clone(),
+            browser_enabled: Some(settings.sftp_browser.enabled),
+            auto_open_on_ssh: Some(settings.sftp_browser.auto_open_on_ssh),
+            follow_ssh_directory: Some(settings.sftp_browser.follow_ssh_directory),
+            dock_local_browser: Some(settings.sftp_browser.dock_local_browser),
+            follow_local_directory: Some(settings.sftp_browser.follow_local_directory),
+            sftp_companion_width_percent: Some(u32::from(settings.sftp_browser.companion_width())),
+        }
+    }
+}
+
 impl FileShareSection {
     /// The section `settings` write.
     fn of(settings: &Settings) -> Self {
@@ -2829,15 +2844,7 @@ impl Settings {
             ssh: SshSection::of(self),
             rdp: self.rdp_defaults,
             rdp_session: RdpSessionSection::of(self),
-            files: FilesSection {
-                external_editor: self.external_editor.clone(),
-                browser_enabled: Some(self.sftp_browser.enabled),
-                auto_open_on_ssh: Some(self.sftp_browser.auto_open_on_ssh),
-                follow_ssh_directory: Some(self.sftp_browser.follow_ssh_directory),
-                dock_local_browser: Some(self.sftp_browser.dock_local_browser),
-                follow_local_directory: Some(self.sftp_browser.follow_local_directory),
-                sftp_companion_width_percent: Some(u32::from(self.sftp_browser.companion_width())),
-            },
+            files: FilesSection::of(self),
             external_tools: ExternalToolsSection {
                 tools: self.external_tools.clone(),
             },
