@@ -160,7 +160,10 @@ pub(crate) async fn carry(channel: Channel<Msg>, local: u16) {
             join(near, channel.into_stream(), &what).await;
         }
         Err(error) => {
-            log::debug!("nothing took the forwarded connection on local port {local}: {error}");
+            log::debug!(
+                "nothing took the forwarded connection on local port {local}: {}",
+                log_text::io_kind(&error)
+            );
             let _ = channel.close().await;
         }
     }
@@ -190,7 +193,49 @@ pub(crate) async fn join<N: AsyncRead + AsyncWrite + Unpin>(
     what: &str,
 ) {
     if let Err(error) = tokio::io::copy_bidirectional(&mut near, &mut far).await {
-        log::debug!("{what} ended: {error}");
+        log::debug!("{what} ended: {}", log_text::io_kind(&error));
+    }
+}
+
+/// What a log line may say of a failure: its kind, never the text that may carry a host or a
+/// path (the `log_id` rule of the RDP, files and TLS crates; a module here rather than a file
+/// beside them so that it needs no line in `lib.rs`).
+pub(crate) mod log_text {
+    /// The kind of an I/O error, without the path or the OS message it may carry.
+    pub(crate) fn io_kind(error: &std::io::Error) -> String {
+        format!("{:?}", error.kind())
+    }
+
+    /// The type or variant name an error's `Debug` starts with, without the fields, which may
+    /// carry a host or a path.
+    pub(crate) fn variant_name(error: &dyn std::fmt::Debug) -> String {
+        format!("{error:?}")
+            .chars()
+            .take_while(|character| character.is_alphanumeric() || *character == '_')
+            .collect()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_log_form_carries_no_host_and_no_path() {
+            #[derive(Debug)]
+            struct Refused {
+                _host: &'static str,
+            }
+            let io = std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "C:\\Users\\someone\\host.example.test",
+            );
+            assert_eq!(io_kind(&io), "NotFound");
+            assert_eq!(variant_name(&io), "Custom");
+            let name = variant_name(&Refused {
+                _host: "host.example.test",
+            });
+            assert_eq!(name, "Refused");
+        }
     }
 }
 
@@ -261,7 +306,10 @@ pub(crate) async fn start(
         }),
         Err(error) => {
             routes.remove(u32::from(port));
-            log::warn!("the server refused to listen on its port {port}: {error}");
+            log::warn!(
+                "the server refused to listen on its port {port}: {}",
+                log_text::variant_name(&error)
+            );
             Err(ConnectError::RemoteForwardRefused { port })
         }
     }
