@@ -748,7 +748,9 @@ async fn under_strict_authentication_a_server_no_authority_vouches_for_is_refuse
 }
 
 /// Every line logged by this test binary, as `LEVEL message`.
-static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// With the name of the thread that logged it: a test runs on a thread of its own, named
+/// after it.
+static LOGGED: Mutex<Vec<(Option<String>, String)>> = Mutex::new(Vec::new());
 
 /// Keeps every log line in [`LOGGED`].
 struct Capture;
@@ -760,7 +762,10 @@ impl log::Log for Capture {
 
     fn log(&self, record: &log::Record<'_>) {
         if let Ok(mut lines) = LOGGED.lock() {
-            lines.push(format!("{} {}", record.level(), record.args()));
+            lines.push((
+                std::thread::current().name().map(str::to_owned),
+                format!("{} {}", record.level(), record.args()),
+            ));
         }
     }
 
@@ -780,13 +785,26 @@ fn capture_log() {
 
 /// The lines logged so far that name `needle`.
 fn logged_with(needle: &str) -> Vec<String> {
+    logged_matching(needle, false)
+}
+
+/// [`logged_with`], by the calling test only. The log names a server by an id drawn at each
+/// run, which a test cannot compute: it finds its lines by its thread instead.
+fn logged_here(needle: &str) -> Vec<String> {
+    logged_matching(needle, true)
+}
+
+fn logged_matching(needle: &str, this_test_only: bool) -> Vec<String> {
+    let here = std::thread::current().name().map(str::to_owned);
     LOGGED
         .lock()
         .map(|lines| {
             lines
                 .iter()
-                .filter(|line| line.contains(needle))
-                .cloned()
+                .filter(|(thread, line)| {
+                    line.contains(needle) && (!this_test_only || *thread == here)
+                })
+                .map(|(_, line)| line.clone())
                 .collect()
         })
         .unwrap_or_default()
@@ -794,7 +812,7 @@ fn logged_with(needle: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn each_certificate_decision_is_in_the_diagnostics_log_and_never_the_password() {
-    /// A port no other test of this file uses, to find this test's lines.
+    /// The port of the server this test connects to.
     const LOG_PORT: u16 = 4389;
     capture_log();
     let target = format!("{HOST}:{LOG_PORT}");
@@ -821,7 +839,12 @@ async fn each_certificate_decision_is_in_the_diagnostics_log_and_never_the_passw
         "{outcome:?}"
     );
 
-    let lines = logged_with(&target);
+    // The log names the server by a short id, never by its name.
+    let lines = logged_here("the certificate of server=#");
+    assert!(
+        logged_with(HOST).is_empty(),
+        "the host name is never logged"
+    );
     let pin = expected_pin().to_string();
     assert!(
         lines.iter().any(|line| line.starts_with("INFO")
