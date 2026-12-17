@@ -1101,7 +1101,8 @@ fn every_settings_path_has_a_browse_button_whose_pick_is_applied_at_once() {
     // tools' card holds the Browse buttons of the tool chosen, which its own tests cover, and
     // the MobaXterm variables' card holds none; the shared sources' card holds one per source,
     // which its own test covers; the Citrix store prefix is a name, not a path.
-    assert_eq!(SettingRow::ALL.len(), 81, "no row added");
+    // (The four tool pack switches are boxes: they hold no path either.)
+    assert_eq!(SettingRow::ALL.len(), 85, "no row added");
 
     // The path picked is applied as Enter applies what is typed; what was typed goes.
     let _ = shell.update(Message::ToolPathEdited(
