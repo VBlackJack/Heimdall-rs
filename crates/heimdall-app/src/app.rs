@@ -153,6 +153,7 @@ mod tab_folders;
 mod tab_menu;
 mod telnet_tab;
 mod tool_entry;
+mod tool_pack_gate;
 mod tools;
 mod transcripts;
 mod tree;
@@ -3560,6 +3561,8 @@ pub struct App {
     recent_hosts: Vec<(String, ProfileKind)>,
     /// The tools used lately, as the C# `RecentToolList`: for this run only.
     recent_tools: crate::tools::RecentTools,
+    /// What the organisation forbids of the tool packs, read once at the start.
+    pack_policy: heimdall_core::tool_packs::PackPolicy,
     /// The credentials kept for the session selected, as last read.
     detail: detail::DetailCache,
     /// The terminal macros kept.
@@ -3784,6 +3787,7 @@ impl App {
             pending_restore,
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
+            pack_policy: crate::tool_packs::machine_policy().clone(),
             detail: detail::DetailCache::default(),
             macros,
             monitor: reachability_monitor::Monitor::default(),

@@ -1040,6 +1040,8 @@ ui-profile-path-session-web = Consola web en el navegador
 ui-profile-path-client-web-tunnel = Túnel local en una dirección propia en 127.x.x.x, en un puerto elegido por el sistema
 ui-status-web-opened = Consola web { $name } abierta en el navegador.
 ui-status-tool-unknown = La herramienta { $tool } no está disponible en esta versión.
+ui-status-tool-pack-off = Las herramientas del paquete { $pack } están desactivadas. Activa el paquete en Configuración, en Paquetes de herramientas.
+ui-status-tool-pack-policy = Las herramientas del paquete { $pack } están prohibidas en este equipo por la política de tu organización.
 ui-status-web-opened-through = Consola web { $name } abierta en el navegador a través del túnel de la puerta de enlace SSH en el puerto { $port }. El navegador nombra el túnel, no la consola: es de esperar un aviso sobre el nombre del certificado.
 ui-status-web-invalid-address = El host, el puerto y la ruta de este perfil no forman una dirección web. Edite el perfil: el campo host solo admite un nombre o una dirección, sin http:// ni ruta.
 ui-status-web-not-loopback = El túnel no escuchaba en la dirección de bucle invertido de este equipo: no se abrió el navegador.
@@ -2672,6 +2674,11 @@ ui-tools-category-security = Seguridad
 ui-tools-category-encoding = Codificación y formato
 ui-tools-category-system = Sistema
 ui-tools-category-external = Externo
+ui-tools-hidden-matches =
+    { $count ->
+        [one] { $count } herramienta coincidente está oculta porque su paquete está desactivado. Consulta Configuración, en Paquetes de herramientas.
+       *[other] { $count } herramientas coincidentes están ocultas porque su paquete está desactivado. Consulta Configuración, en Paquetes de herramientas.
+    }
 ui-tool-help-tooltip = Mostrar ayuda
 ui-tool-help-close = Cerrar
 ui-tool-copy-tooltip = Copiar al portapapeles
@@ -5933,6 +5940,23 @@ ui-shortcuts-reopen-closed-tab = Reabrir las pestañas del último cierre
 ## status bar, as the C# "External Tools".
 ui-external-tools-title = Herramientas externas
 ui-external-tools-description = Programas iniciados para una sesión desde su menú, el menú de su pestaña y la conexión rápida. Las variables de abajo se sustituyen por los valores de la sesión, cada una dentro de su propio argumento.
+ui-settings-tool-packs = Paquetes de herramientas
+ui-settings-tool-pack-core = Núcleo
+ui-settings-tool-pack-essentials = Esenciales
+ui-settings-tool-pack-essentials-hint = Conversores, generadores y verificadores que funcionan sin conexión en este equipo: codificadores, hashes, calculadoras, generadores de contraseñas y claves, auditorías de contraseñas y claves SSH, búsqueda de CVE.
+ui-settings-tool-pack-network-diagnostics = Diagnóstico de red
+ui-settings-tool-pack-network-diagnostics-hint = Ping, DNS, WHOIS, traceroute, cabeceras HTTP, certificados, tabla ARP, comprobación de seguridad DNS y diagnósticos similares.
+ui-settings-tool-pack-administration = Administración
+ui-settings-tool-pack-administration-hint = Visor de registros, archivo hosts, tareas cron y programadas, servicios de Windows, editor de diagramas.
+ui-settings-tool-pack-audit = Auditoría y reconocimiento
+ui-settings-tool-pack-audit-hint = Escáner de puertos, lector de banners, explorador SNMP, probador de cortafuegos, mapa de red, auditoría TLS, enumerador SMB, lista de credenciales predeterminadas, auditoría SecNumCloud.
+ui-settings-tool-pack-audit-warning = Estas herramientas sondean o enumeran destinos. Úsalas solo donde estés autorizado.
+ui-settings-tool-pack-count =
+    { $count ->
+        [one] { $count } herramienta
+       *[other] { $count } herramientas
+    }
+ui-settings-tool-pack-policy = Definido por la política de tu organización: este paquete no se puede activar aquí. Consulta a quien administra este equipo.
 ui-external-tools-empty = Todavía no hay herramientas externas.
 ui-external-tools-row = { $name } - { $program }
 ui-external-tools-add = Añadir

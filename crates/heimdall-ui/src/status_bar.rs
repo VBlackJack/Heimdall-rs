@@ -485,6 +485,9 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
                 fl!("ui-files-bookmark-removed", path = path.as_str())
             }
             Notice::FavoriteSaveFailed => fl!("ui-status-favorite-save-failed"),
+            Notice::ToolPackRefused { pack, by_policy } => {
+                crate::tools::packs::refusal_text(*pack, *by_policy)
+            }
             Notice::BulkPortUpdated(count) => fl!("ui-status-bulk-port-updated", count = (*count)),
             Notice::BulkPortUnchanged => fl!("ui-status-bulk-port-unchanged"),
             Notice::BulkGatewayUpdated(0) => fl!("ui-status-bulk-gateway-unchanged"),

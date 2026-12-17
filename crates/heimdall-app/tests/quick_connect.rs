@@ -83,7 +83,7 @@ fn app_with(dir: &Path, profiles: Vec<SshProfile>) -> App {
         auto_reconnect: true,
     }]);
     store.save().expect("save");
-    App::new(AppConfig {
+    let mut app = App::new(AppConfig {
         profiles_file,
         known_hosts: dir.join("known_hosts"),
         legacy_dir: None,
@@ -91,7 +91,10 @@ fn app_with(dir: &Path, profiles: Vec<SshProfile>) -> App {
         initial_grid: GridSize { cols: 80, rows: 24 },
         files_start: dir.to_owned(),
         system_credentials: heimdall_app::SystemCredentials::memory(),
-    })
+    });
+    // A machine that sets a policy must not change what a test sees.
+    app.set_pack_policy(heimdall_core::tool_packs::PackPolicy::none());
+    app
 }
 
 fn app(dir: &Path) -> App {
@@ -504,7 +507,17 @@ fn the_tools_are_found_with_the_sessions_a_command_word_first() {
     );
     // "tools" lists every one, by category.
     let all = lines(&app, "Tools");
-    assert_eq!(all.len(), ToolId::ALL.len());
+    // The audit pack is off on a fresh install: every other tool is offered, no audit one.
+    let audit = ToolId::ALL
+        .iter()
+        .filter(|tool| tool.pack() == heimdall_core::tool_packs::ToolPack::Audit)
+        .count();
+    assert!(audit > 0);
+    assert_eq!(all.len(), ToolId::ALL.len() - audit);
+    assert!(
+        !all.iter().any(|(_, name)| name == ToolId::PortScan.code()),
+        "no audit tool offered"
+    );
     assert_eq!(
         all[0],
         (

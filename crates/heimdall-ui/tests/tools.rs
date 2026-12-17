@@ -49,7 +49,7 @@ const WINDOW: Size = Size::new(1200.0, 760.0);
 const SNAPSHOT_VARIABLE: &str = "HEIMDALL_SNAPSHOT_DIR";
 
 fn app(dir: &Path) -> App {
-    App::new(AppConfig {
+    let mut app = App::new(AppConfig {
         profiles_file: dir.join("profiles.toml"),
         known_hosts: dir.join("known_hosts"),
         legacy_dir: None,
@@ -57,7 +57,14 @@ fn app(dir: &Path) -> App {
         initial_grid: GridSize { cols: 80, rows: 24 },
         files_start: dir.to_owned(),
         system_credentials: heimdall_app::SystemCredentials::memory(),
-    })
+    });
+    // A machine that sets a policy must not change what a test sees.
+    app.set_pack_policy(heimdall_core::tool_packs::PackPolicy::none());
+    // The audit pack starts off on a fresh install; these tests draw every tool.
+    let _ = app.update(AppMessage::Settings(
+        heimdall_app::SettingsMessage::ToolPack(heimdall_core::tool_packs::ToolPack::Audit, true),
+    ));
+    app
 }
 
 fn settings() -> Settings {

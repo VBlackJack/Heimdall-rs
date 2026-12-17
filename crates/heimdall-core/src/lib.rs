@@ -54,6 +54,7 @@ pub mod shared_passwords;
 pub mod shared_sessions;
 pub mod split_layouts;
 pub mod store;
+pub mod tool_packs;
 pub mod tools;
 pub mod utc;
 pub mod web;

@@ -129,6 +129,8 @@ impl App {
             .favorites
             .iter()
             .filter_map(|code| ToolId::from_code(code))
+            // Kept in the settings while its pack is off, and listed again once it is on.
+            .filter(|tool| self.tool_available(*tool))
         {
             if !tools.contains(&tool) {
                 tools.push(tool);
@@ -359,6 +361,11 @@ impl App {
         title: String,
         context: ToolContext,
     ) -> Vec<Effect> {
+        // A tool of a pack switched off, or forbidden, opens by no way: the status bar says why.
+        if let Some(refusal) = self.tool_refusal(tool) {
+            self.tell(refusal);
+            return Vec::new();
+        }
         let open = (!tool.is_network() && context.is_empty())
             .then(|| self.tabs.iter().find(|tab| tab.tool() == Some(tool)))
             .flatten()
