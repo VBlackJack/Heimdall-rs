@@ -84,6 +84,7 @@ mod snmp_walker_tool;
 mod ssh_config_tool;
 mod sshaudit_tool;
 mod sshkey_tool;
+mod sshserveraudit_tool;
 mod subnet_tool;
 mod system_tables;
 mod tcp_ping_tool;
@@ -162,6 +163,7 @@ pub use sshaudit_tool::{
     LoadedFile as SshAuditLoadedFile, Outcome as SshAuditOutcome, SshAuditMessage,
 };
 pub use sshkey_tool::{AlgorithmChoice, SshCopy, SshKeyMessage, SshSave};
+pub use sshserveraudit_tool::{ProbeFailure as SshServerAuditFailure, SshServerAuditMessage};
 pub use subnet_tool::{SubnetField, SubnetMessage};
 pub use tcp_ping_tool::TcpPingMessage;
 pub use tcp_traceroute_tool::TcpTracerouteMessage;
@@ -283,6 +285,7 @@ pub fn label(tool: ToolId) -> String {
         ToolId::Crontab => fl!("ui-tool-crontab-name"),
         ToolId::SshConfig => fl!("ui-tool-sshconfig-name"),
         ToolId::SshAudit => fl!("ui-tool-sshaudit-name"),
+        ToolId::SshServerAudit => fl!("ui-tool-sshserveraudit-name"),
         ToolId::TlsAudit => fl!("ui-tool-tlsaudit-name"),
         ToolId::DnsSec => fl!("ui-tool-dnssec-name"),
         ToolId::DefaultCreds => fl!("ui-tool-defaultcreds-name"),
@@ -347,6 +350,7 @@ pub fn description(tool: ToolId) -> String {
         ToolId::Crontab => fl!("ui-tool-crontab-description"),
         ToolId::SshConfig => fl!("ui-tool-sshconfig-description"),
         ToolId::SshAudit => fl!("ui-tool-sshaudit-description"),
+        ToolId::SshServerAudit => fl!("ui-tool-sshserveraudit-description"),
         ToolId::TlsAudit => fl!("ui-tool-tlsaudit-description"),
         ToolId::DnsSec => fl!("ui-tool-dnssec-description"),
         ToolId::DefaultCreds => fl!("ui-tool-defaultcreds-description"),
@@ -411,6 +415,7 @@ pub const fn icon(tool: ToolId) -> Icon {
         ToolId::Crontab => Icon::ToolCrontab,
         ToolId::SshConfig => Icon::ToolSshConfig,
         ToolId::SshAudit => Icon::ToolSshAudit,
+        ToolId::SshServerAudit => Icon::ToolSshAudit,
         ToolId::TlsAudit => Icon::ToolTlsAudit,
         ToolId::DnsSec => Icon::ToolDnsSec,
         ToolId::DefaultCreds => Icon::ToolDefaultCreds,
@@ -582,6 +587,14 @@ pub enum CopySlot {
     SshConfigOutput,
     /// The SSH key auditor's fingerprint.
     SshAuditFingerprint,
+    /// The SSH server audit's report text.
+    SshServerAuditReport,
+    /// The SSH server audit's `sshd_config` drop-in.
+    SshServerAuditDropIn,
+    /// The SSH server audit's HTML report.
+    SshServerAuditHtml,
+    /// The SSH server audit's CSV report.
+    SshServerAuditCsv,
     /// The TLS auditor's report text.
     TlsAuditReport,
     /// The DNS security checker's report text.
@@ -764,6 +777,8 @@ pub enum ToolMessage {
     SshConfig(SshConfigMessage),
     /// The SSH key auditor's.
     SshAudit(SshAuditMessage),
+    /// The SSH server audit's.
+    SshServerAudit(SshServerAuditMessage),
     /// The TLS auditor's.
     TlsAudit(TlsAuditMessage),
     /// The DNS security checker's.
@@ -891,6 +906,7 @@ enum Pane {
     Crontab(crontab_tool::CrontabPane),
     SshConfig(ssh_config_tool::SshConfigPane),
     SshAudit(Box<sshaudit_tool::SshAuditPane>),
+    SshServerAudit(Box<sshserveraudit_tool::SshServerAuditPane>),
     TlsAudit(Box<tlsaudit_tool::TlsAuditPane>),
     DnsSec(Box<dnssec_tool::DnsSecPane>),
     Cve(Box<cve_tool::CvePane>),
@@ -979,6 +995,7 @@ impl ToolPane {
             ToolId::Crontab => Pane::Crontab(crontab_tool::CrontabPane::new()),
             ToolId::SshConfig => Pane::SshConfig(ssh_config_tool::SshConfigPane::default()),
             ToolId::SshAudit => Pane::SshAudit(Box::default()),
+            ToolId::SshServerAudit => Pane::SshServerAudit(Box::default()),
             ToolId::TlsAudit => Pane::TlsAudit(Box::default()),
             ToolId::DnsSec => Pane::DnsSec(Box::default()),
             ToolId::DefaultCreds => Pane::DefaultCreds(Box::default()),
@@ -1573,6 +1590,16 @@ impl ToolPanes {
                     sshaudit_tool::Outcome::None => Task::none(),
                 };
             }
+            (ToolMessage::SshServerAudit(message), Pane::SshServerAudit(pane)) => {
+                return match pane.update(message, tab) {
+                    sshserveraudit_tool::Outcome::Copy(slot, content) => {
+                        state.copy(tab, slot, content)
+                    }
+                    sshserveraudit_tool::Outcome::Task(task) => task,
+                    sshserveraudit_tool::Outcome::Save(export) => state.export(tab, export, main),
+                    sshserveraudit_tool::Outcome::None => Task::none(),
+                };
+            }
             (ToolMessage::TlsAudit(message), Pane::TlsAudit(pane)) => {
                 return match pane.update(message, tab, via) {
                     tlsaudit_tool::Outcome::Copy(slot, content) => state.copy(tab, slot, content),
@@ -1972,6 +1999,10 @@ pub fn view<'a>(
             fl!("ui-tool-sshconfig-help"),
         ),
         ToolId::SshAudit => (fl!("ui-tool-sshaudit-title"), fl!("ui-tool-sshaudit-help")),
+        ToolId::SshServerAudit => (
+            fl!("ui-tool-sshserveraudit-title"),
+            fl!("ui-tool-sshserveraudit-help"),
+        ),
         ToolId::TlsAudit => (fl!("ui-tool-tlsaudit-title"), fl!("ui-tool-tlsaudit-help")),
         ToolId::DnsSec => (fl!("ui-tool-dnssec-title"), fl!("ui-tool-dnssec-help")),
         ToolId::DefaultCreds => (
@@ -2055,6 +2086,7 @@ pub fn view<'a>(
         Pane::Crontab(pane) => (pane.view(tab, state), None),
         Pane::SshConfig(pane) => (pane.view(tab, state), None),
         Pane::SshAudit(pane) => (pane.view(tab, state, theme), None),
+        Pane::SshServerAudit(pane) => (pane.view(tab, state, theme), None),
         Pane::TlsAudit(pane) => (pane.view(tab, state, theme), None),
         Pane::DnsSec(pane) => (pane.view(tab, state, theme), None),
         Pane::DefaultCreds(pane) => (pane.view(tab, state), None),

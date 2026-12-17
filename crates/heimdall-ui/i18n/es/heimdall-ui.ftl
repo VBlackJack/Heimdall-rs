@@ -4168,6 +4168,104 @@ ui-tool-sshaudit-help =
     - Estado de cifrado (se señalan las claves privadas sin cifrar)
     - Seguridad del formato (cifrado PEM antiguo vs OpenSSH moderno)
 
+ui-tool-sshserveraudit-name = Auditoría de servidor SSH
+ui-tool-sshserveraudit-description = Auditoría criptográfica de los algoritmos de intercambio de claves, clave de host, cifrado y MAC de un servidor SSH
+ui-tool-sshserveraudit-title = Auditoría de servidor SSH
+ui-tool-sshserveraudit-host = Host
+ui-tool-sshserveraudit-host-watermark = Nombre de host o dirección IP
+ui-tool-sshserveraudit-port = Puerto
+ui-tool-sshserveraudit-audit = Auditar
+ui-tool-sshserveraudit-cancel = Cancelar
+ui-tool-sshserveraudit-progress = Leyendo los algoritmos del servidor...
+ui-tool-sshserveraudit-empty-state = Introduzca un host y un puerto para auditar los algoritmos que ofrece su servidor SSH
+ui-tool-sshserveraudit-grade = Nota
+ui-tool-sshserveraudit-findings = Hallazgos
+ui-tool-sshserveraudit-algorithms = Algoritmos anunciados
+ui-tool-sshserveraudit-recommendation = Refuerzo de sshd_config recomendado
+ui-tool-sshserveraudit-copy-report = Copiar informe
+ui-tool-sshserveraudit-export-html = Exportar a HTML
+ui-tool-sshserveraudit-export-csv = Exportar a CSV
+ui-tool-sshserveraudit-copy-drop-in = Copiar archivo sshd_config.d
+ui-tool-sshserveraudit-error-host = Introduzca un nombre de host o una dirección IP válidos
+ui-tool-sshserveraudit-error-port = El puerto debe estar entre 1 y 65535
+ui-tool-sshserveraudit-error-timeout = El servidor no respondió a tiempo
+ui-tool-sshserveraudit-error-connect = No se pudo abrir la conexión
+ui-tool-sshserveraudit-error-failed = El servidor no respondió como un servidor SSH, o cerró la conexión
+ui-tool-sshserveraudit-badge-anssi-pass = ANSSI / SecNumCloud: CONFORME
+ui-tool-sshserveraudit-badge-anssi-fail = ANSSI / SecNumCloud: NO CONFORME
+ui-tool-sshserveraudit-badge-pq-yes = KEX poscuántico: sí
+ui-tool-sshserveraudit-badge-pq-no = KEX poscuántico: no
+ui-tool-sshserveraudit-badge-strict-yes = KEX estricto: sí
+ui-tool-sshserveraudit-badge-strict-no = KEX estricto: no
+ui-tool-sshserveraudit-finding-ssh1 = Se anuncia el protocolo SSH-1 obsoleto. Desactive el protocolo 1 de inmediato.
+ui-tool-sshserveraudit-finding-pq-supported = Se anuncia un intercambio de claves híbrido poscuántico.
+ui-tool-sshserveraudit-finding-pq-missing = No se anuncia ningún KEX híbrido poscuántico (mlkem768x25519-sha256 / sntrup761x25519-sha512).
+ui-tool-sshserveraudit-finding-strict-kex = Se anuncia la extensión KEX estricto (mitigación de Terrapin, CVE-2023-48795).
+ui-tool-sshserveraudit-finding-terrapin = Falta la extensión KEX estricto aunque se ofrece ChaCha20-Poly1305 o CBC+EtM (Terrapin, CVE-2023-48795).
+ui-tool-sshserveraudit-finding-unknown = { $count ->
+    [one] { $count } algoritmo fuera de las tablas de Heimdall: compruébelo a mano. Mientras Heimdall no lo califique, impide el A+ y la conformidad ANSSI.
+   *[other] { $count } algoritmos fuera de las tablas de Heimdall: compruébelos a mano. Mientras Heimdall no los califique, impiden el A+ y la conformidad ANSSI.
+}
+ui-tool-sshserveraudit-finding-ed25519 = El algoritmo moderno de clave de host Ed25519 está disponible.
+ui-tool-sshserveraudit-finding-ed25519-missing = El servidor no anuncia una clave de host ssh-ed25519.
+ui-tool-sshserveraudit-finding-insecure = { $count ->
+    [one] { $count } algoritmo inseguro anunciado (SHA-1, MD5, CBC antiguo, RC4, 3DES, Blowfish, o ssh-dss/ssh-rsa).
+   *[other] { $count } algoritmos inseguros anunciados (SHA-1, MD5, CBC antiguo, RC4, 3DES, Blowfish, o ssh-dss/ssh-rsa).
+}
+ui-tool-sshserveraudit-finding-weak = { $count ->
+    [one] { $count } algoritmo débil u obsoleto anunciado (cifrados CBC, MAC sin EtM o cortos, o zlib antes de la autenticación).
+   *[other] { $count } algoritmos débiles u obsoletos anunciados (cifrados CBC, MAC sin EtM o cortos, o zlib antes de la autenticación).
+}
+ui-tool-sshserveraudit-finding-anssi = Los algoritmos anunciados cumplen la base ANSSI / SecNumCloud.
+ui-tool-sshserveraudit-note-pq-hybrid = KEX híbrido poscuántico
+ui-tool-sshserveraudit-note-sha1-dh = SHA-1 débil o grupo DH pequeño
+ui-tool-sshserveraudit-note-dh2048 = Grupo DH de 2048 bits; prefiera Curve25519 o ML-KEM
+ui-tool-sshserveraudit-note-legacy-host-key = Firma SHA-1 o DSA antigua
+ui-tool-sshserveraudit-note-broken-cipher = Cifrado roto o antiguo
+ui-tool-sshserveraudit-note-cbc = Modo CBC obsoleto; prefiera AEAD o CTR
+ui-tool-sshserveraudit-note-non-etm = MAC sin EtM; prefiera -etm@openssh.com
+ui-tool-sshserveraudit-note-weak-mac = MAC débil o truncado
+ui-tool-sshserveraudit-note-zlib = zlib antes de la autenticación; prefiera zlib@openssh.com o none
+ui-tool-sshserveraudit-note-unknown = No figura en las tablas de algoritmos de Heimdall; compruébelo a mano
+ui-tool-sshserveraudit-category-kex = Intercambio de claves
+ui-tool-sshserveraudit-category-host-key = Clave de host
+ui-tool-sshserveraudit-category-encryption = Cifrado
+ui-tool-sshserveraudit-category-mac = MAC
+ui-tool-sshserveraudit-category-compression = Compresión
+ui-tool-sshserveraudit-rating-post-quantum = Poscuántico
+ui-tool-sshserveraudit-rating-strong = Sólido
+ui-tool-sshserveraudit-rating-acceptable = Aceptable
+ui-tool-sshserveraudit-rating-weak = Débil
+ui-tool-sshserveraudit-rating-insecure = Inseguro
+ui-tool-sshserveraudit-report-title = Auditoría de servidor SSH - { $host }:{ $port }
+ui-tool-sshserveraudit-report-banner = Banner
+ui-tool-sshserveraudit-report-anssi = ANSSI / SecNumCloud
+ui-tool-sshserveraudit-report-pq = KEX poscuántico
+ui-tool-sshserveraudit-report-strict = KEX estricto (Terrapin)
+ui-tool-sshserveraudit-report-pass = CONFORME
+ui-tool-sshserveraudit-report-fail = NO CONFORME
+ui-tool-sshserveraudit-report-yes = SÍ
+ui-tool-sshserveraudit-report-no = NO
+ui-tool-sshserveraudit-column-category = Categoría
+ui-tool-sshserveraudit-column-algorithm = Algoritmo
+ui-tool-sshserveraudit-column-rating = Nota
+ui-tool-sshserveraudit-column-notes = Observaciones
+ui-tool-sshserveraudit-help =
+    Auditoría de servidor SSH
+
+    Lee el banner de identificación de un servidor SSH y los algoritmos que ofrece, sin iniciar sesión, y los califica.
+
+    Uso:
+    1. Introduzca un nombre de host o una dirección IP
+    2. Introduzca el puerto SSH (por defecto: 22)
+    3. Haga clic en Auditar
+
+    Comprobaciones realizadas:
+    - Algoritmos de intercambio de claves, clave de host, cifrado, MAC y compresión, cada uno calificado
+    - Intercambio de claves poscuántico y KEX estricto (Terrapin, CVE-2023-48795)
+    - Base ANSSI / SecNumCloud y nota global (de A+ a F)
+    - Un archivo sshd_config.d reforzado, limitado a los algoritmos recomendados que el servidor ya ofrece
+
 ui-tool-tlsaudit-name = Auditor TLS
 ui-tool-tlsaudit-description = Auditor de configuración TLS/SSL con análisis de conjuntos de cifrado
 ui-tool-tlsaudit-title = Auditor SSL/TLS

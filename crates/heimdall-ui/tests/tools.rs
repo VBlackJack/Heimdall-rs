@@ -211,6 +211,7 @@ fn the_tools_tab_lists_favorites_first_filters_by_name_or_alias_and_opens_a_tool
                     ToolId::Smb,
                     ToolId::SshAudit,
                     ToolId::SshKey,
+                    ToolId::SshServerAudit,
                     ToolId::TlsAudit,
                     ToolId::Totp,
                 ],

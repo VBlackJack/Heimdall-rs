@@ -83,6 +83,7 @@ fn the_registry_holds_the_tools_ported_with_their_csharp_entries() {
             ToolId::Totp,
             ToolId::PwdAudit,
             ToolId::SshAudit,
+            ToolId::SshServerAudit,
             ToolId::TlsAudit,
             ToolId::DnsSec,
             ToolId::Smb,
