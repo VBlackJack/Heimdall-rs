@@ -748,6 +748,8 @@ pub fn evaluate(snapshot: &KexInitSnapshot) -> Report {
 /// translated, as in the C#.
 #[derive(Debug, Clone)]
 pub struct ReportLabels {
+    /// BCP-47 language code for the HTML `lang` attribute (e.g. "en", "fr", "es").
+    pub lang: String,
     /// The title with the target in it ("SSH Server Audit - host:port").
     pub title: String,
     /// "Banner".
@@ -903,7 +905,10 @@ pub fn format_html_report(
         html.push_str(new_line);
     };
     line("<!DOCTYPE html>");
-    line("<html><head><meta charset=\"utf-8\">");
+    line(&format!(
+        "<html lang=\"{}\"><head><meta charset=\"utf-8\">",
+        escape_html(&labels.lang)
+    ));
     line(&format!("<title>{}</title>", escape_html(&labels.title)));
     line(
         "<style>body{font-family:Segoe UI,Arial,sans-serif;background:#1e1e2e;color:#cdd6f4;margin:24px;}h1,h2{color:#89b4fa;}table{border-collapse:collapse;width:100%;margin:12px 0;}th,td{border:1px solid #45475a;padding:6px 10px;text-align:left;}th{background:#313244;}pre{background:#181825;padding:12px;border-radius:6px;overflow-x:auto;}.badge{display:inline-block;padding:4px 10px;border-radius:4px;font-weight:bold;background:#313244;margin-right:8px;}</style>",
@@ -1114,6 +1119,10 @@ pub fn generate_hardening_drop_in(report: &Report) -> String {
         &[&snapshot.key_exchange],
     );
     push_host_key_directive(&mut out, &snapshot.host_keys);
+    let _ = writeln!(
+        out,
+        "# PubkeyAcceptedAlgorithms needs OpenSSH 8.5 or later; remove this line on an older server."
+    );
     let _ = writeln!(out, "PubkeyAcceptedAlgorithms {DROP_IN_PUBKEY_ALGORITHMS}");
     push_cipher_directive(
         &mut out,

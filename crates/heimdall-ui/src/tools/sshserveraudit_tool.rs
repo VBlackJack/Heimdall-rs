@@ -699,6 +699,7 @@ fn rating_text(rating: Rating) -> String {
 /// The labels of the text and HTML reports, in the user's language.
 fn report_labels(report: &Report) -> ReportLabels {
     ReportLabels {
+        lang: crate::i18n::current().code().to_string(),
         title: fl!(
             "ui-tool-sshserveraudit-report-title",
             host = report.snapshot.host.as_str(),

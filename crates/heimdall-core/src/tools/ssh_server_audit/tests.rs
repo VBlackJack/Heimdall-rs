@@ -65,6 +65,7 @@ fn has_finding(report: &Report, code: &str) -> bool {
 fn labels() -> ReportLabels {
     let text = |s: &str| s.to_owned();
     ReportLabels {
+        lang: text("fr"),
         title: text("SSH Server Audit - =evil.host:22"),
         banner: text("Banner"),
         grade: text("Grade"),
@@ -374,6 +375,7 @@ fn the_html_report_encodes_the_server_and_the_csv_neutralises_formulas() {
     let html = format_html_report(&report, &labels(), &sentences, "\n");
     assert!(!html.to_ascii_lowercase().contains("<script>"));
     assert!(html.contains("&lt;script&gt;"));
+    assert!(html.contains("<html lang=\"fr\">"));
     let csv = format_csv_report(&report, &note_text, "\n");
     assert!(csv.starts_with(CSV_HEADER));
     assert!(csv.contains("\"'=evil.host\""));
@@ -773,4 +775,15 @@ fn applying_the_proposed_ciphers_and_macs_clears_the_terrapin_warning() {
         &["none"],
     );
     assert!(!has_finding(&evaluate(&hardened), "TERRAPIN_EXPOSED"));
+}
+
+#[test]
+fn the_pubkey_directive_is_preceded_by_its_openssh_version_comment() {
+    let lines = basic_drop_in(&["ssh-ed25519"]);
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("PubkeyAcceptedAlgorithms "))
+        .expect("directive");
+    assert!(at > 0);
+    assert!(lines[at - 1].starts_with('#') && lines[at - 1].contains("OpenSSH 8.5"));
 }
