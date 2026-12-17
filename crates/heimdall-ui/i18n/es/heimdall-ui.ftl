@@ -2636,8 +2636,8 @@ ui-tools-category-system = Sistema
 ui-tools-category-external = Externo
 ui-tools-hidden-matches =
     { $count ->
-        [one] { $count } herramienta coincidente está oculta porque su paquete está desactivado o prohibido. Consulta Configuración, en Paquetes de herramientas.
-       *[other] { $count } herramientas coincidentes están ocultas porque su paquete está desactivado o prohibido. Consulta Configuración, en Paquetes de herramientas.
+        [one] { $count } herramienta coincidente está oculta porque su paquete está desactivado. Consulta Configuración, en Paquetes de herramientas.
+       *[other] { $count } herramientas coincidentes están ocultas porque su paquete está desactivado. Consulta Configuración, en Paquetes de herramientas.
     }
 ui-tool-help-tooltip = Mostrar ayuda
 ui-tool-help-close = Cerrar

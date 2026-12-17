@@ -277,3 +277,21 @@ pub fn read_disabled(entries: Vec<String>) -> Vec<String> {
         .take(MAX_DISABLED_PACK_ENTRIES)
         .collect()
 }
+
+/// The list after a reset to defaults: the `reset` list, but for the packs the policy forbids,
+/// whose entries stay as `old` held them, as the C# `WithPolicyPacksKept`. The policy forbids a
+/// pack by itself, so a reset does not change what the user chose for it.
+#[must_use]
+pub fn reset_keeping_forbidden(
+    old: &[String],
+    reset: &[String],
+    policy: &PackPolicy,
+) -> Vec<String> {
+    let forbidden =
+        |entry: &String| ToolPack::parse_optional(entry).is_some_and(|pack| policy.forbids(pack));
+    old.iter()
+        .filter(|entry| forbidden(entry))
+        .chain(reset.iter().filter(|entry| !forbidden(entry)))
+        .cloned()
+        .collect()
+}

@@ -451,6 +451,8 @@ mod tests {
             files_start: dir.to_owned(),
             system_credentials: heimdall_app::SystemCredentials::memory(),
         });
+        // A machine that sets a policy must not change what a test sees.
+        app.set_pack_policy(heimdall_core::tool_packs::PackPolicy::none());
         // The audit pack is off on a fresh install; these tools are under test.
         let _ = app.update(AppMessage::Settings(
             heimdall_app::SettingsMessage::ToolPack(

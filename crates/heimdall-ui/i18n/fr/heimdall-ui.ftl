@@ -2642,8 +2642,8 @@ ui-tools-category-system = Système
 ui-tools-category-external = Externe
 ui-tools-hidden-matches =
     { $count ->
-        [one] { $count } outil correspondant est masqué car son pack est désactivé ou interdit. Voir les Paramètres, sous Packs d'outils.
-       *[other] { $count } outils correspondants sont masqués car leur pack est désactivé ou interdit. Voir les Paramètres, sous Packs d'outils.
+        [one] { $count } outil correspondant est masqué car son pack est désactivé. Voir les Paramètres, sous Packs d'outils.
+       *[other] { $count } outils correspondants sont masqués car leur pack est désactivé. Voir les Paramètres, sous Packs d'outils.
     }
 ui-tool-help-tooltip = Afficher l'aide
 ui-tool-help-close = Fermer

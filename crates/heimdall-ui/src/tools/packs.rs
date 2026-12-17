@@ -21,7 +21,7 @@
 
 use heimdall_app::App;
 use heimdall_app::tools::ToolId;
-use heimdall_core::tool_packs::ToolPack;
+use heimdall_core::tool_packs::{PackState, ToolPack};
 
 use crate::i18n::fl;
 
@@ -58,8 +58,10 @@ pub fn refusal_text(pack: ToolPack, by_policy: bool) -> String {
     }
 }
 
-/// How many tools `search` finds among those hidden by their pack, so that the page can say
-/// that something matched without naming it, as the C# does. None for an empty search.
+/// How many tools `search` finds among those whose pack the user switched off, so that the
+/// page can say that something matched without naming it, as the C# `CountTurnedOffMatches`.
+/// A tool forbidden by the organisation is not counted: it stays invisible. None for an empty
+/// search.
 #[must_use]
 pub fn hidden_matches(app: &App, search: &str) -> usize {
     if search.trim().is_empty() {
@@ -67,6 +69,8 @@ pub fn hidden_matches(app: &App, search: &str) -> usize {
     }
     ToolId::ALL
         .into_iter()
-        .filter(|tool| !app.tool_available(*tool) && super::page_matches(*tool, search))
+        .filter(|tool| {
+            app.tool_state(*tool) == PackState::DisabledByUser && super::page_matches(*tool, search)
+        })
         .count()
 }

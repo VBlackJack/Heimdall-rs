@@ -2809,8 +2809,8 @@ ui-tools-category-system = System
 ui-tools-category-external = External
 ui-tools-hidden-matches =
     { $count ->
-        [one] { $count } matching tool is hidden because its pack is turned off or forbidden. See Settings, under Tool packs.
-       *[other] { $count } matching tools are hidden because their pack is turned off or forbidden. See Settings, under Tool packs.
+        [one] { $count } matching tool is hidden because its pack is turned off. See Settings, under Tool packs.
+       *[other] { $count } matching tools are hidden because their pack is turned off. See Settings, under Tool packs.
     }
 ui-tool-help-tooltip = Show help
 ui-tool-help-close = Close

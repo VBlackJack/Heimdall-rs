@@ -29,7 +29,7 @@ use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
 
 fn app(dir: &Path) -> App {
-    App::new(AppConfig {
+    let mut app = App::new(AppConfig {
         profiles_file: dir.join("profiles.toml"),
         known_hosts: dir.join("known_hosts"),
         legacy_dir: None,
@@ -37,7 +37,10 @@ fn app(dir: &Path) -> App {
         initial_grid: GridSize { cols: 80, rows: 24 },
         files_start: dir.to_owned(),
         system_credentials: heimdall_app::SystemCredentials::memory(),
-    })
+    });
+    // A machine that sets a policy must not change what a test sees.
+    app.set_pack_policy(heimdall_core::tool_packs::PackPolicy::none());
+    app
 }
 
 fn open(app: &mut App, tool: ToolId) {
@@ -124,6 +127,31 @@ fn a_tool_of_a_pack_that_is_off_opens_in_no_tab_and_the_status_bar_says_why() {
     );
     open(&mut app, ToolId::Uuid);
     assert_eq!(app.tabs.len(), 1);
+}
+
+#[test]
+fn a_reset_keeps_what_the_user_chose_for_a_pack_the_policy_forbids() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    // The user turned Essentials off, and Audit is off by default.
+    let _ = app.update(Message::Settings(SettingsMessage::ToolPack(
+        ToolPack::Essentials,
+        false,
+    )));
+    let _ = app.update(Message::Settings(SettingsMessage::ToolPack(
+        ToolPack::Audit,
+        true,
+    )));
+    app.set_pack_policy(PackPolicy::forbidding([ToolPack::Essentials]));
+    let _ = app.update(Message::Settings(SettingsMessage::ResetAllSettings));
+    let _ = app.update(Message::ConfirmDialog);
+    let kept = &app.settings().disabled_tool_packs;
+    // Essentials keeps the user's "off"; Audit, not forbidden, is back to its default.
+    assert!(heimdall_core::tool_packs::lists_pack(
+        kept,
+        ToolPack::Essentials
+    ));
+    assert!(heimdall_core::tool_packs::lists_pack(kept, ToolPack::Audit));
 }
 
 #[test]

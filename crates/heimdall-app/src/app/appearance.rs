@@ -715,7 +715,15 @@ impl App {
             }
             SettingsMessage::ResetRdpDefaults => self.settings.reset_rdp(),
             SettingsMessage::ResetAllSettings => {
+                let packs = std::mem::take(&mut self.settings.disabled_tool_packs);
                 self.settings.reset_all();
+                // The packs the policy forbids keep what the user had chosen for them.
+                self.settings.disabled_tool_packs =
+                    heimdall_core::tool_packs::reset_keeping_forbidden(
+                        &packs,
+                        &self.settings.disabled_tool_packs,
+                        &self.pack_policy,
+                    );
                 // The agent preference may have changed: the chip says what the next
                 // connection reaches.
                 self.agent_chip = super::agent_chip::AgentChip::Unknown;

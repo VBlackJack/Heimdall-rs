@@ -1225,6 +1225,13 @@ impl ToolPanes {
                 state.route.set_gateways(gateways.clone());
             }
         }
+        // Whether the TLS Auditor may be opened from a legacy certificate's warning.
+        let audit = app.tool_available(ToolId::TlsAudit);
+        for state in self.panes.values_mut() {
+            if let Pane::Cert(pane) = &mut state.pane {
+                pane.set_audit_available(audit);
+            }
+        }
         // The terminals a command can be sent to, as the core offers them now.
         let targets = app.send_targets();
         for state in self.panes.values_mut() {

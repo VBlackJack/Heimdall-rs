@@ -91,6 +91,11 @@ impl App {
             self.dialog = Some(Dialog::AddTool(Box::new(form)));
             return;
         };
+        // The pack of the tool may have been switched off since the picker opened.
+        if let Some(refusal) = self.tool_refusal(tool) {
+            self.tell(refusal);
+            return;
+        }
         let host = tool
             .is_network()
             .then(|| form.host.trim().to_owned())

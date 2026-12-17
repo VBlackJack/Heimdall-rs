@@ -381,7 +381,9 @@ pub fn page_sections(app: &App, search: &str) -> PageSections {
     let found = categories.iter().map(|(_, tools)| tools.len()).sum();
     PageSections {
         favorites: (!searching).then(|| app.favorite_tools()),
-        recent: (!searching && !app.recent_tools().is_empty()).then(|| app.recent_tools().to_vec()),
+        recent: (!searching)
+            .then(|| recent_tools(app))
+            .filter(|tools| !tools.is_empty()),
         categories,
         count: if searching {
             found
@@ -390,6 +392,15 @@ pub fn page_sections(app: &App, search: &str) -> PageSections {
         },
         hidden: super::packs::hidden_matches(app, search),
     }
+}
+
+/// The tools used lately that may still be opened, as the palette lists them.
+fn recent_tools(app: &App) -> Vec<ToolId> {
+    app.recent_tools()
+        .iter()
+        .copied()
+        .filter(|tool| app.tool_available(*tool))
+        .collect()
 }
 
 /// The Tools page, as the C# Tools tab: its title, search and count, the network context,

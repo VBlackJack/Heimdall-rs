@@ -62,7 +62,7 @@ fn english() -> English {
 }
 
 fn app(dir: &Path) -> App {
-    App::new(AppConfig {
+    let mut app = App::new(AppConfig {
         profiles_file: dir.join("profiles.toml"),
         known_hosts: dir.join("known_hosts"),
         legacy_dir: None,
@@ -70,7 +70,10 @@ fn app(dir: &Path) -> App {
         initial_grid: GridSize { cols: 80, rows: 24 },
         files_start: dir.to_owned(),
         system_credentials: SystemCredentials::memory(),
-    })
+    });
+    // A machine that sets a policy must not change what a test sees.
+    app.set_pack_policy(PackPolicy::none());
+    app
 }
 
 fn simulator(shell: &Shell) -> common::Drawn<'_> {
@@ -213,9 +216,60 @@ fn the_tools_page_leaves_out_a_pack_that_is_off_and_counts_without_naming() {
     assert_eq!(found.hidden, 1);
     let _ = shell.update(Message::ToolsSearch("portscan".to_owned()));
     let mut ui = simulator(&shell);
-    ui.find("1 matching tool is hidden because its pack is turned off or forbidden. See Settings, under Tool packs.")
-        .expect("said, not named");
+    ui.find(
+        "1 matching tool is hidden because its pack is turned off. See Settings, under Tool packs.",
+    )
+    .expect("said, not named");
     assert!(ui.find(tools::label(ToolId::PortScan)).is_err());
+}
+
+#[test]
+fn a_tool_the_organisation_forbids_is_neither_listed_nor_counted_as_hidden() {
+    let _english = english();
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    core.set_pack_policy(PackPolicy::forbidding([ToolPack::Administration]));
+    // Forbidden: invisible, even to the count of what a search hides.
+    assert_eq!(packs::hidden_matches(&core, "hosts"), 0);
+    // Turned off by the user: counted, never named.
+    assert_eq!(packs::hidden_matches(&core, "portscan"), 1);
+    assert_eq!(catalog::page_sections(&core, "hosts").hidden, 0);
+}
+
+#[test]
+fn the_recent_section_leaves_out_a_tool_whose_pack_went_off() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    let _ = core.update(AppMessage::Settings(SettingsMessage::ToolPack(
+        ToolPack::Audit,
+        true,
+    )));
+    let _ = core.update(AppMessage::Tools(ToolsMessage::Open {
+        tool: ToolId::PortScan,
+        title: String::new(),
+        context: heimdall_app::tools::ToolContext::default(),
+    }));
+    assert_eq!(
+        catalog::page_sections(&core, "").recent,
+        Some(vec![ToolId::PortScan])
+    );
+    let _ = core.update(AppMessage::Settings(SettingsMessage::ToolPack(
+        ToolPack::Audit,
+        false,
+    )));
+    assert_eq!(catalog::page_sections(&core, "").recent, None);
+}
+
+#[test]
+fn opening_a_refused_tool_leaves_the_tools_page_where_it_is() {
+    let _english = english();
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = Shell::with_app(app(dir.path()));
+    let _ = shell.update(Message::Navigate(Destination::Tools));
+    let _ = shell.update(Message::OpenTool(ToolId::PortScan));
+    assert!(shell.app().tabs.is_empty(), "refused");
+    let mut ui = simulator(&shell);
+    ui.find("All Tools").expect("still on the Tools page");
 }
 
 #[test]
