@@ -30,6 +30,7 @@
 
 pub mod conflict;
 mod ftp;
+mod log_id;
 mod plan;
 pub mod privileged;
 pub mod privileged_mode;
