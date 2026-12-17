@@ -128,7 +128,9 @@ pub use app::{
 };
 pub use app::{CapturedCommand, capture_platform, clean_selection, to_command_line};
 pub use app::{CarriedCertificates, ImportedPreferences};
-pub use app::{CastChoice, CastEffect, CastExport, CastMessage, CastNotice, CastSaved, CastStage};
+pub use app::{
+    CastChoice, CastDocument, CastEffect, CastExport, CastMessage, CastNotice, CastSaved, CastStage,
+};
 pub use app::{EntryDraft, EntryField, EntryProblem, MacroDraft, MacroEdit, MacroProblem};
 pub use app::{GatewayEntry, GatewayOverview, GatewaysMessage, MissingGateway, RoutedSession};
 pub use app::{ImportActions, ProfileImportMessage, ProfileImportPreview, ProfileImportRow};

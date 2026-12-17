@@ -8743,7 +8743,7 @@ impl Shell {
                 None => SplitEntries::Merge(!self.app.merge_candidates(id).is_empty()),
             },
             cast: if tab.cast.is_some() {
-                CastEntry::Stop
+                CastEntry::Stop(heimdall_app::App::cast_capped(tab))
             } else if shows_terminal(tab) {
                 CastEntry::Start(self.app.can_record_cast(tab))
             } else {

@@ -156,8 +156,11 @@ fn serialized(app: &mut App, run: u64, recorder: &CastRecorder, mask: bool) -> V
     app.update(Message::Cast(CastMessage::Serialized {
         run,
         outcome: recorder
-            .serialize(mask)
-            .map(|text| Arc::new(zeroize::Zeroizing::new(text))),
+            .to_file(mask)
+            .map(|file| heimdall_app::CastDocument {
+                text: Arc::new(zeroize::Zeroizing::new(file.document)),
+                title: file.title,
+            }),
     }))
 }
 
@@ -281,7 +284,9 @@ fn closing_the_prompt_discards_a_recording_just_stopped() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
     stopped_with(&mut app, "hello\r\n");
-    assert!(app.has_kept_cast());
+    // Changed on purpose: the recording is held by the prompt, not by the slot of the last
+    // one kept, until it is answered.
+    assert!(!app.has_kept_cast());
     app.update(Message::DismissDialog);
     assert!(app.dialog.is_none());
     assert!(
@@ -432,4 +437,109 @@ fn resizes_reach_the_recording() {
         .expect("recording");
     let file = cast.serialize(false).expect("serializes");
     assert!(file.contains(r#""r","120x40""#), "{file}");
+}
+
+#[test]
+fn a_recording_just_stopped_does_not_replace_the_kept_one_before_the_answer() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    // An earlier recording is kept: its session ended.
+    let (first, attempt) = shell(&mut app);
+    start(&mut app, first);
+    output(&mut app, first, attempt, "first\r\n");
+    event(
+        &mut app,
+        first,
+        attempt,
+        ConnectionEvent::Closed { exit_status: None },
+    );
+    app.update(Message::Cast(CastMessage::ExportLast));
+    let kept_events = export(&app).events;
+    app.update(Message::DismissDialog);
+    // Another is stopped, then Esc: the earlier one is still the one kept.
+    let (second, attempt) = shell(&mut app);
+    start(&mut app, second);
+    output(&mut app, second, attempt, "second one\r\nand more\r\n");
+    app.update(Message::Cast(CastMessage::Stop(second)));
+    app.update(Message::DismissDialog);
+    assert!(app.has_kept_cast());
+    app.update(Message::Cast(CastMessage::ExportLast));
+    assert_eq!(
+        export(&app).events,
+        kept_events,
+        "the first recording survives"
+    );
+}
+
+#[test]
+fn a_recording_stopped_and_not_saved_goes_to_the_slot_only_then() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    stopped_with(&mut app, "hello\r\n");
+    let (run, recorder, mask) =
+        serialize_effect(&app.update(Message::Cast(CastMessage::Choose(CastChoice::Mask))));
+    let effects = serialized(&mut app, run, &recorder, mask);
+    let [Effect::Cast(CastEffect::Save { serial, .. })] = effects.as_slice() else {
+        panic!("one save expected, got {effects:?}");
+    };
+    let serial = *serial;
+    app.update(Message::DismissDialog);
+    assert!(!app.has_kept_cast(), "not yet: the save dialog is open");
+    app.update(Message::Cast(CastMessage::Saved {
+        serial,
+        outcome: CastSaved::Cancelled,
+    }));
+    assert!(app.has_kept_cast(), "a cancelled save keeps it");
+}
+
+#[test]
+fn the_file_name_is_made_of_the_masked_title() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let (tab, attempt) = shell(&mut app);
+    start(&mut app, tab);
+    output(&mut app, tab, attempt, "x");
+    app.update(Message::Cast(CastMessage::Stop(tab)));
+    let (run, recorder, _) =
+        serialize_effect(&app.update(Message::Cast(CastMessage::Choose(CastChoice::Mask))));
+    let mut titled = CastRecorder::new(80, 24, &format!("deploy {TOKEN}"));
+    titled.write_output(b"x");
+    let effects = serialized(&mut app, run, &titled, true);
+    let [Effect::Cast(CastEffect::Save { file_name, .. })] = effects.as_slice() else {
+        panic!("one save expected, got {effects:?}");
+    };
+    assert!(!file_name.contains("ghp_0123"), "{file_name}");
+    drop(recorder);
+}
+
+#[test]
+fn a_session_reconnected_in_its_place_keeps_its_recording() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let (tab, attempt) = shell(&mut app);
+    start(&mut app, tab);
+    output(&mut app, tab, attempt, "hello\r\n");
+    let effects = app.update(Message::ReconnectTab(tab));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Connect { .. }]),
+        "{effects:?}"
+    );
+    assert!(app.has_kept_cast(), "the old session's recording is kept");
+    assert!(app.tab(tab).is_none(), "the old tab is gone");
+}
+
+#[test]
+fn a_recording_that_reaches_its_cap_says_so_once() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let (tab, attempt) = shell(&mut app);
+    start(&mut app, tab);
+    let chunk = "x".repeat(1024 * 1024);
+    for _ in 0..16 {
+        output(&mut app, tab, attempt, &chunk);
+    }
+    assert_ne!(app.notice(), Some(&Notice::Cast(CastNotice::CapReached)));
+    output(&mut app, tab, attempt, "one more");
+    assert_eq!(app.notice(), Some(&Notice::Cast(CastNotice::CapReached)));
+    assert!(heimdall_app::App::cast_capped(app.tab(tab).expect("tab")));
 }

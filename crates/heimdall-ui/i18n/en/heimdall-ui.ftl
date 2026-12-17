@@ -1633,11 +1633,12 @@ ui-transcript-footer = ===== Session ended { $ended } | duration { $duration } =
 ## Session recording (.cast), as the C# asciinema recorder.
 ui-tab-menu-start-cast = Record session (.cast)
 ui-tab-menu-stop-cast = Stop recording and export...
+ui-tab-menu-stop-cast-capped = Recording stopped at its size limit: export...
 ui-tab-menu-export-cast = Export the last recording...
 ui-cast-export-title = Mask secrets in .cast recording?
 ui-cast-export-message = Export the asciinema (.cast) recording with detected secrets (tokens, passwords, private keys) masked, or unmasked? Cancel or Esc discards the recording without exporting it.
 ui-cast-export-message-kept = Export the last asciinema (.cast) recording with detected secrets (tokens, passwords, private keys) masked, or unmasked? Cancel or Esc keeps the recording so it can be exported later.
-ui-cast-export-best-effort = The recording holds what the server displayed, never what you typed. Masking is best effort: a secret of a shape no rule knows is not masked. Read a masked file before you share it.
+ui-cast-export-best-effort = What you type is not recorded as such, but everything the shell displays is, including what it echoes of your typing. Masking is best effort and works on the raw output: a secret of a shape no rule knows, or cut by display control codes, is not masked. Read a masked file before you share it.
 ui-cast-export-truncated = The recording reached its size limit and stops at that point.
 ui-cast-export-working = Preparing the recording...
 ui-cast-export-mask = Mask secrets
@@ -1646,7 +1647,8 @@ ui-cast-export-save-title = Save the recording
 ui-cast-export-filter = asciinema v2 (*.cast)
 ui-status-cast-started = Recording the session (.cast)...
 ui-status-cast-empty = The recording was empty, so it was not kept.
-ui-status-cast-kept = A recording was kept. Use "Export the last recording" in a tab's menu.
+ui-status-cast-kept = The recording of { $name } was kept. Use "Export the last recording" in a tab's menu.
+ui-status-cast-cap = The recording reached its size limit and takes nothing more. Stop it to export what it holds.
 ui-status-cast-saved = Recording saved to { $path } ({ $events ->
     [one] { $events } event
    *[other] { $events } events

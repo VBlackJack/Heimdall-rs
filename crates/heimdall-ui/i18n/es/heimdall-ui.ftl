@@ -1486,11 +1486,12 @@ ui-transcript-footer = ===== Sesión finalizada { $ended } | duración { $durati
 ## Grabación de sesión (.cast), como el grabador asciinema del C#.
 ui-tab-menu-start-cast = Grabar la sesión (.cast)
 ui-tab-menu-stop-cast = Detener la grabación y exportar...
+ui-tab-menu-stop-cast-capped = Grabación detenida en su límite de tamaño: exportar...
 ui-tab-menu-export-cast = Exportar la última grabación...
 ui-cast-export-title = ¿Enmascarar los secretos de la grabación .cast?
 ui-cast-export-message = ¿Exportar la grabación asciinema (.cast) con los secretos detectados (tokens, contraseñas, claves privadas) enmascarados, o sin enmascarar? Cancelar o Esc descarta la grabación sin exportarla.
 ui-cast-export-message-kept = ¿Exportar la última grabación asciinema (.cast) con los secretos detectados (tokens, contraseñas, claves privadas) enmascarados, o sin enmascarar? Cancelar o Esc conserva la grabación para exportarla más tarde.
-ui-cast-export-best-effort = La grabación contiene lo que mostró el servidor, nunca lo que usted escribió. El enmascarado es de mejor esfuerzo: un secreto de una forma que ninguna regla conoce no se enmascara. Lea un archivo enmascarado antes de compartirlo.
+ui-cast-export-best-effort = Lo que usted escribe no se graba como tal, pero todo lo que muestra el shell sí, incluido el eco de lo que escribe. El enmascarado es de mejor esfuerzo y trabaja sobre la salida bruta: un secreto de una forma que ninguna regla conoce, o cortado por códigos de control de pantalla, no se enmascara. Lea un archivo enmascarado antes de compartirlo.
 ui-cast-export-truncated = La grabación alcanzó su límite de tamaño y se detiene en ese punto.
 ui-cast-export-working = Preparando la grabación...
 ui-cast-export-mask = Enmascarar secretos
@@ -1499,7 +1500,8 @@ ui-cast-export-save-title = Guardar la grabación
 ui-cast-export-filter = asciinema v2 (*.cast)
 ui-status-cast-started = Grabando la sesión (.cast)...
 ui-status-cast-empty = La grabación estaba vacía, por lo que no se conservó.
-ui-status-cast-kept = Se conservó una grabación. Use "Exportar la última grabación" en el menú de una pestaña.
+ui-status-cast-kept = Se conservó la grabación de { $name }. Use "Exportar la última grabación" en el menú de una pestaña.
+ui-status-cast-cap = La grabación alcanzó su límite de tamaño y no toma nada más. Deténgala para exportar lo que contiene.
 ui-status-cast-saved = Grabación guardada en { $path } ({ $events ->
     [one] { $events } evento
    *[other] { $events } eventos

@@ -99,6 +99,30 @@ pub(crate) struct CastEvent {
     pub(crate) data: String,
 }
 
+/// What the server echoed is wiped from memory when the event goes.
+impl Drop for CastEvent {
+    fn drop(&mut self) {
+        self.data.zeroize();
+    }
+}
+
+/// A recording ready to be saved.
+pub struct CastFile {
+    /// The text of the file.
+    pub document: String,
+    /// The title the header holds, masked when the export was; the file name is made of it.
+    pub title: String,
+}
+
+/// The text of a file is never in a `Debug` output.
+impl std::fmt::Debug for CastFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CastFile")
+            .field("document_bytes", &self.document.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Why a masked export gave nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CastError {
@@ -147,9 +171,7 @@ impl std::fmt::Debug for CastRecorder {
 /// What the server echoed is wiped from memory when the recording goes.
 impl Drop for CastRecorder {
     fn drop(&mut self) {
-        for event in &mut self.events {
-            event.data.zeroize();
-        }
+        // The events wipe themselves.
         self.pending.zeroize();
     }
 }
@@ -216,30 +238,36 @@ impl CastRecorder {
         self.stopped = true;
     }
 
-    /// Adds a chunk of the server's output.
-    pub fn write_output(&mut self, bytes: &[u8]) {
+    /// Adds a chunk of the server's output. True when this chunk is the one that reached a
+    /// limit: the recording takes nothing more, and the caller says so once.
+    pub fn write_output(&mut self, bytes: &[u8]) -> bool {
         let elapsed = self.started.elapsed();
-        self.write_output_at(elapsed, bytes);
+        self.write_output_at(elapsed, bytes)
     }
 
-    /// Adds the terminal's new size.
-    pub fn write_resize(&mut self, cols: usize, rows: usize) {
+    /// Adds the terminal's new size. True when it reached a limit, as [`Self::write_output`].
+    pub fn write_resize(&mut self, cols: usize, rows: usize) -> bool {
         let elapsed = self.started.elapsed();
-        self.write_resize_at(elapsed, cols, rows);
+        self.write_resize_at(elapsed, cols, rows)
+    }
+
+    /// Marks the recording as cut short; true the first time.
+    fn cap(&mut self) -> bool {
+        !std::mem::replace(&mut self.truncated, true)
     }
 
     /// [`Self::write_output`] at `elapsed` since the start.
-    pub(crate) fn write_output_at(&mut self, elapsed: Duration, bytes: &[u8]) {
+    pub(crate) fn write_output_at(&mut self, elapsed: Duration, bytes: &[u8]) -> bool {
         if bytes.is_empty() || self.stopped || self.truncated {
-            return;
+            return false;
         }
         let Some(mut text) = self.decode(bytes) else {
-            return;
+            return false;
         };
         if self.events.len() >= self.max_events {
-            self.truncated = true;
-            return;
+            return self.cap();
         }
+        let mut reached = false;
         let room = self.max_bytes.saturating_sub(self.recorded_bytes);
         if text.len() > room {
             let mut cut = room;
@@ -247,25 +275,26 @@ impl CastRecorder {
                 cut -= 1;
             }
             text.truncate(cut);
-            self.truncated = true;
+            reached = self.cap();
         }
         if text.is_empty() {
-            return;
+            return reached;
         }
         self.recorded_bytes += text.len();
         self.push(elapsed, EventKind::Output, text);
+        reached
     }
 
     /// [`Self::write_resize`] at `elapsed` since the start.
-    pub(crate) fn write_resize_at(&mut self, elapsed: Duration, cols: usize, rows: usize) {
+    pub(crate) fn write_resize_at(&mut self, elapsed: Duration, cols: usize, rows: usize) -> bool {
         if cols == 0 || rows == 0 || self.stopped || self.truncated {
-            return;
+            return false;
         }
         if self.events.len() >= self.max_events {
-            self.truncated = true;
-            return;
+            return self.cap();
         }
         self.push(elapsed, EventKind::Resize, format!("{cols}x{rows}"));
+        false
     }
 
     /// Adds an event, its time never before the last one's.
@@ -310,55 +339,99 @@ impl CastRecorder {
     /// [`CastError`] when masking was asked and could not be done whole; nothing is returned
     /// then, never a partly masked file.
     pub fn serialize(&self, mask: bool) -> Result<String, CastError> {
-        let (events, title) = if mask {
-            crate::cast_redact::mask(&self.events, &self.title)?
+        self.to_file(mask).map(|file| file.document)
+    }
+
+    /// [`Self::serialize`] with the title the file holds.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::serialize`].
+    pub fn to_file(&self, mask: bool) -> Result<CastFile, CastError> {
+        let masked;
+        let (events, title): (&[CastEvent], &str) = if mask {
+            masked = crate::cast_redact::mask(&self.events, &self.title)?;
+            (&masked.0, &masked.1)
         } else {
-            (self.events.clone(), self.title.clone())
+            (&self.events, &self.title)
         };
+        let capacity = events
+            .iter()
+            .map(|event| event.data.len() + EVENT_OVERHEAD_BYTES)
+            .sum::<usize>()
+            + HEADER_OVERHEAD_BYTES
+            + title.len();
         let timestamp = self
             .started_at
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        let mut out = [
-            "{\"version\":",
-            &CAST_VERSION.to_string(),
-            ",\"width\":",
-            &self.cols.to_string(),
-            ",\"height\":",
-            &self.rows.to_string(),
-            ",\"timestamp\":",
-            &timestamp.to_string(),
-            ",\"env\":{\"TERM\":",
-            &json_string(TERM_VALUE),
-            "}",
-        ]
-        .concat();
+        let mut out = String::with_capacity(capacity);
+        out.push_str(
+            &[
+                "{\"version\":",
+                &CAST_VERSION.to_string(),
+                ",\"width\":",
+                &self.cols.to_string(),
+                ",\"height\":",
+                &self.rows.to_string(),
+                ",\"timestamp\":",
+                &timestamp.to_string(),
+                ",\"env\":{\"TERM\":",
+            ]
+            .concat(),
+        );
+        push_json_string(&mut out, TERM_VALUE);
+        out.push('}');
         if !title.trim().is_empty() {
-            out.push_str(&[",\"title\":", &json_string(&title)].concat());
+            out.push_str(",\"title\":");
+            push_json_string(&mut out, title);
         }
         out.push_str("}\n");
-        for event in &events {
-            out.push_str(
-                &[
-                    "[",
-                    &seconds(event.at),
-                    ",",
-                    &json_string(event.kind.code()),
-                    ",",
-                    &json_string(&event.data),
-                    "]\n",
-                ]
-                .concat(),
-            );
+        for event in events {
+            out.push('[');
+            out.push_str(&seconds(event.at));
+            out.push(',');
+            push_json_string(&mut out, event.kind.code());
+            out.push(',');
+            push_json_string(&mut out, &event.data);
+            out.push_str("]\n");
         }
-        Ok(out)
+        Ok(CastFile {
+            document: out,
+            title: title.to_owned(),
+        })
     }
 }
 
-/// `text` as a JSON string, its quotes included; control characters are escaped, so a line of
-/// the file is always one event.
-fn json_string(text: &str) -> String {
-    serde_json::to_string(text).unwrap_or_else(|_| String::from("\"\""))
+/// Bytes a line takes besides its text: the brackets, the time, the type, the commas.
+const EVENT_OVERHEAD_BYTES: usize = 32;
+
+/// Bytes the header takes besides the title.
+const HEADER_OVERHEAD_BYTES: usize = 160;
+
+/// Appends `text` to `out` as a JSON string, its quotes included, written in place so no copy of
+/// it is left behind: control characters are escaped, so a line of the file is always one event.
+fn push_json_string(out: &mut String, text: &str) {
+    out.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            control if u32::from(control) < 0x20 => {
+                out.push_str("\\u00");
+                for digit in [u32::from(control) >> 4, u32::from(control) & 0xF] {
+                    out.push(char::from_digit(digit, 16).unwrap_or('0'));
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('"');
 }
 
 /// `at` in seconds to the microsecond, without trailing zeros, as the C# `0.######`.

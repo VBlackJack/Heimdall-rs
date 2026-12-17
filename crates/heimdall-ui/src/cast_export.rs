@@ -24,8 +24,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use heimdall_app::{
-    CastChoice, CastEffect, CastExport, CastMessage, CastNotice, CastSaved, CastStage,
-    Message as AppMessage,
+    CastChoice, CastDocument, CastEffect, CastExport, CastMessage, CastNotice, CastSaved,
+    CastStage, Message as AppMessage,
 };
 use heimdall_core::cast::CAST_EXTENSION;
 use heimdall_core::tools::private_file::write_private;
@@ -89,14 +89,14 @@ pub fn run(effect: CastEffect, main: Option<window::Id>) -> Task<Message> {
             mask,
         } => Task::future(async move {
             let serialized = tokio::task::spawn_blocking(move || {
-                recorder.serialize(mask).map(zeroize::Zeroizing::new)
+                recorder.to_file(mask).map(|file| CastDocument {
+                    text: Arc::new(zeroize::Zeroizing::new(file.document)),
+                    title: file.title,
+                })
             })
             .await;
             Message::App(AppMessage::Cast(match serialized {
-                Ok(outcome) => CastMessage::Serialized {
-                    run,
-                    outcome: outcome.map(Arc::new),
-                },
+                Ok(outcome) => CastMessage::Serialized { run, outcome },
                 Err(_) => CastMessage::SerializeFailed { run },
             }))
         }),
@@ -183,7 +183,8 @@ pub fn notice_text(notice: &CastNotice) -> String {
     match notice {
         CastNotice::Started => fl!("ui-status-cast-started"),
         CastNotice::EmptyNotKept => fl!("ui-status-cast-empty"),
-        CastNotice::Kept => fl!("ui-status-cast-kept"),
+        CastNotice::Kept(name) => fl!("ui-status-cast-kept", name = name.as_str()),
+        CastNotice::CapReached => fl!("ui-status-cast-cap"),
         CastNotice::Saved { path, events } => {
             fl!(
                 "ui-status-cast-saved",

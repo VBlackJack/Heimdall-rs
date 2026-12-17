@@ -175,7 +175,7 @@ pub use broadcast::BroadcastMessage;
 pub use bulk_edit::{BulkField, BulkRefusal};
 pub use bulk_password::{BulkPasswordRefusal, BulkPasswordSkips, bulk_password_refusal};
 pub use cast_recording::{
-    CastChoice, CastEffect, CastExport, CastMessage, CastNotice, CastSaved, CastStage,
+    CastChoice, CastDocument, CastEffect, CastExport, CastMessage, CastNotice, CastSaved, CastStage,
 };
 pub use citrix_import::CitrixImportOutcome;
 pub use command_capture::{
@@ -3641,6 +3641,8 @@ pub struct App {
     kept_cast: Option<cast_recording::KeptCast>,
     /// The numbers of the recordings kept and of the serializations asked.
     cast_serial: u64,
+    /// The recording being saved, back in the slot if its file is not written.
+    cast_saving: Option<cast_recording::KeptCast>,
     cast_run: u64,
     /// The folder the connection history is written in, when the window has one.
     connection_history: Option<PathBuf>,
@@ -3771,6 +3773,7 @@ impl App {
             transcript_lines: None,
             kept_cast: None,
             cast_serial: 0,
+            cast_saving: None,
             cast_run: 0,
             connection_history: None,
             broadcast: broadcast::Broadcast::default(),
@@ -4437,7 +4440,6 @@ impl App {
             }) => effects = self.sudo_mode_off(tab),
             // "Don't restore": answered, the snapshot goes.
             Some(Dialog::RestoreSessions(_)) => self.forget_snapshot(),
-            Some(Dialog::CastExport(export)) => self.cast_export_dismissed(&export),
             // Closed: the sweep stops, its probes and programs with it.
             Some(Dialog::NetworkScan(_)) => {
                 self.dialog = None;
@@ -5089,11 +5091,15 @@ impl App {
         }
         // The grid follows the drawing at once; the server is told after, coalesced.
         let grid = tab.terminal.resize(grid);
-        if let Some(cast) = tab.cast.as_mut() {
-            cast.write_resize(grid.cols, grid.rows);
-        }
+        let capped = tab
+            .cast
+            .as_mut()
+            .is_some_and(|cast| cast.write_resize(grid.cols, grid.rows));
         if let Some(sink) = &tab.sink {
             let _ = sink.resize(terminal_size(grid, Some(cell)));
+        }
+        if capped {
+            self.tell(Notice::Cast(CastNotice::CapReached));
         }
         Vec::new()
     }

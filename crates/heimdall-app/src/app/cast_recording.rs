@@ -25,10 +25,11 @@
 //! The recording can hold what the server echoed, so it is never written until it is
 //! exported, never logged, and wiped when dropped.
 //!
-//! Deliberate differences from the C#: a recording that was serialized stays kept until the
-//! file is saved, so a refused masking, a failed write or a cancelled save dialog does not
-//! lose it; and a recording too long for the masking rules to read whole is refused masked
-//! (the C# masks the part it reads).
+//! Deliberate differences from the C#: a recording just stopped goes to the slot of the last one
+//! only when it is not saved (a refused masking, a failed write, a cancelled save dialog), so
+//! it is not lost and the one kept before is not replaced before the answer; and a recording
+//! too long for the masking rules to read whole is refused masked (the C# masks the part it
+//! reads).
 
 use std::sync::Arc;
 
@@ -64,8 +65,8 @@ pub enum CastMessage {
     Serialized {
         /// The serialization's number.
         run: u64,
-        /// The file's text, or why there is none.
-        outcome: Result<Arc<Zeroizing<String>>, CastError>,
+        /// The file, or why there is none.
+        outcome: Result<CastDocument, CastError>,
     },
     /// A serialization could not run at all (its thread failed).
     SerializeFailed {
@@ -96,6 +97,16 @@ impl std::fmt::Debug for CastMessage {
             Self::Saved { serial, outcome } => write!(f, "Saved({serial}, {outcome:?})"),
         }
     }
+}
+
+/// A file ready to be saved: its text, kept out of any `Debug` output and wiped when the last
+/// holder goes, and the title its header holds, from which the file's name is made.
+#[derive(Clone)]
+pub struct CastDocument {
+    /// The text of the file.
+    pub text: Arc<Zeroizing<String>>,
+    /// The title it holds, masked when the export was.
+    pub title: String,
 }
 
 /// How saving the file ended.
@@ -157,8 +168,11 @@ pub enum CastNotice {
     Started,
     /// A recording without an event was not kept.
     EmptyNotKept,
-    /// A recording was kept to be exported later.
-    Kept,
+    /// The recording of this session was kept to be exported later; when several were closed
+    /// together it is the last one, the one the slot holds.
+    Kept(String),
+    /// The recording reached its size limit and takes nothing more.
+    CapReached,
     /// A recording was saved here, with this many events.
     Saved {
         /// Where.
@@ -288,16 +302,20 @@ impl App {
         self.finish_cast(recorder, name);
     }
 
-    /// A recording that is over: asked about when nothing else is, else kept.
+    /// A recording that is over: asked about when nothing else is, else kept. A recording
+    /// just stopped does not take the place of the last one kept before the user has
+    /// answered: it goes there only if it is not saved.
     fn finish_cast(&mut self, mut recorder: CastRecorder, name: String) {
         recorder.stop();
         if !recorder.has_events() {
             self.tell(Notice::Cast(CastNotice::EmptyNotKept));
             return;
         }
-        let kept = self.keep_cast_quietly(recorder, name);
+        let kept = self.new_kept_cast(recorder, name);
         if self.dialog.is_some() {
-            self.tell(Notice::Cast(CastNotice::Kept));
+            let name = kept.name.clone();
+            self.kept_cast = Some(kept);
+            self.tell(Notice::Cast(CastNotice::Kept(name)));
             return;
         }
         self.ask_cast_export(&kept, false);
@@ -311,20 +329,20 @@ impl App {
             self.tell(Notice::Cast(CastNotice::EmptyNotKept));
             return;
         }
-        self.keep_cast_quietly(recorder, name);
-        self.tell(Notice::Cast(CastNotice::Kept));
+        let kept = self.new_kept_cast(recorder, name);
+        let name = kept.name.clone();
+        self.kept_cast = Some(kept);
+        self.tell(Notice::Cast(CastNotice::Kept(name)));
     }
 
-    /// Puts a stopped recording in the slot of the last one.
-    fn keep_cast_quietly(&mut self, recorder: CastRecorder, name: String) -> KeptCast {
+    /// A stopped recording with its number, in no slot yet.
+    fn new_kept_cast(&mut self, recorder: CastRecorder, name: String) -> KeptCast {
         self.cast_serial += 1;
-        let kept = KeptCast {
+        KeptCast {
             serial: self.cast_serial,
             name,
             recorder: Arc::new(recorder),
-        };
-        self.kept_cast = Some(kept.clone());
-        kept
+        }
     }
 
     /// After `tab_id`'s connection moved on: a recording of a session no longer connected is
@@ -344,9 +362,19 @@ impl App {
 
     /// Adds `bytes`, output of `tab_id`, to its recording.
     pub(super) fn record_cast(&mut self, tab_id: TabId, bytes: &[u8]) {
-        if let Some(cast) = self.tab_mut(tab_id).and_then(|tab| tab.cast.as_mut()) {
-            cast.write_output(bytes);
+        let reached = self
+            .tab_mut(tab_id)
+            .and_then(|tab| tab.cast.as_mut())
+            .is_some_and(|cast| cast.write_output(bytes));
+        if reached {
+            self.tell(Notice::Cast(CastNotice::CapReached));
         }
+    }
+
+    /// Whether `tab`'s recording stopped taking events at a limit.
+    #[must_use]
+    pub fn cast_capped(tab: &Tab) -> bool {
+        tab.cast.as_ref().is_some_and(CastRecorder::was_truncated)
     }
 
     /// Opens the export of the last recording kept, when no other dialog is open.
@@ -370,20 +398,6 @@ impl App {
             run: 0,
             recorder: Arc::clone(&kept.recorder),
         })));
-    }
-
-    /// The dialog closed without an answer: a recording just stopped is discarded, as the C#
-    /// words it; the last one kept stays.
-    pub(super) fn cast_export_dismissed(&mut self, export: &CastExport) {
-        if !export.from_kept
-            && export.stage == CastStage::Asking
-            && self
-                .kept_cast
-                .as_ref()
-                .is_some_and(|kept| kept.serial == export.serial)
-        {
-            self.kept_cast = None;
-        }
     }
 
     /// Enter in the dialog: the default answer, which masks.
@@ -411,11 +425,11 @@ impl App {
     }
 
     /// The file's text is ready: where to save it is asked. A refusal or a failure is said and
-    /// the recording stays kept.
+    /// the recording is kept.
     fn cast_serialized(
         &mut self,
         run: u64,
-        outcome: Option<Result<Arc<Zeroizing<String>>, CastError>>,
+        outcome: Option<Result<CastDocument, CastError>>,
     ) -> Vec<Effect> {
         let Some(Dialog::CastExport(export)) = &self.dialog else {
             return Vec::new();
@@ -423,35 +437,50 @@ impl App {
         if export.run != run {
             return Vec::new();
         }
-        let (serial, events, name) = (export.serial, export.events, export.name.clone());
+        let kept = KeptCast {
+            serial: export.serial,
+            name: export.name.clone(),
+            recorder: Arc::clone(&export.recorder),
+        };
+        let (events, from_kept) = (export.events, export.from_kept);
         self.dialog = None;
-        match outcome {
-            Some(Ok(document)) => vec![Effect::Cast(CastEffect::Save {
-                serial,
-                file_name: heimdall_core::cast::export_file_name(
-                    &name,
-                    std::time::SystemTime::now(),
-                ),
-                document,
-                events,
-            })],
-            Some(Err(CastError::Refused { rule })) => {
-                self.tell(Notice::Cast(CastNotice::Refused(rule)));
-                Vec::new()
+        let notice = match outcome {
+            Some(Ok(document)) => {
+                let serial = kept.serial;
+                // Back in the slot if the file is not written.
+                self.cast_saving = Some(kept);
+                return vec![Effect::Cast(CastEffect::Save {
+                    serial,
+                    file_name: heimdall_core::cast::export_file_name(
+                        &document.title,
+                        std::time::SystemTime::now(),
+                    ),
+                    document: document.text,
+                    events,
+                })];
             }
-            Some(Err(CastError::TooLarge)) => {
-                self.tell(Notice::Cast(CastNotice::TooLarge));
-                Vec::new()
-            }
-            None => {
-                self.tell(Notice::Cast(CastNotice::NotPrepared));
-                Vec::new()
-            }
+            Some(Err(CastError::Refused { rule })) => CastNotice::Refused(rule),
+            Some(Err(CastError::TooLarge)) => CastNotice::TooLarge,
+            None => CastNotice::NotPrepared,
+        };
+        if !from_kept {
+            self.kept_cast = Some(kept);
         }
+        self.tell(Notice::Cast(notice));
+        Vec::new()
     }
 
     /// The save is over: a file written clears the recording kept; anything else leaves it.
     fn cast_saved(&mut self, serial: u64, outcome: CastSaved) {
+        let saving = self
+            .cast_saving
+            .take()
+            .filter(|saving| saving.serial == serial);
+        if !matches!(outcome, CastSaved::Written { .. })
+            && let Some(saving) = saving
+        {
+            self.kept_cast = Some(saving);
+        }
         match outcome {
             CastSaved::Written { path, events } => {
                 if self

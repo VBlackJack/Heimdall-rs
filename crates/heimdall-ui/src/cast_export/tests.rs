@@ -74,11 +74,39 @@ fn every_notice_has_words_that_carry_what_they_report() {
     for notice in [
         CastNotice::Started,
         CastNotice::EmptyNotKept,
-        CastNotice::Kept,
+        CastNotice::Kept("web".to_owned()),
+        CastNotice::CapReached,
         CastNotice::SaveCancelled,
         CastNotice::TooLarge,
         CastNotice::NotPrepared,
     ] {
         assert!(!said(notice.clone()).is_empty(), "{notice:?}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn the_file_is_restricted_to_the_user_the_administrators_and_system() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("session.cast");
+    write(&path, "x", 1);
+    let listed = std::process::Command::new("icacls")
+        .arg(&path)
+        .output()
+        .expect("icacls runs");
+    let acl = String::from_utf8_lossy(&listed.stdout).to_lowercase();
+    // The names are the system's language; what does not depend on it: exactly three
+    // entries (the user, the administrators, the system), none inherited.
+    let entries = acl.matches(":(").count();
+    assert_eq!(entries, 3, "{acl}");
+    assert!(!acl.contains("(i)"), "inherited entry in {acl}");
+    // Nobody else, in English: not Everyone, not Users, not Authenticated Users.
+    for broad in [
+        "everyone",
+        "\\users:",
+        "authenticated users",
+        "tout le monde",
+    ] {
+        assert!(!acl.contains(broad), "{broad} in {acl}");
     }
 }

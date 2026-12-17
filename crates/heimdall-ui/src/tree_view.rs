@@ -1523,8 +1523,9 @@ pub enum CastEntry {
     Absent,
     /// Record session, offered when it can start now.
     Start(bool),
-    /// Stop the recording and export it.
-    Stop,
+    /// Stop the recording and export it; true when it already stopped taking events at its
+    /// size limit.
+    Stop(bool),
 }
 
 /// What the menu of a Files entry needs to know of its tab.
@@ -2479,8 +2480,12 @@ fn terminal_entries<'a>(state: &TabMenuState) -> Vec<Element<'a, Message>> {
             fl!("ui-tab-menu-start-cast"),
             can.then(|| AppMessage::Cast(CastMessage::Start(tab))),
         )),
-        CastEntry::Stop => entries.push(entry(
-            fl!("ui-tab-menu-stop-cast"),
+        CastEntry::Stop(capped) => entries.push(entry(
+            if capped {
+                fl!("ui-tab-menu-stop-cast-capped")
+            } else {
+                fl!("ui-tab-menu-stop-cast")
+            },
             Some(AppMessage::Cast(CastMessage::Stop(tab))),
         )),
     }

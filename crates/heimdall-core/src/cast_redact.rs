@@ -30,23 +30,54 @@
 //! Fail closed: a rule that runs out of time, or a text longer than the rules read whole,
 //! gives an error and no file.
 
+use std::time::Duration;
+
+use zeroize::Zeroizing;
+
 use crate::cast::{CastError, CastEvent, EventKind};
-use crate::redaction::{self, MAX_INPUT_BYTES, RedactionError, RedactionOptions};
+use crate::redaction::{self, MAX_INPUT_BYTES, RULE_TIME_BUDGET, RedactionError, RedactionOptions};
 
 /// The first and last of the private use characters tried as the separator of two events: one
 /// that no event holds is taken.
 const SEPARATOR_FIRST: u32 = 0xE000;
 const SEPARATOR_LAST: u32 = 0xF8FF;
 
+/// How many private use characters there are to take a separator from.
+const SEPARATOR_COUNT: usize = (SEPARATOR_LAST - SEPARATOR_FIRST + 1) as usize;
+
+/// What the rules are given: the text they read at most, and the time of each rule. A seam
+/// for the tests; the export uses [`Limits::SHIPPED`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Limits {
+    pub(crate) max_bytes: usize,
+    pub(crate) budget: Duration,
+}
+
+impl Limits {
+    pub(crate) const SHIPPED: Self = Self {
+        max_bytes: MAX_INPUT_BYTES,
+        budget: RULE_TIME_BUDGET,
+    };
+}
+
 /// `events` and `title` with their secrets masked.
 pub(crate) fn mask(
     events: &[CastEvent],
     title: &str,
 ) -> Result<(Vec<CastEvent>, String), CastError> {
+    mask_with(events, title, Limits::SHIPPED)
+}
+
+/// [`mask`] with the limits given.
+pub(crate) fn mask_with(
+    events: &[CastEvent],
+    title: &str,
+    limits: Limits,
+) -> Result<(Vec<CastEvent>, String), CastError> {
     let title = if title.is_empty() {
         String::new()
     } else {
-        masked_text(title)?
+        masked_text(title, limits)?.to_string()
     };
     let outputs: Vec<usize> = events
         .iter()
@@ -61,26 +92,27 @@ pub(crate) fn mask(
         .iter()
         .map(|index| events[*index].data.as_str())
         .collect();
-    let whole: String = pieces.concat();
-    if whole.len() > MAX_INPUT_BYTES {
+    let whole: Zeroizing<String> = Zeroizing::new(pieces.concat());
+    if whole.len() > limits.max_bytes {
         return Err(CastError::TooLarge);
     }
-    let target = masked_text(&whole)?;
-    let masked_pieces = match per_event(&pieces, &target)? {
+    let target = masked_text(&whole, limits)?;
+    let mut masked_pieces = match per_event(&pieces, &target, limits)? {
         Some(parts) => parts,
-        None => collapsed(&pieces, &target),
+        None => collapsed(&pieces, &whole, &target),
     };
     // Put back at the events' places; a piece left empty is no event.
     let mut result = Vec::with_capacity(events.len());
     let mut next = 0;
     for (index, event) in events.iter().enumerate() {
         if outputs.get(next) == Some(&index) {
-            let data = masked_pieces[next].clone();
+            let data = std::mem::take(&mut *masked_pieces[next]);
             next += 1;
             if !data.is_empty() {
                 result.push(CastEvent {
+                    at: event.at,
+                    kind: event.kind,
                     data,
-                    ..event.clone()
                 });
             }
         } else {
@@ -88,58 +120,96 @@ pub(crate) fn mask(
         }
     }
     // Nothing is trusted that is not the text of the masking.
-    let emitted: String = result
+    let emitted_parts: Vec<&str> = result
         .iter()
         .filter(|event| event.kind == EventKind::Output)
         .map(|event| event.data.as_str())
         .collect();
-    if emitted != target {
+    if !joins_to(&emitted_parts, &target) {
         return Ok((single(events, &target), title));
     }
     Ok((result, title))
 }
 
-/// The text masked, whole.
-fn masked_text(text: &str) -> Result<String, CastError> {
-    match redaction::redact(text, RedactionOptions::default()) {
-        Ok(redacted) if redacted.truncated => Err(CastError::TooLarge),
-        Ok(redacted) => Ok(redacted.text),
+/// Whether `parts` put together are `target`, without putting them together.
+fn joins_to<S: AsRef<str>>(parts: &[S], target: &str) -> bool {
+    let mut rest = target;
+    for part in parts {
+        match rest.strip_prefix(part.as_ref()) {
+            Some(after) => rest = after,
+            None => return false,
+        }
+    }
+    rest.is_empty()
+}
+
+/// The text masked, and whether the engine had to cut it.
+fn redact_text(text: &str, limits: Limits) -> Result<(Zeroizing<String>, bool), CastError> {
+    match redaction::redact_with_limits(
+        text,
+        RedactionOptions::default(),
+        limits.max_bytes,
+        limits.budget,
+    ) {
+        Ok(mut redacted) => {
+            let masked = Zeroizing::new(std::mem::take(&mut redacted.text));
+            Ok((masked, redacted.truncated))
+        }
         Err(RedactionError::Timeout { rule }) => Err(CastError::Refused { rule }),
     }
 }
 
+/// The text masked, whole.
+fn masked_text(text: &str, limits: Limits) -> Result<Zeroizing<String>, CastError> {
+    match redact_text(text, limits)? {
+        (_, true) => Err(CastError::TooLarge),
+        (masked, false) => Ok(masked),
+    }
+}
+
 /// Each piece masked on its own, when that gives `target` put together.
-fn per_event(pieces: &[&str], target: &str) -> Result<Option<Vec<String>>, CastError> {
+fn per_event(
+    pieces: &[&str],
+    target: &str,
+    limits: Limits,
+) -> Result<Option<Vec<Zeroizing<String>>>, CastError> {
     let Some(separator) = free_separator(pieces) else {
         return Ok(None);
     };
-    let joined = pieces.join(&separator.to_string());
-    let masked = match redaction::redact(&joined, RedactionOptions::default()) {
-        Ok(redacted) if redacted.truncated => return Ok(None),
-        Ok(redacted) => redacted.text,
-        Err(RedactionError::Timeout { rule }) => return Err(CastError::Refused { rule }),
-    };
-    let parts: Vec<String> = masked.split(separator).map(str::to_owned).collect();
-    if parts.len() == pieces.len() && parts.concat() == target {
+    let joined = Zeroizing::new(pieces.join(&separator.to_string()));
+    let (masked, truncated) = redact_text(&joined, limits)?;
+    if truncated {
+        return Ok(None);
+    }
+    let parts: Vec<Zeroizing<String>> = masked
+        .split(separator)
+        .map(|part| Zeroizing::new(part.to_owned()))
+        .collect();
+    if parts.len() == pieces.len() && joins_to(&parts, target) {
         Ok(Some(parts))
     } else {
         Ok(None)
     }
 }
 
-/// A character none of the pieces holds.
+/// A character none of the pieces holds, found in one pass over the pieces.
 fn free_separator(pieces: &[&str]) -> Option<char> {
-    (SEPARATOR_FIRST..=SEPARATOR_LAST)
-        .filter_map(char::from_u32)
-        .find(|candidate| !pieces.iter().any(|piece| piece.contains(*candidate)))
+    let mut present = vec![false; SEPARATOR_COUNT];
+    for character in pieces.iter().flat_map(|piece| piece.chars()) {
+        let code = u32::from(character);
+        if (SEPARATOR_FIRST..=SEPARATOR_LAST).contains(&code) {
+            present[(code - SEPARATOR_FIRST) as usize] = true;
+        }
+    }
+    let free = present.iter().position(|taken| !taken)?;
+    char::from_u32(SEPARATOR_FIRST + u32::try_from(free).ok()?)
 }
 
 /// The pieces with the ones the masking changed replaced by one: what the masking gave from
 /// the first to the last of them, in the first's place.
-fn collapsed(pieces: &[&str], target: &str) -> Vec<String> {
-    let whole: String = pieces.concat();
-    let prefix = common_prefix(&whole, target);
-    let suffix = common_suffix(&whole, target).min(target.len().saturating_sub(prefix));
+fn collapsed(pieces: &[&str], whole: &str, target: &str) -> Vec<Zeroizing<String>> {
+    let prefix = common_prefix(whole, target);
+    let suffix = common_suffix(whole, target).min(target.len().saturating_sub(prefix));
     // Whole pieces that stay as they were: those inside the prefix, those inside the suffix.
     let mut kept_head = 0;
     let mut head_bytes = 0;
@@ -162,11 +232,11 @@ fn collapsed(pieces: &[&str], target: &str) -> Vec<String> {
     let mut result = Vec::with_capacity(pieces.len());
     for (index, piece) in pieces.iter().enumerate() {
         if index < kept_head || index >= pieces.len() - kept_tail {
-            result.push((*piece).to_owned());
+            result.push(Zeroizing::new((*piece).to_owned()));
         } else if index == kept_head {
-            result.push(middle.to_owned());
+            result.push(Zeroizing::new(middle.to_owned()));
         } else {
-            result.push(String::new());
+            result.push(Zeroizing::new(String::new()));
         }
     }
     result

@@ -262,6 +262,13 @@ fn the_file_is_named_after_the_session_and_the_time() {
 
 // The masked export.
 
+/// The engine's masking of the whole text.
+fn redacted(whole: &str) -> String {
+    crate::redaction::redact(whole, crate::redaction::RedactionOptions::default())
+        .expect("masks")
+        .text
+}
+
 fn masked(cast: &CastRecorder) -> String {
     cast.serialize(true).expect("masks")
 }
@@ -319,6 +326,8 @@ fn a_secret_cut_between_two_reads_is_not_left_in_either() {
         assert!(!file.contains(a) || a.len() < 4, "cut {cut}: {file}");
         assert!(!file.contains(b) || b.len() < 4, "cut {cut}: {file}");
         let text = output_of(&file);
+        let whole = format!("before {TOKEN} after\r\ntail\r\n");
+        assert_eq!(text, redacted(&whole), "cut {cut}");
         assert!(text.contains("[masked:github-token]"), "cut {cut}: {text}");
         assert!(text.starts_with("before "), "cut {cut}");
         assert!(text.ends_with(" after\r\ntail\r\n"), "cut {cut}");
@@ -437,4 +446,97 @@ fn a_masked_export_is_idempotent() {
     let mut again = recorder();
     again.write_output_at(ms(1), once.as_bytes());
     assert_eq!(output_of(&masked(&again)), once);
+}
+
+#[test]
+fn a_secret_split_over_four_reads_is_masked_whole() {
+    let len = TOKEN.len();
+    let whole = format!("before {TOKEN} after\r\n");
+    let expected = redacted(&whole);
+    for first in (1..len).step_by(5) {
+        for second in ((first + 1)..len).step_by(7) {
+            for third in ((second + 1)..len).step_by(6) {
+                let mut cast = recorder();
+                cast.write_output_at(ms(1), format!("before {}", &TOKEN[..first]).as_bytes());
+                cast.write_output_at(ms(2), &TOKEN.as_bytes()[first..second]);
+                cast.write_output_at(ms(3), &TOKEN.as_bytes()[second..third]);
+                cast.write_output_at(ms(4), format!("{} after\r\n", &TOKEN[third..]).as_bytes());
+                let file = masked(&cast);
+                assert_eq!(output_of(&file), expected, "cuts {first} {second} {third}");
+                assert!(!file.contains(&TOKEN[8..]), "cuts {first} {second} {third}");
+            }
+        }
+    }
+}
+
+#[test]
+fn known_limitation_a_secret_with_a_display_code_inside_it_is_not_masked() {
+    // The masking reads the raw output: a token a program colours in the middle is two
+    // pieces to the rules. The lab note of this limitation is in the export dialog; stripping
+    // the control codes before masking is a later follow-up.
+    let (a, b) = TOKEN.split_at(12);
+    let mut cast = recorder();
+    cast.write_output_at(ms(1), format!("token {a}\x1b[1m{b}\r\n").as_bytes());
+    let file = masked(&cast);
+    assert!(output_of(&file).contains(a), "documented: not masked");
+}
+
+#[test]
+fn a_rule_out_of_time_refuses_the_masked_export() {
+    let mut cast = recorder();
+    cast.write_output_at(ms(1), format!("token {TOKEN}\r\n").as_bytes());
+    let limits = crate::cast_redact::Limits {
+        max_bytes: crate::redaction::MAX_INPUT_BYTES,
+        budget: Duration::ZERO,
+    };
+    let result = crate::cast_redact::mask_with(&cast.events, "", limits);
+    assert!(matches!(result, Err(CastError::Refused { .. })));
+    // A title is masked under the same budget.
+    let titled = crate::cast_redact::mask_with(&[], "a title", limits);
+    assert!(matches!(titled, Err(CastError::Refused { .. })));
+}
+
+#[test]
+fn a_masking_that_grows_the_text_past_the_cap_is_refused_not_cut() {
+    let text = "password=abcdefgh12\n";
+    let mut cast = recorder();
+    cast.write_output_at(ms(1), text.as_bytes());
+    let limits = crate::cast_redact::Limits {
+        max_bytes: text.len(),
+        budget: crate::redaction::RULE_TIME_BUDGET,
+    };
+    let result = crate::cast_redact::mask_with(&cast.events, "", limits);
+    assert!(
+        matches!(result, Err(CastError::TooLarge)),
+        "{:?}",
+        result.map(|r| r.1)
+    );
+}
+
+#[test]
+fn the_cap_is_reported_once_and_only_by_the_write_that_reached_it() {
+    let mut cast = CastRecorder::with_limits(80, 24, "", 4, 100);
+    assert!(!cast.write_output_at(ms(1), b"ab"));
+    assert!(cast.write_output_at(ms(2), b"cdef"), "reached here");
+    assert!(!cast.write_output_at(ms(3), b"more"), "said once");
+    assert!(!cast.write_resize_at(ms(4), 5, 5));
+    let mut events = CastRecorder::with_limits(80, 24, "", 1000, 1);
+    assert!(!events.write_output_at(ms(1), b"a"));
+    assert!(events.write_resize_at(ms(2), 5, 5));
+    assert!(!events.write_resize_at(ms(3), 6, 6));
+}
+
+#[test]
+fn the_file_name_comes_from_the_title_the_header_holds() {
+    let mut cast = CastRecorder::new(80, 24, &format!("deploy {TOKEN}"));
+    cast.write_output_at(ms(1), b"x");
+    let file = cast.to_file(true).expect("masks");
+    assert!(!file.title.contains(TOKEN));
+    assert!(!export_file_name(&file.title, UNIX_EPOCH).contains(TOKEN));
+    assert!(
+        cast.to_file(false)
+            .expect("serializes")
+            .title
+            .contains(TOKEN)
+    );
 }
