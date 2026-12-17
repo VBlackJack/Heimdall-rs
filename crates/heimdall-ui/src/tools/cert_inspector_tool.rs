@@ -163,6 +163,9 @@ pub struct CertInspectorPane {
     results: Vec<CertInspectionSummary>,
     /// The ports whose certificate could not be read, and why.
     failures: Vec<(u16, ProbeError)>,
+    /// Whether the TLS Auditor may be opened, as the C# `ToolContext.IsToolAvailable` says:
+    /// its link is left out when its pack is off or forbidden.
+    audit_available: bool,
 }
 
 impl Default for CertInspectorPane {
@@ -178,7 +181,15 @@ impl Default for CertInspectorPane {
             notice: None,
             results: Vec::new(),
             failures: Vec::new(),
+            audit_available: true,
         }
+    }
+}
+
+impl CertInspectorPane {
+    /// Tells whether the TLS Auditor may be opened from a legacy certificate's warning.
+    pub fn set_audit_available(&mut self, available: bool) {
+        self.audit_available = available;
     }
 }
 
@@ -523,7 +534,11 @@ impl CertInspectorPane {
         }
 
         for r in &self.results {
-            body = body.push(certificate_card(r, &self.inspected_host));
+            body = body.push(certificate_card(
+                r,
+                &self.inspected_host,
+                self.audit_available,
+            ));
         }
 
         super::content_column(body)
@@ -583,33 +598,39 @@ fn legacy_banner<'a>(
     r: &CertInspectionSummary,
     cipher_suite: &str,
     host: &str,
+    audit_available: bool,
 ) -> Element<'a, Message> {
-    container(
-        column![
-            text(fl!(
-                "ui-tool-cert-legacy-title",
-                version = r.tls_version.as_str(),
-                cipher = cipher_suite
-            ))
-            .size(font_size::BODY)
-            .style(styles::warning_text),
-            text(fl!("ui-tool-cert-legacy-warning")).size(font_size::BODY),
-            super::action_button(
-                fl!("ui-tool-cert-legacy-audit"),
-                false,
-                Some(audit_message(host, r.port)),
-            ),
-        ]
-        .spacing(spacing::SM),
-    )
-    .padding(spacing::MD)
-    .width(Length::Fill)
-    .style(styles::warning_badge)
-    .into()
+    let mut banner = column![
+        text(fl!(
+            "ui-tool-cert-legacy-title",
+            version = r.tls_version.as_str(),
+            cipher = cipher_suite
+        ))
+        .size(font_size::BODY)
+        .style(styles::warning_text),
+        text(fl!("ui-tool-cert-legacy-warning")).size(font_size::BODY),
+    ]
+    .spacing(spacing::SM);
+    if audit_available {
+        banner = banner.push(super::action_button(
+            fl!("ui-tool-cert-legacy-audit"),
+            false,
+            Some(audit_message(host, r.port)),
+        ));
+    }
+    container(banner)
+        .padding(spacing::MD)
+        .width(Length::Fill)
+        .style(styles::warning_badge)
+        .into()
 }
 
 /// The card of one port's certificate, read from `host`.
-fn certificate_card<'a>(r: &CertInspectionSummary, host: &str) -> Element<'a, Message> {
+fn certificate_card<'a>(
+    r: &CertInspectionSummary,
+    host: &str,
+    audit_available: bool,
+) -> Element<'a, Message> {
     let status_badge = match r.expiration_status {
         CertExpirationStatus::Valid => badge(fl!("ui-tool-cert-status-valid"), good(r)),
         CertExpirationStatus::Warning => {
@@ -676,7 +697,12 @@ fn certificate_card<'a>(r: &CertInspectionSummary, host: &str) -> Element<'a, Me
 
     let mut card = column![header_row].spacing(spacing::MD);
     if let Some(legacy) = &r.legacy {
-        card = card.push(legacy_banner(r, &legacy.cipher_suite, host));
+        card = card.push(legacy_banner(
+            r,
+            &legacy.cipher_suite,
+            host,
+            audit_available,
+        ));
     }
     container(card.push(details))
         .padding(spacing::MD)
