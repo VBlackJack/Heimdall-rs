@@ -68,6 +68,7 @@ mod network_interfaces_tool;
 mod network_run;
 mod notes_tool;
 mod open_ports_tool;
+pub mod packs;
 mod password_tool;
 mod ping_tool;
 mod placement_bar;
@@ -1239,6 +1240,13 @@ impl ToolPanes {
         for state in self.panes.values_mut() {
             if state.tool.route_support() != RouteSupport::NotOffered {
                 state.route.set_gateways(gateways.clone());
+            }
+        }
+        // Whether the TLS Auditor may be opened from a legacy certificate's warning.
+        let audit = app.tool_available(ToolId::TlsAudit);
+        for state in self.panes.values_mut() {
+            if let Pane::Cert(pane) = &mut state.pane {
+                pane.set_audit_available(audit);
             }
         }
         // The terminals a command can be sent to, as the core offers them now.
