@@ -24,7 +24,7 @@ mod common;
 use std::path::Path;
 
 use heimdall_app::tools::ToolId;
-use heimdall_app::{App, AppConfig};
+use heimdall_app::{App, AppConfig, Message as AppMessage};
 use heimdall_core::tools::ssh_server_audit::{KexInitSnapshot, evaluate};
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
@@ -40,7 +40,7 @@ const WINDOW: Size = Size::new(1200.0, 900.0);
 const FIRST_RUN: u64 = 1;
 
 fn app(dir: &Path) -> App {
-    App::new(AppConfig {
+    let mut app = App::new(AppConfig {
         profiles_file: dir.join("profiles.toml"),
         known_hosts: dir.join("known_hosts"),
         legacy_dir: None,
@@ -48,7 +48,14 @@ fn app(dir: &Path) -> App {
         initial_grid: GridSize { cols: 80, rows: 24 },
         files_start: dir.to_owned(),
         system_credentials: heimdall_app::SystemCredentials::memory(),
-    })
+    });
+    // A machine that sets a policy must not change what a test sees.
+    app.set_pack_policy(heimdall_core::tool_packs::PackPolicy::none());
+    // The SSH server audit is in the Audit pack, off on a fresh install.
+    let _ = app.update(AppMessage::Settings(
+        heimdall_app::SettingsMessage::ToolPack(heimdall_core::tool_packs::ToolPack::Audit, true),
+    ));
+    app
 }
 
 fn simulator(shell: &Shell) -> common::Drawn<'_> {
