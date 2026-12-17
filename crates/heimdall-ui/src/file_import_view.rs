@@ -137,7 +137,10 @@ pub fn question(pending: &PendingImport) -> (String, String, String) {
     let count = pending.count();
     let body = if pending.folders_only() {
         // C# ConfirmImportEmptyFoldersMessage: no session to import, only folders to create.
-        fl!("ui-import-file-confirm-folders", count = pending.folders.len())
+        fl!(
+            "ui-import-file-confirm-folders",
+            count = pending.folders.len()
+        )
     } else if pending.kind == FileKind::MobaXterm {
         fl!("ui-import-file-confirm-mobaxterm", count = count)
     } else {

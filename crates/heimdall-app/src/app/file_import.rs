@@ -254,9 +254,7 @@ impl App {
         let stored_credentials =
             (pending.kind == FileKind::MobaXterm).then_some(pending.stored_credentials);
         let warnings = pending.warnings.clone();
-        if let Some(mut summary) =
-            self.merge_import_in(pending.report, &pending.folders, &[])
-        {
+        if let Some(mut summary) = self.merge_import_in(pending.report, &pending.folders, &[]) {
             summary.warnings = warnings;
             summary.stored_credentials = stored_credentials;
             self.dialog = Some(Dialog::ImportDone(summary));

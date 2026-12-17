@@ -942,7 +942,11 @@ async fn downloads_keep_the_modification_time_the_server_listed() {
             .and_then(|file| file.set_modified(listed))
             .expect("dated")
     };
-    let modified = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).expect("time");
+    let modified = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .expect("time")
+    };
 
     // One file: the time the plan listed rides on the request.
     let single = dir.path().join("single");
@@ -999,8 +1003,13 @@ async fn downloads_keep_the_modification_time_the_server_listed() {
         events.last(),
         Some(&TransferEvent::Finished(TransferState::Done))
     );
-    assert_eq!(modified(&dir.path().join("folder-copy").join("old")), listed);
-    assert!(modified(&dir.path().join("folder-copy")) > SystemTime::now() - Duration::from_secs(3600));
+    assert_eq!(
+        modified(&dir.path().join("folder-copy").join("old")),
+        listed
+    );
+    assert!(
+        modified(&dir.path().join("folder-copy")) > SystemTime::now() - Duration::from_secs(3600)
+    );
 }
 
 #[tokio::test]
