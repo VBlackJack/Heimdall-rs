@@ -733,6 +733,13 @@ pub fn files_error(error: &FilesError) -> String {
         FilesError::SudoFailed => fl!("ui-files-error-sudo-failed"),
         FilesError::SudoProtected => fl!("ui-files-error-sudo-protected"),
         FilesError::ChangedSinceConfirmed => fl!("ui-files-error-changed-since-confirmed"),
+        FilesError::SudoPathLink => fl!("ui-files-error-sudo-path-link"),
+        FilesError::SudoHardLink => fl!("ui-files-error-sudo-hard-link"),
+        FilesError::SudoSpecialFile => fl!("ui-files-error-sudo-special-file"),
+        FilesError::SudoMountPoint => fl!("ui-files-error-sudo-mount-point"),
+        FilesError::SudoChangedDuring => fl!("ui-files-error-sudo-changed-during"),
+        FilesError::SudoIncompleteContent => fl!("ui-files-error-sudo-incomplete"),
+        FilesError::SudoPinFailed => fl!("ui-files-error-sudo-pin-failed"),
         FilesError::PasteIntoItself { name } => {
             fl!("ui-files-error-paste-into-itself", name = name.as_str())
         }

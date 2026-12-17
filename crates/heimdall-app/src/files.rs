@@ -1180,6 +1180,24 @@ pub enum FilesError {
     /// Not deleted: the entry changed on the server since the delete was confirmed, or is
     /// gone; it was left as it is.
     ChangedSinceConfirmed,
+    /// Nothing ran as root on this entry: a symbolic link on the way to it is not trusted (not
+    /// owned by root or by the account, or in a folder others can write to).
+    SudoPathLink,
+    /// Nothing ran as root on this file: it has another hard link, in a folder others can
+    /// write to.
+    SudoHardLink,
+    /// Nothing ran as root on this entry: a pipe, a socket or a device.
+    SudoSpecialFile,
+    /// Not deleted as root: the entry is a mount point, or a folder holding one.
+    SudoMountPoint,
+    /// Nothing was changed as root: a folder on the way or the entry itself was swapped while
+    /// the script checked it.
+    SudoChangedDuring,
+    /// Nothing was replaced as root: the content reached the server incomplete or with extra
+    /// data; the file was left as it is.
+    SudoIncompleteContent,
+    /// Nothing ran as root on this file: the server would not link it for the check.
+    SudoPinFailed,
     /// A folder pasted into itself or one of its own folders.
     PasteIntoItself {
         /// The folder's name, made safe.

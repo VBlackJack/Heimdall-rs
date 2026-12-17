@@ -208,6 +208,32 @@ fn the_files_text_is_never_shown_in_a_log() {
 }
 
 #[test]
+fn a_parsed_file_is_never_shown_in_a_log() {
+    let parsed = heimdall_core::import::openssh::parse("Host secret-name\n", None);
+    let message = Message::Sessions(SessionsMessage::Parsed(Ok(parsed)));
+    assert!(!format!("{message:?}").contains("secret-name"));
+}
+
+#[test]
+fn a_parsed_file_is_previewed_and_its_failure_is_said() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let parsed = heimdall_core::import::openssh::parse(CONFIG, None);
+    app.update(Message::Sessions(SessionsMessage::Parsed(Ok(parsed))));
+    let Some(Dialog::SessionsPreview(preview)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!(preview.rows.len(), 2);
+    app.update(Message::Sessions(SessionsMessage::Parsed(Err(
+        "config: denied".to_owned(),
+    ))));
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::SessionsUnreadable { detail, source: SessionsSource::OpenSsh }) if detail == "config: denied"
+    ));
+}
+
+#[test]
 fn a_file_that_only_says_what_it_left_out_is_previewed() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
