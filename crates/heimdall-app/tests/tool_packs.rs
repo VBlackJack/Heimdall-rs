@@ -80,11 +80,11 @@ fn every_ported_tool_has_the_pack_the_csharp_registry_gives_it() {
     assert_eq!(count(ToolPack::Core), 2);
     assert_eq!(count(ToolPack::Essentials), 26);
     assert_eq!(count(ToolPack::NetworkDiagnostics), 15);
-    assert_eq!(count(ToolPack::Administration), 5);
+    assert_eq!(count(ToolPack::Administration), 6);
     assert_eq!(count(ToolPack::Audit), 9);
     assert_eq!(
         ToolId::ALL.len(),
-        2 + 26 + 15 + 5 + 9,
+        2 + 26 + 15 + 6 + 9,
         "each tool is in exactly one pack"
     );
     assert_eq!(ToolId::Notes.pack(), ToolPack::Core);
@@ -94,6 +94,9 @@ fn every_ported_tool_has_the_pack_the_csharp_registry_gives_it() {
     assert_eq!(ToolId::DnsSec.pack(), ToolPack::NetworkDiagnostics);
     assert_eq!(ToolId::SshAudit.pack(), ToolPack::Essentials);
     assert_eq!(ToolId::Diagram.pack(), ToolPack::Administration);
+    // The authorized_keys manager is a server-list dialog in C# (no registry entry): it is
+    // grouped with the administration tools.
+    assert_eq!(ToolId::AuthorizedKeys.pack(), ToolPack::Administration);
     assert_eq!(ToolId::WakeOnLan.pack(), ToolPack::NetworkDiagnostics);
 }
 
