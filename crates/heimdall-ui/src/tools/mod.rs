@@ -68,6 +68,7 @@ mod network_interfaces_tool;
 mod network_run;
 mod notes_tool;
 mod open_ports_tool;
+pub mod packs;
 mod password_tool;
 mod ping_tool;
 mod placement_bar;

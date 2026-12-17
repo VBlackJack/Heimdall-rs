@@ -503,7 +503,8 @@ fn the_tools_are_found_with_the_sessions_a_command_word_first() {
     );
     // "tools" lists every one, by category.
     let all = lines(&app, "Tools");
-    assert_eq!(all.len(), ToolId::ALL.len());
+    // The audit pack is off on a fresh install, and its tools are not offered.
+    assert_eq!(all.len(), app.available_tools().len());
     assert_eq!(
         all[0],
         (

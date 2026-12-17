@@ -39,6 +39,9 @@ pub struct ToolEntryForm {
     pub host: String,
     /// The folder the entry is filed in.
     pub folder: Option<String>,
+    /// The tools the list leaves out because their pack is switched off or forbidden; none
+    /// by default, so that the list holds every tool.
+    pub unavailable: Vec<ToolId>,
 }
 
 /// What the picker is told.
@@ -56,9 +59,14 @@ impl App {
     /// Opens the picker, the host prefilled with the selected session's as the C# does.
     pub(super) fn new_tool_entry(&mut self, folder: Option<String>) {
         let host = self.tool_target_host().unwrap_or_default();
+        let unavailable = ToolId::ALL
+            .into_iter()
+            .filter(|tool| !self.tool_available(*tool))
+            .collect();
         self.dialog = Some(Dialog::AddTool(Box::new(ToolEntryForm {
             host,
             folder,
+            unavailable,
             ..ToolEntryForm::default()
         })));
     }

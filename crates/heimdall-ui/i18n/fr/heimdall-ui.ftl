@@ -1023,6 +1023,8 @@ ui-profile-path-session-web = Console web dans le navigateur
 ui-profile-path-client-web-tunnel = Tunnel local sur une adresse à lui en 127.x.x.x, sur un port choisi par le système
 ui-status-web-opened = Console web { $name } ouverte dans le navigateur.
 ui-status-tool-unknown = L'outil { $tool } n'est pas disponible dans cette version.
+ui-status-tool-pack-off = Les outils du pack { $pack } sont désactivés. Activez le pack dans les Paramètres, sous Packs d'outils.
+ui-status-tool-pack-policy = Les outils du pack { $pack } sont interdits sur cet ordinateur par la politique de votre organisation.
 ui-status-web-opened-through = Console web { $name } ouverte dans le navigateur par le tunnel de la passerelle SSH sur le port { $port }. Le navigateur nomme le tunnel, pas la console : un avertissement sur le nom du certificat est attendu.
 ui-status-web-invalid-address = L'hôte, le port et le chemin de ce profil ne forment pas une adresse web. Modifiez le profil : le champ hôte prend seulement un nom ou une adresse, sans http:// ni chemin.
 ui-status-web-not-loopback = Le tunnel n'écoutait pas sur l'adresse de bouclage de cet ordinateur : le navigateur n'a pas été ouvert.
@@ -2638,6 +2640,11 @@ ui-tools-category-security = Sécurité
 ui-tools-category-encoding = Encodage et format
 ui-tools-category-system = Système
 ui-tools-category-external = Externe
+ui-tools-hidden-matches =
+    { $count ->
+        [one] { $count } outil correspondant est masqué car son pack est désactivé ou interdit. Voir les Paramètres, sous Packs d'outils.
+       *[other] { $count } outils correspondants sont masqués car leur pack est désactivé ou interdit. Voir les Paramètres, sous Packs d'outils.
+    }
 ui-tool-help-tooltip = Afficher l'aide
 ui-tool-help-close = Fermer
 ui-tool-copy-tooltip = Copier dans le presse-papiers
@@ -5903,6 +5910,23 @@ ui-shortcuts-reopen-closed-tab = Rouvrir les onglets de la dernière fermeture
 ## status bar, as the C# "External Tools".
 ui-external-tools-title = Outils externes
 ui-external-tools-description = Programmes lancés pour une session depuis son menu, le menu de son onglet et la connexion rapide. Les variables ci-dessous sont remplacées par les valeurs de la session, chacune dans son propre argument.
+ui-settings-tool-packs = Packs d'outils
+ui-settings-tool-pack-core = Noyau
+ui-settings-tool-pack-essentials = Essentiels
+ui-settings-tool-pack-essentials-hint = Convertisseurs, générateurs et vérificateurs qui fonctionnent hors ligne sur cet ordinateur : encodeurs, hachages, calculatrices, générateurs de mots de passe et de clés, audits de mots de passe et de clés SSH, recherche de CVE.
+ui-settings-tool-pack-network-diagnostics = Diagnostics réseau
+ui-settings-tool-pack-network-diagnostics-hint = Ping, DNS, WHOIS, traceroute, en-têtes HTTP, certificats, table ARP, contrôle de sécurité DNS et diagnostics similaires.
+ui-settings-tool-pack-administration = Administration
+ui-settings-tool-pack-administration-hint = Visionneuse de journaux, fichier hosts, tâches cron et planifiées, services Windows, éditeur de diagrammes.
+ui-settings-tool-pack-audit = Audit et reconnaissance
+ui-settings-tool-pack-audit-hint = Scanner de ports, lecteur de bannières, explorateur SNMP, testeur de pare-feu, cartographie réseau, audit TLS, énumérateur SMB, liste d'identifiants par défaut, audit SecNumCloud.
+ui-settings-tool-pack-audit-warning = Ces outils sondent ou énumèrent des cibles. Ne les utilisez que là où vous y êtes autorisé.
+ui-settings-tool-pack-count =
+    { $count ->
+        [one] { $count } outil
+       *[other] { $count } outils
+    }
+ui-settings-tool-pack-policy = Défini par la politique de votre organisation : ce pack ne peut pas être activé ici. Adressez-vous à la personne qui gère cet ordinateur.
 ui-external-tools-empty = Aucun outil externe pour l'instant.
 ui-external-tools-row = { $name } - { $program }
 ui-external-tools-add = Ajouter

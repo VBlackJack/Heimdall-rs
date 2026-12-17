@@ -49,7 +49,7 @@ const WINDOW: Size = Size::new(1200.0, 760.0);
 const SNAPSHOT_VARIABLE: &str = "HEIMDALL_SNAPSHOT_DIR";
 
 fn app(dir: &Path) -> App {
-    App::new(AppConfig {
+    let mut app = App::new(AppConfig {
         profiles_file: dir.join("profiles.toml"),
         known_hosts: dir.join("known_hosts"),
         legacy_dir: None,
@@ -57,7 +57,12 @@ fn app(dir: &Path) -> App {
         initial_grid: GridSize { cols: 80, rows: 24 },
         files_start: dir.to_owned(),
         system_credentials: heimdall_app::SystemCredentials::memory(),
-    })
+    });
+    // The audit pack is off on a fresh install; these tests draw every tool.
+    let _ = app.update(AppMessage::Settings(
+        heimdall_app::SettingsMessage::ToolPack(heimdall_core::tool_packs::ToolPack::Audit, true),
+    ));
+    app
 }
 
 fn settings() -> Settings {
@@ -322,7 +327,8 @@ fn the_tools_page_shows_its_sections_and_cards_and_pins_a_tool() {
         ui.find("SECURITY").expect("category");
         ui.find("ENCODING & FORMAT").expect("category");
         ui.find("SYSTEM").expect("category");
-        ui.find(format!("{} tools", ToolId::ALL.len()))
+        // The audit pack is off on a fresh install: its tools are neither listed nor counted.
+        ui.find(format!("{} tools", shell.app().available_tools().len()))
             .expect("count");
         ui.find("UUID/GUID generator with multiple format options")
             .expect("description");
@@ -339,7 +345,7 @@ fn the_tools_page_shows_its_sections_and_cards_and_pins_a_tool() {
     let sections = catalog::page_sections(shell.app(), "");
     assert_eq!(sections.favorites, Some(vec![ToolId::Base64]));
     assert_eq!(sections.recent, Some(vec![ToolId::Uuid]));
-    assert_eq!(sections.count, ToolId::ALL.len());
+    assert_eq!(sections.count, shell.app().available_tools().len());
     snapshot(&shell, "tools-page.png");
     {
         let mut ui = simulator(&shell);
@@ -1006,7 +1012,7 @@ fn a_card_is_as_tall_as_the_csharp_one_with_its_description_on_one_line() {
     let mut shell = Shell::with_app(app(dir.path()));
     let _ = shell.update(Message::Navigate(Destination::Tools));
     let mut ui = simulator(&shell);
-    for tool in ToolId::ALL {
+    for tool in shell.app().available_tools() {
         let card = ui.find(catalog::card_id(tool)).expect("card").bounds();
         assert!(
             (card.width - catalog::CARD_WIDTH).abs() < 0.5,
