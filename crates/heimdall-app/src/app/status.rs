@@ -178,6 +178,14 @@ pub enum Notice {
     PortCopied(u16),
     /// A favorite could not be saved, as the C# says it.
     FavoriteSaveFailed,
+    /// A tool was refused because its pack is switched off, or forbidden by the
+    /// organisation's policy (`by_policy`), as the C# says why in the status bar.
+    ToolPackRefused {
+        /// The pack the tool belongs to.
+        pack: heimdall_core::tool_packs::ToolPack,
+        /// Forbidden by the machine policy rather than switched off by the user.
+        by_policy: bool,
+    },
     /// The port of this many profiles was set at once.
     BulkPortUpdated(usize),
     /// The port set at once was every profile's already.
