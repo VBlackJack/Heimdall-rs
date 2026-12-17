@@ -534,6 +534,11 @@ ui-import-file-confirm-mobaxterm = { $count ->
 }
 ui-import-file-button = Importer
 ui-import-file-nothing = Aucune session trouvée dans le fichier sélectionné.
+ui-import-file-folders-created = { $count ->
+    [one] { $count } dossier vide créé.
+   *[other] { $count } dossiers vides créés.
+}
+ui-import-file-too-many-folders = Le fichier contient plus de dossiers que Heimdall n'en crée depuis un seul fichier : seuls les { $limit } premiers ont été conservés.
 ui-import-file-unreadable = Le fichier n'a pas pu être lu : { $detail }
 ui-import-file-encrypted = Le fichier est entièrement chiffré. Déchiffrez-le d'abord dans mRemoteNG (Fichier > Enregistrer sous, sans chiffrement).
 ui-import-mobaxterm-unresolved-variable = Session "{ $session }" : la variable [{ $name }] n'a pas de valeur, son identifiant a donc été conservé tel quel. Définissez-la dans Paramètres > Variables MobaXterm puis importez à nouveau.

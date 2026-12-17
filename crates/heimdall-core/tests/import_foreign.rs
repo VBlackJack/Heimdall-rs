@@ -273,6 +273,28 @@ fn mremoteng_containers_are_kept_in_file_order_empty_ones_included() {
 }
 
 #[test]
+fn a_file_of_fifty_thousand_folders_keeps_the_first_ten_thousand_and_says_so() {
+    use std::fmt::Write as _;
+    use std::time::{Duration, Instant};
+
+    let mut file = String::from("<Connections Name=\"C\" ConfVersion=\"2.6\">");
+    for index in 0..50_000 {
+        let _ = write!(file, "<Node Name=\"f{index}\" Type=\"Container\"/>");
+    }
+    file.push_str("<Node Name=\"h\" Hostname=\"h.lab\"/></Connections>");
+    let started = Instant::now();
+    let parsed = mremoteng::parse(&file);
+    assert!(started.elapsed() < Duration::from_secs(20), "not quadratic");
+    assert_eq!(parsed.containers.len(), 10_000);
+    assert_eq!(parsed.containers[0], "f0");
+    assert_eq!(
+        parsed.warnings,
+        [FileWarning::TooManyFolders { limit: 10_000 }]
+    );
+    assert_eq!(parsed.servers.len(), 1, "the sessions are all kept");
+}
+
+#[test]
 fn an_mremoteng_file_encrypted_whole_a_dtd_and_broken_xml_are_said() {
     let parsed = mremoteng::parse(
         r#"<Connections FullFileEncryption="true"><Node Name="a" Hostname="a" /></Connections>"#,

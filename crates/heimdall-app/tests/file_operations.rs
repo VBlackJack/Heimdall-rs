@@ -843,7 +843,6 @@ async fn a_transfer_ends_on_its_full_count_and_a_cancel_is_not_a_failure() {
         folder: false,
         steps: Vec::new(),
         left_out: 0,
-        modified: None,
         cancel,
     };
 
@@ -903,7 +902,6 @@ async fn a_folder_with_a_link_ends_incomplete() {
         folder: true,
         steps,
         left_out: plan.left_out(0),
-        modified: None,
         cancel: CancellationToken::new(),
     };
     let events: Vec<TransferEvent> = common::step(transfer_events(request).collect()).await;
@@ -916,99 +914,6 @@ async fn a_folder_with_a_link_ends_incomplete() {
     assert_eq!(
         std::fs::read(dir.path().join("copy").join("kept")).expect("copied"),
         b"kept"
-    );
-}
-
-/// C# e570a398: downloaded files, alone or in a folder, are dated as the server lists them.
-#[cfg(unix)]
-#[tokio::test]
-async fn downloads_keep_the_modification_time_the_server_listed() {
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-    use heimdall_app::files::{TransferEvent, TransferRequest, TransferState, transfer_events};
-    use tokio_stream::StreamExt as _;
-    use tokio_util::sync::CancellationToken;
-
-    let Some((_server, client)) = common::start().await else {
-        return;
-    };
-    let client = RemoteSession::Sftp(client);
-    let dir = tempfile::tempdir().expect("dir");
-    let listed = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let date = |path: &Path| {
-        std::fs::File::options()
-            .write(true)
-            .open(path)
-            .and_then(|file| file.set_modified(listed))
-            .expect("dated");
-    };
-    let modified = |path: &Path| {
-        std::fs::metadata(path)
-            .and_then(|m| m.modified())
-            .expect("time")
-    };
-
-    // One file: the time the plan listed rides on the request.
-    let single = dir.path().join("single");
-    std::fs::write(&single, b"one").expect("file");
-    let request = TransferRequest {
-        client: client.clone(),
-        direction: Direction::Download,
-        remote: common::remote(&single),
-        local: dir.path().join("single-copy"),
-        replace: false,
-        folder: false,
-        steps: Vec::new(),
-        left_out: 0,
-        modified: Some(listed),
-        cancel: CancellationToken::new(),
-    };
-    let events: Vec<TransferEvent> = common::step(transfer_events(request).collect()).await;
-    assert_eq!(
-        events.last(),
-        Some(&TransferEvent::Finished(TransferState::Done))
-    );
-    assert_eq!(modified(&dir.path().join("single-copy")), listed);
-
-    // A folder: each file takes the time it was listed with, the folder keeps its own.
-    let folder = dir.path().join("folder");
-    std::fs::create_dir(&folder).expect("folder");
-    std::fs::write(folder.join("old"), b"old").expect("file");
-    date(&folder.join("old"));
-    let root = heimdall_files::Root {
-        remote: common::remote(&folder),
-        local: dir.path().join("folder-copy"),
-        kind: Kind::Folder,
-        stamp: heimdall_files::Stamp::default(),
-    };
-    let plan =
-        common::step(client.plan_download(std::slice::from_ref(&root), &CancellationToken::new()))
-            .await
-            .expect("planned");
-    let steps = plan.resolve(&[]).expect("resolved").remove(0);
-    let request = TransferRequest {
-        client,
-        direction: Direction::Download,
-        remote: root.remote,
-        local: root.local,
-        replace: false,
-        folder: true,
-        steps,
-        left_out: plan.left_out(0),
-        modified: None,
-        cancel: CancellationToken::new(),
-    };
-    let events: Vec<TransferEvent> = common::step(transfer_events(request).collect()).await;
-    assert_eq!(
-        events.last(),
-        Some(&TransferEvent::Finished(TransferState::Done))
-    );
-    assert_eq!(
-        modified(&dir.path().join("folder-copy").join("old")),
-        listed
-    );
-    assert!(
-        modified(&dir.path().join("folder-copy")) > SystemTime::now() - Duration::from_secs(3600)
     );
 }
 

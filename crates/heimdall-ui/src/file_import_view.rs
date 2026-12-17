@@ -163,6 +163,14 @@ pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {
                 fl!("ui-import-file-unreadable", detail = detail.as_str())
             }
             FileWarning::FullyEncrypted => fl!("ui-import-file-encrypted"),
+            FileWarning::TooManyFolders { limit } => {
+                let limit: usize = *limit;
+                fl!("ui-import-file-too-many-folders", limit = limit)
+            }
+            FileWarning::EmptyFoldersCreated { count } => {
+                let count: usize = *count;
+                fl!("ui-import-file-folders-created", count = count)
+            }
             FileWarning::UnresolvedVariable { session, name } => fl!(
                 "ui-import-mobaxterm-unresolved-variable",
                 session = session.as_str(),

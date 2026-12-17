@@ -34,6 +34,9 @@ const PLACEHOLDER_ID: &str = "foreign-";
 /// The key of a session's SSH gateway in its C# fields.
 pub const GATEWAY_ID_KEY: &str = "sshGatewayId";
 
+/// How many folders one file may create: a hostile file cannot fill the store with them.
+pub const MAX_FOLDERS_PER_FILE: usize = 10_000;
+
 /// Something a whole file says, beyond its sessions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileWarning {
@@ -116,6 +119,18 @@ pub enum FileWarning {
         folder: String,
         /// The jump host, as written.
         host: String,
+    },
+    /// An `mRemoteNG` file holds more folders than are kept: only the first `limit`, in the
+    /// file's order, are created; the sessions are all imported.
+    TooManyFolders {
+        /// How many folders are kept.
+        limit: usize,
+    },
+    /// Empty folders the import created: said in the summary, as the C#
+    /// `ImportEmptyFoldersCreated`.
+    EmptyFoldersCreated {
+        /// How many.
+        count: usize,
     },
     /// A `MobaXterm` session goes through a proxy Heimdall does not use: not imported, since a
     /// direct connection would go around it (`MobaXtermImporter.cs:318-326`).

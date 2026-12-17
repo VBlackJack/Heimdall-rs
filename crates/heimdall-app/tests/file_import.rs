@@ -186,6 +186,14 @@ fn an_mremoteng_file_of_empty_folders_asks_then_creates_them_in_file_order() {
     app.update(Message::ConfirmDialog);
     assert!(app.profiles().is_empty());
     assert_eq!(app.folder_paths(), ["Alpha", "Zed", "Zed/In"]);
+    // C# ImportEmptyFoldersCreated: the folders made are counted.
+    let Some(Dialog::ImportDone(summary)) = &app.dialog else {
+        panic!("not done: {:?}", app.dialog);
+    };
+    assert_eq!(
+        summary.warnings,
+        [FileWarning::EmptyFoldersCreated { count: 3 }]
+    );
 
     // Again: every folder is there, nothing is left to ask about.
     read(
@@ -215,6 +223,14 @@ fn an_mremoteng_empty_folder_is_kept_beside_the_sessions_of_the_file() {
     app.update(Message::ConfirmDialog);
     assert_eq!(app.profiles().len(), 1);
     assert_eq!(app.folder_paths(), ["Lab", "Lab/Spare"]);
+    // Lab came with its session: only Spare is counted.
+    let Some(Dialog::ImportDone(summary)) = &app.dialog else {
+        panic!("not done: {:?}", app.dialog);
+    };
+    assert_eq!(
+        summary.warnings,
+        [FileWarning::EmptyFoldersCreated { count: 1 }]
+    );
 }
 
 #[test]

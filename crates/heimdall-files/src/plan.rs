@@ -106,8 +106,6 @@ pub struct Ready {
     pub kind: Kind,
     /// Replace what is there; only when the user chose so.
     pub replace: bool,
-    /// The time of modification the server listed, kept on a downloaded file.
-    pub modified: Option<SystemTime>,
 }
 
 /// A selection's transfer, planned and checked, waiting for the user's answers.
@@ -218,7 +216,6 @@ impl Plan {
                     local,
                     kind: step.kind,
                     replace,
-                    modified: step.stamp.modified,
                 });
             }
         }
@@ -342,12 +339,6 @@ impl RemoteSession {
                         progress(before + n);
                     })
                     .await
-                    .inspect(|_| {
-                        // C# e570a398: the copy is dated as the server lists the file.
-                        if let Some(listed) = step.modified {
-                            let _ = crate::keep_server_time(&step.local, listed, SystemTime::now());
-                        }
-                    })
                 }
                 (Kind::File, false) => {
                     self.upload(&step.local, &step.remote, step.replace, cancel, |n| {

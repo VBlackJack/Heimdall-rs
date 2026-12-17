@@ -29,7 +29,6 @@
 //! reads anything but a regular file.
 
 pub mod conflict;
-mod downloaded_time;
 mod ftp;
 mod log_id;
 mod plan;
@@ -47,7 +46,6 @@ use heimdall_sftp::tree::{self, TreeError};
 use heimdall_sftp::{DirEntry, SftpClient, SftpError};
 use tokio_util::sync::CancellationToken;
 
-pub use downloaded_time::keep_server_time;
 pub use ftp::{FtpClient, FtpConnectError, FtpSecurity, FtpTarget};
 pub use heimdall_sftp::RemotePath;
 pub use heimdall_sftp::local_name::{LocalName, LocalNameError, Rules};

@@ -26,10 +26,12 @@
 //! and the C# reads protocol, port, user and domain; here the RDP settings and the RD
 //! Gateway read are inherited too, so a session never goes around a gateway its folder sets.
 
+use std::collections::HashSet;
+
 use roxmltree::{Document, Node};
 use serde_json::{Map, Value};
 
-use super::foreign::{FileWarning, Parsed, set_text};
+use super::foreign::{FileWarning, MAX_FOLDERS_PER_FILE, Parsed, set_text};
 use crate::folder;
 
 /// `mRemoteNG`'s protocol names and the C# `ConnectionType` each maps to; an absent protocol
@@ -94,11 +96,12 @@ pub fn parse(text: &str) -> Parsed {
         parsed.warnings.push(FileWarning::FullyEncrypted);
         return parsed;
     }
-    nodes(root, "", &mut parsed);
+    nodes(root, "", &mut parsed, &mut HashSet::new());
     parsed
 }
 
-fn nodes(parent: Node<'_, '_>, group: &str, parsed: &mut Parsed) {
+/// `seen` holds the lowercase path of every folder kept, so a repeat is found in constant time.
+fn nodes(parent: Node<'_, '_>, group: &str, parsed: &mut Parsed, seen: &mut HashSet<String>) {
     for node in parent
         .children()
         .filter(|node| node.tag_name().name() == "Node")
@@ -113,15 +116,18 @@ fn nodes(parent: Node<'_, '_>, group: &str, parsed: &mut Parsed) {
             };
             // C# #825: a folder without a session is kept too, once, in the file's order.
             let canonical = folder::normal(&path);
-            if !canonical.is_empty()
-                && !parsed
-                    .containers
-                    .iter()
-                    .any(|known| folder::same_folder(known, &canonical))
-            {
-                parsed.containers.push(canonical);
+            if !canonical.is_empty() && seen.insert(canonical.to_lowercase()) {
+                if parsed.containers.len() < MAX_FOLDERS_PER_FILE {
+                    parsed.containers.push(canonical);
+                } else if !parsed.warnings.contains(&FileWarning::TooManyFolders {
+                    limit: MAX_FOLDERS_PER_FILE,
+                }) {
+                    parsed.warnings.push(FileWarning::TooManyFolders {
+                        limit: MAX_FOLDERS_PER_FILE,
+                    });
+                }
             }
-            nodes(node, &path, parsed);
+            nodes(node, &path, parsed, seen);
         } else if kind.eq_ignore_ascii_case("Connection")
             && let Some(fields) = connection(node, group)
         {

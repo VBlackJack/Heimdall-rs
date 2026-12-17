@@ -2244,7 +2244,6 @@ impl App {
                         folder: false,
                         steps: Vec::new(),
                         left_out: 0,
-                        modified: step.modified,
                         cancel: CancellationToken::new(),
                     }
                 }
@@ -2262,7 +2261,6 @@ impl App {
                         folder: true,
                         steps,
                         left_out: plan.left_out(index),
-                        modified: None,
                         cancel: CancellationToken::new(),
                     }
                 }

@@ -567,7 +567,6 @@ async fn upload(app: &App, tab: TabId, client: RemoteSession, local: &Path, remo
         folder: false,
         steps: Vec::new(),
         left_out: 0,
-        modified: None,
         cancel: tokio_util::sync::CancellationToken::new(),
     };
     let effect = Effect::Transfer {

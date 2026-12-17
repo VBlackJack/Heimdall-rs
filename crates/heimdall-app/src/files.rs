@@ -1817,8 +1817,6 @@ pub struct TransferRequest {
     pub steps: Vec<Ready>,
     /// Entries the folder's plan left out: links, special files, unusable names.
     pub left_out: usize,
-    /// The modification time the server listed for a downloaded file, which the copy keeps.
-    pub modified: Option<SystemTime>,
     /// Stops it.
     pub cancel: CancellationToken,
 }
@@ -1972,16 +1970,6 @@ pub fn transfer_events(request: TransferRequest) -> ReceiverStream<TransferEvent
             };
             match result {
                 Ok(bytes) => {
-                    // C# e570a398: a downloaded file is dated as the server lists it.
-                    if let (Direction::Download, Some(listed)) =
-                        (request.direction, request.modified)
-                    {
-                        let _ = heimdall_files::keep_server_time(
-                            &request.local,
-                            listed,
-                            SystemTime::now(),
-                        );
-                    }
                     let _ = events.send(TransferEvent::Progress(bytes)).await;
                     TransferState::Done
                 }

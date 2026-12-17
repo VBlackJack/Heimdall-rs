@@ -109,6 +109,24 @@ fn group(store: &ProfileStore, id: &str) -> Option<String> {
 }
 
 #[test]
+fn many_folders_are_added_at_once_each_new_one_counted_whatever_its_case() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut store = store(dir.path());
+    let kept = store.add_folders(&[
+        "prod".to_owned(),
+        "Prod/Web".to_owned(),
+        "New".to_owned(),
+        "NEW".to_owned(),
+        "New/Deep/Er".to_owned(),
+        "New/deep".to_owned(),
+        String::new(),
+    ]);
+    // `prod` and `Prod/Web` are there already; `NEW` and `New/deep` repeat what the file made.
+    assert_eq!(kept, 2);
+    assert!(store.folder_paths().contains(&"New/Deep/Er".to_owned()));
+}
+
+#[test]
 fn every_folder_on_the_way_is_known_and_an_empty_one_is_kept_across_a_save() {
     let dir = tempfile::tempdir().expect("dir");
     let mut store = store(dir.path());
