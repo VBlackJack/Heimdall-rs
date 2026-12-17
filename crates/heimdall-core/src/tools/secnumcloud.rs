@@ -370,6 +370,251 @@ pub fn endpoint_status(findings: usize, tested: usize, total: usize) -> AuditSta
     }
 }
 
+// ── SSH host keys (CRY-04) ───────────────────────────────────────────
+
+/// The smallest RSA host key ANSSI accepts for SSH (C# `MinRsaHostKeyBits`).
+pub const MIN_RSA_HOST_KEY_BITS: u32 = 2048;
+
+/// The SSH port: an open service on it is checked as SSH whatever it announces.
+pub const SSH_PORT: u16 = 22;
+
+/// The start of an SSH identification banner (RFC 4253, section 4.2).
+const SSH_BANNER_PREFIX: &str = "SSH-";
+
+/// The host key algorithms the C# `SshServerAuditEngine` rates insecure: DSA and the SHA-1
+/// RSA signature, each with its certificate form. CRY-04 fails a server advertising one.
+const INSECURE_SSH_HOST_KEYS: [&str; 4] = [
+    "ssh-dss",
+    "ssh-dss-cert-v01@openssh.com",
+    "ssh-rsa",
+    "ssh-rsa-cert-v01@openssh.com",
+];
+
+/// Whether an open port is SSH: port 22, a service named `ssh`, or an SSH banner (C#
+/// `IsSshService`), so an SSH server on another port is checked too.
+#[must_use]
+pub fn is_ssh_service(service: &DiscoveredService) -> bool {
+    service.is_open
+        && (service.port == SSH_PORT
+            || service
+                .service_name
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case("ssh"))
+            || service
+                .banner
+                .as_deref()
+                .is_some_and(|banner| banner.starts_with(SSH_BANNER_PREFIX)))
+}
+
+/// Whether a host key algorithm name is an RSA one (`ssh-rsa`, `rsa-sha2-*`, certificates
+/// included), whose key size CRY-04 then reads.
+#[must_use]
+pub fn is_rsa_host_key_algorithm(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("ssh-rsa") || lower.starts_with("rsa-sha2-")
+}
+
+/// The advertised host key algorithms that are DSA or SHA-1 RSA, in the order the server
+/// lists them (C# `SshServerAuditEngine`, host key category, rating insecure).
+#[must_use]
+pub fn insecure_ssh_host_keys(advertised: &[String]) -> Vec<String> {
+    advertised
+        .iter()
+        .filter(|name| {
+            INSECURE_SSH_HOST_KEYS
+                .iter()
+                .any(|insecure| insecure.eq_ignore_ascii_case(name))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Whether an RSA host key of `bits` bits is under [`MIN_RSA_HOST_KEY_BITS`].
+#[must_use]
+pub const fn is_short_rsa_key(bits: u32) -> bool {
+    bits < MIN_RSA_HOST_KEY_BITS
+}
+
+/// What CRY-04 concludes about one SSH server it read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SshHostKeyVerdict {
+    /// A weak host key algorithm, or an RSA key under the minimum: a finding.
+    Weak,
+    /// An RSA host key whose size could not be read: the server is only partly checked.
+    SizeUnread,
+    /// Nothing weak, and no RSA key left unmeasured.
+    Strong,
+}
+
+/// The verdict on a server that advertised `host_keys`, whose RSA host key (if it has one)
+/// measured `rsa_bits` (`None` when it could not be read), as the C# does: a weak
+/// algorithm or a short key fails; an RSA key never measured is not a pass.
+#[must_use]
+pub fn ssh_host_key_verdict(host_keys: &[String], rsa_bits: Option<u32>) -> SshHostKeyVerdict {
+    let has_rsa = host_keys.iter().any(|name| is_rsa_host_key_algorithm(name));
+    if !insecure_ssh_host_keys(host_keys).is_empty() || rsa_bits.is_some_and(is_short_rsa_key) {
+        SshHostKeyVerdict::Weak
+    } else if has_rsa && rsa_bits.is_none() {
+        SshHostKeyVerdict::SizeUnread
+    } else {
+        SshHostKeyVerdict::Strong
+    }
+}
+
+// ── Subnet scope ─────────────────────────────────────────────────────
+
+/// The widest subnet the audit takes: a `/16`, 65,534 hosts (C# `MinScanPrefixLength`).
+pub const MIN_SCOPE_PREFIX: u32 = 16;
+
+/// The longest prefix: a `/32` is the one host (C# `MaxPrefixLength`).
+pub const MAX_SCOPE_PREFIX: u32 = 32;
+
+/// The prefix of a point-to-point link (RFC 3021): both addresses are hosts.
+const POINT_TO_POINT_PREFIX: u32 = 31;
+
+/// What is wrong with the scope typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeProblem {
+    /// A URL (`https://host/`): a scheme and a path, not a host.
+    Url,
+    /// An address with a zone id (`fe80::1%eth0`).
+    ZoneId,
+    /// A host with a port (`host:443`, `[::1]:443`): the ports are the audit's own.
+    HostPort,
+    /// A subnet that is not IPv4 CIDR from `/16` to `/32`.
+    Subnet,
+    /// Several subnets, or a subnet among hosts: a scope is host lines or exactly one subnet.
+    Mixed,
+}
+
+/// The scope read from the text typed: host lines, or exactly one subnet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedScope {
+    /// The host targets, one per line.
+    pub targets: Vec<String>,
+    /// The one subnet, when the scope is a subnet.
+    pub subnet: Option<String>,
+}
+
+/// An entry is a subnet candidate when it has no `://` and either its text before the first
+/// slash is an IPv4 address (so a mistyped `10.0.0.0/24/` or `10.0.0.0/` gets the subnet
+/// error), or the text after the last slash is a non-empty run of ASCII digits (C# view
+/// `IsSubnetCandidate`).
+fn is_subnet_candidate(entry: &str) -> bool {
+    if entry.contains("://") {
+        return false;
+    }
+    let Some((before, _)) = entry.split_once('/') else {
+        return false;
+    };
+    if before.parse::<std::net::Ipv4Addr>().is_ok() {
+        return true;
+    }
+    let suffix = entry.rsplit('/').next().unwrap_or_default();
+    !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// What is wrong with one host entry, in the order a mistake is most telling: a URL has
+/// slashes and a colon too, and a zone id sits after a colon.
+fn host_entry_problem(entry: &str) -> Option<ScopeProblem> {
+    if entry.contains("://") {
+        Some(ScopeProblem::Url)
+    } else if entry.contains('%') {
+        Some(ScopeProblem::ZoneId)
+    } else if entry.contains('/') || entry.contains('\\') {
+        Some(ScopeProblem::Url)
+    } else if entry.contains('[')
+        || entry.contains(']')
+        || (entry.contains(':') && entry.parse::<std::net::IpAddr>().is_err())
+    {
+        Some(ScopeProblem::HostPort)
+    } else {
+        None
+    }
+}
+
+/// Reads the scope text, one entry per line, `#` comments and blank lines left out (C# view
+/// `ParseScope`). A scope is host lines or exactly one readable subnet, never a mix: the
+/// first bad host entry is reported first, then an unreadable subnet, then a mixed scope.
+///
+/// # Errors
+///
+/// The [`ScopeProblem`] of the first thing wrong with the scope.
+pub fn parse_scope(raw: &str) -> Result<ParsedScope, ScopeProblem> {
+    let mut targets = Vec::new();
+    let mut subnets = Vec::new();
+    let mut bad_host = None;
+    for entry in raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        if entry.contains('%') || entry.contains('[') || entry.contains(']') {
+            bad_host = bad_host.or(host_entry_problem(entry));
+        } else if is_subnet_candidate(entry) {
+            subnets.push(entry);
+        } else if let Some(problem) = host_entry_problem(entry) {
+            bad_host = bad_host.or(Some(problem));
+        } else {
+            targets.push(entry.to_owned());
+        }
+    }
+    if let Some(problem) = bad_host {
+        return Err(problem);
+    }
+    if subnets
+        .iter()
+        .any(|subnet| expand_audit_subnet(subnet).is_none())
+    {
+        return Err(ScopeProblem::Subnet);
+    }
+    if subnets.len() > 1 || (subnets.len() == 1 && !targets.is_empty()) {
+        return Err(ScopeProblem::Mixed);
+    }
+    Ok(ParsedScope {
+        targets,
+        subnet: subnets.first().map(|subnet| (*subnet).to_owned()),
+    })
+}
+
+/// The hosts of an IPv4 subnet from `/16` to `/32` (C# `CartographyEngine.ParseCidr`): `/16`
+/// to `/30` give the usable hosts, network and broadcast left out; `/31` gives both
+/// addresses (RFC 3021); `/32` gives the one address. The address may be any of the
+/// subnet's, as the C# masks it.
+///
+/// `None` when the text is no IPv4 address, slash and decimal prefix (no sign, no space), or
+/// the prefix is outside `/16` to `/32`.
+#[must_use]
+pub fn expand_audit_subnet(cidr: &str) -> Option<Vec<std::net::Ipv4Addr>> {
+    let (address, prefix) = cidr.trim().split_once('/')?;
+    let address: std::net::Ipv4Addr = address.parse().ok()?;
+    if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let prefix: u32 = prefix.parse().ok()?;
+    if !(MIN_SCOPE_PREFIX..=MAX_SCOPE_PREFIX).contains(&prefix) {
+        return None;
+    }
+    let ip = u32::from(address);
+    if prefix == MAX_SCOPE_PREFIX {
+        return Some(vec![address]);
+    }
+    let mask = u32::MAX << (MAX_SCOPE_PREFIX - prefix);
+    let network = ip & mask;
+    let broadcast = network | !mask;
+    if prefix == POINT_TO_POINT_PREFIX {
+        return Some(vec![
+            std::net::Ipv4Addr::from(network),
+            std::net::Ipv4Addr::from(broadcast),
+        ]);
+    }
+    Some(
+        (network + 1..broadcast)
+            .map(std::net::Ipv4Addr::from)
+            .collect(),
+    )
+}
+
 /// The required security headers (see [`REQUIRED_SECURITY_HEADERS`]) a response lacks,
 /// whatever the case of the names it sends.
 #[must_use]
@@ -1444,5 +1689,205 @@ mod tests {
         assert!(html.contains("NET-01"));
         // Status codes stay machine-readable regardless of language.
         assert!(html.contains("PASS"));
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    fn service(port: u16, name: Option<&str>, banner: Option<&str>) -> DiscoveredService {
+        DiscoveredService {
+            port,
+            is_open: true,
+            service_name: name.map(str::to_owned),
+            banner: banner.map(str::to_owned),
+            cert_subject: None,
+            cert_expiry: None,
+            cert_expired: false,
+            cert_expires_soon: false,
+            cert_sig_algo: None,
+            cert_sans: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn dsa_and_sha1_rsa_host_keys_are_insecure() {
+        let advertised = names(&["ssh-ed25519", "SSH-DSS", "rsa-sha2-512", "ssh-rsa"]);
+        assert_eq!(
+            insecure_ssh_host_keys(&advertised),
+            names(&["SSH-DSS", "ssh-rsa"])
+        );
+        assert!(insecure_ssh_host_keys(&names(&["ssh-ed25519", "rsa-sha2-256"])).is_empty());
+    }
+
+    #[test]
+    fn the_ssh_host_key_verdict_follows_the_csharp_rule() {
+        let modern = names(&["rsa-sha2-512", "rsa-sha2-256", "ssh-ed25519"]);
+        assert_eq!(
+            ssh_host_key_verdict(&modern, Some(3072)),
+            SshHostKeyVerdict::Strong
+        );
+        assert_eq!(
+            ssh_host_key_verdict(&modern, Some(2048)),
+            SshHostKeyVerdict::Strong
+        );
+        assert_eq!(
+            ssh_host_key_verdict(&modern, Some(1024)),
+            SshHostKeyVerdict::Weak
+        );
+        assert_eq!(
+            ssh_host_key_verdict(&modern, None),
+            SshHostKeyVerdict::SizeUnread
+        );
+        assert_eq!(
+            ssh_host_key_verdict(&names(&["ssh-ed25519", "ssh-dss"]), None),
+            SshHostKeyVerdict::Weak
+        );
+        // No RSA key, nothing weak: there is no size to read.
+        assert_eq!(
+            ssh_host_key_verdict(&names(&["ssh-ed25519"]), None),
+            SshHostKeyVerdict::Strong
+        );
+    }
+
+    #[test]
+    fn an_ssh_service_is_found_by_port_name_or_banner() {
+        assert!(is_ssh_service(&service(22, None, None)));
+        assert!(is_ssh_service(&service(2222, Some("SSH"), None)));
+        assert!(is_ssh_service(&service(
+            2222,
+            None,
+            Some("SSH-2.0-OpenSSH_9.6")
+        )));
+        assert!(!is_ssh_service(&service(
+            8080,
+            Some("http"),
+            Some("HTTP/1.1 200 OK")
+        )));
+        let mut closed = service(22, None, None);
+        closed.is_open = false;
+        assert!(!is_ssh_service(&closed));
+    }
+
+    #[test]
+    fn a_subnet_expands_to_its_usable_hosts_within_the_caps() {
+        assert_eq!(
+            expand_audit_subnet("192.168.1.0/24").map(|h| h.len()),
+            Some(254)
+        );
+        assert_eq!(
+            expand_audit_subnet("10.0.0.0/16").map(|h| h.len()),
+            Some(65_534)
+        );
+        assert_eq!(expand_audit_subnet("10.0.0.0/30").map(|h| h.len()), Some(2));
+        // The address may be any of the subnet's: the network is masked.
+        let masked = expand_audit_subnet("192.168.1.77/29").expect("a /29");
+        assert_eq!(
+            masked.first().map(ToString::to_string).as_deref(),
+            Some("192.168.1.73")
+        );
+        assert_eq!(
+            masked.last().map(ToString::to_string).as_deref(),
+            Some("192.168.1.78")
+        );
+        // /31 is both addresses, /32 the one.
+        assert_eq!(
+            expand_audit_subnet("10.0.0.4/31")
+                .map(|h| h.iter().map(ToString::to_string).collect::<Vec<_>>()),
+            Some(names(&["10.0.0.4", "10.0.0.5"]))
+        );
+        assert_eq!(
+            expand_audit_subnet("192.168.1.10/32")
+                .map(|h| h.iter().map(ToString::to_string).collect::<Vec<_>>()),
+            Some(names(&["192.168.1.10"]))
+        );
+    }
+
+    #[test]
+    fn a_subnet_outside_the_caps_or_unreadable_expands_to_nothing() {
+        for bad in [
+            "10.0.0.0/15",
+            "10.0.0.0/8",
+            "10.0.0.0/0",
+            "192.168.1.0/33",
+            "192.168.1.0/99",
+            "not-a-subnet/24",
+            "fe80::/64",
+            "10.0.0.0/24/",
+            "10.0.0.0/ 24",
+            "10.0.0.0/+24",
+            "10.0.0.0/",
+            "10.0.0.0",
+        ] {
+            assert_eq!(expand_audit_subnet(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_scope_is_host_lines_or_one_subnet() {
+        let hosts =
+            parse_scope("\n  \nhost-a.example.test\r\n# note\n2001:db8::1\n").expect("hosts");
+        assert_eq!(
+            hosts.targets,
+            names(&["host-a.example.test", "2001:db8::1"])
+        );
+        assert_eq!(hosts.subnet, None);
+
+        let subnet = parse_scope("192.168.1.10/32").expect("one host subnet");
+        assert!(subnet.targets.is_empty());
+        assert_eq!(subnet.subnet.as_deref(), Some("192.168.1.10/32"));
+    }
+
+    #[test]
+    fn a_bad_scope_gets_its_own_problem_in_a_fixed_order() {
+        for line in [
+            "192.168.1.0/99",
+            "not-a-subnet/24",
+            "10.0.0.0/8",
+            "fe80::/64",
+            "10.0.0.0/24/",
+            "10.0.0.0/",
+        ] {
+            assert_eq!(
+                parse_scope(line).unwrap_err(),
+                ScopeProblem::Subnet,
+                "{line}"
+            );
+        }
+        for line in [
+            "https://example.com/x",
+            "server.example.test/",
+            "\\\\server\\share",
+            "/",
+        ] {
+            assert_eq!(parse_scope(line).unwrap_err(), ScopeProblem::Url, "{line}");
+        }
+        for line in ["host:443", "[::1]:443", "[::1]"] {
+            assert_eq!(
+                parse_scope(line).unwrap_err(),
+                ScopeProblem::HostPort,
+                "{line}"
+            );
+        }
+        for line in ["fe80::1%12", "[fe80::1%eth0]"] {
+            assert_eq!(
+                parse_scope(line).unwrap_err(),
+                ScopeProblem::ZoneId,
+                "{line}"
+            );
+        }
+        // The target error comes before the mixed scope error.
+        assert_eq!(
+            parse_scope("192.168.1.0/24\nhttps://example.com/x").unwrap_err(),
+            ScopeProblem::Url
+        );
+        assert_eq!(
+            parse_scope("192.168.1.0/24\nserver.example.test").unwrap_err(),
+            ScopeProblem::Mixed
+        );
+        assert_eq!(
+            parse_scope("192.168.1.0/24\r\n192.168.2.0/24").unwrap_err(),
+            ScopeProblem::Mixed
+        );
     }
 }

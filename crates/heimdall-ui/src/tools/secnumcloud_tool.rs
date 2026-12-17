@@ -41,17 +41,22 @@ use std::time::Duration;
 use heimdall_app::TabId;
 use heimdall_app::net_tools::{connect_routed, http};
 use heimdall_app::tool_route::ToolRoute;
+use heimdall_app::visible_text;
 use heimdall_core::tools::http_headers::HttpTarget;
 use heimdall_core::tools::secnumcloud::{
     AuditChapter, AuditDepth, AuditEvidence, AuditOptions, AuditReport, AuditScope, AuditStatus,
-    DiscoveredHost, DiscoveredService, HTTP_PORTS, HtmlLabels, STANDARD_PORTS, TLS_PORTS,
-    build_access_chapter, build_crypto_chapter, build_csv_export, build_html_export,
-    build_network_chapter, build_operations_chapter, endpoint_status, find_cves_for_software,
-    is_weak_signature_algorithm, missing_required_headers, parse_banner,
+    DiscoveredHost, DiscoveredService, HTTP_PORTS, HtmlLabels, MIN_RSA_HOST_KEY_BITS, ParsedScope,
+    STANDARD_PORTS, ScopeProblem, SshHostKeyVerdict, TLS_PORTS, build_access_chapter,
+    build_crypto_chapter, build_csv_export, build_html_export, build_network_chapter,
+    build_operations_chapter, endpoint_status, expand_audit_subnet, find_cves_for_software,
+    insecure_ssh_host_keys, is_rsa_host_key_algorithm, is_ssh_service, is_weak_signature_algorithm,
+    missing_required_headers, parse_banner, parse_scope, ssh_host_key_verdict,
 };
 use heimdall_core::tools::tls_audit::{
     self, PROTOCOL_DEFINITIONS, TlsProbeStatus, TlsProtocol, TlsProtocolTestResult, WeakProbeResult,
 };
+use heimdall_ssh::kex_probe::{self, KexInitSnapshot};
+use heimdall_ssh::rsa_probe::rsa_host_key_bits;
 use heimdall_ssh::socks::Opener;
 use heimdall_ssh::tool_route::ToolGateway;
 use iced::futures::SinkExt as _;
@@ -79,6 +84,19 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// a shorter wait would take the refusal of a host that closes every port for silence and call
 /// the host unreachable.
 const PORT_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long an SSH server is given for its key exchange offer, and for the exchange that
+/// reads the size of its RSA host key (the C# `SshTimeoutMs`).
+const SSH_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// The ports a host of a subnet is asked on to learn whether it is there: a connection made,
+/// or refused, shows a host. The full inventory is then taken of the hosts that answered
+/// only, as the C# audit reads the hosts its discovery found alive.
+const SUBNET_SWEEP_PORTS: [u16; 5] = [22, 80, 443, 445, 3389];
+
+/// How many hosts of a subnet are swept, and then inventoried, at once (the C# engine's
+/// `MaxConcurrency` is 20; a sweep is one short connection a port, so more run together).
+const SUBNET_CONCURRENCY: usize = 64;
 
 /// A certificate expiring within this many days is a warning (the C# `cert_expires_soon`).
 const CERT_EXPIRES_SOON_DAYS: u64 = 30;
@@ -230,13 +248,21 @@ impl SecNumCloudPane {
                     return Outcome::None;
                 }
 
-                // The scope takes bare hosts only: a URL, an address with a zone id, a host
-                // with a port and a subnet are each refused with their own message instead of
-                // being probed as if they were a host name.
-                if let Some(problem) = scope_problem(&self.scope) {
-                    self.error = Some(problem.message());
-                    return Outcome::None;
-                }
+                // The scope is host lines or exactly one subnet: a URL, an address with a
+                // zone id, a host with a port, a subnet that cannot be read and a mix are
+                // each refused with their own message instead of being probed as if they
+                // were a host name.
+                let scope = match parse_scope(&self.scope) {
+                    Ok(scope) if scope.targets.is_empty() && scope.subnet.is_none() => {
+                        self.error = Some(fl!("ui-tool-secnumcloud-error-scope"));
+                        return Outcome::None;
+                    }
+                    Ok(scope) => scope,
+                    Err(problem) => {
+                        self.error = Some(problem_message(problem));
+                        return Outcome::None;
+                    }
+                };
 
                 self.is_auditing = true;
                 self.error = None;
@@ -254,7 +280,7 @@ impl SecNumCloudPane {
                     check_operations: self.check_operations,
                 };
 
-                let stream = audit_stream(self.scope.clone(), options, scan_id, via);
+                let stream = audit_stream(scope, options, scan_id, via);
                 Outcome::Task(Task::run(stream, move |msg| {
                     Message::Tool(tab, ToolMessage::SecNumCloud(msg))
                 }))
@@ -746,12 +772,12 @@ fn clause_text(check: &heimdall_core::tools::secnumcloud::AuditCheck) -> String 
 
 // ── Asynchronous Audit Stream ────────────────────────────────────────
 
-/// The audit of the hosts of `scope_str`. Through `via` the gateway is opened first and every
+/// The audit of the hosts of `scope`. Through `via` the gateway is opened first and every
 /// probe is a channel it opens onward, the host sent as typed for it to resolve; a gateway
 /// that cannot be opened ends the audit with why, said, and nothing is then connected from
 /// here. The checks are the TCP connections of the audit: it sends no UDP or ICMP.
 fn audit_stream(
-    scope_str: String,
+    scope: ParsedScope,
     options: AuditOptions,
     scan_id: u64,
     via: Option<ToolRoute>,
@@ -776,8 +802,8 @@ fn audit_stream(
         };
         let gateway = gateway.as_ref();
         let start_time = now_timestamp();
-        let targets = parse_scope_targets(&scope_str);
-        if targets.is_empty() {
+        let ParsedScope { targets, subnet } = scope;
+        if targets.is_empty() && subnet.is_none() {
             let _ = out
                 .send(SecNumCloudMessage::Finished(
                     scan_id,
@@ -796,10 +822,16 @@ fn audit_stream(
             ))
             .await;
 
+        // A subnet is swept for the hosts that answer, which are then inventoried; host
+        // lines are inventoried as typed, an unreachable one kept to say nothing was tested.
         let mut discovered_hosts = Vec::new();
-        for target in &targets {
-            let host = probe_host(gateway, target).await;
-            discovered_hosts.push(host);
+        if let Some(cidr) = &subnet {
+            discovered_hosts = discover_subnet(gateway, cidr).await;
+        } else {
+            for target in &targets {
+                let host = probe_host(gateway, target).await;
+                discovered_hosts.push(host);
+            }
         }
 
         let mut chapters = Vec::new();
@@ -845,7 +877,8 @@ fn audit_stream(
             ];
             let mut ch = build_crypto_chapter(chapter_name, check_names);
             let tls_services = inspect_tls_services(gateway, &discovered_hosts).await;
-            run_crypto_checks(&mut ch, &tls_services);
+            let ssh_services = inspect_ssh_services(gateway, &discovered_hosts).await;
+            run_crypto_checks(&mut ch, &tls_services, &ssh_services);
             chapters.push(ch);
         }
 
@@ -897,7 +930,7 @@ fn audit_stream(
             end_time: now_timestamp(),
             scope: AuditScope {
                 targets,
-                subnet: None,
+                subnet,
                 gateway_id,
             },
             chapters,
@@ -917,67 +950,60 @@ fn audit_stream(
     })
 }
 
-fn parse_scope_targets(raw: &str) -> Vec<String> {
-    let mut targets = Vec::new();
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if !trimmed.is_empty() && !trimmed.starts_with('#') {
-            targets.push(trimmed.to_string());
+/// The message shown for a problem of the scope.
+fn problem_message(problem: ScopeProblem) -> String {
+    match problem {
+        ScopeProblem::Url => fl!("ui-tool-secnumcloud-error-url"),
+        ScopeProblem::ZoneId => fl!("ui-tool-secnumcloud-error-zone"),
+        ScopeProblem::HostPort => fl!("ui-tool-secnumcloud-error-port"),
+        ScopeProblem::Subnet => fl!("ui-tool-secnumcloud-error-cidr"),
+        ScopeProblem::Mixed => fl!("ui-tool-secnumcloud-error-mixed"),
+    }
+}
+
+/// The hosts of `cidr` that answer, each inventoried, in address order. Every address of the
+/// subnet is asked on [`SUBNET_SWEEP_PORTS`] (no ICMP is sent); the hosts that never answer
+/// are left out, as the C# audit keeps the hosts its discovery found alive.
+async fn discover_subnet<O: Opener>(
+    gateway: Option<&ToolGateway<O>>,
+    cidr: &str,
+) -> Vec<DiscoveredHost> {
+    use iced::futures::StreamExt as _;
+
+    let addresses = expand_audit_subnet(cidr).unwrap_or_default();
+    let mut alive: Vec<_> = iced::futures::stream::iter(addresses)
+        .map(|address| async move {
+            host_answers(gateway, &address.to_string())
+                .await
+                .then_some(address)
+        })
+        .buffer_unordered(SUBNET_CONCURRENCY)
+        .filter_map(|answered| async move { answered })
+        .collect()
+        .await;
+    alive.sort_unstable();
+    iced::futures::stream::iter(alive)
+        .map(|address| async move { probe_host(gateway, &address.to_string()).await })
+        .buffered(SUBNET_CONCURRENCY)
+        .collect()
+        .await
+}
+
+/// Whether `host` answers on any of [`SUBNET_SWEEP_PORTS`]: a connection made or, from here,
+/// refused. Through a gateway a refusal is ambiguous, so only a connection made counts.
+async fn host_answers<O: Opener>(gateway: Option<&ToolGateway<O>>, host: &str) -> bool {
+    let attempts = SUBNET_SWEEP_PORTS.iter().map(|&port| async move {
+        match connect_routed(gateway, host, port, PORT_CONNECT_TIMEOUT).await {
+            Ok(_) => true,
+            Err(error) => {
+                gateway.is_none() && error.kind() == std::io::ErrorKind::ConnectionRefused
+            }
         }
-    }
-    targets
-}
-
-/// What is wrong with an entry of the scope, which takes bare hosts and addresses only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ScopeProblem {
-    /// A URL (`https://host/`): a scheme and a path, not a host.
-    Url,
-    /// An address with a zone id (`fe80::1%eth0`).
-    ZoneId,
-    /// A subnet or a path (a slash): ranges are never expanded.
-    Subnet,
-    /// A host with a port (`host:443`, `[::1]:443`): the ports are the audit's own.
-    HostPort,
-}
-
-impl ScopeProblem {
-    /// The message shown for the problem.
-    fn message(self) -> String {
-        match self {
-            Self::Url => fl!("ui-tool-secnumcloud-error-url"),
-            Self::ZoneId => fl!("ui-tool-secnumcloud-error-zone"),
-            Self::Subnet => fl!("ui-tool-secnumcloud-error-cidr"),
-            Self::HostPort => fl!("ui-tool-secnumcloud-error-port"),
-        }
-    }
-}
-
-/// The first problem of the scope's entries, comments and blank lines left out.
-fn scope_problem(raw: &str) -> Option<ScopeProblem> {
-    raw.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .find_map(entry_problem)
-}
-
-/// What is wrong with one entry, in the order a mistake is most telling: a URL has slashes
-/// and a colon too, and a zone id sits after a colon.
-fn entry_problem(entry: &str) -> Option<ScopeProblem> {
-    if entry.contains("://") {
-        Some(ScopeProblem::Url)
-    } else if entry.contains('%') {
-        Some(ScopeProblem::ZoneId)
-    } else if entry.contains('/') || entry.contains('\\') {
-        Some(ScopeProblem::Subnet)
-    } else if entry.contains('[')
-        || entry.contains(']')
-        || (entry.contains(':') && entry.parse::<std::net::IpAddr>().is_err())
-    {
-        Some(ScopeProblem::HostPort)
-    } else {
-        None
-    }
+    });
+    iced::futures::future::join_all(attempts)
+        .await
+        .into_iter()
+        .any(|answered| answered)
 }
 
 /// A local timestamp for the audit's start and end, formatted like the C# `DateTime.Now`.
@@ -1482,6 +1508,177 @@ async fn inspect_tls_service<O: Opener>(
     }
 }
 
+/// What the SSH probes found on one SSH endpoint: its key exchange offer and, when it
+/// offers an RSA host key, the size of that key. Read for CRY-04.
+#[derive(Debug, Clone)]
+struct SshService {
+    host: String,
+    port: u16,
+    /// The banner and key exchange offer; `None` when the server did not give one.
+    snapshot: Option<KexInitSnapshot>,
+    /// The size in bits of the RSA host key; `None` when none was offered or it was not read.
+    rsa_bits: Option<u32>,
+}
+
+/// Probes every open SSH port of the reachable hosts: its key exchange offer, then the size
+/// of its RSA host key when it offers one. No credential is sent.
+async fn inspect_ssh_services<O: Opener>(
+    gateway: Option<&ToolGateway<O>>,
+    hosts: &[DiscoveredHost],
+) -> Vec<SshService> {
+    let mut services = Vec::new();
+    for host in hosts.iter().filter(|host| host.reachable) {
+        for svc in host.services.iter().filter(|svc| is_ssh_service(svc)) {
+            services.push(inspect_ssh_service(gateway, &host.ip_address, svc.port).await);
+        }
+    }
+    services
+}
+
+/// The SSH facts of `host:port`, read through `gateway` when there is one.
+async fn inspect_ssh_service<O: Opener>(
+    gateway: Option<&ToolGateway<O>>,
+    host: &str,
+    port: u16,
+) -> SshService {
+    let snapshot = async {
+        let mut stream = connect_routed(gateway, host, port, SSH_PROBE_TIMEOUT)
+            .await
+            .ok()?;
+        timeout(
+            SSH_PROBE_TIMEOUT,
+            kex_probe::probe_stream(&mut stream, host.to_owned(), port),
+        )
+        .await
+        .ok()?
+        .ok()
+    }
+    .await;
+    let offers_rsa = snapshot.as_ref().is_some_and(|s| {
+        s.host_keys
+            .iter()
+            .any(|name| is_rsa_host_key_algorithm(name))
+    });
+    let rsa_bits = if offers_rsa {
+        match connect_routed(gateway, host, port, SSH_PROBE_TIMEOUT).await {
+            Ok(stream) => rsa_host_key_bits(stream, SSH_PROBE_TIMEOUT).await,
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    SshService {
+        host: host.to_owned(),
+        port,
+        snapshot,
+        rsa_bits,
+    }
+}
+
+/// CRY-04, as the C#: an SSH server advertising DSA or a SHA-1 RSA host key, or whose RSA host
+/// key is under [`MIN_RSA_HOST_KEY_BITS`] bits, fails; a server whose offer or RSA key size
+/// could not be read is not tested, so nothing unread is ever passed.
+fn run_ssh_check(check: &mut heimdall_core::tools::secnumcloud::AuditCheck, ssh: &[SshService]) {
+    let total = ssh.len();
+    let mut tested = 0;
+    let mut findings = 0;
+    for svc in ssh {
+        let plain = |detail: String| AuditEvidence {
+            host: svc.host.clone(),
+            detail,
+            raw_data: String::new(),
+        };
+        let Some(snapshot) = svc.snapshot.as_ref().filter(|s| {
+            !s.host_keys.is_empty() || kex_probe::is_ssh1_only_banner(&s.server_banner)
+        }) else {
+            check.evidence.push(plain(fl!(
+                "ui-tool-secnumcloud-cry04-evidence-unread",
+                port = svc.port
+            )));
+            continue;
+        };
+        let banner = fl!(
+            "ui-tool-secnumcloud-cry04-raw-banner",
+            banner = visible_text(&snapshot.server_banner)
+        );
+        if kex_probe::is_ssh1_only_banner(&snapshot.server_banner) {
+            tested += 1;
+            findings += 1;
+            check.evidence.push(AuditEvidence {
+                host: svc.host.clone(),
+                detail: fl!("ui-tool-secnumcloud-cry04-evidence-ssh1", port = svc.port),
+                raw_data: banner,
+            });
+            continue;
+        }
+        let weak = insecure_ssh_host_keys(&snapshot.host_keys);
+        if !weak.is_empty() {
+            let algorithms: Vec<String> = weak.iter().map(|name| visible_text(name)).collect();
+            check.evidence.push(AuditEvidence {
+                host: svc.host.clone(),
+                detail: fl!(
+                    "ui-tool-secnumcloud-cry04-evidence-weak",
+                    port = svc.port,
+                    algorithms = algorithms.join(", ")
+                ),
+                raw_data: banner.clone(),
+            });
+        }
+        if let Some(bits) = svc.rsa_bits.filter(|bits| *bits < MIN_RSA_HOST_KEY_BITS) {
+            check.evidence.push(plain(fl!(
+                "ui-tool-secnumcloud-cry04-evidence-short-rsa",
+                port = svc.port,
+                bits = bits,
+                min = MIN_RSA_HOST_KEY_BITS
+            )));
+        }
+        match ssh_host_key_verdict(&snapshot.host_keys, svc.rsa_bits) {
+            SshHostKeyVerdict::Weak => {
+                tested += 1;
+                findings += 1;
+            }
+            SshHostKeyVerdict::SizeUnread => check.evidence.push(plain(fl!(
+                "ui-tool-secnumcloud-cry04-evidence-rsa-unread",
+                port = svc.port
+            ))),
+            SshHostKeyVerdict::Strong => {
+                tested += 1;
+                let algorithms: Vec<String> = snapshot
+                    .host_keys
+                    .iter()
+                    .map(|name| visible_text(name))
+                    .collect();
+                check.evidence.push(AuditEvidence {
+                    host: svc.host.clone(),
+                    detail: fl!(
+                        "ui-tool-secnumcloud-cry04-evidence-algorithms",
+                        port = svc.port,
+                        algorithms = algorithms.join(", ")
+                    ),
+                    raw_data: banner,
+                });
+            }
+        }
+    }
+    check.status = endpoint_status(findings, tested, total);
+    check.summary = match check.status {
+        _ if total == 0 => fl!("ui-tool-secnumcloud-cry04-skipped"),
+        AuditStatus::Skipped => fl!("ui-tool-secnumcloud-not-read", total = total),
+        AuditStatus::Fail => fl!(
+            "ui-tool-secnumcloud-cry04-fail",
+            count = findings,
+            min = MIN_RSA_HOST_KEY_BITS
+        ),
+        AuditStatus::Warning => fl!(
+            "ui-tool-secnumcloud-partial",
+            tested = tested,
+            unread = total.saturating_sub(tested),
+            total = total
+        ),
+        _ => fl!("ui-tool-secnumcloud-cry04-pass", count = tested),
+    };
+}
+
 /// Seconds since the Unix epoch.
 fn now_unix() -> u64 {
     std::time::SystemTime::now()
@@ -1489,7 +1686,11 @@ fn now_unix() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-fn run_crypto_checks(chapter: &mut AuditChapter, tls_services: &[TlsService]) {
+fn run_crypto_checks(
+    chapter: &mut AuditChapter,
+    tls_services: &[TlsService],
+    ssh_services: &[SshService],
+) {
     let total = tls_services.len();
 
     // CRY-01: TLS protocol versions, really offered: SSL 3.0, TLS 1.0 and TLS 1.1 are asked for
@@ -1648,11 +1849,9 @@ fn run_crypto_checks(chapter: &mut AuditChapter, tls_services: &[TlsService]) {
         };
     }
 
-    // CRY-04: SSH key strength. The key exchange is not probed yet, and an SSH banner never
-    // names a key algorithm, so nothing is known: skipped, never a pass.
+    // CRY-04: SSH key strength, from the key exchange offer and the RSA host key size.
     if let Some(c) = chapter.checks.get_mut(3) {
-        c.status = AuditStatus::Skipped;
-        c.summary = fl!("ui-tool-secnumcloud-cry04-not-tested");
+        run_ssh_check(c, ssh_services);
     }
 }
 
@@ -1915,15 +2114,153 @@ mod tests {
     }
 
     #[test]
-    fn ssh_key_strength_is_never_passed_on_a_banner() {
-        // The SSH banner of a host never reaches the check: it is not a key probe.
+    fn ssh_key_strength_is_skipped_when_no_ssh_service_was_found() {
         let mut chapter = chapter_of("CRY", 4);
-        run_crypto_checks(&mut chapter, &[]);
+        run_crypto_checks(&mut chapter, &[], &[]);
         assert_eq!(chapter.checks[3].status, AuditStatus::Skipped);
         assert_eq!(
             chapter.checks[3].summary,
-            fl!("ui-tool-secnumcloud-cry04-not-tested")
+            fl!("ui-tool-secnumcloud-cry04-skipped")
         );
+    }
+
+    fn ssh_service(banner: &str, host_keys: &[&str], rsa_bits: Option<u32>) -> SshService {
+        let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        SshService {
+            host: "10.0.0.5".to_owned(),
+            port: 22,
+            snapshot: Some(KexInitSnapshot {
+                host: "10.0.0.5".to_owned(),
+                port: 22,
+                server_banner: banner.to_owned(),
+                key_exchange: names(&["curve25519-sha256"]),
+                host_keys: names(host_keys),
+                encryption_c2s: Vec::new(),
+                encryption_s2c: Vec::new(),
+                mac_c2s: Vec::new(),
+                mac_s2c: Vec::new(),
+                compression_c2s: Vec::new(),
+                compression_s2c: Vec::new(),
+            }),
+            rsa_bits,
+        }
+    }
+
+    fn cry04(services: &[SshService]) -> heimdall_core::tools::secnumcloud::AuditCheck {
+        let mut chapter = chapter_of("CRY", 4);
+        run_crypto_checks(&mut chapter, &[], services);
+        chapter.checks.remove(3)
+    }
+
+    #[test]
+    fn cry04_fails_dsa_and_sha1_rsa_host_keys() {
+        let check = cry04(&[ssh_service(
+            "SSH-2.0-OpenSSH_9.6",
+            &["ssh-ed25519", "ssh-dss"],
+            None,
+        )]);
+        assert_eq!(check.status, AuditStatus::Fail);
+        assert_eq!(check.evidence.len(), 1);
+        assert_eq!(
+            check.evidence[0].detail,
+            fl!(
+                "ui-tool-secnumcloud-cry04-evidence-weak",
+                port = 22,
+                algorithms = "ssh-dss"
+            )
+        );
+        let sha1 = cry04(&[ssh_service("SSH-2.0-x", &["ssh-rsa"], Some(4096))]);
+        assert_eq!(sha1.status, AuditStatus::Fail);
+    }
+
+    #[test]
+    fn cry04_fails_a_short_rsa_key_and_passes_a_measured_strong_one() {
+        let short = cry04(&[ssh_service(
+            "SSH-2.0-x",
+            &["rsa-sha2-512", "rsa-sha2-256"],
+            Some(1024),
+        )]);
+        assert_eq!(short.status, AuditStatus::Fail);
+        assert_eq!(
+            short.evidence[0].detail,
+            fl!(
+                "ui-tool-secnumcloud-cry04-evidence-short-rsa",
+                port = 22,
+                bits = 1024,
+                min = MIN_RSA_HOST_KEY_BITS
+            )
+        );
+        let strong = cry04(&[ssh_service(
+            "SSH-2.0-x",
+            &["rsa-sha2-512", "rsa-sha2-256", "ssh-ed25519"],
+            Some(3072),
+        )]);
+        assert_eq!(strong.status, AuditStatus::Pass);
+        let ed25519 = cry04(&[ssh_service("SSH-2.0-x", &["ssh-ed25519"], None)]);
+        assert_eq!(ed25519.status, AuditStatus::Pass);
+    }
+
+    #[test]
+    fn cry04_never_passes_what_it_did_not_measure() {
+        // An RSA key whose size was not read: not tested, not a pass.
+        let unread_rsa = cry04(&[ssh_service("SSH-2.0-x", &["rsa-sha2-512"], None)]);
+        assert_eq!(unread_rsa.status, AuditStatus::Skipped);
+        assert_eq!(
+            unread_rsa.evidence[0].detail,
+            fl!("ui-tool-secnumcloud-cry04-evidence-rsa-unread", port = 22)
+        );
+        // No offer read at all (the port closed, or the probe failed).
+        let none = cry04(&[SshService {
+            snapshot: None,
+            ..ssh_service("", &[], None)
+        }]);
+        assert_eq!(none.status, AuditStatus::Skipped);
+        assert_eq!(none.summary, fl!("ui-tool-secnumcloud-not-read", total = 1));
+        // A clean endpoint beside an unread one is a warning, and a finding beside it a fail.
+        let clean = ssh_service("SSH-2.0-x", &["ssh-ed25519"], None);
+        let unread = SshService {
+            snapshot: None,
+            ..ssh_service("", &[], None)
+        };
+        assert_eq!(
+            cry04(&[clean.clone(), unread.clone()]).status,
+            AuditStatus::Warning
+        );
+        let weak = ssh_service("SSH-2.0-x", &["ssh-dss"], None);
+        assert_eq!(cry04(&[weak, unread]).status, AuditStatus::Fail);
+    }
+
+    #[test]
+    fn cry04_fails_an_ssh_1_only_server_and_shows_the_banner_safely() {
+        let mut old = ssh_service("SSH-1.5-old", &[], None);
+        old.snapshot = Some(heimdall_ssh::kex_probe::ssh1_only_snapshot(
+            "10.0.0.5".to_owned(),
+            22,
+            "SSH-1.5-old".to_owned(),
+        ));
+        assert_eq!(cry04(&[old]).status, AuditStatus::Fail);
+        let hostile = cry04(&[ssh_service("SSH-2.0-a\u{1b}[31mb", &["ssh-ed25519"], None)]);
+        assert!(!hostile.evidence[0].raw_data.contains('\u{1b}'));
+    }
+
+    #[tokio::test]
+    async fn a_subnet_sweep_keeps_only_the_hosts_that_answered() {
+        // Through a gateway that refuses every channel nothing answers, and nothing is
+        // connected from here.
+        let gateway = ToolGateway::over(Refusing, 4);
+        assert!(
+            discover_subnet(Some(&gateway), "10.0.0.0/30")
+                .await
+                .is_empty()
+        );
+        // A subnet past the caps is no scope: nothing is swept.
+        let none: Option<&ToolGateway<Loopback>> = None;
+        assert!(discover_subnet(none, "10.0.0.0/15").await.is_empty());
+        // A closed port on this computer refuses the connection: the host is there.
+        let found = discover_subnet(none, "127.0.0.1/32").await;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].ip_address, "127.0.0.1");
+        assert!(found[0].reachable);
     }
 
     #[tokio::test]
@@ -2161,7 +2498,7 @@ mod tests {
 
     fn crypto(services: &[TlsService]) -> AuditChapter {
         let mut chapter = chapter_of("CRY", 4);
-        run_crypto_checks(&mut chapter, services);
+        run_crypto_checks(&mut chapter, services, &[]);
         chapter
     }
 
@@ -2249,17 +2586,22 @@ mod tests {
 
     #[test]
     fn each_kind_of_bad_scope_entry_has_its_own_message() {
-        assert_eq!(scope_problem("https://host/path"), Some(ScopeProblem::Url));
-        assert_eq!(scope_problem("fe80::1%eth0"), Some(ScopeProblem::ZoneId));
-        assert_eq!(scope_problem("host.lab:443"), Some(ScopeProblem::HostPort));
-        assert_eq!(scope_problem("[::1]:443"), Some(ScopeProblem::HostPort));
-        assert_eq!(scope_problem("10.0.0.0/24"), Some(ScopeProblem::Subnet));
-        assert_eq!(scope_problem("# note\n\n10.0.0.1\n::1\nhost.lab"), None);
+        assert_eq!(parse_scope("https://host/path"), Err(ScopeProblem::Url));
+        assert_eq!(parse_scope("fe80::1%eth0"), Err(ScopeProblem::ZoneId));
+        assert_eq!(parse_scope("host.lab:443"), Err(ScopeProblem::HostPort));
+        assert_eq!(parse_scope("[::1]:443"), Err(ScopeProblem::HostPort));
+        assert_eq!(parse_scope("10.0.0.0/8"), Err(ScopeProblem::Subnet));
+        assert_eq!(
+            parse_scope("10.0.0.0/24\nhost.lab"),
+            Err(ScopeProblem::Mixed)
+        );
+        assert!(parse_scope("# note\n\n10.0.0.1\n::1\nhost.lab").is_ok());
         let messages = [
-            ScopeProblem::Url.message(),
-            ScopeProblem::ZoneId.message(),
-            ScopeProblem::HostPort.message(),
-            ScopeProblem::Subnet.message(),
+            problem_message(ScopeProblem::Url),
+            problem_message(ScopeProblem::ZoneId),
+            problem_message(ScopeProblem::HostPort),
+            problem_message(ScopeProblem::Subnet),
+            problem_message(ScopeProblem::Mixed),
         ];
         for (i, a) in messages.iter().enumerate() {
             for b in &messages[i + 1..] {
