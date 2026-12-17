@@ -144,7 +144,7 @@ impl App {
             before,
             gateway: last,
             profile: profile.clone(),
-            ssh: self.ssh_options(),
+            ssh: self.ssh_options_for(None, Some(&gateway)),
             cancel: cancel.clone(),
             default_size: self.settings.rdp_default_size(),
         };

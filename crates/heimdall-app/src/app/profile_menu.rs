@@ -89,6 +89,11 @@ impl App {
                 self.tell(Notice::WakeOnLan(result));
             }
             ProfileMenuMessage::TestReachability(id) => {
+                // A test from here would go round the proxy, and say nothing of the way out.
+                if self.proxied_servers().contains(&id) {
+                    self.tell(Notice::ReachabilityThroughProxy);
+                    return Vec::new();
+                }
                 let Some((host, port)) = self
                     .profile_summary(&id)
                     .and_then(|profile| profile.endpoint)

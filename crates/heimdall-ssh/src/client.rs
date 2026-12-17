@@ -22,6 +22,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use heimdall_core::profile::SshProfile;
+use heimdall_core::proxy::ProxyType;
+use heimdall_net::proxy::{ProxyCredentials, ProxyKind};
 use russh::Channel;
 use russh::client::{self, ChannelOpenHandle, DisconnectReason, Msg};
 use russh::keys::{Algorithm, PublicKey, PublicKeyOrCertificate};
@@ -30,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::auth::{self, AuthContext};
 use crate::connection::Connection;
-use crate::error::ConnectError;
+use crate::error::{ConnectError, ProxyFailure};
 use crate::forward::{self, Routes};
 use crate::host_key_details::{self, Change};
 use crate::known_hosts::{
@@ -40,6 +42,7 @@ use crate::known_hosts_import::{OtherAlgorithm, Trusting, trusting};
 use crate::options::ConnectOptions;
 use crate::pins::{self, PinVerdict, Pins, pin_verdict};
 use crate::prompter::{Prompter, UsernameQuestion};
+use crate::secret::Secret;
 use crate::session::ShellSession;
 use crate::trust_files;
 use crate::x11;
@@ -81,6 +84,9 @@ pub(crate) enum HandlerError {
     /// A gateway refused to open the connection onward.
     #[error("the gateway refused to connect onward")]
     Refused,
+    /// The outbound proxy did not carry the connection.
+    #[error("outbound proxy: {0}")]
+    Proxy(ProxyFailure),
 }
 
 pub(crate) struct ClientHandler {
@@ -486,6 +492,7 @@ fn map_handler_error(
             }
         }
         HandlerError::Refused => ConnectError::JumpRefused { host, port },
+        HandlerError::Proxy(failure) => ConnectError::Proxy(failure),
         HandlerError::Russh(russh::Error::IO(error)) => ConnectError::Network(error),
         HandlerError::Russh(error) => ConnectError::Protocol(error),
     }
@@ -746,10 +753,10 @@ impl Dial {
             match carrier {
                 None => {
                     // Raced over every address the name gives, as every connection is
-                    // (`heimdall_net`), then handed to russh as its own connect would.
-                    let socket = heimdall_net::connect(host, port)
-                        .await
-                        .map_err(|error| HandlerError::Russh(russh::Error::from(error)))?;
+                    // (`heimdall_net`), then handed to russh as its own connect would. Through
+                    // the profile's outbound proxy when it has one, and never directly in its
+                    // place.
+                    let socket = dial(profile, options, host, port).await?;
                     if config.nodelay
                         && let Err(error) = socket.set_nodelay(true)
                     {
@@ -793,6 +800,50 @@ impl Dial {
             host_key_details::seen_later(&self.known_hosts, &self.host, self.port, &key);
         }
     }
+}
+
+/// The TCP connection to `host:port` for `profile`: through its outbound proxy when it has
+/// one, directly when it has none. A proxy that is on but has no host or port refuses the
+/// connection, and so does one that fails: nothing falls back to a direct connection.
+async fn dial(
+    profile: &SshProfile,
+    options: &ConnectOptions,
+    host: &str,
+    port: u16,
+) -> Result<tokio::net::TcpStream, HandlerError> {
+    let endpoint = profile
+        .proxy
+        .endpoint()
+        .map_err(|_| HandlerError::Proxy(ProxyFailure::Incomplete))?;
+    let Some((proxy_host, proxy_port)) = endpoint else {
+        return heimdall_net::connect(host, port)
+            .await
+            .map_err(|error| HandlerError::Russh(russh::Error::from(error)));
+    };
+    let kind = match profile.proxy.kind {
+        ProxyType::Http => ProxyKind::Http,
+        ProxyType::Socks4 => ProxyKind::Socks4,
+        ProxyType::Socks4a => ProxyKind::Socks4a,
+        ProxyType::Socks5 => ProxyKind::Socks5,
+        // `endpoint` is `None` for no proxy, above: a proxy without a type is incomplete.
+        ProxyType::None => return Err(HandlerError::Proxy(ProxyFailure::Incomplete)),
+    };
+    let password = options.proxy_passwords.get(&profile.id);
+    let credentials = profile.proxy.account().map(|username| ProxyCredentials {
+        username,
+        password: password.map_or("", Secret::expose),
+    });
+    heimdall_net::proxy::connect_through(
+        kind,
+        proxy_host,
+        proxy_port,
+        credentials,
+        host,
+        port,
+        options.proxy_handshake_timeout,
+    )
+    .await
+    .map_err(|error| HandlerError::Proxy(ProxyFailure::Failed(error)))
 }
 
 /// The key `profile`'s server presents, once trusted: recorded, trusted for this run, or

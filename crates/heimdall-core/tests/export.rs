@@ -39,6 +39,13 @@ fn gateways() -> Vec<SshGateway> {
             username: Some("jump".to_owned()),
             key_path: Some(PathBuf::from(r"C:\keys\edge")),
             parent: None,
+            // Reached through the company's HTTP proxy, with an account.
+            proxy: heimdall_core::proxy::ProxySettings {
+                kind: heimdall_core::proxy::ProxyType::Http,
+                host: "proxy.lab".to_owned(),
+                port: 3128,
+                username: Some("corp".to_owned()),
+            },
         },
         SshGateway {
             id: ProfileId::new("inner"),
@@ -48,6 +55,7 @@ fn gateways() -> Vec<SshGateway> {
             username: None,
             key_path: None,
             parent: Some(ProfileId::new("edge")),
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         },
     ]
 }
@@ -92,6 +100,13 @@ fn ssh() -> Vec<SshProfile> {
         x11_forwarding: true,
         // SSH towards a Windows OpenSSH server: the protocol's guess is wrong, so it says so.
         remote_os: heimdall_core::profile::RemoteOs::Windows,
+        // Out through a SOCKS5 proxy, no account.
+        proxy: heimdall_core::proxy::ProxySettings {
+            kind: heimdall_core::proxy::ProxyType::Socks5,
+            host: "socks.lab".to_owned(),
+            port: 1080,
+            username: None,
+        },
     };
     let files = SshProfile {
         id: ProfileId::new("files"),
@@ -114,6 +129,7 @@ fn ssh() -> Vec<SshProfile> {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     };
     vec![base, files]
 }

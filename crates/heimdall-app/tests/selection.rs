@@ -47,6 +47,7 @@ fn ssh(id: &str) -> SshProfile {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
@@ -243,6 +244,7 @@ fn set_gateway_routes_those_selected_that_can_be_through_one_or_directly() {
         username: None,
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut app = App::new(AppConfig {
