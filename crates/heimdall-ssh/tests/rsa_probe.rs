@@ -60,3 +60,45 @@ async fn a_1024_bit_rsa_key_is_read_as_1024() {
 async fn a_server_without_an_rsa_key_gives_nothing() {
     assert_eq!(bits_of(Spec::default()).await, None);
 }
+
+#[tokio::test]
+async fn a_2047_bit_key_is_not_rounded_up() {
+    let spec = Spec {
+        host_keys: vec!["host-rsa-2047"],
+        ..Spec::default()
+    };
+    assert_eq!(bits_of(spec).await, Some(2047));
+}
+
+/// A server that sends its banner, then a harmless `SSH_MSG_IGNORE` packet every 20 ms and
+/// never a key exchange offer. The probe ends at its timeout, and the connection with it.
+#[tokio::test]
+async fn a_server_trickling_ignore_packets_does_not_keep_the_probe_alive() {
+    use tokio::io::AsyncWriteExt as _;
+
+    let listener = tokio::net::TcpListener::bind((LOOPBACK, 0))
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let (closed_tx, closed_rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        let _ = socket.write_all(b"SSH-2.0-trickle\r\n").await;
+        // Length 12, padding 6, SSH_MSG_IGNORE with an empty string, 6 padding bytes.
+        let ignore: [u8; 16] = [0, 0, 0, 12, 6, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        loop {
+            if socket.write_all(&ignore).await.is_err() {
+                let _ = closed_tx.send(());
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    let stream = TcpStream::connect((LOOPBACK, port)).await.expect("connect");
+    let bits = rsa_host_key_bits(stream, Duration::from_millis(500)).await;
+    assert_eq!(bits, None);
+    tokio::time::timeout(Duration::from_secs(5), closed_rx)
+        .await
+        .expect("the connection was closed once the probe ended")
+        .expect("the server saw it close");
+}

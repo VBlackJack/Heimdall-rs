@@ -472,6 +472,19 @@ pub const MAX_SCOPE_PREFIX: u32 = 32;
 /// The prefix of a point-to-point link (RFC 3021): both addresses are hosts.
 const POINT_TO_POINT_PREFIX: u32 = 31;
 
+/// A swept range where more than this percentage of the addresses answered looks like a
+/// firewall answering for hosts that do not exist.
+pub const MOSTLY_ALIVE_PERCENT: usize = 90;
+
+/// A sweep of fewer addresses says nothing about the share that answered.
+pub const MIN_SWEEP_FOR_ALIVE_WARNING: usize = 16;
+
+/// Whether `alive` of `swept` addresses answering is suspicious (see [`MOSTLY_ALIVE_PERCENT`]).
+#[must_use]
+pub const fn mostly_alive(alive: usize, swept: usize) -> bool {
+    swept >= MIN_SWEEP_FOR_ALIVE_WARNING && alive * 100 > swept * MOSTLY_ALIVE_PERCENT
+}
+
 /// What is wrong with the scope typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScopeProblem {
@@ -596,10 +609,19 @@ pub fn expand_audit_subnet(cidr: &str) -> Option<Vec<std::net::Ipv4Addr>> {
         return None;
     }
     let ip = u32::from(address);
+    let mask = u32::MAX.checked_shl(MAX_SCOPE_PREFIX - prefix).unwrap_or(0);
+    // A range of this computer, of multicast or the broadcast address is no host to audit
+    // (the C# takes any address; the audit would sweep this computer's own loopback).
+    let network_address = std::net::Ipv4Addr::from(ip & mask);
+    if [address, network_address]
+        .iter()
+        .any(|a| a.is_unspecified() || a.is_loopback() || a.is_multicast() || a.is_broadcast())
+    {
+        return None;
+    }
     if prefix == MAX_SCOPE_PREFIX {
         return Some(vec![address]);
     }
-    let mask = u32::MAX << (MAX_SCOPE_PREFIX - prefix);
     let network = ip & mask;
     let broadcast = network | !mask;
     if prefix == POINT_TO_POINT_PREFIX {
@@ -1818,9 +1840,23 @@ mod tests {
             "10.0.0.0/+24",
             "10.0.0.0/",
             "10.0.0.0",
+            "0.0.0.0/24",
+            "127.0.0.1/32",
+            "127.0.5.0/24",
+            "224.0.0.0/24",
+            "239.1.2.3/32",
+            "255.255.255.255/32",
         ] {
             assert_eq!(expand_audit_subnet(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_range_where_nearly_everything_answers_is_suspicious() {
+        assert!(mostly_alive(250, 254));
+        assert!(!mostly_alive(228, 254), "exactly 90 percent is not more");
+        assert!(!mostly_alive(100, 254));
+        assert!(!mostly_alive(8, 8), "too few addresses to say");
     }
 
     #[test]

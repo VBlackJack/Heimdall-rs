@@ -50,7 +50,7 @@ use heimdall_core::tools::secnumcloud::{
     build_crypto_chapter, build_csv_export, build_html_export, build_network_chapter,
     build_operations_chapter, endpoint_status, expand_audit_subnet, find_cves_for_software,
     insecure_ssh_host_keys, is_rsa_host_key_algorithm, is_ssh_service, is_weak_signature_algorithm,
-    missing_required_headers, parse_banner, parse_scope, ssh_host_key_verdict,
+    missing_required_headers, mostly_alive, parse_banner, parse_scope, ssh_host_key_verdict,
 };
 use heimdall_core::tools::tls_audit::{
     self, PROTOCOL_DEFINITIONS, TlsProbeStatus, TlsProtocol, TlsProtocolTestResult, WeakProbeResult,
@@ -60,6 +60,7 @@ use heimdall_ssh::rsa_probe::rsa_host_key_bits;
 use heimdall_ssh::socks::Opener;
 use heimdall_ssh::tool_route::ToolGateway;
 use iced::futures::SinkExt as _;
+use iced::task::Handle;
 use iced::widget::{
     checkbox, column, container, pick_list, progress_bar, row, scrollable, text, text_input,
 };
@@ -97,6 +98,14 @@ const SUBNET_SWEEP_PORTS: [u16; 5] = [22, 80, 443, 445, 3389];
 /// How many hosts of a subnet are swept, and then inventoried, at once (the C# engine's
 /// `MaxConcurrency` is 20; a sweep is one short connection a port, so more run together).
 const SUBNET_CONCURRENCY: usize = 64;
+
+/// A progress message is sent every this many addresses swept.
+const SWEEP_PROGRESS_EVERY: usize = 256;
+
+/// Where the sweep's share of the progress bar starts, and how long it is: the discovery phase
+/// ends where the network phase starts.
+const SWEEP_PROGRESS_START: f32 = 0.10;
+const SWEEP_PROGRESS_SPAN: f32 = 0.18;
 
 /// A certificate expiring within this many days is a warning (the C# `cert_expires_soon`).
 const CERT_EXPIRES_SOON_DAYS: u64 = 30;
@@ -185,6 +194,8 @@ pub struct SecNumCloudPane {
     csv_text: String,
     html_text: String,
     scan_id_counter: u64,
+    /// Aborts the running audit when dropped (a new audit, Stop, the tab closing).
+    stop: Option<Handle>,
 }
 
 impl Default for SecNumCloudPane {
@@ -203,6 +214,7 @@ impl Default for SecNumCloudPane {
             csv_text: String::new(),
             html_text: String::new(),
             scan_id_counter: 0,
+            stop: None,
         }
     }
 }
@@ -280,15 +292,17 @@ impl SecNumCloudPane {
                     check_operations: self.check_operations,
                 };
 
+                // A new audit replaces the one running: dropping its handle aborts it.
                 let stream = audit_stream(scope, options, scan_id, via);
-                Outcome::Task(Task::run(stream, move |msg| {
+                let (task, handle) = Task::run(stream, move |msg| {
                     Message::Tool(tab, ToolMessage::SecNumCloud(msg))
-                }))
+                })
+                .abortable();
+                self.stop = Some(handle.abort_on_drop());
+                Outcome::Task(task)
             }
             SecNumCloudMessage::Cancel => {
-                self.is_auditing = false;
-                self.progress = None;
-                self.scan_id_counter += 1;
+                self.cancel();
                 Outcome::None
             }
             SecNumCloudMessage::Progress(scan_id, fraction, desc) => {
@@ -308,6 +322,16 @@ impl SecNumCloudPane {
         }
     }
 
+    /// Stop: the running audit's task is aborted, and what it still sends is let go.
+    fn cancel(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            stop.abort();
+        }
+        self.is_auditing = false;
+        self.progress = None;
+        self.scan_id_counter += 1;
+    }
+
     /// Audit `scan_id` ended with `res`: its report and its exports kept, or why it failed;
     /// the end of an audit cancelled or replaced is let go.
     fn finished(&mut self, scan_id: u64, res: Result<AuditReport, String>) {
@@ -316,6 +340,7 @@ impl SecNumCloudPane {
         }
         self.is_auditing = false;
         self.progress = None;
+        self.stop = None;
         match res {
             Ok(report) => {
                 self.csv_text = build_csv_export(&report);
@@ -825,8 +850,11 @@ fn audit_stream(
         // A subnet is swept for the hosts that answer, which are then inventoried; host
         // lines are inventoried as typed, an unreachable one kept to say nothing was tested.
         let mut discovered_hosts = Vec::new();
+        let mut sweep_answers = None;
         if let Some(cidr) = &subnet {
-            discovered_hosts = discover_subnet(gateway, cidr).await;
+            let sweep = discover_subnet(gateway, cidr, &mut out, scan_id).await;
+            sweep_answers = Some((sweep.hosts.len(), sweep.swept));
+            discovered_hosts = sweep.hosts;
         } else {
             for target in &targets {
                 let host = probe_host(gateway, target).await;
@@ -925,6 +953,23 @@ fn audit_stream(
             chapters.push(ch);
         }
 
+        // A range where nearly every address answers is more likely a firewall answering for
+        // hosts that do not exist than that many hosts: said on the report.
+        if let Some((alive, swept)) = sweep_answers
+            && mostly_alive(alive, swept)
+            && let Some(check) = chapters.first_mut().and_then(|c| c.checks.first_mut())
+        {
+            check.evidence.push(AuditEvidence {
+                host: subnet.clone().unwrap_or_default(),
+                detail: fl!(
+                    "ui-tool-secnumcloud-subnet-mostly-alive",
+                    alive = alive,
+                    total = swept
+                ),
+                raw_data: String::new(),
+            });
+        }
+
         let report = AuditReport {
             start_time,
             end_time: now_timestamp(),
@@ -961,32 +1006,64 @@ fn problem_message(problem: ScopeProblem) -> String {
     }
 }
 
+/// What a sweep of a subnet found.
+struct Sweep {
+    /// The hosts that answered, each inventoried, in address order.
+    hosts: Vec<DiscoveredHost>,
+    /// How many addresses were asked.
+    swept: usize,
+}
+
 /// The hosts of `cidr` that answer, each inventoried, in address order. Every address of the
 /// subnet is asked on [`SUBNET_SWEEP_PORTS`] (no ICMP is sent); the hosts that never answer
-/// are left out, as the C# audit keeps the hosts its discovery found alive.
+/// are left out, as the C# audit keeps the hosts its discovery found alive. Progress is sent
+/// on `out` every [`SWEEP_PROGRESS_EVERY`] addresses. The work stops when the future is
+/// dropped, which is how Stop ends it.
 async fn discover_subnet<O: Opener>(
     gateway: Option<&ToolGateway<O>>,
     cidr: &str,
-) -> Vec<DiscoveredHost> {
+    out: &mut iced::futures::channel::mpsc::Sender<SecNumCloudMessage>,
+    scan_id: u64,
+) -> Sweep {
     use iced::futures::StreamExt as _;
 
     let addresses = expand_audit_subnet(cidr).unwrap_or_default();
-    let mut alive: Vec<_> = iced::futures::stream::iter(addresses)
+    let swept = addresses.len();
+    let mut alive = Vec::new();
+    let mut done = 0_usize;
+    let mut answers = iced::futures::stream::iter(addresses)
         .map(|address| async move {
             host_answers(gateway, &address.to_string())
                 .await
                 .then_some(address)
         })
-        .buffer_unordered(SUBNET_CONCURRENCY)
-        .filter_map(|answered| async move { answered })
-        .collect()
-        .await;
+        .buffer_unordered(SUBNET_CONCURRENCY);
+    while let Some(answered) = answers.next().await {
+        done += 1;
+        alive.extend(answered);
+        if done % SWEEP_PROGRESS_EVERY == 0 {
+            let fraction =
+                SWEEP_PROGRESS_START + SWEEP_PROGRESS_SPAN * (done as f32 / swept as f32);
+            let _ = out
+                .send(SecNumCloudMessage::Progress(
+                    scan_id,
+                    fraction,
+                    fl!(
+                        "ui-tool-secnumcloud-phase-sweep",
+                        done = done,
+                        total = swept
+                    ),
+                ))
+                .await;
+        }
+    }
     alive.sort_unstable();
-    iced::futures::stream::iter(alive)
+    let hosts = iced::futures::stream::iter(alive)
         .map(|address| async move { probe_host(gateway, &address.to_string()).await })
         .buffered(SUBNET_CONCURRENCY)
         .collect()
-        .await
+        .await;
+    Sweep { hosts, swept }
 }
 
 /// Whether `host` answers on any of [`SUBNET_SWEEP_PORTS`]: a connection made or, from here,
@@ -2245,22 +2322,90 @@ mod tests {
 
     #[tokio::test]
     async fn a_subnet_sweep_keeps_only_the_hosts_that_answered() {
+        let (mut out, _progress) = iced::futures::channel::mpsc::channel(8);
         // Through a gateway that refuses every channel nothing answers, and nothing is
         // connected from here.
         let gateway = ToolGateway::over(Refusing, 4);
         assert!(
-            discover_subnet(Some(&gateway), "10.0.0.0/30")
+            discover_subnet(Some(&gateway), "10.0.0.0/30", &mut out, 1)
                 .await
+                .hosts
                 .is_empty()
         );
         // A subnet past the caps is no scope: nothing is swept.
         let none: Option<&ToolGateway<Loopback>> = None;
-        assert!(discover_subnet(none, "10.0.0.0/15").await.is_empty());
-        // A closed port on this computer refuses the connection: the host is there.
-        let found = discover_subnet(none, "127.0.0.1/32").await;
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].ip_address, "127.0.0.1");
-        assert!(found[0].reachable);
+        let past = discover_subnet(none, "10.0.0.0/15", &mut out, 1).await;
+        assert!(past.hosts.is_empty() && past.swept == 0);
+        // This computer's own range is no scope.
+        let own = discover_subnet(none, "127.0.0.1/32", &mut out, 1).await;
+        assert!(own.hosts.is_empty() && own.swept == 0);
+    }
+
+    #[tokio::test]
+    async fn a_sweep_reports_its_progress() {
+        let (mut out, mut progress) = iced::futures::channel::mpsc::channel(16);
+        let gateway = ToolGateway::over(Refusing, 4);
+        let sweep = discover_subnet(Some(&gateway), "10.0.0.0/23", &mut out, 7).await;
+        assert_eq!(sweep.swept, 510);
+        drop(out);
+        let mut seen = 0;
+        while let Some(message) = iced::futures::StreamExt::next(&mut progress).await {
+            assert!(matches!(message, SecNumCloudMessage::Progress(7, _, _)));
+            seen += 1;
+        }
+        assert_eq!(seen, 510 / SWEEP_PROGRESS_EVERY);
+    }
+
+    /// A gateway that counts the channels it is asked for, and refuses each after a pause.
+    struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Opener for Counting {
+        type Stream = tokio::net::TcpStream;
+
+        async fn open(
+            &self,
+            host: String,
+            port: u16,
+        ) -> Result<tokio::net::TcpStream, heimdall_ssh::ConnectError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            Err(heimdall_ssh::ConnectError::JumpRefused { host, port })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_sweep_stops_connecting() {
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let gateway = ToolGateway::over(Counting(asked.clone()), 64);
+        let (mut out, _progress) = iced::futures::channel::mpsc::channel(1);
+        let sweep = discover_subnet(Some(&gateway), "10.0.0.0/16", &mut out, 1);
+        // The sweep is far from done when it is dropped, as Stop drops it.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), sweep)
+                .await
+                .is_err()
+        );
+        let at_drop = asked.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(at_drop > 0 && at_drop < 65_534);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), at_drop);
+    }
+
+    #[test]
+    fn stop_and_the_tab_closing_abort_the_running_audit() {
+        let (_, handle) = Task::<()>::none().abortable();
+        let watcher = handle.clone();
+        let mut pane = SecNumCloudPane::default();
+        pane.stop = Some(handle.abort_on_drop());
+        pane.is_auditing = true;
+        pane.cancel();
+        assert!(watcher.is_aborted());
+        assert!(pane.stop.is_none() && !pane.is_auditing);
+        let (_, handle) = Task::<()>::none().abortable();
+        let watcher = handle.clone();
+        pane.stop = Some(handle.abort_on_drop());
+        drop(pane);
+        assert!(watcher.is_aborted());
     }
 
     #[tokio::test]
