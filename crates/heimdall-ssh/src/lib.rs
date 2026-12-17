@@ -40,6 +40,7 @@ mod options;
 mod password_prompt;
 mod pins;
 mod prompter;
+pub mod rsa_probe;
 mod run_trust;
 mod secret;
 mod session;
