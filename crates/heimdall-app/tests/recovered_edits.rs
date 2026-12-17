@@ -20,6 +20,7 @@
 
 use std::path::Path;
 
+use heimdall_app::RecoveredBlock;
 use heimdall_app::files::{EntryKind, RemoteEntry, Side};
 use heimdall_app::integrated_edit::EditorNotice;
 use heimdall_app::recovered_edit::{self, MAX_TEXT_BYTES, RETENTION};
@@ -81,12 +82,13 @@ async fn idle_client() -> RemoteSession {
     )
 }
 
-fn profile() -> SshProfile {
+/// The profile `a`, pointing at `host`.
+fn profile_at(host: &str) -> SshProfile {
     SshProfile {
         id: ProfileId::new("a"),
         name: "server a".to_owned(),
         group: None,
-        host: "a.lab".to_owned(),
+        host: host.to_owned(),
         port: 22,
         username: Some("admin".to_owned()),
         key_path: None,
@@ -113,9 +115,14 @@ fn copies(dir: &Path) -> std::path::PathBuf {
 
 /// An application started in `dir`, its copies kept in [`copies`].
 fn app(dir: &Path, system: &SystemCredentials) -> App {
+    app_at(dir, system, "a.lab")
+}
+
+/// [`app`], the profile `a` pointing at `host`.
+fn app_at(dir: &Path, system: &SystemCredentials, host: &str) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
-    store.merge([profile()]);
+    store.merge([profile_at(host)]);
     store.save().expect("save");
     let mut app = App::new(AppConfig {
         profiles_file,
@@ -259,10 +266,15 @@ fn editor_notice(app: &App, tab: TabId) -> Option<EditorNotice> {
 async fn unlock(app: &mut App, master: &str) {
     let create = app.vault_status() == VaultStatus::Missing;
     app.update(Message::ShowVault);
+    submit_vault(app, master, create).await;
+}
+
+/// Types `master` into the vault dialog shown, and runs what that asks.
+async fn submit_vault(app: &mut App, master: &str, confirm: bool) {
     let effects = app.update(Message::SubmitVault {
         password: Secret::new(master.to_owned()),
         new: None,
-        confirm: create.then(|| Secret::new(master.to_owned())),
+        confirm: confirm.then(|| Secret::new(master.to_owned())),
     });
     let (ticket, result): (VaultTicket, Result<OpenedVault, VaultProblem>) =
         match <[Effect; 1]>::try_from(effects) {
@@ -279,6 +291,13 @@ async fn unlock(app: &mut App, master: &str) {
             other => panic!("expected OpenVault, got {other:?}"),
         };
     app.update(Message::VaultOpened(ticket, result));
+}
+
+/// A copy sealed by an application started and ended in `dir`.
+async fn left_behind(dir: &Path, system: &SystemCredentials) {
+    let mut app = app(dir, system);
+    let (tab, id) = editing(&mut app).await;
+    edited_and_left(&mut app, tab, id, TEXT);
 }
 
 /// The copies the dialog offers, by file name.
@@ -453,7 +472,7 @@ async fn a_copy_left_by_an_end_nobody_asked_for_is_offered_and_put_back() {
         unreachable!()
     };
     assert_eq!(dialog.unreadable, 0);
-    assert_eq!(dialog.rows[0].profile.as_deref(), Some("server a"));
+    assert_eq!(dialog.rows[0].block, None);
     let name = dialog.rows[0].name.clone();
 
     // Restore: a Files tab of its profile opens, and the editor shows the copy.
@@ -728,4 +747,261 @@ fn awaited_listing(
         ] => *request,
         other => panic!("no listing asked for: {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn a_garbage_file_is_reported_and_deleted_while_a_good_copy_is_still_offered() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    // The key exists: it is a real copy beside the garbage.
+    left_behind(dir.path(), &system).await;
+    let garbage = copies(dir.path()).join(format!("{}.hrec", "1".repeat(32)));
+    std::fs::write(&garbage, b"HRE2 but not a copy at all, not even close").expect("written");
+    let mut app = app(dir.path(), &system);
+    app.offer_recovered_edits();
+    let Some(Dialog::RecoveredEdits(dialog)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!(dialog.unreadable, 1);
+    assert_eq!(dialog.rows.len(), 1);
+    assert!(!garbage.exists(), "deleted");
+    assert_eq!(on_disk(dir.path()).len(), 1, "the good copy stays");
+}
+
+#[tokio::test]
+async fn a_copy_of_another_version_is_neither_reported_nor_deleted() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    left_behind(dir.path(), &system).await;
+    let later = copies(dir.path()).join(format!("{}.hrec", "2".repeat(32)));
+    std::fs::write(&later, b"HRE9 a layout of a later version").expect("written");
+    let mut app = app(dir.path(), &system);
+    app.offer_recovered_edits();
+    let Some(Dialog::RecoveredEdits(dialog)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!(dialog.unreadable, 0, "not garbage");
+    assert_eq!(dialog.rows.len(), 1);
+    assert!(later.exists(), "left alone");
+}
+
+#[tokio::test]
+async fn a_copy_of_a_server_whose_address_changed_is_not_restorable() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    left_behind(dir.path(), &system).await;
+    // The same profile, now pointing at another machine.
+    let mut app = app_at(dir.path(), &system, "elsewhere.lab");
+    app.offer_recovered_edits();
+    let Some(Dialog::RecoveredEdits(dialog)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!(dialog.rows[0].block, Some(RecoveredBlock::HostChanged));
+    let name = dialog.rows[0].name.clone();
+    let asked = app.update(Message::RecoveredRestore(name));
+    assert!(asked.is_empty(), "nothing opens: {asked:?}");
+    assert!(
+        matches!(app.dialog, Some(Dialog::RecoveredEdits(_))),
+        "the row stays, to be discarded"
+    );
+    assert_eq!(on_disk(dir.path()).len(), 1);
+}
+
+/// The listing a restored copy's tab asks for, answered, and the editor opened as the server
+/// now has the file: `current` is the server's file as read.
+async fn restore_into_editor(
+    app: &mut App,
+    current: heimdall_files::Fingerprint,
+) -> (TabId, EditorId) {
+    app.offer_recovered_edits();
+    let Some(Dialog::RecoveredEdits(dialog)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    let name = dialog.rows[0].name.clone();
+    let asked = app.update(Message::RecoveredRestore(name));
+    let [Effect::Connect { tab, attempt, .. }] = asked.as_slice() else {
+        panic!("{asked:?}");
+    };
+    let (tab, attempt) = (*tab, *attempt);
+    let opened = app.update(Message::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::FilesReady {
+            client: idle_client().await,
+            shell: None,
+        },
+    });
+    let id = opened
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::OpenEditor { id, .. } => Some(*id),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{opened:?}"));
+    assert_eq!(app.take_restored_text(id).as_deref(), Some(TEXT));
+    files(
+        app,
+        FilesMessage::EditorOpened {
+            tab,
+            id,
+            result: Ok((TextEncoding::Utf8 { bom: false }, current)),
+        },
+    );
+    files(app, FilesMessage::EditorRecovered { tab, id });
+    (tab, id)
+}
+
+fn opened_fingerprint(app: &App, tab: TabId) -> heimdall_files::Fingerprint {
+    app.tab(tab)
+        .expect("tab")
+        .files
+        .as_ref()
+        .expect("files")
+        .editor
+        .as_ref()
+        .expect("editor")
+        .opened
+        .expect("opened")
+        .1
+}
+
+#[tokio::test]
+async fn a_server_file_that_changed_is_said_and_never_saved_over_silently() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    left_behind(dir.path(), &system).await;
+    let mut changed = fingerprint();
+    changed.size = Some(999);
+    let mut app = app(dir.path(), &system);
+    let (tab, _) = restore_into_editor(&mut app, changed).await;
+    assert_eq!(
+        editor_notice(&app, tab),
+        Some(EditorNotice::RecoveredChanged)
+    );
+    // The editor keeps the file as the copy knew it, so that a save finds it changed.
+    assert_eq!(opened_fingerprint(&app, tab), fingerprint());
+}
+
+#[tokio::test]
+async fn a_server_file_left_as_it_was_is_restored_plainly() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    left_behind(dir.path(), &system).await;
+    let mut app = app(dir.path(), &system);
+    let (tab, _) = restore_into_editor(&mut app, fingerprint()).await;
+    assert_eq!(editor_notice(&app, tab), Some(EditorNotice::Recovered));
+}
+
+#[tokio::test]
+async fn a_lock_goes_on_when_the_copy_cannot_be_written() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let mut app = app(dir.path(), &system);
+    unlock(&mut app, MASTER).await;
+    let (tab, id) = editing(&mut app).await;
+    files(
+        &mut app,
+        FilesMessage::EditorChanged {
+            tab,
+            id,
+            dirty: true,
+        },
+    );
+    // A file where the folder should be: nothing can be written there.
+    std::fs::write(copies(dir.path()), b"in the way").expect("file");
+    files(
+        &mut app,
+        FilesMessage::EditorTexts {
+            texts: vec![(tab, id, TEXT.to_owned())],
+        },
+    );
+    app.update(Message::Settings(SettingsMessage::DisconnectOnLock(true)));
+    app.update(Message::LockVault);
+    assert!(app.is_locked(), "the lock is not held back by the copy");
+    assert!(app.tab(tab).is_none(), "the sessions closed as asked");
+}
+
+#[tokio::test]
+async fn the_key_goes_back_to_the_credential_store_when_the_master_password_is_removed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let SystemCredentials::Memory(entries) = &system else {
+        unreachable!()
+    };
+    let mut app = app(dir.path(), &system);
+    unlock(&mut app, MASTER).await;
+    let (tab, id) = editing(&mut app).await;
+    edited_and_left(&mut app, tab, id, TEXT);
+    assert!(
+        !entries
+            .lock()
+            .expect("entries")
+            .contains_key(recovered_edit::KEY_ENTRY),
+        "in the vault"
+    );
+    app.update(Message::DisableMasterPassword);
+    submit_vault(&mut app, MASTER, false).await;
+    assert!(
+        entries
+            .lock()
+            .expect("entries")
+            .contains_key(recovered_edit::KEY_ENTRY),
+        "back in the system's store"
+    );
+    // The copy sealed under it still opens.
+    let mut later = self::app(dir.path(), &system);
+    later.offer_recovered_edits();
+    assert_eq!(offered(&later), ["a.conf"]);
+}
+
+#[tokio::test]
+async fn the_key_is_read_once_a_run_not_at_every_seal() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let SystemCredentials::Memory(entries) = &system else {
+        unreachable!()
+    };
+    let mut app = app(dir.path(), &system);
+    let (tab, id) = editing(&mut app).await;
+    edited_and_left(&mut app, tab, id, TEXT);
+    let first = std::fs::read(&on_disk(dir.path())[0]).expect("read");
+    // The store forgets the key: the next seal does not ask it again.
+    entries.lock().expect("entries").clear();
+    edited_and_left(&mut app, tab, id, "listen 9090;\n");
+    let second = std::fs::read(&on_disk(dir.path())[0]).expect("read");
+    assert_ne!(first, second, "sealed again, under the key kept in memory");
+}
+
+#[tokio::test]
+async fn a_text_handed_over_for_a_lock_that_did_not_come_is_not_kept() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let mut app = app(dir.path(), &system);
+    unlock(&mut app, MASTER).await;
+    app.update(Message::Settings(SettingsMessage::AutoLockIdleMinutes(30)));
+    let (tab, id) = editing(&mut app).await;
+    files(
+        &mut app,
+        FilesMessage::EditorChanged {
+            tab,
+            id,
+            dirty: true,
+        },
+    );
+    files(
+        &mut app,
+        FilesMessage::EditorTexts {
+            texts: vec![(tab, id, TEXT.to_owned())],
+        },
+    );
+    let short = std::time::Duration::from_secs(60);
+    assert!(!app.idle_would_lock(short));
+    app.update(Message::Idle(short));
+    assert!(!app.is_locked());
+    // The lock that comes later finds nothing held from the tick before.
+    let long = std::time::Duration::from_mins(31);
+    assert!(app.idle_would_lock(long));
+    app.update(Message::Idle(long));
+    assert!(app.is_locked());
+    assert!(on_disk(dir.path()).is_empty(), "nothing was held");
 }

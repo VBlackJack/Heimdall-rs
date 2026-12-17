@@ -16,21 +16,26 @@
 
 //! The copies of the integrated editor's unsaved text, kept sealed on disk, as the C#
 //! `RecoveredEditStore` keeps a remote edit a teardown would lose. The C# seals with DPAPI;
-//! here every copy is AES-256-GCM (through `sealvault`) under one random key that lives in
-//! the system's credential store, or in the vault when a master password is set.
+//! here every copy is AES-256-GCM (through `sealvault`) under a key derived from one random
+//! key that lives in the system's credential store, or in the vault when a master password
+//! is set.
 //!
-//! A copy is one file with a random name in a private folder: its magic, its nonce, a tag
-//! of where the text came from (host, path, profile), then the sealed part. The sealed part
-//! holds the host, the path, the profile, how the file is stored and the text; the tag
-//! is authenticated with it, so a copy moved to another file, or cut and pasted from one
-//! place to another, opens nothing. Nothing that describes a copy is ever logged.
+//! A copy is one file with a random name in a private folder: its magic, its nonce, then the
+//! sealed part. The sealed part holds the host, the path, the profile, how the file is
+//! stored, the server's file as the editor last knew it, whether the pane was in sudo mode
+//! and the text. The magic and the copy's name are authenticated with it, so a copy renamed
+//! or moved to the name of another opens nothing. Nothing that describes a copy is ever
+//! logged, and nothing of it is readable without the key.
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use heimdall_core::folder_acl::RestrictError;
+use heimdall_files::Fingerprint;
 use sealvault::aead::{self, FreshNonce, Key, NONCE_LEN};
-use sealvault::mac::{self, Algorithm};
+use zeroize::Zeroizing;
 
 use crate::text_codec::TextEncoding;
 
@@ -51,6 +56,11 @@ pub const STRAY_RETENTION: Duration = Duration::from_hours(1);
 /// is refused, never cut.
 pub const MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
+/// What a copy's file may hold beyond its text: the magic, the nonce, the tag and the
+/// description of where the text came from. A file larger than the text's cap and this is
+/// not read.
+pub const COPY_OVERHEAD_BYTES: usize = 64 * 1024;
+
 /// Most copies kept at once; making room for a new one removes the oldest.
 pub const MAX_COPIES: usize = 32;
 
@@ -70,17 +80,17 @@ const COPY_EXTENSION: &str = "hrec";
 /// Extension of a copy being written.
 const TEMP_EXTENSION: &str = "tmp";
 
-/// Start of every copy: what it is, and its format's version.
-const MAGIC: &[u8; 4] = b"HRE1";
+/// What every copy starts with, and the version of its layout.
+const MAGIC: &[u8; 4] = b"HRE2";
+
+/// What every version of the layout starts with.
+const MAGIC_FAMILY: &[u8; 3] = b"HRE";
 
 /// Version of what the sealed part holds.
 const PLAIN_VERSION: u8 = 1;
 
-/// What the tag of the origin is derived with.
-const TAG_INFO: &[u8] = b"Heimdall-rs recovered edit origin v1";
-
-/// Bytes of the origin's tag (HMAC-SHA256).
-const TAG_LEN: usize = 32;
+/// What the key the copies are sealed under is derived with.
+const SEAL_INFO: &[u8] = b"Heimdall-rs recovered edit seal v2";
 
 /// Bytes of a length written in the sealed part.
 const LENGTH_BYTES: usize = 4;
@@ -88,7 +98,7 @@ const LENGTH_BYTES: usize = 4;
 /// Bytes of a copy's name, before its hexadecimal writing.
 const NAME_RANDOM_BYTES: usize = 16;
 
-/// Where a text came from: the sealed part and the authenticated data of its copy.
+/// Where a text came from: the sealed part of its copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
     /// The server's host.
@@ -106,8 +116,13 @@ pub struct Draft {
     pub origin: Origin,
     /// How the file is stored.
     pub encoding: TextEncoding,
-    /// The text.
-    pub text: String,
+    /// The server's file as the editor last read or saved it: a copy put back is compared
+    /// with the file as it is then.
+    pub fingerprint: Fingerprint,
+    /// The pane was in sudo mode: a copy goes back only into a pane that is too.
+    pub sudo: bool,
+    /// The text, wiped when dropped.
+    pub text: Zeroizing<String>,
 }
 
 // The text is never shown.
@@ -124,24 +139,31 @@ pub enum DraftError {
     TooLarge,
     /// The system gave no random bytes.
     Randomness,
-    /// The copy is not one, was cut or changed, or was sealed under another key.
+    /// The copy is not one, was cut or changed, was sealed under another key or is too large.
     Unreadable,
+    /// The copy is one of another version of the layout: left alone, not deleted.
+    UnknownVersion,
     /// The folder or the file could not be used.
     Io,
 }
 
-/// The tag of `origin` under a key derived from `key`: it binds the sealed part to where
-/// the text came from, and says nothing of it to whoever has no key.
-fn origin_tag(key: &Key, origin: &Origin) -> [u8; TAG_LEN] {
-    let subkey = sealvault::kdf::hkdf_sha256::<TAG_LEN>(key.as_bytes(), &[], TAG_INFO);
-    let mut framed = Vec::new();
-    push_field(&mut framed, origin.host.as_bytes());
-    push_field(&mut framed, &origin.path);
-    push_field(&mut framed, origin.profile.as_bytes());
-    let tag = mac::compute(Algorithm::HmacSha256, subkey.as_bytes(), &framed);
-    let mut out = [0; TAG_LEN];
-    out.copy_from_slice(tag.as_bytes());
-    out
+/// Whether `bytes` is a copy of another version of the layout than this one: left alone.
+#[must_use]
+pub fn is_other_version(bytes: &[u8]) -> bool {
+    bytes.starts_with(MAGIC_FAMILY) && !bytes.starts_with(MAGIC)
+}
+
+/// The key a copy is sealed under: derived from the stored one, so that the stored key
+/// seals nothing itself.
+fn seal_key(key: &Key) -> Key {
+    sealvault::kdf::hkdf_sha256::<{ aead::KEY_LEN }>(key.as_bytes(), &[], SEAL_INFO)
+}
+
+/// What is authenticated with a copy but not sealed: its magic and its name.
+fn authenticated(name: &str) -> Vec<u8> {
+    let mut data = MAGIC.to_vec();
+    data.extend_from_slice(name.as_bytes());
+    data
 }
 
 /// Appends `field` with its length.
@@ -149,13 +171,6 @@ fn push_field(into: &mut Vec<u8>, field: &[u8]) {
     let length = u32::try_from(field.len()).unwrap_or(u32::MAX);
     into.extend_from_slice(&length.to_le_bytes());
     into.extend_from_slice(field);
-}
-
-/// What follows the magic as authenticated data: the magic itself, then the origin's tag.
-fn authenticated(tag: &[u8; TAG_LEN]) -> Vec<u8> {
-    let mut data = MAGIC.to_vec();
-    data.extend_from_slice(tag);
-    data
 }
 
 fn encoding_code(encoding: TextEncoding) -> u8 {
@@ -183,57 +198,115 @@ fn encoding_of(code: u8) -> Option<TextEncoding> {
     })
 }
 
-/// `draft` as the bytes of a copy, sealed under `key`.
+/// Appends an optional number: a byte saying whether it is there, then it.
+fn push_optional(into: &mut Vec<u8>, value: Option<u64>) {
+    into.push(u8::from(value.is_some()));
+    if let Some(value) = value {
+        into.extend_from_slice(&value.to_le_bytes());
+    }
+}
+
+fn push_fingerprint(into: &mut Vec<u8>, fingerprint: &Fingerprint) {
+    push_optional(into, fingerprint.size);
+    push_optional(into, fingerprint.modified.map(u64::from));
+    push_optional(into, fingerprint.permissions.map(u64::from));
+    let (uid, gid) = match fingerprint.uid_gid {
+        Some((uid, gid)) => (Some(u64::from(uid)), Some(u64::from(gid))),
+        None => (None, None),
+    };
+    push_optional(into, uid);
+    push_optional(into, gid);
+}
+
+/// An optional number written by [`push_optional`], and what follows it.
+fn take_optional(bytes: &[u8]) -> Option<(Option<u64>, &[u8])> {
+    let (&present, rest) = bytes.split_first()?;
+    match present {
+        0 => Some((None, rest)),
+        1 => {
+            let (number, rest) = rest.split_at_checked(size_of::<u64>())?;
+            Some((Some(u64::from_le_bytes(number.try_into().ok()?)), rest))
+        }
+        _ => None,
+    }
+}
+
+fn take_fingerprint(bytes: &[u8]) -> Option<(Fingerprint, &[u8])> {
+    let (size, rest) = take_optional(bytes)?;
+    let (modified, rest) = take_optional(rest)?;
+    let (permissions, rest) = take_optional(rest)?;
+    let (uid, rest) = take_optional(rest)?;
+    let (gid, rest) = take_optional(rest)?;
+    let narrow = |value: Option<u64>| value.map(u32::try_from).transpose().ok();
+    Some((
+        Fingerprint {
+            size,
+            modified: narrow(modified)?,
+            permissions: narrow(permissions)?,
+            uid_gid: match (narrow(uid)?, narrow(gid)?) {
+                (Some(uid), Some(gid)) => Some((uid, gid)),
+                _ => None,
+            },
+        },
+        rest,
+    ))
+}
+
+/// `draft` as the bytes of the copy `name`, sealed under `key`.
 ///
 /// # Errors
 ///
 /// [`DraftError::TooLarge`], or [`DraftError::Randomness`].
-pub fn seal(key: &Key, draft: &Draft) -> Result<Vec<u8>, DraftError> {
+pub fn seal(key: &Key, name: &str, draft: &Draft) -> Result<Vec<u8>, DraftError> {
     if draft.text.len() > MAX_TEXT_BYTES {
         return Err(DraftError::TooLarge);
     }
-    let mut plain = vec![PLAIN_VERSION, encoding_code(draft.encoding)];
+    let mut plain = Zeroizing::new(vec![
+        PLAIN_VERSION,
+        encoding_code(draft.encoding),
+        u8::from(draft.sudo),
+    ]);
+    push_fingerprint(&mut plain, &draft.fingerprint);
     push_field(&mut plain, draft.origin.host.as_bytes());
     push_field(&mut plain, &draft.origin.path);
     push_field(&mut plain, draft.origin.profile.as_bytes());
     plain.extend_from_slice(draft.text.as_bytes());
-    let tag = origin_tag(key, &draft.origin);
     let nonce = FreshNonce::random().map_err(|_| DraftError::Randomness)?;
     let nonce_bytes = nonce.bytes();
-    let sealed =
-        aead::seal(key, nonce, &plain, &authenticated(&tag)).map_err(|_| DraftError::Unreadable)?;
+    let sealed = aead::seal(&seal_key(key), nonce, &plain, &authenticated(name))
+        .map_err(|_| DraftError::Unreadable)?;
     let mut file = MAGIC.to_vec();
     file.extend_from_slice(&nonce_bytes);
-    file.extend_from_slice(&tag);
     file.extend_from_slice(&sealed);
     Ok(file)
 }
 
-/// The draft sealed in `bytes`, opened with `key`.
+/// The draft sealed in `bytes`, the copy `name`, opened with `key`.
 ///
 /// # Errors
 ///
-/// [`DraftError::Unreadable`] for anything that is not a copy sealed under `key`, whole and
-/// unchanged, one answer for all.
-pub fn open(key: &Key, bytes: &[u8]) -> Result<Draft, DraftError> {
-    let header = MAGIC.len() + NONCE_LEN + TAG_LEN;
-    if bytes.len() < header || &bytes[..MAGIC.len()] != MAGIC {
+/// [`DraftError::UnknownVersion`] for a copy of another version of the layout, and
+/// [`DraftError::Unreadable`] for anything else that is not a copy of this name sealed under
+/// `key`, whole and unchanged: one answer for all.
+pub fn open(key: &Key, name: &str, bytes: &[u8]) -> Result<Draft, DraftError> {
+    let header = MAGIC.len() + NONCE_LEN;
+    if bytes.len() < header || !bytes.starts_with(MAGIC_FAMILY) {
         return Err(DraftError::Unreadable);
     }
-    let nonce: [u8; NONCE_LEN] = bytes[MAGIC.len()..MAGIC.len() + NONCE_LEN]
-        .try_into()
-        .map_err(|_| DraftError::Unreadable)?;
-    let tag: [u8; TAG_LEN] = bytes[MAGIC.len() + NONCE_LEN..header]
-        .try_into()
-        .map_err(|_| DraftError::Unreadable)?;
-    let plain = aead::open(key, &nonce, &bytes[header..], &authenticated(&tag))
-        .map_err(|_| DraftError::Unreadable)?;
-    let draft = parse(plain.as_bytes()).ok_or(DraftError::Unreadable)?;
-    // The tag said where the text came from before it was opened: it must be so.
-    if !sealvault::compare::equal(&origin_tag(key, &draft.origin), &tag) {
-        return Err(DraftError::Unreadable);
+    if &bytes[..MAGIC.len()] != MAGIC {
+        return Err(DraftError::UnknownVersion);
     }
-    Ok(draft)
+    let nonce: [u8; NONCE_LEN] = bytes[MAGIC.len()..header]
+        .try_into()
+        .map_err(|_| DraftError::Unreadable)?;
+    let plain = aead::open(
+        &seal_key(key),
+        &nonce,
+        &bytes[header..],
+        &authenticated(name),
+    )
+    .map_err(|_| DraftError::Unreadable)?;
+    parse(plain.as_bytes()).ok_or(DraftError::Unreadable)
 }
 
 /// What the sealed part holds, read back.
@@ -244,6 +317,8 @@ fn parse(plain: &[u8]) -> Option<Draft> {
     }
     let (&code, rest) = rest.split_first()?;
     let encoding = encoding_of(code)?;
+    let (&sudo, rest) = rest.split_first()?;
+    let (fingerprint, rest) = take_fingerprint(rest)?;
     let (host, rest) = take_field(rest)?;
     let (path, rest) = take_field(rest)?;
     let (profile, rest) = take_field(rest)?;
@@ -254,7 +329,9 @@ fn parse(plain: &[u8]) -> Option<Draft> {
             profile: String::from_utf8(profile.to_vec()).ok()?,
         },
         encoding,
-        text: String::from_utf8(rest.to_vec()).ok()?,
+        fingerprint,
+        sudo: sudo != 0,
+        text: Zeroizing::new(String::from_utf8(rest.to_vec()).ok()?),
     })
 }
 
@@ -269,13 +346,19 @@ fn take_field(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Store {
     dir: PathBuf,
+    /// Set once the folder is restricted to the user: that runs a program on Windows, so it
+    /// is not run again, a lock least of all.
+    restricted: Arc<OnceLock<()>>,
 }
 
 impl Store {
     /// A store in `dir`; nothing is made until a copy is written.
     #[must_use]
     pub fn in_folder(dir: PathBuf) -> Self {
-        Self { dir }
+        Self {
+            dir,
+            restricted: Arc::default(),
+        }
     }
 
     /// The folder.
@@ -286,17 +369,31 @@ impl Store {
 
     /// Makes the folder, or finds it, the user's own only.
     fn prepare(&self) -> Result<(), DraftError> {
-        std::fs::create_dir_all(&self.dir).map_err(|_| DraftError::Io)?;
+        self.prepare_by(heimdall_core::folder_acl::restrict)
+    }
+
+    /// [`Store::prepare`], the folder restricted by `restrict` the first time only.
+    fn prepare_by(
+        &self,
+        restrict: impl FnOnce(&Path) -> Result<(), RestrictError>,
+    ) -> Result<(), DraftError> {
+        make_private_folder(&self.dir).map_err(|_| DraftError::Io)?;
         crate::external_edit::private_base(&self.dir).map_err(|_| DraftError::Io)?;
+        if self.restricted.get().is_some() {
+            return Ok(());
+        }
         // Windows: restricted to the user, the Administrators and SYSTEM, as the edit folders.
-        heimdall_core::folder_acl::restrict(&self.dir).map_err(|error| {
+        restrict(&self.dir).map_err(|error| {
             log::warn!("the folder of the recovered edits is not restricted: {error}");
             DraftError::Io
-        })
+        })?;
+        let _ = self.restricted.set(());
+        Ok(())
     }
 
     /// A new name for a copy: random, saying nothing of what it holds.
-    fn fresh_name() -> Option<String> {
+    #[must_use]
+    pub fn new_name() -> Option<String> {
         let bytes: [u8; NAME_RANDOM_BYTES] = sealvault::random::array().ok()?;
         Some(bytes.iter().fold(String::new(), |mut name, byte| {
             use std::fmt::Write as _;
@@ -309,30 +406,28 @@ impl Store {
         self.dir.join(format!("{name}.{COPY_EXTENSION}"))
     }
 
-    /// Writes the copy `name` (a new one for `None`) as `bytes`, replacing what it held,
-    /// and the name it has. A new copy removes the oldest ones past [`MAX_COPIES`].
+    /// Writes the copy `name` as `bytes`, replacing what it held. A new copy removes the
+    /// oldest ones past [`MAX_COPIES`].
     ///
     /// # Errors
     ///
-    /// [`DraftError::Io`], [`DraftError::Randomness`].
-    pub fn write(&self, name: Option<&str>, bytes: &[u8]) -> Result<String, DraftError> {
+    /// [`DraftError::Io`].
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), DraftError> {
+        if !valid_name(name) {
+            return Err(DraftError::Io);
+        }
         self.prepare()?;
-        let name = match name {
-            Some(name) if valid_name(name) => name.to_owned(),
-            _ => {
-                self.make_room();
-                Self::fresh_name().ok_or(DraftError::Randomness)?
-            }
-        };
+        if !self.copy_path(name).exists() {
+            self.make_room();
+        }
         let temp = self.dir.join(format!("{name}.{TEMP_EXTENSION}"));
         // Never taken over: a half-written one of an earlier try is replaced.
         let _ = std::fs::remove_file(&temp);
         write_private(&temp, bytes).map_err(|_| DraftError::Io)?;
-        std::fs::rename(&temp, self.copy_path(&name)).map_err(|_| {
+        std::fs::rename(&temp, self.copy_path(name)).map_err(|_| {
             let _ = std::fs::remove_file(&temp);
             DraftError::Io
-        })?;
-        Ok(name)
+        })
     }
 
     /// The names of the copies, oldest first, with when each was last sealed.
@@ -361,12 +456,19 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// [`DraftError::Io`].
+    /// [`DraftError::Unreadable`] for a file larger than a copy can be, which is not read;
+    /// [`DraftError::Io`] otherwise.
     pub fn read(&self, name: &str) -> Result<Vec<u8>, DraftError> {
         if !valid_name(name) {
             return Err(DraftError::Io);
         }
-        std::fs::read(self.copy_path(name)).map_err(|_| DraftError::Io)
+        let path = self.copy_path(name);
+        let size = std::fs::metadata(&path).map_err(|_| DraftError::Io)?.len();
+        let most = u64::try_from(MAX_TEXT_BYTES + COPY_OVERHEAD_BYTES).unwrap_or(u64::MAX);
+        if size > most {
+            return Err(DraftError::Unreadable);
+        }
+        std::fs::read(path).map_err(|_| DraftError::Io)
     }
 
     /// Deletes the copy `name`; one already gone is not a failure.
@@ -385,6 +487,14 @@ impl Store {
         let mut gone = Vec::new();
         for entry in entries.filter_map(Result::ok) {
             let path = entry.path();
+            // Only what this store makes: nothing else in the folder is touched.
+            let Some(stem) = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .filter(|stem| valid_name(stem))
+            else {
+                continue;
+            };
             let Some(modified) = entry
                 .metadata()
                 .ok()
@@ -395,10 +505,8 @@ impl Store {
             let age = now.duration_since(modified).unwrap_or_default();
             match path.extension().and_then(|extension| extension.to_str()) {
                 Some(COPY_EXTENSION) if age > RETENTION => {
-                    if std::fs::remove_file(&path).is_ok()
-                        && let Some(name) = path.file_stem().and_then(|stem| stem.to_str())
-                    {
-                        gone.push(name.to_owned());
+                    if std::fs::remove_file(&path).is_ok() {
+                        gone.push(stem.to_owned());
                     }
                 }
                 Some(TEMP_EXTENSION) if age > STRAY_RETENTION => {
@@ -417,6 +525,22 @@ impl Store {
         for (name, _) in names.into_iter().take(excess) {
             self.remove(&name);
         }
+    }
+}
+
+/// Makes `dir`, and what leads to it, readable by its owner alone where the mode says so.
+fn make_private_folder(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)
     }
 }
 
@@ -444,8 +568,20 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    const NAME: &str = "00112233445566778899aabbccddeeff";
+    const OTHER_NAME: &str = "ffeeddccbbaa99887766554433221100";
+
     fn key() -> Key {
         sealvault::random::secret_key().expect("a key")
+    }
+
+    fn fingerprint() -> Fingerprint {
+        Fingerprint {
+            size: Some(11),
+            modified: Some(1_700_000_000),
+            permissions: Some(0o100_644),
+            uid_gid: Some((1000, 1000)),
+        }
     }
 
     fn draft(text: &str) -> Draft {
@@ -456,14 +592,22 @@ mod tests {
                 profile: "profile-1".to_owned(),
             },
             encoding: TextEncoding::Utf8 { bom: false },
-            text: text.to_owned(),
+            fingerprint: fingerprint(),
+            sudo: true,
+            text: Zeroizing::new(text.to_owned()),
         }
+    }
+
+    fn named(store: &Store, bytes: &[u8]) -> String {
+        let name = Store::new_name().expect("a name");
+        store.write(&name, bytes).expect("written");
+        name
     }
 
     #[test]
     fn a_draft_seals_and_opens_again() {
         let key = key();
-        let sealed = seal(&key, &draft("listen 80;\n")).expect("sealed");
+        let sealed = seal(&key, NAME, &draft("listen 80;\n")).expect("sealed");
         assert!(
             !sealed.windows(6).any(|window| window == b"listen"),
             "the text is not in the file"
@@ -472,7 +616,26 @@ mod tests {
             !sealed.windows(3).any(|window| window == b"srv"),
             "nor is the host"
         );
-        assert_eq!(open(&key, &sealed), Ok(draft("listen 80;\n")));
+        assert_eq!(open(&key, NAME, &sealed), Ok(draft("listen 80;\n")));
+    }
+
+    #[test]
+    fn the_server_file_and_the_sudo_mode_come_back() {
+        let key = key();
+        let sealed = seal(&key, NAME, &draft("x")).expect("sealed");
+        let back = open(&key, NAME, &sealed).expect("opened");
+        assert_eq!(back.fingerprint, fingerprint());
+        assert!(back.sudo);
+        let mut bare = draft("x");
+        bare.fingerprint = Fingerprint {
+            size: None,
+            modified: None,
+            permissions: None,
+            uid_gid: None,
+        };
+        bare.sudo = false;
+        let sealed = seal(&key, NAME, &bare).expect("sealed");
+        assert_eq!(open(&key, NAME, &sealed), Ok(bare));
     }
 
     #[test]
@@ -489,71 +652,76 @@ mod tests {
         ] {
             let mut kept = draft("x");
             kept.encoding = encoding;
-            let sealed = seal(&key, &kept).expect("sealed");
-            assert_eq!(open(&key, &sealed).expect("opened").encoding, encoding);
+            let sealed = seal(&key, NAME, &kept).expect("sealed");
+            assert_eq!(
+                open(&key, NAME, &sealed).expect("opened").encoding,
+                encoding
+            );
         }
     }
 
     #[test]
     fn a_changed_byte_or_a_cut_copy_is_refused() {
         let key = key();
-        let sealed = seal(&key, &draft("text")).expect("sealed");
+        let sealed = seal(&key, NAME, &draft("text")).expect("sealed");
         for at in 0..sealed.len() {
             let mut changed = sealed.clone();
             changed[at] ^= 1;
-            assert_eq!(open(&key, &changed), Err(DraftError::Unreadable), "{at}");
+            assert!(open(&key, NAME, &changed).is_err(), "{at}");
         }
         assert_eq!(
-            open(&key, &sealed[..sealed.len() - 1]),
+            open(&key, NAME, &sealed[..sealed.len() - 1]),
             Err(DraftError::Unreadable)
         );
-        assert_eq!(open(&key, &[]), Err(DraftError::Unreadable));
+        assert_eq!(open(&key, NAME, &[]), Err(DraftError::Unreadable));
     }
 
     #[test]
     fn another_key_opens_nothing() {
-        let sealed = seal(&key(), &draft("text")).expect("sealed");
-        assert_eq!(open(&key(), &sealed), Err(DraftError::Unreadable));
+        let sealed = seal(&key(), NAME, &draft("text")).expect("sealed");
+        assert_eq!(open(&key(), NAME, &sealed), Err(DraftError::Unreadable));
     }
 
     #[test]
-    fn the_origin_is_authenticated_with_the_text() {
+    fn a_copy_renamed_to_another_name_opens_nothing() {
         let key = key();
-        let sealed = seal(&key, &draft("text")).expect("sealed");
-        // The tag of another origin, in this copy's header: refused before and after opening.
-        let other = origin_tag(
-            &key,
-            &Origin {
-                host: "other.example".to_owned(),
-                path: b"/etc/app.conf".to_vec(),
-                profile: "profile-1".to_owned(),
-            },
+        let sealed = seal(&key, NAME, &draft("text")).expect("sealed");
+        assert_eq!(open(&key, OTHER_NAME, &sealed), Err(DraftError::Unreadable));
+    }
+
+    #[test]
+    fn another_version_of_the_layout_is_told_from_garbage() {
+        let key = key();
+        let mut later = b"HRE9".to_vec();
+        later.extend_from_slice(&[0; 64]);
+        assert_eq!(open(&key, NAME, &later), Err(DraftError::UnknownVersion));
+        assert_eq!(
+            open(&key, NAME, b"garbage garbage garbage garbage"),
+            Err(DraftError::Unreadable)
         );
-        let mut swapped = sealed.clone();
-        let from = MAGIC.len() + NONCE_LEN;
-        swapped[from..from + TAG_LEN].copy_from_slice(&other);
-        assert_eq!(open(&key, &swapped), Err(DraftError::Unreadable));
-        assert_ne!(origin_tag(&key, &draft("").origin), other);
+        // The first copies of this feature: another version, left alone.
+        let mut first = b"HRE1".to_vec();
+        first.extend_from_slice(&[0; 64]);
+        assert_eq!(open(&key, NAME, &first), Err(DraftError::UnknownVersion));
     }
 
     #[test]
     fn a_text_past_the_cap_is_refused_not_cut() {
         let key = key();
         let at_cap = "a".repeat(MAX_TEXT_BYTES);
-        assert!(seal(&key, &draft(&at_cap)).is_ok());
+        assert!(seal(&key, NAME, &draft(&at_cap)).is_ok());
         let over = "a".repeat(MAX_TEXT_BYTES + 1);
-        assert_eq!(seal(&key, &draft(&over)), Err(DraftError::TooLarge));
+        assert_eq!(seal(&key, NAME, &draft(&over)), Err(DraftError::TooLarge));
     }
 
     #[test]
     fn a_copy_is_written_read_and_removed() {
         let dir = tempfile::tempdir().expect("folder");
         let store = Store::in_folder(dir.path().join("copies"));
-        let name = store.write(None, b"one").expect("written");
+        let name = named(&store, b"one");
         assert!(valid_name(&name));
         assert_eq!(store.read(&name), Ok(b"one".to_vec()));
-        let again = store.write(Some(&name), b"two").expect("replaced");
-        assert_eq!(again, name);
+        store.write(&name, b"two").expect("replaced");
         assert_eq!(store.read(&name), Ok(b"two".to_vec()));
         assert_eq!(store.names().len(), 1);
         store.remove(&name);
@@ -562,17 +730,49 @@ mod tests {
         store.remove(&name);
     }
 
+    #[test]
+    fn a_file_too_large_to_be_a_copy_is_not_read() {
+        let dir = tempfile::tempdir().expect("folder");
+        let store = Store::in_folder(dir.path().to_path_buf());
+        let name = named(&store, &vec![0; MAX_TEXT_BYTES + COPY_OVERHEAD_BYTES + 1]);
+        assert_eq!(store.read(&name), Err(DraftError::Unreadable));
+        let name = named(&store, &vec![0; MAX_TEXT_BYTES + COPY_OVERHEAD_BYTES]);
+        assert!(store.read(&name).is_ok());
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_folder_and_the_copies_are_the_users_alone() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().expect("folder");
         let store = Store::in_folder(dir.path().join("copies"));
-        let name = store.write(None, b"x").expect("written");
+        let name = named(&store, b"x");
         let folder = std::fs::metadata(store.folder()).expect("folder");
         assert_eq!(folder.permissions().mode() & 0o077, 0);
         let file = std::fs::metadata(store.copy_path(&name)).expect("file");
         assert_eq!(file.permissions().mode() & 0o077, 0);
+    }
+
+    #[test]
+    fn the_folder_is_restricted_once() {
+        let dir = tempfile::tempdir().expect("folder");
+        let store = Store::in_folder(dir.path().join("copies"));
+        let mut runs = 0;
+        for _ in 0..3 {
+            store
+                .prepare_by(|_| {
+                    runs += 1;
+                    Ok(())
+                })
+                .expect("prepared");
+        }
+        assert_eq!(runs, 1);
+        // A failure is not remembered: the next write tries again.
+        let again = Store::in_folder(dir.path().join("more"));
+        let refused =
+            again.prepare_by(|_| Err(RestrictError::NotMade(io::Error::other("refused"))));
+        assert_eq!(refused, Err(DraftError::Io));
+        assert!(again.prepare_by(|_| Ok(())).is_ok());
     }
 
     #[test]
@@ -581,19 +781,34 @@ mod tests {
         let store = Store::in_folder(dir.path().to_path_buf());
         assert_eq!(store.read("../escape"), Err(DraftError::Io));
         store.remove("../escape");
-        assert!(
-            store
-                .write(Some("../escape"), b"x")
-                .is_ok_and(|name| valid_name(&name))
-        );
+        assert_eq!(store.write("../escape", b"x"), Err(DraftError::Io));
+    }
+
+    #[test]
+    fn the_purge_touches_only_what_the_store_makes() {
+        let dir = tempfile::tempdir().expect("folder");
+        let store = Store::in_folder(dir.path().to_path_buf());
+        store.prepare_by(|_| Ok(())).expect("prepared");
+        let foreign = dir.path().join("notes.hrec");
+        std::fs::write(&foreign, b"mine").expect("written");
+        let aged = std::fs::File::options()
+            .write(true)
+            .open(&foreign)
+            .expect("open");
+        let now = SystemTime::now();
+        aged.set_modified(now - RETENTION - Duration::from_secs(60))
+            .expect("aged");
+        drop(aged);
+        assert!(store.purge(now).is_empty());
+        assert!(foreign.exists());
     }
 
     #[test]
     fn a_copy_older_than_a_week_is_removed() {
         let dir = tempfile::tempdir().expect("folder");
         let store = Store::in_folder(dir.path().to_path_buf());
-        let old = store.write(None, b"old").expect("written");
-        let fresh = store.write(None, b"fresh").expect("written");
+        let old = named(&store, b"old");
+        let fresh = named(&store, b"fresh");
         let now = SystemTime::now();
         let aged = std::fs::File::options()
             .write(true)
@@ -615,7 +830,7 @@ mod tests {
         let now = SystemTime::now();
         let mut first = None;
         for index in 0..MAX_COPIES {
-            let name = store.write(None, b"x").expect("written");
+            let name = named(&store, b"x");
             let file = std::fs::File::options()
                 .write(true)
                 .open(store.copy_path(&name))
@@ -626,7 +841,7 @@ mod tests {
             first.get_or_insert(name);
         }
         assert_eq!(store.names().len(), MAX_COPIES);
-        store.write(None, b"one more").expect("written");
+        named(&store, b"one more");
         let names = store.names();
         assert_eq!(names.len(), MAX_COPIES);
         assert!(names.iter().all(|(name, _)| Some(name) != first.as_ref()));

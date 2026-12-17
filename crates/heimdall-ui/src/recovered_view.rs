@@ -18,7 +18,7 @@
 //! left sealed on disk, as the C# recovered edits dialog: each copy restored into an editor
 //! or discarded. What a server said (host, path) is shown through the visible text.
 
-use heimdall_app::{Message as AppMessage, RecoveredDialog};
+use heimdall_app::{Message as AppMessage, RecoveredBlock, RecoveredDialog};
 use heimdall_core::utc::UtcTime;
 use iced::widget::{Column, column, row, text};
 use iced::{Element, Length};
@@ -36,8 +36,8 @@ pub fn view(dialog: &RecoveredDialog) -> Element<'_, Message> {
     let rows = dialog.rows.iter().map(|copy| {
         let restore = crate::dialog_parts::action(fl!("ui-recovered-restore"), styles::primary)
             .on_press_maybe(
-                copy.profile
-                    .is_some()
+                copy.block
+                    .is_none()
                     .then(|| Message::App(AppMessage::RecoveredRestore(copy.name.clone()))),
             );
         let discard = crate::dialog_parts::action(fl!("ui-recovered-discard"), styles::danger)
@@ -60,10 +60,12 @@ pub fn view(dialog: &RecoveredDialog) -> Element<'_, Message> {
         ]
         .spacing(spacing::XS)
         .width(Length::Fill);
-        if copy.profile.is_none() {
-            details = details.push(crate::dialog_parts::hint(fl!(
-                "ui-recovered-profile-missing"
-            )));
+        if let Some(block) = copy.block {
+            details = details.push(crate::dialog_parts::hint(match block {
+                RecoveredBlock::ProfileMissing => fl!("ui-recovered-profile-missing"),
+                RecoveredBlock::HostChanged => fl!("ui-recovered-host-changed"),
+                RecoveredBlock::NeedsSudo => fl!("ui-recovered-needs-sudo"),
+            }));
         }
         row![details, restore, discard]
             .spacing(spacing::SM)

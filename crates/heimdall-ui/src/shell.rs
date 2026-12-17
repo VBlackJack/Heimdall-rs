@@ -92,6 +92,8 @@ mod drag_out;
 mod files_input;
 mod floating_files;
 mod floating_find;
+#[cfg(test)]
+mod recovered_hand_over;
 mod settings_page;
 mod tab_strip;
 
@@ -3220,12 +3222,13 @@ impl Shell {
             }
             Message::LockKey => self.closing_menu(AppMessage::LockVault),
             Message::IdleTick => {
-                // The lock this tick may bring seals the text of the editors first.
-                if self.app.watches_idle() {
+                // The lock this tick may bring seals the text of the editors first: handed
+                // over only when this tick locks.
+                let idle = crate::idle::idle_time(self.last_input);
+                if self.app.idle_would_lock(idle) {
                     self.hand_over_editor_texts();
                 }
-                self.app
-                    .update(AppMessage::Idle(crate::idle::idle_time(self.last_input)))
+                self.app.update(AppMessage::Idle(idle))
             }
             Message::SystemHighContrast(on) => {
                 self.forced_theme = on.then_some(AppTheme::HighContrast);

@@ -1270,12 +1270,15 @@ impl App {
     /// settings ask. Without an open vault, nothing happens.
     pub(super) fn lock_vault(&mut self) {
         if self.vault_status() != VaultStatus::Open {
+            self.release_held_texts();
             return;
         }
         // The text not saved is sealed first: the vault holds the key, and the sessions hold
         // the editors.
         self.seal_dirty_editors();
         self.vault.open = None;
+        self.release_held_texts();
+        self.forget_vault_key();
         if self.settings.disconnect_on_lock {
             self.close_all_for_lock();
             self.keep_closed_drafts();

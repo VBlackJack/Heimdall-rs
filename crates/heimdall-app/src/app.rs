@@ -214,7 +214,7 @@ pub use quick_connect::{QuickGroup, QuickResult, QuickRow, ToolWords};
 pub use rdp_import::{RDP_EXTENSION, RdpMessage, RdpNames, RdpOutcome, RdpPreview, RdpRow};
 use rdp_tab::ResizeFallback;
 pub use recently_closed::{ClosedTab, RECENTLY_CLOSED_CAPACITY, RecentlyClosed};
-pub use recovered_edits::{RecoveredDialog, RecoveredRow};
+pub use recovered_edits::{RecoveredBlock, RecoveredDialog, RecoveredRow};
 pub use resolution::ResolutionChoice;
 pub use run_in_shell::ScriptConfirmation;
 pub use scheduled::{SCHEDULED_TICK, ScheduledNotice};

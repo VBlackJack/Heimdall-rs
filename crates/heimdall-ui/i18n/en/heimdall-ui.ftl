@@ -2138,7 +2138,8 @@ ui-editor-notice-save-running = The save is still running.
 ui-editor-notice-session-ended = The session ended: your changes are kept. Reconnect to save them.
 ui-editor-notice-failed = Failed to save: { $reason }
 ui-editor-notice-no-recovery-copy = Nothing can keep a copy of this unsaved text if Heimdall ends unexpectedly: there is no system credential store and no master password.
-ui-editor-notice-recovered = Recovered from a copy kept before Heimdall closed. The server's file may have changed since: check it before saving.
+ui-editor-notice-recovered = Recovered from a copy kept before Heimdall closed.
+ui-editor-notice-recovered-changed = Recovered from a copy kept before Heimdall closed. The server's file changed or was replaced since the copy was made: saving asks before it overwrites it.
 ui-dialog-discard-editor-title = Unsaved Changes
 ui-dialog-discard-editor-body = File has unsaved changes. Close anyway?
 ui-dialog-close-editor-body = The editor on "{ $name }" has unsaved changes. Close and discard them?
@@ -2452,6 +2453,8 @@ ui-recovered-unreadable = { $count ->
    *[other] { $count } kept copies could not be read and were deleted.
 }
 ui-recovered-profile-missing = The server this file came from is no longer in your list: it can only be discarded.
+ui-recovered-host-changed = This server's address is no longer the one the file came from: the copy can only be discarded.
+ui-recovered-needs-sudo = This copy was made in sudo mode: open this server's files in sudo mode first to restore it.
 ui-recovered-restore = Restore
 ui-recovered-discard = Discard
 ui-recovered-discard-all = Discard all

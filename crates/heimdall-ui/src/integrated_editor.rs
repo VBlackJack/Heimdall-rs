@@ -601,6 +601,7 @@ fn notice(edit: &IntegratedEdit, connected: bool) -> Option<String> {
         EditorNotice::SessionEnded => fl!("ui-editor-notice-session-ended"),
         EditorNotice::NoRecoveryCopy => fl!("ui-editor-notice-no-recovery-copy"),
         EditorNotice::Recovered => fl!("ui-editor-notice-recovered"),
+        EditorNotice::RecoveredChanged => fl!("ui-editor-notice-recovered-changed"),
         EditorNotice::Failed(error) => fl!(
             "ui-editor-notice-failed",
             reason = crate::texts::files_error(error)

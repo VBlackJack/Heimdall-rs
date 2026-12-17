@@ -37,6 +37,7 @@ use super::{App, Dialog, Effect, Message, TabProfile};
 use crate::ids::{EditorId, TabId};
 use crate::integrated_edit::{EditorNotice, IntegratedEdit};
 use crate::recovered_edit::{self, Draft, DraftError, Origin, Store};
+use heimdall_files::Fingerprint;
 
 /// What the key of the copies says of where it is.
 pub(super) enum DraftKey {
@@ -62,10 +63,22 @@ pub struct RecoveredRow {
     pub host: String,
     /// The file's path.
     pub path: String,
-    /// The profile's name, when it still exists: the copy can only be restored then.
-    pub profile: Option<String>,
+    /// Why the copy cannot be restored; `None` when it can.
+    pub block: Option<RecoveredBlock>,
     /// When it was last sealed.
     pub saved_at: SystemTime,
+}
+
+/// Why a copy offered cannot be put back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveredBlock {
+    /// The profile it came from is no longer in the list.
+    ProfileMissing,
+    /// The profile now points at another host than the copy came from: the text would be
+    /// shown, and saved, on a server it was not written for.
+    HostChanged,
+    /// The copy was made in a pane in sudo mode, and no connected pane is in it.
+    NeedsSudo,
 }
 
 /// The dialog offering the copies found.
@@ -75,6 +88,15 @@ pub struct RecoveredDialog {
     pub rows: Vec<RecoveredRow>,
     /// How many could not be read: reported here once, and deleted.
     pub unreadable: usize,
+}
+
+/// The text of an editor just started from a copy, until the window takes it.
+struct Restored {
+    text: Zeroizing<String>,
+    /// The copy's name on disk.
+    name: String,
+    /// The server's file as the copy's editor last knew it.
+    fingerprint: Fingerprint,
 }
 
 /// A copy offered, with its text.
@@ -102,6 +124,9 @@ pub(super) struct Drafts {
     names: HashMap<EditorId, String>,
     /// The texts the window handed over for a lock, wiped when used.
     held: HashMap<EditorId, Zeroizing<String>>,
+    /// The key of the copies, kept for the run so that no seal asks the store for it. Dropped
+    /// on a lock when it lives in the vault.
+    key: Option<sealvault::aead::Key>,
     /// The editors told that nothing keeps their text: once.
     told_no_store: bool,
     /// The folder was looked at: once a run, and again after a lock closed editors.
@@ -110,12 +135,12 @@ pub(super) struct Drafts {
     offered: HashMap<String, Offered>,
     /// The copies being put back.
     pending: Vec<PendingRestore>,
-    /// The text of the editors just started from a copy, and the copy's name, until the
-    /// window takes the text.
-    restored: HashMap<EditorId, (Zeroizing<String>, String)>,
-    /// The copy of an editor whose text the window took: kept with the editor once it opened.
+    /// The text of the editors just started from a copy, until the window takes it.
+    restored: HashMap<EditorId, Restored>,
+    /// The copy of an editor whose text the window took, and the server's file as the copy
+    /// knew it: kept with the editor once it opened.
     /// A file that did not open (gone from the server) leaves its copy on disk.
-    recovering: HashMap<EditorId, String>,
+    recovering: HashMap<EditorId, (String, Fingerprint)>,
 }
 
 impl Drafts {
@@ -199,6 +224,32 @@ impl App {
             .collect();
     }
 
+    /// Lets go of the texts handed over for a lock: whether it came or not, they are not kept.
+    pub(super) fn release_held_texts(&mut self) {
+        self.drafts.held.clear();
+    }
+
+    /// The workspace locked: a key that lives in the vault goes with it.
+    pub(super) fn forget_vault_key(&mut self) {
+        if self.vault.exists() {
+            self.drafts.key = None;
+        }
+    }
+
+    /// Makes the key of the copies available in memory; what keeps it from being, if not.
+    fn load_draft_key(&mut self, create: bool) -> Result<(), DraftKey> {
+        if self.drafts.key.is_some() {
+            return Ok(());
+        }
+        match self.vault.draft_key(create) {
+            DraftKey::Ready(key) => {
+                self.drafts.key = Some(key);
+                Ok(())
+            }
+            other => Err(other),
+        }
+    }
+
     /// Seals the text of every dirty editor, as the workspace locks: before the vault
     /// closes, which holds the key, and before any session does.
     pub(super) fn seal_dirty_editors(&mut self) {
@@ -236,7 +287,8 @@ impl App {
         let Some((found, edit)) = self.editor_in(id) else {
             return;
         };
-        let (Some((profile, host)), Some((encoding, _))) = (origin_of(&found.profile), edit.opened)
+        let (Some((profile, host)), Some((encoding, fingerprint))) =
+            (origin_of(&found.profile), edit.opened)
         else {
             return;
         };
@@ -245,31 +297,39 @@ impl App {
             path: edit.remote.as_bytes().to_vec(),
             profile,
         };
-        let key = match self.vault.draft_key(true) {
-            DraftKey::Ready(key) => key,
-            DraftKey::NoStore => {
+        let sudo = found.files.as_deref().is_some_and(|files| files.sudo_mode);
+        match self.load_draft_key(true) {
+            Ok(()) => {}
+            Err(DraftKey::NoStore) => {
                 self.editor_became_dirty(tab, id);
                 return;
             }
-            DraftKey::Missing | DraftKey::Failed => {
+            Err(_) => {
                 log::warn!("a copy of the editor's text could not be sealed: no key");
                 return;
             }
+        }
+        let Some(name) = self.drafts.names.get(&id).cloned().or_else(Store::new_name) else {
+            log::warn!("a copy of the editor's text could not be named");
+            return;
         };
         let draft = Draft {
             origin,
             encoding,
-            text: text.to_owned(),
+            fingerprint,
+            sudo,
+            text: Zeroizing::new(text.to_owned()),
         };
-        match recovered_edit::seal(&key, &draft) {
-            Ok(bytes) => {
-                match store.write(self.drafts.names.get(&id).map(String::as_str), &bytes) {
-                    Ok(name) => {
-                        self.drafts.names.insert(id, name);
-                    }
-                    Err(error) => log::warn!("a copy of the editor's text was not kept: {error:?}"),
+        let Some(key) = self.drafts.key.as_ref() else {
+            return;
+        };
+        match recovered_edit::seal(key, &name, &draft) {
+            Ok(bytes) => match store.write(&name, &bytes) {
+                Ok(()) => {
+                    self.drafts.names.insert(id, name);
                 }
-            }
+                Err(error) => log::warn!("a copy of the editor's text was not kept: {error:?}"),
+            },
             // The copy before stays: it is the text last kept.
             Err(DraftError::TooLarge) => {
                 log::info!("the editor's text is too large to keep a copy of");
@@ -322,9 +382,12 @@ impl App {
     /// The text of the editor `id` just opened from a copy, once: the window shows it in
     /// place of the file's.
     pub fn take_restored_text(&mut self, id: EditorId) -> Option<String> {
-        let (text, name) = self.drafts.restored.remove(&id)?;
-        self.drafts.recovering.insert(id, name);
-        Some(text.as_str().to_owned())
+        let restored = self.drafts.restored.remove(&id)?;
+        let text = restored.text.as_str().to_owned();
+        self.drafts
+            .recovering
+            .insert(id, (restored.name, restored.fingerprint));
+        Some(text)
     }
 
     /// Looks at the copies kept, once, and offers them: at start, or once the vault opens.
@@ -352,22 +415,36 @@ impl App {
         if names.is_empty() {
             return;
         }
-        let key = match self.vault.draft_key(false) {
-            DraftKey::Ready(key) => Some(key),
-            DraftKey::Missing | DraftKey::NoStore => None,
+        match self.load_draft_key(false) {
+            Ok(()) | Err(DraftKey::Missing | DraftKey::NoStore) => {}
             // Not asked: nothing is deleted on a store that did not answer, tried next start.
-            DraftKey::Failed => {
+            Err(DraftKey::Failed | DraftKey::Ready(_)) => {
                 log::warn!("the recovered edits were not looked at: the key could not be read");
                 return;
             }
-        };
+        }
+        let key = self.drafts.key.take();
         let mut rows = Vec::new();
         let mut unreadable = 0;
         for (name, saved_at) in names {
-            let draft = key.as_ref().and_then(|key| {
-                let bytes = store.read(&name).ok()?;
-                recovered_edit::open(key, &bytes).ok()
-            });
+            let bytes = match store.read(&name) {
+                Ok(bytes) => bytes,
+                // Too large to be a copy: not one.
+                Err(DraftError::Unreadable) => {
+                    unreadable += 1;
+                    store.remove(&name);
+                    continue;
+                }
+                // Not read now, perhaps next start.
+                Err(_) => continue,
+            };
+            // A copy of another version of the layout is not ours to judge: left as it is.
+            if recovered_edit::is_other_version(&bytes) {
+                continue;
+            }
+            let draft = key
+                .as_ref()
+                .and_then(|key| recovered_edit::open(key, &name, &bytes).ok());
             let Some(draft) = draft else {
                 unreadable += 1;
                 store.remove(&name);
@@ -376,6 +453,7 @@ impl App {
             rows.push(self.recovered_row(&name, &draft, saved_at));
             self.drafts.offered.insert(name, Offered { draft });
         }
+        self.drafts.key = key;
         if rows.is_empty() && unreadable == 0 {
             return;
         }
@@ -393,28 +471,48 @@ impl App {
             file: crate::text::server_text(&file),
             host: crate::text::server_text(&draft.origin.host),
             path: crate::text::server_text(&path.display()),
-            profile: self
-                .restorable_profile(&draft.origin.profile)
-                .map(|(_, name)| name),
+            block: self.restore_block(draft),
             saved_at,
         }
     }
 
-    /// The profile a copy came from, when it still exists and has files: its id and name.
-    fn restorable_profile(&self, id: &str) -> Option<(ProfileId, String)> {
-        let ssh = self
+    /// The profile a copy came from, when it still exists and still points at the host the
+    /// copy came from: its id.
+    fn restorable_profile(&self, draft: &Draft) -> Result<ProfileId, RecoveredBlock> {
+        let id = draft.origin.profile.as_str();
+        let found = self
             .store
             .ssh_profiles()
             .iter()
             .find(|profile| profile.id.as_str() == id)
-            .map(|profile| (profile.id.clone(), profile.name.clone()));
-        ssh.or_else(|| {
-            self.store
-                .ftp_profiles()
+            .map(|profile| (profile.id.clone(), profile.host.clone()))
+            .or_else(|| {
+                self.store
+                    .ftp_profiles()
+                    .iter()
+                    .find(|profile| profile.id.as_str() == id)
+                    .map(|profile| (profile.id.clone(), profile.host.clone()))
+            });
+        let (id, host) = found.ok_or(RecoveredBlock::ProfileMissing)?;
+        if host == draft.origin.host {
+            Ok(id)
+        } else {
+            Err(RecoveredBlock::HostChanged)
+        }
+    }
+
+    /// Why `draft` cannot be put back now; `None` when it can.
+    fn restore_block(&self, draft: &Draft) -> Option<RecoveredBlock> {
+        if let Err(block) = self.restorable_profile(draft) {
+            return Some(block);
+        }
+        // A pane in sudo mode cannot be made for it: one must be open.
+        (draft.sudo
+            && !self
+                .tabs
                 .iter()
-                .find(|profile| profile.id.as_str() == id)
-                .map(|profile| (profile.id.clone(), profile.name.clone()))
-        })
+                .any(|tab| files_free_for(tab, &draft.origin.profile, true)))
+        .then_some(RecoveredBlock::NeedsSudo)
     }
 
     /// "Restore": the copy `name` goes back into an editor of a Files tab of its profile,
@@ -424,14 +522,21 @@ impl App {
             return Vec::new();
         };
         let profile = offered.draft.origin.profile.clone();
-        let Some((id, _)) = self.restorable_profile(&profile) else {
+        let sudo = offered.draft.sudo;
+        let Ok(id) = self.restorable_profile(&offered.draft) else {
             return Vec::new();
         };
+        if self.restore_block(&offered.draft).is_some() {
+            return Vec::new();
+        }
         let Some(offered) = self.drafts.offered.remove(name) else {
             return Vec::new();
         };
         self.drop_recovered_row(name);
-        let usable = self.tabs.iter().any(|tab| files_free_for(tab, &profile));
+        let usable = self
+            .tabs
+            .iter()
+            .any(|tab| files_free_for(tab, &profile, sudo));
         let mut effects = Vec::new();
         let mut tab = None;
         if !usable {
@@ -511,7 +616,7 @@ impl App {
                 .iter()
                 .find(|tab| {
                     pending.tab.is_none_or(|opened| opened == tab.id)
-                        && files_free_for(tab, &pending.profile)
+                        && files_free_for(tab, &pending.profile, pending.draft.sudo)
                 })
                 .map(|tab| tab.id);
             let Some(tab) = found else {
@@ -539,36 +644,54 @@ impl App {
         else {
             return effects;
         };
-        self.drafts
-            .restored
-            .insert(id, (Zeroizing::new(pending.draft.text), pending.name));
+        self.drafts.restored.insert(
+            id,
+            Restored {
+                text: pending.draft.text,
+                name: pending.name,
+                fingerprint: pending.draft.fingerprint,
+            },
+        );
         effects
     }
 
     /// The editor `id`, just opened from a copy, differs from the server's file: its notice
-    /// says where the text came from.
+    /// says where the text came from. When the server's file is not the one the copy was
+    /// made from, the editor keeps the copy's view of it: a save is then refused as a file
+    /// changed on the server, and overwrites only when asked to.
     pub(super) fn editor_recovered(&mut self, tab: TabId, id: EditorId) {
-        if let Some(edit) = self
+        let recovering = self.drafts.recovering.remove(&id);
+        let Some(edit) = self
             .files_mut(tab)
             .and_then(|files| files.editor.as_mut())
             .filter(|edit| edit.id == id)
+        else {
+            return;
+        };
+        edit.dirty = true;
+        edit.notice = Some(EditorNotice::Recovered);
+        let Some((name, sealed)) = recovering else {
+            return;
+        };
+        if let Some((_, current)) = edit.opened.as_mut()
+            && *current != sealed
         {
-            edit.dirty = true;
-            edit.notice = Some(EditorNotice::Recovered);
-            // From now on its copy is the editor's own: replaced by each seal, deleted on a save.
-            if let Some(name) = self.drafts.recovering.remove(&id) {
-                self.drafts.names.insert(id, name);
-            }
+            *current = sealed;
+            edit.notice = Some(EditorNotice::RecoveredChanged);
         }
+        // From now on its copy is the editor's own: replaced by each seal, deleted on a save.
+        self.drafts.names.insert(id, name);
     }
 }
 
-/// Whether `tab` is a connected Files tab of `profile` with no editor open.
-fn files_free_for(tab: &super::Tab, profile: &str) -> bool {
+/// Whether `tab` is a connected Files tab of `profile` with no editor open, and
+/// in the sudo mode `sudo` says: a copy goes back only into a pane as it was made in.
+fn files_free_for(tab: &super::Tab, profile: &str, sudo: bool) -> bool {
     let Some(files) = tab.files.as_deref() else {
         return false;
     };
     files.client.is_some()
         && files.editor.is_none()
+        && files.sudo_mode == sudo
         && origin_of(&tab.profile).is_some_and(|(id, _)| id == profile)
 }
