@@ -24,7 +24,6 @@
 //! always centred, as the C# one is when a step's control cannot be found; each step still
 //! opens the page it speaks of first, as the C# `ApplyOnboardingStep` does.
 
-use heimdall_app::tools::ToolId;
 use iced::widget::{Row, button, column, container, row, text};
 use iced::{Element, Length};
 
@@ -101,12 +100,12 @@ impl TourStep {
     /// What it says under its heading. The C# names its own count of tools; this one names
     /// the tools this version has.
     #[must_use]
-    pub fn body(self) -> String {
+    pub fn body(self, tools: usize) -> String {
         match self {
             Self::Sessions => fl!("ui-onboarding-sessions-body"),
             Self::Add => fl!("ui-onboarding-add-body"),
             Self::Search => fl!("ui-onboarding-search-body"),
-            Self::Tools => fl!("ui-onboarding-tools-body", count = ToolId::ALL.len()),
+            Self::Tools => fl!("ui-onboarding-tools-body", count = tools),
             Self::QuickConnect => fl!("ui-onboarding-quick-connect-body"),
             Self::Settings => fl!("ui-onboarding-settings-body"),
         }
@@ -182,7 +181,7 @@ impl Tour {
 
 /// The card of `tour`: the step indicator, the step's heading and text, what went wrong
 /// recording its end, then Skip and Next.
-pub fn card<'a>(tour: &Tour) -> Element<'a, Message> {
+pub fn card<'a>(tour: &Tour, tools: usize) -> Element<'a, Message> {
     let step = tour.step();
     let dots = Row::with_children(TourStep::ALL.into_iter().map(|each| {
         container(iced::widget::space())
@@ -219,7 +218,7 @@ pub fn card<'a>(tour: &Tour) -> Element<'a, Message> {
             .width(Length::Fill)
             .center(),
         container(
-            text(step.body())
+            text(step.body(tools))
                 .size(font_size::BODY_LARGE)
                 .style(text::secondary)
                 .width(Length::Fill)
@@ -273,7 +272,7 @@ mod tests {
     fn every_step_has_its_words() {
         for step in TourStep::ALL {
             assert!(!step.title().is_empty(), "{step:?}");
-            assert!(!step.body().is_empty(), "{step:?}");
+            assert!(!step.body(3).is_empty(), "{step:?}");
         }
     }
 }

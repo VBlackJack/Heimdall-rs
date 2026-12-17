@@ -805,6 +805,13 @@ pub struct Settings {
     pub last_used_gateway: Option<ProfileId>,
     /// The Tools area's own state: the tools pinned, the sidebar's tab and its categories.
     pub tools: ToolsSettings,
+    /// The tool packs the user switched off, by name (`Audit`, ...), as the C#
+    /// `DisabledToolPacks`; a pack not listed is on, and the machine policy can forbid a pack
+    /// on top of the list (`crate::tool_packs`). A fresh install starts with the audit pack
+    /// off, an existing settings file without the list keeps every pack on, as the C#. This
+    /// computer's own: never exported, unlike the C#, so that a file from elsewhere cannot
+    /// switch the audit tools on.
+    pub disabled_tool_packs: Vec<String>,
     /// The offer to migrate from the legacy PowerShell Heimdall last declined, as the C#
     /// `LegacyMigrationDeclined*` (`AppSettings.cs:65-66`). This computer's own: never
     /// exported, and kept by a reset.
@@ -1526,6 +1533,7 @@ impl Default for Settings {
             windows_hello: WindowsHello::default(),
             last_used_gateway: None,
             tools: ToolsSettings::default(),
+            disabled_tool_packs: crate::tool_packs::default_disabled(),
             legacy_migration: LegacyMigration::default(),
             onboarding_completed: false,
             shared_sources: Vec::new(),
@@ -1577,6 +1585,8 @@ struct SettingsFile {
     profile_form: ProfileFormSection,
     #[serde(default)]
     tools: ToolsSection,
+    #[serde(default)]
+    tool_packs: ToolPacksSection,
     #[serde(default)]
     legacy_migration: LegacyMigrationSection,
     #[serde(default)]
@@ -1787,6 +1797,24 @@ impl ToolsSection {
             favorites: named(self.favorites),
             show_tools_panel: self.show_tools_panel,
             collapsed_categories: named(self.collapsed_categories),
+        }
+    }
+}
+
+/// The tool packs switched off. This computer's own: never exported.
+#[derive(Serialize, Deserialize, Default)]
+struct ToolPacksSection {
+    /// Absent in a file written before packs existed: every pack is then on, as the C# keeps
+    /// the tools of an install that predates them.
+    #[serde(default)]
+    disabled: Option<Vec<String>>,
+}
+
+impl ToolPacksSection {
+    /// The section holding `disabled`.
+    fn of(disabled: &[String]) -> Self {
+        Self {
+            disabled: Some(disabled.to_vec()),
         }
     }
 }
@@ -2658,6 +2686,9 @@ impl Settings {
                 .filter(|id| !id.trim().is_empty())
                 .map(ProfileId::new),
             tools: file.tools.settings(),
+            disabled_tool_packs: crate::tool_packs::read_disabled(
+                file.tool_packs.disabled.unwrap_or_default(),
+            ),
             legacy_migration: file.legacy_migration.settings(),
             onboarding_completed: file.onboarding.completed,
             shared_sources: file.shared_sessions.sources,
@@ -2815,6 +2846,7 @@ impl Settings {
             },
             profile_form: ProfileFormSection::of(self.last_used_gateway.as_ref()),
             tools: ToolsSection::of(&self.tools),
+            tool_packs: ToolPacksSection::of(&self.disabled_tool_packs),
             legacy_migration: LegacyMigrationSection::of(&self.legacy_migration),
             onboarding: OnboardingSection {
                 completed: self.onboarding_completed,
@@ -3285,14 +3317,16 @@ mod transfer_tests {
 
     /// The sections that never travel: this computer's PIN and lockouts, its last look for a
     /// newer release, the gateway its profile form starts on, the legacy migration it
-    /// declined, the welcome tour it saw, and the file's own version.
-    const HELD_BACK: [&str; 9] = [
+    /// declined, the welcome tour it saw, the tool packs it switched off (a file from elsewhere
+    /// must not switch the audit tools on), and the file's own version.
+    const HELD_BACK: [&str; 10] = [
         "version",
         "vault_unlock",
         "pin",
         "update_check",
         "profile_form",
         "tools",
+        "tool_packs",
         "legacy_migration",
         "onboarding",
         "shared_approvals",

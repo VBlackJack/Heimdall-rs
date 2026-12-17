@@ -44,6 +44,7 @@ use heimdall_core::settings::{
     RDP_AUTO_RECONNECT_ATTEMPTS_MIN, SSH_AUTO_RECONNECT_ATTEMPTS_MAX,
     SSH_AUTO_RECONNECT_ATTEMPTS_MIN, Settings, TerminalMinimumContrast, settings_path,
 };
+use heimdall_core::tool_packs::ToolPack;
 use iced::widget::scrollable::{AbsoluteOffset, RelativeOffset};
 use iced::widget::{
     Column, button, checkbox, column, container, operation, pick_list, row, text, tooltip,
@@ -512,6 +513,7 @@ fn card_heading(card: SettingsCard) -> Option<String> {
         SettingsCard::Citrix => fl!("ui-settings-citrix"),
         SettingsCard::ExternalEditor => fl!("ui-settings-external-editor"),
         SettingsCard::ExternalTools => fl!("ui-external-tools-title"),
+        SettingsCard::ToolPacks => fl!("ui-settings-tool-packs"),
         SettingsCard::MobaxtermVariables => fl!("ui-mobaxterm-variables-title"),
         SettingsCard::SharedSources => fl!("ui-shared-sources-title"),
         SettingsCard::RdpDefaults => fl!("ui-settings-rdp-defaults"),
@@ -582,6 +584,10 @@ fn row_label(row: SettingRow) -> String {
         SettingRow::LocalFollow => fl!("ui-settings-local-follow"),
         SettingRow::ExternalEditor => fl!("ui-settings-external-editor-path"),
         SettingRow::ExternalTools => fl!("ui-external-tools-title"),
+        SettingRow::ToolPackEssentials => fl!("ui-settings-tool-pack-essentials"),
+        SettingRow::ToolPackNetworkDiagnostics => fl!("ui-settings-tool-pack-network-diagnostics"),
+        SettingRow::ToolPackAdministration => fl!("ui-settings-tool-pack-administration"),
+        SettingRow::ToolPackAudit => fl!("ui-settings-tool-pack-audit"),
         SettingRow::MobaxtermVariables => fl!("ui-mobaxterm-variables-title"),
         SettingRow::SharedSources => fl!("ui-shared-sources-title"),
         SettingRow::CitrixSelfServicePath => fl!("ui-settings-citrix-self-service-path"),
@@ -639,6 +645,12 @@ fn row_hint(row: SettingRow) -> Option<String> {
         SettingRow::SshAgentPreference => fl!("ui-settings-ssh-agent-preference-hint"),
         SettingRow::ExternalEditor => fl!("ui-settings-external-editor-hint"),
         SettingRow::ExternalTools => fl!("ui-external-tools-description"),
+        SettingRow::ToolPackEssentials => fl!("ui-settings-tool-pack-essentials-hint"),
+        SettingRow::ToolPackNetworkDiagnostics => {
+            fl!("ui-settings-tool-pack-network-diagnostics-hint")
+        }
+        SettingRow::ToolPackAdministration => fl!("ui-settings-tool-pack-administration-hint"),
+        SettingRow::ToolPackAudit => fl!("ui-settings-tool-pack-audit-hint"),
         SettingRow::MobaxtermVariables => fl!("ui-mobaxterm-variables-description"),
         SettingRow::SharedSources => fl!("ui-shared-sources-description"),
         SettingRow::CitrixSelfServicePath => fl!("ui-settings-citrix-self-service-path-hint"),
@@ -1441,7 +1453,12 @@ impl Shell {
     /// password set, the Windows Hello grace only with Windows Hello required, as the C#
     /// panel enables them.
     fn row_available(&self, row: SettingRow) -> bool {
-        (!row.needs_vault() || self.vault_set()) && row.number_enabled(self.app.settings())
+        (!row.needs_vault() || self.vault_set())
+            && row.number_enabled(self.app.settings())
+            // A pack the organisation forbids cannot be switched on from here.
+            && !row
+                .tool_pack()
+                .is_some_and(|pack| self.app.pack_policy().forbids(pack))
     }
 
     /// What `row` shows: its box, list or field, with what is said of it.
@@ -1604,7 +1621,11 @@ impl Shell {
     /// greyed while that box is off, a workspace lock one while no master password is set.
     fn toggle_row(&self, row: SettingRow) -> Element<'_, Message> {
         let settings = self.app.settings();
-        let mut tick = checkbox(row.flag(settings).unwrap_or_default())
+        // A forbidden pack reads off whatever the user chose, which stays in their settings.
+        let forbidden = row
+            .tool_pack()
+            .is_some_and(|pack| self.app.pack_policy().forbids(pack));
+        let mut tick = checkbox(row.flag(settings).unwrap_or_default() && !forbidden)
             .style(styles::checkbox)
             .label(row_label(row));
         if row.toggle_enabled(settings)
@@ -1635,6 +1656,30 @@ impl Shell {
                     .size(font_size::CAPTION)
                     .style(style),
             );
+        }
+        if let Some(pack) = row.tool_pack() {
+            body = body.push(
+                text(fl!(
+                    "ui-settings-tool-pack-count",
+                    count = crate::tools::packs::pack_tool_count(pack)
+                ))
+                .size(font_size::CAPTION)
+                .style(text::secondary),
+            );
+            if pack == ToolPack::Audit {
+                body = body.push(
+                    text(fl!("ui-settings-tool-pack-audit-warning"))
+                        .size(font_size::CAPTION)
+                        .style(styles::warning_text),
+                );
+            }
+            if forbidden {
+                body = body.push(
+                    text(fl!("ui-settings-tool-pack-policy"))
+                        .size(font_size::CAPTION)
+                        .style(styles::error_text),
+                );
+            }
         }
         // Where Windows Hello does not exist, why the box is greyed, or what it does on.
         if row == SettingRow::RequireWindowsHello && !windows_hello::SUPPORTED {

@@ -1121,6 +1121,8 @@ ui-profile-path-session-web = Web console in the browser
 ui-profile-path-client-web-tunnel = Local tunnel on an address of its own on 127.x.x.x, on a port the system picks
 ui-status-web-opened = Web console { $name } opened in the browser.
 ui-status-tool-unknown = The tool { $tool } is not available in this version.
+ui-status-tool-pack-off = { $pack } tools are turned off. Turn the pack on in Settings, under Tool packs.
+ui-status-tool-pack-policy = { $pack } tools are forbidden on this computer by your organization's policy.
 ui-status-web-opened-through = Web console { $name } opened in the browser through the SSH gateway's tunnel on port { $port }. The browser names the tunnel, not the console: a warning about the certificate's name is expected.
 ui-status-web-invalid-address = The host, port and path of this profile do not form a web address. Edit the profile: the host field takes a name or an address only, without http:// or a path.
 ui-status-web-not-loopback = The tunnel did not listen on this computer's loopback address: the browser was not opened.
@@ -2829,6 +2831,11 @@ ui-tools-category-security = Security
 ui-tools-category-encoding = Encoding & Format
 ui-tools-category-system = System
 ui-tools-category-external = External
+ui-tools-hidden-matches =
+    { $count ->
+        [one] { $count } matching tool is hidden because its pack is turned off. See Settings, under Tool packs.
+       *[other] { $count } matching tools are hidden because their pack is turned off. See Settings, under Tool packs.
+    }
 ui-tool-help-tooltip = Show help
 ui-tool-help-close = Close
 ui-tool-copy-tooltip = Copy to clipboard
@@ -5871,6 +5878,23 @@ ui-shortcuts-reopen-closed-tab = Reopen the tabs of the last close
 ## status bar, as the C# "External Tools".
 ui-external-tools-title = External Tools
 ui-external-tools-description = Programs started for a session from its menu, its tab's menu and Quick Connect. The placeholders below are filled with the session's values, each inside its own argument.
+ui-settings-tool-packs = Tool packs
+ui-settings-tool-pack-core = Core
+ui-settings-tool-pack-essentials = Essentials
+ui-settings-tool-pack-essentials-hint = Converters, generators and checkers that work offline on this computer: encoders, hashes, calculators, password and key generators, password and SSH key audits, CVE lookup.
+ui-settings-tool-pack-network-diagnostics = Network diagnostics
+ui-settings-tool-pack-network-diagnostics-hint = Ping, DNS, WHOIS, traceroute, HTTP headers, certificates, ARP table, DNS security check and similar diagnostics.
+ui-settings-tool-pack-administration = Administration
+ui-settings-tool-pack-administration-hint = Log viewer, hosts file, cron jobs and scheduled tasks, Windows services, diagram editor.
+ui-settings-tool-pack-audit = Audit and reconnaissance
+ui-settings-tool-pack-audit-hint = Port scanner, banner grabber, SNMP walker, firewall tester, network map, TLS audit, SMB enumerator, default credentials list, SecNumCloud audit.
+ui-settings-tool-pack-audit-warning = These tools probe or enumerate targets. Use them only where you are authorized.
+ui-settings-tool-pack-count =
+    { $count ->
+        [one] { $count } tool
+       *[other] { $count } tools
+    }
+ui-settings-tool-pack-policy = Set by your organization's policy: this pack cannot be turned on here. Ask whoever manages this computer.
 ui-external-tools-empty = No external tool yet.
 ui-external-tools-row = { $name } - { $program }
 ui-external-tools-add = Add

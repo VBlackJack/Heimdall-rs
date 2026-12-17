@@ -450,9 +450,9 @@ fn palette_layer<'a>(
 
 /// The welcome tour's card over the window, veiled as under a dialog: what is under it is
 /// neither hovered nor clicked, as the C# overlay's scrim takes the pointer.
-fn tour_layer<'a>(tour: &crate::onboarding::Tour) -> Element<'a, Message> {
+fn tour_layer<'a>(tour: &crate::onboarding::Tour, tools: usize) -> Element<'a, Message> {
     opaque(
-        container(crate::onboarding::card(tour))
+        container(crate::onboarding::card(tour, tools))
             .center(Length::Fill)
             .padding(spacing::LG)
             .style(|theme: &Theme| container::Style {
@@ -3470,7 +3470,11 @@ impl Shell {
                 // As the C# launch from a card or the sidebar: the Sessions page shown first,
                 // a network tool on the selected session's host, named after it.
                 self.menu = None;
-                self.page = Page::Tab;
+                // A tool whose pack is off or forbidden is refused in the status bar, from
+                // where the user is.
+                if self.app.tool_available(tool) {
+                    self.page = Page::Tab;
+                }
                 let context = crate::tools::inherited_context(&self.app, tool);
                 let tabs_before = self.app.tabs.len();
                 let session = (tool == heimdall_app::tools::ToolId::CmdLib
@@ -5943,7 +5947,7 @@ impl Shell {
         }
         // Under a dialog, which stays answerable, as the C# dialogs open over its overlay.
         if let Some(tour) = self.tour.as_ref().filter(|_| !locked) {
-            layers = layers.push(tour_layer(tour));
+            layers = layers.push(tour_layer(tour, self.app.available_tools().len()));
         }
         if let Some(layer) = self.dialog_layer(locked) {
             layers = layers.push(layer);

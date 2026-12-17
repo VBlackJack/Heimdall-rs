@@ -233,12 +233,46 @@ async fn connect_path(path: &Path) -> Option<Agent> {
         .map(AgentClient::dynamic)
 }
 
+/// `SECURITY_IDENTIFICATION`: the pipe's server can read who connects but cannot impersonate
+/// the user. Same level as the C# `OpenSshPipeAgent` (`TokenImpersonationLevel.Identification`).
+/// `SECURITY_SQOS_PRESENT` is added by tokio's `security_qos_flags`.
+#[cfg(windows)]
+const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
+
+/// `ERROR_PIPE_BUSY`: every instance of the pipe is taken; try again.
+#[cfg(windows)]
+const ERROR_PIPE_BUSY: i32 = 231;
+
+/// Wait between two attempts on a busy pipe.
+#[cfg(windows)]
+const PIPE_BUSY_RETRY: Duration = Duration::from_millis(50);
+
+/// Opens the agent pipe at the identification level, set here rather than left to russh and
+/// tokio's default: a rogue server squatting the pipe name cannot act as the user.
+#[cfg(windows)]
+async fn open_pipe(
+    path: &Path,
+) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    use tokio::net::windows::named_pipe::ClientOptions;
+    loop {
+        match ClientOptions::new()
+            .security_qos_flags(SECURITY_IDENTIFICATION)
+            .open(path)
+        {
+            Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                tokio::time::sleep(PIPE_BUSY_RETRY).await;
+            }
+            other => return other,
+        }
+    }
+}
+
 #[cfg(windows)]
 async fn connect_path(path: &Path) -> Option<Agent> {
-    AgentClient::connect_named_pipe(path.as_os_str())
+    open_pipe(path)
         .await
         .ok()
-        .map(AgentClient::dynamic)
+        .map(|pipe| AgentClient::dynamic(AgentClient::connect(pipe)))
 }
 
 /// Public keys the agent holds; certificates are left out.
@@ -366,6 +400,36 @@ mod tests {
         assert_eq!(
             candidate_pipes(Some(OPENSSH_AGENT_PIPE)),
             vec![OPENSSH_AGENT_PIPE.to_owned()]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_pipe_is_opened_at_the_identification_level() {
+        // SECURITY_IDENTIFICATION of winnt.h: impersonation not allowed to the server.
+        assert_eq!(super::SECURITY_IDENTIFICATION, 0x0001_0000);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_agent_pipe_is_reached_and_a_missing_one_is_not() {
+        use tokio::net::windows::named_pipe::ServerOptions;
+
+        let name = format!(r"\\.\pipe\heimdall-agent-test-{}", std::process::id());
+        let server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&name)
+            .expect("the test pipe is created");
+        assert!(
+            super::connect_path(std::path::Path::new(&name))
+                .await
+                .is_some()
+        );
+        drop(server);
+        assert!(
+            super::connect_path(std::path::Path::new(&name))
+                .await
+                .is_none()
         );
     }
 }
