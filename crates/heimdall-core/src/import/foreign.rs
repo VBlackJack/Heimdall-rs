@@ -140,6 +140,9 @@ pub struct Parsed {
     pub warnings: Vec<FileWarning>,
     /// Passwords the file stores, never read: counted to say they must be entered again.
     pub stored_credentials: usize,
+    /// The folders the file holds, each path once, parents before their children, in the
+    /// file's order, those without a session included: the C# `ImportResult.Containers`.
+    pub containers: Vec<String>,
 }
 
 impl Parsed {

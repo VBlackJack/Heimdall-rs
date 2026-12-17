@@ -524,6 +524,10 @@ ui-import-file-confirm = { $count ->
     [one] ¿Importar { $count } sesión? Las sesiones existentes con el mismo ID se actualizarán.
    *[other] ¿Importar { $count } sesiones? Las sesiones existentes con el mismo ID se actualizarán.
 }
+ui-import-file-confirm-folders = { $count ->
+    [one] ¿Crear { $count } carpeta vacía a partir de este archivo? Ninguna de sus sesiones se puede importar.
+   *[other] ¿Crear { $count } carpetas vacías a partir de este archivo? Ninguna de sus sesiones se puede importar.
+}
 ui-import-file-confirm-mobaxterm = { $count ->
     [one] ¿Importar { $count } sesión de MobaXterm? Las contraseñas no se pueden importar y deberán volver a introducirse.
    *[other] ¿Importar { $count } sesiones de MobaXterm? Las contraseñas no se pueden importar y deberán volver a introducirse.

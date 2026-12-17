@@ -30,6 +30,7 @@ use roxmltree::{Document, Node};
 use serde_json::{Map, Value};
 
 use super::foreign::{FileWarning, Parsed, set_text};
+use crate::folder;
 
 /// `mRemoteNG`'s protocol names and the C# `ConnectionType` each maps to; an absent protocol
 /// is RDP, as `mRemoteNG`'s default.
@@ -110,6 +111,16 @@ fn nodes(parent: Node<'_, '_>, group: &str, parsed: &mut Parsed) {
             } else {
                 format!("{group}/{name}")
             };
+            // C# #825: a folder without a session is kept too, once, in the file's order.
+            let canonical = folder::normal(&path);
+            if !canonical.is_empty()
+                && !parsed
+                    .containers
+                    .iter()
+                    .any(|known| folder::same_folder(known, &canonical))
+            {
+                parsed.containers.push(canonical);
+            }
             nodes(node, &path, parsed);
         } else if kind.eq_ignore_ascii_case("Connection")
             && let Some(fields) = connection(node, group)

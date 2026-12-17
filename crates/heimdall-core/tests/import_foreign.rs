@@ -254,6 +254,25 @@ fn mremoteng_nodes_are_read_with_their_containers_as_folders() {
 }
 
 #[test]
+fn mremoteng_containers_are_kept_in_file_order_empty_ones_included() {
+    let parsed = mremoteng::parse(
+        r#"<Connections Name="C" ConfVersion="2.6">
+  <Node Name="Zed" Type="Container">
+    <Node Name="Empty" Type="Container" />
+    <Node Name="host" Type="Connection" Hostname="h.lab" />
+  </Node>
+  <Node Name="Alpha" Type="Container" />
+  <Node Name="zed" Type="Container" />
+  <Node Type="Container" />
+</Connections>"#,
+    );
+    // Parents before children, file order (not alphabetical), a repeat spelling once, and a
+    // container without a name no folder.
+    assert_eq!(parsed.containers, ["Zed", "Zed/Empty", "Alpha"]);
+    assert_eq!(parsed.servers.len(), 1);
+}
+
+#[test]
 fn an_mremoteng_file_encrypted_whole_a_dtd_and_broken_xml_are_said() {
     let parsed = mremoteng::parse(
         r#"<Connections FullFileEncryption="true"><Node Name="a" Hostname="a" /></Connections>"#,

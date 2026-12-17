@@ -642,6 +642,10 @@ ui-import-file-confirm = { $count ->
     [one] Import { $count } session? Existing sessions with the same ID will be updated.
    *[other] Import { $count } sessions? Existing sessions with the same ID will be updated.
 }
+ui-import-file-confirm-folders = { $count ->
+    [one] Create { $count } empty folder from this file? No session in it can be imported.
+   *[other] Create { $count } empty folders from this file? No session in it can be imported.
+}
 ui-import-file-confirm-mobaxterm = { $count ->
     [one] Import { $count } session from MobaXterm? Passwords cannot be imported and must be re-entered.
    *[other] Import { $count } sessions from MobaXterm? Passwords cannot be imported and must be re-entered.
