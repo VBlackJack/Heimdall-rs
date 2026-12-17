@@ -940,7 +940,7 @@ async fn downloads_keep_the_modification_time_the_server_listed() {
             .write(true)
             .open(path)
             .and_then(|file| file.set_modified(listed))
-            .expect("dated")
+            .expect("dated");
     };
     let modified = |path: &Path| {
         std::fs::metadata(path)

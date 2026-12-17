@@ -1976,7 +1976,11 @@ pub fn transfer_events(request: TransferRequest) -> ReceiverStream<TransferEvent
                     if let (Direction::Download, Some(listed)) =
                         (request.direction, request.modified)
                     {
-                        heimdall_files::keep_server_time(&request.local, listed, SystemTime::now());
+                        let _ = heimdall_files::keep_server_time(
+                            &request.local,
+                            listed,
+                            SystemTime::now(),
+                        );
                     }
                     let _ = events.send(TransferEvent::Progress(bytes)).await;
                     TransferState::Done

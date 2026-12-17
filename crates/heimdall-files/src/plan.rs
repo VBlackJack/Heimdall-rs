@@ -345,7 +345,7 @@ impl RemoteSession {
                     .inspect(|_| {
                         // C# e570a398: the copy is dated as the server lists the file.
                         if let Some(listed) = step.modified {
-                            crate::keep_server_time(&step.local, listed, SystemTime::now());
+                            let _ = crate::keep_server_time(&step.local, listed, SystemTime::now());
                         }
                     })
                 }

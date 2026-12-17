@@ -25,6 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// listed. An unknown time (the epoch or before), one after `now`, or a failure to set it
 /// leaves the file with the time of the download. Returns whether the time was applied;
 /// never fails.
+#[must_use]
 pub fn keep_server_time(local: &Path, listed: SystemTime, now: SystemTime) -> bool {
     if !(listed > UNIX_EPOCH && listed <= now) {
         return false;
