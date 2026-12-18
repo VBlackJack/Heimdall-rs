@@ -875,7 +875,9 @@ impl PasswordPane {
             .menu_style(styles::menu)
             .text_size(font_size::BODY),
             text(fl!("ui-tool-password-preset-tooltip")).size(font_size::CAPTION),
-            tooltip::Position::Bottom,
+            // Above, not below: the open list drops under the field and the tip would cover
+            // its first entry.
+            tooltip::Position::Top,
         )
         .padding(styles::TOOLTIP_PADDING)
         .style(styles::tooltip);
