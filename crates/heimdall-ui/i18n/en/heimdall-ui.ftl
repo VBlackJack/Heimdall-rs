@@ -4279,6 +4279,104 @@ ui-tool-sshaudit-help =
     - Encryption status (unencrypted private keys flagged)
     - Format security (old PEM encryption vs modern OpenSSH)
 
+ui-tool-sshserveraudit-name = SSH Server Audit
+ui-tool-sshserveraudit-description = Cryptographic audit of an SSH server's key exchange, host key, cipher and MAC algorithms
+ui-tool-sshserveraudit-title = SSH Server Audit
+ui-tool-sshserveraudit-host = Host
+ui-tool-sshserveraudit-host-watermark = Hostname or IP address
+ui-tool-sshserveraudit-port = Port
+ui-tool-sshserveraudit-audit = Audit
+ui-tool-sshserveraudit-cancel = Cancel
+ui-tool-sshserveraudit-progress = Reading the server's algorithms...
+ui-tool-sshserveraudit-empty-state = Enter a host and port to audit the algorithms its SSH server offers
+ui-tool-sshserveraudit-grade = Grade
+ui-tool-sshserveraudit-findings = Findings
+ui-tool-sshserveraudit-algorithms = Advertised algorithms
+ui-tool-sshserveraudit-recommendation = Recommended sshd_config hardening
+ui-tool-sshserveraudit-copy-report = Copy report
+ui-tool-sshserveraudit-export-html = Export HTML
+ui-tool-sshserveraudit-export-csv = Export CSV
+ui-tool-sshserveraudit-copy-drop-in = Copy sshd_config drop-in
+ui-tool-sshserveraudit-error-host = Enter a valid host name or IP address
+ui-tool-sshserveraudit-error-port = Port must be between 1 and 65535
+ui-tool-sshserveraudit-error-timeout = The server did not answer in time
+ui-tool-sshserveraudit-error-connect = The connection could not be opened
+ui-tool-sshserveraudit-error-failed = The server did not answer like an SSH server, or closed the connection
+ui-tool-sshserveraudit-badge-anssi-pass = ANSSI / SecNumCloud: PASS
+ui-tool-sshserveraudit-badge-anssi-fail = ANSSI / SecNumCloud: FAIL
+ui-tool-sshserveraudit-badge-pq-yes = Post-quantum KEX: yes
+ui-tool-sshserveraudit-badge-pq-no = Post-quantum KEX: no
+ui-tool-sshserveraudit-badge-strict-yes = Strict KEX: yes
+ui-tool-sshserveraudit-badge-strict-no = Strict KEX: no
+ui-tool-sshserveraudit-finding-ssh1 = Legacy SSH-1 protocol advertised. Disable Protocol 1 immediately.
+ui-tool-sshserveraudit-finding-pq-supported = Hybrid post-quantum key exchange is advertised.
+ui-tool-sshserveraudit-finding-pq-missing = No hybrid post-quantum KEX advertised (mlkem768x25519-sha256 / sntrup761x25519-sha512).
+ui-tool-sshserveraudit-finding-strict-kex = Strict KEX extension (CVE-2023-48795 Terrapin mitigation) is advertised.
+ui-tool-sshserveraudit-finding-terrapin = Strict KEX extension missing while ChaCha20-Poly1305 or CBC+EtM is offered (CVE-2023-48795 Terrapin).
+ui-tool-sshserveraudit-finding-unknown = { $count ->
+    [one] { $count } algorithm not in Heimdall's tables: check it manually. Until Heimdall rates it, it keeps the server from A+ and from the ANSSI pass.
+   *[other] { $count } algorithms not in Heimdall's tables: check them manually. Until Heimdall rates them, they keep the server from A+ and from the ANSSI pass.
+}
+ui-tool-sshserveraudit-finding-ed25519 = Modern Ed25519 host key algorithm is available.
+ui-tool-sshserveraudit-finding-ed25519-missing = Server does not advertise an ssh-ed25519 host key.
+ui-tool-sshserveraudit-finding-insecure = { $count ->
+    [one] { $count } insecure algorithm advertised (SHA-1, MD5, CBC-legacy, RC4, 3DES, Blowfish, or ssh-dss/ssh-rsa).
+   *[other] { $count } insecure algorithms advertised (SHA-1, MD5, CBC-legacy, RC4, 3DES, Blowfish, or ssh-dss/ssh-rsa).
+}
+ui-tool-sshserveraudit-finding-weak = { $count ->
+    [one] { $count } weak or deprecated algorithm advertised (CBC ciphers, non-EtM/short MACs, or pre-auth zlib).
+   *[other] { $count } weak or deprecated algorithms advertised (CBC ciphers, non-EtM/short MACs, or pre-auth zlib).
+}
+ui-tool-sshserveraudit-finding-anssi = Advertised algorithms meet ANSSI / SecNumCloud baseline requirements.
+ui-tool-sshserveraudit-note-pq-hybrid = Hybrid post-quantum KEX
+ui-tool-sshserveraudit-note-sha1-dh = Weak SHA-1 or small DH group
+ui-tool-sshserveraudit-note-dh2048 = 2048-bit DH group; prefer Curve25519 or ML-KEM
+ui-tool-sshserveraudit-note-legacy-host-key = Legacy SHA-1 or DSA signature
+ui-tool-sshserveraudit-note-broken-cipher = Broken or legacy cipher
+ui-tool-sshserveraudit-note-cbc = CBC mode deprecated; prefer AEAD or CTR
+ui-tool-sshserveraudit-note-non-etm = Non-EtM MAC; prefer -etm@openssh.com
+ui-tool-sshserveraudit-note-weak-mac = Weak or truncated MAC
+ui-tool-sshserveraudit-note-zlib = Pre-authentication zlib; prefer zlib@openssh.com or none
+ui-tool-sshserveraudit-note-unknown = Not in Heimdall's algorithm tables; check it manually
+ui-tool-sshserveraudit-category-kex = Key exchange
+ui-tool-sshserveraudit-category-host-key = Host key
+ui-tool-sshserveraudit-category-encryption = Encryption
+ui-tool-sshserveraudit-category-mac = MAC
+ui-tool-sshserveraudit-category-compression = Compression
+ui-tool-sshserveraudit-rating-post-quantum = Post-quantum
+ui-tool-sshserveraudit-rating-strong = Strong
+ui-tool-sshserveraudit-rating-acceptable = Acceptable
+ui-tool-sshserveraudit-rating-weak = Weak
+ui-tool-sshserveraudit-rating-insecure = Insecure
+ui-tool-sshserveraudit-report-title = SSH Server Audit - { $host }:{ $port }
+ui-tool-sshserveraudit-report-banner = Banner
+ui-tool-sshserveraudit-report-anssi = ANSSI / SecNumCloud
+ui-tool-sshserveraudit-report-pq = Post-Quantum KEX
+ui-tool-sshserveraudit-report-strict = Strict KEX (Terrapin)
+ui-tool-sshserveraudit-report-pass = PASS
+ui-tool-sshserveraudit-report-fail = FAIL
+ui-tool-sshserveraudit-report-yes = YES
+ui-tool-sshserveraudit-report-no = NO
+ui-tool-sshserveraudit-column-category = Category
+ui-tool-sshserveraudit-column-algorithm = Algorithm
+ui-tool-sshserveraudit-column-rating = Rating
+ui-tool-sshserveraudit-column-notes = Notes
+ui-tool-sshserveraudit-help =
+    SSH Server Audit
+
+    Reads an SSH server's identification banner and the algorithms it offers, without logging in, and grades them.
+
+    Usage:
+    1. Enter a hostname or IP address
+    2. Enter the SSH port (default: 22)
+    3. Click Audit
+
+    Checks performed:
+    - Key exchange, host key, cipher, MAC and compression algorithms, each rated
+    - Post-quantum key exchange and strict KEX (Terrapin, CVE-2023-48795)
+    - ANSSI / SecNumCloud baseline and an overall grade (A+ through F)
+    - A hardened sshd_config drop-in, limited to the recommended algorithms the server already offers
+
 ui-tool-tlsaudit-name = TLS Auditor
 ui-tool-tlsaudit-description = TLS/SSL configuration auditor with cipher suite analysis
 ui-tool-tlsaudit-title = SSL/TLS Auditor
