@@ -354,7 +354,10 @@ ui-vault-change-title = Cambia tu contraseña maestra
 ui-vault-change-button = Cambiar
 ui-vault-change-busy = Actualizando la contraseña maestra
 ui-vault-disable-title = Desactiva tu contraseña maestra
-ui-vault-disable-warning = Tus credenciales guardadas volverán a estar solo en el almacén de credenciales del sistema y ya no se pedirá la contraseña maestra al iniciar.
+ui-vault-disable-warning =
+    Tus credenciales guardadas volverán a estar solo en el almacén de credenciales del sistema y ya no se pedirá la contraseña maestra al iniciar.
+
+    Las contraseñas de las copias de tus archivos de datos de Heimdall hechas mientras la contraseña maestra estaba activada, como las copias de seguridad, siguen selladas con su clave y ya no se podrán leer una vez desactivada.
 ui-vault-disable-button = Desactivar
 ui-vault-disable-busy = Eliminando la protección por contraseña maestra
 ui-vault-field-master = Contraseña maestra

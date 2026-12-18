@@ -354,7 +354,10 @@ ui-vault-change-title = Changer votre mot de passe maître
 ui-vault-change-button = Changer
 ui-vault-change-busy = Mise à jour du mot de passe maître
 ui-vault-disable-title = Désactiver votre mot de passe maître
-ui-vault-disable-warning = Vos identifiants enregistrés reviendront au seul magasin d'identifiants du système, et le mot de passe maître ne sera plus demandé au démarrage.
+ui-vault-disable-warning =
+    Vos identifiants enregistrés reviendront au seul magasin d'identifiants du système, et le mot de passe maître ne sera plus demandé au démarrage.
+
+    Les mots de passe contenus dans les copies de vos fichiers de données Heimdall faites pendant que le mot de passe maître était actif, comme les sauvegardes, restent chiffrés avec sa clé et ne pourront plus être lus une fois celui-ci désactivé.
 ui-vault-disable-button = Désactiver
 ui-vault-disable-busy = Suppression de la protection par mot de passe maître
 ui-vault-field-master = Mot de passe maître

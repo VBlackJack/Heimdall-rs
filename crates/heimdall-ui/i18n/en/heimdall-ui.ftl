@@ -429,7 +429,10 @@ ui-vault-change-title = Change your master password
 ui-vault-change-button = Change
 ui-vault-change-busy = Updating the master password
 ui-vault-disable-title = Disable your master password
-ui-vault-disable-warning = Your stored credentials will revert to the system's credential store only and will no longer require a master password at startup.
+ui-vault-disable-warning =
+    Your stored credentials will revert to the system's credential store only and will no longer require a master password at startup.
+
+    Passwords in copies of your Heimdall data files made while the master password was on, such as backups, stay sealed with its key and can no longer be read once it is turned off.
 ui-vault-disable-button = Disable
 ui-vault-disable-busy = Removing master-password protection
 ui-vault-field-master = Master password
