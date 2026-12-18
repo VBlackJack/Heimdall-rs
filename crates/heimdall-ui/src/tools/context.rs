@@ -57,8 +57,9 @@ const IMPLICIT_HTTP_PORTS: [u16; 2] = [80, 443];
 pub fn inherited_context(app: &App, tool: ToolId) -> ToolContext {
     // The command library is no network tool, but it belongs to the session it is opened
     // from, as the C# `WithSessionProfile` fills it: that session's host (when it is one a
-    // tool could be typed), user and platform.
-    if tool == ToolId::CmdLib {
+    // tool could be typed), user and platform. The authorized_keys manager works on that
+    // session too: its tab is how the tool finds the connection.
+    if matches!(tool, ToolId::CmdLib | ToolId::AuthorizedKeys) {
         return app
             .session_context()
             .map(|context| ToolContext {

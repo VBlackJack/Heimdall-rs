@@ -75,9 +75,12 @@ impl ToolId {
             | Self::Routes
             | Self::DnsBatch
             | Self::Wifi => ToolPack::NetworkDiagnostics,
-            Self::LogView | Self::Hosts | Self::CronJob | Self::Services | Self::Diagram => {
-                ToolPack::Administration
-            }
+            Self::LogView
+            | Self::Hosts
+            | Self::CronJob
+            | Self::Services
+            | Self::Diagram
+            | Self::AuthorizedKeys => ToolPack::Administration,
             Self::PortScan
             | Self::BannerGrabber
             | Self::SnmpWalk

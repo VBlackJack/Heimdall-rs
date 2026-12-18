@@ -22,6 +22,7 @@
 #![allow(clippy::all, clippy::pedantic)]
 
 pub mod arp_monitor;
+pub mod authorized_keys;
 pub mod banner_grab;
 pub mod base64_codec;
 pub mod cert_inspector;

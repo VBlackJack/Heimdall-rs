@@ -5880,6 +5880,72 @@ ui-tool-cronjob-status-tasks =
        *[other] { $count } tareas programadas encontradas.
     }
 
+## Gestor de claves autorizadas
+ui-tool-authkeys-name = Claves autorizadas
+ui-tool-authkeys-description = Gestionar el authorized_keys de una sesión SSH abierta
+ui-tool-authkeys-title = authorized_keys remoto
+ui-tool-authkeys-help =
+    authorized_keys remoto
+
+    Lista, añade y elimina las claves públicas que permiten iniciar sesión en un servidor.
+
+    Uso:
+    Elija una sesión SSH abierta: se listan las claves de los archivos que su servidor lee realmente para la cuenta conectada (el ajuste AuthorizedKeysFile, leído del servidor; los archivos predeterminados cuando no se puede leer). Pegue una clave pública, añada opciones si lo desea (por ejemplo from="10.0.0.0/8") y pulse Añadir clave. Eliminar pregunta antes y avisa cuando la clave es la última: eliminarla puede impedir el acceso SSH por clave. Un archivo que es un enlace simbólico nunca se modifica a través del enlace, y una clave que ya existe nunca se añade dos veces.
+ui-tool-authkeys-session = Sesión
+ui-tool-authkeys-session-placeholder = Elegir una sesión SSH abierta
+ui-tool-authkeys-no-session = Abra una sesión SSH para gestionar las claves autorizadas de su cuenta.
+ui-tool-authkeys-refresh = Actualizar
+ui-tool-authkeys-refreshing = En curso...
+ui-tool-authkeys-remove = Eliminar
+ui-tool-authkeys-cancel = Cancelar
+ui-tool-authkeys-add = Añadir clave
+ui-tool-authkeys-key-label = Clave pública
+ui-tool-authkeys-key-placeholder = ssh-ed25519 AAAA... comentario
+ui-tool-authkeys-options-label = Opciones (opcional)
+ui-tool-authkeys-options-placeholder = from="10.0.0.0/8",no-pty
+ui-tool-authkeys-col-type = Tipo
+ui-tool-authkeys-col-fingerprint = Huella SHA-256
+ui-tool-authkeys-col-options = Opciones
+ui-tool-authkeys-col-comment = Comentario
+ui-tool-authkeys-col-file = Archivo
+ui-tool-authkeys-file-may-be-ignored = puede ser ignorado por sshd
+ui-tool-authkeys-empty = No hay ninguna clave autorizada en los archivos inspeccionados.
+ui-tool-authkeys-list-cut = Se muestran las primeras { $shown } de { $count } claves.
+ui-tool-authkeys-status-loaded =
+    { $count ->
+        [one] { $count } clave autorizada cargada.
+       *[other] { $count } claves autorizadas cargadas.
+    }
+ui-tool-authkeys-status-added = Clave pública añadida a { $file }.
+ui-tool-authkeys-status-already = La clave pública ya existe en { $file }.
+ui-tool-authkeys-status-other-options = La clave ya está presente en { $file } con otras opciones. No se escribió nada.
+ui-tool-authkeys-status-removed = Clave pública eliminada de { $file }.
+ui-tool-authkeys-status-default-files = No se pudo leer el archivo de claves efectivo del servidor, por lo que se usaron los archivos predeterminados.
+ui-tool-authkeys-file-unknown = el archivo remoto authorized_keys
+ui-tool-authkeys-confirm-remove = ¿Eliminar la clave autorizada { $fingerprint } de este servidor?
+ui-tool-authkeys-confirm-remove-last = Advertencia: { $fingerprint } es la última clave autorizada restante en este servidor. Eliminarla puede impedir el acceso SSH por clave. ¿Eliminar de todos modos?
+ui-tool-authkeys-confirm-remove-last-in-file = Advertencia: { $fingerprint } es la última clave restante en { $file }. Eliminarla puede impedir el acceso SSH por clave. ¿Eliminar de todos modos?
+ui-tool-authkeys-files-inspected = Archivos inspeccionados (configuración del servidor): { $files }
+ui-tool-authkeys-files-default = No se pudo leer la configuración efectiva del servidor; archivos predeterminados inspeccionados: { $files }. El servidor puede ignorar las claves de authorized_keys2.
+ui-tool-authkeys-files-unsupported = El servidor lee archivos de claves fuera de su directorio personal, que Heimdall no modifica; archivos predeterminados inspeccionados: { $files }.
+ui-tool-authkeys-files-disabled = El servidor está configurado para no leer ningún archivo authorized_keys (AuthorizedKeysFile none), por lo que no hay lista de claves que gestionar.
+ui-tool-authkeys-files-not-inspected = No inspeccionado (enlace simbólico o ilegible): { $files }
+ui-tool-authkeys-error-invalid-key = Línea de clave pública OpenSSH no válida.
+ui-tool-authkeys-error-invalid-options = Opciones de authorized_keys no válidas: use opciones separadas por comas sin espacios fuera de comillas, sin caracteres de control ni caracteres ocultos.
+ui-tool-authkeys-error-symlink = El archivo remoto authorized_keys es un enlace simbólico y no se modificó.
+ui-tool-authkeys-error-unsafe-file = El archivo remoto authorized_keys no se puede modificar de forma segura (sin permiso de escritura, de otro propietario, con enlace duro o no es un archivo normal). No se modificó.
+ui-tool-authkeys-error-last-key = Se rechazó eliminar la última clave restante en authorized_keys.
+ui-tool-authkeys-error-not-found = No se encontró la clave en authorized_keys remoto, así que no se eliminó nada. Puede que ya se haya eliminado; se actualizó la lista.
+ui-tool-authkeys-error-no-awk = awk no está disponible en el host remoto, por lo que la clave no se puede eliminar de forma segura. authorized_keys no se modificó.
+ui-tool-authkeys-error-no-result = El shell remoto no devolvió ningún resultado, así que no se cambió nada. Compruebe que base64 esté disponible en el host remoto.
+ui-tool-authkeys-error-invalid-target = La línea de clave seleccionada no se puede usar como objetivo de eliminación. No se eliminó nada.
+ui-tool-authkeys-error-control-char = La línea de clave seleccionada contiene un retorno de carro o un carácter NUL, por lo que no se puede localizar exactamente. No se eliminó nada. Corrija la línea en el servidor o elimínela allí.
+ui-tool-authkeys-error-files-disabled = El servidor no lee ningún archivo authorized_keys, por lo que no se escribió nada.
+ui-tool-authkeys-error-remote-exit = El comando remoto finalizó con el estado { $code }.
+ui-tool-authkeys-error-remote-refused = El servidor rechazó el comando o no pudo ejecutarlo.
+ui-tool-authkeys-error-connection = No se pudo ejecutar el comando en el servidor: puede que la sesión haya terminado.
+ui-tool-authkeys-error-unexpected = La respuesta del servidor no tenía la forma esperada, así que no se cambió nada.
+
 ## Notas
 ui-tool-notes-name = Notas
 ui-tool-notes-description = Notas de trabajo en Markdown guardadas como archivos, con etiquetas y exportación HTML
