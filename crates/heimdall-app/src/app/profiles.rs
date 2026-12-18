@@ -173,28 +173,15 @@ impl App {
 
     /// Opens the form of a saved profile, in its own protocol.
     pub(super) fn edit_profile(&mut self, id: &ProfileId) {
-        let draft = if let Some(profile) = self.profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_profile(profile)
-        } else if let Some(profile) = self.rdp_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_rdp(profile)
-        } else if let Some(profile) = self.vnc_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_vnc(profile)
-        } else if let Some(profile) = self.winrm_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_winrm(profile)
-        } else if let Some(profile) = self.telnet_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_telnet(profile)
-        } else if let Some(profile) = self.local_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_local(profile)
-        } else if let Some(profile) = self.store.ftp_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_ftp(profile)
-        } else if let Some(profile) = self.store.citrix_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_citrix(profile)
-        } else if let Some(profile) = self.store.web_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_web(profile)
-        } else {
+        let Some(draft) = self.draft_for(id) else {
             return;
         };
-        let mut draft = Box::new(draft);
+        self.dialog = Some(Dialog::EditProfile { draft, error: None });
+    }
+
+    /// The form of saved profile `id` as the editor opens it, what is kept for it read too.
+    pub(super) fn draft_for(&self, id: &ProfileId) -> Option<Box<ProfileDraft>> {
+        let mut draft = self.base_draft_for(id)?;
         draft.password_saved = draft.protocol.saves_password() && self.password_saved(id);
         draft.passphrase =
             SavedSecret::from_saved(draft.protocol.has_key_file() && self.passphrase_saved(id));
@@ -202,13 +189,57 @@ impl App {
             draft.proxy.saved =
                 SavedSecret::from_saved(self.proxy_password_saved(id, &profile.proxy));
         }
+        Some(draft)
+    }
+
+    /// The form of saved profile `id` without the lookups of what is kept for it, which
+    /// ask the credential store: enough to judge its fields.
+    pub(super) fn base_draft_for(&self, id: &ProfileId) -> Option<Box<ProfileDraft>> {
+        let draft = self
+            .profiles()
+            .iter()
+            .find(|p| p.id == *id)
+            .map(ProfileDraft::from_profile)
+            .or_else(|| {
+                let found = self.rdp_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_rdp(found))
+            })
+            .or_else(|| {
+                let found = self.vnc_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_vnc(found))
+            })
+            .or_else(|| {
+                let found = self.winrm_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_winrm(found))
+            })
+            .or_else(|| {
+                let found = self.telnet_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_telnet(found))
+            })
+            .or_else(|| {
+                let found = self.local_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_local(found))
+            })
+            .or_else(|| {
+                let found = self.store.ftp_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_ftp(found))
+            })
+            .or_else(|| {
+                let found = self.store.citrix_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_citrix(found))
+            })
+            .or_else(|| {
+                let found = self.store.web_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_web(found))
+            })?;
+        let mut draft = Box::new(draft);
         if self.store.is_favorite(id) {
             draft.toggle(ProfileToggle::Favorite, true);
         }
         if let Some(metadata) = self.store.metadata(id) {
             draft.show_metadata(metadata);
         }
-        self.dialog = Some(Dialog::EditProfile { draft, error: None });
+        Some(draft)
     }
 
     /// A field of the open form changed.

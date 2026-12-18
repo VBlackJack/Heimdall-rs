@@ -122,6 +122,7 @@ mod post_connect;
 mod profile_import;
 mod profile_menu;
 mod profiles;
+mod properties_edit;
 mod provider;
 mod provider_connect;
 mod proxy_secret;
@@ -215,6 +216,10 @@ pub use profile_import::{
     ImportActions, ProfileImportMessage, ProfileImportPreview, ProfileImportRow,
 };
 pub use profile_menu::ProfileMenuMessage;
+pub use properties_edit::{
+    PropertiesCapabilities, PropertiesEdit, PropertiesEditMessage, PropertiesField,
+    PropertiesValues,
+};
 pub use provider::{ProviderMessage, UNLOCK_SECRET_ENTRY};
 pub use provider_connect::{ProviderAnswer, ProviderRequest};
 pub use quick_connect::{QuickGroup, QuickResult, QuickRow, ToolWords};
@@ -758,6 +763,8 @@ pub enum Message {
     ExportFinished(ExportOutcome),
     /// Open an empty profile form.
     NewProfile,
+    /// The short form of the properties panel, as the C# "Edit here".
+    PropertiesEdit(PropertiesEditMessage),
     /// Open the form of a saved profile.
     EditProfile(ProfileId),
     /// A field of the profile form changed.
@@ -1213,6 +1220,7 @@ impl fmt::Debug for Message {
             Self::NetworkScan(message) => write!(f, "NetworkScan({message:?})"),
             Self::ExportFinished(outcome) => write!(f, "ExportFinished({outcome:?})"),
             Self::NewProfile => f.write_str("NewProfile"),
+            Self::PropertiesEdit(message) => write!(f, "PropertiesEdit({message:?})"),
             Self::EditProfile(id) => write!(f, "EditProfile({id})"),
             Self::ProfileField { field, .. } => write!(f, "ProfileField({field:?}, ..)"),
             Self::DeleteProfile => f.write_str("DeleteProfile"),
@@ -3630,6 +3638,8 @@ pub struct App {
     tunnels_panel: bool,
     /// The last move a drop in the tree made, to undo.
     last_move: Option<(tree_drag::UndoMove, Instant)>,
+    /// The short form open in the properties panel, if any.
+    properties_edit: Option<Box<PropertiesEdit>>,
     /// The previous run's sessions, until they are offered.
     pending_restore: Option<heimdall_core::session_snapshot::SessionSnapshot>,
     /// The sealed copies of the integrated editors' unsaved text.
@@ -3870,6 +3880,7 @@ impl App {
             // As the settings say it starts, the C# `CollapseTunnelsPanelByDefault`.
             tunnels_panel,
             last_move: None,
+            properties_edit: None,
             replacing: false,
             session_load: session_load::SessionLoad::default(),
             docking_sftp: Vec::new(),
@@ -4028,6 +4039,8 @@ impl App {
         // The copies of editors closed, saved or discarded go; those of copies waiting for
         // their tab to connect start.
         self.sweep_drafts();
+        // The form of the properties panel goes with the selection it was typed for.
+        self.sync_properties_edit();
         effects.extend(self.start_pending_restores());
         self.refresh_recovered_blocks();
         // On every change of the tabs, as the C# refresh on every change of the strip.
@@ -4279,6 +4292,10 @@ impl App {
             | Message::ChooseGateway(_)) => self.profile_form_message(message),
             message @ (Message::RefreshAgents | Message::AgentsSurveyed(_)) => {
                 self.agent_chip_message(message)
+            }
+            Message::PropertiesEdit(message) => {
+                self.properties_edit_message(message);
+                Vec::new()
             }
             Message::DropProfiles { ids, onto } => {
                 self.drop_profiles(&ids, &onto);

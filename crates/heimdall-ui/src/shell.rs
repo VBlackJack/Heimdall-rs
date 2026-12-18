@@ -6354,7 +6354,11 @@ impl Shell {
                 },
             )
         } else if let TreeMenu::Folder(path) = menu {
-            tree_view::folder_menu_entries(path, self.app.folder_connectable(path))
+            tree_view::folder_menu_entries(
+                path,
+                self.app.folder_connectable(path),
+                self.app.can_sort_folder(path),
+            )
         } else if let TreeMenu::MoveFolder(path) = menu {
             tree_view::move_folder_entries(path, &self.app.folder_targets(path))
         } else if let TreeMenu::FolderColor(path) = menu {
@@ -7091,6 +7095,11 @@ impl Shell {
                     gateway_badge: app.shows_gateway_badge(),
                     state: app.profile_state(&id),
                     editable: app.can_edit(&id),
+                    edit: app
+                        .properties_edit()
+                        .filter(|edit| edit.id == id)
+                        .cloned()
+                        .map(Box::new),
                 },
                 None => Shown::Nothing,
             },
@@ -7134,6 +7143,7 @@ impl Shell {
             heimdall_app::OrganizationChange::FolderRename => {
                 fl!("ui-tree-changed-folder-rename")
             }
+            heimdall_app::OrganizationChange::FolderSort => fl!("ui-tree-changed-folder-sort"),
         };
         Some(
             row![

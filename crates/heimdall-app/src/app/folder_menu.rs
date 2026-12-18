@@ -49,6 +49,9 @@ pub enum FolderMessage {
     RequestConnectAll(String),
     /// The session form, its folder written in.
     NewProfileIn(String),
+    /// Put the sessions of a folder, or of [`NO_FOLDER`], back in alphabetical order, as the
+    /// C# "Sort A to Z".
+    SortAlphabetically(String),
     /// Give a folder a colour, or take its own away for `None`, as the C# "Colour" menu.
     Color {
         /// The folder.
@@ -133,6 +136,7 @@ impl App {
                     self.dialog = Some(Dialog::save_failed(&error));
                 }
             }
+            FolderMessage::SortAlphabetically(path) => self.sort_folder_alphabetically(&path),
             FolderMessage::RequestDelete(path) => {
                 let count = held(self.profile_summaries(), &path).len();
                 self.dialog = Some(Dialog::ConfirmDeleteFolder {

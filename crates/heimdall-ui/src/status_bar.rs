@@ -166,6 +166,21 @@ fn files_notice(notice: &Notice) -> String {
                 None => fl!("ui-status-reordered", count = (*count), folder = folder),
             }
         }
+        Notice::FolderSorted(folder) => fl!(
+            "ui-status-folder-sorted",
+            folder = folder
+                .as_deref()
+                .map_or_else(|| fl!("ui-sidebar-group-none"), server_text)
+        ),
+        Notice::PropertiesEditDiscarded(name) => {
+            fl!("ui-properties-edit-discarded", name = server_text(name))
+        }
+        Notice::PropertiesEditProtocolChanged(name) => {
+            fl!(
+                "ui-properties-edit-protocol-changed",
+                name = server_text(name)
+            )
+        }
         Notice::MoveUndone => fl!("ui-status-move-undone"),
         Notice::ListingCancelled => fl!("ui-status-listing-cancelled"),
         Notice::ListingInProgress => fl!("ui-status-listing-in-progress"),
@@ -410,6 +425,9 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::DroppedFolder(_)
             | Notice::DropRefused
             | Notice::Reordered { .. }
+            | Notice::FolderSorted(_)
+            | Notice::PropertiesEditDiscarded(_)
+            | Notice::PropertiesEditProtocolChanged(_)
             | Notice::MoveUndone
             | Notice::ListingCancelled
             | Notice::ListingInProgress

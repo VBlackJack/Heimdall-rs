@@ -807,3 +807,163 @@ fn a_renamed_folder_is_named_back_unless_its_old_name_was_taken_since() {
     assert_eq!(app.notice(), Some(&Notice::UndoConflict));
     assert_eq!(group_of(&app, "dev").as_deref(), Some("Dev2"));
 }
+
+#[test]
+fn sort_a_to_z_is_offered_only_where_a_session_was_placed_by_hand() {
+    use heimdall_app::DropTarget;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    assert!(!app.can_sort_folder("Prod/Web"), "nothing arranged");
+    app.update(Message::DropProfiles {
+        ids: vec![ProfileId::new("web")],
+        onto: DropTarget::Before(ProfileId::new("api")),
+    });
+    assert!(app.can_sort_folder("Prod/Web"));
+    // One level at a time: what is arranged below a folder does not enable its own entry.
+    assert!(!app.can_sort_folder("Prod"));
+    assert!(!app.can_sort_folder(NO_FOLDER));
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically("Prod".to_owned()),
+    );
+    assert_eq!(
+        app.undo_offer(),
+        Some(heimdall_app::OrganizationChange::Reorder),
+        "nothing to clear: no sort entry, the drop's undo stays"
+    );
+    assert_eq!(rank(&app, "web"), Some(10), "the level below is left alone");
+}
+
+#[test]
+fn sort_a_to_z_clears_the_manual_order_of_one_level_and_undo_puts_it_back() {
+    use heimdall_app::{DropTarget, Notice, OrganizationChange};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    app.update(Message::DropProfiles {
+        ids: vec![ProfileId::new("web")],
+        onto: DropTarget::Before(ProfileId::new("api")),
+    });
+    assert_eq!(in_folder(&app, "Prod/Web"), ["web", "api"]);
+
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically("Prod/Web".to_owned()),
+    );
+    assert_eq!(in_folder(&app, "Prod/Web"), ["api", "web"], "by name again");
+    assert_eq!((rank(&app, "web"), rank(&app, "api")), (None, None));
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::FolderSorted(Some("Prod/Web".to_owned())))
+    );
+    assert_eq!(app.undo_offer(), Some(OrganizationChange::FolderSort));
+    assert!(!app.can_sort_folder("Prod/Web"), "nothing left to clear");
+
+    // The exact order comes back, tens included.
+    app.update(Message::UndoMove);
+    assert_eq!(in_folder(&app, "Prod/Web"), ["web", "api"]);
+    assert_eq!((rank(&app, "web"), rank(&app, "api")), (Some(10), Some(20)));
+    assert_eq!(app.notice(), Some(&Notice::MoveUndone));
+}
+
+#[test]
+fn undoing_a_sort_is_refused_once_a_session_of_the_level_changed_since() {
+    use heimdall_app::{DropTarget, Notice};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    app.update(Message::DropProfiles {
+        ids: vec![ProfileId::new("web")],
+        onto: DropTarget::Before(ProfileId::new("api")),
+    });
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically("Prod/Web".to_owned()),
+    );
+    // A session of the level deleted since, which keeps no undo of its own.
+    app.update(Message::EditProfile(ProfileId::new("web")));
+    app.update(Message::DeleteProfile);
+    app.update(Message::ConfirmDialog);
+    app.update(Message::UndoMove);
+    assert_eq!(app.notice(), Some(&Notice::UndoConflict));
+    assert_eq!(in_folder(&app, "Prod/Web"), ["api"], "left as it is");
+}
+
+#[test]
+fn sort_a_to_z_on_no_folder_clears_the_sessions_outside_any_folder() {
+    use heimdall_app::{DropTarget, Notice};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    assert!(!app.can_sort_folder(NO_FOLDER));
+    app.update(Message::DropProfiles {
+        ids: vec![ProfileId::new("loose")],
+        onto: DropTarget::After(ProfileId::new("empty")),
+    });
+    assert!(app.can_sort_folder(NO_FOLDER));
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically(NO_FOLDER.to_owned()),
+    );
+    assert_eq!((rank(&app, "loose"), rank(&app, "empty")), (None, None));
+    assert_eq!(app.notice(), Some(&Notice::FolderSorted(None)));
+}
+
+#[test]
+fn sort_a_to_z_orders_by_name_whatever_the_case_the_accents_or_the_digits() {
+    use heimdall_app::DropTarget;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let profiles_file = dir.path().join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    let names = ["a2", "B", "a10", "b", "Zed", "\u{e9}", "e"];
+    store.merge(
+        names
+            .iter()
+            .map(|name| profile(&format!("id-{name}"), name, Some("Sort"))),
+    );
+    store.save().expect("save");
+    let mut app = App::new(AppConfig {
+        profiles_file,
+        known_hosts: dir.path().join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.path().to_owned(),
+        system_credentials: heimdall_app::SystemCredentials::memory(),
+    });
+    // Arranged in the reverse of the name order, so that clearing it changes something.
+    let wanted_first = ["\u{e9}", "Zed", "e", "b", "B", "a2", "a10"];
+    for name in wanted_first.iter().rev() {
+        let anchor = in_folder(&app, "Sort")[0].clone();
+        if anchor != format!("id-{name}") {
+            app.update(Message::DropProfiles {
+                ids: vec![ProfileId::new(format!("id-{name}"))],
+                onto: DropTarget::Before(ProfileId::new(anchor)),
+            });
+        }
+    }
+    let arranged = in_folder(&app, "Sort");
+    assert_eq!(arranged[0], "id-\u{e9}");
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically("Sort".to_owned()),
+    );
+    // As the C# tree: case ignored first, then the capital before the small letter;
+    // digits as characters (10 before 2); an accented letter after the plain ones.
+    assert_eq!(
+        in_folder(&app, "Sort"),
+        [
+            "id-a10",
+            "id-a2",
+            "id-B",
+            "id-b",
+            "id-e",
+            "id-Zed",
+            "id-\u{e9}"
+        ]
+    );
+    app.update(Message::UndoMove);
+    assert_eq!(in_folder(&app, "Sort"), arranged, "the exact order again");
+}
