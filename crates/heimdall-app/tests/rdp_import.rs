@@ -73,6 +73,7 @@ fn app(dir: &Path) -> App {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     App::new(AppConfig {
@@ -223,6 +224,7 @@ fn each_choice_for_a_name_taken_is_honoured() {
             renamed: 2,
             skipped: 1,
             passwords: 1,
+            ..RdpOutcome::default()
         })),
     );
     let store = ProfileStore::open(dir.path().join("profiles.toml")).expect("saved");

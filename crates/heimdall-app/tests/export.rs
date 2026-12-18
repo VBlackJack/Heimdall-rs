@@ -49,6 +49,7 @@ fn app(dir: &Path) -> App {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     // Arguments listed, as a profile made on Linux keeps them.
     store.merge_local([LocalProfile {

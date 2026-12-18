@@ -73,6 +73,7 @@ fn bastion() -> SshGateway {
         username: Some("jump".to_owned()),
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
@@ -375,6 +376,7 @@ fn a_session_through_a_gateway_says_so_on_its_tab_and_is_a_row_of_its_own_in_the
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut shell = shell(dir.path(), vec![bastion()]);

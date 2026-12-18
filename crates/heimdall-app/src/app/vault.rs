@@ -50,6 +50,7 @@ use heimdall_core::credentials::{
 };
 use heimdall_core::lockout::{Lockout, minutes_left};
 use heimdall_core::profile::ProfileId;
+use heimdall_core::proxy::proxy_password_entry;
 use heimdall_keyring::SystemKeyring;
 use heimdall_ssh::Secret;
 use sealvault::{Vault, VaultError};
@@ -1249,7 +1250,13 @@ impl App {
             .chain(store.vnc_profiles().iter().map(|profile| &profile.id))
             .chain(store.ftp_profiles().iter().map(|profile| &profile.id))
             .chain(store.gateways().iter().map(|gateway| &gateway.id))
-            .flat_map(|id| [password_entry(id), passphrase_entry(id)])
+            .flat_map(|id| {
+                [
+                    password_entry(id),
+                    passphrase_entry(id),
+                    proxy_password_entry(id),
+                ]
+            })
             .chain(
                 store
                     .citrix_profiles()
@@ -1493,7 +1500,12 @@ impl App {
     /// Saves `from`'s password, key passphrase and Citrix launch line for `to` as well, a
     /// copy of the profile.
     pub(super) fn copy_password(&mut self, from: &ProfileId, to: &ProfileId) {
-        for entry in [password_entry, passphrase_entry, citrix_launch_entry] {
+        for entry in [
+            password_entry,
+            passphrase_entry,
+            citrix_launch_entry,
+            proxy_password_entry,
+        ] {
             if let Some(bytes) = self.vault.read(&entry(from))
                 && let Err(error) = self.vault.write(&entry(to), Some(&bytes))
             {
@@ -1509,6 +1521,7 @@ impl App {
             password_entry(profile),
             passphrase_entry(profile),
             citrix_launch_entry(profile),
+            proxy_password_entry(profile),
         ] {
             if self.vault.read(&entry).is_some()
                 && let Err(error) = self.vault.write(&entry, None)

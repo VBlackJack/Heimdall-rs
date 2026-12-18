@@ -166,3 +166,34 @@ fn session_files_are_read_from_their_folder_and_no_folder_is_no_session() {
         Some(&Value::Text("web.lab".to_owned()))
     );
 }
+
+#[test]
+fn a_putty_key_on_a_share_is_cleared_and_listed() {
+    use heimdall_core::import::foreign::FileWarning;
+    use heimdall_core::import::trust::PathField;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let mut web = session("web", Some("web.lab"));
+    web.values.insert(
+        "publickeyfile".to_owned(),
+        Value::Text(r"\\evil\share\web.ppk".to_owned()),
+    );
+    read(&mut app, vec![web]);
+    app.update(Message::ConfirmDialog);
+    let Some(Dialog::SessionsDone { counts, .. }) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!(counts.warnings, 0);
+    assert!(counts.reset.iter().any(|line| matches!(
+        line,
+        FileWarning::PathCleared {
+            field: PathField::SshKey,
+            ..
+        }
+    )));
+    assert!(
+        app.profiles()
+            .iter()
+            .all(|profile| profile.key_path.is_none())
+    );
+}

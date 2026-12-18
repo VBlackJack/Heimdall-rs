@@ -747,12 +747,11 @@ impl SftpClient {
         let listing = listed?;
         closed?;
         if listing.hidden_unsafe > 0 {
-            // The folder named: an entry a listing hides may be what an administrator looks
-            // for. Server data: the count only, never the names.
+            // An entry a listing hides may be what an administrator looks for, so the count
+            // is said. Neither the folder nor the names: a path never reaches a log line.
             log::log!(
                 level,
-                "SFTP listing of {:?} left out {} entry name(s) that are not one clean segment",
-                path.display(),
+                "an SFTP listing left out {} entry name(s) that are not one clean segment",
                 listing.hidden_unsafe
             );
         }

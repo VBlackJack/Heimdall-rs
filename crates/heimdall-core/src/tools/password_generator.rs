@@ -32,7 +32,7 @@ use std::path::PathBuf;
 
 use zeroize::Zeroizing;
 
-use super::password_presets::{self, PasswordGeneratorStore, PasswordPreset};
+use super::password_presets::{self, PasswordGeneratorStore, PasswordPreset, PresetsLoad};
 use super::password_rules::{
     self as rules, CASE_BLOCK_TOKENS, CaseMode, CrackTime, DEFAULT_CASE_BLOCKS,
     DEFAULT_SYMBOL_CHARS, DIGIT_CHARS, LEET_SUBSTITUTIONS, MAXIMUM_CASE_BLOCKS,
@@ -579,6 +579,8 @@ pub struct PasswordGenerator {
     suspended: bool,
     store_path: Option<PathBuf>,
     store: Option<PasswordGeneratorStore>,
+    /// The presets file is there and could not be read: it is never written over.
+    presets_unreadable: bool,
     random: SecureRandom,
     password: Zeroizing<String>,
     phonetic: Zeroizing<String>,
@@ -647,6 +649,7 @@ impl PasswordGenerator {
             suspended: false,
             store_path,
             store: None,
+            presets_unreadable: false,
             random: SecureRandom::new(),
             password: Zeroizing::default(),
             phonetic: Zeroizing::default(),
@@ -1612,23 +1615,39 @@ impl PasswordGenerator {
         self.resume();
     }
 
-    /// The store, read once.
+    /// The store, read once. A file that cannot be read gives an empty store and marks the
+    /// presets unreadable, so that nothing is written over the file.
     fn load_store(&mut self) -> &mut PasswordGeneratorStore {
-        let path = self.store_path.clone();
-        self.store.get_or_insert_with(|| {
-            path.map_or_else(PasswordGeneratorStore::default, |path| {
-                password_presets::load(&path)
-            })
-        })
+        if self.store.is_none() {
+            let loaded = self
+                .store_path
+                .as_deref()
+                .map_or(PresetsLoad::Missing, password_presets::load);
+            self.presets_unreadable = loaded == PresetsLoad::Unreadable;
+            self.store = Some(loaded.into_store());
+        }
+        self.store
+            .get_or_insert_with(PasswordGeneratorStore::default)
     }
 
-    /// The store written, when there is a file; a failure is let go, as the C# logs it.
+    /// The store written, when there is a file and it was readable; a failure is let go, as
+    /// the C# logs it. An unreadable file is left untouched, as the C# `Save` does.
     fn save_store(&mut self) {
         let Some(path) = self.store_path.clone() else {
             return;
         };
         let store = self.load_store().clone();
+        if self.presets_unreadable {
+            return;
+        }
         let _ = password_presets::save(&path, &store);
+    }
+
+    /// Whether the presets file exists and could not be read: it is left untouched, and
+    /// presets and remembered settings are not saved, as the C# `PresetsUnreadableNotice`.
+    #[must_use]
+    pub fn presets_unreadable(&self) -> bool {
+        self.presets_unreadable
     }
 
     /// The presets saved for the mode shown, as the C# `GetCustomPresetsForCurrentMode`.

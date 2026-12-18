@@ -332,9 +332,10 @@ mod tests {
                 username: Some("jump".to_owned()),
                 key_path: None,
                 parent: None,
+                proxy: heimdall_core::proxy::ProxySettings::default(),
             }]);
             store.save().expect("save");
-            let app = App::new(AppConfig {
+            let mut app = App::new(AppConfig {
                 profiles_file,
                 known_hosts: dir.path().join("known_hosts"),
                 legacy_dir: None,
@@ -343,6 +344,15 @@ mod tests {
                 files_start: dir.path().to_owned(),
                 system_credentials: heimdall_app::SystemCredentials::memory(),
             });
+            // A machine that sets a policy must not change what a test sees.
+            app.set_pack_policy(heimdall_core::tool_packs::PackPolicy::none());
+            // The audit pack is off on a fresh install; the port scanner is under test.
+            let _ = app.update(AppMessage::Settings(
+                heimdall_app::SettingsMessage::ToolPack(
+                    heimdall_core::tool_packs::ToolPack::Audit,
+                    true,
+                ),
+            ));
             Self {
                 _dir: dir,
                 app,

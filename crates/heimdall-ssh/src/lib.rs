@@ -30,6 +30,7 @@ mod diagnose;
 mod error;
 mod forward;
 mod host_key_details;
+pub mod kex_probe;
 mod key_file;
 mod known_hosts;
 mod known_hosts_export;
@@ -39,6 +40,7 @@ mod options;
 mod password_prompt;
 mod pins;
 mod prompter;
+pub mod rsa_probe;
 mod run_trust;
 mod secret;
 mod session;
@@ -57,7 +59,7 @@ pub use connection::{
     ChannelBytes, CommandEnd, Connection, OUTPUT_LIMIT, SubsystemStream, Tunnel, WeakConnection,
 };
 pub use diagnose::{HopSecrets, Outcome, Step, StepOf, diagnose_route, has_trusted_key};
-pub use error::{AuthMethod, ConnectError};
+pub use error::{AuthMethod, ConnectError, ProxyFailure};
 pub use forward::RemoteForward;
 pub use host_key_details::{HostKeyDetails, HostKeySource, LAST_SEEN_RESOLUTION};
 pub use key_file::{KeyFile, KeyFileError, KeyFormat};

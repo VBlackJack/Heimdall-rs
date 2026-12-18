@@ -246,6 +246,7 @@ fn accepted_the_profiles_and_settings_are_imported_without_any_secret_and_report
         username: Some("ops".to_owned()),
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("saved");
 

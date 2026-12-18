@@ -68,6 +68,7 @@ mod network_interfaces_tool;
 mod network_run;
 mod notes_tool;
 mod open_ports_tool;
+pub mod packs;
 mod password_tool;
 mod ping_tool;
 mod placement_bar;
@@ -89,6 +90,7 @@ mod system_tables;
 mod tcp_ping_tool;
 mod tcp_traceroute_tool;
 mod text_case_tool;
+mod tls_probe;
 mod tlsaudit_tool;
 mod totp_tool;
 mod ulid_tool;
@@ -184,6 +186,11 @@ use crate::tokens::{font_size, spacing};
 /// How long a copy button shows its check mark, as the C# `CopyFeedbackHelper`'s
 /// `FeedbackDuration`.
 const COPY_FEEDBACK: Duration = Duration::from_secs(1);
+
+/// How long a secret copied by a tool's button stays on the clipboard, as the C# private key
+/// copies (`SecretClipboardGuard`, v2026.111101): cleared then, when the tool closes and when
+/// the application exits, only while the clipboard still holds it.
+const SECRET_CLEAR_AFTER: Duration = Duration::from_secs(30);
 
 /// What a copy button shows meanwhile, as the C# check mark.
 const CHECK_MARK: &str = "\u{2713}";
@@ -716,6 +723,8 @@ pub enum ToolMessage {
     /// The write number `.1` of the secret of the button of `.0` ended: on the clipboard
     /// (`.2`) or not.
     SecretCopied(CopySlot, u64, bool),
+    /// The secret of write number `.0` has been on the clipboard for [`SECRET_CLEAR_AFTER`].
+    SecretClear(u64),
     /// The hash generator's.
     Hash(HashMessage),
     /// The HMAC generator's.
@@ -944,6 +953,10 @@ pub struct ToolPane {
     secret_seq: u64,
     /// The password of that write, when its clipboard countdown is to start once written.
     secret_pending: Option<zeroize::Zeroizing<String>>,
+    /// The secret of a tool's button, waiting for its write's answer to start its clear.
+    timed_pending: Option<zeroize::Zeroizing<String>>,
+    /// The secret on the clipboard owed a clear, with the number of the write that put it.
+    timed_held: Option<(u64, zeroize::Zeroizing<String>)>,
 }
 
 impl ToolPane {
@@ -1028,6 +1041,8 @@ impl ToolPane {
             copy_failed: false,
             secret_seq: 0,
             secret_pending: None,
+            timed_pending: None,
+            timed_held: None,
         }
     }
 
@@ -1059,7 +1074,10 @@ impl ToolPane {
             return Task::none();
         }
         if slot.is_secret() {
-            return self.copy_secret(tab, slot, content, false);
+            let owed = zeroize::Zeroizing::new(content.clone());
+            let task = self.copy_secret(tab, slot, content, false);
+            self.timed_pending = Some(owed);
+            return task;
         }
         Task::batch([iced::clipboard::write(content), self.check_mark(tab, slot)])
     }
@@ -1082,6 +1100,7 @@ impl ToolPane {
             return Task::none();
         }
         self.copy_failed = false;
+        self.timed_pending = None;
         self.secret_seq += 1;
         let seq = self.secret_seq;
         self.secret_pending = auto_clear.then(|| zeroize::Zeroizing::new(content.clone()));
@@ -1104,9 +1123,17 @@ impl ToolPane {
             return (Task::none(), None);
         }
         let pending = self.secret_pending.take();
+        let timed = self.timed_pending.take();
         self.copy_failed = !written;
         if written {
-            (self.check_mark(tab, slot), pending)
+            let mut tasks = vec![self.check_mark(tab, slot)];
+            if let Some(secret) = timed {
+                self.timed_held = Some((seq, secret));
+                tasks.push(Task::perform(wait(SECRET_CLEAR_AFTER), move |()| {
+                    Message::Tool(tab, ToolMessage::SecretClear(seq))
+                }));
+            }
+            (Task::batch(tasks), pending)
         } else {
             if self.copied.is_some_and(|(shown, _)| shown == slot) {
                 self.copied = None;
@@ -1197,6 +1224,10 @@ impl ToolPanes {
                     Pane::Notes(pane) => pane.closing(),
                     _ => {}
                 }
+                if let Some((_, secret)) = state.timed_held.take() {
+                    self.prefilled
+                        .push(password_tool::clear_if_still_held(secret));
+                }
             }
             open
         });
@@ -1222,6 +1253,13 @@ impl ToolPanes {
         for state in self.panes.values_mut() {
             if state.tool.route_support() != RouteSupport::NotOffered {
                 state.route.set_gateways(gateways.clone());
+            }
+        }
+        // Whether the TLS Auditor may be opened from a legacy certificate's warning.
+        let audit = app.tool_available(ToolId::TlsAudit);
+        for state in self.panes.values_mut() {
+            if let Pane::Cert(pane) = &mut state.pane {
+                pane.set_audit_available(audit);
             }
         }
         // The terminals a command can be sent to, as the core offers them now.
@@ -1306,10 +1344,15 @@ impl ToolPanes {
     fn secrets_owed(&mut self) -> Vec<zeroize::Zeroizing<String>> {
         self.panes
             .values_mut()
-            .filter_map(|state| match &mut state.pane {
-                Pane::Password(pane) => pane.closing(),
-                _ => None,
+            .flat_map(|state| {
+                let password = match &mut state.pane {
+                    Pane::Password(pane) => pane.closing(),
+                    _ => None,
+                };
+                let copied = state.timed_held.take().map(|(_, secret)| secret);
+                [password, copied]
             })
+            .flatten()
             .collect()
     }
 
@@ -1460,6 +1503,12 @@ impl ToolPanes {
                     }
                     _ => shown,
                 };
+            }
+            (ToolMessage::SecretClear(seq), _) => {
+                // A newer copy owns the clipboard now: its own timer clears it.
+                if let Some((_, secret)) = state.timed_held.take_if(|(held, _)| *held == seq) {
+                    return password_tool::clear_if_still_held(secret);
+                }
             }
             (ToolMessage::CopyShown(copy), _) => {
                 if state.copied.is_some_and(|(_, shown)| shown == copy) {
@@ -2473,6 +2522,80 @@ fn results_card<'a>(rows: impl IntoIterator<Item = Element<'a, Message>>) -> Ele
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tab id the core made for a tool, the app returned to keep its folder alive.
+    fn a_tab() -> (TabId, heimdall_app::App, tempfile::TempDir) {
+        use heimdall_app::{App, AppConfig, Message as AppMessage, ToolsMessage};
+        let held = tempfile::tempdir().expect("dir");
+        let dir = held.path().to_owned();
+        let mut app = App::new(AppConfig {
+            profiles_file: dir.join("profiles.toml"),
+            known_hosts: dir.join("known_hosts"),
+            legacy_dir: None,
+            agent: heimdall_ssh::AgentSource::Disabled,
+            initial_grid: heimdall_term::GridSize { cols: 80, rows: 24 },
+            files_start: dir,
+            system_credentials: heimdall_app::SystemCredentials::memory(),
+        });
+        let _ = app.update(AppMessage::Tools(ToolsMessage::Open {
+            tool: ToolId::Totp,
+            title: String::new(),
+            context: heimdall_app::tools::ToolContext::default(),
+        }));
+        (app.tabs.last().expect("its tab").id, app, held)
+    }
+
+    #[test]
+    fn a_secret_copied_by_a_tool_is_owed_a_clear_once_it_is_on_the_clipboard() {
+        let (tab, _app, _dir) = a_tab();
+        let mut pane = ToolPane::new(ToolId::Totp, None);
+        let _ = pane.copy(tab, CopySlot::TotpCode, "123456".to_owned());
+        assert!(pane.timed_held.is_none(), "not before the write's answer");
+        let _ = pane.secret_copied(tab, CopySlot::TotpCode, 1, true);
+        let held = pane.timed_held.as_ref().expect("owed a clear");
+        assert_eq!((held.0, held.1.as_str()), (1, "123456"));
+        // A failed write is owed nothing.
+        let _ = pane.copy(tab, CopySlot::TotpCode, "654321".to_owned());
+        let _ = pane.secret_copied(tab, CopySlot::TotpCode, 2, false);
+        assert_eq!(pane.timed_held.as_ref().map(|held| held.0), Some(1));
+        // A public copy never is.
+        let mut other = ToolPane::new(ToolId::Base64, None);
+        let _ = other.copy(tab, CopySlot::Base64Output, "abc".to_owned());
+        assert!(other.timed_pending.is_none() && other.timed_held.is_none());
+    }
+
+    #[test]
+    fn the_secrets_copied_by_tools_are_handed_over_once_when_the_window_closes() {
+        let mut panes = ToolPanes::default();
+        let (tab, _app, _dir) = a_tab();
+        let mut pane = ToolPane::new(ToolId::Totp, None);
+        let _ = pane.copy(tab, CopySlot::TotpCode, "123456".to_owned());
+        let _ = pane.secret_copied(tab, CopySlot::TotpCode, 1, true);
+        panes.panes.insert(tab, pane);
+        let owed = panes.secrets_owed();
+        assert_eq!(
+            owed.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+            ["123456"]
+        );
+        assert!(panes.secrets_owed().is_empty(), "handed over once");
+    }
+
+    #[test]
+    fn the_clear_of_an_older_write_leaves_the_newer_secret_and_the_current_one_takes_it() {
+        use heimdall_app::tools::ToolId;
+        let (tab, app, _dir) = a_tab();
+        let mut panes = ToolPanes::default();
+        panes.sync(&app);
+        let state = panes.panes.get_mut(&tab).expect("its pane");
+        assert_eq!(state.tool, ToolId::Totp);
+        state.timed_held = Some((2, zeroize::Zeroizing::new("654321".to_owned())));
+        let _ = panes.update(tab, ToolMessage::SecretClear(1), None, &app);
+        let state = panes.panes.get(&tab).expect("its pane");
+        assert_eq!(state.timed_held.as_ref().map(|held| held.0), Some(2));
+        let _ = panes.update(tab, ToolMessage::SecretClear(2), None, &app);
+        let state = panes.panes.get(&tab).expect("its pane");
+        assert!(state.timed_held.is_none(), "handed over to the clear");
+    }
 
     #[test]
     fn the_buttons_of_secrets_are_routed_to_the_sensitive_clipboard() {

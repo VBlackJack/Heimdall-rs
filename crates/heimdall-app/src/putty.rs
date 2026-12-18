@@ -75,6 +75,9 @@ pub enum PuttyRefusal {
     InvalidUsername,
     /// The key file is not named by an absolute path, or is not there.
     KeyFile(PathBuf),
+    /// The profile goes out through an outbound proxy, which `PuTTY` is not given: opening
+    /// it there would connect directly, as the C# refuses it.
+    ProxyUnsupported,
     /// The server's host key is not trusted, or could not be read: why.
     HostKey(UiError),
     /// `PuTTY` was not found.
@@ -188,6 +191,10 @@ pub fn check(profile: &SshProfile) -> Result<(), PuttyRefusal> {
     }
     if let Some(key) = profile.key_path.as_ref().filter(|key| !key.is_absolute()) {
         return Err(PuttyRefusal::KeyFile(key.clone()));
+    }
+    // Through a gateway the proxy is the gateway's, used by this application's own hop.
+    if !profile.proxy.is_none() && profile.gateway.is_none() {
+        return Err(PuttyRefusal::ProxyUnsupported);
     }
     Ok(())
 }
@@ -404,6 +411,7 @@ mod tests {
             ssh_mode: SshMode::External,
             x11_forwarding: false,
             remote_os: heimdall_core::profile::RemoteOs::Auto,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         }
     }
 
