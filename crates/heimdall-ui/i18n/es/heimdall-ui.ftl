@@ -1492,6 +1492,30 @@ ui-settings-minimum-contrast-off = Desactivado
 ui-settings-minimum-contrast-low = 3:1 (texto grande)
 ui-settings-minimum-contrast-standard = 4,5:1
 ui-settings-minimum-contrast-high = 7:1 (estricto)
+
+## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
+ui-settings-terminal-highlights = Resaltar palabras clave de registros en los terminales
+ui-settings-terminal-highlights-hint = Dibuja en color el texto que coincide con una regla de abajo. Solo cambia lo que se muestra: la sesión, su transcripción y lo que copia conservan el texto tal como se envió. Los programas de pantalla completa se dejan como se dibujan.
+ui-terminal-highlight-title = Reglas de resaltado
+ui-terminal-highlight-description = Cuando varias reglas coinciden con un fragmento de texto, gana la coincidencia que empieza primero y, en caso de empate, la regla más alta de la lista. Como máximo { $max } reglas; cada patrón es una expresión regular, aplicada a una línea de la pantalla cada vez.
+ui-terminal-highlight-name = Nombre
+ui-terminal-highlight-pattern = Patrón (expresión regular)
+ui-terminal-highlight-add = Añadir regla
+ui-terminal-highlight-remove = Quitar
+ui-terminal-highlight-up = Subir
+ui-terminal-highlight-down = Bajar
+ui-terminal-highlight-reset = Restablecer las reglas predeterminadas
+ui-terminal-highlight-max-rules = Como máximo { $max } reglas de resaltado.
+ui-terminal-highlight-pattern-required = El patrón es obligatorio.
+ui-terminal-highlight-pattern-too-long = El patrón no puede superar { $max } caracteres.
+ui-terminal-highlight-pattern-invalid = Patrón no válido: { $reason }
+ui-terminal-highlight-name-too-long = El nombre no puede superar { $max } caracteres.
+ui-terminal-highlight-color-red = Rojo
+ui-terminal-highlight-color-yellow = Amarillo
+ui-terminal-highlight-color-green = Verde
+ui-terminal-highlight-color-cyan = Cian
+ui-terminal-highlight-color-magenta = Magenta
+ui-terminal-highlight-color-blue = Azul
 ui-settings-appearance = Apariencia
 ui-vault-problem-locked-out = Demasiados intentos incorrectos. Inténtalo de nuevo en { $minutes ->
     [one] { $minutes } minuto.

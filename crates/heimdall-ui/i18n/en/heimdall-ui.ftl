@@ -1637,6 +1637,30 @@ ui-settings-minimum-contrast-off = Off
 ui-settings-minimum-contrast-low = 3:1 (large text)
 ui-settings-minimum-contrast-standard = 4.5:1
 ui-settings-minimum-contrast-high = 7:1 (strict)
+
+## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
+ui-settings-terminal-highlights = Highlight log keywords in terminals
+ui-settings-terminal-highlights-hint = Draws the text that matches a rule below in the rule's colour. Only what is shown changes: the session, its transcript and what you copy keep the text as it was sent. Full-screen programs are left as they draw themselves.
+ui-terminal-highlight-title = Highlight rules
+ui-terminal-highlight-description = When several rules match a stretch of text, the match that starts first wins, and on a tie the rule higher in the list. At most { $max } rules; each pattern is a regular expression, matched in one line of the screen at a time.
+ui-terminal-highlight-name = Name
+ui-terminal-highlight-pattern = Pattern (regular expression)
+ui-terminal-highlight-add = Add rule
+ui-terminal-highlight-remove = Remove
+ui-terminal-highlight-up = Up
+ui-terminal-highlight-down = Down
+ui-terminal-highlight-reset = Reset to default rules
+ui-terminal-highlight-max-rules = At most { $max } highlight rules.
+ui-terminal-highlight-pattern-required = Pattern is required.
+ui-terminal-highlight-pattern-too-long = Pattern must be at most { $max } characters.
+ui-terminal-highlight-pattern-invalid = Invalid pattern: { $reason }
+ui-terminal-highlight-name-too-long = Name must be at most { $max } characters.
+ui-terminal-highlight-color-red = Red
+ui-terminal-highlight-color-yellow = Yellow
+ui-terminal-highlight-color-green = Green
+ui-terminal-highlight-color-cyan = Cyan
+ui-terminal-highlight-color-magenta = Magenta
+ui-terminal-highlight-color-blue = Blue
 ui-settings-appearance = Appearance
 ui-vault-problem-locked-out = Too many incorrect attempts. Try again in { $minutes ->
     [one] { $minutes } minute.
