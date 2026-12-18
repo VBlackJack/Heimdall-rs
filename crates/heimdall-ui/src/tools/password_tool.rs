@@ -37,7 +37,7 @@ use heimdall_core::tools::password_generator::{
     MINIMUM_PASSPHRASE_WORDS, MINIMUM_SYLLABLE_LENGTH, Notice, PasswordGenerator, QUICK_LENGTHS,
     SYLLABLE_LENGTH_STEP, Setting, SpecialsNotice, StrengthLevel,
 };
-use heimdall_core::tools::password_presets;
+use heimdall_core::tools::password_presets::{self, PresetsSeal};
 use heimdall_core::tools::password_rules::{
     self as rules, CASE_BLOCK_TOKENS, CaseMode, CrackTime, Placement,
 };
@@ -563,10 +563,18 @@ fn count(value: u32) -> usize {
 impl PasswordPane {
     /// A new tab, as the C# `Initialize`: its presets beside the profiles file
     /// `profiles_file`, its passphrase language the interface's.
+    #[cfg(test)]
     #[must_use]
     pub fn new(profiles_file: Option<&std::path::Path>) -> Self {
+        Self::with_seal(profiles_file, PresetsSeal::Plain)
+    }
+
+    /// [`Self::new`], its presets kept as `seal` says: sealed with the vault's key while a
+    /// master password is set.
+    #[must_use]
+    pub fn with_seal(profiles_file: Option<&std::path::Path>, seal: PresetsSeal) -> Self {
         let store = profiles_file.map(password_presets::presets_path);
-        let engine = PasswordGenerator::new(store, crate::i18n::current().code());
+        let engine = PasswordGenerator::with_seal(store, crate::i18n::current().code(), seal);
         let output = Content::with_text(engine.password());
         let seen_changes = engine.settings_changes();
         Self {
@@ -581,6 +589,12 @@ impl PasswordPane {
             countdown: Countdown::Idle,
             copied: None,
         }
+    }
+
+    /// The presets file is now kept as `seal` says (the vault locked, unlocked, created or
+    /// removed).
+    pub fn set_seal(&mut self, seal: PresetsSeal) {
+        self.engine.set_seal(seal);
     }
 
     /// The engine, for the tests.

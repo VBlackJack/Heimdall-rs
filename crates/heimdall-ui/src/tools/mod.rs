@@ -107,6 +107,7 @@ use heimdall_app::tool_route::RouteSupport;
 use heimdall_app::tools::{ToolCategory, ToolGroup, ToolId};
 use heimdall_app::{App, TabId};
 use heimdall_core::tools::hash_computer::HashAlgorithm;
+use heimdall_core::tools::password_presets::PresetsSeal;
 use iced::advanced::text::highlighter::PlainText;
 use iced::widget::text_editor::{self, Action, Content};
 use iced::widget::{Column, button, column, container, row, scrollable, text, tooltip};
@@ -962,11 +963,19 @@ pub struct ToolPane {
 impl ToolPane {
     /// A new tab's state for `tool`, as the C# view's `Initialize`; what a tool keeps lives
     /// beside the profiles file `profiles_file`.
+    #[cfg(test)]
     fn new(tool: ToolId, profiles_file: Option<&std::path::Path>) -> Self {
+        Self::with_seal(tool, profiles_file, PresetsSeal::Plain)
+    }
+
+    /// [`Self::new`], the Password Generator's presets kept as `seal` says: sealed with the
+    /// vault's key while a master password is set.
+    fn with_seal(tool: ToolId, profiles_file: Option<&std::path::Path>, seal: PresetsSeal) -> Self {
         let pane = match tool {
-            ToolId::Password => {
-                Pane::Password(Box::new(password_tool::PasswordPane::new(profiles_file)))
-            }
+            ToolId::Password => Pane::Password(Box::new(password_tool::PasswordPane::with_seal(
+                profiles_file,
+                seal,
+            ))),
             ToolId::SshKey => Pane::SshKey(Box::new(sshkey_tool::SshKeyPane::new())),
             ToolId::CertGen => Pane::CertGen(Box::default()),
             ToolId::PwdAudit => Pane::PwdAudit(pwdaudit_tool::PwdAuditPane::default()),
@@ -1238,14 +1247,23 @@ impl ToolPanes {
             if self.panes.contains_key(&tab.id) {
                 continue;
             }
-            self.panes
-                .insert(tab.id, ToolPane::new(tool, Some(app.profiles_file())));
+            self.panes.insert(
+                tab.id,
+                ToolPane::with_seal(tool, Some(app.profiles_file()), app.presets_seal()),
+            );
             self.opening.push(tab.id);
             // What it opened on, as the C# view's `Initialize` reads its `ToolContext`: told
             // as typed, so it is checked as typed.
             for message in context::messages(tool, tab.tool_context()) {
                 let task = self.update(tab.id, message, None, app);
                 self.prefilled.push(task);
+            }
+        }
+        // The vault locked, unlocked, created or removed since: the presets file is kept as
+        // it says now.
+        for state in self.panes.values_mut() {
+            if let Pane::Password(pane) = &mut state.pane {
+                pane.set_seal(app.presets_seal());
             }
         }
         // The gateways a network tool can be routed through, as the core lists them now.

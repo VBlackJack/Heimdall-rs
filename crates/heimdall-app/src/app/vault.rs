@@ -51,6 +51,7 @@ use heimdall_core::credentials::{
 use heimdall_core::lockout::{Lockout, minutes_left};
 use heimdall_core::profile::ProfileId;
 use heimdall_core::proxy::proxy_password_entry;
+use heimdall_core::tools::password_presets::{self, Converted, PresetsSeal};
 use heimdall_keyring::SystemKeyring;
 use heimdall_ssh::Secret;
 use sealvault::{Vault, VaultError};
@@ -603,6 +604,28 @@ impl VaultState {
         }
     }
 
+    /// How the Password Generator's presets file is kept now: sealed with the open vault's
+    /// key, left closed with a closed vault, plain JSON with no master password.
+    pub(super) fn presets_seal(&self) -> PresetsSeal {
+        match (&self.open, self.exists()) {
+            (Some(vault), _) => PresetsSeal::from_data_key(&vault.data_key()[..]),
+            (None, true) => PresetsSeal::Locked,
+            (None, false) => PresetsSeal::Plain,
+        }
+    }
+
+    /// The presets file sealed once a vault is made, so it is not left in the clear until
+    /// the tool is next opened. Logged, not fatal: the tool seals it when it reads it.
+    fn seal_presets(&self) {
+        let Some(vault) = self.open.as_ref() else {
+            return;
+        };
+        let presets = password_presets::presets_path(&self.path);
+        if let Err(error) = password_presets::seal_existing(&presets, &vault.data_key()[..]) {
+            log::warn!("the saved password presets could not be sealed: {error}");
+        }
+    }
+
     /// Whether passwords can be read and saved now.
     pub(super) fn usable(&self) -> bool {
         if self.exists() {
@@ -785,6 +808,26 @@ impl VaultState {
     /// system's store, then deletes the vault. On a failure the vault stays where passwords
     /// are, whole; trying again finishes.
     fn move_out(&mut self, vault: &Vault) -> Result<(), VaultProblem> {
+        // The Password Generator's presets go back to plain JSON while the key still opens
+        // them, as the C# store's reverse pass: a file left sealed would be unreadable once
+        // the vault is gone. Done first, and it is repeatable, so a later step failing and a
+        // retry lose nothing.
+        let presets = password_presets::presets_path(&self.path);
+        match password_presets::unseal_existing(&presets, &vault.data_key()[..]) {
+            Ok(Converted::Unreadable) => {
+                // Not the vault's own (sealed by another vault or damaged): it could not be
+                // read with it either, and removing the vault loses nothing more.
+                log::warn!(
+                    "the saved password presets could not be unsealed and were left as they are"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                return Err(VaultProblem::System {
+                    detail: error.to_string(),
+                });
+            }
+        }
         // Copies of remembered passwords a past `move_in` could not delete: forgotten in the
         // vault since, they must not come back to life in the system's store.
         let stale: Vec<String> = super::shared_passwords::system_entry_names(self)
@@ -965,6 +1008,12 @@ impl App {
         } else {
             VaultStatus::Missing
         }
+    }
+
+    /// How the Password Generator's presets file is kept now, for the tool.
+    #[must_use]
+    pub fn presets_seal(&self) -> PresetsSeal {
+        self.vault.presets_seal()
     }
 
     /// Whether passwords can be saved now: in the open vault, or in the system's store while
@@ -1160,6 +1209,9 @@ impl App {
                 VaultMode::Disable => self.vault.move_out(&vault),
             }
         });
+        if mode == VaultMode::Create && done.is_ok() {
+            self.vault.seal_presets();
+        }
         let done = self.count_unlock(mode, done);
         log_vault_outcome(mode, &done);
         match done {
