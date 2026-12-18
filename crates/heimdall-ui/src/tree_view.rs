@@ -26,7 +26,7 @@ use heimdall_app::files::{Direction, Side};
 use heimdall_app::reachability::{DownReason, Unchecked, Verdict};
 use heimdall_app::split::{Axis, Placement, SplitMessage};
 use heimdall_app::{
-    ConnectAs, FilesMessage, FilterMessage, FloatMessage, FolderMessage, GatewayBadge,
+    CastMessage, ConnectAs, FilesMessage, FilterMessage, FloatMessage, FolderMessage, GatewayBadge,
     HostKeysMessage, MaskedCopyMessage, Message as AppMessage, NO_FOLDER, ProfileCopy, ProfileKind,
     ProfileMenuMessage, ProfileSummary, RdpMessage, ResolutionChoice, SelectionMessage,
     SessionState, SessionsMessage, SpecialKeys, TabGroup, TabId, TabMenuMessage, TreeFilter,
@@ -1517,6 +1517,18 @@ pub enum TranscriptEntry {
     Stop,
 }
 
+/// The `.cast` recording entry of a tab's menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastEntry {
+    /// None: the tab shows no session of text.
+    Absent,
+    /// Record session, offered when it can start now.
+    Start(bool),
+    /// Stop the recording and export it; true when it already stopped taking events at its
+    /// size limit.
+    Stop(bool),
+}
+
 /// What the menu of a Files entry needs to know of its tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
@@ -1804,6 +1816,10 @@ pub struct TabMenuState {
     pub all: bool,
     /// Its transcript entry.
     pub transcript: TranscriptEntry,
+    /// Its `.cast` recording entry.
+    pub cast: CastEntry,
+    /// A recording is kept for "Export the last recording".
+    pub cast_kept: bool,
     /// It shows a remote desktop whose size can be chosen: an RDP one.
     pub resolution: bool,
     /// Its server health panel, for an SSH shell: shown or not.
@@ -2458,6 +2474,27 @@ fn terminal_entries<'a>(state: &TabMenuState) -> Vec<Element<'a, Message>> {
             fl!("ui-tab-menu-stop-transcript"),
             Some(AppMessage::TabMenu(TabMenuMessage::StopTranscript(tab))),
         )),
+    }
+    match state.cast {
+        CastEntry::Absent => {}
+        CastEntry::Start(can) => entries.push(entry(
+            fl!("ui-tab-menu-start-cast"),
+            can.then(|| AppMessage::Cast(CastMessage::Start(tab))),
+        )),
+        CastEntry::Stop(capped) => entries.push(entry(
+            if capped {
+                fl!("ui-tab-menu-stop-cast-capped")
+            } else {
+                fl!("ui-tab-menu-stop-cast")
+            },
+            Some(AppMessage::Cast(CastMessage::Stop(tab))),
+        )),
+    }
+    if state.cast_kept {
+        entries.push(entry(
+            fl!("ui-tab-menu-export-cast"),
+            Some(AppMessage::Cast(CastMessage::ExportLast)),
+        ));
     }
     if state.macros {
         entries.push(submenu(fl!("ui-macros-menu"), TreeMenu::Macros(tab)));

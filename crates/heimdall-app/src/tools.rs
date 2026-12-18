@@ -138,6 +138,8 @@ pub enum ToolId {
     SshConfig,
     /// The SSH key auditor, the C# `SSHAUDIT`.
     SshAudit,
+    /// The SSH server audit, the C# `SSHSERVERAUDIT`.
+    SshServerAudit,
     /// The TLS auditor, the C# `TLSAUDIT`.
     TlsAudit,
     /// The DNS security checker, the C# `DNSSEC`.
@@ -253,7 +255,7 @@ impl ToolDescriptor {
 
 impl ToolId {
     /// Every tool ported, in the C# registry's order.
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 58] = [
         Self::Ping,
         Self::Dns,
         Self::Cert,
@@ -280,6 +282,7 @@ impl ToolId {
         Self::Totp,
         Self::PwdAudit,
         Self::SshAudit,
+        Self::SshServerAudit,
         Self::TlsAudit,
         Self::DnsSec,
         Self::Smb,
@@ -355,6 +358,11 @@ impl ToolId {
                 "SSHAUDIT",
                 ToolCategory::Security,
                 &["sshaudit", "keyaudit"],
+            ),
+            Self::SshServerAudit => ToolDescriptor::network(
+                "SSHSERVERAUDIT",
+                ToolCategory::Security,
+                &["sshserveraudit", "ssh-audit", "sshd-audit"],
             ),
             Self::TlsAudit => ToolDescriptor::network(
                 "TLSAUDIT",

@@ -75,22 +75,23 @@ fn count(pack: ToolPack) -> usize {
 
 #[test]
 fn every_ported_tool_has_the_pack_the_csharp_registry_gives_it() {
-    // The C# `TOOL-PACKS.md` counts, less the tools not ported (the SSH server audit and the
-    // privilege launcher of the audit pack).
+    // The C# `TOOL-PACKS.md` counts, less the tool not ported (the privilege launcher of
+    // the audit pack).
     assert_eq!(count(ToolPack::Core), 2);
     assert_eq!(count(ToolPack::Essentials), 26);
     assert_eq!(count(ToolPack::NetworkDiagnostics), 15);
     assert_eq!(count(ToolPack::Administration), 5);
-    assert_eq!(count(ToolPack::Audit), 9);
+    assert_eq!(count(ToolPack::Audit), 10);
     assert_eq!(
         ToolId::ALL.len(),
-        2 + 26 + 15 + 5 + 9,
+        2 + 26 + 15 + 5 + 10,
         "each tool is in exactly one pack"
     );
     assert_eq!(ToolId::Notes.pack(), ToolPack::Core);
     assert_eq!(ToolId::CmdLib.pack(), ToolPack::Core);
     assert_eq!(ToolId::PortScan.pack(), ToolPack::Audit);
     assert_eq!(ToolId::TlsAudit.pack(), ToolPack::Audit);
+    assert_eq!(ToolId::SshServerAudit.pack(), ToolPack::Audit);
     assert_eq!(ToolId::DnsSec.pack(), ToolPack::NetworkDiagnostics);
     assert_eq!(ToolId::SshAudit.pack(), ToolPack::Essentials);
     assert_eq!(ToolId::Diagram.pack(), ToolPack::Administration);

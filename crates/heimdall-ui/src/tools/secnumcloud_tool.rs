@@ -190,6 +190,8 @@ pub struct SecNumCloudPane {
     is_auditing: bool,
     progress: Option<(f32, String)>,
     error: Option<String>,
+    /// Said when Stop ended an audit (as the sibling tools' "stopped" line).
+    notice: Option<String>,
     last_report: Option<AuditReport>,
     csv_text: String,
     html_text: String,
@@ -210,6 +212,7 @@ impl Default for SecNumCloudPane {
             is_auditing: false,
             progress: None,
             error: None,
+            notice: None,
             last_report: None,
             csv_text: String::new(),
             html_text: String::new(),
@@ -278,6 +281,7 @@ impl SecNumCloudPane {
 
                 self.is_auditing = true;
                 self.error = None;
+                self.notice = None;
                 self.last_report = None;
                 self.csv_text.clear();
                 self.html_text.clear();
@@ -326,6 +330,9 @@ impl SecNumCloudPane {
     fn cancel(&mut self) {
         if let Some(stop) = self.stop.take() {
             stop.abort();
+        }
+        if self.is_auditing {
+            self.notice = Some(fl!("ui-tool-secnumcloud-stopped"));
         }
         self.is_auditing = false;
         self.progress = None;
@@ -475,6 +482,14 @@ impl SecNumCloudPane {
                 )
                 .padding(spacing::MD)
                 .style(styles::card),
+            );
+        }
+
+        if let Some(notice) = &self.notice {
+            body_col = body_col.push(
+                text(notice.as_str())
+                    .size(font_size::BODY)
+                    .style(text::secondary),
             );
         }
 
@@ -1002,6 +1017,8 @@ fn problem_message(problem: ScopeProblem) -> String {
         ScopeProblem::ZoneId => fl!("ui-tool-secnumcloud-error-zone"),
         ScopeProblem::HostPort => fl!("ui-tool-secnumcloud-error-port"),
         ScopeProblem::Subnet => fl!("ui-tool-secnumcloud-error-cidr"),
+        ScopeProblem::SubnetPrefix => fl!("ui-tool-secnumcloud-error-cidr-prefix"),
+        ScopeProblem::SubnetReserved => fl!("ui-tool-secnumcloud-error-cidr-reserved"),
         ScopeProblem::Mixed => fl!("ui-tool-secnumcloud-error-mixed"),
     }
 }
@@ -1110,6 +1127,11 @@ fn html_labels() -> HtmlLabels {
         informational_label: fl!("ui-tool-secnumcloud-informational"),
         clause_label: fl!("ui-tool-secnumcloud-html-clause"),
         generated_by: fl!("ui-tool-secnumcloud-html-generated-by"),
+        badge_pass: fl!("ui-tool-secnumcloud-badge-pass"),
+        badge_warn: fl!("ui-tool-secnumcloud-badge-warn"),
+        badge_fail: fl!("ui-tool-secnumcloud-badge-fail"),
+        badge_error: fl!("ui-tool-secnumcloud-badge-error"),
+        badge_skip: fl!("ui-tool-secnumcloud-badge-skip"),
     }
 }
 
@@ -2401,6 +2423,7 @@ mod tests {
         pane.cancel();
         assert!(watcher.is_aborted());
         assert!(pane.stop.is_none() && !pane.is_auditing);
+        assert!(pane.notice.is_some(), "Stop says the audit was stopped");
         let (_, handle) = Task::<()>::none().abortable();
         let watcher = handle.clone();
         pane.stop = Some(handle.abort_on_drop());
@@ -2735,7 +2758,11 @@ mod tests {
         assert_eq!(parse_scope("fe80::1%eth0"), Err(ScopeProblem::ZoneId));
         assert_eq!(parse_scope("host.lab:443"), Err(ScopeProblem::HostPort));
         assert_eq!(parse_scope("[::1]:443"), Err(ScopeProblem::HostPort));
-        assert_eq!(parse_scope("10.0.0.0/8"), Err(ScopeProblem::Subnet));
+        assert_eq!(parse_scope("10.0.0.0/8"), Err(ScopeProblem::SubnetPrefix));
+        assert_eq!(
+            parse_scope("127.0.0.0/24"),
+            Err(ScopeProblem::SubnetReserved)
+        );
         assert_eq!(
             parse_scope("10.0.0.0/24\nhost.lab"),
             Err(ScopeProblem::Mixed)

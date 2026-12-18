@@ -122,6 +122,8 @@ pub enum SkipReason {
     NotSsh(String),
     /// Has no host.
     MissingHost,
+    /// Its host is neither a host name nor an address; carries the value found.
+    InvalidHost(String),
     /// Has no identifier, so a later import could not update it.
     MissingId,
     /// Its port is outside 1 to 65535; carries the value found.
@@ -206,6 +208,9 @@ pub struct ImportReport {
     /// over. For the migration of this computer's own C# store only, never from a file
     /// picked.
     pub scheduled: Vec<ScheduledTask>,
+    /// What [`ImportReport::reset_trust`] took away from the profiles and gateways: the
+    /// switches turned off and the paths cleared, for the import summary.
+    pub trust_reset: Vec<super::trust::TrustReset>,
 }
 
 impl ImportReport {
@@ -396,12 +401,44 @@ pub enum ImportError {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LegacyServers {
-    #[serde(default)]
-    servers: Vec<LegacyServer>,
+    /// Each entry as the file has it: a `null` is kept as one, so that a server's place in
+    /// the list, said when it is skipped, is its place in the file.
+    #[serde(default, deserialize_with = "entries")]
+    servers: Vec<Option<LegacyServer>>,
     /// The SSH gateways of an exported document (schema 2); the app's own file keeps them
     /// in `settings.json`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present_entries")]
     gateways: Vec<LegacyGateway>,
+}
+
+/// The servers of the file that are not `null`, each with its place in the list: a `null`
+/// entry is nothing to import, and not an error of the whole file.
+fn present_servers(
+    servers: Vec<Option<LegacyServer>>,
+) -> impl Iterator<Item = (usize, LegacyServer)> {
+    servers
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, server)| server.map(|server| (index, server)))
+}
+
+/// The entries of a list of the file, a `null` one left as `None` and a `null` list empty:
+/// as the C#, one empty entry never fails the whole file.
+fn entries<'de, D, T>(deserializer: D) -> Result<Vec<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<Option<T>>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// The entries of a list of the file that are not `null`.
+fn present_entries<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(entries(deserializer)?.into_iter().flatten().collect())
 }
 
 /// `servers.json` as the C# writes it: an object, or a bare array of servers in the first
@@ -410,7 +447,7 @@ fn read_servers(text: &str) -> Result<LegacyServers, serde_json::Error> {
     let value: serde_json::Value = serde_json::from_str(text)?;
     if value.is_array() {
         Ok(LegacyServers {
-            servers: serde_json::from_value(value)?,
+            servers: serde_json::from_value::<Vec<Option<LegacyServer>>>(value)?,
             gateways: Vec::new(),
         })
     } else {
@@ -636,7 +673,7 @@ fn default_connection_type() -> String {
 struct LegacySettings {
     #[serde(default)]
     group_defaults: HashMap<String, LegacyGroupDefaults>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present_entries")]
     ssh_gateways: Vec<LegacyGateway>,
     /// `host:port` or `[ipv6]:port` to the fingerprint and, when kept, the key.
     #[serde(default, rename = "trustedHostKeysV2")]
@@ -1250,7 +1287,7 @@ pub fn import(
         }
     }
     let (gateways, skipped_gateways) = convert_gateways(&legacy_gateways);
-    for (index, mut server) in servers.servers.into_iter().enumerate() {
+    for (index, mut server) in present_servers(servers.servers) {
         resolve_group_defaults(server.group.as_deref(), &settings.group_defaults)
             .apply_to(&mut server);
         let converted = if server
@@ -1415,6 +1452,10 @@ fn convert_gateways(legacy: &[LegacyGateway]) -> (Vec<SshGateway>, Vec<Skipped>)
             Err(SkipReason::MissingId)
         } else if gateway.host.trim().is_empty() {
             Err(SkipReason::MissingHost)
+        } else if !crate::shared_sessions::is_valid_host(gateway.host.trim()) {
+            // As any other host a file gives: a gateway that is not a host or an address is
+            // not one to route through.
+            Err(SkipReason::InvalidHost(gateway.host.trim().to_owned()))
         } else {
             port
         };

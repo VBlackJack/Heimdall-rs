@@ -36,6 +36,7 @@
 use std::collections::HashSet;
 use std::hash::BuildHasher;
 
+use super::trust::TrustSwitch;
 use crate::profile::{
     AudioPlayback, ColorDepth, DEFAULT_RDP_PORT, Forwards, ProfileId, RdpOptions, RdpProfile,
 };
@@ -329,6 +330,30 @@ impl Patch {
         .any(Option::is_some)
             || self.audio.is_some()
             || self.color_depth.is_some()
+    }
+
+    /// Whether the file turns Network Level Authentication off, which the preview says: the
+    /// session then trusts a server that never proved who it is. Never turned back on by the
+    /// import, which keeps what the file says.
+    #[must_use]
+    pub fn turns_nla_off(&self) -> bool {
+        self.nla == Some(false)
+    }
+
+    /// The redirections the file turns on that an import turns off again, as the C#
+    /// `ImportedTrustFlags` does for a `.rdp` file: drives, USB devices, webcams and serial
+    /// ports. Smart cards, printers and the clipboard are kept.
+    #[must_use]
+    pub fn trust_switches(&self) -> Vec<TrustSwitch> {
+        [
+            (self.redirect_drives, TrustSwitch::Drives),
+            (self.redirect_usb, TrustSwitch::Usb),
+            (self.redirect_webcam, TrustSwitch::Webcam),
+            (self.redirect_com_ports, TrustSwitch::ComPorts),
+        ]
+        .into_iter()
+        .filter_map(|(asked, switch)| (asked == Some(true)).then_some(switch))
+        .collect()
     }
 
     /// Whether settings of the file are not carried: the C# "Partial mapping".

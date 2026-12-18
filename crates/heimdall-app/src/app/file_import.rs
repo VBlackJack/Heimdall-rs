@@ -37,6 +37,7 @@ use heimdall_core::folder;
 use heimdall_core::import::csharp::{self, Dropped, ImportReport};
 use heimdall_core::import::foreign::{FileWarning, Parsed};
 use heimdall_core::import::gateways;
+use heimdall_core::import::trust::TrustReset;
 use heimdall_core::import::{mobaxterm, mremoteng, rdcman};
 use heimdall_core::metadata::{ProfileMetadata, ProfileOrigin};
 use heimdall_core::profile::ProfileId;
@@ -263,10 +264,11 @@ impl App {
         let warnings = pending.warnings.clone();
         let folders_only = pending.folders_only();
         if let Some(mut summary) = self.merge_import_in(pending.report, &pending.folders, &[]) {
-            // The count of folders made comes after what the file said, as a line of its own.
-            let created = std::mem::take(&mut summary.warnings);
+            // What the file said, then what the import took from its profiles and the count of
+            // folders made.
+            let from_merge = std::mem::take(&mut summary.warnings);
             summary.warnings = warnings;
-            summary.warnings.extend(created);
+            summary.warnings.extend(from_merge);
             summary.stored_credentials = stored_credentials;
             let none_created = !summary
                 .warnings
@@ -310,6 +312,7 @@ impl App {
         folders: &[String],
         replacing: &[(ProfileId, bool)],
     ) -> Option<ImportSummary> {
+        let reset = trust_warnings(std::mem::take(&mut report.trust_reset));
         let reconciled =
             gateways::reconcile(&mut report, self.store.gateways(), &mut || self.fresh_id());
         let merged = self.store.apply(|store| {
@@ -367,12 +370,14 @@ impl App {
                     .into_iter()
                     .map(|skipped| (server_text(&skipped.name), skipped.reason))
                     .collect(),
-                warnings: if created_folders > 0 {
-                    vec![FileWarning::EmptyFoldersCreated {
-                        count: created_folders,
-                    }]
-                } else {
-                    Vec::new()
+                warnings: {
+                    let mut warnings = reset;
+                    if created_folders > 0 {
+                        warnings.push(FileWarning::EmptyFoldersCreated {
+                            count: created_folders,
+                        });
+                    }
+                    warnings
                 },
                 stored_credentials: None,
                 dropped: report
@@ -422,9 +427,40 @@ fn nothing(report: ImportReport, warnings: Vec<FileWarning>) -> Dialog {
     }
 }
 
+/// What an import took from the profiles, as the lines of its summary: per profile, the paths
+/// cleared and then the switches turned off.
+pub(super) fn trust_warnings(reset: Vec<TrustReset>) -> Vec<FileWarning> {
+    let mut warnings = Vec::new();
+    for item in reset {
+        let profile = server_text(&item.name);
+        for cleared in item.cleared {
+            warnings.push(FileWarning::PathCleared {
+                profile: profile.clone(),
+                field: cleared.field,
+                // Shown as it is, every invisible character written out: the value is a
+                // path the user may enter again, and a name that hides part of itself is
+                // how a look-alike path passes.
+                value: crate::text::visible_text(&cleared.value),
+            });
+        }
+        if !item.switches.is_empty() {
+            warnings.push(FileWarning::TrustSwitchesTurnedOff {
+                profile,
+                switches: item.switches,
+            });
+        }
+    }
+    warnings
+}
+
 /// `report` without the trust decisions made on the machine that wrote its file: skipping the
-/// check of a `WinRM` host's certificate is decided here, by whoever imports.
-fn distrust(report: &mut ImportReport) {
+/// check of a `WinRM` host's certificate is decided here, by whoever imports, and so are the
+/// switches that give a remote host a reach into this computer (agent and X11 forwarding,
+/// drives, USB, webcam, serial ports, turned off) and a key or ICA path on a share or a device
+/// (cleared), listed in the summary. This is the reset of every picked file, a `servers.json`
+/// or the C# export included: re-importing your own export resets them.
+pub(super) fn distrust(report: &mut ImportReport) {
+    report.reset_trust();
     // Servers trusted elsewhere are not trusted here: only this computer's own C# store
     // carries its trust over.
     report.host_keys.clear();

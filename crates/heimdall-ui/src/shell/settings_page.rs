@@ -67,8 +67,10 @@ use crate::settings_rows::{
     posture,
 };
 use crate::styles;
+use crate::terminal_highlight_view::HighlightsEdit;
 use crate::themes::{AccentChoice, ThemeChoice};
 use crate::tokens::{BORDER_WIDTH, font_size, radius, spacing};
+use heimdall_core::terminal_highlight::MAX_RULE_COUNT;
 
 /// Width of the search box, as the C# one.
 const SEARCH_WIDTH: f32 = 220.0;
@@ -503,6 +505,7 @@ fn card_heading(card: SettingsCard) -> Option<String> {
         SettingsCard::Terminal => fl!("ui-settings-terminal"),
         SettingsCard::SessionLogging => fl!("ui-settings-session-logging"),
         SettingsCard::Macros => fl!("ui-macros-menu"),
+        SettingsCard::TerminalHighlights => fl!("ui-terminal-highlight-title"),
         SettingsCard::SshReconnect => fl!("ui-settings-ssh-auto-reconnect"),
         SettingsCard::SshSession => fl!("ui-settings-ssh-session"),
         SettingsCard::Sftp => fl!("ui-settings-sftp"),
@@ -563,6 +566,8 @@ fn row_label(row: SettingRow) -> String {
         SettingRow::FontFamily => fl!("ui-settings-font-family"),
         SettingRow::ColorScheme => fl!("ui-settings-color-scheme"),
         SettingRow::TerminalMinimumContrast => fl!("ui-settings-minimum-contrast"),
+        SettingRow::TerminalHighlights => fl!("ui-settings-terminal-highlights"),
+        SettingRow::TerminalHighlightRules => fl!("ui-terminal-highlight-title"),
         SettingRow::CtrlVPaste => fl!("ui-settings-ctrl-v"),
         SettingRow::CtrlKTerminal => fl!("ui-settings-ctrl-k"),
         SettingRow::PowerShellPolicy => fl!("ui-settings-powershell-policy"),
@@ -628,6 +633,10 @@ fn row_hint(row: SettingRow) -> Option<String> {
         SettingRow::ShowPropertiesPanel => fl!("ui-settings-show-properties-panel-hint"),
         SettingRow::ShowGatewayBadge => fl!("ui-settings-show-gateway-badge-hint"),
         SettingRow::PreventSleep => fl!("ui-settings-prevent-sleep-hint"),
+        SettingRow::TerminalHighlights => fl!("ui-settings-terminal-highlights-hint"),
+        SettingRow::TerminalHighlightRules => {
+            fl!("ui-terminal-highlight-description", max = MAX_RULE_COUNT)
+        }
         SettingRow::Reachability => fl!("ui-settings-reachability-hint"),
         SettingRow::Onboarding => fl!("ui-settings-onboarding-hint"),
         SettingRow::PowerShellPolicy => fl!("ui-settings-powershell-policy-hint"),
@@ -1492,6 +1501,7 @@ impl Shell {
             | SettingRow::RdpResolutionPresets
             | SettingRow::ExternalTools
             | SettingRow::MobaxtermVariables
+            | SettingRow::TerminalHighlightRules
             | SettingRow::SharedSources
             | SettingRow::RdpResetAll => self.list_card_row(row),
             SettingRow::Pin | SettingRow::Vault | SettingRow::Provider => self.security_row(row),
@@ -2166,6 +2176,16 @@ impl Shell {
         }
     }
 
+    /// A change in the terminal highlight rules: applied once every rule passes the checks.
+    pub(super) fn terminal_highlights_edit(&mut self, edit: HighlightsEdit) -> Vec<Effect> {
+        match self.terminal_highlights.edit(edit) {
+            Some(rules) => self.app.update(AppMessage::Settings(
+                SettingsMessage::TerminalHighlightRules(rules),
+            )),
+            None => Vec::new(),
+        }
+    }
+
     /// A program's path, `PuTTY` or the X server, typed and applied with Enter, "Browse..."
     /// beside it, what is said of it under it.
     fn tool_path_row(&self, row: SettingRow) -> Element<'_, Message> {
@@ -2342,6 +2362,7 @@ impl Shell {
                         self.app.shared_sessions(),
                     ))
             }
+            SettingRow::TerminalHighlightRules => self.terminal_highlights.view(),
             SettingRow::SharedSources => self.shared_sources.view(&self.app),
             SettingRow::ExternalTools => self.external_tools.view(
                 self.external_tools

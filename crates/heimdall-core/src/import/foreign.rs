@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 
 use super::csharp::{self, ImportReport};
+use super::trust::{PathField, TrustSwitch};
 use crate::profile::ProfileId;
 
 /// Prefix of the identifier a session carries until it is given its own.
@@ -141,6 +142,25 @@ pub enum FileWarning {
         folder: String,
         /// The proxy host, as written; empty when the file gives none.
         host: String,
+    },
+    /// A profile written elsewhere came with switches turned on that give a remote host a
+    /// reach into this computer; the import turned them off
+    /// ([`super::trust::TrustSwitch`]).
+    TrustSwitchesTurnedOff {
+        /// The profile's name.
+        profile: String,
+        /// The switches that were on.
+        switches: Vec<TrustSwitch>,
+    },
+    /// A profile or gateway pointed a key or an ICA file at a network share or a device; the
+    /// import cleared it, with the value so a user who trusts it can enter it again.
+    PathCleared {
+        /// The profile's or gateway's name.
+        profile: String,
+        /// Which path it was.
+        field: PathField,
+        /// The value as the file wrote it.
+        value: String,
     },
 }
 

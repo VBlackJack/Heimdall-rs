@@ -87,6 +87,7 @@ pub mod snmp_walker;
 pub mod ssh_config;
 pub mod ssh_key_audit;
 pub mod ssh_key_generator;
+pub mod ssh_server_audit;
 pub mod subnet_calculator;
 pub mod system_listing;
 pub mod system_program;

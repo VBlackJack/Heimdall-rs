@@ -34,6 +34,10 @@ use crate::profile::{
 };
 use crate::shared_sessions::SharedSource;
 use crate::store::StoreError;
+use crate::terminal_highlight::{
+    MAX_RULE_COUNT as MAX_HIGHLIGHT_RULES, TerminalHighlightRule,
+    default_rules as default_highlight_rules,
+};
 
 mod sensitive;
 
@@ -751,6 +755,12 @@ pub struct Settings {
     pub ctrl_k_terminal: CtrlKTerminal,
     /// How much contrast terminal text keeps against its background.
     pub terminal_minimum_contrast: TerminalMinimumContrast,
+    /// Terminal text matching a highlight rule is drawn in the rule's colour, as the C#
+    /// `TerminalHighlightsEnabled`: off unless chosen.
+    pub terminal_highlights: bool,
+    /// The highlight rules, in priority order, as the C# `TerminalHighlightRules`: the
+    /// built-in ones unless edited. An empty list is the user's choice of none.
+    pub terminal_highlight_rules: Vec<TerminalHighlightRule>,
     /// The tunnels panel starts collapsed, as the C# `CollapseTunnelsPanelByDefault`: on.
     pub collapse_tunnels_panel: bool,
     /// The computer kept from sleeping while a session is open, as the C#
@@ -1506,6 +1516,8 @@ impl Default for Settings {
             ctrl_v_paste: CtrlVPaste::default(),
             ctrl_k_terminal: CtrlKTerminal::default(),
             terminal_minimum_contrast: TerminalMinimumContrast::default(),
+            terminal_highlights: false,
+            terminal_highlight_rules: default_highlight_rules(),
             collapse_tunnels_panel: true,
             prevent_sleep: true,
             max_sessions: MAX_SESSIONS_DEFAULT,
@@ -2200,6 +2212,33 @@ struct TerminalSection {
     /// Absent, from a file written before it, is off.
     #[serde(default)]
     minimum_contrast: Option<String>,
+    /// Absent, from a file written before it, is off.
+    #[serde(default)]
+    highlights: Option<bool>,
+    /// Absent, from a file written before it, is the built-in rules; present and empty, none.
+    /// Last: a list of tables is written after the plain values.
+    #[serde(default)]
+    highlight_rules: Option<Vec<TerminalHighlightRule>>,
+}
+
+impl TerminalSection {
+    /// The section `settings` write.
+    fn of(settings: &Settings) -> Self {
+        Self {
+            color_scheme: Some(settings.color_scheme.name().to_owned()),
+            broadcast_scope: Some(settings.broadcast_scope.name().to_owned()),
+            font_size: Some(settings.terminal_font_size),
+            font_family: Some(settings.terminal_font_family.clone()),
+            powershell_execution_policy: Some(
+                settings.powershell_execution_policy.name().to_owned(),
+            ),
+            ctrl_v_paste: Some(settings.ctrl_v_paste.name().to_owned()),
+            ctrl_k: Some(settings.ctrl_k_terminal.name().to_owned()),
+            minimum_contrast: Some(settings.terminal_minimum_contrast.name().to_owned()),
+            highlights: Some(settings.terminal_highlights),
+            highlight_rules: Some(settings.terminal_highlight_rules.clone()),
+        }
+    }
 }
 
 /// The instant `seconds` after 1970, UTC; `None` past what this system's clock can say,
@@ -2553,6 +2592,16 @@ impl Settings {
                 .as_deref()
                 .map(TerminalMinimumContrast::named)
                 .unwrap_or_default(),
+            terminal_highlights: file.terminal.highlights.unwrap_or_default(),
+            // Bounded as it is read: a file edited by hand cannot make every frame match
+            // more rules than the page lets anyone add.
+            terminal_highlight_rules: file.terminal.highlight_rules.map_or_else(
+                default_highlight_rules,
+                |mut rules| {
+                    rules.truncate(MAX_HIGHLIGHT_RULES);
+                    rules
+                },
+            ),
             rdp_defaults: file.rdp,
             rdp_default_mode: file
                 .rdp_session
@@ -2724,18 +2773,7 @@ impl Settings {
     fn file(&self) -> SettingsFile {
         SettingsFile {
             version: SETTINGS_FILE_VERSION,
-            terminal: TerminalSection {
-                color_scheme: Some(self.color_scheme.name().to_owned()),
-                broadcast_scope: Some(self.broadcast_scope.name().to_owned()),
-                font_size: Some(self.terminal_font_size),
-                font_family: Some(self.terminal_font_family.clone()),
-                powershell_execution_policy: Some(
-                    self.powershell_execution_policy.name().to_owned(),
-                ),
-                ctrl_v_paste: Some(self.ctrl_v_paste.name().to_owned()),
-                ctrl_k: Some(self.ctrl_k_terminal.name().to_owned()),
-                minimum_contrast: Some(self.terminal_minimum_contrast.name().to_owned()),
-            },
+            terminal: TerminalSection::of(self),
             session_log: SessionLogSection {
                 enabled: self.session_logging,
                 directory: Some(self.session_log_directory.clone()),
