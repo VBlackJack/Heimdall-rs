@@ -26,12 +26,12 @@ use std::time::{Duration, Instant};
 
 use heimdall_app::profile_draft::ProfileField;
 use heimdall_app::tunnel::{
-    RECONNECT_MAX_ATTEMPTS, TunnelBadge, TunnelEvent, TunnelField, TunnelId, TunnelProblem,
-    TunnelStatus,
+    RECONNECT_MAX_ATTEMPTS, ReconnectStop, TunnelBadge, TunnelEvent, TunnelField, TunnelId,
+    TunnelProblem, TunnelStatus,
 };
 use heimdall_app::{
-    Answer, App, AppConfig, ConnectionEvent, Dialog, Effect, Message, Notice, QuestionId,
-    QuestionKind, SystemCredentials, TunnelMessage, UiError,
+    Answer, App, AppConfig, ConnectionEvent, Dialog, Effect, Message, Notice, ProxyReason,
+    QuestionId, QuestionKind, SystemCredentials, TunnelMessage, UiError,
 };
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::{AgentSource, KnownHosts, PasswordQuestion, PublicKey, Secret};
@@ -904,7 +904,7 @@ fn the_waits_between_attempts_double_up_to_thirty_two_seconds_then_it_gives_up()
         app.notice(),
         Some(&Notice::TunnelReconnectStopped {
             port: LOCAL_PORT,
-            error: None
+            reason: ReconnectStop::Exhausted
         })
     );
     assert_eq!(status(&app, id), TunnelStatus::Interrupted);
@@ -913,41 +913,83 @@ fn the_waits_between_attempts_double_up_to_thirty_two_seconds_then_it_gives_up()
     assert!(matches!(effects.as_slice(), [Effect::OpenTunnel { .. }]));
 }
 
+/// Brings tunnel `id`, opened again by itself, to its first attempt under way.
+fn trying(app: &mut App) -> TunnelId {
+    let id = open_reconnecting(app);
+    event(app, id, TunnelEvent::Opened(local()));
+    event(app, id, TunnelEvent::Closed);
+    tunnel(app, TunnelMessage::RetryDue { id, attempt: 1 });
+    id
+}
+
 #[test]
-fn a_refusal_or_an_untrusted_key_stops_the_reconnection_at_once() {
+fn a_refusal_stops_the_reconnection_at_once_but_a_network_failure_does_not() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
     save_gateway(&mut app);
-    let id = open_reconnecting(&mut app);
-    event(&mut app, id, TunnelEvent::Opened(local()));
-    event(&mut app, id, TunnelEvent::Closed);
-    tunnel(&mut app, TunnelMessage::RetryDue { id, attempt: 1 });
-    let effects = event(&mut app, id, failed(UiError::Cancelled));
-    assert!(effects.is_empty(), "{effects:?}");
-    assert_eq!(
-        app.notice(),
-        Some(&Notice::TunnelReconnectStopped {
-            port: LOCAL_PORT,
-            error: Some(UiError::Cancelled)
-        })
-    );
-    assert_eq!(status(&app, id), TunnelStatus::Interrupted);
+    for error in [
+        UiError::AuthenticationFailed {
+            tried: Vec::new(),
+            agent_keys: None,
+        },
+        // The server hung up while signing in: each try would offer the keys again.
+        UiError::AuthDisconnected {
+            server_message: Some("Too many authentication failures".to_owned()),
+        },
+        UiError::HostKeyChanged {
+            target: None,
+            recorded: "SHA256:a".to_owned(),
+            offered: "SHA256:b".to_owned(),
+        },
+    ] {
+        let id = trying(&mut app);
+        let effects = event(&mut app, id, failed(error.clone()));
+        assert!(effects.is_empty(), "{error:?}: {effects:?}");
+        assert_eq!(
+            app.notice(),
+            Some(&Notice::TunnelReconnectStopped {
+                port: LOCAL_PORT,
+                reason: ReconnectStop::Failed(error.clone())
+            })
+        );
+        assert_eq!(status(&app, id), TunnelStatus::Interrupted);
+        tunnel(&mut app, TunnelMessage::Close(id));
+    }
+    // What the C# retries: a gateway that would not go onward, a proxy that was unreachable,
+    // a local port taken meanwhile.
+    for error in [
+        UiError::JumpRefused {
+            host: "wiki.lab".to_owned(),
+            port: 443,
+        },
+        UiError::OutboundProxy(ProxyReason::Unreachable),
+        UiError::LocalPortUnavailable { port: LOCAL_PORT },
+    ] {
+        let id = trying(&mut app);
+        let effects = event(&mut app, id, failed(error.clone()));
+        assert!(
+            matches!(
+                effects.as_slice(),
+                [Effect::TunnelRetryAt { attempt: 2, .. }]
+            ),
+            "{error:?}: {effects:?}"
+        );
+        tunnel(&mut app, TunnelMessage::Close(id));
+    }
+}
+
+#[test]
+fn an_untrusted_key_or_a_question_nothing_saved_answers_stops_it_without_asking() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    save_gateway(&mut app);
 
     // An unknown key is never put to the user from a background attempt.
-    let again = open_reconnecting(&mut app);
-    event(&mut app, again, TunnelEvent::Opened(local()));
-    event(&mut app, again, TunnelEvent::Closed);
-    tunnel(
-        &mut app,
-        TunnelMessage::RetryDue {
-            id: again,
-            attempt: 1,
-        },
-    );
+    let id = trying(&mut app);
     let key = PublicKey::from_openssh(GATEWAY_KEY.trim()).expect("key");
     let effects = event(
         &mut app,
-        again,
+        id,
         TunnelEvent::Route(ConnectionEvent::UnknownHostKey {
             host: "bastion.lab".to_owned(),
             port: 22,
@@ -956,7 +998,40 @@ fn a_refusal_or_an_untrusted_key_stops_the_reconnection_at_once() {
         }),
     );
     assert!(effects.is_empty() && app.dialog.is_none(), "{effects:?}");
-    assert_eq!(status(&app, again), TunnelStatus::Interrupted);
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::TunnelReconnectStopped {
+            port: LOCAL_PORT,
+            reason: ReconnectStop::HostKey
+        })
+    );
+    assert_eq!(status(&app, id), TunnelStatus::Interrupted);
+    tunnel(&mut app, TunnelMessage::Close(id));
+
+    // A sign-in question with nothing saved to answer it: declined, no dialog, stopped.
+    let id = trying(&mut app);
+    let question = QuestionId::fresh();
+    let effects = event(
+        &mut app,
+        id,
+        TunnelEvent::Route(ConnectionEvent::Question {
+            question,
+            kind: gateway_password("unsaved.lab", 1),
+        }),
+    );
+    assert!(
+        matches!(effects.as_slice(), [Effect::Answer { question: asked, answer: None }] if *asked == question),
+        "{effects:?}"
+    );
+    assert!(app.dialog.is_none());
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::TunnelReconnectStopped {
+            port: LOCAL_PORT,
+            reason: ReconnectStop::NeedsSignIn
+        })
+    );
+    assert_eq!(status(&app, id), TunnelStatus::Interrupted);
 }
 
 #[test]

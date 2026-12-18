@@ -22,6 +22,9 @@ use heimdall_app::tunnel::{
     LOCAL_PORT_MIN, PORT_MAX, REMOTE_PORT_MIN, SessionRoute, Tunnel, TunnelField, TunnelForm,
     TunnelId, TunnelProblem, TunnelStatus,
 };
+use heimdall_app::tunnel::{
+    RECONNECT_BASE_DELAY, RECONNECT_MAX_ATTEMPTS, RECONNECT_MAX_DELAY, ReconnectStop,
+};
 use heimdall_app::{Message as AppMessage, Notice, TunnelMessage, server_text};
 use heimdall_core::profile::{ProfileId, SshGateway, display_address};
 use iced::widget::{
@@ -191,7 +194,10 @@ pub fn new_tunnel<'a>(
                 .on_toggle(|on| tunnel(TunnelMessage::AutoReconnect(on))),
         )
         .push(crate::dialog_parts::note(fl!(
-            "ui-tunnel-auto-reconnect-hint"
+            "ui-tunnel-auto-reconnect-hint",
+            first = RECONNECT_BASE_DELAY.as_secs(),
+            last = RECONNECT_MAX_DELAY.as_secs(),
+            attempts = RECONNECT_MAX_ATTEMPTS
         )));
     if let Some(problem) = problem {
         content = content.push(crate::dialog_parts::error(problem_text(problem)));
@@ -703,17 +709,19 @@ pub fn notice_text(notice: &Notice) -> Option<String> {
         }
         Notice::AllTunnelsClosed => fl!("ui-tunnels-all-closed"),
         Notice::TunnelReconnected(port) => fl!("ui-tunnel-reconnected", port = (*port)),
-        Notice::TunnelReconnectStopped { port, error } => match error {
-            Some(error) => fl!(
+        Notice::TunnelReconnectStopped { port, reason } => match reason {
+            ReconnectStop::Failed(error) => fl!(
                 "ui-tunnel-reconnect-stopped",
                 port = (*port),
                 reason = texts::error(error)
             ),
-            None => fl!(
+            ReconnectStop::Exhausted => fl!(
                 "ui-tunnel-reconnect-exhausted",
                 port = (*port),
-                attempts = heimdall_app::tunnel::RECONNECT_MAX_ATTEMPTS
+                attempts = RECONNECT_MAX_ATTEMPTS
             ),
+            ReconnectStop::HostKey => fl!("ui-tunnel-reconnect-host-key", port = (*port)),
+            ReconnectStop::NeedsSignIn => fl!("ui-tunnel-reconnect-needs-sign-in", port = (*port)),
         },
         Notice::PortCopied(port) => fl!("ui-tunnel-port-copied", port = (*port)),
         _ => return None,

@@ -110,6 +110,14 @@ pub enum ConnectError {
         /// Message the server sent with its disconnect, if any.
         server_message: Option<String>,
     },
+    /// The server closed the connection while the client was signing in, the way OpenSSH does
+    /// after too many authentication failures. Kept apart from [`ConnectError::Disconnected`]
+    /// so that nothing retries it by itself: every retry would offer the keys again.
+    #[error("disconnected by the server during sign-in")]
+    AuthDisconnected {
+        /// Message the server sent with its disconnect, if any.
+        server_message: Option<String>,
+    },
     /// The user cancelled, or the connection was closed while waiting for the user.
     #[error("cancelled")]
     Cancelled,

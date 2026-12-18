@@ -1740,10 +1740,12 @@ ui-tunnels-all-closed = Tous les tunnels fermés.
 ui-tunnel-port-copied = Port { $port } copié dans le presse-papiers.
 ui-tunnel-closed-reason = { $closed } ({ $reason })
 ui-tunnel-auto-reconnect-label = Se reconnecter automatiquement
-ui-tunnel-auto-reconnect-hint = Si la connexion tombe, le tunnel se rouvre tout seul, en attendant 2 s, puis jusqu'à 32 s entre les tentatives. Non enregistré : ne vaut que pour ce tunnel.
+ui-tunnel-auto-reconnect-hint = Si la connexion tombe, le tunnel se rouvre tout seul : { $first } s avant la première tentative, jusqu'à { $last } s entre les suivantes, { $attempts } tentatives au plus. Non enregistré : ne vaut que pour ce tunnel.
 ui-tunnel-reconnected = Le tunnel du port { $port } est de nouveau ouvert.
 ui-tunnel-reconnect-stopped = Le tunnel du port { $port } ne se reconnectera pas tout seul : { $reason }
 ui-tunnel-reconnect-exhausted = Le tunnel du port { $port } n'a pas pu être rouvert après { $attempts } tentatives.
+ui-tunnel-reconnect-host-key = Tunnel du port { $port } : reconnexion automatique arrêtée, la clé d'hôte de la passerelle n'est pas approuvée. Rouvrez le tunnel à la main pour la vérifier.
+ui-tunnel-reconnect-needs-sign-in = Tunnel du port { $port } : reconnexion automatique arrêtée, la passerelle demande une connexion qui n'est pas enregistrée. Rouvrez le tunnel à la main.
 ui-error-local-port-unavailable = Le port local { $port } est déjà utilisé, ou réservé par le système.
 
 ## The tunnels panel and its status-bar button, as the C# ones.

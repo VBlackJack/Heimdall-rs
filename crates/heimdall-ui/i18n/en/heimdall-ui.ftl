@@ -1911,10 +1911,12 @@ ui-tunnels-all-closed = All tunnels closed.
 ui-tunnel-port-copied = Port { $port } copied to clipboard.
 ui-tunnel-closed-reason = { $closed } ({ $reason })
 ui-tunnel-auto-reconnect-label = Reconnect automatically
-ui-tunnel-auto-reconnect-hint = If the connection drops, the tunnel opens again by itself, waiting 2 s, then up to 32 s between attempts. Not saved: it applies to this tunnel only.
+ui-tunnel-auto-reconnect-hint = If the connection drops, the tunnel opens again by itself: { $first } s before the first attempt, up to { $last } s between later ones, { $attempts } attempts at most. Not saved: it applies to this tunnel only.
 ui-tunnel-reconnected = Tunnel on port { $port } is open again.
 ui-tunnel-reconnect-stopped = Tunnel on port { $port } will not reconnect by itself: { $reason }
 ui-tunnel-reconnect-exhausted = Tunnel on port { $port } could not be opened again after { $attempts } attempts.
+ui-tunnel-reconnect-host-key = Tunnel on port { $port }: auto-reconnect stopped, the gateway's host key is not trusted. Open the tunnel again by hand to review it.
+ui-tunnel-reconnect-needs-sign-in = Tunnel on port { $port }: auto-reconnect stopped, the gateway needs a sign-in that is not saved. Open the tunnel again by hand.
 ui-error-local-port-unavailable = Local port { $port } is already in use, or reserved by the system.
 
 ## The tunnels panel and its status-bar button, as the C# ones.

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use heimdall_core::profile::ProfileId;
 
-use crate::error::UiError;
+use crate::error::{ProxyReason, UiError};
 use crate::event::ConnectionEvent;
 
 /// Lowest remote port, as the C# check.
@@ -64,18 +64,40 @@ pub fn reconnect_delay(attempt: u32) -> Duration {
     (RECONNECT_BASE_DELAY * 2u32.pow(doublings)).min(RECONNECT_MAX_DELAY)
 }
 
-/// Whether a tunnel that failed to come back for `error` may be tried again: only a
-/// transient network drop, as the C# `TunnelReconnectPolicy.ShouldRetry` fails closed on a
-/// host key, a sign-in, a refusal or a cancellation.
+/// Whether a tunnel that failed to come back for `error` may be tried again, as the C#
+/// `TunnelReconnectPolicy.ShouldRetry`: everything but what retrying cannot mend or must not
+/// repeat, which is a host key problem, a sign-in refusal (a disconnect during sign-in
+/// included, since each try would offer the keys again), a cancellation or a question the
+/// user would have to answer, and a configuration error.
 #[must_use]
 pub fn reconnect_retryable(error: &UiError) -> bool {
-    matches!(
-        error,
-        UiError::Network { .. }
-            | UiError::Timeout
-            | UiError::ConnectionLost
-            | UiError::Disconnected { .. }
-    )
+    match error {
+        UiError::HostKeyChanged { .. }
+        | UiError::HostKeyAlgorithmMismatch { .. }
+        | UiError::HostCertificateRefused
+        | UiError::PinnedCertificateInvalid { .. }
+        | UiError::KnownHosts { .. }
+        | UiError::AuthenticationFailed { .. }
+        | UiError::AuthDisconnected { .. }
+        | UiError::KeyFile { .. }
+        | UiError::Cancelled
+        | UiError::PromptTimedOut
+        | UiError::InvalidHost
+        | UiError::InvalidUsername
+        | UiError::Route(_)
+        | UiError::ProxyPort { .. } => false,
+        // A proxy that carried nothing for a transport reason may carry it next time; one
+        // that wants or refused a sign-in, or whose settings are wrong, will not.
+        UiError::OutboundProxy(reason) => matches!(
+            reason,
+            ProxyReason::Unreachable
+                | ProxyReason::Timeout
+                | ProxyReason::Closed
+                | ProxyReason::TargetUnreachable
+                | ProxyReason::TargetRefused
+        ),
+        _ => true,
+    }
 }
 
 /// Whole seconds from `now` to `due`, rounded up so a countdown never shows 0 while it
@@ -312,6 +334,19 @@ pub struct Reconnect {
     pub due: Option<Instant>,
 }
 
+/// Why a tunnel stops opening again by itself, as the C# says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReconnectStop {
+    /// Every attempt failed.
+    Exhausted,
+    /// The gateway's key is not trusted, and nobody is there to ask.
+    HostKey,
+    /// A gateway asked a question nothing saved answers.
+    NeedsSignIn,
+    /// An attempt failed for a reason retrying does not mend.
+    Failed(UiError),
+}
+
 /// A tunnel row's state, as the C# `TunnelLifecycleState` shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TunnelStatus {
@@ -514,10 +549,47 @@ mod tests {
     }
 
     #[test]
-    fn only_a_transient_drop_is_tried_again() {
-        assert!(reconnect_retryable(&UiError::ConnectionLost));
-        assert!(reconnect_retryable(&UiError::Timeout));
-        assert!(!reconnect_retryable(&UiError::Cancelled));
+    fn only_what_retrying_can_mend_is_tried_again() {
+        for retried in [
+            UiError::ConnectionLost,
+            UiError::Timeout,
+            UiError::Disconnected {
+                server_message: None,
+            },
+            UiError::Network {
+                failure: crate::error::NetworkFailure::Refused,
+                detail: String::new(),
+            },
+            UiError::JumpRefused {
+                host: "intranet.lab".to_owned(),
+                port: 443,
+            },
+            UiError::OutboundProxy(ProxyReason::Unreachable),
+            UiError::LocalPortUnavailable { port: 9090 },
+        ] {
+            assert!(reconnect_retryable(&retried), "{retried:?}");
+        }
+        for stopped in [
+            UiError::AuthenticationFailed {
+                tried: Vec::new(),
+                agent_keys: None,
+            },
+            // The server hung up while signing in: retrying would offer the keys again.
+            UiError::AuthDisconnected {
+                server_message: Some("Too many authentication failures".to_owned()),
+            },
+            UiError::HostKeyChanged {
+                target: None,
+                recorded: String::new(),
+                offered: String::new(),
+            },
+            UiError::HostCertificateRefused,
+            UiError::Cancelled,
+            UiError::PromptTimedOut,
+            UiError::OutboundProxy(ProxyReason::AuthRefused),
+        ] {
+            assert!(!reconnect_retryable(&stopped), "{stopped:?}");
+        }
     }
 
     #[test]

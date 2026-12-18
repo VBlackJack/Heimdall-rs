@@ -150,8 +150,8 @@ pub enum Notice {
     TunnelReconnectStopped {
         /// Local port.
         port: u16,
-        /// What stopped it, when it was no mere failure of an attempt.
-        error: Option<UiError>,
+        /// Why.
+        reason: crate::tunnel::ReconnectStop,
     },
     /// A size typed in "Custom resolution" was not one.
     ResolutionInvalid,
