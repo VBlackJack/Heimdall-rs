@@ -224,10 +224,15 @@ impl App {
         id: EditorId,
         result: Result<(TextEncoding, heimdall_files::Fingerprint), FilesError>,
     ) {
+        let reloading = self.drafts.reloading.remove(&id);
         let Some(files) = self.files_mut(tab) else {
             return;
         };
         if files.editor.as_ref().is_none_or(|edit| edit.id != id) {
+            return;
+        }
+        if reloading {
+            self.editor_reloaded(tab, id, result);
             return;
         }
         match result {
@@ -254,6 +259,28 @@ impl App {
                     files.remote.error = Some(error);
                 }
             }
+        }
+    }
+
+    /// The answer to a Reload's read: the editor takes the server's file as it is now, its
+    /// copy sealed is dropped with the text it kept; on a failure the editor stays as it was.
+    fn editor_reloaded(
+        &mut self,
+        tab: TabId,
+        id: EditorId,
+        result: Result<(TextEncoding, heimdall_files::Fingerprint), FilesError>,
+    ) {
+        let Some(edit) = self.editor_mut(tab, id) else {
+            return;
+        };
+        match result {
+            Ok((encoding, fingerprint)) => {
+                edit.opened = Some((encoding, fingerprint));
+                edit.dirty = false;
+                edit.notice = Some(EditorNotice::Reloaded);
+                self.forget_draft(id);
+            }
+            Err(error) => edit.notice = Some(EditorNotice::ReloadFailed(error)),
         }
     }
 
@@ -287,6 +314,7 @@ impl App {
         text: &str,
         overwrite: bool,
     ) -> Vec<Effect> {
+        let reloading = self.drafts.reloading.contains(&id);
         let Some(files) = self.files_mut(tab) else {
             return Vec::new();
         };
@@ -297,7 +325,7 @@ impl App {
         let Some((encoding, fingerprint)) = edit.opened else {
             return Vec::new();
         };
-        if edit.saving {
+        if edit.saving || reloading {
             edit.notice = Some(EditorNotice::SaveRunning);
             return Vec::new();
         }
@@ -324,33 +352,44 @@ impl App {
         }]
     }
 
-    /// Reload, as the C# conflict question's: the unsaved text is dropped, with the copy kept
-    /// sealed for it, and the server's file is read again into a new editor of the same
-    /// file. Only when a save found the file changed and none is under way: the text is
-    /// never dropped for any other reason. The C# says it in the editor, "Your unsaved edit
-    /// was replaced", and so does the notice left.
+    /// Reload, as the C# conflict question's: the server's file is read again, and once it
+    /// is in, the unsaved text and the copy kept sealed for it are replaced by it. Only when
+    /// a save found the file changed (or an earlier Reload could not read it) and none is
+    /// under way. Until the read succeeds nothing is dropped: if it fails (the file gone or
+    /// refused, the session lost) the editor keeps its text and its copy and says so. The C#
+    /// says "Your unsaved edit was replaced" in the editor, and so does the notice left.
     fn editor_reload(&mut self, tab: TabId, id: EditorId) -> Vec<Effect> {
         // Another question on screen is answered first: never replaced.
-        if self.dialog.is_some() {
+        if self.dialog.is_some() || self.drafts.reloading.contains(&id) {
             return Vec::new();
         }
-        let Some(edit) = self.editor_mut(tab, id) else {
+        let Some(files) = self.files_mut(tab) else {
             return Vec::new();
         };
-        if edit.saving || edit.notice != Some(EditorNotice::ChangedOnServer) {
+        let client = files.client.clone();
+        let Some(edit) = files.editor.as_ref().filter(|edit| edit.id == id) else {
+            return Vec::new();
+        };
+        if edit.saving
+            || !matches!(
+                edit.notice,
+                Some(EditorNotice::ChangedOnServer | EditorNotice::ReloadFailed(_))
+            )
+        {
             return Vec::new();
         }
-        let (remote, name, from_open) = (edit.remote.clone(), edit.name.clone(), edit.from_open);
-        let effects = self.open_editor_at(tab, remote, name, from_open);
-        if effects.is_empty() {
-            // The session is gone: the text stays where it is, to be saved once connected.
-            return effects;
-        }
-        self.forget_draft(id);
-        if let Some(edit) = self.files_mut(tab).and_then(|files| files.editor.as_mut()) {
-            edit.notice = Some(EditorNotice::Reloaded);
-        }
-        effects
+        // The session is gone: the text stays where it is, to be saved once connected.
+        let Some(client) = client else {
+            return Vec::new();
+        };
+        let remote = edit.remote.clone();
+        self.drafts.reloading.insert(id);
+        vec![Effect::OpenEditor {
+            tab,
+            id,
+            client,
+            remote,
+        }]
     }
 
     /// Closes the integrated editor: not while it saves, and asked first when its text is

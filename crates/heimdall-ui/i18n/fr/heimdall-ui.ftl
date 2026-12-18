@@ -2048,6 +2048,7 @@ ui-editor-notice-latin1 = Ce fichier n'est pas en UTF-8 valide et a été ouvert
 ui-editor-notice-saved = Enregistré.
 ui-editor-notice-changed = Le fichier a changé sur le serveur depuis son ouverture : non enregistré. Écrasez-le, rechargez la version du serveur, ou fermez sans enregistrer.
 ui-editor-notice-reloaded = { $name } a été rechargé depuis le serveur. Votre modification non enregistrée a été remplacée.
+ui-editor-notice-reload-failed = Le fichier du serveur n'a pas pu être relu : votre texte est conservé tel quel. { $reason }
 ui-editor-notice-unencodable = Non enregistré : le caractère ligne { $line }, colonne { $column } ne peut pas être stocké en Latin-1.
 ui-editor-notice-save-running = L'enregistrement est encore en cours.
 ui-editor-notice-session-ended = La session est terminée : vos modifications sont conservées. Reconnectez-vous pour les enregistrer.

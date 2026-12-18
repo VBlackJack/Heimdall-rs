@@ -2219,6 +2219,7 @@ ui-editor-notice-latin1 = This file is not valid UTF-8 and was opened as Latin-1
 ui-editor-notice-saved = Saved.
 ui-editor-notice-changed = The file changed on the server since it was opened: not saved. Overwrite it, reload the server's version, or close without saving.
 ui-editor-notice-reloaded = { $name } was reloaded from the server. Your unsaved edit was replaced.
+ui-editor-notice-reload-failed = The server's file could not be read again: your text is kept as it was. { $reason }
 ui-editor-notice-unencodable = Not saved: the character at line { $line }, column { $column } cannot be stored as Latin-1.
 ui-editor-notice-save-running = The save is still running.
 ui-editor-notice-session-ended = The session ended: your changes are kept. Reconnect to save them.

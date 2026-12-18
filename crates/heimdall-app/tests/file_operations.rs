@@ -2267,21 +2267,104 @@ async fn reload_drops_the_text_and_reads_the_changed_server_file_again() {
     );
 
     let read = reload(&mut app, tab, id);
-    let [Effect::OpenEditor { id: fresh, .. }] = read.as_slice() else {
-        panic!("{read:?}");
-    };
-    let edit = open_editor(&app, tab).expect("a new editor of the same file");
-    assert_ne!(
-        *fresh, id,
-        "a new editor: the old text goes with the old one"
-    );
-    assert_eq!(edit.id, *fresh);
-    assert_eq!(edit.name, "a.txt");
-    assert!(!edit.dirty && edit.opened.is_none(), "read first");
-    assert_eq!(edit.notice, Some(EditorNotice::Reloaded));
     assert!(
-        reload(&mut app, tab, id).is_empty(),
-        "the old editor is gone: nothing is reloaded twice"
+        matches!(read.as_slice(), [Effect::OpenEditor { id: same, .. }] if *same == id),
+        "the same editor reads the file again: {read:?}"
+    );
+    let edit = open_editor(&app, tab).expect("kept while it reads");
+    assert!(edit.dirty, "nothing is dropped before the read is in");
+    assert_eq!(edit.notice, Some(EditorNotice::ChangedOnServer));
+    assert!(reload(&mut app, tab, id).is_empty(), "one read at a time");
+    assert!(
+        files(
+            &mut app,
+            FilesMessage::EditorSave {
+                tab,
+                id,
+                text: "mine".to_owned(),
+                overwrite: true,
+            },
+        )
+        .is_empty(),
+        "no save while the file is read again"
+    );
+}
+
+#[tokio::test]
+async fn a_reload_that_fails_keeps_the_edit_and_a_retry_replaces_it() {
+    use heimdall_app::integrated_edit::EditorNotice;
+    use heimdall_app::text_codec::TextEncoding;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab, id) = editing_inside(dir.path(), TextEncoding::Utf8 { bom: false }).await;
+    let reload = |app: &mut App, tab, id| files(app, FilesMessage::EditorReload { tab, id });
+    files(
+        &mut app,
+        FilesMessage::EditorChanged {
+            tab,
+            id,
+            dirty: true,
+        },
+    );
+    files(
+        &mut app,
+        FilesMessage::EditorSave {
+            tab,
+            id,
+            text: "mine".to_owned(),
+            overwrite: false,
+        },
+    );
+    files(
+        &mut app,
+        FilesMessage::EditorSaved {
+            tab,
+            id,
+            result: Err(FilesError::ChangedOnServer),
+            dirty: true,
+        },
+    );
+    assert!(matches!(
+        reload(&mut app, tab, id).as_slice(),
+        [Effect::OpenEditor { .. }]
+    ));
+
+    // The read fails: the editor, its text and the way to try again stay.
+    files(
+        &mut app,
+        FilesMessage::EditorOpened {
+            tab,
+            id,
+            result: Err(FilesError::SessionClosed),
+        },
+    );
+    let edit = open_editor(&app, tab).expect("kept after a failed read");
+    assert!(edit.dirty);
+    assert_eq!(
+        edit.notice,
+        Some(EditorNotice::ReloadFailed(FilesError::SessionClosed))
+    );
+
+    // Tried again, it reads: the server's text replaces the edit.
+    assert!(matches!(
+        reload(&mut app, tab, id).as_slice(),
+        [Effect::OpenEditor { .. }]
+    ));
+    files(
+        &mut app,
+        FilesMessage::EditorOpened {
+            tab,
+            id,
+            result: Ok((TextEncoding::Utf8 { bom: false }, fingerprint(7))),
+        },
+    );
+    let edit = open_editor(&app, tab).expect("reloaded");
+    assert_eq!(edit.id, id);
+    assert!(!edit.dirty);
+    assert_eq!(edit.notice, Some(EditorNotice::Reloaded));
+    assert_eq!(
+        edit.opened,
+        Some((TextEncoding::Utf8 { bom: false }, fingerprint(7)))
     );
 }
 

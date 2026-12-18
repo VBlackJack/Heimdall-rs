@@ -866,6 +866,78 @@ fn opened_fingerprint(app: &App, tab: TabId) -> heimdall_files::Fingerprint {
         .1
 }
 
+/// An editor whose text was sealed, then refused a save because the server's file changed.
+async fn changed_under_its_text(app: &mut App) -> (TabId, EditorId) {
+    let (tab, id) = editing(app).await;
+    edited_and_left(app, tab, id, TEXT);
+    files(
+        app,
+        FilesMessage::EditorSave {
+            tab,
+            id,
+            text: TEXT.to_owned(),
+            overwrite: false,
+        },
+    );
+    files(
+        app,
+        FilesMessage::EditorSaved {
+            tab,
+            id,
+            result: Err(heimdall_app::files::FilesError::ChangedOnServer),
+            dirty: true,
+        },
+    );
+    (tab, id)
+}
+
+#[tokio::test]
+async fn a_reload_that_cannot_read_the_file_keeps_the_copy_and_the_editor() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), &SystemCredentials::memory());
+    let (tab, id) = changed_under_its_text(&mut app).await;
+    assert_eq!(on_disk(dir.path()).len(), 1);
+    let read = files(&mut app, FilesMessage::EditorReload { tab, id });
+    assert!(matches!(read.as_slice(), [Effect::OpenEditor { .. }]));
+    assert_eq!(on_disk(dir.path()).len(), 1, "kept while the file is read");
+    files(
+        &mut app,
+        FilesMessage::EditorOpened {
+            tab,
+            id,
+            result: Err(heimdall_app::files::FilesError::SessionClosed),
+        },
+    );
+    assert!(matches!(
+        editor_notice(&app, tab),
+        Some(EditorNotice::ReloadFailed(_))
+    ));
+    assert_eq!(
+        on_disk(dir.path()).len(),
+        1,
+        "the copy outlives the failed read"
+    );
+}
+
+#[tokio::test]
+async fn a_reload_that_reads_the_file_removes_the_copy_of_the_text_it_replaced() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), &SystemCredentials::memory());
+    let (tab, id) = changed_under_its_text(&mut app).await;
+    assert_eq!(on_disk(dir.path()).len(), 1);
+    files(&mut app, FilesMessage::EditorReload { tab, id });
+    files(
+        &mut app,
+        FilesMessage::EditorOpened {
+            tab,
+            id,
+            result: Ok((TextEncoding::Utf8 { bom: false }, fingerprint())),
+        },
+    );
+    assert_eq!(editor_notice(&app, tab), Some(EditorNotice::Reloaded));
+    assert!(on_disk(dir.path()).is_empty(), "the copy is gone");
+}
+
 #[tokio::test]
 async fn a_server_file_that_changed_is_said_and_never_saved_over_silently() {
     let dir = tempfile::tempdir().expect("dir");

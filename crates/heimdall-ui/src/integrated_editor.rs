@@ -551,7 +551,11 @@ pub fn view<'a>(
         ]
         .spacing(spacing::SM)
         .align_y(iced::Alignment::Center);
-        if edit.notice == Some(EditorNotice::ChangedOnServer) && can_save {
+        if matches!(
+            edit.notice,
+            Some(EditorNotice::ChangedOnServer | EditorNotice::ReloadFailed(_))
+        ) && can_save
+        {
             line = line.push(
                 button(text(fl!("ui-editor-overwrite")).size(font_size::CAPTION))
                     .padding(crate::tokens::BUTTON_COMPACT_PADDING)
@@ -562,7 +566,7 @@ pub fn view<'a>(
             line = line.push(
                 button(text(fl!("ui-editor-reload")).size(font_size::CAPTION))
                     .padding(crate::tokens::BUTTON_COMPACT_PADDING)
-                    .style(styles::secondary)
+                    .style(styles::danger)
                     .on_press(key(EditorKey::Reload)),
             );
         }
@@ -603,6 +607,10 @@ fn notice(edit: &IntegratedEdit, connected: bool) -> Option<String> {
         EditorNotice::Saved => fl!("ui-editor-notice-saved"),
         EditorNotice::ChangedOnServer => fl!("ui-editor-notice-changed"),
         EditorNotice::Reloaded => fl!("ui-editor-notice-reloaded", name = edit.name.as_str()),
+        EditorNotice::ReloadFailed(error) => fl!(
+            "ui-editor-notice-reload-failed",
+            reason = crate::texts::files_error(error)
+        ),
         EditorNotice::Unencodable(at) => fl!(
             "ui-editor-notice-unencodable",
             line = at.line,

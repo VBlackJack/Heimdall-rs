@@ -2045,6 +2045,7 @@ ui-editor-notice-latin1 = Este archivo no es UTF-8 válido y se abrió como Lati
 ui-editor-notice-saved = Guardado.
 ui-editor-notice-changed = El archivo cambió en el servidor desde que se abrió: no se guardó. Sobrescríbalo, recargue la versión del servidor, o cierre sin guardar.
 ui-editor-notice-reloaded = { $name } se recargó desde el servidor. Se reemplazó su edición sin guardar.
+ui-editor-notice-reload-failed = No se pudo volver a leer el archivo del servidor: su texto se conserva tal como estaba. { $reason }
 ui-editor-notice-unencodable = No guardado: el carácter de la línea { $line }, columna { $column } no se puede almacenar en Latin-1.
 ui-editor-notice-save-running = El guardado sigue en curso.
 ui-editor-notice-session-ended = La sesión terminó: sus cambios se conservan. Vuelva a conectar para guardarlos.
