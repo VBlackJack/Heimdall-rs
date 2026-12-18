@@ -1075,13 +1075,18 @@ fn sudo_toggle<'a>(tab: TabId, on: bool) -> Element<'a, Message> {
 pub fn sudo_delete_question<'a>(names: &[String], more: usize) -> Element<'a, Message> {
     let mut listed = Column::new().spacing(2.0);
     for name in names {
-        listed = listed.push(text(name.clone()).size(font_size::CAPTION));
+        // A long name wraps at a glyph when it has no word break, never out of the dialog.
+        listed = listed.push(
+            text(name.clone())
+                .size(font_size::CAPTION)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        );
     }
     if more > 0 {
         listed = listed
             .push(text(fl!("ui-dialog-sudo-delete-more", count = more)).size(font_size::CAPTION));
     }
-    crate::dialog_parts::choice(
+    crate::dialog_parts::choice_defaulting(
         crate::dialog_parts::Severity::Danger,
         fl!("ui-dialog-sudo-delete-title"),
         column![
@@ -1091,6 +1096,7 @@ pub fn sudo_delete_question<'a>(names: &[String], more: usize) -> Element<'a, Me
         .spacing(spacing::SM),
         fl!("ui-dialog-cancel-button"),
         fl!("ui-dialog-sudo-delete-confirm"),
+        true,
     )
 }
 

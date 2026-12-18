@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use heimdall_files::conflict::{Choice, Kind};
-use heimdall_files::{Plan, RemotePath, Root};
+use heimdall_files::{Plan, RemotePath, Root, display_bytes};
 use tokio_util::sync::CancellationToken;
 
 use super::{App, ConflictRow, Dialog, Effect, NameAction};
@@ -33,6 +33,7 @@ use crate::files::{
 };
 use crate::ids::TabId;
 use crate::sudo_mode::SudoAccess;
+use crate::text::visible_text;
 
 /// The entries a delete as root names in its question; past them, how many more go.
 pub const SUDO_DELETE_NAMED: usize = 10;
@@ -272,6 +273,29 @@ pub enum FilesMessage {
         id: crate::ids::EditorId,
         /// It differs.
         dirty: bool,
+    },
+    /// The integrated editor's text was left alone for a few seconds while it differs from
+    /// the file's: kept sealed on disk.
+    EditorSealDue {
+        /// Tab.
+        tab: TabId,
+        /// The editor.
+        id: crate::ids::EditorId,
+        /// The text.
+        text: String,
+    },
+    /// The texts of the integrated editors not saved, handed over just before a lock that
+    /// seals them.
+    EditorTexts {
+        /// Tab, editor and text of each.
+        texts: Vec<(TabId, crate::ids::EditorId, String)>,
+    },
+    /// The integrated editor was opened from a copy kept sealed: its text is the copy's.
+    EditorRecovered {
+        /// Tab.
+        tab: TabId,
+        /// The editor.
+        id: crate::ids::EditorId,
     },
     /// Save the integrated editor's text.
     EditorSave {
@@ -765,6 +789,9 @@ impl std::fmt::Debug for FilesMessage {
             Self::EditorChanged { tab, dirty, .. } => {
                 write!(f, "EditorChanged({}, {dirty})", tab.value())
             }
+            Self::EditorSealDue { tab, .. } => write!(f, "EditorSealDue({})", tab.value()),
+            Self::EditorTexts { texts } => write!(f, "EditorTexts({})", texts.len()),
+            Self::EditorRecovered { tab, .. } => write!(f, "EditorRecovered({})", tab.value()),
             Self::EditorSave { tab, overwrite, .. } => {
                 write!(f, "EditorSave({}, {overwrite})", tab.value())
             }
@@ -2559,6 +2586,7 @@ impl App {
             shell,
             password: files.sudo_password.clone(),
         };
+        let client = files.client.clone();
         let pane = &files.remote;
         let home = pane.home.clone();
         let targets: Option<Vec<(String, FileOperation)>> = pane
@@ -2569,13 +2597,17 @@ impl App {
                 let path = pane.entries_folder().join(&entry.name);
                 deletable_as_root(path.as_bytes(), home.as_ref().map(RemotePath::as_bytes)).ok()?;
                 let removal = FileOperation::RemoteSudoRemove {
+                    client: client.clone(),
                     access: access.clone(),
                     path,
                     kind: entry.kind,
                     inode: entry.inode,
                     home: home.clone(),
                 };
-                Some((entry.label.clone(), removal))
+                // The name the question, the progress line and the failure list share keeps
+                // every hidden character written out, never the listing's cleaned label: a
+                // name must not forge a line or hide a part of itself (C# 2026.111601).
+                Some((visible_text(&display_bytes(&entry.name)), removal))
             })
             .collect();
         let Some(targets) = targets else {
@@ -2792,6 +2824,14 @@ impl App {
         let Some(files) = self.files_mut(tab) else {
             return Vec::new();
         };
+        // A password sudo refused is not kept: the next run asks again, as an edit does.
+        if result
+            .as_ref()
+            .err()
+            .is_some_and(super::files_edit::is_password_error)
+        {
+            files.sudo_password = None;
+        }
         let Some(batch) = files.batch.as_mut() else {
             return Vec::new();
         };

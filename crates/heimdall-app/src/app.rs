@@ -77,6 +77,7 @@ mod auto_reconnect;
 mod broadcast;
 mod bulk_edit;
 mod bulk_password;
+mod cast_recording;
 mod citrix_import;
 mod citrix_launch;
 mod command_capture;
@@ -131,6 +132,7 @@ mod rdp_tab;
 mod reachability_monitor;
 mod recently_closed;
 mod reconnect;
+mod recovered_edits;
 mod resolution;
 mod route_test;
 mod run_in_shell;
@@ -175,6 +177,9 @@ pub use auto_reconnect::Retry;
 pub use broadcast::BroadcastMessage;
 pub use bulk_edit::{BulkField, BulkRefusal};
 pub use bulk_password::{BulkPasswordRefusal, BulkPasswordSkips, bulk_password_refusal};
+pub use cast_recording::{
+    CastChoice, CastDocument, CastEffect, CastExport, CastMessage, CastNotice, CastSaved, CastStage,
+};
 pub use citrix_import::CitrixImportOutcome;
 pub use citrix_launch::CitrixConfirmation;
 pub use command_capture::{
@@ -216,6 +221,7 @@ pub use quick_connect::{QuickGroup, QuickResult, QuickRow, ToolWords};
 pub use rdp_import::{RDP_EXTENSION, RdpMessage, RdpNames, RdpOutcome, RdpPreview, RdpRow};
 use rdp_tab::ResizeFallback;
 pub use recently_closed::{ClosedTab, RECENTLY_CLOSED_CAPACITY, RecentlyClosed};
+pub use recovered_edits::{RecoveredBlock, RecoveredDialog, RecoveredRow};
 pub use resolution::ResolutionChoice;
 pub use run_in_shell::ScriptConfirmation;
 pub use scheduled::{SCHEDULED_TICK, ScheduledNotice};
@@ -559,6 +565,8 @@ pub enum Message {
     Share(ShareMessage),
     /// Something about "Copy output, secrets masked".
     MaskedCopy(MaskedCopyMessage),
+    /// Something about recording a session as a `.cast` file.
+    Cast(CastMessage),
     /// Keep the selection of a session of text for the command library, as the C#
     /// "Save selection to Command Library": the window then opens the library on it.
     CaptureCommand(TabId),
@@ -801,6 +809,10 @@ pub enum Message {
         /// Ticked.
         chosen: bool,
     },
+    /// "Restore" on a copy of the recovered edits dialog, by its name.
+    RecoveredRestore(String),
+    /// "Discard" on a copy of the recovered edits dialog, by its name; every one for `None`.
+    RecoveredDiscard(Option<String>),
     /// Show the keyboard shortcuts, unless a dialog is open.
     ShowShortcuts,
     /// Test the gateway dialog's route, signed in with the password and passphrase typed in
@@ -1116,6 +1128,7 @@ impl fmt::Debug for Message {
             Self::Tunnel(message) => write!(f, "Tunnel({message:?})"),
             Self::Share(message) => write!(f, "Share({message:?})"),
             Self::MaskedCopy(message) => write!(f, "MaskedCopy({message:?})"),
+            Self::Cast(message) => write!(f, "Cast({message:?})"),
             Self::CaptureCommand(tab) => write!(f, "CaptureCommand({})", tab.value()),
             Self::Scheduled(_) => f.write_str("Scheduled"),
             Self::SelectTab(tab) => write!(f, "SelectTab({})", tab.value()),
@@ -1214,6 +1227,8 @@ impl fmt::Debug for Message {
             Self::RestoreChoose { index, chosen } => {
                 write!(f, "RestoreChoose({index:?}, {chosen})")
             }
+            Self::RecoveredRestore(_) => f.write_str("RecoveredRestore(..)"),
+            Self::RecoveredDiscard(name) => write!(f, "RecoveredDiscard({})", name.is_some()),
             Self::ShowShortcuts => f.write_str("ShowShortcuts"),
             Self::TestAddress => f.write_str("TestAddress"),
             Self::TestRoute { .. } => f.write_str("TestRoute(..)"),
@@ -1482,6 +1497,8 @@ pub enum Effect {
         /// What it is asked to do.
         options: heimdall_core::redaction::RedactionOptions,
     },
+    /// Serialize or save a `.cast` recording.
+    Cast(CastEffect),
     /// Put text on the clipboard.
     WriteClipboard(String),
     /// Put a secret on the clipboard, kept out of the clipboard history, the cloud clipboard
@@ -2083,6 +2100,7 @@ impl fmt::Debug for Effect {
             Self::Answer { question, answer } => {
                 write!(f, "Answer({}, {answer:?})", question.value())
             }
+            Self::Cast(effect) => write!(f, "{effect:?}"),
             Self::WriteClipboard(_) => f.write_str("WriteClipboard(..)"),
             Self::WriteSensitiveClipboard { .. } => f.write_str("WriteSensitiveClipboard(..)"),
             Self::Redact { run, text, .. } => write!(f, "Redact({run}, {} bytes)", text.len()),
@@ -2356,6 +2374,8 @@ pub struct Tab {
     pub find_found: Option<heimdall_term::Found>,
     /// The transcript it keeps, while it keeps one.
     pub transcript: Option<Transcript>,
+    /// The `.cast` recording it makes, while it makes one.
+    pub cast: Option<heimdall_core::cast::CastRecorder>,
     /// Its server health panel, for an SSH shell.
     pub health: crate::server_health::HealthPane,
     /// Connection state.
@@ -2600,6 +2620,7 @@ impl Tab {
             find_missed: false,
             find_found: None,
             transcript: None,
+            cast: None,
             health: crate::server_health::HealthPane::default(),
             pinned: false,
             tunnels_panel: None,
@@ -2918,6 +2939,8 @@ pub enum Dialog {
     ShareFolder(Box<crate::share::ShareForm>),
     /// "Copy output, secrets masked": the masked text of a terminal, for review.
     MaskedCopy(Box<MaskedCopy>),
+    /// "Mask secrets in .cast recording?": the export of a recording.
+    CastExport(Box<CastExport>),
     /// The share started: its warning, URL and `curl` command.
     ShareStarted,
     /// The dialog adding or editing a scheduled connection, as filled.
@@ -3030,6 +3053,9 @@ pub enum Dialog {
     ConfirmBroadcast,
     /// Which of the previous run's sessions to reopen, as the C# restore dialog asks.
     RestoreSessions(RestoreDialog),
+    /// The unsaved text of integrated editors a lock or an abnormal end left sealed on disk:
+    /// restore each into an editor, or discard it.
+    RecoveredEdits(RecoveredDialog),
     /// The keyboard shortcuts, as the C# F1 help.
     Shortcuts,
     /// Turn session transcripts on, which keep what is typed.
@@ -3462,28 +3488,60 @@ impl Dialog {
     #[must_use]
     pub fn confirms_on_enter(&self) -> bool {
         // The vault's and the PIN's fields submit themselves.
-        !matches!(
+        !self.declines_on_enter()
+            && !matches!(
+                self,
+                Self::ConfirmLocalCommand(_)
+                    | Self::ConfirmCitrixIca(_)
+                    | Self::ConfirmRunScript(_)
+                    | Self::ConfirmSendCommand(_)
+                    | Self::ConfirmBroadcastCommand(_)
+                    | Self::ConfirmPostConnect(_)
+                    | Self::Vault(_)
+                    | Self::Pin(_)
+                    | Self::EditGateway { .. }
+                    // A link is opened by a click on its button, never by an Enter meant for the
+                    // terminal.
+                    | Self::ConfirmOpenLink { .. }
+                    // A file that runs is opened by a click too, never by an Enter meant for
+                    // the browser's list.
+                    | Self::ConfirmOpenRunnable { .. }
+                    // A key trusted for good is a click too, as a session's own key card.
+                    | Self::TunnelHostKey { .. }
+                    // A document's changes are lost by a click alone, never by an Enter meant
+                    // for its editor.
+                    | Self::ConfirmCloseTool { .. }
+            )
+    }
+
+    /// Whether Enter answers it with its safe answer: a destructive question where the default
+    /// button is the one that declines, so Enter closes it and changes nothing, as the C#
+    /// 2026.111601 and 2026.121001 confirmations. A deletion or an end of session is agreed
+    /// by a click on its named button, never by an Enter meant for whatever had the focus
+    /// when it appeared.
+    #[must_use]
+    pub fn declines_on_enter(&self) -> bool {
+        matches!(
             self,
-            Self::ConfirmLocalCommand(_)
-                | Self::ConfirmCitrixIca(_)
-                | Self::ConfirmRunScript(_)
+            Self::ConfirmSudoDelete { .. }
+                | Self::ConfirmDelete { .. }
+                | Self::ConfirmDeleteProfile { .. }
+                | Self::ConfirmDeleteProfiles { .. }
+                | Self::ConfirmCitrixTerminate { .. }
+                | Self::ConfirmDeleteFolder { .. }
+                | Self::ConfirmDeleteMacro(_)
+                | Self::ConfirmDeleteGateway { .. }
+                | Self::ConfirmDeleteScheduled { .. }
+                | Self::ForgetTrustedKey(_)
+                | Self::ForgetTrustedServer { .. }
+                | Self::ConfirmResetAllSettings
+                | Self::ConfirmResetRdpDefaults
                 | Self::ConfirmSendCommand(_)
                 | Self::ConfirmBroadcastCommand(_)
-                | Self::ConfirmPostConnect(_)
-                | Self::Vault(_)
-                | Self::Pin(_)
-                | Self::EditGateway { .. }
-                // A link is opened by a click on its button, never by an Enter meant for the
-                // terminal.
-                | Self::ConfirmOpenLink { .. }
-                // A file that runs is opened by a click too, never by an Enter meant for
-                // the browser's list.
-                | Self::ConfirmOpenRunnable { .. }
-                // A key trusted for good is a click too, as a session's own key card.
-                | Self::TunnelHostKey { .. }
-                // A document's changes are lost by a click alone, never by an Enter meant
-                // for its editor.
-                | Self::ConfirmCloseTool { .. }
+                | Self::ConfirmDiscardEditor { .. }
+                | Self::ConfirmDiscardScheduled(_)
+                // Enter there would discard the editor's unsaved text.
+                | Self::ConfirmCloseEditor { .. }
         )
     }
 }
@@ -3574,6 +3632,8 @@ pub struct App {
     last_move: Option<(tree_drag::UndoMove, Instant)>,
     /// The previous run's sessions, until they are offered.
     pending_restore: Option<heimdall_core::session_snapshot::SessionSnapshot>,
+    /// The sealed copies of the integrated editors' unsaved text.
+    drafts: recovered_edits::Drafts,
     /// The hosts connected to, newest first, with the protocol, as the C#
     /// `RecentConnectionTracker` keeps them: for this run only.
     recent_hosts: Vec<(String, ProfileKind)>,
@@ -3644,6 +3704,13 @@ pub struct App {
     split_layouts: heimdall_core::split_layouts::SplitLayouts,
     /// The transcripts' first and last lines, as the window words them.
     transcript_lines: Option<TranscriptLines>,
+    /// The last `.cast` recording kept, for "Export the last recording".
+    kept_cast: Option<cast_recording::KeptCast>,
+    /// The numbers of the recordings kept and of the serializations asked.
+    cast_serial: u64,
+    /// The recording being saved, back in the slot if its file is not written.
+    cast_saving: Option<cast_recording::KeptCast>,
+    cast_run: u64,
     /// The folder the connection history is written in, when the window has one.
     connection_history: Option<PathBuf>,
     /// Broadcast input: on or off, and the tabs marked.
@@ -3771,6 +3838,10 @@ impl App {
             files_state,
             split_layouts,
             transcript_lines: None,
+            kept_cast: None,
+            cast_serial: 0,
+            cast_saving: None,
+            cast_run: 0,
             connection_history: None,
             broadcast: broadcast::Broadcast::default(),
             viewport: config.initial_grid,
@@ -3803,6 +3874,7 @@ impl App {
             session_load: session_load::SessionLoad::default(),
             docking_sftp: Vec::new(),
             pending_restore,
+            drafts: recovered_edits::Drafts::new(heimdall_core::paths::recovered_edits_dir()),
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
             pack_policy: crate::tool_packs::machine_policy().clone(),
@@ -3953,12 +4025,19 @@ impl App {
         let outermost = self.begin_batch();
         let mut effects = self.apply(message);
         effects.extend(self.prune_floating());
+        // The copies of editors closed, saved or discarded go; those of copies waiting for
+        // their tab to connect start.
+        self.sweep_drafts();
+        effects.extend(self.start_pending_restores());
+        self.refresh_recovered_blocks();
         // On every change of the tabs, as the C# refresh on every change of the strip.
         self.refresh_session_load_notice();
         self.settle_tab_folds();
         self.follow_desktop_sessions();
         self.note_status();
         if effects.iter().any(|effect| matches!(effect, Effect::Exit)) {
+            // Asked and answered: the editors are discarded with the application.
+            self.forget_all_drafts();
             // Nothing of what was closed outlives the application, a share included.
             self.stop_share();
             self.recently_closed.clear();
@@ -4075,6 +4154,7 @@ impl App {
             Message::Tunnel(message) => self.tunnel_message(message),
             Message::Share(message) => self.share_message(message),
             Message::MaskedCopy(message) => self.masked_copy_message(message),
+            Message::Cast(message) => self.cast_message(message),
             Message::CaptureCommand(tab) => {
                 self.capture_command(tab);
                 Vec::new()
@@ -4218,6 +4298,11 @@ impl App {
             }
             Message::RestoreChoose { index, chosen } => {
                 self.choose_restored(index, chosen);
+                Vec::new()
+            }
+            Message::RecoveredRestore(name) => self.recovered_restore(&name),
+            Message::RecoveredDiscard(name) => {
+                self.recovered_discard(name.as_deref());
                 Vec::new()
             }
             message @ (Message::ConfirmDialog
@@ -4436,6 +4521,8 @@ impl App {
             }) => effects = self.sudo_mode_off(tab),
             // "Don't restore": answered, the snapshot goes.
             Some(Dialog::RestoreSessions(_)) => self.forget_snapshot(),
+            // Closed: the copies not answered stay on disk, offered at the next start.
+            Some(Dialog::RecoveredEdits(_)) => self.recovered_closed(),
             // Closed: the sweep stops, its probes and programs with it.
             Some(Dialog::NetworkScan(_)) => {
                 self.dialog = None;
@@ -4609,6 +4696,7 @@ impl App {
         }
         if let ConnectionEvent::Output(bytes) = &event {
             self.record(tab_id, bytes);
+            self.record_cast(tab_id, bytes);
             self.read_winrm_output(tab_id, bytes);
         }
         let was_connected = self
@@ -4639,6 +4727,7 @@ impl App {
             tab.time_session(was_connected, Instant::now());
         }
         self.follow_transcript(tab_id, was_connected);
+        self.follow_cast(tab_id);
         if !was_connected {
             self.note_recent(tab_id);
         }
@@ -5085,8 +5174,15 @@ impl App {
         }
         // The grid follows the drawing at once; the server is told after, coalesced.
         let grid = tab.terminal.resize(grid);
+        let capped = tab
+            .cast
+            .as_mut()
+            .is_some_and(|cast| cast.write_resize(grid.cols, grid.rows));
         if let Some(sink) = &tab.sink {
             let _ = sink.resize(terminal_size(grid, Some(cell)));
+        }
+        if capped {
+            self.tell(Notice::Cast(CastNotice::CapReached));
         }
         Vec::new()
     }
@@ -5352,6 +5448,9 @@ impl App {
         if let Some(Dialog::MaskedCopy(_)) = &self.dialog {
             return self.confirm_masked_copy();
         }
+        if let Some(Dialog::CastExport(_)) = &self.dialog {
+            return self.confirm_cast_export();
+        }
         let effects = self.confirm_open_dialog();
         // A transfer's question waits for any other to be answered.
         self.ask_next_conflicts();
@@ -5515,6 +5614,10 @@ impl App {
                 vec![Effect::Exit]
             }
             Some(Dialog::RestoreSessions(dialog)) => self.restore_sessions(dialog),
+            Some(Dialog::RecoveredEdits(_)) => {
+                self.recovered_closed();
+                Vec::new()
+            }
             Some(Dialog::ConfirmPaste { .. }) => {
                 if let Some((tab_id, text)) = self.pending_paste.take() {
                     let targets = self.input_targets(tab_id);
@@ -5592,6 +5695,8 @@ impl App {
                 | Dialog::NewTunnel(_)
                 | Dialog::ShareFolder(_)
                 | Dialog::MaskedCopy(_)
+                // Confirmed before: see `confirm_dialog`.
+                | Dialog::CastExport(_)
                 // Its button only closes the dialog: the share goes on.
                 | Dialog::ShareStarted
                 | Dialog::TunnelHostKey { .. },

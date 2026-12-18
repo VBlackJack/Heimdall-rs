@@ -21,6 +21,8 @@
 #[cfg(all(feature = "test-data-dir", not(debug_assertions)))]
 compile_error!("the test-data-dir feature is for test builds only, never a release build");
 
+pub mod cast;
+mod cast_redact;
 pub mod code_page;
 pub mod connection_history;
 pub mod credential_provider;

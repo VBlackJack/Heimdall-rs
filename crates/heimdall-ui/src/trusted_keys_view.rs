@@ -775,11 +775,12 @@ pub fn forget_server_question<'a>(key: &TrustedKey, count: usize) -> Element<'a,
 /// A question before forgetting: its `title` and `body`, then the answers `keep` and
 /// `forget`.
 fn question<'a>(title: String, body: String, keep: String, forget: String) -> Element<'a, Message> {
-    crate::dialog_parts::choice(
+    crate::dialog_parts::choice_defaulting(
         crate::dialog_parts::Severity::Danger,
         title,
         crate::dialog_parts::body(body),
         keep,
         forget,
+        true,
     )
 }

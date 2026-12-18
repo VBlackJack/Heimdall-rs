@@ -1553,6 +1553,35 @@ ui-status-transcript-stopped = Transcription arrêtée
 ui-status-transcript-failed = La transcription n'a pas pu être écrite et s'est arrêtée : { $reason }
 ui-transcript-header = ===== Session démarrée { $started } | { $protocol } | hôte { $host } | { $title } =====
 ui-transcript-footer = ===== Session terminée { $ended } | durée { $duration } =====
+
+## Enregistrement de session (.cast), comme l'enregistreur asciinema du C#.
+ui-tab-menu-start-cast = Enregistrer la session (.cast)
+ui-tab-menu-stop-cast = Arrêter l'enregistrement et exporter...
+ui-tab-menu-stop-cast-capped = Enregistrement arrêté à sa limite de taille : exporter...
+ui-tab-menu-export-cast = Exporter le dernier enregistrement...
+ui-cast-export-title = Masquer les secrets dans l'enregistrement .cast ?
+ui-cast-export-message = Exporter l'enregistrement asciinema (.cast) avec les secrets détectés (jetons, mots de passe, clés privées) masqués, ou non masqués ? Annuler ou Échap abandonne l'enregistrement sans l'exporter.
+ui-cast-export-message-kept = Exporter le dernier enregistrement asciinema (.cast) avec les secrets détectés (jetons, mots de passe, clés privées) masqués, ou non masqués ? Annuler ou Échap conserve l'enregistrement pour l'exporter plus tard.
+ui-cast-export-best-effort = Ce que vous tapez n'est pas enregistré en tant que tel, mais tout ce que le shell affiche l'est, y compris l'écho de votre saisie. Le masquage est fait au mieux, sur la sortie brute : un secret d'une forme qu'aucune règle ne connaît, ou coupé par des codes de contrôle d'affichage, n'est pas masqué. Relisez un fichier masqué avant de le partager.
+ui-cast-export-truncated = L'enregistrement a atteint sa limite de taille et s'arrête à ce point.
+ui-cast-export-working = Préparation de l'enregistrement...
+ui-cast-export-mask = Masquer les secrets
+ui-cast-export-unmasked = Exporter sans masquer
+ui-cast-export-save-title = Enregistrer la session
+ui-cast-export-filter = asciinema v2 (*.cast)
+ui-status-cast-started = Enregistrement de la session (.cast) en cours...
+ui-status-cast-empty = L'enregistrement était vide, il n'a donc pas été conservé.
+ui-status-cast-kept = L'enregistrement de { $name } a été conservé. Utilisez "Exporter le dernier enregistrement" dans le menu d'un onglet.
+ui-status-cast-cap = L'enregistrement a atteint sa limite de taille et ne prend plus rien. Arrêtez-le pour exporter ce qu'il contient.
+ui-status-cast-saved = Enregistrement sauvegardé dans { $path } ({ $events ->
+    [one] { $events } événement
+   *[other] { $events } événements
+}).
+ui-status-cast-cancelled = Export annulé ; le dernier enregistrement est toujours conservé.
+ui-status-cast-refused = Export refusé : la règle de masquage "{ $rule }" a pris trop de temps. Rien n'a été écrit et l'enregistrement est conservé.
+ui-status-cast-too-large = L'enregistrement est trop long pour être masqué, rien n'a donc été écrit. Il est conservé : exportez-le sans masquer si vous l'acceptez.
+ui-status-cast-failed = L'enregistrement n'a pas pu être sauvegardé : { $reason }. Il est conservé.
+ui-status-cast-not-prepared = L'enregistrement n'a pas pu être préparé. Il est conservé.
 ui-transcript-dropped = [... { $count } caractères de sortie non enregistrés : le dossier des journaux était inaccessible en écriture ...]
 ui-settings-session-logging = Journalisation des sessions
 ui-settings-ssh-auto-reconnect = Reconnexion auto SSH
@@ -1982,6 +2011,9 @@ ui-files-error-sudo-needs-terminal = sudo exige un terminal sur ce serveur (requ
 ui-files-error-sudo-untrusted = Le sudo trouvé sur le serveur n'est pas celui du système (pas set-user-id root) : rien n'a été exécuté en root.
 ui-files-error-sudo-tooling = Transfert privilégié refusé : il manque sur le serveur un outil nécessaire (GNU coreutils : stat, cp, sync, mv). Le journal nomme l'outil.
 ui-files-error-sudo-failed = Échec de l'authentification sudo.
+ui-files-error-sudo-not-permitted = Ce compte n'est pas autorisé à utiliser sudo sur le serveur.
+ui-files-error-sudo-missing = sudo est introuvable sur le serveur : il n'est pas installé, ou absent du chemin de ce compte.
+ui-files-error-sudo-locked-out = Le compte est verrouillé sur le serveur : aucun mot de passe n'aidera tant qu'il n'est pas déverrouillé.
 ui-files-error-sudo-protected = Non supprimé en tant que root : "/", un dossier système de premier niveau, un dossier personnel lui-même, ou un chemin qui n'est pas absolu ou qui remonte avec "..".
 ui-files-error-sudo-path-link = Rien n'a été exécuté en root : un lien symbolique sur le chemin de cet élément n'est pas de confiance (il n'appartient ni à root ni à vous, ou son dossier est modifiable par d'autres). Ouvrez plutôt le dossier par son vrai chemin.
 ui-files-error-sudo-hard-link = Rien n'a été exécuté en root : ce fichier a un autre lien physique, dans un dossier que d'autres comptes peuvent modifier.
@@ -2044,6 +2076,9 @@ ui-editor-notice-unencodable = Non enregistré : le caractère ligne { $line }, 
 ui-editor-notice-save-running = L'enregistrement est encore en cours.
 ui-editor-notice-session-ended = La session est terminée : vos modifications sont conservées. Reconnectez-vous pour les enregistrer.
 ui-editor-notice-failed = Échec de l'enregistrement : { $reason }
+ui-editor-notice-no-recovery-copy = Rien ne peut conserver une copie de ce texte non enregistré si Heimdall s'arrête brutalement : il n'y a ni magasin d'identifiants du système ni mot de passe maître.
+ui-editor-notice-recovered = Récupéré depuis une copie conservée avant la fermeture de Heimdall.
+ui-editor-notice-recovered-changed = Récupéré depuis une copie conservée avant la fermeture de Heimdall. Le fichier du serveur a changé ou été remplacé depuis la copie : l'enregistrement demande avant de l'écraser.
 ui-dialog-discard-editor-title = Modifications non enregistrées
 ui-dialog-discard-editor-body = Le fichier a des modifications non enregistrées. Fermer quand même ?
 ui-dialog-close-editor-body = L'éditeur sur "{ $name }" a des modifications non enregistrées. Fermer et les abandonner ?
@@ -2351,6 +2386,20 @@ ui-restore-missing = Serveur introuvable ({ $id })
 ui-restore-files = Fichiers { $protocol }
 ui-restore-dont = Ne pas restaurer
 ui-restore-selected = Restaurer la sélection
+ui-recovered-title = Modifications récupérées
+ui-recovered-message = Ces modifications n'étaient pas enregistrées sur le serveur quand Heimdall s'est verrouillé ou arrêté. Elles sont conservées chiffrées sur cet ordinateur pendant 7 jours.
+ui-recovered-saved-at = Conservé { $time }
+ui-recovered-unreadable = { $count ->
+    [one] { $count } copie conservée n'a pas pu être lue et a été supprimée.
+   *[other] { $count } copies conservées n'ont pas pu être lues et ont été supprimées.
+}
+ui-recovered-profile-missing = Le serveur d'origine de ce fichier n'est plus dans votre liste : la copie ne peut qu'être supprimée.
+ui-recovered-host-changed = L'adresse de ce serveur n'est plus celle d'où venait le fichier : la copie ne peut qu'être supprimée.
+ui-recovered-needs-sudo = Cette copie a été faite en mode sudo : ouvrez d'abord les fichiers de ce serveur en mode sudo pour la restaurer.
+ui-recovered-restore = Restaurer
+ui-recovered-discard = Supprimer
+ui-recovered-discard-all = Tout supprimer
+ui-recovered-close = Décider plus tard
 ui-profile-field-environment = Environnement
 ui-profile-environment-none = (Aucun)
 ui-profile-environment-production = Production
@@ -2381,6 +2430,11 @@ ui-status-files-permissions-partial = { $failed ->
     [one] Permissions non modifiées pour { $failed } élément sur { $total }. "{ $name }" : { $reason }
    *[other] Permissions non modifiées pour { $failed } éléments sur { $total }. Le premier, "{ $name }" : { $reason }
 }
+ui-status-files-sudo-batch-stopped =
+    { $summary } { $count ->
+        [one] L'opération en tant que root n'a pas été retentée pour { $count } élément restant qui en avait besoin.
+       *[other] L'opération en tant que root n'a pas été retentée pour les { $count } éléments restants qui en avaient besoin.
+    }
 ui-status-files-delete-stopped = { $total ->
     [one] Suppression annulée : { $done } élément sur { $total } supprimé.
    *[other] Suppression annulée : { $done } éléments sur { $total } supprimés.

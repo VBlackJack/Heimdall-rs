@@ -62,9 +62,10 @@ fn batch_outcome(outcome: &heimdall_app::files::BatchOutcome) -> String {
             total,
             first,
             reason,
+            not_tried_as_root,
         } => {
             let reason = crate::texts::files_error(reason);
-            match (kind, *total) {
+            let summary = match (kind, *total) {
                 (BatchKind::Delete, 1) => fl!(
                     "ui-status-files-delete-failed",
                     name = first.as_str(),
@@ -89,6 +90,15 @@ fn batch_outcome(outcome: &heimdall_app::files::BatchOutcome) -> String {
                     name = first.as_str(),
                     reason = reason
                 ),
+            };
+            if *not_tried_as_root == 0 {
+                summary
+            } else {
+                fl!(
+                    "ui-status-files-sudo-batch-stopped",
+                    summary = summary,
+                    count = (*not_tried_as_root)
+                )
             }
         }
         BatchOutcome::Stopped { kind, done, total } => match kind {
@@ -440,6 +450,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             Notice::TranscriptStarted(path) => {
                 fl!("ui-status-transcript-started", path = path.as_str())
             }
+            Notice::Cast(notice) => crate::cast_export::notice_text(notice),
             Notice::TranscriptStopped => fl!("ui-status-transcript-stopped"),
             Notice::TranscriptFailed(reason) => {
                 fl!("ui-status-transcript-failed", reason = reason.as_str())
@@ -829,6 +840,7 @@ mod tests {
             total,
             first: "logs".to_owned(),
             reason: FilesError::Exists,
+            not_tried_as_root: 0,
         };
         let one = said(failed(BatchKind::Delete, 1, 1));
         assert!(one.starts_with("Could not delete \"logs\": "), "{one}");
@@ -841,6 +853,30 @@ mod tests {
         assert!(
             single.starts_with("Permissions could not be changed on 1 item out of 3."),
             "{single}"
+        );
+        let stopped = said(BatchOutcome::Failed {
+            kind: BatchKind::Delete,
+            failed: 4,
+            total: 4,
+            first: "logs".to_owned(),
+            reason: FilesError::SudoPasswordRejected,
+            not_tried_as_root: 3,
+        });
+        assert!(
+            stopped.ends_with("Root was not tried again for the 3 remaining items that needed it."),
+            "{stopped}"
+        );
+        let one_left = said(BatchOutcome::Failed {
+            kind: BatchKind::Delete,
+            failed: 2,
+            total: 2,
+            first: "logs".to_owned(),
+            reason: FilesError::SudoPasswordRejected,
+            not_tried_as_root: 1,
+        });
+        assert!(
+            one_left.ends_with("Root was not tried again for the 1 remaining item that needed it."),
+            "{one_left}"
         );
         assert_eq!(
             said(BatchOutcome::Stopped {
