@@ -26,7 +26,7 @@
 //! A copy is deleted when its editor saves, is closed clean, or is discarded. What a lock left
 //! behind, and what a crash left, is offered at the next start (or once the vault opens).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -141,6 +141,9 @@ pub(super) struct Drafts {
     /// knew it: kept with the editor once it opened.
     /// A file that did not open (gone from the server) leaves its copy on disk.
     recovering: HashMap<EditorId, (String, Fingerprint)>,
+    /// The editors whose file is being read again by a Reload: their text and copy stay
+    /// until the new read is in, and a read that fails loses neither.
+    pub(super) reloading: HashSet<EditorId>,
 }
 
 impl Drafts {

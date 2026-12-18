@@ -50,6 +50,8 @@ pub enum EditorKey {
     Save,
     /// Save over the server's file, which changed since it was opened.
     Overwrite,
+    /// Drop the text and read the server's file again, which changed since it was opened.
+    Reload,
     /// Close.
     Close,
     /// Take the last edit back.
@@ -381,6 +383,7 @@ impl Editors {
                 }
                 effects
             }
+            EditorKey::Reload => app.update(files(FilesMessage::EditorReload { tab, id })),
             EditorKey::Close => app.update(files(FilesMessage::EditorClose { tab, id })),
             EditorKey::Undo | EditorKey::Redo => {
                 let was = buffer.history.is_dirty();
@@ -542,18 +545,32 @@ pub fn view<'a>(
     let mut page = column![header].spacing(spacing::SM);
     if let Some(note) = notice(edit, connected) {
         let mut line = row![
+            // Fill the row so the sentence wraps in a narrow pane and the
+            // buttons stay visible at the right instead of being pushed out.
             text(note)
+                .width(Length::Fill)
                 .size(font_size::CAPTION)
                 .style(styles::warning_text)
         ]
         .spacing(spacing::SM)
         .align_y(iced::Alignment::Center);
-        if edit.notice == Some(EditorNotice::ChangedOnServer) && can_save {
+        if matches!(
+            edit.notice,
+            Some(EditorNotice::ChangedOnServer | EditorNotice::ReloadFailed(_))
+        ) && can_save
+        {
             line = line.push(
                 button(text(fl!("ui-editor-overwrite")).size(font_size::CAPTION))
                     .padding(crate::tokens::BUTTON_COMPACT_PADDING)
                     .style(styles::danger)
                     .on_press(key(EditorKey::Overwrite)),
+            );
+            // The C# conflict question's second answer: take the server's version.
+            line = line.push(
+                button(text(fl!("ui-editor-reload")).size(font_size::CAPTION))
+                    .padding(crate::tokens::BUTTON_COMPACT_PADDING)
+                    .style(styles::danger)
+                    .on_press(key(EditorKey::Reload)),
             );
         }
         page = page.push(line);
@@ -592,6 +609,11 @@ fn notice(edit: &IntegratedEdit, connected: bool) -> Option<String> {
         EditorNotice::Latin1 => fl!("ui-editor-notice-latin1"),
         EditorNotice::Saved => fl!("ui-editor-notice-saved"),
         EditorNotice::ChangedOnServer => fl!("ui-editor-notice-changed"),
+        EditorNotice::Reloaded => fl!("ui-editor-notice-reloaded", name = edit.name.as_str()),
+        EditorNotice::ReloadFailed(error) => fl!(
+            "ui-editor-notice-reload-failed",
+            reason = crate::texts::files_error(error)
+        ),
         EditorNotice::Unencodable(at) => fl!(
             "ui-editor-notice-unencodable",
             line = at.line,

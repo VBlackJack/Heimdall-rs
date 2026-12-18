@@ -354,7 +354,10 @@ ui-vault-change-title = Cambia tu contraseña maestra
 ui-vault-change-button = Cambiar
 ui-vault-change-busy = Actualizando la contraseña maestra
 ui-vault-disable-title = Desactiva tu contraseña maestra
-ui-vault-disable-warning = Tus credenciales guardadas volverán a estar solo en el almacén de credenciales del sistema y ya no se pedirá la contraseña maestra al iniciar.
+ui-vault-disable-warning =
+    Tus credenciales guardadas volverán a estar solo en el almacén de credenciales del sistema y ya no se pedirá la contraseña maestra al iniciar.
+
+    Las contraseñas de las copias de tus archivos de datos de Heimdall hechas mientras la contraseña maestra estaba activada, como las copias de seguridad, siguen selladas con su clave y ya no se podrán leer una vez desactivada.
 ui-vault-disable-button = Desactivar
 ui-vault-disable-busy = Eliminando la protección por contraseña maestra
 ui-vault-field-master = Contraseña maestra
@@ -2073,6 +2076,7 @@ ui-files-menu-edit-integrated = Editar
 ui-editor-save = Guardar
 ui-editor-close = Cerrar
 ui-editor-overwrite = Sobrescribir
+ui-editor-reload = Recargar
 ui-editor-opening = Abriendo { $name }...
 ui-editor-position = Lín { $line }, Col { $column }
 ui-editor-lines = { $count ->
@@ -2092,7 +2096,9 @@ ui-editor-ending-crlf = CRLF
 ui-editor-ending-cr = CR
 ui-editor-notice-latin1 = Este archivo no es UTF-8 válido y se abrió como Latin-1. Al guardar se escribe de nuevo en Latin-1.
 ui-editor-notice-saved = Guardado.
-ui-editor-notice-changed = El archivo cambió en el servidor desde que se abrió: no se guardó. Sobrescríbalo, o cierre sin guardar.
+ui-editor-notice-changed = El archivo cambió en el servidor desde que se abrió: no se guardó. Sobrescríbalo, recargue la versión del servidor, o cierre sin guardar.
+ui-editor-notice-reloaded = { $name } se recargó desde el servidor. Se reemplazó su edición sin guardar.
+ui-editor-notice-reload-failed = No se pudo volver a leer el archivo del servidor: su texto se conserva tal como estaba. { $reason }
 ui-editor-notice-unencodable = No guardado: el carácter de la línea { $line }, columna { $column } no se puede almacenar en Latin-1.
 ui-editor-notice-save-running = El guardado sigue en curso.
 ui-editor-notice-session-ended = La sesión terminó: sus cambios se conservan. Vuelva a conectar para guardarlos.

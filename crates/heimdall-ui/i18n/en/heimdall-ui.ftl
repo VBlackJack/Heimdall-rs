@@ -429,7 +429,10 @@ ui-vault-change-title = Change your master password
 ui-vault-change-button = Change
 ui-vault-change-busy = Updating the master password
 ui-vault-disable-title = Disable your master password
-ui-vault-disable-warning = Your stored credentials will revert to the system's credential store only and will no longer require a master password at startup.
+ui-vault-disable-warning =
+    Your stored credentials will revert to the system's credential store only and will no longer require a master password at startup.
+
+    Passwords in copies of your Heimdall data files made while the master password was on, such as backups, stay sealed with its key and can no longer be read once it is turned off.
 ui-vault-disable-button = Disable
 ui-vault-disable-busy = Removing master-password protection
 ui-vault-field-master = Master password
@@ -2251,6 +2254,7 @@ ui-files-menu-edit-integrated = Edit
 ui-editor-save = Save
 ui-editor-close = Close
 ui-editor-overwrite = Overwrite
+ui-editor-reload = Reload
 ui-editor-opening = Opening { $name }...
 ui-editor-position = Ln { $line }, Col { $column }
 ui-editor-lines = { $count ->
@@ -2270,7 +2274,9 @@ ui-editor-ending-crlf = CRLF
 ui-editor-ending-cr = CR
 ui-editor-notice-latin1 = This file is not valid UTF-8 and was opened as Latin-1. Saving writes it back as Latin-1.
 ui-editor-notice-saved = Saved.
-ui-editor-notice-changed = The file changed on the server since it was opened: not saved. Overwrite it, or close without saving.
+ui-editor-notice-changed = The file changed on the server since it was opened: not saved. Overwrite it, reload the server's version, or close without saving.
+ui-editor-notice-reloaded = { $name } was reloaded from the server. Your unsaved edit was replaced.
+ui-editor-notice-reload-failed = The server's file could not be read again: your text is kept as it was. { $reason }
 ui-editor-notice-unencodable = Not saved: the character at line { $line }, column { $column } cannot be stored as Latin-1.
 ui-editor-notice-save-running = The save is still running.
 ui-editor-notice-session-ended = The session ended: your changes are kept. Reconnect to save them.

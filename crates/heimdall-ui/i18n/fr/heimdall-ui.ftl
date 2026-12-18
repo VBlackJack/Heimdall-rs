@@ -354,7 +354,10 @@ ui-vault-change-title = Changer votre mot de passe maître
 ui-vault-change-button = Changer
 ui-vault-change-busy = Mise à jour du mot de passe maître
 ui-vault-disable-title = Désactiver votre mot de passe maître
-ui-vault-disable-warning = Vos identifiants enregistrés reviendront au seul magasin d'identifiants du système, et le mot de passe maître ne sera plus demandé au démarrage.
+ui-vault-disable-warning =
+    Vos identifiants enregistrés reviendront au seul magasin d'identifiants du système, et le mot de passe maître ne sera plus demandé au démarrage.
+
+    Les mots de passe contenus dans les copies de vos fichiers de données Heimdall faites pendant que le mot de passe maître était actif, comme les sauvegardes, restent chiffrés avec sa clé et ne pourront plus être lus une fois celui-ci désactivé.
 ui-vault-disable-button = Désactiver
 ui-vault-disable-busy = Suppression de la protection par mot de passe maître
 ui-vault-field-master = Mot de passe maître
@@ -2076,6 +2079,7 @@ ui-files-menu-edit-integrated = Éditer
 ui-editor-save = Enregistrer
 ui-editor-close = Fermer
 ui-editor-overwrite = Écraser
+ui-editor-reload = Recharger
 ui-editor-opening = Ouverture de { $name }...
 ui-editor-position = Ln { $line }, Col { $column }
 ui-editor-lines = { $count ->
@@ -2095,7 +2099,9 @@ ui-editor-ending-crlf = CRLF
 ui-editor-ending-cr = CR
 ui-editor-notice-latin1 = Ce fichier n'est pas en UTF-8 valide et a été ouvert en Latin-1. L'enregistrement le réécrit en Latin-1.
 ui-editor-notice-saved = Enregistré.
-ui-editor-notice-changed = Le fichier a changé sur le serveur depuis son ouverture : non enregistré. Écrasez-le, ou fermez sans enregistrer.
+ui-editor-notice-changed = Le fichier a changé sur le serveur depuis son ouverture : non enregistré. Écrasez-le, rechargez la version du serveur, ou fermez sans enregistrer.
+ui-editor-notice-reloaded = { $name } a été rechargé depuis le serveur. Votre modification non enregistrée a été remplacée.
+ui-editor-notice-reload-failed = Le fichier du serveur n'a pas pu être relu : votre texte est conservé tel quel. { $reason }
 ui-editor-notice-unencodable = Non enregistré : le caractère ligne { $line }, colonne { $column } ne peut pas être stocké en Latin-1.
 ui-editor-notice-save-running = L'enregistrement est encore en cours.
 ui-editor-notice-session-ended = La session est terminée : vos modifications sont conservées. Reconnectez-vous pour les enregistrer.
