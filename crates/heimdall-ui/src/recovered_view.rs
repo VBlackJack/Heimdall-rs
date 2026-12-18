@@ -19,7 +19,6 @@
 //! or discarded. What a server said (host, path) is shown through the visible text.
 
 use heimdall_app::{Message as AppMessage, RecoveredBlock, RecoveredDialog};
-use heimdall_core::utc::UtcTime;
 use iced::widget::{Column, column, row, text};
 use iced::{Element, Length};
 
@@ -30,6 +29,15 @@ use crate::tokens::{font_size, spacing};
 
 /// Height of the list before it scrolls.
 const LIST_HEIGHT: f32 = 320.0;
+
+/// When a copy was kept, in this computer's time and the format the other lists of dates
+/// use (the day and the minute), never as the raw ISO instant.
+fn kept_text(saved_at: std::time::SystemTime) -> String {
+    fl!(
+        "ui-recovered-saved-at",
+        time = heimdall_app::local_date_time(saved_at)
+    )
+}
 
 /// The dialog.
 pub fn view(dialog: &RecoveredDialog) -> Element<'_, Message> {
@@ -53,10 +61,7 @@ pub fn view(dialog: &RecoveredDialog) -> Element<'_, Message> {
             ))
             .size(font_size::CAPTION)
             .style(text::secondary),
-            crate::dialog_parts::hint(fl!(
-                "ui-recovered-saved-at",
-                time = UtcTime::of(copy.saved_at).iso()
-            )),
+            crate::dialog_parts::hint(kept_text(copy.saved_at)),
         ]
         .spacing(spacing::XS)
         .width(Length::Fill);
@@ -97,4 +102,26 @@ pub fn view(dialog: &RecoveredDialog) -> Element<'_, Message> {
             ),
     ]))
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::kept_text;
+
+    #[test]
+    fn the_date_a_copy_was_kept_is_local_and_not_the_raw_iso_instant() {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_766_044_882);
+        let shown = kept_text(at);
+        assert!(
+            shown.contains(&heimdall_app::local_date_time(at)),
+            "{shown}"
+        );
+        assert!(
+            !shown.contains(&heimdall_core::utc::UtcTime::of(at).iso()),
+            "{shown}"
+        );
+        assert!(!shown.contains('T') && !shown.contains('Z'), "{shown}");
+    }
 }
