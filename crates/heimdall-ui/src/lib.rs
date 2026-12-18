@@ -86,6 +86,7 @@ pub mod profile_import_view;
 pub mod profile_tabs;
 mod properties_panel;
 mod provider_view;
+mod proxy_form;
 pub use provider_view::test_text;
 pub mod rdp_diagnostic;
 pub mod rdp_options;

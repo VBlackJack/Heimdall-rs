@@ -823,16 +823,31 @@ fn unix_seconds(time: SystemTime) -> Option<i64> {
         .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
 }
 
+/// The system's text of a failed `operation` goes to the log, which is scrubbed, and never to
+/// the screen: it can name a folder under the user profile (`FileFailureText.cs`).
+fn log_detail(operation: &str, detail: &str) {
+    log::warn!("hosts editor: {operation} failed: {detail}");
+}
+
 /// What `error`, of a load or a save, says to the user.
 fn hosts_error_text(error: &HostsError) -> String {
     match error {
         HostsError::NotFound => fl!("ui-tool-hosts-error-not-found"),
         HostsError::ReadDenied => fl!("ui-tool-hosts-error-read-denied"),
-        HostsError::Read(detail) => fl!("ui-tool-hosts-error-read", error = detail.clone()),
+        HostsError::Read(detail) => {
+            log_detail("read", detail);
+            fl!("ui-tool-hosts-error-read")
+        }
         HostsError::AdminRequired => fl!("ui-tool-hosts-error-admin-required"),
         HostsError::ChangedOnDisk => fl!("ui-tool-hosts-error-changed"),
-        HostsError::Backup(detail) => fl!("ui-tool-hosts-error-backup", error = detail.clone()),
-        HostsError::Write(detail) => fl!("ui-tool-hosts-save-failed", error = detail.clone()),
+        HostsError::Backup(detail) => {
+            log_detail("backup", detail);
+            fl!("ui-tool-hosts-error-backup")
+        }
+        HostsError::Write(detail) => {
+            log_detail("write", detail);
+            fl!("ui-tool-hosts-save-failed")
+        }
     }
 }
 
@@ -1041,6 +1056,22 @@ mod tests {
         assert_eq!(index_after_removal(1, &removed), None);
         assert_eq!(index_after_removal(2, &removed), Some(1));
         assert_eq!(index_after_removal(5, &removed), Some(3));
+    }
+
+    #[test]
+    fn a_failed_read_write_or_backup_shows_no_system_text() {
+        for error in [
+            HostsError::Read("denied C:\\Users\\jdoe\\hosts (os error 5)".to_owned()),
+            HostsError::Write("denied C:\\Users\\jdoe\\hosts (os error 5)".to_owned()),
+            HostsError::Backup("denied C:\\Users\\jdoe\\hosts.bak (os error 5)".to_owned()),
+        ] {
+            let shown = hosts_error_text(&error);
+            assert!(!shown.is_empty());
+            assert!(
+                !shown.contains("jdoe") && !shown.contains("os error"),
+                "{shown}"
+            );
+        }
     }
 
     #[test]

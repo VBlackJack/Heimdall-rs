@@ -290,6 +290,17 @@ fn is_host(text: &str) -> bool {
                 .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
 }
 
+/// The lowest port a typed destination may name (C# a38c10a5: 0 is no port).
+const MIN_TYPED_PORT: u16 = 1;
+
+/// A typed port: digits only (no sign), from 1 to 65535; anything else makes no destination.
+fn typed_port(text: &str) -> Option<u16> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok().filter(|port| *port >= MIN_TYPED_PORT)
+}
+
 /// `ssh user@host:port`, `user@host:port` or without the port: the account, the host and
 /// the port, 22 when not typed.
 fn parse_ssh(query: &str) -> Option<(String, String, u16)> {
@@ -300,7 +311,7 @@ fn parse_ssh(query: &str) -> Option<(String, String, u16)> {
         .map_or(text, |_| text[4..].trim());
     let (user, rest) = text.split_once('@')?;
     let (host, port) = match rest.split_once(':') {
-        Some((host, port)) => (host, port.parse().ok()?),
+        Some((host, port)) => (host, typed_port(port)?),
         None => (rest, DEFAULT_SSH_PORT),
     };
     (!user.is_empty() && !host.is_empty() && !user.contains(char::is_whitespace))
@@ -421,14 +432,18 @@ impl App {
             return grouped(self.first_rows(split, words));
         }
         // Alone, so the argument-bearing line is the one chosen, as the C# shows it.
-        if let Some((tool, argument)) = tool_invocation(query) {
+        // A tool of a pack switched off or forbidden is not offered, typed or not.
+        if let Some((tool, argument)) =
+            tool_invocation(query).filter(|(tool, _)| self.tool_available(*tool))
+        {
             return vec![QuickRow::invoked(tool, argument, words)];
         }
         if ALL_TOOLS_WORDS
             .iter()
             .any(|all| all.eq_ignore_ascii_case(query))
         {
-            return ToolId::ALL
+            return self
+                .available_tools()
                 .into_iter()
                 .map(|tool| QuickRow::tool(tool, words, QuickGroup::Category(tool.category())))
                 .collect();
@@ -454,7 +469,8 @@ impl App {
                     (score, row)
                 })
             });
-        let mut scored: Vec<(usize, QuickRow)> = ToolId::ALL
+        let mut scored: Vec<(usize, QuickRow)> = self
+            .available_tools()
             .into_iter()
             .filter_map(|tool| {
                 let score = score_tool(tool, &words(tool, None), query);
@@ -535,6 +551,7 @@ impl App {
         rows.extend(
             self.recent_tools()
                 .iter()
+                .filter(|tool| self.tool_available(**tool))
                 .map(|tool| QuickRow::tool(*tool, words, QuickGroup::RecentTools)),
         );
         rows
@@ -688,6 +705,7 @@ impl App {
                     ssh_mode: heimdall_core::profile::SshMode::Embedded,
                     x11_forwarding: false,
                     remote_os: heimdall_core::profile::RemoteOs::Auto,
+                    proxy: heimdall_core::proxy::ProxySettings::default(),
                 }),
                 Purpose::Shell,
             ),
@@ -720,7 +738,7 @@ impl App {
             ),
         };
         let effects = self.open_transient(profile.clone(), purpose);
-        self.reopened_by(Reopen::Transient(Box::new(profile), purpose));
+        self.reopened_by(Reopen::Transient(Box::new(profile), purpose, None));
         effects
     }
 }
@@ -782,6 +800,14 @@ mod tests {
             Some(("root".to_owned(), "10.0.0.5".to_owned(), 22))
         );
         assert_eq!(parse_ssh("admin@web.lab:port"), None);
+        // C# a38c10a5: port 0, past 65535, huge or signed make no destination.
+        for bad in ["0", "00", "65536", "99999999999", "+22", "-22", ""] {
+            assert_eq!(parse_ssh(&format!("admin@web.lab:{bad}")), None, "{bad}");
+        }
+        assert_eq!(
+            parse_ssh("admin@web.lab:65535"),
+            Some(("admin".to_owned(), "web.lab".to_owned(), 65535))
+        );
         assert_eq!(parse_ssh("admin@"), None);
         assert_eq!(parse_ssh("@web.lab"), None);
         assert_eq!(parse_ssh("web.lab"), None);

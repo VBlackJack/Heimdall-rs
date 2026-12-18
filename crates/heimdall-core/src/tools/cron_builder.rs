@@ -471,6 +471,13 @@ pub enum WeekDay {
     Field(String),
 }
 
+/// Whether a step text is the number 1 (digits only, leading zeros allowed, as `NumberStyles.None`).
+fn is_single_step(interval: &str) -> bool {
+    !interval.is_empty()
+        && interval.bytes().all(|byte| byte.is_ascii_digit())
+        && interval.parse::<u64>().is_ok_and(|minutes| minutes == 1)
+}
+
 /// What `fields` do.
 #[must_use]
 pub fn describe(fields: &[String; FIELD_COUNT]) -> Description {
@@ -490,6 +497,10 @@ pub fn describe(fields: &[String; FIELD_COUNT]) -> Description {
         && rest_any
         && dow == ANY
     {
+        // C# 8015c058: a `*/1` minute field reads as every minute, like the screen words it.
+        if is_single_step(interval) {
+            return Description::EveryMinute;
+        }
         return Description::EveryNMinutes(interval.to_owned());
     }
     if let (Some(m), Some(h)) = (number(minute), number(hour)) {

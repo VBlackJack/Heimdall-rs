@@ -135,7 +135,13 @@ pub async fn read(path: PathBuf) -> Result<ImportFile, String> {
 #[must_use]
 pub fn question(pending: &PendingImport) -> (String, String, String) {
     let count = pending.count();
-    let body = if pending.kind == FileKind::MobaXterm {
+    let body = if pending.folders_only() {
+        // C# ConfirmImportEmptyFoldersMessage: no session to import, only folders to create.
+        fl!(
+            "ui-import-file-confirm-folders",
+            count = pending.folders.len()
+        )
+    } else if pending.kind == FileKind::MobaXterm {
         fl!("ui-import-file-confirm-mobaxterm", count = count)
     } else {
         fl!("ui-import-file-confirm", count = count)
@@ -145,6 +151,19 @@ pub fn question(pending: &PendingImport) -> (String, String, String) {
         body,
         fl!("ui-import-file-button"),
     )
+}
+
+/// The lines of a finished OpenSSH or `PuTTY` import, with after them what it took from the
+/// keys it read: a path on a network share or a device, cleared.
+#[must_use]
+pub fn with_sessions_reset(
+    (title, mut lines): (String, Vec<String>),
+    dialog: &heimdall_app::Dialog,
+) -> (String, Vec<String>) {
+    if let heimdall_app::Dialog::SessionsDone { counts, .. } = dialog {
+        lines.extend(warning_lines(&counts.reset));
+    }
+    (title, lines)
 }
 
 /// What a file said as a whole, a line each.
@@ -157,6 +176,14 @@ pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {
                 fl!("ui-import-file-unreadable", detail = detail.as_str())
             }
             FileWarning::FullyEncrypted => fl!("ui-import-file-encrypted"),
+            FileWarning::TooManyFolders { limit } => {
+                let limit: usize = *limit;
+                fl!("ui-import-file-too-many-folders", limit = limit)
+            }
+            FileWarning::EmptyFoldersCreated { count } => {
+                let count: usize = *count;
+                fl!("ui-import-file-folders-created", count = count)
+            }
             FileWarning::UnresolvedVariable { session, name } => fl!(
                 "ui-import-mobaxterm-unresolved-variable",
                 session = session.as_str(),
@@ -205,6 +232,21 @@ pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {
                 "ui-import-mobaxterm-proxy",
                 session = session.as_str(),
                 host = host.as_str()
+            ),
+            FileWarning::TrustSwitchesTurnedOff { profile, switches } => fl!(
+                "ui-import-trust-switches-off",
+                profile = profile.as_str(),
+                switches = crate::texts::trust_switches(switches)
+            ),
+            FileWarning::PathCleared {
+                profile,
+                field,
+                value,
+            } => fl!(
+                "ui-import-path-cleared",
+                profile = profile.as_str(),
+                field = crate::texts::path_field(*field),
+                value = value.as_str()
             ),
         })
         .collect()
