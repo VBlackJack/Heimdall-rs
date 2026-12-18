@@ -669,6 +669,7 @@ mod tests {
             username: username.map(str::to_owned),
             key_path: None,
             parent: None,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         }
     }
 

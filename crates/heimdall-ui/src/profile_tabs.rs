@@ -62,6 +62,10 @@ impl ProfileTab {
             | ProfileField::RemoteBindPort
             | ProfileField::RemoteLocalPort
             | ProfileField::LocalTunnelPort
+            | ProfileField::ProxyHost
+            | ProfileField::ProxyPort
+            | ProfileField::ProxyUsername
+            | ProfileField::ProxyPassword
             | ProfileField::RdGateway => Self::Network,
             ProfileField::Group
             | ProfileField::Tags

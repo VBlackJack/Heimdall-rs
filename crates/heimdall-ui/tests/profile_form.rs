@@ -132,6 +132,7 @@ fn the_add_menu_opens_an_empty_form_and_typing_reaches_its_field() {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut shell = shell(dir.path());
@@ -1436,6 +1437,7 @@ fn gateway(id: &str, host: &str, parent: Option<&str>) -> heimdall_core::profile
         username: Some("jump".to_owned()),
         key_path: None,
         parent: parent.map(heimdall_core::profile::ProfileId::new),
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 

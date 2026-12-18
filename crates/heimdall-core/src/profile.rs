@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::post_connect::PostConnect;
+pub use crate::proxy::ProxySettings;
 
 /// Port an SSH server listens on unless a profile says otherwise.
 pub const DEFAULT_SSH_PORT: u16 = 22;
@@ -160,6 +161,11 @@ pub struct SshProfile {
     /// opens no prompt and keeps `Auto`.
     #[serde(default, skip_serializing_if = "RemoteOs::is_auto")]
     pub remote_os: RemoteOs,
+    /// The outbound proxy the connection leaves through (HTTP CONNECT, SOCKS4, `SOCKS4a`,
+    /// SOCKS5), as the C# `SshProxyType` and its siblings; none unless chosen, and written
+    /// down only then. Its password is in the vault, never in this file.
+    #[serde(default, flatten)]
+    pub proxy: ProxySettings,
 }
 
 /// Where an SSH profile's shell opens, as the C# `SshMode`.
@@ -360,6 +366,10 @@ pub struct SshGateway {
     /// The gateway this one is reached through, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ProfileId>,
+    /// The outbound proxy this gateway is reached through, as the C# gateway's
+    /// `SshProxyType` and its siblings; none unless chosen.
+    #[serde(default, flatten)]
+    pub proxy: ProxySettings,
 }
 
 impl SshGateway {
@@ -387,6 +397,7 @@ impl SshGateway {
             ssh_mode: SshMode::Embedded,
             x11_forwarding: false,
             remote_os: RemoteOs::Auto,
+            proxy: self.proxy.clone(),
         }
     }
 }

@@ -1406,6 +1406,37 @@ pub fn hue_text(theme: &Theme, hue: Color) -> Color {
     )
 }
 
+/// The colours of a neutral badge: the "not tested" state of a protocol and the grade T of a
+/// TLS audit, neither good nor bad.
+#[derive(Debug, Clone, Copy)]
+pub struct NeutralBadge {
+    /// The label, derived to 4.5:1 on [`NeutralBadge::fill`].
+    pub text: Color,
+    /// The badge background.
+    pub fill: Color,
+    /// The badge outline.
+    pub border: Color,
+}
+
+/// The neutral badge in `theme`. The secondary base colour is a poor text colour on its own
+/// weak fill, so the label is lifted until it reads on the fill.
+#[must_use]
+pub fn neutral_badge(theme: &Theme) -> NeutralBadge {
+    let palette = theme.extended_palette();
+    let fill = palette.secondary.weak.color;
+    let border = palette.secondary.base.color;
+    NeutralBadge {
+        // The border's hue lifted to 4.5:1; `label_on` falls back to black or white on the
+        // light themes whose fill is a mid-tone the lightness walk cannot reach 4.5:1 on.
+        text: crate::themes::label_on(
+            crate::themes::legible_on(border, &[fill], crate::themes::MIN_TEXT_CONTRAST),
+            fill,
+        ),
+        fill,
+        border,
+    }
+}
+
 /// `text` lifted to 4.5:1 on `tint` at `alpha` over the window and over a card: the words of
 /// a coloured notice.
 #[must_use]

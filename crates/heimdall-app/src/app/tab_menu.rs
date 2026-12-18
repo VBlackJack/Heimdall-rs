@@ -275,7 +275,7 @@ impl App {
         let Some(tab) = self.tab(tab_id) else {
             return;
         };
-        let Reopen::Transient(profile, purpose) = &tab.reopen else {
+        let Reopen::Transient(profile, purpose, _) = &tab.reopen else {
             return;
         };
         let mut draft = match profile.as_ref() {
@@ -349,7 +349,7 @@ impl App {
     /// Quick Connect or opened with "Connect as"; a local shell is the sidebar's own.
     #[must_use]
     pub fn can_save_as_profile(&self, tab: &Tab) -> bool {
-        matches!(&tab.reopen, Reopen::Transient(profile, _) if !matches!(**profile, TabProfile::Local(_)))
+        matches!(&tab.reopen, Reopen::Transient(profile, _, _) if !matches!(**profile, TabProfile::Local(_)))
     }
 
     /// Whether the session of `tab` can open again, in its place or in a new tab: what it

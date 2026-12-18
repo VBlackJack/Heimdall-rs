@@ -56,6 +56,7 @@ pub mod notes;
 mod paste_guard;
 mod post_connect;
 pub mod profile_draft;
+pub mod proxy_draft;
 pub mod putty;
 pub mod putty_driver;
 pub mod putty_store;
@@ -106,26 +107,27 @@ pub use app::split;
 pub use app::{ANNOUNCEMENTS_KEPT, Announced, Announcement};
 pub use app::{
     AgentChip, App, AppConfig, BroadcastConfirmation, BroadcastMessage, BulkField,
-    BulkPasswordRefusal, BulkPasswordSkips, BulkRefusal, CertificateContext, CitrixImportOutcome,
-    ClosedTab, ConflictRow, ConnectAs, Delivery, Dialog, DropTarget, Effect, ElevatedPane,
-    ElevatedState, ExportOutcome, FileKind, FilesMessage, FilterMessage, FloatMessage, Floating,
-    FolderMessage, FolderNaming, GatewayBadge, HostKeyRow, HostKeysMessage, HostKeysOutcome,
-    HostKeysPreview, IDLE_POLL, ImportFile, ImportSummary, KeyInput, LONG_MASTER_PASSWORD_CHARS,
-    LocalConfirmation, MIN_MASTER_PASSWORD_CHARS, MIN_MASTER_PASSWORD_CLASSES, Message, NO_FOLDER,
-    NameAction, Notice, OpenedVault, OrganizationChange, PendingImport, Phase, PinDialog,
-    PinFailure, PinMessage, PinMode, PointerInput, PostConnectConfirmation, ProfileCopy,
-    ProfileKind, ProfileMenuMessage, ProfileSummary, Prompt, ProviderAnswer, ProviderMessage,
-    ProviderRequest, QuickGroup, QuickResult, QuickRow, RDP_EXTENSION, RECENTLY_CLOSED_CAPACITY,
-    RdpMessage, RdpNames, RdpOutcome, RdpPreview, RdpRow, RecentlyClosed, ResolutionChoice,
-    RestoreDialog, RestoreRow, Retry, ScriptConfirmation, SelectionMessage, SendConfirmation,
-    SendTarget, SentCommand, SessionState, SessionStatus, SessionsCounts, SessionsMessage,
-    SessionsPreview, SessionsRow, SessionsSource, SettingsMessage, ShareMessage, ShareStatus,
-    SudoAction, SystemCredentials, Tab, TabGroup, TabMenuMessage, TabProfile, ToolWords,
-    TreeFilter, TreeRow, TrustedKey, TrustedKeys, TrustedKeysMessage, TunnelMessage,
-    UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus, VAULT_FILE_NAME, VaultDialog, VaultHelloCard,
-    VaultHelloMessage, VaultHelloStatus, VaultJob, VaultMode, VaultProblem, VaultStatus,
-    VaultTicket, WHEEL_LINES, bulk_password_refusal, folder_label, local_date_time,
-    master_password_problem, open_vault, search_folded, should_auto_lock,
+    BulkPasswordRefusal, BulkPasswordSkips, BulkRefusal, CertificateContext, CitrixConfirmation,
+    CitrixImportOutcome, ClosedTab, ConflictRow, ConnectAs, Delivery, Dialog, DropTarget, Effect,
+    ElevatedPane, ElevatedState, ExportOutcome, FileKind, FilesMessage, FilterMessage,
+    FloatMessage, Floating, FolderMessage, FolderNaming, GatewayBadge, HostKeyRow, HostKeysMessage,
+    HostKeysOutcome, HostKeysPreview, IDLE_POLL, ImportFile, ImportSummary, KeyInput,
+    LONG_MASTER_PASSWORD_CHARS, LocalConfirmation, MIN_MASTER_PASSWORD_CHARS,
+    MIN_MASTER_PASSWORD_CLASSES, Message, NO_FOLDER, NameAction, Notice, OpenedVault,
+    OrganizationChange, PendingImport, Phase, PinDialog, PinFailure, PinMessage, PinMode,
+    PointerInput, PostConnectConfirmation, ProfileCopy, ProfileKind, ProfileMenuMessage,
+    ProfileSummary, Prompt, ProviderAnswer, ProviderMessage, ProviderRequest, QuickGroup,
+    QuickResult, QuickRow, RDP_EXTENSION, RECENTLY_CLOSED_CAPACITY, RdpMessage, RdpNames,
+    RdpOutcome, RdpPreview, RdpRow, RecentlyClosed, ResolutionChoice, RestoreDialog, RestoreRow,
+    Retry, ScriptConfirmation, SelectionMessage, SendConfirmation, SendTarget, SentCommand,
+    SessionState, SessionStatus, SessionsCounts, SessionsMessage, SessionsPreview, SessionsRow,
+    SessionsSource, SettingsMessage, ShareMessage, ShareStatus, SudoAction, SystemCredentials, Tab,
+    TabGroup, TabMenuMessage, TabProfile, ToolWords, TreeFilter, TreeRow, TrustedKey, TrustedKeys,
+    TrustedKeysMessage, TunnelMessage, UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus,
+    VAULT_FILE_NAME, VaultDialog, VaultHelloCard, VaultHelloMessage, VaultHelloStatus, VaultJob,
+    VaultMode, VaultProblem, VaultStatus, VaultTicket, WHEEL_LINES, bulk_password_refusal,
+    folder_label, local_date_time, master_password_problem, open_vault, search_folded,
+    should_auto_lock,
 };
 pub use app::{CapturedCommand, capture_platform, clean_selection, to_command_line};
 pub use app::{CarriedCertificates, ImportedPreferences};
@@ -145,7 +147,7 @@ pub use desktop::{
     Aspect, DesktopFramebuffer, DesktopInput, DesktopPane, PointerButton, SaveState, SpecialKeys,
 };
 pub use driver::{AnswerRegistry, ConnectRequest, Purpose, connection_events};
-pub use error::{KeyProblem, NetworkFailure, ServerAddress, UiError};
+pub use error::{KeyProblem, NetworkFailure, ProxyReason, ServerAddress, UiError};
 pub use event::{
     Answer, CertificateDetails, ConnectionEvent, PostConnectProgress, QuestionKind, Renewal,
     ServerPasswordQuestion, StepStatus,

@@ -452,6 +452,7 @@ fn app_with(dir: &Path, change: impl FnOnce(&mut RdpProfile)) -> App {
         username: Some("jump".to_owned()),
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     let mut profile = rdp_profile("far.lab", 3389, Some("bastion"));
     change(&mut profile);

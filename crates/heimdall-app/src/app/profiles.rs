@@ -27,7 +27,8 @@ use heimdall_term::local;
 
 use super::{App, Dialog, Message};
 use crate::profile_draft::{
-    DraftError, DraftProfile, DraftProtocol, ProfileDraft, ProfileField, ProfileToggle, SavedSecret,
+    DraftError, DraftProfile, DraftProtocol, ProfileChoice, ProfileDraft, ProfileField,
+    ProfileToggle, SavedSecret,
 };
 use crate::text::server_text;
 
@@ -100,6 +101,13 @@ impl App {
             Message::ProfileChoice(choice) => {
                 if let Some(Dialog::EditProfile { draft, .. }) = self.dialog.as_mut() {
                     draft.choose(choice);
+                } else if let Some(Dialog::EditGateway { draft, .. }) = self.dialog.as_mut() {
+                    // The gateway dialog has the outbound proxy's lists alone.
+                    match choice {
+                        ProfileChoice::ProxyType(kind) => draft.proxy.choose(kind),
+                        ProfileChoice::ProxyPasswordCleared => draft.proxy.clear_saved(),
+                        _ => {}
+                    }
                 }
             }
             Message::PostConnectEdit(edit) => {
@@ -190,6 +198,10 @@ impl App {
         draft.password_saved = draft.protocol.saves_password() && self.password_saved(id);
         draft.passphrase =
             SavedSecret::from_saved(draft.protocol.has_key_file() && self.passphrase_saved(id));
+        if let Some(profile) = self.store.ssh_profiles().iter().find(|p| p.id == *id) {
+            draft.proxy.saved =
+                SavedSecret::from_saved(self.proxy_password_saved(id, &profile.proxy));
+        }
         if self.store.is_favorite(id) {
             draft.toggle(ProfileToggle::Favorite, true);
         }
@@ -284,6 +296,11 @@ impl App {
             matches!(&profile, DraftProfile::WinRm(winrm) if winrm.username.is_none());
         let favorite = draft.is_on(ProfileToggle::Favorite);
         let gateway = saved_gateway(&draft);
+        // The outbound proxy whose password the form saves: an SSH profile's.
+        let saved_proxy = match &profile {
+            DraftProfile::Ssh(profile) => Some((profile.id.clone(), profile.proxy.clone())),
+            _ => None,
+        };
         // The key whose passphrase the form saves: an SSH profile's, which may have none.
         let key_file = match &profile {
             DraftProfile::Ssh(profile) => Some(profile.key_path.clone()),
@@ -316,14 +333,59 @@ impl App {
                 DraftProfile::WinRm(profile) => store.merge_winrm([profile]),
                 DraftProfile::Telnet(profile) => store.merge_telnet([profile]),
                 DraftProfile::Ftp(profile) => store.merge_ftp([profile]),
-                DraftProfile::Citrix(profile) => store.merge_citrix([profile]),
+                // An ICA file written or changed in the form is approved by the one who
+                // wrote it; one left as it was keeps what it had (see the local profile).
+                DraftProfile::Citrix(mut profile) => {
+                    let existing = store
+                        .citrix_profiles()
+                        .iter()
+                        .find(|existing| existing.id == profile.id)
+                        .cloned();
+                    // Decided on what was typed: the saved path is trimmed, so comparing it
+                    // would take a rename for a change.
+                    let file_changed = existing
+                        .as_ref()
+                        .is_none_or(|existing| draft.ica_file_edited(existing));
+                    if let Some(existing) = existing.filter(|_| !file_changed) {
+                        profile.ica_file = existing.ica_file;
+                    }
+                    let file = profile
+                        .ica_file
+                        .clone()
+                        .filter(|file| !file.trim().is_empty());
+                    let saved = profile.id.clone();
+                    let report = store.merge_citrix([profile]);
+                    if let Some(file) = file.filter(|_| file_changed) {
+                        store.approve_citrix_ica(&saved, &file);
+                    }
+                    report
+                }
                 DraftProfile::Web(profile) => store.merge_web([profile]),
                 // Written in the form: approved by the one who wrote it, the program as it is
                 // found now, as the C# dialog confirms it when it saves. A program found
                 // nowhere is saved unapproved; opening it says why it cannot run.
-                DraftProfile::Local(profile) => {
-                    let approval = local::program_path(profile.command.program.as_deref())
-                        .ok()
+                //
+                // Only a command the user wrote or changed counts as written: a saved
+                // profile whose command is unchanged (a rename, a folder, any other field)
+                // keeps the approval it has, or the lack of one, so that opening an imported
+                // profile to rename it never approves what it runs.
+                DraftProfile::Local(mut profile) => {
+                    let existing = store
+                        .local_profiles()
+                        .iter()
+                        .find(|existing| existing.id == profile.id)
+                        .cloned();
+                    // Decided on what was typed, before the form normalises it: a form left
+                    // as it was keeps the command as stored.
+                    let command_changed = existing
+                        .as_ref()
+                        .is_none_or(|existing| draft.local_command_edited(existing));
+                    if let Some(existing) = existing.filter(|_| !command_changed) {
+                        profile.command = existing.command;
+                    }
+                    let approval = command_changed
+                        .then(|| local::program_path(profile.command.program.as_deref()).ok())
+                        .flatten()
                         .map(|program_path| LocalApproval {
                             command: profile.command.clone(),
                             program_path,
@@ -353,6 +415,11 @@ impl App {
             self.save_edited_password(&id, endpoint, typed, draft.clear_password);
         } else if drops_password && self.can_save_passwords() {
             self.drop_password(&id);
+        }
+        if let Some((id, proxy)) = &saved_proxy
+            && self.can_save_passwords()
+        {
+            self.save_edited_proxy_password(id, proxy, &draft.proxy);
         }
         if let Some(key_path) = key_file
             && self.can_save_passwords()

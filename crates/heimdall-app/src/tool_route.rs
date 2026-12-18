@@ -212,6 +212,7 @@ mod tests {
             username: None,
             key_path: None,
             parent: None,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         };
         assert_eq!(GatewayChoice::of(&gateway).label, "Bastion (10.0.0.1:2222)");
     }

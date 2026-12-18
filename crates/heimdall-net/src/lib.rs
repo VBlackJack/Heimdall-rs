@@ -35,6 +35,8 @@
 //! is kept. No time limit is set here unless asked:
 //! each caller keeps its own, and its own reading of a failure.
 
+pub mod proxy;
+
 use std::collections::VecDeque;
 use std::fmt;
 use std::future::{Future, poll_fn};
