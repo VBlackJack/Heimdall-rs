@@ -67,7 +67,10 @@ fn edit(edit: ToolEntryEdit) -> Message {
 pub fn dialog(form: &ToolEntryForm) -> Element<'_, Message> {
     let chosen = form.selected.as_ref().map(|(tool, _)| *tool);
     let mut list = column![].spacing(spacing::XS);
-    for tool in matching(&form.query) {
+    for tool in matching(&form.query)
+        .into_iter()
+        .filter(|tool| !form.unavailable.contains(tool))
+    {
         let label = tools::label(tool);
         list = list.push(
             button(text(label.clone()).size(font_size::BODY_LARGE))

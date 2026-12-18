@@ -48,6 +48,7 @@ fn shell(dir: &Path) -> Shell {
         username: None,
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     let ssh = |id: &str, gateway: &str| SshProfile {
         id: ProfileId::new(id),
@@ -70,6 +71,7 @@ fn shell(dir: &Path) -> Shell {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     };
     store.merge([ssh("web", "edge"), ssh("old", "gone")]);
     store.save().expect("save");

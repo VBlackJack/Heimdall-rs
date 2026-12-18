@@ -51,6 +51,7 @@ fn profile(id: &str, host: &str) -> SshProfile {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
@@ -552,6 +553,7 @@ fn gateway(id: &str, parent: Option<&str>) -> SshGateway {
         username: Some("ops".to_owned()),
         key_path: None,
         parent: parent.map(ProfileId::new),
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
@@ -1170,6 +1172,7 @@ fn a_web_console_goes_direct_once_its_gateway_is_removed() {
         username: None,
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.merge_web([web_console("ilo")]);
     let removed = store

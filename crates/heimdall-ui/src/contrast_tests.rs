@@ -615,6 +615,30 @@ fn every_text_and_line_reaches_its_contrast_on_every_surface_in_every_theme_and_
     );
 }
 
+/// The neutral badge (grade T, protocol not tested) reads on its own fill in every theme and
+/// accent. It is outside the walk above, which keeps its pair count.
+#[test]
+fn the_neutral_badge_text_reaches_its_contrast_on_its_fill_in_every_theme_and_accent() {
+    let mut worst = f64::MAX;
+    let mut failures = Vec::new();
+    for each in AppTheme::ALL {
+        for accent in Accent::ALL {
+            let theme = themes::theme(each, accent);
+            let badge = styles::neutral_badge(&theme);
+            let ratio = contrast_ratio(badge.text, badge.fill);
+            worst = worst.min(ratio);
+            if ratio < TEXT {
+                failures.push(format!("{each:?} {accent:?} {ratio:.2}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "worst {worst:.2} < {TEXT}: {} failing: {failures:?}",
+        failures.len()
+    );
+}
+
 /// Prints the failing pairs per theme: `cargo test -p heimdall-ui contrast_table -- --ignored
 /// --nocapture`.
 #[test]
