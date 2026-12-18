@@ -545,7 +545,10 @@ pub fn view<'a>(
     let mut page = column![header].spacing(spacing::SM);
     if let Some(note) = notice(edit, connected) {
         let mut line = row![
+            // Fill the row so the sentence wraps in a narrow pane and the
+            // buttons stay visible at the right instead of being pushed out.
             text(note)
+                .width(Length::Fill)
                 .size(font_size::CAPTION)
                 .style(styles::warning_text)
         ]
