@@ -28,9 +28,9 @@ use heimdall_core::settings::{
     rdp_default_resolution_accepted, rdp_keep_alive_interval_accepted,
     rdp_resize_enable_delay_accepted, reachability_interval_accepted, reachability_probes_accepted,
     reachability_timeout_accepted, reconnect_delay_accepted, session_log_retention_days_accepted,
-    settings_path, ssh_auto_reconnect_attempts_accepted, ssh_keep_alive_interval_accepted,
-    ssh_tmout_reset_interval_accepted, terminal_font_family, terminal_font_size_accepted,
-    update_interval_accepted, windows_hello_grace_minutes_accepted,
+    settings_path, sftp_companion_width_accepted, ssh_auto_reconnect_attempts_accepted,
+    ssh_keep_alive_interval_accepted, ssh_tmout_reset_interval_accepted, terminal_font_family,
+    terminal_font_size_accepted, update_interval_accepted, windows_hello_grace_minutes_accepted,
     windows_hello_vault_max_days_accepted,
 };
 use heimdall_core::store::ProfileStore;
@@ -80,6 +80,9 @@ pub enum SettingsMessage {
     X11AutoStart(bool),
     /// The SFTP browser's settings: on or off, and opened beside an SSH shell or not.
     SftpBrowser(heimdall_core::settings::SftpBrowser),
+    /// Percent of the session area the SFTP pane docked beside an SSH shell takes, for the
+    /// panes docked after; one out of the accepted range is ignored.
+    SftpCompanionWidth(u32),
     /// A tool pack switched on or off, as the C# "Tool packs" switches; one the machine
     /// policy forbids is refused, and the user's own list is left as it is.
     ToolPack(heimdall_core::tool_packs::ToolPack, bool),
@@ -429,6 +432,13 @@ impl App {
             SettingsMessage::MaxSessions(max) if max_sessions_accepted(max) => {
                 self.settings.max_sessions = max;
             }
+            SettingsMessage::SftpCompanionWidth(percent)
+                if sftp_companion_width_accepted(percent) =>
+            {
+                if let Ok(percent) = u8::try_from(percent) {
+                    self.settings.sftp_browser.companion_width_percent = percent;
+                }
+            }
             SettingsMessage::SessionLogRetentionDays(days)
                 if session_log_retention_days_accepted(days) =>
             {
@@ -646,6 +656,7 @@ impl App {
             | SettingsMessage::RdpDefaultHeight(_)
             | SettingsMessage::RdpAutoReconnectAttempts(_)
             | SettingsMessage::MaxSessions(_)
+            | SettingsMessage::SftpCompanionWidth(_)
             | SettingsMessage::SessionLogRetentionDays(_)
             | SettingsMessage::AutoLockIdleMinutes(_)
             | SettingsMessage::SshAutoReconnectAttempts(_)
