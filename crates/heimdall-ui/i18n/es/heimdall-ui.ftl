@@ -573,6 +573,19 @@ ui-import-skip-missing-host = no tiene host
 ui-import-skip-missing-id = no tiene identificador
 ui-import-skip-invalid-port = puerto no válido { $port }
 ui-import-skip-invalid-local-port = el puerto local del túnel { $port } debe estar entre 1 y 65535
+ui-import-skip-invalid-host = el host "{ $host }" no es un nombre de host ni una dirección
+ui-import-trust-switches-off = { $profile }: desactivados por la importación: { $switches }. Vuelva a activarlos en el perfil si confía en su origen.
+ui-import-path-cleared = { $profile }: la ruta { $field } apuntaba a un recurso compartido de red o a un dispositivo y se borró ({ $value }). Vuelva a introducirla en el perfil si confía en esa ubicación.
+ui-import-trust-agent = reenvío del agente SSH
+ui-import-trust-x11 = reenvío X11
+ui-import-trust-drives = redirección de unidades
+ui-import-trust-usb = redirección USB
+ui-import-trust-webcam = redirección de la cámara web
+ui-import-trust-com-ports = redirección de puertos serie
+ui-import-path-ssh-key = de la clave privada
+ui-import-path-gateway-key = de la clave privada de la puerta de enlace
+ui-import-path-folder-key = de la clave privada predeterminada de la carpeta
+ui-import-path-ica-file = del archivo ICA
 
 ui-tab-files-title = { $name } (archivos)
 ui-tab-rdp-forced-embedded-title = { $name } (incrustado forzado)
@@ -897,6 +910,8 @@ ui-rdp-status-rd-gateway = Pasa por una puerta de enlace de Escritorio remoto, a
 ui-rdp-status-conflict = Conflicto con { $name }
 ui-rdp-status-password = Contraseña no importada
 ui-rdp-status-partial = Asignación parcial
+ui-rdp-status-nla-off = Desactiva la autenticación a nivel de red (NLA)
+ui-rdp-status-reset = Se desactivarán: { $switches }
 ui-rdp-status-unknown = { $count ->
     [one] { $count } clave desconocida
    *[other] { $count } claves desconocidas

@@ -153,6 +153,19 @@ pub fn question(pending: &PendingImport) -> (String, String, String) {
     )
 }
 
+/// The lines of a finished OpenSSH or `PuTTY` import, with after them what it took from the
+/// keys it read: a path on a network share or a device, cleared.
+#[must_use]
+pub fn with_sessions_reset(
+    (title, mut lines): (String, Vec<String>),
+    dialog: &heimdall_app::Dialog,
+) -> (String, Vec<String>) {
+    if let heimdall_app::Dialog::SessionsDone { counts, .. } = dialog {
+        lines.extend(warning_lines(&counts.reset));
+    }
+    (title, lines)
+}
+
 /// What a file said as a whole, a line each.
 #[must_use]
 pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {
@@ -219,6 +232,21 @@ pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {
                 "ui-import-mobaxterm-proxy",
                 session = session.as_str(),
                 host = host.as_str()
+            ),
+            FileWarning::TrustSwitchesTurnedOff { profile, switches } => fl!(
+                "ui-import-trust-switches-off",
+                profile = profile.as_str(),
+                switches = crate::texts::trust_switches(switches)
+            ),
+            FileWarning::PathCleared {
+                profile,
+                field,
+                value,
+            } => fl!(
+                "ui-import-path-cleared",
+                profile = profile.as_str(),
+                field = crate::texts::path_field(*field),
+                value = value.as_str()
             ),
         })
         .collect()

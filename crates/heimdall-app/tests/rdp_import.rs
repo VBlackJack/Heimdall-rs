@@ -224,6 +224,7 @@ fn each_choice_for_a_name_taken_is_honoured() {
             renamed: 2,
             skipped: 1,
             passwords: 1,
+            ..RdpOutcome::default()
         })),
     );
     let store = ProfileStore::open(dir.path().join("profiles.toml")).expect("saved");

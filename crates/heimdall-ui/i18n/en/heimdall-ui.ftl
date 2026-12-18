@@ -692,6 +692,19 @@ ui-import-skip-missing-host = has no host
 ui-import-skip-missing-id = has no identifier
 ui-import-skip-invalid-port = invalid port { $port }
 ui-import-skip-invalid-local-port = local tunnel port { $port } must be between 1 and 65535
+ui-import-skip-invalid-host = host "{ $host }" is neither a host name nor an address
+ui-import-trust-switches-off = { $profile }: turned off { $switches }. Turn them back on in the profile if you trust its source.
+ui-import-path-cleared = { $profile }: the { $field } pointed at a network share or a device and was cleared ({ $value }). Enter it again in the profile if you trust that location.
+ui-import-trust-agent = SSH agent forwarding
+ui-import-trust-x11 = X11 forwarding
+ui-import-trust-drives = drive redirection
+ui-import-trust-usb = USB redirection
+ui-import-trust-webcam = webcam redirection
+ui-import-trust-com-ports = serial port redirection
+ui-import-path-ssh-key = private key
+ui-import-path-gateway-key = gateway private key
+ui-import-path-folder-key = the folder's default private key
+ui-import-path-ica-file = ICA file
 
 ui-tab-files-title = { $name } (files)
 ui-tab-rdp-forced-embedded-title = { $name } (forced embedded)
@@ -1008,6 +1021,8 @@ ui-rdp-status-rd-gateway = Goes through a Remote Desktop Gateway, not supported 
 ui-rdp-status-conflict = Conflict with { $name }
 ui-rdp-status-password = Password not imported
 ui-rdp-status-partial = Partial mapping
+ui-rdp-status-nla-off = Turns Network Level Authentication off
+ui-rdp-status-reset = Will be turned off: { $switches }
 ui-rdp-status-unknown = { $count ->
     [one] { $count } unknown key
    *[other] { $count } unknown keys
