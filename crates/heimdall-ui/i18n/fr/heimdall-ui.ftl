@@ -6393,7 +6393,7 @@ ui-settings-tool-pack-network-diagnostics-hint = Ping, DNS, WHOIS, traceroute, e
 ui-settings-tool-pack-administration = Administration
 ui-settings-tool-pack-administration-hint = Visionneuse de journaux, fichier hosts, tâches cron et planifiées, services Windows, éditeur de diagrammes.
 ui-settings-tool-pack-audit = Audit et reconnaissance
-ui-settings-tool-pack-audit-hint = Scanner de ports, lecteur de bannières, explorateur SNMP, testeur de pare-feu, cartographie réseau, audit TLS, énumérateur SMB, liste d'identifiants par défaut, audit SecNumCloud.
+ui-settings-tool-pack-audit-hint = Scanner de ports, lecteur de bannières, explorateur SNMP, testeur de pare-feu, cartographie réseau, audit TLS, audit de serveur SSH, énumérateur SMB, liste d'identifiants par défaut, audit SecNumCloud.
 ui-settings-tool-pack-audit-warning = Ces outils sondent ou énumèrent des cibles. Ne les utilisez que là où vous y êtes autorisé.
 ui-settings-tool-pack-count =
     { $count ->

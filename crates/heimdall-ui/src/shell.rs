@@ -135,6 +135,26 @@ use crate::trusted_keys_view::{HostKeyColumn, HostKeySort, TrustedList};
 use heimdall_app::split::{Axis, Layout as SplitLayout, MAX_PANES, Placement, SplitMessage};
 
 /// Grid of a tab before its first layout.
+/// How soon after a tool opened a press on the same tool is taken for the second click of a
+/// double click and ignored, so that a double click opens one tab.
+const REPEAT_OPEN_WINDOW: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Whether opening `tool` at `now` repeats the open of `last` within [`REPEAT_OPEN_WINDOW`];
+/// when it does not, `last` becomes this open.
+fn repeats_open(
+    last: &mut Option<(heimdall_app::tools::ToolId, std::time::Instant)>,
+    tool: heimdall_app::tools::ToolId,
+    now: std::time::Instant,
+) -> bool {
+    let repeat = last.is_some_and(|(before, at)| {
+        before == tool && now.saturating_duration_since(at) < REPEAT_OPEN_WINDOW
+    });
+    if !repeat {
+        *last = Some((tool, now));
+    }
+    repeat
+}
+
 const INITIAL_GRID: GridSize = GridSize { cols: 80, rows: 24 };
 
 /// Width of the profile list at a first start, in logical pixels: the width the C# window
@@ -162,6 +182,12 @@ const WIDE_CARD_WIDTH: f32 = 1000.0;
 
 /// Size of the profile form, as the C# server dialog's window: 650 by 750.
 const FORM_SIZE: iced::Size = iced::Size::new(650.0, 750.0);
+
+/// Height the gateway dialog's title, buttons and the spacing between them take.
+const GATEWAY_DIALOG_CHROME_HEIGHT: f32 = 120.0;
+
+/// Least height the gateway form keeps, however low the window is.
+const GATEWAY_BODY_MIN_HEIGHT: f32 = 120.0;
 
 /// Height of the sidebar's heading, as the C# `SidebarTabStyle`'s, its underline in.
 const SIDEBAR_TAB_HEIGHT: f32 = 32.0;
@@ -1839,6 +1865,9 @@ pub struct Shell {
     split_drag: Option<(TabId, usize, f32)>,
     /// The letters typed in the tree so far, and when the last one was.
     type_ahead: (String, Option<std::time::Instant>),
+    /// The tool last opened from the sidebar or a card, and when: a second press on it within
+    /// [`REPEAT_OPEN_WINDOW`] is the second click of a double click, not a second tab.
+    last_tool_open: Option<(heimdall_app::tools::ToolId, std::time::Instant)>,
     /// Quick Connect, while open.
     palette: Option<Palette>,
     /// The terminal's search bar, while open.
@@ -2235,6 +2264,7 @@ impl Shell {
             ftps_certificate_search: String::new(),
             vnc_certificate_search: String::new(),
             last_input: std::time::Instant::now(),
+            last_tool_open: None,
             files_hovered: 0,
             drops: crate::drop_batch::DropBatches::default(),
             desktop_fit: HashMap::new(),
@@ -3477,6 +3507,9 @@ impl Shell {
                 Vec::new()
             }
             Message::OpenTool(tool) => {
+                if repeats_open(&mut self.last_tool_open, tool, std::time::Instant::now()) {
+                    return Task::none();
+                }
                 // As the C# launch from a card or the sidebar: the Sessions page shown first,
                 // a network tool on the selected session's host, named after it.
                 self.menu = None;
@@ -5876,7 +5909,7 @@ impl Shell {
         // Built for the window's height: the profile form scrolls above its buttons.
         Some(opaque(
             container(responsive(move |size| {
-                let content = dialog_view(dialog, &self.forms());
+                let content = dialog_view(dialog, &self.forms(), size.height);
                 // The OpenSSH preview is a table: wider than a form, as the C# one.
                 let card = if matches!(
                     dialog,
@@ -12220,6 +12253,7 @@ fn gateway_dialog<'a>(
     draft: &'a GatewayDraft,
     error: Option<DraftError>,
     forms: &Forms<'a>,
+    room: f32,
 ) -> Element<'a, Message> {
     let title = if draft.editing.is_some() {
         fl!("ui-gateway-edit-title")
@@ -12284,6 +12318,12 @@ fn gateway_dialog<'a>(
         draft.route_test,
         heimdall_app::gateway_draft::RouteTest::Running(_)
     );
+    // Scrolled when the window is lower than the form, its title and buttons kept in view.
+    let form = container(styles::scroll(container(form).padding(iced::Padding {
+        right: styles::SCROLLBAR_WIDTH,
+        ..iced::Padding::ZERO
+    })))
+    .max_height(gateway_body_height(room));
     dialog_parts::form(
         dialog_parts::title(title),
         form,
@@ -12295,6 +12335,12 @@ fn gateway_dialog<'a>(
             ),
         ]),
     )
+}
+
+/// The height the gateway form may take in a window `room` high: what the window leaves once
+/// the card's margins and padding, the title and the buttons are kept.
+fn gateway_body_height(room: f32) -> f32 {
+    (room - 4.0 * spacing::LG - GATEWAY_DIALOG_CHROME_HEIGHT).max(GATEWAY_BODY_MIN_HEIGHT)
 }
 
 /// The gateway's password, as the session form's: an empty field, "Password saved" and
@@ -15333,7 +15379,7 @@ fn ok_button<'a>() -> iced::widget::Button<'a, Message> {
 }
 
 #[expect(clippy::too_many_lines, reason = "one arm per dialog")]
-fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>) -> Element<'a, Message> {
+fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<'a, Message> {
     match dialog {
         Dialog::AddTool(form) => crate::tool_picker::dialog(form),
         Dialog::SudoPassword { name, .. } => sudo_password_dialog(name, forms.sudo_password),
@@ -15476,7 +15522,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>) -> Element<'a, Message
             refused,
         } => bulk_password_dialog(ids.len(), *skipped, *refused, forms.bulk_password),
         Dialog::Pin(pin) => pin_dialog(pin, forms.vault),
-        Dialog::EditGateway { draft, error, .. } => gateway_dialog(draft, *error, forms),
+        Dialog::EditGateway { draft, error, .. } => gateway_dialog(draft, *error, forms, room),
     }
 }
 
@@ -15486,6 +15532,20 @@ mod tests {
     use iced::keyboard::{Key, Location, Modifiers};
 
     use super::*;
+
+    #[test]
+    fn the_second_press_of_a_double_click_on_a_tool_does_not_open_a_second_tab() {
+        use heimdall_app::tools::ToolId;
+        let start = std::time::Instant::now();
+        let mut last = None;
+        assert!(!repeats_open(&mut last, ToolId::Uuid, start));
+        let soon = start + REPEAT_OPEN_WINDOW / 2;
+        assert!(repeats_open(&mut last, ToolId::Uuid, soon));
+        // Another tool, or the same one later on, opens.
+        assert!(!repeats_open(&mut last, ToolId::Ping, soon));
+        let later = soon + REPEAT_OPEN_WINDOW;
+        assert!(!repeats_open(&mut last, ToolId::Ping, later));
+    }
 
     #[test]
     fn a_saved_sidebar_width_is_kept_only_when_a_drag_chose_it() {
@@ -16538,5 +16598,12 @@ mod tests {
             !exit_button_shown(&shell, start, 5_000),
             "a still pointer far from the top edge hides the button"
         );
+    }
+
+    #[test]
+    fn the_gateway_form_scrolls_in_the_room_a_low_window_leaves() {
+        assert!(gateway_body_height(900.0) > gateway_body_height(500.0));
+        assert!(gateway_body_height(500.0) < 500.0);
+        assert!((gateway_body_height(0.0) - GATEWAY_BODY_MIN_HEIGHT).abs() < f32::EPSILON);
     }
 }

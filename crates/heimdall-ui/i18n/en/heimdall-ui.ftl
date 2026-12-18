@@ -6334,7 +6334,7 @@ ui-settings-tool-pack-network-diagnostics-hint = Ping, DNS, WHOIS, traceroute, H
 ui-settings-tool-pack-administration = Administration
 ui-settings-tool-pack-administration-hint = Log viewer, hosts file, cron jobs and scheduled tasks, Windows services, diagram editor.
 ui-settings-tool-pack-audit = Audit and reconnaissance
-ui-settings-tool-pack-audit-hint = Port scanner, banner grabber, SNMP walker, firewall tester, network map, TLS audit, SMB enumerator, default credentials list, SecNumCloud audit.
+ui-settings-tool-pack-audit-hint = Port scanner, banner grabber, SNMP walker, firewall tester, network map, TLS audit, SSH server audit, SMB enumerator, default credentials list, SecNumCloud audit.
 ui-settings-tool-pack-audit-warning = These tools probe or enumerate targets. Use them only where you are authorized.
 ui-settings-tool-pack-count =
     { $count ->
