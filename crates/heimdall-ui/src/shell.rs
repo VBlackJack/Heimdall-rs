@@ -4556,17 +4556,31 @@ impl Shell {
 
     /// `tab`'s terminal, with its search bar over it when open. Under the bar the terminal
     /// takes no keys: Escape and what is typed are the bar's.
-    /// A shell tab's page: its terminal, and its server health panel beside it when shown.
+    /// A shell tab's page: its terminal, and its server health panel and its port forwards
+    /// panel beside it when shown, a slim bar under them offering the forwards while the
+    /// session is open.
     fn shell_page<'a>(&'a self, tab: &'a Tab, focused: bool) -> Element<'a, Message> {
         let terminal = self.searchable_terminal(tab, self.takes_keys(tab, focused));
-        if tab.health.shown {
-            row![
-                container(terminal).width(Length::Fill),
-                crate::health_view::view(&tab.health)
+        let body: Element<'a, Message> = if tab.health.shown || tab.forwards.shown {
+            let mut panels = row![container(terminal).width(Length::Fill)];
+            if tab.health.shown {
+                panels = panels.push(crate::health_view::view(&tab.health));
+            }
+            if tab.forwards.shown {
+                panels = panels.push(crate::forwards_view::view(tab.id, &tab.forwards));
+            }
+            panels.into()
+        } else {
+            terminal
+        };
+        if tab.forwards.shown || tab.forwards.available() {
+            column![
+                container(body).height(Length::Fill),
+                crate::forwards_view::bar(tab.id, &tab.forwards)
             ]
             .into()
         } else {
-            terminal
+            body
         }
     }
 
@@ -5399,6 +5413,22 @@ impl Shell {
                     stream::once(async move { tunnel_events(*request, registry) }).flatten();
                 Task::stream(events).map(move |event| {
                     Message::App(AppMessage::Tunnel(TunnelMessage::Event { id, event }))
+                })
+            }
+            Effect::OpenSessionForward { tab, id, start } => {
+                // Started once the task runs, on the runtime; its end is the forward's own:
+                // closing it drops the stream.
+                let events =
+                    stream::once(
+                        async move { heimdall_app::session_forward::forward_events(*start) },
+                    )
+                    .flatten();
+                Task::stream(events).map(move |event| {
+                    Message::App(AppMessage::Forward(heimdall_app::ForwardMessage::Event {
+                        tab,
+                        id,
+                        event,
+                    }))
                 })
             }
             Effect::Answer { question, answer } => {

@@ -1855,6 +1855,33 @@ ui-tunnels-count =
     }
 ui-tunnels-collapse-button = ▼
 
+## Port forwards added to a live SSH session, as the C# "Add session port forward" says them.
+ui-forward-title = Reenvíos de puertos de la sesión
+ui-forward-description = Añade un reenvío -L o -D directamente a esta sesión SSH activa, sin volver a conectar.
+ui-forward-toggle = Reenvíos de puertos ({ $count })
+ui-forward-toggle-tooltip = Mostrar u ocultar los reenvíos de puertos de esta sesión
+ui-forward-mode-local = Reenvío local (-L)
+ui-forward-mode-socks = Proxy SOCKS5 dinámico (-D)
+ui-forward-local-port-label = Puerto local
+ui-forward-socks-port-label = Puerto SOCKS5
+ui-forward-remote-host-label = Host remoto
+ui-forward-remote-port-label = Puerto remoto
+ui-forward-label-label = Etiqueta (opcional)
+ui-forward-loopback-note = Por seguridad, las escuchas locales se limitan al bucle local (127.0.0.1).
+ui-forward-add-button = Añadir reenvío
+ui-forward-close-tooltip = Cerrar este reenvío
+ui-forward-empty = Ningún reenvío de puerto en esta sesión.
+ui-forward-opening = Abriendo...
+ui-forward-row-local = { $bind }:{ $port } → { $host }:{ $remote }
+ui-forward-row-socks = Proxy SOCKS5 en { $bind }:{ $port }
+ui-forward-lifetime = Los reenvíos se cierran cuando esta sesión se cierra o se vuelve a conectar.
+ui-forward-session-closed = Esta sesión está cerrada: sus reenvíos de puertos están cerrados.
+ui-forward-problem-port = El puerto debe ser un número entre { $min } y { $max }.
+ui-forward-problem-host = Introduce un nombre de host o una dirección IP remota válidos.
+ui-forward-problem-port-in-use = El puerto local { $port } ya lo usa un reenvío de esta sesión.
+ui-forward-problem-not-connected = La sesión SSH no está conectada.
+ui-forward-failed = Error en el reenvío de puerto: { $reason }
+
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = No se encontró el archivo de clave SSH: { $path }
 ui-error-auth-agent-none = No había ninguna clave cargada en un agente SSH cuando Heimdall marcó esta pasarela, así que no se ofreció ninguna clave del agente. Si esta pasarela inicia sesión con una clave de agente, cárgala en Pageant o en el agente OpenSSH de Windows y vuelve a conectar; si no, comprueba los datos de inicio de sesión guardados para esta pasarela.
