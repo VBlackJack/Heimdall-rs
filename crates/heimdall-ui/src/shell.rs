@@ -128,8 +128,8 @@ use crate::terminal_view::keys::{
 use crate::texts;
 use crate::tokens::{font_size, radius, spacing};
 use crate::tree_view::{
-    self, CursorSpot, CursorTracker, FolderEntries, SplitEntries, TabMenuState, TranscriptEntry,
-    TreeMenu,
+    self, CastEntry, CursorSpot, CursorTracker, FolderEntries, SplitEntries, TabMenuState,
+    TranscriptEntry, TreeMenu,
 };
 use crate::trusted_keys_view::{HostKeyColumn, HostKeySort, TrustedList};
 use heimdall_app::split::{Axis, Layout as SplitLayout, MAX_PANES, Placement, SplitMessage};
@@ -5380,6 +5380,7 @@ impl Shell {
                     })
                 },
             ),
+            Effect::Cast(effect) => crate::cast_export::run(effect, self.main_window),
             Effect::WriteClipboard(content) => iced::clipboard::write(content),
             Effect::WriteSensitiveClipboard { content, copied } => {
                 crate::tools::sensitive_clipboard_write(content, move |written| {
@@ -8832,6 +8833,14 @@ impl Shell {
                 Some(host) => SplitEntries::Split(host),
                 None => SplitEntries::Merge(!self.app.merge_candidates(id).is_empty()),
             },
+            cast: if tab.cast.is_some() {
+                CastEntry::Stop(heimdall_app::App::cast_capped(tab))
+            } else if shows_terminal(tab) {
+                CastEntry::Start(self.app.can_record_cast(tab))
+            } else {
+                CastEntry::Absent
+            },
+            cast_kept: self.app.has_kept_cast(),
             transcript: if tab.transcript.is_some() {
                 TranscriptEntry::Stop
             } else if shows_terminal(tab) {
@@ -15362,6 +15371,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>) -> Element<'a, Message
         } => crate::tunnels_view::host_key(host, *port, fingerprint, algorithm),
         Dialog::ShareFolder(form) => crate::share_view::dialog(form),
         Dialog::MaskedCopy(state) => crate::masked_copy_view::dialog(state),
+        Dialog::CastExport(state) => crate::cast_export::dialog(state),
         Dialog::ShareStarted => forms
             .share
             .map_or_else(|| iced::widget::space().into(), crate::share_view::started),

@@ -1698,6 +1698,35 @@ ui-status-transcript-stopped = Transcript stopped
 ui-status-transcript-failed = The transcript could not be written and stopped: { $reason }
 ui-transcript-header = ===== Session started { $started } | { $protocol } | host { $host } | { $title } =====
 ui-transcript-footer = ===== Session ended { $ended } | duration { $duration } =====
+
+## Session recording (.cast), as the C# asciinema recorder.
+ui-tab-menu-start-cast = Record session (.cast)
+ui-tab-menu-stop-cast = Stop recording and export...
+ui-tab-menu-stop-cast-capped = Recording stopped at its size limit: export...
+ui-tab-menu-export-cast = Export the last recording...
+ui-cast-export-title = Mask secrets in .cast recording?
+ui-cast-export-message = Export the asciinema (.cast) recording with detected secrets (tokens, passwords, private keys) masked, or unmasked? Cancel or Esc discards the recording without exporting it.
+ui-cast-export-message-kept = Export the last asciinema (.cast) recording with detected secrets (tokens, passwords, private keys) masked, or unmasked? Cancel or Esc keeps the recording so it can be exported later.
+ui-cast-export-best-effort = What you type is not recorded as such, but everything the shell displays is, including what it echoes of your typing. Masking is best effort and works on the raw output: a secret of a shape no rule knows, or cut by display control codes, is not masked. Read a masked file before you share it.
+ui-cast-export-truncated = The recording reached its size limit and stops at that point.
+ui-cast-export-working = Preparing the recording...
+ui-cast-export-mask = Mask secrets
+ui-cast-export-unmasked = Export unmasked
+ui-cast-export-save-title = Save the recording
+ui-cast-export-filter = asciinema v2 (*.cast)
+ui-status-cast-started = Recording the session (.cast)...
+ui-status-cast-empty = The recording was empty, so it was not kept.
+ui-status-cast-kept = The recording of { $name } was kept. Use "Export the last recording" in a tab's menu.
+ui-status-cast-cap = The recording reached its size limit and takes nothing more. Stop it to export what it holds.
+ui-status-cast-saved = Recording saved to { $path } ({ $events ->
+    [one] { $events } event
+   *[other] { $events } events
+}).
+ui-status-cast-cancelled = Export cancelled; the last recording is still kept.
+ui-status-cast-refused = Export refused: the masking rule "{ $rule }" took too long. Nothing was written and the recording is kept.
+ui-status-cast-too-large = The recording is too long to be masked, so nothing was written. It is kept: export it unmasked if you accept that.
+ui-status-cast-failed = The recording could not be saved: { $reason }. It is kept.
+ui-status-cast-not-prepared = The recording could not be prepared. It is kept.
 ui-transcript-dropped = [... { $count } characters of output not recorded: the log folder could not be written ...]
 ui-settings-session-logging = Session Logging
 ui-settings-session-logging-record = Record session transcripts (what each terminal shows, typed input included)
