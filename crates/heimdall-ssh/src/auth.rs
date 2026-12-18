@@ -160,7 +160,7 @@ fn take_server_message(slot: &ServerMessage) -> Option<String> {
 /// OpenSSH closes an authentication left waiting longer than its `LoginGraceTime`.
 fn request_failed<P: Prompter>(ctx: &AuthContext<'_, P>, error: russh::Error) -> ConnectError {
     if ctx.handle.is_closed() {
-        return ConnectError::Disconnected {
+        return ConnectError::AuthDisconnected {
             server_message: take_server_message(ctx.server_message),
         };
     }
@@ -289,11 +289,11 @@ impl<P: Prompter> Attempts<'_, P> {
             return Ok(());
         }
         match self.server_message() {
-            Some(message) => Err(ConnectError::Disconnected {
+            Some(message) => Err(ConnectError::AuthDisconnected {
                 server_message: Some(message),
             }),
             None if self.methods.is_empty() => Err(self.refused()),
-            None => Err(ConnectError::Disconnected {
+            None => Err(ConnectError::AuthDisconnected {
                 server_message: None,
             }),
         }

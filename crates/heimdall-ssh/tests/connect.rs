@@ -481,11 +481,11 @@ async fn too_many_failures_reads_as_the_servers_disconnect_not_as_a_refusal() {
         .expect_err("refused");
     // The server's own words reach the caller; an empty method list after the disconnect
     // must not be reported as "every method refused".
-    let ConnectError::Disconnected {
+    let ConnectError::AuthDisconnected {
         server_message: Some(message),
     } = error
     else {
-        panic!("expected Disconnected with the server's message, got {error:?}");
+        panic!("expected AuthDisconnected with the server's message, got {error:?}");
     };
     assert!(!message.is_empty());
 }
@@ -512,7 +512,7 @@ async fn a_server_that_gave_up_waiting_for_an_answer_reads_as_a_disconnect() {
         .await
         .expect_err("the server left");
     assert!(
-        matches!(error, ConnectError::Disconnected { .. }),
+        matches!(error, ConnectError::AuthDisconnected { .. }),
         "got {error:?}"
     );
 }

@@ -1794,6 +1794,13 @@ ui-tunnel-closed = Túnel en el puerto { $port } cerrado.
 ui-tunnels-all-closed = Todos los túneles cerrados.
 ui-tunnel-port-copied = Puerto { $port } copiado al portapapeles.
 ui-tunnel-closed-reason = { $closed } ({ $reason })
+ui-tunnel-auto-reconnect-label = Reconectar automáticamente
+ui-tunnel-auto-reconnect-hint = Si la conexión se cae, el túnel se vuelve a abrir solo: { $first } s antes del primer intento, hasta { $last } s entre los siguientes, { $attempts } intentos como máximo. No se guarda: solo vale para este túnel.
+ui-tunnel-reconnected = El túnel del puerto { $port } vuelve a estar abierto.
+ui-tunnel-reconnect-stopped = El túnel del puerto { $port } no se reconectará solo: { $reason }
+ui-tunnel-reconnect-exhausted = No se pudo volver a abrir el túnel del puerto { $port } tras { $attempts } intentos.
+ui-tunnel-reconnect-host-key = Túnel del puerto { $port }: reconexión automática detenida, la clave de host de la pasarela no es de confianza. Vuelva a abrir el túnel a mano para revisarla.
+ui-tunnel-reconnect-needs-sign-in = Túnel del puerto { $port }: reconexión automática detenida, la pasarela pide un inicio de sesión que no está guardado. Vuelva a abrir el túnel a mano.
 ui-error-local-port-unavailable = El puerto local { $port } ya está en uso o reservado por el sistema.
 
 ## The tunnels panel and its status-bar button, as the C# ones.
@@ -2001,6 +2008,9 @@ ui-files-error-sudo-needs-terminal = sudo requiere un terminal en este servidor 
 ui-files-error-sudo-untrusted = El sudo encontrado en el servidor no es el del sistema (no es set-user-id root): nada se ejecutó como root.
 ui-files-error-sudo-tooling = Transferencia privilegiada rechazada: al servidor le falta una herramienta que necesita (GNU coreutils: stat, cp, sync, mv). Consulta el registro para ver el nombre de la herramienta.
 ui-files-error-sudo-failed = Falló la autenticación de sudo.
+ui-files-error-sudo-not-permitted = Esta cuenta no tiene permiso para usar sudo en el servidor.
+ui-files-error-sudo-missing = No se encuentra sudo en el servidor: no está instalado o no está en la ruta de esta cuenta.
+ui-files-error-sudo-locked-out = La cuenta está bloqueada en el servidor: ninguna contraseña servirá hasta que se desbloquee.
 ui-files-error-sudo-protected = No eliminado como root: "/", una carpeta de sistema de primer nivel, una carpeta personal en sí, o una ruta que no es absoluta o que sube con "..".
 ui-files-error-sudo-path-link = No se ejecutó nada como root: un enlace simbólico en la ruta de esta entrada no es de confianza (no pertenece a root ni a ti, o su carpeta puede ser modificada por otros). Abre la carpeta por su ruta real.
 ui-files-error-sudo-hard-link = No se ejecutó nada como root: este archivo tiene otro enlace físico, en una carpeta que otras cuentas pueden modificar.
@@ -2063,6 +2073,9 @@ ui-editor-notice-unencodable = No guardado: el carácter de la línea { $line },
 ui-editor-notice-save-running = El guardado sigue en curso.
 ui-editor-notice-session-ended = La sesión terminó: sus cambios se conservan. Vuelva a conectar para guardarlos.
 ui-editor-notice-failed = Error al guardar: { $reason }
+ui-editor-notice-no-recovery-copy = Nada puede conservar una copia de este texto sin guardar si Heimdall termina de forma inesperada: no hay almacén de credenciales del sistema ni contraseña maestra.
+ui-editor-notice-recovered = Recuperado de una copia conservada antes de que Heimdall se cerrara.
+ui-editor-notice-recovered-changed = Recuperado de una copia conservada antes de que Heimdall se cerrara. El archivo del servidor cambió o fue reemplazado desde la copia: al guardar se le preguntará antes de sobrescribirlo.
 ui-dialog-discard-editor-title = Cambios sin guardar
 ui-dialog-discard-editor-body = El archivo tiene cambios sin guardar. ¿Cerrar de todos modos?
 ui-dialog-close-editor-body = El editor de "{ $name }" tiene cambios sin guardar. ¿Cerrar y descartarlos?
@@ -2225,6 +2238,8 @@ ui-files-empty-hidden-only = Esta carpeta solo contiene entradas ocultas.
 ui-files-empty-show-hidden = Mostrar archivos ocultos
 ui-tunnels-status-active = Activo
 ui-tunnels-status-interrupted = Interrumpido
+ui-tunnels-status-reconnecting = Reconectando { $attempt }/{ $max }...
+ui-tunnels-status-reconnecting-wait = Reconectando { $attempt }/{ $max } en { $seconds } s
 ui-tunnels-menu-reopen = Reabrir
 ui-settings-behavior = Comportamiento
 ui-settings-collapse-tunnels-panel = Contraer el panel de túneles de forma predeterminada
@@ -2368,6 +2383,20 @@ ui-restore-missing = Servidor no encontrado ({ $id })
 ui-restore-files = Archivos { $protocol }
 ui-restore-dont = No restaurar
 ui-restore-selected = Restaurar seleccionadas
+ui-recovered-title = Ediciones recuperadas
+ui-recovered-message = Estos cambios no estaban guardados en el servidor cuando Heimdall se bloqueó o terminó. Se conservan cifrados en este equipo durante 7 días.
+ui-recovered-saved-at = Conservado { $time }
+ui-recovered-unreadable = { $count ->
+    [one] { $count } copia conservada no se pudo leer y se eliminó.
+   *[other] { $count } copias conservadas no se pudieron leer y se eliminaron.
+}
+ui-recovered-profile-missing = El servidor de origen de este archivo ya no está en tu lista: la copia solo se puede descartar.
+ui-recovered-host-changed = La dirección de este servidor ya no es la de la que venía el archivo: la copia solo se puede descartar.
+ui-recovered-needs-sudo = Esta copia se hizo en modo sudo: abre primero los archivos de este servidor en modo sudo para restaurarla.
+ui-recovered-restore = Restaurar
+ui-recovered-discard = Descartar
+ui-recovered-discard-all = Descartar todo
+ui-recovered-close = Decidir más tarde
 ui-profile-field-environment = Entorno
 ui-profile-environment-none = (Ninguno)
 ui-profile-environment-production = Producción
@@ -2398,6 +2427,11 @@ ui-status-files-permissions-partial = { $failed ->
     [one] No se pudieron cambiar los permisos de { $failed } elemento de { $total }. "{ $name }": { $reason }
    *[other] No se pudieron cambiar los permisos de { $failed } elementos de { $total }. El primero, "{ $name }": { $reason }
 }
+ui-status-files-sudo-batch-stopped =
+    { $summary } { $count ->
+        [one] No se volvió a intentar como root con { $count } elemento restante que lo necesitaba.
+       *[other] No se volvió a intentar como root con los { $count } elementos restantes que lo necesitaban.
+    }
 ui-status-files-delete-stopped = { $total ->
     [one] Eliminación cancelada: { $done } de { $total } elemento eliminado.
    *[other] Eliminación cancelada: { $done } de { $total } elementos eliminados.
@@ -3846,6 +3880,8 @@ ui-nav-quick-connect = Conexión rápida (Ctrl+K)
 ui-nav-quick-connect-tooltip = Conexión rápida (Ctrl+K)
 ui-hostkey-algorithm = Algoritmo: { $algorithm }
 ui-tunnels-column-started = Iniciado
+ui-tunnels-column-state = Estado
+ui-tunnels-column-connections = Conexiones
 ui-tunnels-manage-gateways = Gestionar pasarelas en Ajustes...
 ui-settings-powershell-policy = Política de ejecución de PowerShell
 ui-settings-powershell-policy-hint = Se aplica al iniciar sesiones locales de PowerShell/pwsh

@@ -132,6 +132,7 @@ mod rdp_tab;
 mod reachability_monitor;
 mod recently_closed;
 mod reconnect;
+mod recovered_edits;
 mod resolution;
 mod route_test;
 mod run_in_shell;
@@ -220,6 +221,7 @@ pub use quick_connect::{QuickGroup, QuickResult, QuickRow, ToolWords};
 pub use rdp_import::{RDP_EXTENSION, RdpMessage, RdpNames, RdpOutcome, RdpPreview, RdpRow};
 use rdp_tab::ResizeFallback;
 pub use recently_closed::{ClosedTab, RECENTLY_CLOSED_CAPACITY, RecentlyClosed};
+pub use recovered_edits::{RecoveredBlock, RecoveredDialog, RecoveredRow};
 pub use resolution::ResolutionChoice;
 pub use run_in_shell::ScriptConfirmation;
 pub use scheduled::{SCHEDULED_TICK, ScheduledNotice};
@@ -807,6 +809,10 @@ pub enum Message {
         /// Ticked.
         chosen: bool,
     },
+    /// "Restore" on a copy of the recovered edits dialog, by its name.
+    RecoveredRestore(String),
+    /// "Discard" on a copy of the recovered edits dialog, by its name; every one for `None`.
+    RecoveredDiscard(Option<String>),
     /// Show the keyboard shortcuts, unless a dialog is open.
     ShowShortcuts,
     /// Test the gateway dialog's route, signed in with the password and passphrase typed in
@@ -1221,6 +1227,8 @@ impl fmt::Debug for Message {
             Self::RestoreChoose { index, chosen } => {
                 write!(f, "RestoreChoose({index:?}, {chosen})")
             }
+            Self::RecoveredRestore(_) => f.write_str("RecoveredRestore(..)"),
+            Self::RecoveredDiscard(name) => write!(f, "RecoveredDiscard({})", name.is_some()),
             Self::ShowShortcuts => f.write_str("ShowShortcuts"),
             Self::TestAddress => f.write_str("TestAddress"),
             Self::TestRoute { .. } => f.write_str("TestRoute(..)"),
@@ -2029,6 +2037,16 @@ pub enum Effect {
         /// When.
         deadline: Instant,
     },
+    /// Wake the core at `deadline` with [`TunnelMessage::RetryDue`]: the wait before a
+    /// reconnect attempt of tunnel `id` is over.
+    TunnelRetryAt {
+        /// Tunnel.
+        id: crate::tunnel::TunnelId,
+        /// The attempt that comes.
+        attempt: u32,
+        /// When.
+        deadline: Instant,
+    },
     /// Save the document of tool tab `.0`, as its close question's Save asks, then ask
     /// again to close it once written.
     SaveTool(TabId),
@@ -2221,6 +2239,9 @@ impl fmt::Debug for Effect {
             }
             Self::RetryAt { tab, attempt, .. } => {
                 write!(f, "RetryAt({}, {})", tab.value(), attempt.value())
+            }
+            Self::TunnelRetryAt { id, attempt, .. } => {
+                write!(f, "TunnelRetryAt({}, {attempt})", id.value())
             }
             Self::OpenWindow(key) => write!(f, "OpenWindow({})", key.value()),
             Self::CloseWindow(key) => write!(f, "CloseWindow({})", key.value()),
@@ -3032,6 +3053,9 @@ pub enum Dialog {
     ConfirmBroadcast,
     /// Which of the previous run's sessions to reopen, as the C# restore dialog asks.
     RestoreSessions(RestoreDialog),
+    /// The unsaved text of integrated editors a lock or an abnormal end left sealed on disk:
+    /// restore each into an editor, or discard it.
+    RecoveredEdits(RecoveredDialog),
     /// The keyboard shortcuts, as the C# F1 help.
     Shortcuts,
     /// Turn session transcripts on, which keep what is typed.
@@ -3464,28 +3488,60 @@ impl Dialog {
     #[must_use]
     pub fn confirms_on_enter(&self) -> bool {
         // The vault's and the PIN's fields submit themselves.
-        !matches!(
+        !self.declines_on_enter()
+            && !matches!(
+                self,
+                Self::ConfirmLocalCommand(_)
+                    | Self::ConfirmCitrixIca(_)
+                    | Self::ConfirmRunScript(_)
+                    | Self::ConfirmSendCommand(_)
+                    | Self::ConfirmBroadcastCommand(_)
+                    | Self::ConfirmPostConnect(_)
+                    | Self::Vault(_)
+                    | Self::Pin(_)
+                    | Self::EditGateway { .. }
+                    // A link is opened by a click on its button, never by an Enter meant for the
+                    // terminal.
+                    | Self::ConfirmOpenLink { .. }
+                    // A file that runs is opened by a click too, never by an Enter meant for
+                    // the browser's list.
+                    | Self::ConfirmOpenRunnable { .. }
+                    // A key trusted for good is a click too, as a session's own key card.
+                    | Self::TunnelHostKey { .. }
+                    // A document's changes are lost by a click alone, never by an Enter meant
+                    // for its editor.
+                    | Self::ConfirmCloseTool { .. }
+            )
+    }
+
+    /// Whether Enter answers it with its safe answer: a destructive question where the default
+    /// button is the one that declines, so Enter closes it and changes nothing, as the C#
+    /// 2026.111601 and 2026.121001 confirmations. A deletion or an end of session is agreed
+    /// by a click on its named button, never by an Enter meant for whatever had the focus
+    /// when it appeared.
+    #[must_use]
+    pub fn declines_on_enter(&self) -> bool {
+        matches!(
             self,
-            Self::ConfirmLocalCommand(_)
-                | Self::ConfirmCitrixIca(_)
-                | Self::ConfirmRunScript(_)
+            Self::ConfirmSudoDelete { .. }
+                | Self::ConfirmDelete { .. }
+                | Self::ConfirmDeleteProfile { .. }
+                | Self::ConfirmDeleteProfiles { .. }
+                | Self::ConfirmCitrixTerminate { .. }
+                | Self::ConfirmDeleteFolder { .. }
+                | Self::ConfirmDeleteMacro(_)
+                | Self::ConfirmDeleteGateway { .. }
+                | Self::ConfirmDeleteScheduled { .. }
+                | Self::ForgetTrustedKey(_)
+                | Self::ForgetTrustedServer { .. }
+                | Self::ConfirmResetAllSettings
+                | Self::ConfirmResetRdpDefaults
                 | Self::ConfirmSendCommand(_)
                 | Self::ConfirmBroadcastCommand(_)
-                | Self::ConfirmPostConnect(_)
-                | Self::Vault(_)
-                | Self::Pin(_)
-                | Self::EditGateway { .. }
-                // A link is opened by a click on its button, never by an Enter meant for the
-                // terminal.
-                | Self::ConfirmOpenLink { .. }
-                // A file that runs is opened by a click too, never by an Enter meant for
-                // the browser's list.
-                | Self::ConfirmOpenRunnable { .. }
-                // A key trusted for good is a click too, as a session's own key card.
-                | Self::TunnelHostKey { .. }
-                // A document's changes are lost by a click alone, never by an Enter meant
-                // for its editor.
-                | Self::ConfirmCloseTool { .. }
+                | Self::ConfirmDiscardEditor { .. }
+                | Self::ConfirmDiscardScheduled(_)
+                // Enter there would discard the editor's unsaved text.
+                | Self::ConfirmCloseEditor { .. }
         )
     }
 }
@@ -3576,6 +3632,8 @@ pub struct App {
     last_move: Option<(tree_drag::UndoMove, Instant)>,
     /// The previous run's sessions, until they are offered.
     pending_restore: Option<heimdall_core::session_snapshot::SessionSnapshot>,
+    /// The sealed copies of the integrated editors' unsaved text.
+    drafts: recovered_edits::Drafts,
     /// The hosts connected to, newest first, with the protocol, as the C#
     /// `RecentConnectionTracker` keeps them: for this run only.
     recent_hosts: Vec<(String, ProfileKind)>,
@@ -3816,6 +3874,7 @@ impl App {
             session_load: session_load::SessionLoad::default(),
             docking_sftp: Vec::new(),
             pending_restore,
+            drafts: recovered_edits::Drafts::new(heimdall_core::paths::recovered_edits_dir()),
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
             pack_policy: crate::tool_packs::machine_policy().clone(),
@@ -3966,12 +4025,19 @@ impl App {
         let outermost = self.begin_batch();
         let mut effects = self.apply(message);
         effects.extend(self.prune_floating());
+        // The copies of editors closed, saved or discarded go; those of copies waiting for
+        // their tab to connect start.
+        self.sweep_drafts();
+        effects.extend(self.start_pending_restores());
+        self.refresh_recovered_blocks();
         // On every change of the tabs, as the C# refresh on every change of the strip.
         self.refresh_session_load_notice();
         self.settle_tab_folds();
         self.follow_desktop_sessions();
         self.note_status();
         if effects.iter().any(|effect| matches!(effect, Effect::Exit)) {
+            // Asked and answered: the editors are discarded with the application.
+            self.forget_all_drafts();
             // Nothing of what was closed outlives the application, a share included.
             self.stop_share();
             self.recently_closed.clear();
@@ -4234,6 +4300,11 @@ impl App {
                 self.choose_restored(index, chosen);
                 Vec::new()
             }
+            Message::RecoveredRestore(name) => self.recovered_restore(&name),
+            Message::RecoveredDiscard(name) => {
+                self.recovered_discard(name.as_deref());
+                Vec::new()
+            }
             message @ (Message::ConfirmDialog
             | Message::DismissDialog
             | Message::ShowShortcuts
@@ -4450,6 +4521,8 @@ impl App {
             }) => effects = self.sudo_mode_off(tab),
             // "Don't restore": answered, the snapshot goes.
             Some(Dialog::RestoreSessions(_)) => self.forget_snapshot(),
+            // Closed: the copies not answered stay on disk, offered at the next start.
+            Some(Dialog::RecoveredEdits(_)) => self.recovered_closed(),
             // Closed: the sweep stops, its probes and programs with it.
             Some(Dialog::NetworkScan(_)) => {
                 self.dialog = None;
@@ -5541,6 +5614,10 @@ impl App {
                 vec![Effect::Exit]
             }
             Some(Dialog::RestoreSessions(dialog)) => self.restore_sessions(dialog),
+            Some(Dialog::RecoveredEdits(_)) => {
+                self.recovered_closed();
+                Vec::new()
+            }
             Some(Dialog::ConfirmPaste { .. }) => {
                 if let Some((tab_id, text)) = self.pending_paste.take() {
                     let targets = self.input_targets(tab_id);
