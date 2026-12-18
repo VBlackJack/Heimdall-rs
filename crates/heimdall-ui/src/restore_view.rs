@@ -19,7 +19,6 @@
 //! "Don't restore" or "Restore selected".
 
 use heimdall_app::{Message as AppMessage, RestoreDialog};
-use heimdall_core::utc::UtcTime;
 use iced::widget::{Column, checkbox, column, row, text};
 use iced::{Element, Length};
 
@@ -35,9 +34,15 @@ fn choose(index: Option<usize>, chosen: bool) -> Message {
     Message::App(AppMessage::RestoreChoose { index, chosen })
 }
 
+/// When the previous run closed, in this computer's time and the format the other lists of
+/// dates use, not as the raw ISO instant.
+fn saved_text(saved_at: std::time::SystemTime) -> String {
+    heimdall_app::local_date_time(saved_at)
+}
+
 /// The dialog.
 pub fn view(dialog: &RestoreDialog) -> Element<'_, Message> {
-    let saved_at = UtcTime::of(dialog.saved_at).iso();
+    let saved_at = saved_text(dialog.saved_at);
     let reopenable = dialog.rows.iter().filter(|row| row.found.is_some());
     let all = reopenable.clone().all(|row| row.chosen) && reopenable.count() > 0;
     let chosen = dialog.rows.iter().any(|row| row.chosen);
@@ -90,4 +95,20 @@ pub fn view(dialog: &RestoreDialog) -> Element<'_, Message> {
     ]
     .spacing(spacing::SM)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::saved_text;
+
+    #[test]
+    fn the_save_time_is_a_local_day_and_minute_not_an_iso_instant() {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_766_044_882);
+        let shown = saved_text(at);
+        assert_eq!(shown, heimdall_app::local_date_time(at));
+        assert_eq!(shown.len(), "2026-12-18 12:59".len(), "{shown}");
+        assert!(!shown.contains('T') && !shown.contains('Z'), "{shown}");
+    }
 }
