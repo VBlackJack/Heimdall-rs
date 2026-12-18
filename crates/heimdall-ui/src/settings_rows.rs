@@ -66,6 +66,8 @@ pub enum SettingsCard {
     SessionLogging,
     /// The terminal macros kept.
     Macros,
+    /// Highlighting of terminal text by regular expressions, and its rules.
+    TerminalHighlights,
     /// SSH auto-reconnect and the SSH agent preferred.
     SshReconnect,
     /// The SSH keep-alive, `TMOUT` reset and anti-idle numbers.
@@ -105,7 +107,7 @@ pub enum SettingsCard {
 
 impl SettingsCard {
     /// Every card, in the page's order.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::Appearance,
         Self::Behavior,
         Self::SessionTree,
@@ -120,6 +122,7 @@ impl SettingsCard {
         Self::Terminal,
         Self::SessionLogging,
         Self::Macros,
+        Self::TerminalHighlights,
         Self::SshReconnect,
         Self::SshSession,
         Self::Putty,
@@ -155,7 +158,10 @@ impl SettingsCard {
             | Self::SharedSources
             | Self::Onboarding
             | Self::Citrix => SettingsTab::General,
-            Self::Terminal | Self::SessionLogging | Self::Macros => SettingsTab::Terminal,
+            Self::Terminal
+            | Self::SessionLogging
+            | Self::Macros
+            | Self::TerminalHighlights => SettingsTab::Terminal,
             Self::SshReconnect
             | Self::SshSession
             | Self::Putty
@@ -199,7 +205,9 @@ impl SettingsCard {
             Self::ExternalTools | Self::ToolPacks | Self::Citrix => SettingsSection::Tools,
             Self::Onboarding => SettingsSection::Onboarding,
             // The C# gives Terminal one section for its single card.
-            Self::Terminal | Self::SessionLogging | Self::Macros => SettingsSection::Terminal,
+            Self::Terminal | Self::SessionLogging | Self::Macros | Self::TerminalHighlights => {
+                SettingsSection::Terminal
+            }
             Self::Putty => SettingsSection::SshConnection,
             Self::SshReconnect | Self::SshSession => SettingsSection::SshSession,
             // The editor opens a server's file over SFTP; the C# keeps it on Advanced.
@@ -240,6 +248,7 @@ impl SettingRow {
             Self::PowerShellPolicy
             | Self::SessionLogging
             | Self::SftpAutoOpen
+            | Self::SftpCompanionWidth
             | Self::DockLocalBrowser => Some(Applies::NewSessions),
             Self::SshAgentPreference
             | Self::KeepAlive
@@ -454,6 +463,10 @@ pub enum SettingRow {
     ColorScheme,
     /// How much contrast terminal text keeps against its background.
     TerminalMinimumContrast,
+    /// Terminal text matching a highlight rule is drawn in its colour.
+    TerminalHighlights,
+    /// The highlight rules, listed and edited.
+    TerminalHighlightRules,
     /// What Ctrl+V does in a terminal.
     CtrlVPaste,
     /// What Ctrl+K does in a terminal.
@@ -494,6 +507,8 @@ pub enum SettingRow {
     SftpBrowser,
     /// An SSH shell connected opens its files beside it.
     SftpAutoOpen,
+    /// The share of the session area the SFTP pane takes.
+    SftpCompanionWidth,
     /// The SFTP pane follows the shell's working folder.
     SftpFollow,
     /// A local shell gets a file browser beside it.
@@ -566,7 +581,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 85] = [
+    pub const ALL: [Self; 88] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -605,6 +620,8 @@ impl SettingRow {
         Self::SessionLogDirectory,
         Self::TranscriptRetention,
         Self::Macros,
+        Self::TerminalHighlights,
+        Self::TerminalHighlightRules,
         Self::SshAutoReconnect,
         Self::SshAutoReconnectAttempts,
         Self::SshAutoReconnectFirstDelay,
@@ -618,6 +635,7 @@ impl SettingRow {
         Self::SshDefaultMode,
         Self::SftpBrowser,
         Self::SftpAutoOpen,
+        Self::SftpCompanionWidth,
         Self::SftpFollow,
         Self::DockLocalBrowser,
         Self::LocalFollow,
@@ -694,6 +712,9 @@ impl SettingRow {
                 SettingsCard::SessionLogging
             }
             Self::Macros => SettingsCard::Macros,
+            Self::TerminalHighlights | Self::TerminalHighlightRules => {
+                SettingsCard::TerminalHighlights
+            }
             Self::SshAutoReconnect
             | Self::SshAutoReconnectAttempts
             | Self::SshAutoReconnectFirstDelay
@@ -704,6 +725,7 @@ impl SettingRow {
             Self::PuttyPath | Self::SshDefaultMode => SettingsCard::Putty,
             Self::SftpBrowser
             | Self::SftpAutoOpen
+            | Self::SftpCompanionWidth
             | Self::SftpFollow
             | Self::DockLocalBrowser
             | Self::LocalFollow => SettingsCard::Sftp,
@@ -774,6 +796,7 @@ impl SettingRow {
             Self::RdpKeepAlive => SessionField::RdpKeepAlive,
             Self::RdpDefaultWidth => SessionField::RdpDefaultWidth,
             Self::RdpDefaultHeight => SessionField::RdpDefaultHeight,
+            Self::SftpCompanionWidth => SessionField::SftpCompanionWidth,
             _ => return None,
         })
     }
@@ -807,6 +830,8 @@ impl SettingRow {
     pub fn number_enabled(self, settings: &Settings) -> bool {
         match self {
             Self::WindowsHelloGrace => settings.windows_hello.require_on_connect,
+            // As the C# `IsSftpCompanionWidthEditable`: the browser and its auto-open on.
+            Self::SftpCompanionWidth => settings.sftp_browser.auto_opens(),
             _ => true,
         }
     }
@@ -827,6 +852,7 @@ impl SettingRow {
                 | Self::Onboarding
                 | Self::ExternalTools
                 | Self::MobaxtermVariables
+                | Self::TerminalHighlightRules
                 | Self::SharedSources
                 | Self::Macros
                 | Self::HostKeys
@@ -962,6 +988,7 @@ impl SettingRow {
             Self::UpdateChecks => settings.updates.enabled,
             Self::Reachability => settings.reachability.enabled,
             Self::SessionLogging => settings.session_logging,
+            Self::TerminalHighlights => settings.terminal_highlights,
             Self::SshAutoReconnect => settings.ssh_auto_reconnect,
             Self::DisconnectOnLock => settings.disconnect_on_lock,
             Self::SftpBrowser => sftp.enabled,
@@ -1026,6 +1053,7 @@ impl SettingRow {
             Self::UpdateChecks => SettingsMessage::UpdateChecks(on),
             Self::Reachability => SettingsMessage::Reachability(on),
             Self::SessionLogging => SettingsMessage::SessionLogging(on),
+            Self::TerminalHighlights => SettingsMessage::TerminalHighlights(on),
             Self::SshAutoReconnect => SettingsMessage::SshAutoReconnect(on),
             Self::DisconnectOnLock => SettingsMessage::DisconnectOnLock(on),
             Self::X11AutoStart => SettingsMessage::X11AutoStart(on),
@@ -1555,6 +1583,7 @@ mod tests {
                 (SettingRow::KeepAlive, Applies::NewConnections),
                 (SettingRow::PuttyPath, Applies::NewConnections),
                 (SettingRow::SftpAutoOpen, Applies::NewSessions),
+                (SettingRow::SftpCompanionWidth, Applies::NewSessions),
                 (SettingRow::DockLocalBrowser, Applies::NewSessions),
                 (SettingRow::RdpConnectTimeout, Applies::NewConnections),
                 (SettingRow::RdpKeepAlive, Applies::NewConnections),
@@ -1606,6 +1635,49 @@ mod tests {
         assert!(!SettingRow::RdpResolutionPresets.is_modified(&settings));
         settings.rdp_resolution_presets = vec![(800, 600)];
         assert!(SettingRow::RdpResolutionPresets.is_modified(&settings));
+    }
+
+    #[test]
+    fn the_sftp_companion_width_is_a_number_enabled_with_the_browser_and_its_auto_open() {
+        let row = SettingRow::SftpCompanionWidth;
+        assert_eq!(row.session_field(), Some(SessionField::SftpCompanionWidth));
+        assert_eq!(row.card(), SettingsCard::Sftp);
+        assert_eq!(row.applies(), Some(Applies::NewSessions));
+        let field = SessionField::SftpCompanionWidth;
+        assert!(field.accepted(25) && field.accepted(80));
+        assert!(!field.accepted(24) && !field.accepted(81));
+        assert_eq!(field.applied(50), SettingsMessage::SftpCompanionWidth(50));
+        let defaults = Settings::default();
+        assert!(row.number_enabled(&defaults));
+        assert!(!row.is_modified(&defaults));
+        for sftp in [
+            SftpBrowser {
+                enabled: false,
+                ..SftpBrowser::default()
+            },
+            SftpBrowser {
+                auto_open_on_ssh: false,
+                ..SftpBrowser::default()
+            },
+        ] {
+            let settings = Settings {
+                sftp_browser: sftp,
+                ..Settings::default()
+            };
+            assert!(!row.number_enabled(&settings), "{sftp:?}");
+        }
+        let changed = Settings {
+            sftp_browser: SftpBrowser {
+                companion_width_percent: 50,
+                ..SftpBrowser::default()
+            },
+            ..Settings::default()
+        };
+        assert!(row.is_modified(&changed));
+        assert_eq!(
+            row.reset(&changed),
+            Some(SettingsMessage::SftpCompanionWidth(33))
+        );
     }
 
     #[test]

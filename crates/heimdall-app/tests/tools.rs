@@ -83,6 +83,8 @@ fn the_registry_holds_the_tools_ported_with_their_csharp_entries() {
             ToolId::Totp,
             ToolId::PwdAudit,
             ToolId::SshAudit,
+            ToolId::AuthorizedKeys,
+            ToolId::SshServerAudit,
             ToolId::TlsAudit,
             ToolId::DnsSec,
             ToolId::Smb,
@@ -207,6 +209,14 @@ fn the_registry_holds_the_tools_ported_with_their_csharp_entries() {
         Some(ToolId::SecNumCloud)
     );
     assert!(!ToolId::SshAudit.is_network());
+    // Not a C# registry entry: the C# opens it from a server's menu (see the descriptor).
+    assert_eq!(ToolId::AuthorizedKeys.code(), "AUTHKEYS");
+    assert_eq!(ToolId::AuthorizedKeys.category(), ToolCategory::Security);
+    assert!(!ToolId::AuthorizedKeys.is_network());
+    assert_eq!(
+        ToolId::from_code("TOOL:authkeys"),
+        Some(ToolId::AuthorizedKeys)
+    );
     // Looked up as the C# registry looks up, case aside and its prefix taken off.
     assert_eq!(ToolId::from_code("urlenc"), Some(ToolId::UrlEncoder));
     assert_eq!(ToolId::from_code("TOOL:uuid"), Some(ToolId::Uuid));
@@ -736,4 +746,14 @@ fn a_library_context_with_no_host_reuses_the_open_library_tab() {
         ToolContext::of_session(Some("web.lab"), None, RemoteOs::Linux),
     );
     assert_eq!(app.tabs.len(), 2, "a host opens a tab of its own");
+}
+
+#[test]
+fn no_ssh_shell_is_offered_to_a_tool_while_no_session_is_open() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    assert!(app.ssh_shells().is_empty());
+    // A tool tab is no shell: it never offers itself as a session to run commands on.
+    open(&mut app, ToolId::AuthorizedKeys);
+    assert!(app.ssh_shells().is_empty());
 }

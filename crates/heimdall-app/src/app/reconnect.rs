@@ -197,6 +197,11 @@ impl App {
                 // As the text in the integrated editor: saved once connected again.
                 files.editor = before.editor.take();
             }
+            // A recording of the old session is kept, as when its tab closes.
+            if let Some(recorder) = old.cast.take() {
+                let name = old.display_title().to_owned();
+                self.keep_cast(recorder, name);
+            }
             old.stop();
             self.active = match keyboard {
                 KeyboardAfter::Reopened => Some(reopened),

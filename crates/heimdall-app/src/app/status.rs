@@ -415,6 +415,8 @@ pub enum Notice {
     TranscriptStopped,
     /// A transcript could not be written, for this reason, and stopped.
     TranscriptFailed(String),
+    /// Something about a `.cast` recording.
+    Cast(super::CastNotice),
     /// The server's folder at this path was bookmarked.
     Bookmarked(String),
     /// This folder of the server was taken off the bookmarks.

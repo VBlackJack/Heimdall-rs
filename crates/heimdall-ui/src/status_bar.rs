@@ -450,6 +450,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             Notice::TranscriptStarted(path) => {
                 fl!("ui-status-transcript-started", path = path.as_str())
             }
+            Notice::Cast(notice) => crate::cast_export::notice_text(notice),
             Notice::TranscriptStopped => fl!("ui-status-transcript-stopped"),
             Notice::TranscriptFailed(reason) => {
                 fl!("ui-status-transcript-failed", reason = reason.as_str())

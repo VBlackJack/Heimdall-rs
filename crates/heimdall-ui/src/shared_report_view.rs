@@ -21,7 +21,9 @@
 //! variable with no value, the names that are not their host's, the hosts filed twice.
 //! Read-only: there is a way out and nothing else to press.
 
-use heimdall_app::shared_report::{ImportReport, ReportCheck, ReportEntry, SkipReason};
+use heimdall_app::shared_report::{
+    Finding, ImportReport, ReportCheck, ReportEntry, Severity, SkipReason, count_by_severity,
+};
 use heimdall_app::shared_sessions::SourceState;
 use iced::widget::{Column, button, column, container, row, scrollable, text};
 use iced::{Element, Length, Theme};
@@ -38,14 +40,22 @@ const REPORT_WIDTH: f32 = 640.0;
 /// Tallest the list of findings grows before it scrolls.
 const LIST_HEIGHT: f32 = 360.0;
 
-/// The checks in the order a report lists them.
-const CHECKS: [ReportCheck; 5] = [
+/// The checks in the order a report lists them: the C# `SharedSessionReportCheck` order, the
+/// warnings first, then the information.
+const CHECKS: [ReportCheck; 6] = [
     ReportCheck::SkippedSession,
     ReportCheck::UnresolvedVariable,
+    ReportCheck::LikelyCopyError,
     ReportCheck::NameHostMismatch,
-    ReportCheck::GatewayOutlier,
     ReportCheck::DuplicateHost,
+    ReportCheck::GatewayOutlier,
 ];
+
+/// U+2060 WORD JOINER: no line break on either side, and nothing drawn. Put between the
+/// characters of a value the report shows, it keeps `[DAS]@bastion-01.example` on one line while
+/// the sentence around it wraps (the C# `KeepOnOneLine`). Display only: Copy, the CSV and the
+/// accessible text keep the plain value.
+const WORD_JOINER: char = '\u{2060}';
 
 /// The name of a check, without a count: the C# `CheckLabel`, used by the plain text and the
 /// CSV of a report.
@@ -54,6 +64,7 @@ pub fn check_label(check: ReportCheck) -> String {
     match check {
         ReportCheck::SkippedSession => fl!("ui-shared-report-check-skipped"),
         ReportCheck::UnresolvedVariable => fl!("ui-shared-report-check-unresolved"),
+        ReportCheck::LikelyCopyError => fl!("ui-shared-report-check-copy-error"),
         ReportCheck::NameHostMismatch => fl!("ui-shared-report-check-mismatch"),
         ReportCheck::GatewayOutlier => fl!("ui-shared-report-check-gateway-outlier"),
         ReportCheck::DuplicateHost => fl!("ui-shared-report-check-duplicate-host"),
@@ -62,25 +73,85 @@ pub fn check_label(check: ReportCheck) -> String {
 
 /// The checks in the order a report lists them.
 #[must_use]
-pub fn checks() -> [ReportCheck; 5] {
+pub fn checks() -> [ReportCheck; 6] {
     CHECKS
 }
 
-/// The title of a section of findings, with how many it holds.
+/// The name of a severity: the C# `SeverityLabel`.
 #[must_use]
-pub fn check_title(check: ReportCheck, count: usize) -> String {
-    match check {
-        ReportCheck::SkippedSession => fl!("ui-shared-report-skipped", count = count),
-        ReportCheck::UnresolvedVariable => fl!("ui-shared-report-unresolved", count = count),
-        ReportCheck::NameHostMismatch => fl!("ui-shared-report-mismatch", count = count),
-        ReportCheck::GatewayOutlier => fl!("ui-shared-report-gateway-outlier", count = count),
-        ReportCheck::DuplicateHost => fl!("ui-shared-report-duplicate-host", count = count),
+pub fn severity_label(severity: Severity) -> String {
+    match severity {
+        Severity::Warning => fl!("ui-shared-report-severity-warning"),
+        Severity::Info => fl!("ui-shared-report-severity-info"),
     }
 }
 
-/// What a finding says, after the session it is about.
+/// The heading of the findings of `check`, with their severity and number: the C#
+/// `GroupHeader`.
+#[must_use]
+pub fn group_header(check: ReportCheck, count: usize) -> String {
+    fl!(
+        "ui-shared-report-group-header",
+        check = check_label(check),
+        severity = severity_label(check.severity()),
+        count = count
+    )
+}
+
+/// "2 warnings, 7 info": the total of a report by severity, each worded by its number. It
+/// counts findings as shown, so a variable used by 79 sessions is one.
+#[must_use]
+pub fn total_text(findings: &[Finding]) -> String {
+    fl!(
+        "ui-shared-report-total",
+        warnings = fl!(
+            "ui-shared-report-warning-count",
+            count = count_by_severity(findings, Severity::Warning)
+        ),
+        info = fl!(
+            "ui-shared-report-info-count",
+            count = count_by_severity(findings, Severity::Info)
+        )
+    )
+}
+
+/// `value` with a word joiner between its characters, so a line never breaks inside it; a
+/// value with a space is left as it is, since it is not one token.
+#[must_use]
+pub fn keep_on_one_line(value: &str) -> String {
+    if value.chars().count() < 2 || value.chars().any(char::is_whitespace) {
+        return value.to_owned();
+    }
+    let mut joined = String::with_capacity(value.len() * 2);
+    for (at, c) in value.chars().enumerate() {
+        if at > 0 {
+            joined.push(WORD_JOINER);
+        }
+        joined.push(c);
+    }
+    joined
+}
+
+/// What an entry says, after the session it is about.
 #[must_use]
 pub fn entry_text(entry: &ReportEntry) -> String {
+    say(entry, 1, &str::to_owned)
+}
+
+/// What a finding says: [`entry_text`], with the number of sessions a folded finding covers.
+#[must_use]
+pub fn finding_text(finding: &Finding) -> String {
+    say(&finding.entry, finding.sessions.len(), &str::to_owned)
+}
+
+/// [`finding_text`] for the screen: each host, gateway and variable kept on one line.
+#[must_use]
+pub fn finding_display_text(finding: &Finding) -> String {
+    say(&finding.entry, finding.sessions.len(), &keep_on_one_line)
+}
+
+/// What `entry` says about `count` sessions, `token` applied to each value the file gives.
+fn say(entry: &ReportEntry, count: usize, token: &dyn Fn(&str) -> String) -> String {
     match entry.check {
         ReportCheck::SkippedSession => match entry.reason {
             Some(SkipReason::OtherProtocol) => {
@@ -94,7 +165,7 @@ pub fn entry_text(entry: &ReportEntry) -> String {
             Some(SkipReason::InvalidHost) => {
                 fl!(
                     "ui-shared-report-reason-invalid-host",
-                    host = entry.detail.as_str()
+                    host = token(&entry.detail)
                 )
             }
             Some(SkipReason::DuplicateSession) => fl!("ui-shared-report-reason-duplicate-session"),
@@ -102,34 +173,31 @@ pub fn entry_text(entry: &ReportEntry) -> String {
             Some(SkipReason::InvalidGateway) => {
                 fl!(
                     "ui-shared-report-reason-invalid-gateway",
-                    host = entry.detail.as_str()
+                    host = token(&entry.detail)
                 )
             }
             Some(SkipReason::JumpHostNotSupported) => {
                 fl!(
                     "ui-shared-report-reason-jump-host",
-                    host = entry.detail.as_str()
+                    host = token(&entry.detail)
                 )
             }
             Some(SkipReason::ProxyNotSupported) if entry.detail.is_empty() => {
                 fl!("ui-shared-report-reason-proxy-no-host")
             }
             Some(SkipReason::ProxyNotSupported) => {
-                fl!(
-                    "ui-shared-report-reason-proxy",
-                    host = entry.detail.as_str()
-                )
+                fl!("ui-shared-report-reason-proxy", host = token(&entry.detail))
             }
             Some(SkipReason::RdGatewayNotSupported) => {
                 fl!(
                     "ui-shared-report-reason-rd-gateway",
-                    host = entry.detail.as_str()
+                    host = token(&entry.detail)
                 )
             }
             Some(SkipReason::InvalidRdGateway) => {
                 fl!(
                     "ui-shared-report-reason-invalid-rd-gateway",
-                    host = entry.detail.as_str()
+                    host = token(&entry.detail)
                 )
             }
             None => String::new(),
@@ -137,43 +205,79 @@ pub fn entry_text(entry: &ReportEntry) -> String {
         ReportCheck::UnresolvedVariable => {
             fl!(
                 "ui-shared-report-detail-unresolved",
-                name = entry.detail.as_str()
+                name = token(&entry.detail),
+                count = count
             )
         }
+        ReportCheck::LikelyCopyError => fl!(
+            "ui-shared-report-detail-copy-error",
+            name = token(&entry.session),
+            host = token(&entry.detail),
+            other = token(&entry.context)
+        ),
         ReportCheck::NameHostMismatch => {
             fl!(
                 "ui-shared-report-detail-mismatch",
-                host = entry.detail.as_str()
+                host = token(&entry.detail)
             )
         }
         ReportCheck::GatewayOutlier => fl!(
             "ui-shared-report-detail-gateway-outlier",
-            route = route_label(&entry.detail),
-            usual = route_label(&entry.context)
+            route = route_label(&entry.detail, token),
+            usual = route_label(&entry.context, token)
         ),
         ReportCheck::DuplicateHost => fl!(
             "ui-shared-report-detail-duplicate-host",
-            host = entry.detail.as_str(),
-            others = entry.context.as_str()
+            host = token(&entry.detail),
+            others = token(&entry.context)
         ),
     }
 }
 
 /// A route as the report says it: the gateway's name, or that there is none.
-pub(crate) fn route_label(route: &str) -> String {
+fn route_label(route: &str, token: &dyn Fn(&str) -> String) -> String {
     if route.is_empty() {
         fl!("ui-shared-report-route-direct")
     } else {
-        route.to_owned()
+        token(route)
+    }
+}
+
+/// The folder column of a finding: its folder, or a word for several when the sessions it
+/// covers sit in different folders; empty at the top of the file (callers name it).
+pub(crate) fn finding_folder(finding: &Finding) -> String {
+    let several = finding.sessions.iter().any(|session| {
+        !session
+            .folder
+            .eq_ignore_ascii_case(&finding.sessions[0].folder)
+    });
+    if several {
+        fl!("ui-shared-report-several-folders")
+    } else {
+        finding.entry.folder.clone()
+    }
+}
+
+/// The session column of a finding: the session's name, or how many sessions it covers when
+/// there are several.
+pub(crate) fn finding_session(finding: &Finding) -> String {
+    if finding.sessions.len() > 1 {
+        fl!(
+            "ui-shared-report-session-count",
+            count = finding.sessions.len()
+        )
+    } else {
+        finding.entry.session.clone()
     }
 }
 
 /// The session a finding is about, with its folder.
-fn entry_session(entry: &ReportEntry) -> String {
-    if entry.folder.is_empty() {
-        entry.session.clone()
+fn finding_label(finding: &Finding) -> String {
+    let (folder, session) = (finding_folder(finding), finding_session(finding));
+    if folder.is_empty() {
+        session
     } else {
-        format!("{} / {}", entry.folder, entry.session)
+        format!("{folder} / {session}")
     }
 }
 
@@ -194,22 +298,23 @@ pub fn layer<'a>(
             text::secondary
         }));
     }
+    let grouped = report.grouped();
+    summary = summary.push(text(total_text(&grouped)).size(font_size::CAPTION));
     let mut list = Column::new().spacing(spacing::SM);
     for check in CHECKS {
-        let entries: Vec<&ReportEntry> = report
-            .entries
+        let findings: Vec<&Finding> = grouped
             .iter()
-            .filter(|entry| entry.check == check)
+            .filter(|finding| finding.entry.check == check)
             .collect();
-        if entries.is_empty() {
+        if findings.is_empty() {
             continue;
         }
-        list = list.push(text(check_title(check, entries.len())).size(font_size::BODY));
-        for entry in entries {
+        list = list.push(text(group_header(check, findings.len())).size(font_size::BODY));
+        for finding in findings {
             list = list.push(
                 column![
-                    text(entry_session(entry)).size(font_size::CAPTION),
-                    text(entry_text(entry))
+                    text(finding_label(finding)).size(font_size::CAPTION),
+                    text(finding_display_text(finding))
                         .size(font_size::CAPTION)
                         .style(text::secondary),
                 ]
@@ -286,15 +391,101 @@ mod tests {
         }
     }
 
+    fn finding(entries: Vec<ReportEntry>) -> Finding {
+        ImportReport { entries }.grouped().remove(0)
+    }
+
     #[test]
     fn a_finding_names_its_session_with_its_folder() {
         assert_eq!(
-            entry_session(&entry(ReportCheck::NameHostMismatch, None, "h")),
+            finding_label(&finding(vec![entry(
+                ReportCheck::NameHostMismatch,
+                None,
+                "h"
+            )])),
             "Prod / web01"
         );
         let mut at_root = entry(ReportCheck::NameHostMismatch, None, "h");
         at_root.folder.clear();
-        assert_eq!(entry_session(&at_root), "web01");
+        assert_eq!(finding_label(&finding(vec![at_root])), "web01");
+    }
+
+    #[test]
+    fn a_finding_about_several_sessions_says_how_many_and_where() {
+        let mut other = entry(ReportCheck::UnresolvedVariable, None, "DAS");
+        other.session = "web02".to_owned();
+        let same_folder = finding(vec![
+            entry(ReportCheck::UnresolvedVariable, None, "DAS"),
+            other.clone(),
+        ]);
+        assert_eq!(finding_label(&same_folder), "Prod / 2 sessions");
+        other.folder = "Lab".to_owned();
+        let several = finding(vec![
+            entry(ReportCheck::UnresolvedVariable, None, "DAS"),
+            other,
+        ]);
+        assert_eq!(finding_label(&several), "(several folders) / 2 sessions");
+        let said = finding_text(&several);
+        assert!(
+            said.contains("[DAS]") && said.contains("2 sessions"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_copy_error_names_the_session_the_host_and_the_other_session() {
+        let mut copy = entry(ReportCheck::LikelyCopyError, None, "db01.example.com");
+        copy.session = "db01-bis".to_owned();
+        copy.context = "db01".to_owned();
+        let said = entry_text(&copy);
+        assert_eq!(
+            said,
+            "Named db01-bis but reaches db01.example.com, which is session db01 in this folder: likely copy error."
+        );
+        let said = entry_text(&entry(ReportCheck::DuplicateHost, None, "app02"));
+        assert_eq!(said, "Reaches app02, same host as session db.");
+    }
+
+    #[test]
+    fn a_host_and_a_gateway_stay_on_one_line_on_screen_only() {
+        let joined = keep_on_one_line("[DAS]@bastion");
+        assert_eq!(joined.chars().filter(|c| *c == WORD_JOINER).count(), 12);
+        assert_eq!(joined.replace(WORD_JOINER, ""), "[DAS]@bastion");
+        assert_eq!(keep_on_one_line("a b"), "a b", "not one token");
+        assert_eq!(keep_on_one_line("x"), "x");
+        let gateway = finding(vec![entry(
+            ReportCheck::GatewayOutlier,
+            None,
+            "[DAS]@bastion",
+        )]);
+        assert!(finding_display_text(&gateway).contains(WORD_JOINER));
+        assert!(!finding_text(&gateway).contains(WORD_JOINER));
+        assert!(finding_text(&gateway).contains("[DAS]@bastion"));
+    }
+
+    #[test]
+    fn the_total_counts_warnings_and_info_apart() {
+        let info_only = ImportReport {
+            entries: vec![entry(ReportCheck::GatewayOutlier, None, "g")],
+        };
+        assert_eq!(total_text(&info_only.grouped()), "0 warnings, 1 info");
+        let mixed = ImportReport {
+            entries: vec![
+                entry(ReportCheck::NameHostMismatch, None, "h"),
+                entry(ReportCheck::GatewayOutlier, None, "g"),
+                entry(ReportCheck::GatewayOutlier, None, "g"),
+            ],
+        };
+        assert_eq!(total_text(&mixed.grouped()), "1 warning, 2 info");
+        assert_eq!(
+            group_header(ReportCheck::GatewayOutlier, 2),
+            "Gateway outliers (Info): 2"
+        );
+        assert_eq!(
+            group_header(ReportCheck::LikelyCopyError, 1),
+            "Likely copy errors (Warning): 1"
+        );
+        assert_eq!(checks().len(), 6);
     }
 
     #[test]
@@ -360,7 +551,7 @@ mod tests {
             assert!(!entry_text(&entry(ReportCheck::SkippedSession, Some(reason), "x")).is_empty());
         }
         for check in CHECKS {
-            assert!(check_title(check, 2).contains('2'));
+            assert!(group_header(check, 2).contains('2'));
         }
     }
 }

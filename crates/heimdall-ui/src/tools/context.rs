@@ -41,8 +41,8 @@ use super::{
     DnsSecMessage, FirewallTesterMessage, HashMessage, HmacMessage, HttpHeadersMessage,
     IpConverterMessage, JsonMessage, JwtMessage, LogViewerMessage, NetworkCartographyMessage,
     PingMessage, PortScanMessage, RegexMessage, SmbMessage, SnmpWalkerMessage, SshConfigMessage,
-    SshField, SubnetMessage, TcpPingMessage, TcpTracerouteMessage, TlsAuditMessage, ToolMessage,
-    UrlMessage, WhoisMessage, WolMessage,
+    SshField, SshServerAuditMessage, SubnetMessage, TcpPingMessage, TcpTracerouteMessage,
+    TlsAuditMessage, ToolMessage, UrlMessage, WhoisMessage, WolMessage,
 };
 use crate::i18n::fl;
 
@@ -57,8 +57,9 @@ const IMPLICIT_HTTP_PORTS: [u16; 2] = [80, 443];
 pub fn inherited_context(app: &App, tool: ToolId) -> ToolContext {
     // The command library is no network tool, but it belongs to the session it is opened
     // from, as the C# `WithSessionProfile` fills it: that session's host (when it is one a
-    // tool could be typed), user and platform.
-    if tool == ToolId::CmdLib {
+    // tool could be typed), user and platform. The authorized_keys manager works on that
+    // session too: its tab is how the tool finds the connection.
+    if matches!(tool, ToolId::CmdLib | ToolId::AuthorizedKeys) {
         return app
             .session_context()
             .map(|context| ToolContext {
@@ -174,6 +175,17 @@ pub(super) fn messages(tool: ToolId, context: &ToolContext) -> Vec<ToolMessage> 
                 })
                 .unwrap_or_default()
         }
+        ToolId::SshServerAudit => endpoint(context)
+            .map(|(h, port)| {
+                let mut told = vec![ToolMessage::SshServerAudit(
+                    SshServerAuditMessage::HostChanged(h),
+                )];
+                told.extend(port.map(|p| {
+                    ToolMessage::SshServerAudit(SshServerAuditMessage::PortChanged(p.to_string()))
+                }));
+                told
+            })
+            .unwrap_or_default(),
         ToolId::TcpPing => endpoint(context)
             .map(|(h, port)| {
                 let mut told = vec![ToolMessage::TcpPing(TcpPingMessage::HostChanged(h))];
@@ -396,7 +408,7 @@ mod tests {
     /// The tools that reach a host, list hosts to reach, or compute on an address.
     /// `DefaultCreds` is list-only (owner decision 2026-10-17, item 10): it never
     /// reaches a host, so it is not one of these.
-    const HOST_TOOLS: [ToolId; 20] = [
+    const HOST_TOOLS: [ToolId; 21] = [
         ToolId::Ping,
         ToolId::Dns,
         ToolId::Cert,
@@ -412,6 +424,7 @@ mod tests {
         ToolId::WakeOnLan,
         ToolId::DnsBatch,
         ToolId::TlsAudit,
+        ToolId::SshServerAudit,
         ToolId::DnsSec,
         ToolId::Smb,
         ToolId::SshConfig,
@@ -420,7 +433,7 @@ mod tests {
     ];
 
     /// The tools that reach a host and so check it as typed.
-    const NETWORK_TOOLS: [ToolId; 18] = [
+    const NETWORK_TOOLS: [ToolId; 19] = [
         ToolId::Ping,
         ToolId::Dns,
         ToolId::Cert,
@@ -436,6 +449,7 @@ mod tests {
         ToolId::WakeOnLan,
         ToolId::DnsBatch,
         ToolId::TlsAudit,
+        ToolId::SshServerAudit,
         ToolId::DnsSec,
         ToolId::Smb,
         ToolId::SshConfig,
@@ -549,6 +563,11 @@ mod tests {
             (ToolId::DnsBatch, on(HOST, None), &[HOST]),
             (ToolId::TlsAudit, on(HOST, Some(8443)), &[HOST, "8443"]),
             (ToolId::TlsAudit, argument("[::1]:993"), &["\"::1\"", "993"]),
+            (
+                ToolId::SshServerAudit,
+                on(HOST, Some(2222)),
+                &[HOST, "2222"],
+            ),
             (ToolId::DnsSec, argument("probe.lab"), &["probe.lab"]),
             (ToolId::Smb, on(HOST, None), &[HOST]),
             (ToolId::SshConfig, on(HOST, Some(2222)), &[HOST, "2222"]),

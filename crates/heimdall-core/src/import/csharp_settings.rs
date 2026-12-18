@@ -50,12 +50,13 @@ use crate::credential_provider::{MAX_TIMEOUT, MIN_TIMEOUT, ProviderKind};
 use crate::profile::{ColorDepth, RESOLUTION_PRESETS, RdpMode, SshMode};
 use crate::settings::{
     Accent, AgentPreference, AppTheme, BroadcastScope, ColorScheme, ExecutionPolicy, Language,
-    RDP_DEFAULT_HEIGHT_DEFAULT, RDP_DEFAULT_WIDTH_DEFAULT, Settings, anti_idle_interval_accepted,
-    auto_lock_idle_minutes_accepted, default_mobaxterm_variables, file_share_port_accepted,
-    max_sessions_accepted, rdp_auto_reconnect_attempts_accepted, rdp_default_resolution_accepted,
+    RDP_DEFAULT_HEIGHT_DEFAULT, RDP_DEFAULT_WIDTH_DEFAULT, SFTP_COMPANION_WIDTH_DEFAULT, Settings,
+    SftpBrowser, anti_idle_interval_accepted, auto_lock_idle_minutes_accepted,
+    default_mobaxterm_variables, file_share_port_accepted, max_sessions_accepted,
+    rdp_auto_reconnect_attempts_accepted, rdp_default_resolution_accepted,
     rdp_keep_alive_interval_accepted, rdp_resize_enable_delay_accepted,
     reachability_interval_accepted, reachability_probes_accepted, reachability_timeout_accepted,
-    reconnect_delay_accepted, session_log_retention_days_accepted,
+    reconnect_delay_accepted, session_log_retention_days_accepted, sftp_companion_width_accepted,
     ssh_auto_reconnect_attempts_accepted, ssh_keep_alive_interval_accepted,
     ssh_tmout_reset_interval_accepted, terminal_font_size_accepted, update_interval_accepted,
     windows_hello_grace_minutes_accepted, windows_hello_vault_max_days_accepted,
@@ -325,6 +326,24 @@ fn number(value: &Value, default: i64, accepted: fn(u32) -> bool, field: &mut u3
             None => Read::Invalid,
         },
     }
+}
+
+/// The C# `SftpCompanionWidthPercent`, laid over `browser` when it is in the C# range and not
+/// the C# default.
+fn sftp_companion_width(value: &Value, browser: &mut SftpBrowser) -> Read {
+    let mut percent = u32::from(SFTP_COMPANION_WIDTH_DEFAULT);
+    let read = number(
+        value,
+        i64::from(SFTP_COMPANION_WIDTH_DEFAULT),
+        sftp_companion_width_accepted,
+        &mut percent,
+    );
+    if matches!(read, Read::Set)
+        && let Ok(percent) = u8::try_from(percent)
+    {
+        browser.companion_width_percent = percent;
+    }
+    read
 }
 
 /// A C# choice among `options`, by name without case, laid over `field` unless it is
@@ -1039,6 +1058,11 @@ fn preferences_table() -> Vec<Preference> {
                 &mut settings.sftp_browser.follow_ssh_directory
             ),
             sftp_browser.follow_ssh_directory
+        ),
+        preference!(
+            "SftpCompanionWidthPercent",
+            |value, settings| sftp_companion_width(value, &mut settings.sftp_browser),
+            sftp_browser.companion_width_percent
         ),
         preference!(
             "ExternalEditorPath",
