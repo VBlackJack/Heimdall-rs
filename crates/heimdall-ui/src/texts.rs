@@ -865,6 +865,114 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
+/// The family of a file or folder failure, as far as the user can act on it
+/// (`FileFailureKind`, `FileFailureText.cs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileFailure {
+    DiskFull,
+    AccessDenied,
+    InUse,
+    NotFound,
+    InvalidName,
+    AlreadyExists,
+    NetworkUnavailable,
+    Other,
+}
+
+/// Win32 error codes of `FileFailureText.cs`, read only on Windows.
+#[cfg(windows)]
+mod win32 {
+    pub const NOT_FOUND: [i32; 2] = [2, 3];
+    pub const INVALID_NAME: [i32; 3] = [123, 161, 206];
+    pub const ACCESS_DENIED: [i32; 2] = [5, 19];
+    pub const DISK_FULL: [i32; 2] = [112, 39];
+    pub const IN_USE: [i32; 2] = [32, 33];
+    pub const ALREADY_EXISTS: [i32; 2] = [80, 183];
+    pub const NETWORK_UNAVAILABLE: [i32; 6] = [51, 53, 59, 64, 67, 1231];
+}
+
+impl FileFailure {
+    /// The family of `error`, told by its system code on Windows, else by its kind, never by
+    /// its text. The code comes first: the kind of a network path error such as 53 or 67 is
+    /// only "not found" or "other".
+    #[must_use]
+    pub fn of(error: &std::io::Error) -> Self {
+        use std::io::ErrorKind;
+        #[cfg(windows)]
+        if let Some(code) = error.raw_os_error() {
+            let among = |codes: &[i32]| codes.contains(&code);
+            if among(&win32::NETWORK_UNAVAILABLE) {
+                return Self::NetworkUnavailable;
+            } else if among(&win32::NOT_FOUND) {
+                return Self::NotFound;
+            } else if among(&win32::INVALID_NAME) {
+                return Self::InvalidName;
+            } else if among(&win32::ACCESS_DENIED) {
+                return Self::AccessDenied;
+            } else if among(&win32::DISK_FULL) {
+                return Self::DiskFull;
+            } else if among(&win32::IN_USE) {
+                return Self::InUse;
+            } else if among(&win32::ALREADY_EXISTS) {
+                return Self::AlreadyExists;
+            }
+        }
+        match error.kind() {
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Self::DiskFull,
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => Self::AccessDenied,
+            ErrorKind::ResourceBusy | ErrorKind::ExecutableFileBusy => Self::InUse,
+            ErrorKind::NotFound => Self::NotFound,
+            ErrorKind::InvalidFilename => Self::InvalidName,
+            ErrorKind::AlreadyExists => Self::AlreadyExists,
+            ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => {
+                Self::NetworkUnavailable
+            }
+            _ => Self::Other,
+        }
+    }
+
+    /// As [`Self::of`] where the storage refuses a name with an invalid-input error, as the
+    /// C# `argumentMeansInvalidName` says for the notes.
+    #[must_use]
+    pub fn of_named(error: &std::io::Error) -> Self {
+        match Self::of(error) {
+            Self::Other if error.kind() == std::io::ErrorKind::InvalidInput => Self::InvalidName,
+            family => family,
+        }
+    }
+}
+
+/// The sentence a toolbox status line shows when a file operation fails: the family of the
+/// failure in the user's language, never the system's own text, which can name a folder
+/// under the user profile (`FileFailureText.Describe`). A failure of no known family says
+/// its system error number, as the C# says its type and `HResult`.
+#[must_use]
+pub fn file_failure(error: &std::io::Error) -> String {
+    describe_failure(FileFailure::of(error), error)
+}
+
+/// As [`file_failure`] for a failure that can come from a name the storage refuses.
+#[must_use]
+pub fn file_failure_named(error: &std::io::Error) -> String {
+    describe_failure(FileFailure::of_named(error), error)
+}
+
+fn describe_failure(family: FileFailure, error: &std::io::Error) -> String {
+    match family {
+        FileFailure::DiskFull => fl!("ui-tool-file-failure-disk-full"),
+        FileFailure::AccessDenied => fl!("ui-tool-file-failure-access-denied"),
+        FileFailure::InUse => fl!("ui-tool-file-failure-in-use"),
+        FileFailure::NotFound => fl!("ui-tool-file-failure-not-found"),
+        FileFailure::InvalidName => fl!("ui-tool-file-failure-invalid-name"),
+        FileFailure::AlreadyExists => fl!("ui-tool-file-failure-already-exists"),
+        FileFailure::NetworkUnavailable => fl!("ui-tool-file-failure-network"),
+        FileFailure::Other => match error.raw_os_error() {
+            Some(code) => fl!("ui-tool-file-failure-other-code", code = code),
+            None => fl!("ui-tool-file-failure-other"),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use heimdall_app::{KeyProblem, UiError};
@@ -873,7 +981,10 @@ mod tests {
 
     use heimdall_core::import::trust::{PathField, TrustSwitch};
 
-    use super::{error, path_field, skip_reason, trust_switch, trust_switches};
+    use super::{
+        FileFailure, error, file_failure, file_failure_named, path_field, skip_reason,
+        trust_switch, trust_switches,
+    };
 
     #[test]
     fn a_gateway_s_refusal_says_what_the_agents_offered_as_the_csharp() {
@@ -1177,5 +1288,65 @@ mod tests {
             reason: heimdall_files::LocalNameError::Forbidden(':'),
         });
         assert!(text.contains("C:x") && text.contains("\":\""), "{text}");
+    }
+
+    #[test]
+    fn a_file_failure_is_told_by_its_kind_and_never_shows_the_system_text() {
+        use std::io::{Error, ErrorKind};
+        for (kind, family) in [
+            (ErrorKind::StorageFull, FileFailure::DiskFull),
+            (ErrorKind::PermissionDenied, FileFailure::AccessDenied),
+            (ErrorKind::ResourceBusy, FileFailure::InUse),
+            (ErrorKind::NotFound, FileFailure::NotFound),
+            (ErrorKind::InvalidFilename, FileFailure::InvalidName),
+            (ErrorKind::AlreadyExists, FileFailure::AlreadyExists),
+            (
+                ErrorKind::NetworkUnreachable,
+                FileFailure::NetworkUnavailable,
+            ),
+            (ErrorKind::BrokenPipe, FileFailure::Other),
+        ] {
+            assert_eq!(FileFailure::of(&Error::from(kind)), family, "{kind:?}");
+        }
+        let secret = r"C:\Users\jdoe\AppData\notes\a.md";
+        let shown = file_failure(&Error::other(format!("cannot open {secret}")));
+        assert!(
+            !shown.contains("jdoe") && !shown.contains("cannot open"),
+            "{shown}"
+        );
+        assert!(!shown.is_empty());
+    }
+    #[test]
+    fn an_unknown_failure_says_its_system_number_and_never_its_text() {
+        let shown = file_failure(&std::io::Error::from_raw_os_error(9_999_999));
+        assert!(shown.contains("9999999"), "{shown}");
+        let shown = file_failure(&std::io::Error::other("cannot open /home/jdoe/a"));
+        assert!(!shown.contains("jdoe"), "{shown}");
+    }
+
+    #[test]
+    fn a_name_the_storage_refuses_is_an_invalid_name_where_the_caller_says_so() {
+        use std::io::{Error, ErrorKind};
+        let refused = Error::from(ErrorKind::InvalidInput);
+        assert_eq!(FileFailure::of(&refused), FileFailure::Other);
+        assert_eq!(FileFailure::of_named(&refused), FileFailure::InvalidName);
+        assert_ne!(file_failure_named(&refused), file_failure(&refused));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_network_path_error_is_told_by_its_code_before_its_kind() {
+        use std::io::Error;
+        for code in [53, 67, 1231] {
+            assert_eq!(
+                FileFailure::of(&Error::from_raw_os_error(code)),
+                FileFailure::NetworkUnavailable,
+                "{code}"
+            );
+        }
+        assert_eq!(
+            FileFailure::of(&Error::from_raw_os_error(32)),
+            FileFailure::InUse
+        );
     }
 }
