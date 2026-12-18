@@ -32,19 +32,20 @@
 use std::time::Duration;
 
 use heimdall_app::TabId;
-use heimdall_app::net_tools::connect_routed;
 use heimdall_app::tool_route::ToolRoute;
 use heimdall_core::tools::tls_audit::{
-    self, CipherStrength, KNOWN_TLS12_CIPHER_SUITES, PROTOCOL_DEFINITIONS, TlsAuditResult,
-    TlsCertificateSummary, TlsCipherInfo, TlsFinding, TlsFindingKind, TlsFindingSeverity, TlsGrade,
-    TlsProtocol, TlsProtocolRating, TlsProtocolTestResult,
+    self, CipherStrength, KNOWN_TLS12_CIPHER_SUITES, PROTOCOL_DEFINITIONS, SuiteVerdict,
+    Tls12SuiteLoop, TlsAuditResult, TlsCertificateSummary, TlsCipherInfo, TlsFinding,
+    TlsFindingKind, TlsFindingSeverity, TlsGrade, TlsProbeStatus, TlsProtocol, TlsProtocolRating,
+    TlsProtocolTestResult,
 };
-use heimdall_ssh::socks::Opener;
-use heimdall_ssh::tool_route::ToolGateway;
 use iced::futures::SinkExt as _;
 use iced::widget::{column, container, progress_bar, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Task, Theme};
 
+use super::tls_probe::{
+    self, chosen_suite, probe_handshake_flight, probe_hello, probe_weak_suites,
+};
 use super::{CopySlot, ToolMessage, ToolPane, key_parts};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -359,22 +360,19 @@ impl TlsAuditPane {
             text(format!("{}: {}", fl!("ui-tool-tlsaudit-grade"), grade_str))
                 .size(font_size::SUBTITLE)
                 .font(styles::SEMIBOLD)
-                .style(move |t: &Theme| {
-                    let palette = t.extended_palette();
-                    match grade {
-                        TlsGrade::APlus | TlsGrade::A => text::Style {
-                            color: Some(styles::success_text_color(t)),
-                        },
-                        TlsGrade::B | TlsGrade::C => text::Style {
-                            color: Some(styles::warning_text_color(t)),
-                        },
-                        TlsGrade::D | TlsGrade::F => text::Style {
-                            color: Some(styles::error_text_color(t)),
-                        },
-                        TlsGrade::T => text::Style {
-                            color: Some(palette.secondary.base.color),
-                        },
-                    }
+                .style(move |t: &Theme| match grade {
+                    TlsGrade::APlus | TlsGrade::A => text::Style {
+                        color: Some(styles::success_text_color(t)),
+                    },
+                    TlsGrade::B | TlsGrade::C => text::Style {
+                        color: Some(styles::warning_text_color(t)),
+                    },
+                    TlsGrade::D | TlsGrade::F => text::Style {
+                        color: Some(styles::error_text_color(t)),
+                    },
+                    TlsGrade::T => text::Style {
+                        color: Some(styles::neutral_badge(t).text),
+                    },
                 }),
         )
         .padding([8.0, 16.0])
@@ -388,7 +386,10 @@ impl TlsAuditPane {
                     (palette.warning.weak.color, palette.warning.base.color)
                 }
                 TlsGrade::D | TlsGrade::F => (palette.danger.weak.color, palette.danger.base.color),
-                TlsGrade::T => (palette.secondary.weak.color, palette.secondary.base.color),
+                TlsGrade::T => {
+                    let neutral = styles::neutral_badge(t);
+                    (neutral.fill, neutral.border)
+                }
             };
             container::Style {
                 background: Some(Background::Color(bg)),
@@ -413,15 +414,15 @@ impl TlsAuditPane {
             .spacing(spacing::SM);
 
         for p in protocols {
-            let status_text = if p.supported {
-                fl!("ui-tool-tlsaudit-supported")
-            } else {
-                fl!("ui-tool-tlsaudit-not-supported")
-            };
+            let status_text = status_label(p.status);
 
-            let is_good = match p.rating {
-                TlsProtocolRating::Strong => p.supported,
-                TlsProtocolRating::Weak | TlsProtocolRating::Critical => !p.supported,
+            // Not tested is neither good nor bad: nothing is said of the version.
+            let verdict = match (p.status, p.rating) {
+                (TlsProbeStatus::NotTested, _) => None,
+                (status, TlsProtocolRating::Strong) => Some(status == TlsProbeStatus::Supported),
+                (status, TlsProtocolRating::Weak | TlsProtocolRating::Critical) => {
+                    Some(status != TlsProbeStatus::Supported)
+                }
             };
 
             let badge = container(
@@ -429,20 +430,23 @@ impl TlsAuditPane {
                     .size(font_size::CAPTION)
                     .font(styles::SEMIBOLD)
                     .style(move |t: &Theme| text::Style {
-                        color: Some(if is_good {
-                            styles::success_text_color(t)
-                        } else {
-                            styles::error_text_color(t)
+                        color: Some(match verdict {
+                            Some(true) => styles::success_text_color(t),
+                            Some(false) => styles::error_text_color(t),
+                            None => styles::neutral_badge(t).text,
                         }),
                     }),
             )
             .padding([2.0, 8.0])
             .style(move |t: &Theme| {
                 let palette = t.extended_palette();
-                let (bg, border_color) = if is_good {
-                    (palette.success.weak.color, palette.success.base.color)
-                } else {
-                    (palette.danger.weak.color, palette.danger.base.color)
+                let (bg, border_color) = match verdict {
+                    Some(true) => (palette.success.weak.color, palette.success.base.color),
+                    Some(false) => (palette.danger.weak.color, palette.danger.base.color),
+                    None => {
+                        let neutral = styles::neutral_badge(t);
+                        (neutral.fill, neutral.border)
+                    }
                 };
                 container::Style {
                     background: Some(Background::Color(bg)),
@@ -641,6 +645,8 @@ fn finding_message(kind: &TlsFindingKind) -> String {
         TlsFindingKind::Tls10Supported => fl!("ui-tool-tlsaudit-finding-tls10"),
         TlsFindingKind::Tls11Supported => fl!("ui-tool-tlsaudit-finding-tls11"),
         TlsFindingKind::NoTls13 => fl!("ui-tool-tlsaudit-finding-no-tls13"),
+        TlsFindingKind::Tls13NotTested => fl!("ui-tool-tlsaudit-finding-tls13-not-tested"),
+        TlsFindingKind::CiphersNotTested => fl!("ui-tool-tlsaudit-finding-ciphers-not-tested"),
         TlsFindingKind::WeakCipher(suite) => {
             fl!(
                 "ui-tool-tlsaudit-finding-weak-cipher",
@@ -649,6 +655,15 @@ fn finding_message(kind: &TlsFindingKind) -> String {
         }
         TlsFindingKind::NoPfs => fl!("ui-tool-tlsaudit-finding-no-pfs"),
         TlsFindingKind::AllGood => fl!("ui-tool-tlsaudit-finding-all-good"),
+    }
+}
+
+/// The localized word for a probe status.
+fn status_label(status: TlsProbeStatus) -> String {
+    match status {
+        TlsProbeStatus::Supported => fl!("ui-tool-tlsaudit-supported"),
+        TlsProbeStatus::NotSupported => fl!("ui-tool-tlsaudit-not-supported"),
+        TlsProbeStatus::NotTested => fl!("ui-tool-tlsaudit-not-tested"),
     }
 }
 
@@ -670,11 +685,7 @@ fn format_report_text(host: &str, port: u16, res: &TlsAuditResult) -> String {
     sb.push_str(&fl!("ui-tool-tlsaudit-report-protocols"));
     sb.push('\n');
     for proto in &res.protocols {
-        let status = if proto.supported {
-            fl!("ui-tool-tlsaudit-supported")
-        } else {
-            fl!("ui-tool-tlsaudit-not-supported")
-        };
+        let status = status_label(proto.status);
         sb.push_str(&format!("  {}: {}\n", proto.name, status));
     }
     sb.push('\n');
@@ -762,14 +773,16 @@ fn audit_stream(
             None => None,
         };
         let gateway = gateway.as_ref();
-        let total_steps = (PROTOCOL_DEFINITIONS.len() + KNOWN_TLS12_CIPHER_SUITES.len() + 1) as f32;
+        // The protocols, the 19 suites, the weak suites and the certificate.
+        let total_steps = (PROTOCOL_DEFINITIONS.len() + KNOWN_TLS12_CIPHER_SUITES.len() + 2) as f32;
         let mut current_step = 0.0f32;
 
-        let mut protocol_results = Vec::with_capacity(PROTOCOL_DEFINITIONS.len());
+        let mut outcomes = Vec::with_capacity(PROTOCOL_DEFINITIONS.len());
         let mut any_connected = false;
         let mut last_error = String::new();
 
-        // 1. Probe protocols
+        // 1. Probe protocols. The verdicts are read once all are made: a reset is a refusal
+        // only when the same host has answered another probe.
         for proto in PROTOCOL_DEFINITIONS {
             current_step += 1.0;
             let percent = current_step / total_steps;
@@ -778,37 +791,21 @@ fn audit_stream(
                 .send(TlsAuditMessage::Progress(audit_id, percent, desc))
                 .await;
 
-            let ciphers: &[u16] = match proto {
-                TlsProtocol::Ssl3 => &[0x000A, 0x0005, 0x0004],
-                TlsProtocol::Tls13 => &[0x1301, 0x1302, 0x1303, 0xC02F, 0xC030],
-                _ => &[
-                    0xC030, 0xC02F, 0xC02C, 0xC02B, 0x009F, 0x009E, 0x009D, 0x009C, 0x003D, 0x003C,
-                    0x0035, 0x002F, 0xC028, 0xC027, 0xC014, 0xC013,
-                ],
-            };
-
-            let hello = tls_audit::build_client_hello(proto, &host, ciphers);
-            match probe_packet(gateway, &host, port, &hello, PROBE_TIMEOUT).await {
-                Ok(resp) => {
-                    any_connected = true;
-                    let supported = resp
-                        .as_deref()
-                        .map_or(false, |r| tls_audit::is_server_hello_accepted(r, proto));
-                    protocol_results.push(TlsProtocolTestResult {
-                        name: proto.name().to_owned(),
-                        supported,
-                        rating: proto.rating(),
-                    });
-                }
-                Err(e) => {
-                    last_error = e;
-                    protocol_results.push(TlsProtocolTestResult {
-                        name: proto.name().to_owned(),
-                        supported: false,
-                        rating: proto.rating(),
-                    });
-                }
+            let probe = probe_hello(
+                gateway,
+                &host,
+                port,
+                proto,
+                tls_probe::version_probe_suites(proto),
+                PROBE_TIMEOUT,
+            )
+            .await;
+            if probe.reached() {
+                any_connected = true;
+            } else if let Some(error) = &probe.error {
+                last_error.clone_from(error);
             }
+            outcomes.push(probe.outcome);
         }
 
         if !any_connected {
@@ -822,15 +819,28 @@ fn audit_stream(
             return;
         }
 
-        // 2. Probe cipher suites (if TLS 1.2 or modern is supported)
+        let protocol_results: Vec<TlsProtocolTestResult> = PROTOCOL_DEFINITIONS
+            .iter()
+            .zip(tls_audit::classify_outcomes(&outcomes))
+            .map(|(proto, status)| TlsProtocolTestResult {
+                name: proto.name().to_owned(),
+                status,
+                rating: proto.rating(),
+            })
+            .collect();
+
+        // 2. Probe cipher suites (if TLS 1.2 is supported). Every suite is offered alone: the
+        // host has answered TLS 1.2, so a closed connection is a refusal of that suite.
         let mut cipher_results = Vec::new();
         let mut cert_der: Option<Vec<u8>> = None;
+        let mut tls12_loop = None;
 
-        let tls12_supported = protocol_results
+        if protocol_results
             .iter()
-            .any(|p| (p.name == "TLS 1.2" || p.name == "TLS 1.3") && p.supported);
-
-        if tls12_supported {
+            .any(|p| p.name == TlsProtocol::Tls12.name() && p.supported())
+        {
+            let mut any_not_tested = false;
+            let mut accepted = 0;
             for suite in KNOWN_TLS12_CIPHER_SUITES {
                 current_step += 1.0;
                 let percent = current_step / total_steps;
@@ -839,30 +849,70 @@ fn audit_stream(
                     .send(TlsAuditMessage::Progress(audit_id, percent, desc))
                     .await;
 
-                let hello = tls_audit::build_client_hello(TlsProtocol::Tls12, &host, &[suite.id]);
-                if let Ok(Some(resp)) =
-                    probe_packet(gateway, &host, port, &hello, PROBE_TIMEOUT).await
-                {
-                    if tls_audit::is_server_hello_accepted(&resp, TlsProtocol::Tls12) {
+                let probe = probe_hello(
+                    gateway,
+                    &host,
+                    port,
+                    TlsProtocol::Tls12,
+                    &[suite.id],
+                    PROBE_TIMEOUT,
+                )
+                .await;
+                // A suite counts only when the server chose the very suite offered.
+                let chosen = probe.answer.as_deref().and_then(chosen_suite);
+                match tls_audit::suite_verdict(probe.outcome, chosen, suite.id) {
+                    SuiteVerdict::Accepted => {
+                        accepted += 1;
                         cipher_results.push(tls_audit::build_cipher_info(suite.name));
-
                         if cert_der.is_none() {
-                            cert_der = tls_audit::extract_certificate_from_handshake(&resp);
+                            cert_der = probe
+                                .answer
+                                .and_then(|r| tls_audit::extract_certificate_from_handshake(&r));
                         }
                     }
+                    SuiteVerdict::NotTested => any_not_tested = true,
+                    SuiteVerdict::Rejected => {}
                 }
             }
+            tls12_loop = Some(Tls12SuiteLoop {
+                any_not_tested,
+                accepted,
+            });
         }
 
-        // 3. Extract certificate if not already done
+        // 3. Probe the weak suites at the highest version spoken up to TLS 1.2, with repeated
+        // multi-suite offers (export, DES, 3DES, RC4, NULL, anonymous).
+        current_step += 1.0;
+        let mut weak_completed = None;
+        if let Some(weak_protocol) = tls_audit::highest_weak_probe_protocol(&protocol_results) {
+            let desc = fl!("ui-tool-tlsaudit-progress-ciphers");
+            let _ = out
+                .send(TlsAuditMessage::Progress(
+                    audit_id,
+                    current_step / total_steps,
+                    desc,
+                ))
+                .await;
+            let weak = probe_weak_suites(gateway, &host, port, weak_protocol, PROBE_TIMEOUT).await;
+            for suite in weak.accepted {
+                if let Some(name) = tls_audit::weak_suite_name(suite)
+                    && cipher_results.iter().all(|c| c.suite_name != name)
+                {
+                    cipher_results.push(tls_audit::build_cipher_info(name));
+                }
+            }
+            weak_completed = Some(weak.completed);
+        }
+
+        let ciphers_tested =
+            tls_audit::ciphers_tested(&protocol_results, tls12_loop, weak_completed);
+
+        // 4. Extract certificate if not already done
         if cert_der.is_none() {
             let full_hello = tls_audit::build_client_hello(
                 TlsProtocol::Tls12,
                 &host,
-                &[
-                    0xC030, 0xC02F, 0xC02C, 0xC02B, 0x009F, 0x009E, 0x009D, 0x009C, 0x003D, 0x003C,
-                    0x0035, 0x002F, 0xC028, 0xC027, 0xC014, 0xC013,
-                ],
+                &tls_probe::TLS12_VERSION_SUITES,
             );
             if let Ok(Some(flight)) =
                 probe_handshake_flight(gateway, &host, port, &full_hello, PROBE_TIMEOUT).await
@@ -880,8 +930,9 @@ fn audit_stream(
             })
         });
 
-        let grade = tls_audit::calculate_grade(&protocol_results, &cipher_results);
-        let findings = tls_audit::build_findings(&protocol_results, &cipher_results);
+        let grade = tls_audit::calculate_grade(&protocol_results, &cipher_results, ciphers_tested);
+        let findings =
+            tls_audit::build_findings(&protocol_results, &cipher_results, ciphers_tested);
 
         let final_result = TlsAuditResult {
             grade,
@@ -895,143 +946,4 @@ fn audit_stream(
             .send(TlsAuditMessage::Finished(audit_id, Ok(final_result)))
             .await;
     })
-}
-
-/// Connects to (host, port), sends `packet`, and reads the initial server response. With a
-/// `gateway` the connection is a channel it opens, never one from this computer.
-async fn probe_packet<O: Opener>(
-    gateway: Option<&ToolGateway<O>>,
-    host: &str,
-    port: u16,
-    packet: &[u8],
-    timeout_duration: Duration,
-) -> Result<Option<Vec<u8>>, String> {
-    let mut stream = connect_routed(gateway, host, port, timeout_duration)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    // Both the timeout and the write itself can fail; the inner write error was
-    // previously discarded, hiding a failed send as a successful one.
-    match tokio::time::timeout(
-        timeout_duration,
-        tokio::io::AsyncWriteExt::write_all(&mut stream, packet),
-    )
-    .await
-    {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => return Err(e.to_string()),
-        Err(e) => return Err(e.to_string()),
-    }
-
-    let mut buf = vec![0u8; 4096];
-    match tokio::time::timeout(
-        timeout_duration,
-        tokio::io::AsyncReadExt::read(&mut stream, &mut buf),
-    )
-    .await
-    {
-        Ok(Ok(n)) if n > 0 => {
-            buf.truncate(n);
-            Ok(Some(buf))
-        }
-        Ok(Ok(_)) => Ok(None),
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Ok(None),
-    }
-}
-
-/// Probes a TLS endpoint reading a larger flight to locate the server certificate.
-async fn probe_handshake_flight<O: Opener>(
-    gateway: Option<&ToolGateway<O>>,
-    host: &str,
-    port: u16,
-    packet: &[u8],
-    timeout_duration: Duration,
-) -> Result<Option<Vec<u8>>, String> {
-    let mut stream = connect_routed(gateway, host, port, timeout_duration)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    match tokio::time::timeout(
-        timeout_duration,
-        tokio::io::AsyncWriteExt::write_all(&mut stream, packet),
-    )
-    .await
-    {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => return Err(e.to_string()),
-        Err(e) => return Err(e.to_string()),
-    }
-
-    let mut buf = vec![0u8; 16384];
-    let mut total_read = 0;
-    let deadline = tokio::time::Instant::now() + timeout_duration;
-
-    while total_read < buf.len() && tokio::time::Instant::now() < deadline {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match tokio::time::timeout(
-            remaining,
-            tokio::io::AsyncReadExt::read(&mut stream, &mut buf[total_read..]),
-        )
-        .await
-        {
-            Ok(Ok(n)) if n > 0 => {
-                total_read += n;
-                if tls_audit::extract_certificate_from_handshake(&buf[..total_read]).is_some() {
-                    break;
-                }
-            }
-            _ => break,
-        }
-    }
-
-    if total_read > 0 {
-        buf.truncate(total_read);
-        Ok(Some(buf))
-    } else {
-        Ok(None)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    use tokio::net::TcpListener;
-
-    use super::super::route_bar::doubles::{Loopback, Refusing, bait};
-    use super::*;
-
-    const TIMEOUT: Duration = Duration::from_secs(5);
-
-    #[tokio::test]
-    async fn a_probe_goes_over_the_channel_and_reads_what_the_server_says() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let address = listener.local_addr().expect("address");
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.expect("accept");
-            let mut hello = [0_u8; 16];
-            let _ = socket.read(&mut hello).await;
-            socket.write_all(&[0x16, 0x03, 0x03]).await.expect("write");
-        });
-        let gateway = ToolGateway::over(Loopback(address), 4);
-        let answered = probe_packet(Some(&gateway), "tls.internal", 443, &[1, 2, 3], TIMEOUT).await;
-        assert_eq!(answered, Ok(Some(vec![0x16, 0x03, 0x03])));
-    }
-
-    #[tokio::test]
-    async fn a_refused_channel_is_an_error_and_never_a_direct_connection() {
-        let (port, watch) = bait().await;
-        let gateway = ToolGateway::over(Refusing, 4);
-        assert!(
-            probe_packet(Some(&gateway), "127.0.0.1", port, &[1], TIMEOUT)
-                .await
-                .is_err()
-        );
-        assert!(
-            probe_handshake_flight(Some(&gateway), "127.0.0.1", port, &[1], TIMEOUT)
-                .await
-                .is_err()
-        );
-        assert!(!watch.await.expect("watch"), "nothing connected from here");
-    }
 }

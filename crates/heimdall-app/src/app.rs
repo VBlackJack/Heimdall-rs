@@ -4967,7 +4967,7 @@ impl App {
         if let Some(bytes) = encode_key(&press, &tab.terminal.input_mode()) {
             tab.terminal.scroll_to_bottom();
             if let Some(recording) = tab.macro_recording.as_mut() {
-                recording.note(&bytes);
+                recording.note_typed(&bytes, &tab.terminal);
             }
             tab.write(bytes);
         }
@@ -5216,7 +5216,7 @@ impl App {
             if let Some(tab) = self.tab_mut(*target) {
                 let bytes = encode_paste(text, &tab.terminal.input_mode());
                 if let Some(recording) = tab.macro_recording.as_mut() {
-                    recording.note(&bytes);
+                    recording.note_typed(&bytes, &tab.terminal);
                 }
                 tab.write(bytes);
             }
@@ -5713,6 +5713,12 @@ impl App {
                 return;
             }
         };
+        // This computer's own C# store keeps its trust decisions on Windows: they were made
+        // here. Elsewhere the folder is a copy made by hand, which decided nothing here, and
+        // is read as a picked file is.
+        if !cfg!(windows) {
+            file_import::distrust(&mut report);
+        }
         let host_keys = std::mem::take(&mut report.host_keys);
         let scheduled = std::mem::take(&mut report.scheduled);
         // Bound to the server of the profile that trusted them, as imported now.

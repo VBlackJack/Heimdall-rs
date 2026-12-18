@@ -167,6 +167,73 @@ fn a_heimdall_document_keeps_its_ids_and_reads_its_settings_beside_it() {
 }
 
 #[test]
+fn an_mremoteng_file_of_empty_folders_asks_then_creates_them_in_file_order() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    read(
+        &mut app,
+        "confCons.xml",
+        r#"<Connections><Node Name="Zed" Type="Container"><Node Name="In" Type="Container"/></Node><Node Name="Alpha" Type="Container"/></Connections>"#,
+        None,
+    );
+    let Some(Dialog::ConfirmImportFile(pending)) = &app.dialog else {
+        panic!("not asked: {:?}", app.dialog);
+    };
+    assert_eq!(pending.count(), 0);
+    assert!(pending.folders_only());
+    assert_eq!(pending.folders, ["Zed", "Zed/In", "Alpha"]);
+
+    app.update(Message::ConfirmDialog);
+    assert!(app.profiles().is_empty());
+    assert_eq!(app.folder_paths(), ["Alpha", "Zed", "Zed/In"]);
+    // C# ImportEmptyFoldersCreated: the folders made are counted.
+    let Some(Dialog::ImportDone(summary)) = &app.dialog else {
+        panic!("not done: {:?}", app.dialog);
+    };
+    assert_eq!(
+        summary.warnings,
+        [FileWarning::EmptyFoldersCreated { count: 3 }]
+    );
+
+    // Again: every folder is there, nothing is left to ask about.
+    read(
+        &mut app,
+        "confCons.xml",
+        r#"<Connections><Node Name="Alpha" Type="Container"/></Connections>"#,
+        None,
+    );
+    assert!(matches!(app.dialog, Some(Dialog::ImportNothing { .. })));
+}
+
+#[test]
+fn an_mremoteng_empty_folder_is_kept_beside_the_sessions_of_the_file() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    read(
+        &mut app,
+        "confCons.xml",
+        r#"<Connections><Node Name="Lab" Type="Container"><Node Name="web" Hostname="w.lab" Protocol="SSH2"/><Node Name="Spare" Type="Container"/></Node></Connections>"#,
+        None,
+    );
+    let Some(Dialog::ConfirmImportFile(pending)) = &app.dialog else {
+        panic!("not asked: {:?}", app.dialog);
+    };
+    assert_eq!(pending.count(), 1);
+    assert!(!pending.folders_only());
+    app.update(Message::ConfirmDialog);
+    assert_eq!(app.profiles().len(), 1);
+    assert_eq!(app.folder_paths(), ["Lab", "Lab/Spare"]);
+    // Lab came with its session: only Spare is counted.
+    let Some(Dialog::ImportDone(summary)) = &app.dialog else {
+        panic!("not done: {:?}", app.dialog);
+    };
+    assert_eq!(
+        summary.warnings,
+        [FileWarning::EmptyFoldersCreated { count: 1 }]
+    );
+}
+
+#[test]
 fn a_file_giving_nothing_says_so_with_why() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
