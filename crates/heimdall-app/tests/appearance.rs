@@ -50,6 +50,7 @@ fn app(dir: &Path) -> App {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     App::new(AppConfig {
@@ -241,6 +242,7 @@ fn reset_all_asks_first_then_puts_every_setting_back_but_the_language_theme_and_
         username: None,
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut app = app(dir.path());

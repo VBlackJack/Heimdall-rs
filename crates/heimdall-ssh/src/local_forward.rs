@@ -164,8 +164,9 @@ pub async fn start_preferred<O: Opener>(
                  the system picks"
             ),
             Err(error) => log::warn!(
-                "the preferred local port {preferred} could not be taken ({error}); using one \
-                 the system picks"
+                "the preferred local port {preferred} could not be taken ({}); using one \
+                 the system picks",
+                crate::forward::log_text::io_kind(&error)
             ),
         }
     }
@@ -226,20 +227,23 @@ async fn serve<O: Opener>(
         let (mut client, peer) = match accepted {
             Ok(accepted) => accepted,
             Err(error) => {
-                log::warn!("the local forward could not take a client: {error}");
+                log::warn!(
+                    "the local forward could not take a client: {}",
+                    crate::forward::log_text::io_kind(&error)
+                );
                 tokio::time::sleep(ACCEPT_RETRY).await;
                 continue;
             }
         };
         if !admits(peer) {
-            log::warn!("the local forward refused {peer}: not on the loopback address");
+            log::warn!("the local forward refused a client: not on the loopback address");
             continue;
         }
         if carried.load(Ordering::Acquire) >= limit {
-            log::warn!("the local forward refused {peer}: {limit} clients already");
+            log::warn!("the local forward refused a client: {limit} clients already");
             continue;
         }
-        log::debug!("the local forward took {peer}");
+        log::debug!("the local forward took a client");
         carried.fetch_add(1, Ordering::AcqRel);
         let opener = Arc::clone(&opener);
         let cancel = cancel.clone();
@@ -257,7 +261,10 @@ async fn serve<O: Opener>(
                 () = cancel.cancelled() => {}
                 result = carry => {
                     if let Err(error) = result {
-                        log::debug!("a local forward client ended: {error}");
+                        log::debug!(
+                            "a local forward client ended: {}",
+                            crate::forward::log_text::io_kind(&error)
+                        );
                     }
                 }
             }

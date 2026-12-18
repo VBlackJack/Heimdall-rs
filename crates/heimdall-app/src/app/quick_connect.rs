@@ -421,14 +421,18 @@ impl App {
             return grouped(self.first_rows(split, words));
         }
         // Alone, so the argument-bearing line is the one chosen, as the C# shows it.
-        if let Some((tool, argument)) = tool_invocation(query) {
+        // A tool of a pack switched off or forbidden is not offered, typed or not.
+        if let Some((tool, argument)) =
+            tool_invocation(query).filter(|(tool, _)| self.tool_available(*tool))
+        {
             return vec![QuickRow::invoked(tool, argument, words)];
         }
         if ALL_TOOLS_WORDS
             .iter()
             .any(|all| all.eq_ignore_ascii_case(query))
         {
-            return ToolId::ALL
+            return self
+                .available_tools()
                 .into_iter()
                 .map(|tool| QuickRow::tool(tool, words, QuickGroup::Category(tool.category())))
                 .collect();
@@ -454,7 +458,8 @@ impl App {
                     (score, row)
                 })
             });
-        let mut scored: Vec<(usize, QuickRow)> = ToolId::ALL
+        let mut scored: Vec<(usize, QuickRow)> = self
+            .available_tools()
             .into_iter()
             .filter_map(|tool| {
                 let score = score_tool(tool, &words(tool, None), query);
@@ -535,6 +540,7 @@ impl App {
         rows.extend(
             self.recent_tools()
                 .iter()
+                .filter(|tool| self.tool_available(**tool))
                 .map(|tool| QuickRow::tool(*tool, words, QuickGroup::RecentTools)),
         );
         rows
@@ -688,6 +694,7 @@ impl App {
                     ssh_mode: heimdall_core::profile::SshMode::Embedded,
                     x11_forwarding: false,
                     remote_os: heimdall_core::profile::RemoteOs::Auto,
+                    proxy: heimdall_core::proxy::ProxySettings::default(),
                 }),
                 Purpose::Shell,
             ),

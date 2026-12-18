@@ -48,13 +48,21 @@ fn ssh(id: &str, gateway: Option<&str>) -> SshProfile {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
 fn app(dir: &Path) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
-    store.merge([ssh("web", None), ssh("db", Some("bastion"))]);
+    let mut proxied = ssh("viaproxy", None);
+    proxied.proxy = heimdall_core::proxy::ProxySettings {
+        kind: heimdall_core::proxy::ProxyType::Socks5,
+        host: "proxy.lab".to_owned(),
+        port: 1080,
+        username: None,
+    };
+    store.merge([ssh("web", None), ssh("db", Some("bastion")), proxied]);
     store.merge_local([LocalProfile {
         remote_os: heimdall_core::profile::RemoteOs::default(),
         id: ProfileId::new("tool"),
@@ -127,6 +135,11 @@ fn a_round_dials_only_the_servers_this_computer_reaches_and_keeps_the_last_word(
         verdict(&app, "tool"),
         Some(Verdict::Unchecked(Unchecked::NoPort))
     );
+    // A server behind a proxy is never dialled from here, round the proxy.
+    assert_eq!(
+        verdict(&app, "viaproxy"),
+        Some(Verdict::Unchecked(Unchecked::ThroughProxy))
+    );
     assert!(app.start_reachability().is_empty(), "started once");
 
     // A round still running is not started again.
@@ -195,4 +208,23 @@ async fn a_listening_port_is_up_and_a_name_not_found_is_said_so() {
     )
     .await;
     assert_eq!(dns, Verdict::Down(DownReason::Dns));
+}
+
+#[test]
+fn the_tree_test_of_a_server_behind_a_proxy_dials_nothing_from_here() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let test = |app: &mut App, id: &str| {
+        app.update(Message::ProfileMenu(
+            heimdall_app::ProfileMenuMessage::TestReachability(ProfileId::new(id)),
+        ))
+    };
+    assert!(
+        matches!(
+            test(&mut app, "web").as_slice(),
+            [Effect::TestReachability { .. }]
+        ),
+        "a direct server is dialled"
+    );
+    assert!(test(&mut app, "viaproxy").is_empty(), "round the proxy");
 }

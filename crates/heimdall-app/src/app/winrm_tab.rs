@@ -153,7 +153,7 @@ impl App {
             .store
             .route(profile.gateway.as_ref())
             .map_err(UiError::Route)?;
-        let ssh = self.ssh_options();
+        let ssh = self.ssh_options_for(None, profile.gateway.as_ref());
         let password = self.winrm_stored_password(profile);
         let provider = password
             .is_none()

@@ -1545,6 +1545,7 @@ fn the_error_report_says_the_route_and_how_long_the_session_lasted_the_anonymize
         username: Some("ops".to_owned()),
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut core = app_of(

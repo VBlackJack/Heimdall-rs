@@ -180,6 +180,7 @@ mod tests {
             username: Some("ops".to_owned()),
             key_path: None,
             parent: parent.map(ProfileId::new),
+            proxy: crate::proxy::ProxySettings::default(),
         }
     }
 
