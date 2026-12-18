@@ -30,7 +30,7 @@
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::net::TcpListener;
@@ -49,6 +49,7 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 #[derive(Debug)]
 pub struct LocalForward {
     address: SocketAddr,
+    connections: Arc<AtomicU64>,
     _stop: DropGuard,
 }
 
@@ -57,6 +58,14 @@ impl LocalForward {
     #[must_use]
     pub fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// How many clients the forward has taken since it started, for the tunnels panel's live
+    /// "Connections" count, as the C# `TunnelSession.TotalConnections`. The counter lives as
+    /// long as any clone of it, so a reader keeps its last value once the forward is dropped.
+    #[must_use]
+    pub fn connections(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.connections)
     }
 }
 
@@ -186,9 +195,18 @@ async fn listen<O: Opener>(
     let listener = TcpListener::bind((address, local.unwrap_or(0))).await?;
     let address = listener.local_addr()?;
     let stop = CancellationToken::new();
-    tokio::spawn(serve(listener, opener, destination, limit, stop.clone()));
+    let connections = Arc::new(AtomicU64::new(0));
+    tokio::spawn(serve(
+        listener,
+        opener,
+        destination,
+        limit,
+        stop.clone(),
+        Arc::clone(&connections),
+    ));
     Ok(LocalForward {
         address,
+        connections,
         _stop: stop.drop_guard(),
     })
 }
@@ -217,6 +235,7 @@ async fn serve<O: Opener>(
     destination: (String, u16),
     limit: usize,
     cancel: CancellationToken,
+    connections: Arc<AtomicU64>,
 ) {
     let carried = Arc::new(AtomicUsize::new(0));
     loop {
@@ -245,6 +264,7 @@ async fn serve<O: Opener>(
         }
         log::debug!("the local forward took a client");
         carried.fetch_add(1, Ordering::AcqRel);
+        connections.fetch_add(1, Ordering::Relaxed);
         let opener = Arc::clone(&opener);
         let cancel = cancel.clone();
         let carried = Arc::clone(&carried);
@@ -435,6 +455,8 @@ mod tests {
             *gateway.asked.lock().expect("asked"),
             [("dc.lab".to_owned(), 5985), ("dc.lab".to_owned(), 5985)]
         );
+        // Both clients were taken: the live count a tunnels panel shows.
+        assert_eq!(forward.connections().load(Ordering::Relaxed), 2);
     }
 
     #[tokio::test]
