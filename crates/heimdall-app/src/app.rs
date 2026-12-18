@@ -180,6 +180,7 @@ pub use cast_recording::{
     CastChoice, CastDocument, CastEffect, CastExport, CastMessage, CastNotice, CastSaved, CastStage,
 };
 pub use citrix_import::CitrixImportOutcome;
+pub use citrix_launch::CitrixConfirmation;
 pub use command_capture::{
     CapturedCommand, LINUX_LINE_SEPARATOR, WINDOWS_LINE_SEPARATOR, capture_platform,
     clean_selection, to_command_line,
@@ -3181,6 +3182,9 @@ pub enum Dialog {
     },
     /// Run a local profile's command, shown whole, which the user has not approved yet.
     ConfirmLocalCommand(Box<LocalConfirmation>),
+    /// Launch the ICA file of a Citrix profile, shown whole, which the user has not
+    /// approved yet.
+    ConfirmCitrixIca(Box<CitrixConfirmation>),
     /// Run a script from the local file browser by its interpreter, the command shown
     /// whole: asked each time, nothing recorded.
     ConfirmRunScript(Box<ScriptConfirmation>),
@@ -3463,6 +3467,7 @@ impl Dialog {
         !matches!(
             self,
             Self::ConfirmLocalCommand(_)
+                | Self::ConfirmCitrixIca(_)
                 | Self::ConfirmRunScript(_)
                 | Self::ConfirmSendCommand(_)
                 | Self::ConfirmBroadcastCommand(_)
@@ -5557,6 +5562,7 @@ impl App {
                 Vec::new()
             }
             Some(Dialog::ConfirmLocalCommand(confirmation)) => self.confirm_local(*confirmation),
+            Some(Dialog::ConfirmCitrixIca(confirmation)) => self.confirm_citrix_ica(*confirmation),
             Some(Dialog::ConfirmRunScript(confirmation)) => self.confirm_script(*confirmation),
             Some(Dialog::ConfirmSendCommand(confirmation)) => self.confirm_send(&confirmation),
             Some(Dialog::ConfirmBroadcastCommand(confirmation)) => {
