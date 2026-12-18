@@ -37,20 +37,44 @@ use crate::shell::Message;
 use crate::styles;
 use crate::tokens::{font_size, spacing};
 
-/// Width of the key type column.
-const TYPE_WIDTH: f32 = 150.0;
+/// Width of the key type column: fixed, wide enough for the usual key types.
+const TYPE_WIDTH: f32 = 110.0;
 
-/// Width of the fingerprint column.
-const FINGERPRINT_WIDTH: f32 = 330.0;
-
-/// Width of the options column.
-const OPTIONS_WIDTH: f32 = 160.0;
-
-/// Width of the file column.
-const FILE_WIDTH: f32 = 170.0;
-
-/// Width of the remove column.
+/// Width of the remove column: fixed, wide enough for the button in every language.
 const ACTION_WIDTH: f32 = 90.0;
+
+/// Share of the free width taken by the fingerprint column (the longest text).
+const FINGERPRINT_PORTION: u16 = 4;
+
+/// Share of the free width taken by the options column.
+const OPTIONS_PORTION: u16 = 2;
+
+/// Share of the free width taken by the comment column.
+const COMMENT_PORTION: u16 = 2;
+
+/// Share of the free width taken by the file column.
+const FILE_PORTION: u16 = 2;
+
+/// The column widths of the key table, shared by the header and the rows so they line up.
+/// Only the type and the action columns are fixed: the others share what is left, so the
+/// remove button stays visible however narrow the room is (long text wraps).
+struct Columns {
+    key_type: Length,
+    fingerprint: Length,
+    options: Length,
+    comment: Length,
+    file: Length,
+    action: Length,
+}
+
+const COLUMNS: Columns = Columns {
+    key_type: Length::Fixed(TYPE_WIDTH),
+    fingerprint: Length::FillPortion(FINGERPRINT_PORTION),
+    options: Length::FillPortion(OPTIONS_PORTION),
+    comment: Length::FillPortion(COMMENT_PORTION),
+    file: Length::FillPortion(FILE_PORTION),
+    action: Length::Fixed(ACTION_WIDTH),
+};
 
 /// Most keys drawn: a longer list is cut and says so, to keep the window responsive.
 const MAX_DISPLAY_KEYS: usize = 300;
@@ -521,7 +545,7 @@ impl AuthorizedKeysPane {
         let mut body = column![header].spacing(spacing::MD);
 
         if self.shells.is_empty() {
-            return super::content_column(
+            return super::table_column(
                 body.push(super::empty_state(fl!("ui-tool-authkeys-no-session"))),
             );
         }
@@ -568,7 +592,7 @@ impl AuthorizedKeysPane {
         if self.selected.is_some() {
             body = body.push(self.add_card(tab));
         }
-        super::content_column(body)
+        super::table_column(body)
     }
 
     fn table<'a>(&'a self, list: &'a KeyList, tab: TabId) -> Element<'a, Message> {
@@ -583,18 +607,12 @@ impl AuthorizedKeysPane {
         };
         let mut rows = column![
             row![
-                heading(fl!("ui-tool-authkeys-col-type"), Length::Fixed(TYPE_WIDTH)),
-                heading(
-                    fl!("ui-tool-authkeys-col-fingerprint"),
-                    Length::Fixed(FINGERPRINT_WIDTH)
-                ),
-                heading(
-                    fl!("ui-tool-authkeys-col-options"),
-                    Length::Fixed(OPTIONS_WIDTH)
-                ),
-                heading(fl!("ui-tool-authkeys-col-comment"), Length::Fill),
-                heading(fl!("ui-tool-authkeys-col-file"), Length::Fixed(FILE_WIDTH)),
-                heading(String::new(), Length::Fixed(ACTION_WIDTH)),
+                heading(fl!("ui-tool-authkeys-col-type"), COLUMNS.key_type),
+                heading(fl!("ui-tool-authkeys-col-fingerprint"), COLUMNS.fingerprint),
+                heading(fl!("ui-tool-authkeys-col-options"), COLUMNS.options),
+                heading(fl!("ui-tool-authkeys-col-comment"), COLUMNS.comment),
+                heading(fl!("ui-tool-authkeys-col-file"), COLUMNS.file),
+                heading(String::new(), COLUMNS.action),
             ]
             .spacing(spacing::SM)
         ]
@@ -648,23 +666,23 @@ impl AuthorizedKeysPane {
             text(visible_text(&entry.key_type))
                 .size(font_size::BODY)
                 .font(super::BOX_FONT)
-                .width(Length::Fixed(TYPE_WIDTH)),
+                .width(COLUMNS.key_type),
             text(visible_text(&entry.fingerprint))
                 .size(font_size::BODY)
                 .font(super::BOX_FONT)
-                .width(Length::Fixed(FINGERPRINT_WIDTH)),
+                .width(COLUMNS.fingerprint),
             text(options)
                 .size(font_size::BODY)
                 .font(super::BOX_FONT)
-                .width(Length::Fixed(OPTIONS_WIDTH)),
+                .width(COLUMNS.options),
             text(visible_text(&entry.comment))
                 .size(font_size::BODY)
-                .width(Length::Fill),
+                .width(COLUMNS.comment),
             text(file)
                 .size(font_size::BODY)
                 .style(text::secondary)
-                .width(Length::Fixed(FILE_WIDTH)),
-            container(remove).width(Length::Fixed(ACTION_WIDTH)),
+                .width(COLUMNS.file),
+            container(remove).width(COLUMNS.action),
         ]
         .spacing(spacing::SM)
         .align_y(Alignment::Center)
@@ -794,6 +812,26 @@ mod tests {
             assert!(!said.is_empty(), "{error:?}");
             assert!(!said.contains("ui-tool-authkeys"), "{error:?}: {said}");
         }
+    }
+
+    #[test]
+    fn only_the_type_and_the_remove_column_have_a_fixed_width() {
+        // The remove button must stay visible in a narrow room: every text column shares
+        // what is left instead of claiming a width of its own.
+        assert_eq!(COLUMNS.key_type, Length::Fixed(TYPE_WIDTH));
+        assert_eq!(COLUMNS.action, Length::Fixed(ACTION_WIDTH));
+        for shared in [
+            COLUMNS.fingerprint,
+            COLUMNS.options,
+            COLUMNS.comment,
+            COLUMNS.file,
+        ] {
+            assert!(
+                matches!(shared, Length::FillPortion(portion) if portion > 0),
+                "{shared:?}"
+            );
+        }
+        assert!(TYPE_WIDTH + ACTION_WIDTH < 250.0);
     }
 
     #[test]
