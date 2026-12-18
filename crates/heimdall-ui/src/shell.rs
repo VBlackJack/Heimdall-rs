@@ -4821,6 +4821,17 @@ impl Shell {
                 self.submit_bulk_password()
             }
             (true, true) => self.app.update(AppMessage::ConfirmDialog),
+            // A destructive question: Enter is its safe answer, as its default button, so it
+            // closes and nothing is changed.
+            (true, false)
+                if self
+                    .app
+                    .dialog
+                    .as_ref()
+                    .is_some_and(Dialog::declines_on_enter) =>
+            {
+                self.app.update(AppMessage::DismissDialog)
+            }
             // Only a click agrees to this one.
             (true, false) => Vec::new(),
             (false, _) => self.app.update(AppMessage::DismissDialog),
@@ -13275,7 +13286,11 @@ fn folder_dialog(dialog: &Dialog) -> Element<'_, Message> {
             Severity::Danger,
             fl!("ui-dialog-delete-selection-title"),
             std::iter::once(fl!("ui-dialog-delete-selection-body", count = ids.len()))
-                .chain(names.iter().map(|name| format!("- {name}")))
+                .chain(
+                    names
+                        .iter()
+                        .map(|name| format!("- {}", heimdall_app::visible_text(name))),
+                )
                 .collect::<Vec<_>>()
                 .join("\n"),
             fl!("ui-dialog-delete-profile-confirm"),
@@ -13288,7 +13303,7 @@ fn folder_dialog(dialog: &Dialog) -> Element<'_, Message> {
         ),
         _ => return column![].into(),
     };
-    dialog_parts::question(severity, title, body, action)
+    dialog_parts::question_defaulting(severity, title, body, action, dialog.declines_on_enter())
 }
 
 /// Whether `message` asks to close tabs or the window, each way the window has: a tab's
@@ -13410,7 +13425,7 @@ fn tab_dialog(dialog: &Dialog) -> Element<'_, Message> {
             fl!("ui-dialog-close-tab-confirm"),
         ),
     };
-    dialog_parts::question(severity, title, body, action)
+    dialog_parts::question_defaulting(severity, title, body, action, dialog.declines_on_enter())
 }
 
 /// Pasting several lines into a shell that would run them, or a command that can destroy
@@ -13765,13 +13780,14 @@ fn send_command_dialog(confirmation: &SendConfirmation) -> Element<'_, Message> 
         fl!("ui-dialog-send-command-title"),
         body,
         dialog_parts::buttons([
-            dialog_parts::cancel(),
+            dialog_parts::safe_cancel(),
             dialog_parts::action(
                 fl!("ui-dialog-send-command-confirm"),
                 if confirmation.dangerous {
                     styles::danger
                 } else {
-                    styles::primary
+                    // Enter declines it: the accent is on Cancel.
+                    styles::secondary
                 },
             )
             .on_press(Message::App(AppMessage::ConfirmDialog)),
@@ -13818,13 +13834,14 @@ fn broadcast_command_dialog(confirmation: &BroadcastConfirmation) -> Element<'_,
         fl!("ui-dialog-broadcast-command-title"),
         body,
         dialog_parts::buttons([
-            dialog_parts::cancel(),
+            dialog_parts::safe_cancel(),
             dialog_parts::action(
                 fl!("ui-dialog-broadcast-command-confirm"),
                 if confirmation.dangerous {
                     styles::danger
                 } else {
-                    styles::primary
+                    // Enter declines it: the accent is on Cancel.
+                    styles::secondary
                 },
             )
             .on_press(Message::App(AppMessage::ConfirmDialog)),
@@ -15209,7 +15226,13 @@ fn plain_question(dialog: &Dialog) -> (String, String, String) {
 /// its text, Cancel and its action.
 fn plain_question_view<'a>(dialog: &Dialog) -> Element<'a, Message> {
     let (title, body, action) = plain_question(dialog);
-    dialog_parts::question(plain_severity(dialog), title, body, action)
+    dialog_parts::question_defaulting(
+        plain_severity(dialog),
+        title,
+        body,
+        action,
+        dialog.declines_on_enter(),
+    )
 }
 
 /// How serious a plain question is: a deletion destroys; leaving with sessions live,
