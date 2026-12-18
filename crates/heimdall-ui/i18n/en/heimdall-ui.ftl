@@ -643,12 +643,21 @@ ui-import-file-confirm = { $count ->
     [one] Import { $count } session? Existing sessions with the same ID will be updated.
    *[other] Import { $count } sessions? Existing sessions with the same ID will be updated.
 }
+ui-import-file-confirm-folders = { $count ->
+    [one] Create { $count } empty folder from this file? No session in it can be imported.
+   *[other] Create { $count } empty folders from this file? No session in it can be imported.
+}
 ui-import-file-confirm-mobaxterm = { $count ->
     [one] Import { $count } session from MobaXterm? Passwords cannot be imported and must be re-entered.
    *[other] Import { $count } sessions from MobaXterm? Passwords cannot be imported and must be re-entered.
 }
 ui-import-file-button = Import
 ui-import-file-nothing = No sessions found in the selected file.
+ui-import-file-folders-created = { $count ->
+    [one] { $count } empty folder created.
+   *[other] { $count } empty folders created.
+}
+ui-import-file-too-many-folders = The file holds more folders than Heimdall creates from one file: only the first { $limit } were kept.
 ui-import-file-unreadable = The file could not be read: { $detail }
 ui-import-file-encrypted = The file is fully encrypted. Decrypt it in mRemoteNG first (File > Save As with no encryption).
 ui-import-mobaxterm-unresolved-variable = Session "{ $session }": the variable [{ $name }] has no value, so its login was kept as written. Define it in Settings > MobaXterm variables and import again.

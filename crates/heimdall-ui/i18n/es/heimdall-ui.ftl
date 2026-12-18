@@ -524,12 +524,21 @@ ui-import-file-confirm = { $count ->
     [one] ¿Importar { $count } sesión? Las sesiones existentes con el mismo ID se actualizarán.
    *[other] ¿Importar { $count } sesiones? Las sesiones existentes con el mismo ID se actualizarán.
 }
+ui-import-file-confirm-folders = { $count ->
+    [one] ¿Crear { $count } carpeta vacía a partir de este archivo? Ninguna de sus sesiones se puede importar.
+   *[other] ¿Crear { $count } carpetas vacías a partir de este archivo? Ninguna de sus sesiones se puede importar.
+}
 ui-import-file-confirm-mobaxterm = { $count ->
     [one] ¿Importar { $count } sesión de MobaXterm? Las contraseñas no se pueden importar y deberán volver a introducirse.
    *[other] ¿Importar { $count } sesiones de MobaXterm? Las contraseñas no se pueden importar y deberán volver a introducirse.
 }
 ui-import-file-button = Importar
 ui-import-file-nothing = No se encontraron sesiones en el archivo seleccionado.
+ui-import-file-folders-created = { $count ->
+    [one] Se creó { $count } carpeta vacía.
+   *[other] Se crearon { $count } carpetas vacías.
+}
+ui-import-file-too-many-folders = El archivo contiene más carpetas de las que Heimdall crea desde un solo archivo: solo se conservaron las { $limit } primeras.
 ui-import-file-unreadable = No se pudo leer el archivo: { $detail }
 ui-import-file-encrypted = El archivo está cifrado por completo. Descífralo antes en mRemoteNG (Archivo > Guardar como, sin cifrado).
 ui-import-mobaxterm-unresolved-variable = Sesión "{ $session }": la variable [{ $name }] no tiene valor, así que su usuario se conservó tal como estaba. Defínela en Ajustes > Variables de MobaXterm y vuelve a importar.
