@@ -241,7 +241,10 @@ impl X11Grant {
     pub(crate) fn new(display: &X11Display) -> Option<Self> {
         let mut fake = Zeroizing::new([0; COOKIE_LENGTH]);
         if let Err(error) = sealvault::random::fill(fake.as_mut()) {
-            log::warn!("no randomness for the X11 cookie: {error}");
+            log::warn!(
+                "no randomness for the X11 cookie: {}",
+                forward::log_text::variant_name(&error)
+            );
             return None;
         }
         Some(Self {
@@ -295,10 +298,7 @@ pub(crate) async fn request(
     } else {
         "the display's cookie"
     };
-    log::info!(
-        "X11 forwarding asked for, to display {} with {cookie}",
-        grant.display
-    );
+    log::info!("X11 forwarding asked for, with {cookie}");
     Ok(Some(hold))
 }
 
@@ -477,10 +477,7 @@ pub(crate) async fn carry(
             return;
         }
     };
-    log::info!(
-        "the server opened an X11 channel, carried to display {}",
-        grant.display
-    );
+    log::info!("the server opened an X11 channel, carried to the display");
     let message = setup.encode(&grant.real);
     let unanswered = match &grant.target {
         Target::Tcp(host, port) => {
@@ -489,7 +486,7 @@ pub(crate) async fn carry(
                     relay(near, far, &message).await;
                     None
                 }
-                Ok(Err(error)) => Some(error.to_string()),
+                Ok(Err(error)) => Some(forward::log_text::io_kind(&error)),
                 Err(_) => Some(timed_out()),
             }
         }
@@ -501,17 +498,14 @@ pub(crate) async fn carry(
                     relay(near, far, &message).await;
                     None
                 }
-                Ok(Err(error)) => Some(error.to_string()),
+                Ok(Err(error)) => Some(forward::log_text::io_kind(&error)),
                 Err(_) => Some(timed_out()),
             }
         }
     };
     if let Some(error) = unanswered {
         // The channel, dropped with it, closes.
-        log::warn!(
-            "display {} did not answer an X11 channel, closed: {error}",
-            grant.display
-        );
+        log::warn!("the display did not answer an X11 channel, closed: {error}");
     }
 }
 
@@ -527,7 +521,10 @@ async fn relay<N: AsyncRead + AsyncWrite + Unpin>(
     message: &[u8],
 ) {
     if let Err(error) = near.write_all(message).await {
-        log::debug!("an X11 setup did not reach the X server: {error}");
+        log::debug!(
+            "an X11 setup did not reach the X server: {}",
+            forward::log_text::io_kind(&error)
+        );
         return;
     }
     forward::join(near, far, "an X11 connection").await;

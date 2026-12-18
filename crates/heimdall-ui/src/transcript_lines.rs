@@ -37,6 +37,7 @@ pub fn lines() -> TranscriptLines {
     TranscriptLines {
         header: Arc::new(header),
         footer: Arc::new(footer),
+        dropped: Some(Arc::new(dropped)),
     }
 }
 
@@ -48,6 +49,10 @@ fn header(context: &TranscriptContext) -> String {
         host = context.host.as_str(),
         title = context.title.as_str()
     )
+}
+
+fn dropped(count: u64) -> String {
+    fl!("ui-transcript-dropped", count = count)
 }
 
 fn footer(ended: SystemTime, lasted: Duration) -> String {

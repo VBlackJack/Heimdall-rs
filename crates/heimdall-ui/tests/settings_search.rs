@@ -981,6 +981,7 @@ fn the_default_ssh_mode_is_chosen_found_reset_and_applied_to_all_once_asked() {
         ssh_mode: SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut shell = shell(dir.path());
@@ -1097,12 +1098,14 @@ fn every_settings_path_has_a_browse_button_whose_pick_is_applied_at_once() {
     // The last rows added, the welcome tour's button, the RDP keep-alive interval, the
     // built-in client's compression, the properties panel's box, the SSH reconnect waits,
     // the RDP disconnect confirmation and redirection indicators, the terminal minimum contrast
-    // choice, and the gateway badge's box, hold no path; the external
+    // choice, the terminal highlight box and its rules list (names and patterns, no path), and
+    // the gateway badge's box, hold no path; the external
     // tools' card holds the Browse buttons of the tool chosen, which its own tests cover, and
     // the MobaXterm variables' card holds none; the shared sources' card holds one per source,
     // which its own test covers; the Citrix store prefix is a name, not a path; the SFTP panel
-    // width is a number; the four tool pack switches are boxes: they hold no path either.
-    assert_eq!(SettingRow::ALL.len(), 86, "no row added");
+    // width is a number. (The four tool pack switches and the two terminal highlight rows are
+    // boxes or rule lists: they hold no path either.)
+    assert_eq!(SettingRow::ALL.len(), 88, "no row added");
 
     // The path picked is applied as Enter applies what is typed; what was typed goes.
     let _ = shell.update(Message::ToolPathEdited(

@@ -538,6 +538,15 @@ pub async fn download(
         ..
     } = download;
     drop(part);
+    // Dated while it is still the part file: a rename or a hard link keeps the time.
+    if config.preserve_times
+        && let Some((_, modified)) = attributes.times
+    {
+        let _ = keep_server_time(
+            &part_path,
+            SystemTime::UNIX_EPOCH + Duration::from_secs(u64::from(modified)),
+        );
+    }
     match commit_local(&part_path, target, config.replace_local).await {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -546,18 +555,39 @@ pub async fn download(
         Err(error) => return Err(local(target)(error)),
     }
     let _ = tokio::fs::remove_file(&resume_path).await;
-    if config.preserve_times
-        && let Some((_, modified)) = attributes.times
-    {
-        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(u64::from(modified));
-        if let Ok(file) = std::fs::File::options().write(true).open(target) {
-            let _ = file.set_modified(time);
-        }
-    }
     Ok(DownloadReport {
         bytes,
         resumed_from: start,
     })
+}
+
+/// Whether a modification time a server listed can date a downloaded file: not unknown (the
+/// epoch or before) and not in the future, as the C# `DownloadedFileTime` (e570a398).
+#[must_use]
+pub fn usable_server_time(listed: SystemTime, now: SystemTime) -> bool {
+    listed > SystemTime::UNIX_EPOCH && listed <= now
+}
+
+/// Gives the downloaded file at `path` (still the part file, ours and writable) the time the
+/// server listed, when [`usable_server_time`] allows; otherwise, or on a failure, it keeps
+/// the time of the download. Returns whether the time was applied; never fails.
+#[must_use]
+pub fn keep_server_time(path: &Path, listed: SystemTime) -> bool {
+    if !usable_server_time(listed, SystemTime::now()) {
+        return false;
+    }
+    let dated = std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(listed));
+    if let Err(error) = &dated {
+        // The kind only: neither the path nor the error text is logged.
+        log::warn!(
+            "could not keep the server modification time ({:?})",
+            error.kind()
+        );
+    }
+    dated.is_ok()
 }
 
 /// Moves a complete download from `part` to `target`. With `replace`, a file there is

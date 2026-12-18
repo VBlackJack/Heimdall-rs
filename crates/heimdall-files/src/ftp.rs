@@ -795,6 +795,10 @@ async fn download_locked(
     finished.map_err(|e| ftp_error(&e))?;
     file.flush().await.map_err(|e| local_error(&e))?;
     drop(file);
+    // C# e570a398: the copy is dated as the server lists the file (never an unknown or future time).
+    if let Some(listed) = entry.modified {
+        let _ = heimdall_sftp::transfer::keep_server_time(&part, listed);
+    }
     match heimdall_sftp::transfer::commit_local(&part, local, replace).await {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {

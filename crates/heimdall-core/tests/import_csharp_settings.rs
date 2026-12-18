@@ -815,3 +815,22 @@ fn the_mobaxterm_variables_are_carried_unless_the_csharp_default_or_unusable() {
     assert_eq!(outcome(&none, key), Some(PreferenceOutcome::Taken));
     assert!(none.settings.mobaxterm_variables.is_empty());
 }
+
+#[test]
+fn the_x11_auto_start_and_the_execution_policy_are_shown_first_whichever_way_they_change() {
+    // C# `SettingsImportPreview.SensitiveKeys`: both are listed, so a change that tightens
+    // them is shown first too.
+    let taken = read(&settings_json(
+        r#""x11AutoStart": false, "powerShellExecutionPolicy": "AllSigned""#,
+    ));
+    let review = Settings::default().csharp_import(&taken);
+    let flagged: Vec<&str> = review
+        .flagged(heimdall_core::settings::Sensitivity::RunsOnThisComputer)
+        .map(|change| change.key.as_str())
+        .collect();
+    assert!(flagged.contains(&"ssh.x11_auto_start"), "{review:?}");
+    assert!(
+        flagged.contains(&"terminal.powershell_execution_policy"),
+        "{review:?}"
+    );
+}

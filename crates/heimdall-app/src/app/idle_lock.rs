@@ -57,15 +57,26 @@ impl App {
     /// The computer has had no input for `idle`: the workspace locks when that reaches the
     /// threshold.
     pub(super) fn idle_measured(&mut self, idle: Duration) {
-        if !self.watches_idle() {
-            return;
-        }
-        let minutes = self.settings.auto_lock_idle_minutes;
-        let idle_ms = u64::try_from(idle.as_millis()).unwrap_or(u64::MAX);
-        if should_auto_lock(idle_ms, minutes) {
-            log::info!("Workspace auto-lock: no input for {minutes} min.");
+        if self.idle_would_lock(idle) {
+            log::info!(
+                "Workspace auto-lock: no input for {} min.",
+                self.settings.auto_lock_idle_minutes
+            );
             self.lock_vault();
         }
+        // Texts handed over for a lock that did not come are not kept.
+        self.release_held_texts();
+    }
+
+    /// Whether an idle time of `idle` locks the workspace now: the window hands the core the
+    /// unsaved text of its editors only then.
+    #[must_use]
+    pub fn idle_would_lock(&self, idle: Duration) -> bool {
+        if !self.watches_idle() {
+            return false;
+        }
+        let idle_ms = u64::try_from(idle.as_millis()).unwrap_or(u64::MAX);
+        should_auto_lock(idle_ms, self.settings.auto_lock_idle_minutes)
     }
 
     /// Closes every session as the workspace locks, those in a split or a window of their

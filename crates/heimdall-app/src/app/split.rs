@@ -975,6 +975,11 @@ impl App {
             &tab,
             heimdall_core::connection_history::Action::Disconnected,
         );
+        // A recording of the tab is kept, as the C# keeps it when the tab closes.
+        if let Some(recorder) = tab.cast.take() {
+            let name = tab.display_title().to_owned();
+            self.keep_cast(recorder, name);
+        }
         tab.stop();
         if self.active != Some(tab_id) {
             return;

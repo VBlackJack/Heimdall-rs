@@ -108,6 +108,12 @@ pub fn matches_hostname(pattern: &str, host: &str) -> bool {
         return true;
     }
 
+    // A wildcard stands for a DNS label, never for part of an address: `*.0.0.1` would
+    // otherwise match 10.0.0.1 (C# 649a438d).
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+
     if let Some(suffix) = pattern.strip_prefix("*.")
         && let Some(dot_idx) = host.find('.')
         && dot_idx > 0
@@ -403,6 +409,20 @@ mod tests {
         assert!(!matches_hostname("*.example.com", ".example.com"));
         assert!(matches_hostname("example.com", "example.com"));
         assert!(matches_hostname("EXAMPLE.COM", "example.com"));
+    }
+
+    #[test]
+    fn a_wildcard_never_matches_an_address() {
+        assert!(!matches_hostname("*.0.0.1", "10.0.0.1"));
+        assert!(!matches_hostname("*.168.1.1", "192.168.1.1"));
+        assert!(!matches_hostname("*.0.0.1", "::1"));
+        // An address still matches itself exactly.
+        assert!(matches_hostname("10.0.0.1", "10.0.0.1"));
+        assert!(!check_hostname_match(
+            &["*.0.0.1".to_owned()],
+            "",
+            "10.0.0.1"
+        ));
     }
 
     #[test]

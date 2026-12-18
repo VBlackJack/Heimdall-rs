@@ -555,6 +555,7 @@ async fn opened(dir: &Path, shell: Option<Connection>) -> (App, TabId, AttemptId
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut app = App::new(AppConfig {
@@ -1078,6 +1079,232 @@ async fn a_delete_as_root_names_the_entries_and_checks_each_as_confirmed() {
         app.dialog
     );
     app.update(Message::DismissDialog);
+}
+
+#[tokio::test]
+async fn the_delete_as_root_question_writes_hidden_characters_out() {
+    let server = ssh::start(ssh::Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = shell(&server, dir.path()).await;
+    let (mut app, tab) = tab(dir.path(), Some(connection)).await;
+    files(&mut app, FilesMessage::ToggleSudo { tab });
+    // A right-to-left override and a line break: the listing's label drops them, the
+    // question must show them as codes.
+    let mut tricky = entry("a\u{202E}b\nc", EntryKind::File, 7);
+    tricky.label = "abc".to_owned();
+    listed_as_root(&mut app, tab, "/srv", vec![tricky]);
+    select_first(&mut app, tab, 1);
+    files(
+        &mut app,
+        FilesMessage::AskDelete {
+            tab,
+            side: Side::Remote,
+        },
+    );
+    assert!(
+        matches!(
+            &app.dialog,
+            Some(Dialog::ConfirmSudoDelete { names, .. })
+                if names == &["a\\u{202E}b\\u{000A}c".to_owned()]
+        ),
+        "{:?}",
+        app.dialog
+    );
+    assert!(
+        app.dialog.as_ref().is_some_and(Dialog::declines_on_enter),
+        "and Enter declines it"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_sudo_password_stops_a_delete_as_root_instead_of_asking_per_entry() {
+    use heimdall_app::Notice;
+    use heimdall_app::files::{BatchKind, BatchOutcome};
+
+    let server = ssh::start(ssh::Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = shell(&server, dir.path()).await;
+    let (mut app, tab) = tab(dir.path(), Some(connection)).await;
+    files(&mut app, FilesMessage::ToggleSudo { tab });
+    files(
+        &mut app,
+        FilesMessage::SudoPasswordGiven {
+            tab,
+            password: SudoPassword::new(PASSWORD),
+        },
+    );
+    listed_as_root(
+        &mut app,
+        tab,
+        "/srv",
+        (0..4)
+            .map(|index| entry(&format!("f{index}"), EntryKind::File, 10 + index))
+            .collect(),
+    );
+    select_first(&mut app, tab, 4);
+    files(
+        &mut app,
+        FilesMessage::AskDelete {
+            tab,
+            side: Side::Remote,
+        },
+    );
+    let started = app.update(Message::ConfirmDialog);
+    assert!(
+        matches!(started.as_slice(), [Effect::FileBatchStep { operation, .. }]
+            if matches!(operation.as_ref(), FileOperation::RemoteSudoRemove { .. })),
+        "{started:?}"
+    );
+    // The password sudo refused is not kept: the next run asks again.
+    let mut next = files(
+        &mut app,
+        FilesMessage::BatchStepDone {
+            tab,
+            result: Err(FilesError::SudoPasswordRejected),
+        },
+    );
+    assert!(pane(&app, tab).sudo_password.is_none());
+    // The three others go on once each with the account's own rights, never as root again.
+    let refused = || FilesError::Server {
+        refusal: Refusal::PermissionDenied,
+        message: String::new(),
+    };
+    for _ in 0..3 {
+        assert!(
+            matches!(next.as_slice(), [Effect::FileBatchStep { operation, .. }]
+                if matches!(operation.as_ref(), FileOperation::RemoteRemove { .. })),
+            "{next:?}"
+        );
+        next = files(
+            &mut app,
+            FilesMessage::BatchStepDone {
+                tab,
+                result: Err(refused()),
+            },
+        );
+    }
+    assert!(
+        !next
+            .iter()
+            .any(|effect| matches!(effect, Effect::FileBatchStep { .. })),
+        "{next:?}"
+    );
+    assert!(pane(&app, tab).batch.is_none(), "the run is over");
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::FilesBatch(BatchOutcome::Failed {
+            kind: BatchKind::Delete,
+            failed: 4,
+            total: 4,
+            first: "f0".to_owned(),
+            reason: FilesError::SudoPasswordRejected,
+            not_tried_as_root: 3,
+        }))
+    );
+}
+
+#[tokio::test]
+async fn a_run_stopped_on_sudo_skips_root_only_entries_and_loosens_permission_changes() {
+    use heimdall_app::files::{Batch, BatchKind};
+
+    let server = ssh::start(ssh::Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = shell(&server, dir.path()).await;
+    let (app, tab) = tab(dir.path(), Some(connection.clone())).await;
+    let client = pane(&app, tab).client.clone().expect("a client");
+    let access = SudoAccess {
+        shell: connection,
+        password: None,
+    };
+    let sudo_remove = |name: &str, client: Option<RemoteSession>| {
+        (
+            name.to_owned(),
+            FileOperation::RemoteSudoRemove {
+                client,
+                access: access.clone(),
+                path: RemotePath::from(format!("/srv/{name}").as_str()),
+                kind: EntryKind::File,
+                inode: Some(1),
+                home: None,
+            },
+        )
+    };
+    // Without a session to try with, a root-only entry says why it was not tried.
+    let (mut batch, _) = Batch::start(
+        Side::Remote,
+        BatchKind::Delete,
+        vec![
+            sudo_remove("a", None),
+            sudo_remove("b", None),
+            sudo_remove("c", None),
+        ],
+    )
+    .expect("a run");
+    assert!(batch.step(Err(FilesError::SudoNotPermitted)).is_none());
+    assert_eq!(batch.not_tried_as_root, 2);
+    assert_eq!(batch.failures.len(), 3);
+    assert!(
+        batch
+            .failures
+            .iter()
+            .all(|(_, error)| *error == FilesError::SudoNotPermitted)
+    );
+    // With one, it is tried once with the account's own rights.
+    let (mut batch, _) = Batch::start(
+        Side::Remote,
+        BatchKind::Delete,
+        vec![
+            sudo_remove("a", Some(client.clone())),
+            sudo_remove("b", Some(client.clone())),
+        ],
+    )
+    .expect("a run");
+    let next = batch.step(Err(FilesError::SudoMissing));
+    assert!(
+        matches!(next, Some(FileOperation::RemoteRemove { .. })),
+        "{next:?}"
+    );
+    assert_eq!((batch.not_tried_as_root, batch.current.as_str()), (1, "b"));
+    // A permission change goes on, without sudo.
+    let change = |name: &str| {
+        (
+            name.to_owned(),
+            FileOperation::RemoteSetPermissions {
+                client: client.clone(),
+                path: RemotePath::from(format!("/srv/{name}").as_str()),
+                mode: 0o750,
+                sudo: Some(access.clone()),
+            },
+        )
+    };
+    let (mut batch, _) = Batch::start(
+        Side::Remote,
+        BatchKind::Permissions,
+        vec![change("a"), change("b")],
+    )
+    .expect("a run");
+    let next = batch.step(Err(FilesError::SudoLockedOut));
+    assert!(
+        matches!(
+            next,
+            Some(FileOperation::RemoteSetPermissions { sudo: None, .. })
+        ),
+        "{next:?}"
+    );
+    assert_eq!(batch.not_tried_as_root, 1);
+    // An error that only that entry explains stops nothing.
+    let (mut batch, _) = Batch::start(
+        Side::Remote,
+        BatchKind::Delete,
+        vec![sudo_remove("a", None), sudo_remove("b", None)],
+    )
+    .expect("a run");
+    let next = batch.step(Err(FilesError::SudoFailed));
+    assert!(
+        matches!(next, Some(FileOperation::RemoteSudoRemove { .. })),
+        "{next:?}"
+    );
+    assert_eq!(batch.not_tried_as_root, 0);
 }
 
 #[tokio::test]

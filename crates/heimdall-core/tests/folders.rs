@@ -44,6 +44,7 @@ fn ssh(id: &str, group: Option<&str>) -> SshProfile {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
@@ -106,6 +107,24 @@ fn group(store: &ProfileStore, id: &str) -> Option<String> {
         .into_iter()
         .find(|(found, _)| found == id)
         .and_then(|(_, group)| group)
+}
+
+#[test]
+fn many_folders_are_added_at_once_each_new_one_counted_whatever_its_case() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut store = store(dir.path());
+    let kept = store.add_folders(&[
+        "prod".to_owned(),
+        "Prod/Web".to_owned(),
+        "New".to_owned(),
+        "NEW".to_owned(),
+        "New/Deep/Er".to_owned(),
+        "New/deep".to_owned(),
+        String::new(),
+    ]);
+    // `prod` and `Prod/Web` are there already; `NEW` and `New/deep` repeat what the file made.
+    assert_eq!(kept, 2);
+    assert!(store.folder_paths().contains(&"New/Deep/Er".to_owned()));
 }
 
 #[test]

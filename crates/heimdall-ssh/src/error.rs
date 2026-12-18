@@ -110,6 +110,14 @@ pub enum ConnectError {
         /// Message the server sent with its disconnect, if any.
         server_message: Option<String>,
     },
+    /// The server closed the connection while the client was signing in, the way OpenSSH does
+    /// after too many authentication failures. Kept apart from [`ConnectError::Disconnected`]
+    /// so that nothing retries it by itself: every retry would offer the keys again.
+    #[error("disconnected by the server during sign-in")]
+    AuthDisconnected {
+        /// Message the server sent with its disconnect, if any.
+        server_message: Option<String>,
+    },
     /// The user cancelled, or the connection was closed while waiting for the user.
     #[error("cancelled")]
     Cancelled,
@@ -157,7 +165,30 @@ pub enum ConnectError {
         /// The port asked for.
         port: u16,
     },
+    /// The outbound proxy the profile or gateway goes through did not carry the connection.
+    /// Never followed by a direct connection: a proxy that is on is the only way out.
+    #[error("outbound proxy: {0}")]
+    Proxy(ProxyFailure),
     /// Any other SSH protocol error.
     #[error("ssh: {0}")]
     Protocol(#[source] russh::Error),
+}
+
+/// Why an outbound proxy did not carry a connection.
+#[derive(Debug)]
+pub enum ProxyFailure {
+    /// The proxy is on but has no host or no port: the connection is refused, not made
+    /// directly, as the C# refuses it.
+    Incomplete,
+    /// The proxy, or the handshake with it, failed.
+    Failed(heimdall_net::proxy::ProxyError),
+}
+
+impl std::fmt::Display for ProxyFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Incomplete => f.write_str("the proxy has no host or port"),
+            Self::Failed(error) => error.fmt(f),
+        }
+    }
 }

@@ -349,12 +349,13 @@ pub fn dialog<'a>(
 /// confirmation.
 #[must_use]
 pub fn delete_question(name: &str) -> Element<'_, Message> {
-    dialog_parts::choice(
+    dialog_parts::choice_defaulting(
         Severity::Danger,
         fl!("ui-scheduled-delete-title"),
         dialog_parts::body(fl!("ui-scheduled-delete-body", name = server_text(name))),
         fl!("ui-dialog-cancel-button"),
         fl!("ui-scheduled-delete"),
+        true,
     )
 }
 
@@ -362,11 +363,12 @@ pub fn delete_question(name: &str) -> Element<'_, Message> {
 /// unsaved-changes warning.
 #[must_use]
 pub fn discard_question<'a>() -> Element<'a, Message> {
-    dialog_parts::choice(
+    dialog_parts::choice_defaulting(
         Severity::Warning,
         fl!("ui-scheduled-discard-title"),
         dialog_parts::body(fl!("ui-scheduled-discard-body")),
         fl!("ui-scheduled-discard-keep"),
         fl!("ui-scheduled-discard-confirm"),
+        true,
     )
 }

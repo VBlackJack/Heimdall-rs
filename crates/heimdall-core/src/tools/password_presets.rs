@@ -218,28 +218,60 @@ pub fn presets_path(profiles_file: &Path) -> PathBuf {
     profiles_file.with_file_name(PRESETS_FILE_NAME)
 }
 
-/// The store read from `path`, as the C# `Load`: a file missing, empty, sealed or unreadable
-/// gives an empty store; a bare array of presets, the shape before the settings were kept,
-/// is read as the presets.
+/// What reading the presets file found.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PresetsLoad {
+    /// The store, read; an empty file reads as an empty store.
+    Loaded(PasswordGeneratorStore),
+    /// No file: nothing was ever kept.
+    Missing,
+    /// A file is there and cannot be read (sealed by the C# for another account, damaged, not
+    /// readable now). It must be left as it is: writing the tool's own state over it would
+    /// destroy presets that may still be recoverable.
+    Unreadable,
+}
+
+impl PresetsLoad {
+    /// The store to work with: the one read, or an empty one.
+    #[must_use]
+    pub fn into_store(self) -> PasswordGeneratorStore {
+        match self {
+            Self::Loaded(store) => store,
+            Self::Missing | Self::Unreadable => PasswordGeneratorStore::default(),
+        }
+    }
+}
+
+/// The store read from `path`, as the C# `Load`: a file missing gives [`PresetsLoad::Missing`],
+/// an empty one an empty store; a bare array of presets, the shape before the settings were
+/// kept, is read as the presets. A file that cannot be read, is damaged or is sealed (the C#
+/// seals it with the Windows account's key, which this tool cannot open) is
+/// [`PresetsLoad::Unreadable`], as the C# `IsUnreadable`.
 #[must_use]
-pub fn load(path: &Path) -> PasswordGeneratorStore {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return PasswordGeneratorStore::default();
+pub fn load(path: &Path) -> PresetsLoad {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return PresetsLoad::Missing,
+        Err(_) => return PresetsLoad::Unreadable,
     };
     let raw = raw.trim_start_matches(BYTE_ORDER_MARK).trim();
-    if raw.starts_with('[') {
-        return serde_json::from_str::<Vec<PasswordPreset>>(raw)
+    if raw.is_empty() {
+        return PresetsLoad::Loaded(PasswordGeneratorStore::default());
+    }
+    let parsed = if raw.starts_with('[') {
+        serde_json::from_str::<Vec<PasswordPreset>>(raw)
             .map(|presets| PasswordGeneratorStore {
                 presets,
                 ..PasswordGeneratorStore::default()
             })
-            .unwrap_or_default();
-    }
-    if raw.starts_with('{') {
-        return serde_json::from_str(raw).unwrap_or_default();
-    }
-    // Empty, or sealed by the C#: nothing this tool can read.
-    PasswordGeneratorStore::default()
+            .ok()
+    } else if raw.starts_with('{') {
+        serde_json::from_str(raw).ok()
+    } else {
+        // Sealed by the C#: nothing this tool can read.
+        None
+    };
+    parsed.map_or(PresetsLoad::Unreadable, PresetsLoad::Loaded)
 }
 
 /// Writes `store` at `path`, indented as the C# writes it, readable by the user alone.
@@ -281,7 +313,7 @@ mod tests {
     fn the_store_round_trips_and_the_older_array_reads_as_its_presets() {
         let dir = tempfile::tempdir().expect("dir");
         let path = presets_path(&dir.path().join("profiles.toml"));
-        assert_eq!(load(&path), PasswordGeneratorStore::default(), "missing");
+        assert_eq!(load(&path), PresetsLoad::Missing);
         let store = PasswordGeneratorStore {
             presets: vec![PasswordPreset {
                 name: "A".to_owned(),
@@ -293,13 +325,32 @@ mod tests {
         save(&path, &store).expect("saved");
         let written = fs::read_to_string(&path).expect("read");
         assert!(written.contains("\"RememberSettings\": true"), "{written}");
-        assert_eq!(load(&path), store);
+        assert_eq!(load(&path), PresetsLoad::Loaded(store));
         fs::write(&path, "\u{feff}[{\"Name\":\"Old\"}]").expect("written");
-        let old = load(&path);
+        let old = load(&path).into_store();
         assert_eq!(old.presets.len(), 1);
         assert_eq!(old.presets[0].name, "Old");
         assert!(!old.remember_settings);
-        fs::write(&path, "AQAAANCMnd8BFdERjHoAwE").expect("written");
-        assert_eq!(load(&path), PasswordGeneratorStore::default(), "sealed");
+        fs::write(&path, "  \n").expect("written");
+        assert_eq!(
+            load(&path),
+            PresetsLoad::Loaded(PasswordGeneratorStore::default()),
+            "empty"
+        );
+    }
+
+    #[test]
+    fn a_sealed_or_damaged_file_is_unreadable_not_empty() {
+        // Was "sealed reads as default": the file is now told apart so it is never overwritten.
+        let dir = tempfile::tempdir().expect("dir");
+        let path = presets_path(&dir.path().join("profiles.toml"));
+        for content in ["AQAAANCMnd8BFdERjHoAwE", "{\"Presets\": [", "[1, 2]"] {
+            fs::write(&path, content).expect("written");
+            assert_eq!(load(&path), PresetsLoad::Unreadable, "{content}");
+        }
+        // A folder where the file should be cannot be read either, and is not "missing".
+        let folder = dir.path().join("folder");
+        fs::create_dir(&folder).expect("dir");
+        assert_eq!(load(&folder), PresetsLoad::Unreadable);
     }
 }
