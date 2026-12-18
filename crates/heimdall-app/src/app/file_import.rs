@@ -30,8 +30,10 @@
 //! The C# Heimdall's own files on this machine, read by the home page's "Import Connections",
 //! keep theirs: that decision was made here.
 
+use std::collections::HashSet;
 use std::fmt;
 
+use heimdall_core::folder;
 use heimdall_core::import::csharp::{self, Dropped, ImportReport};
 use heimdall_core::import::foreign::{FileWarning, Parsed};
 use heimdall_core::import::gateways;
@@ -127,6 +129,9 @@ pub struct PendingImport {
     pub warnings: Vec<FileWarning>,
     /// Passwords the file stores, never read.
     pub stored_credentials: usize,
+    /// The folders of the file the store does not have yet, in the file's order; created with
+    /// the sessions, or alone when the file holds no session, as the C# #825.
+    pub folders: Vec<String>,
 }
 
 impl PendingImport {
@@ -134,6 +139,12 @@ impl PendingImport {
     #[must_use]
     pub fn count(&self) -> usize {
         report_count(&self.report)
+    }
+
+    /// Whether the import has nothing but empty folders to create.
+    #[must_use]
+    pub fn folders_only(&self) -> bool {
+        self.count() == 0 && !self.folders.is_empty()
     }
 }
 
@@ -183,7 +194,7 @@ impl App {
             FileKind::RdcMan => self.pending(kind, &rdcman::parse(&file.text)),
         };
         distrust(&mut pending.report);
-        self.dialog = Some(if pending.count() == 0 {
+        self.dialog = Some(if pending.count() == 0 && pending.folders.is_empty() {
             nothing(pending.report, pending.warnings)
         } else {
             Dialog::ConfirmImportFile(Box::new(pending))
@@ -210,7 +221,27 @@ impl App {
             report,
             warnings: parsed.warnings.clone(),
             stored_credentials: parsed.stored_credentials,
+            folders: self.folders_to_create(&parsed.containers),
         }
+    }
+
+    /// The folders among `containers` the store has not got, in order, each once.
+    fn folders_to_create(&self, containers: &[String]) -> Vec<String> {
+        // One set of lowercase paths, not a scan per container: a file may hold thousands.
+        let mut known: HashSet<String> = self
+            .store
+            .folder_paths()
+            .iter()
+            .map(|path| path.to_lowercase())
+            .collect();
+        let mut missing: Vec<String> = Vec::new();
+        for container in containers {
+            let path = folder::normal(container);
+            if known.insert(path.to_lowercase()) {
+                missing.push(path);
+            }
+        }
+        missing
     }
 
     /// An import's preview or question confirmed: what it chose imported.
@@ -230,10 +261,26 @@ impl App {
         let stored_credentials =
             (pending.kind == FileKind::MobaXterm).then_some(pending.stored_credentials);
         let warnings = pending.warnings.clone();
-        if let Some(mut summary) = self.merge_import(pending.report) {
+        let folders_only = pending.folders_only();
+        if let Some(mut summary) = self.merge_import_in(pending.report, &pending.folders, &[]) {
+            // The count of folders made comes after what the file said, as a line of its own.
+            let created = std::mem::take(&mut summary.warnings);
             summary.warnings = warnings;
+            summary.warnings.extend(created);
             summary.stored_credentials = stored_credentials;
-            self.dialog = Some(Dialog::ImportDone(summary));
+            let none_created = !summary
+                .warnings
+                .iter()
+                .any(|warning| matches!(warning, FileWarning::EmptyFoldersCreated { .. }));
+            // Only folders were asked for and none was made: nothing found, as the C#.
+            self.dialog = Some(if folders_only && none_created {
+                Dialog::ImportNothing {
+                    skipped: Vec::new(),
+                    warnings: summary.warnings,
+                }
+            } else {
+                Dialog::ImportDone(summary)
+            });
         }
     }
 
@@ -249,7 +296,18 @@ impl App {
     /// is all it keeps, as the C# replace writes the file's profile in its place.
     pub(super) fn merge_import_replacing(
         &mut self,
+        report: ImportReport,
+        replacing: &[(ProfileId, bool)],
+    ) -> Option<ImportSummary> {
+        self.merge_import_in(report, &[], replacing)
+    }
+
+    /// As [`Self::merge_import_replacing`], the empty `folders` of the file kept too: a folder
+    /// the sessions have made already is left as it is.
+    fn merge_import_in(
+        &mut self,
         mut report: ImportReport,
+        folders: &[String],
         replacing: &[(ProfileId, bool)],
     ) -> Option<ImportSummary> {
         let reconciled =
@@ -275,6 +333,9 @@ impl App {
             let tools = store.merge_tools(report.tools);
             // Counted on their own line, as the C# summary counts them.
             store.merge_gateways(report.gateways);
+            // C# #825: a folder of the file with no session is kept, once; one that is there
+            // already (a session's, or an earlier import's) stays as it is.
+            let created_folders = store.add_folders(folders);
             for id in &report.favorites {
                 store.set_favorite(id, true);
             }
@@ -289,23 +350,30 @@ impl App {
             for (path, defaults) in &report.folder_defaults {
                 let _ = store.set_folder_defaults(path, defaults.clone());
             }
-            [ssh, rdp, telnet, vnc, local, winrm, ftp, citrix, web, tools]
+            let merged = [ssh, rdp, telnet, vnc, local, winrm, ftp, citrix, web, tools]
                 .into_iter()
                 .fold(MergeReport::default(), |total, one| MergeReport {
                     added: total.added + one.added,
                     updated: total.updated + one.updated,
                     unchanged: total.unchanged + one.unchanged,
-                })
+                });
+            (merged, created_folders)
         });
         match merged {
-            Ok(merged) => Some(ImportSummary {
+            Ok((merged, created_folders)) => Some(ImportSummary {
                 merged,
                 skipped: report
                     .skipped
                     .into_iter()
                     .map(|skipped| (server_text(&skipped.name), skipped.reason))
                     .collect(),
-                warnings: Vec::new(),
+                warnings: if created_folders > 0 {
+                    vec![FileWarning::EmptyFoldersCreated {
+                        count: created_folders,
+                    }]
+                } else {
+                    Vec::new()
+                },
                 stored_credentials: None,
                 dropped: report
                     .dropped

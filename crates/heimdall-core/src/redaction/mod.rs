@@ -100,7 +100,16 @@ pub mod rule_id {
 pub struct RedactionOptions {
     /// Replace IPv4 addresses and host names by stable pseudonyms within one call. Off by default.
     pub pseudonymize_hosts: bool,
+    /// The text is one log line, not a terminal transcript: the rules written for a transcript
+    /// ([`TERMINAL_ONLY_RULES`]) are skipped. Off by default.
+    pub log_line: bool,
 }
+
+/// Rules that only make sense on terminal output, skipped for a log line. The password prompt
+/// rule masks the rest of any line holding a "password" word followed by a colon, and the
+/// answer typed after it, which in a log line is a message (`gave no password for x: failure`).
+/// Its "command not found" case reads a password typed into a shell, which a log never holds.
+pub const TERMINAL_ONLY_RULES: [&str; 1] = [rule_id::PASSWORD_PROMPT];
 
 /// Why nothing was returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -494,7 +503,12 @@ pub fn redact(text: &str, options: RedactionOptions) -> Result<Redacted, Redacti
     redact_with_limits(text, options, MAX_INPUT_BYTES, RULE_TIME_BUDGET)
 }
 
-fn redact_with_limits(
+/// Compiles every pattern now, so the first call is not charged for it.
+pub fn warm_up() {
+    patterns::warm_up();
+}
+
+pub(crate) fn redact_with_limits(
     text: &str,
     options: RedactionOptions,
     max_bytes: usize,
@@ -506,6 +520,9 @@ fn redact_with_limits(
     let mut current = capped.to_owned();
     for rule in &CATALOGUE {
         if rule.requires_pseudonymization && !options.pseudonymize_hosts {
+            continue;
+        }
+        if options.log_line && TERMINAL_ONLY_RULES.contains(&rule.id) {
             continue;
         }
         let budget = Budget::new(rule.id, rule_budget);

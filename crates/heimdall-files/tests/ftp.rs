@@ -62,7 +62,9 @@ async fn session(root: &Path) -> RemoteSession {
 
 /// The lines the tests log: each test looks for those naming what it is about, so tests
 /// running side by side do not mix them up.
-static LOGGED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// With the name of the thread that logged it: a test runs on a thread of its own, named
+/// after it.
+static LOGGED: std::sync::Mutex<Vec<(Option<String>, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// Keeps each warning and error in [`LOGGED`], as `LEVEL message`. Not the rest: the test
 /// server's own lines come through whatever the maximum level says.
@@ -78,7 +80,10 @@ impl log::Log for Capture {
             return;
         }
         if let Ok(mut lines) = LOGGED.lock() {
-            lines.push(format!("{} {}", record.level(), record.args()));
+            lines.push((
+                std::thread::current().name().map(str::to_owned),
+                format!("{} {}", record.level(), record.args()),
+            ));
         }
     }
 
@@ -96,15 +101,31 @@ fn capture_log() {
     });
 }
 
+/// What the log says when an upload file could not be removed.
+const LEFT_BEHIND_LINE: &str = "FTP temporary upload file could not be removed";
+
 /// The warnings and errors logged so far that name `needle`.
 fn logged_with(needle: &str) -> Vec<String> {
+    logged_matching(needle, false)
+}
+
+/// [`logged_with`], by the calling test only: a line logged by a test running side by side
+/// is not counted.
+fn logged_here(needle: &str) -> Vec<String> {
+    logged_matching(needle, true)
+}
+
+fn logged_matching(needle: &str, this_test_only: bool) -> Vec<String> {
+    let here = std::thread::current().name().map(str::to_owned);
     LOGGED
         .lock()
         .map(|lines| {
             lines
                 .iter()
-                .filter(|line| line.contains(needle))
-                .cloned()
+                .filter(|(thread, line)| {
+                    line.contains(needle) && (!this_test_only || *thread == here)
+                })
+                .map(|(_, line)| line.clone())
                 .collect()
         })
         .unwrap_or_default()
@@ -257,6 +278,57 @@ async fn a_file_goes_up_and_down_whole_and_an_upload_never_replaces_unasked() {
     assert_eq!(got, 5);
     assert_eq!(std::fs::read(&target).expect("read"), b"other");
     assert!(!local.path().join("back.bin.heimdall-part").exists());
+}
+
+/// C# e570a398: a downloaded file takes the time the server lists; an unknown or future time
+/// leaves the time of the download.
+#[tokio::test]
+async fn a_download_keeps_the_listed_time_unless_it_is_unknown_or_in_the_future() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    let root = tempfile::tempdir().expect("root");
+    let local = tempfile::tempdir().expect("local");
+    let session = session(root.path()).await;
+    let top = session
+        .canonical(&RemotePath::from("."))
+        .await
+        .expect("top");
+    let now = SystemTime::now();
+    let past = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for (name, listed, kept) in [
+        ("past", past, true),
+        ("future", now + Duration::from_hours(720), false),
+        ("epoch", UNIX_EPOCH, false),
+    ] {
+        let served = root.path().join(name);
+        std::fs::write(&served, b"data").expect("served");
+        std::fs::File::options()
+            .write(true)
+            .open(&served)
+            .and_then(|file| file.set_modified(listed))
+            .expect("dated");
+        let target = local.path().join(name);
+        session
+            .download(
+                &top.join(name.as_bytes()),
+                &target,
+                &CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .expect("downloaded");
+        let got = std::fs::metadata(&target)
+            .and_then(|meta| meta.modified())
+            .expect("time");
+        if kept {
+            assert_eq!(got, listed, "{name}");
+        } else {
+            assert!(
+                got > now - Duration::from_hours(1) && got <= SystemTime::now(),
+                "{name}: {got:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -436,10 +508,15 @@ async fn an_upload_file_left_behind_by_a_refused_upload_is_said_in_the_log() {
         "{refused:?}"
     );
     assert!(temporary.is_dir(), "still there");
-    let warned = logged_with(".heimdall-upload-stuck.bin");
+    // The line says that a file was left, never which: a path stays out of the log.
+    let warned = logged_here(LEFT_BEHIND_LINE);
     assert!(
         warned.iter().any(|line| line.starts_with("WARN")),
         "{warned:?}"
+    );
+    assert!(
+        logged_with(".heimdall-upload-").is_empty(),
+        "no path in the log"
     );
 
     // One whose upload file went away says nothing: there is nothing left to remove, as
@@ -468,10 +545,7 @@ async fn an_upload_file_left_behind_by_a_refused_upload_is_said_in_the_log() {
         "{refused:?}"
     );
     assert!(!temporary.exists());
-    assert_eq!(
-        logged_with(".heimdall-upload-gone.bin"),
-        Vec::<String>::new()
-    );
+    assert_eq!(logged_here(LEFT_BEHIND_LINE), warned);
 }
 
 #[tokio::test]

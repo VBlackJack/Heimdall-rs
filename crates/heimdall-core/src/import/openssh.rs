@@ -20,7 +20,8 @@
 //! The subset read: `Host` blocks and, in them, `HostName`, `Port`, `User`, `IdentityFile`,
 //! `ProxyJump` and `ProxyCommand`, the first value of each kept, as OpenSSH keeps it. A
 //! `Host` line gives one profile per alias; a wildcard or negated alias is skipped, as is
-//! an alias seen before. `Match` blocks and `Include` are not followed. `HostName` expands
+//! an alias seen before. `Match` blocks are not followed, and `Include` only by
+//! [`expand_file`], at the top of a file. `HostName` expands
 //! `%h` and `%%`, the only tokens that need no running state. A `ProxyJump` of
 //! `[user@]host[:port]` hops becomes a chain of SSH gateways, a hop named by another
 //! `Host` block taking that block's settings. Everything left out is said, with its line.
@@ -31,9 +32,17 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::post_connect::PostConnect;
 use crate::profile::{DEFAULT_SSH_PORT, Forwards, ProfileId, SshGateway, SshProfile};
+
+mod include;
+
+pub use include::{
+    ExpandError, MAX_INCLUDE_DEPTH, MAX_INCLUDE_TOTAL_BYTES, MAX_INCLUDED_FILES, expand_file,
+    parse_file,
+};
 
 /// Starts a token in `HostName` and `ProxyJump`.
 const TOKEN: char = '%';
@@ -55,8 +64,13 @@ pub enum Level {
 pub enum Code {
     /// A `Match` block, not read.
     MatchBlockIgnored,
-    /// An `Include`, not followed.
+    /// An `Include`, not followed: inside a `Host` or `Match` block.
     IncludeIgnored,
+    /// An `Include` or an included file refused: a path outside the allowed folders, a
+    /// network path, a link, a file another user owns or others can write, or a limit.
+    IncludeRefused,
+    /// An `Include` that matches no file.
+    IncludeNoMatch,
     /// A wildcard or negated alias, not a server.
     WildcardAliasIgnored,
     /// A directive not read.
@@ -88,6 +102,8 @@ pub enum Code {
 pub struct Diagnostic {
     /// How much it matters.
     pub level: Level,
+    /// The file it is about, when not the one read first; its line is in that file.
+    pub file: Option<String>,
     /// Its line, from 1.
     pub line: usize,
     /// What it says.
@@ -142,6 +158,8 @@ pub struct Parsed {
 /// A `Host` block being read.
 #[derive(Debug)]
 struct Block {
+    /// The file it is in, `None` for the first one.
+    file: Option<Arc<str>>,
     line: usize,
     aliases: Vec<String>,
     host_name: Option<(String, usize)>,
@@ -166,83 +184,160 @@ struct RawHop {
     port: Option<u16>,
 }
 
-/// Reads `contents`; `home` replaces a leading `~` of `IdentityFile`.
+/// One step of what the reader is given: a line with where it came from, the end of an
+/// included file, or something already said about the expansion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Item {
+    /// A line of a file, its text as read.
+    Line {
+        /// The file, `None` for the first one.
+        file: Option<Arc<str>>,
+        /// Its line in that file, from 1.
+        line: usize,
+        /// The line.
+        text: String,
+    },
+    /// An included file ends: the block it left open ends with it, so the lines of the file
+    /// that included it do not join that block.
+    ScopeEnd,
+    /// A diagnostic of the expansion, kept at its place among the lines.
+    Diagnostic(Diagnostic),
+}
+
+/// Reads `contents`; `home` replaces a leading `~` of `IdentityFile`. No `Include` is
+/// followed: the text has no file to be relative to.
 #[must_use]
 pub fn parse(contents: &str, home: Option<&Path>) -> Parsed {
-    let mut diagnostics = Vec::new();
-    let mut blocks = Vec::new();
-    let mut seen = HashSet::new();
-    let mut current: Option<Block> = None;
-    let mut in_match = false;
-    let say = |diagnostics: &mut Vec<Diagnostic>, level, line, code, context: Option<&str>| {
-        diagnostics.push(Diagnostic {
+    let text = contents.replace("\r\n", "\n").replace('\r', "\n");
+    parse_lines(
+        text.split('\n').enumerate().map(|(index, raw)| Item::Line {
+            file: None,
+            line: index + 1,
+            text: raw.to_owned(),
+        }),
+        home,
+    )
+}
+
+/// Reads `items`, the lines of one file or of a file and the files it includes.
+#[must_use]
+pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -> Parsed {
+    let mut reader = Reader {
+        home,
+        diagnostics: Vec::new(),
+        blocks: Vec::new(),
+        seen: HashSet::new(),
+        current: None,
+        in_match: false,
+    };
+    // Where each line is in the stream, to say what was found in the order it was read.
+    let mut positions: HashMap<(Option<Arc<str>>, usize), usize> = HashMap::new();
+    for (position, item) in items.into_iter().enumerate() {
+        match item {
+            Item::ScopeEnd => {
+                reader.blocks.extend(reader.current.take());
+                reader.in_match = false;
+            }
+            Item::Diagnostic(diagnostic) => {
+                let key = (diagnostic.file.as_deref().map(Arc::from), diagnostic.line);
+                positions.entry(key).or_insert(position);
+                reader.diagnostics.push(diagnostic);
+            }
+            Item::Line { file, line, text } => {
+                positions.entry((file.clone(), line)).or_insert(position);
+                let before = reader.diagnostics.len();
+                reader.read(file.as_ref(), line, &text);
+                for diagnostic in &mut reader.diagnostics[before..] {
+                    diagnostic.file = file.as_deref().map(str::to_owned);
+                }
+            }
+        }
+    }
+    let Reader {
+        mut diagnostics,
+        mut blocks,
+        current,
+        ..
+    } = reader;
+    blocks.extend(current);
+    let candidates = candidates(&blocks, &mut diagnostics);
+    // Said in the order read, whenever each was found.
+    diagnostics.sort_by_key(|diagnostic| {
+        let key = (diagnostic.file.as_deref().map(Arc::from), diagnostic.line);
+        positions.get(&key).copied().unwrap_or(usize::MAX)
+    });
+    Parsed {
+        candidates,
+        diagnostics,
+    }
+}
+
+/// What reading the lines has found so far.
+struct Reader<'a> {
+    home: Option<&'a Path>,
+    diagnostics: Vec<Diagnostic>,
+    blocks: Vec<Block>,
+    seen: HashSet<String>,
+    current: Option<Block>,
+    in_match: bool,
+}
+
+impl Reader<'_> {
+    fn say(&mut self, level: Level, line: usize, code: Code, context: Option<&str>) {
+        self.diagnostics.push(Diagnostic {
             level,
+            file: None,
             line,
             code,
             context: context.map(str::to_owned),
         });
-    };
-    let text = contents.replace("\r\n", "\n").replace('\r', "\n");
-    for (index, raw) in text.split('\n').enumerate() {
-        let line = index + 1;
+    }
+
+    /// One line, `file` being where it is.
+    fn read(&mut self, file: Option<&Arc<str>>, line: usize, raw: &str) {
         let Some((directive, value, quoted)) = split_directive(strip_comment(raw).trim()) else {
-            continue;
+            return;
         };
         // Matched whatever its case; named as written.
         let keyword = directive.to_ascii_lowercase();
-        if in_match {
+        if self.in_match {
             match keyword.as_str() {
-                "host" => in_match = false,
+                "host" => self.in_match = false,
                 "match" => {
-                    say(
-                        &mut diagnostics,
-                        Level::Warning,
-                        line,
-                        Code::MatchBlockIgnored,
-                        None,
-                    );
-                    continue;
+                    self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
+                    return;
                 }
-                _ => continue,
+                _ => return,
             }
         }
         match keyword.as_str() {
             "host" => {
-                blocks.extend(current.take());
-                current = host_block(&value, line, &mut diagnostics, &mut seen);
+                self.blocks.extend(self.current.take());
+                self.current =
+                    host_block(&value, line, &mut self.diagnostics, &mut self.seen).map(|block| {
+                        Block {
+                            file: file.cloned(),
+                            ..block
+                        }
+                    });
             }
             "match" => {
-                blocks.extend(current.take());
-                say(
-                    &mut diagnostics,
-                    Level::Warning,
-                    line,
-                    Code::MatchBlockIgnored,
-                    None,
-                );
-                in_match = true;
+                self.blocks.extend(self.current.take());
+                self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
+                self.in_match = true;
             }
-            "include" => say(
-                &mut diagnostics,
-                Level::Warning,
-                line,
-                Code::IncludeIgnored,
-                Some(&value),
-            ),
-            _ => match current.as_mut() {
-                Some(block) => {
-                    apply(
-                        block,
-                        &directive,
-                        value,
-                        quoted,
-                        home,
-                        line,
-                        &mut diagnostics,
-                    );
-                }
-                None => say(
-                    &mut diagnostics,
+            "include" => self.say(Level::Warning, line, Code::IncludeIgnored, Some(&value)),
+            _ => match self.current.as_mut() {
+                Some(block) => apply(
+                    block,
+                    &directive,
+                    value,
+                    quoted,
+                    self.home,
+                    line,
+                    &mut self.diagnostics,
+                ),
+                None => self.say(
                     Level::Info,
                     line,
                     Code::UnknownDirectiveIgnored,
@@ -250,14 +345,6 @@ pub fn parse(contents: &str, home: Option<&Path>) -> Parsed {
                 ),
             },
         }
-    }
-    blocks.extend(current);
-    let candidates = candidates(&blocks, &mut diagnostics);
-    // Said in the file's order, whenever each was found.
-    diagnostics.sort_by_key(|diagnostic| diagnostic.line);
-    Parsed {
-        candidates,
-        diagnostics,
     }
 }
 
@@ -280,12 +367,14 @@ fn host_block(
         };
         diagnostics.push(Diagnostic {
             level: Level::Warning,
+            file: None,
             line,
             code,
             context: Some(alias),
         });
     }
     (!aliases.is_empty()).then_some(Block {
+        file: None,
         line,
         aliases,
         host_name: None,
@@ -311,6 +400,7 @@ fn apply(
     let mut say = |level, code, context: String| {
         diagnostics.push(Diagnostic {
             level,
+            file: None,
             line,
             code,
             context: Some(context),
@@ -387,10 +477,18 @@ fn candidates(blocks: &[Block], diagnostics: &mut Vec<Diagnostic>) -> Vec<Candid
     let mut found = Vec::new();
     for block in blocks {
         for alias in &block.aliases {
-            let Some(host_name) = host_name(alias, block, diagnostics) else {
+            let before = diagnostics.len();
+            let found_host = host_name(alias, block, diagnostics);
+            let proxy_jump = found_host
+                .as_ref()
+                .map(|host| chain(alias, host, block, &by_alias, diagnostics));
+            // A block lies in one file, and so does everything said about it.
+            for diagnostic in &mut diagnostics[before..] {
+                diagnostic.file = block.file.as_deref().map(str::to_owned);
+            }
+            let (Some(host_name), Some(proxy_jump)) = (found_host, proxy_jump) else {
                 continue;
             };
-            let proxy_jump = chain(alias, &host_name, block, &by_alias, diagnostics);
             found.push(Candidate {
                 alias: alias.clone(),
                 host_name,
@@ -415,6 +513,7 @@ fn host_name(alias: &str, block: &Block, diagnostics: &mut Vec<Diagnostic>) -> O
     else {
         diagnostics.push(Diagnostic {
             level: Level::Info,
+            file: None,
             line: block.line,
             code: Code::HostNameFallbackToAlias,
             context: Some(alias.to_owned()),
@@ -425,6 +524,7 @@ fn host_name(alias: &str, block: &Block, diagnostics: &mut Vec<Diagnostic>) -> O
     if expanded.is_none() {
         diagnostics.push(Diagnostic {
             level: Level::Warning,
+            file: None,
             line: *line,
             code: Code::HostNameToken,
             context: Some(value.clone()),
@@ -463,6 +563,7 @@ fn chain(
     let mut say = |line: usize, code, context: &str| {
         diagnostics.push(Diagnostic {
             level: Level::Warning,
+            file: None,
             line,
             code,
             context: Some(context.to_owned()),
@@ -810,6 +911,7 @@ impl<'a> Gateways<'a> {
                     username: user.map(str::to_owned),
                     key_path: hop.identity_file.as_ref().map(PathBuf::from),
                     parent: parent.clone(),
+                    proxy: crate::proxy::ProxySettings::default(),
                 });
                 id
             };
@@ -916,6 +1018,7 @@ pub fn plan<S: BuildHasher>(
             ssh_mode: crate::profile::SshMode::Embedded,
             x11_forwarding: false,
             remote_os: crate::profile::RemoteOs::Auto,
+            proxy: crate::proxy::ProxySettings::default(),
         });
     }
     plan.gateways = planner.made;

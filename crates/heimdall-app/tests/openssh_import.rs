@@ -55,6 +55,7 @@ fn app(dir: &Path) -> App {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     App::new(AppConfig {
@@ -205,6 +206,32 @@ fn an_unreadable_or_empty_file_is_said() {
 fn the_files_text_is_never_shown_in_a_log() {
     let message = Message::Sessions(SessionsMessage::Read(Ok("Host secret-name\n".to_owned())));
     assert!(!format!("{message:?}").contains("secret-name"));
+}
+
+#[test]
+fn a_parsed_file_is_never_shown_in_a_log() {
+    let parsed = heimdall_core::import::openssh::parse("Host secret-name\n", None);
+    let message = Message::Sessions(SessionsMessage::Parsed(Ok(parsed)));
+    assert!(!format!("{message:?}").contains("secret-name"));
+}
+
+#[test]
+fn a_parsed_file_is_previewed_and_its_failure_is_said() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let parsed = heimdall_core::import::openssh::parse(CONFIG, None);
+    app.update(Message::Sessions(SessionsMessage::Parsed(Ok(parsed))));
+    let Some(Dialog::SessionsPreview(preview)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!(preview.rows.len(), 2);
+    app.update(Message::Sessions(SessionsMessage::Parsed(Err(
+        "config: denied".to_owned(),
+    ))));
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::SessionsUnreadable { detail, source: SessionsSource::OpenSsh }) if detail == "config: denied"
+    ));
 }
 
 #[test]

@@ -35,6 +35,7 @@ fn gateway(id: &str, parent: Option<&str>) -> SshGateway {
         username: Some("jump".to_owned()),
         key_path: None,
         parent: parent.map(ProfileId::new),
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 

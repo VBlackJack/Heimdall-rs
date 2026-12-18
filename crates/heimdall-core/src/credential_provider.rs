@@ -177,7 +177,7 @@ pub struct Lookup {
     pub port: u16,
     /// `{User}`: the profile's user name, when it has one.
     pub user: Option<String>,
-    /// `{Title}`: the profile's entry name, else its name.
+    /// `{Title}`: the profile's entry name, else its name; the host for a shared session.
     pub title: String,
 }
 

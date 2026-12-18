@@ -143,8 +143,10 @@ const ROW_PADDING: [f32; 2] = [2.0, 4.0];
 const FILTER_PADDING: [f32; 2] = [6.0, 10.0];
 
 /// The tools of `category`, by name as the C# sorts them, case aside.
-fn tools_of(category: ToolCategory) -> Vec<ToolId> {
-    let mut tools: Vec<ToolId> = ToolId::ALL
+fn tools_of(app: &App, category: ToolCategory) -> Vec<ToolId> {
+    // Only the tools whose pack is on and not forbidden: the others are hidden.
+    let mut tools: Vec<ToolId> = app
+        .available_tools()
         .into_iter()
         .filter(|tool| tool.category() == category)
         .collect();
@@ -186,7 +188,7 @@ pub fn sidebar_groups(app: &App, filter: &str) -> Vec<(ToolGroup, Vec<ToolId>)> 
         .chain(
             categories()
                 .into_iter()
-                .map(|category| (ToolGroup::Category(category), tools_of(category))),
+                .map(|category| (ToolGroup::Category(category), tools_of(app, category))),
         )
         .map(|(group, tools)| {
             let found: Vec<ToolId> = tools
@@ -195,7 +197,10 @@ pub fn sidebar_groups(app: &App, filter: &str) -> Vec<(ToolGroup, Vec<ToolId>)> 
                 .collect();
             (group, found)
         })
-        .filter(|(_, found)| !filtering || !found.is_empty())
+        // A category whose tools are all hidden by their pack is left out, as with a filter.
+        .filter(|(group, found)| {
+            !found.is_empty() || (!filtering && matches!(group, ToolGroup::Favorites))
+        })
         .collect()
 }
 
@@ -351,8 +356,11 @@ pub struct PageSections {
     pub recent: Option<Vec<ToolId>>,
     /// Every tool found, by category.
     pub categories: Vec<(ToolCategory, Vec<ToolId>)>,
-    /// How many tools the count says: those found, or every tool.
+    /// How many tools the count says: those found, or every tool available.
     pub count: usize,
+    /// How many tools the search finds among those whose pack is off or forbidden: said, not
+    /// named, as the C#.
+    pub hidden: usize,
 }
 
 /// The Tools page's sections for `search`.
@@ -362,7 +370,7 @@ pub fn page_sections(app: &App, search: &str) -> PageSections {
     let categories: Vec<(ToolCategory, Vec<ToolId>)> = categories()
         .into_iter()
         .map(|category| {
-            let found: Vec<ToolId> = tools_of(category)
+            let found: Vec<ToolId> = tools_of(app, category)
                 .into_iter()
                 .filter(|tool| super::page_matches(*tool, search))
                 .collect();
@@ -373,17 +381,33 @@ pub fn page_sections(app: &App, search: &str) -> PageSections {
     let found = categories.iter().map(|(_, tools)| tools.len()).sum();
     PageSections {
         favorites: (!searching).then(|| app.favorite_tools()),
-        recent: (!searching && !app.recent_tools().is_empty()).then(|| app.recent_tools().to_vec()),
+        recent: (!searching)
+            .then(|| recent_tools(app))
+            .filter(|tools| !tools.is_empty()),
         categories,
-        count: if searching { found } else { ToolId::ALL.len() },
+        count: if searching {
+            found
+        } else {
+            app.available_tools().len()
+        },
+        hidden: super::packs::hidden_matches(app, search),
     }
+}
+
+/// The tools used lately that may still be opened, as the palette lists them.
+fn recent_tools(app: &App) -> Vec<ToolId> {
+    app.recent_tools()
+        .iter()
+        .copied()
+        .filter(|tool| app.tool_available(*tool))
+        .collect()
 }
 
 /// The Tools page, as the C# Tools tab: its title, search and count, the network context,
 /// then its sections of cards.
 pub fn page<'a>(app: &App, search: &str) -> Element<'a, Message> {
     let sections = page_sections(app, search);
-    let header = page_header(app, search, sections.count);
+    let header = page_header(app, search, sections.count, sections.hidden);
     let mut content = Column::new();
     if let Some(favorites) = &sections.favorites {
         content = content.push(section_header(fl!("ui-tools-favorites"), |theme| {
@@ -473,42 +497,49 @@ pub fn pin_id(tool: ToolId) -> iced::widget::Id {
 
 /// The Tools page's header, as the C#: its title, its search and the `count` of tools it
 /// lists, then the network context in the accent when a host would be inherited.
-fn page_header<'a>(app: &App, search: &str, count: usize) -> Element<'a, Message> {
+fn page_header<'a>(app: &App, search: &str, count: usize, hidden: usize) -> Element<'a, Message> {
     let has_target = super::inherited_host(app).is_some();
-    let header = container(
-        column![
-            row![
-                text(fl!("ui-tools-page-title"))
-                    .size(font_size::SUBTITLE)
-                    .font(styles::SEMIBOLD),
-                text_input(&fl!("ui-tools-search-placeholder"), search)
-                    .id(search_id())
-                    .style(styles::text_input)
-                    .size(font_size::BODY)
-                    .padding(super::INPUT_PADDING)
-                    .width(search_width(search, &fl!("ui-tools-search-placeholder")))
-                    .on_input(Message::ToolsSearch),
-                iced::widget::space::horizontal(),
-                text(fl!("ui-tools-count", count = count))
-                    .size(font_size::CAPTION)
-                    .style(text::secondary),
-            ]
-            .spacing(spacing::MD + spacing::XS)
-            .align_y(iced::Alignment::Center),
-            text(context_label(app))
+    let mut head = column![
+        row![
+            text(fl!("ui-tools-page-title"))
+                .size(font_size::SUBTITLE)
+                .font(styles::SEMIBOLD),
+            text_input(&fl!("ui-tools-search-placeholder"), search)
+                .id(search_id())
+                .style(styles::text_input)
+                .size(font_size::BODY)
+                .padding(super::INPUT_PADDING)
+                .width(search_width(search, &fl!("ui-tools-search-placeholder")))
+                .on_input(Message::ToolsSearch),
+            iced::widget::space::horizontal(),
+            text(fl!("ui-tools-count", count = count))
                 .size(font_size::CAPTION)
-                .style(move |theme: &Theme| text::Style {
-                    color: Some(if has_target {
-                        styles::accent_text_color(theme)
-                    } else {
-                        theme.extended_palette().secondary.base.color
-                    }),
-                }),
+                .style(text::secondary),
         ]
-        .spacing(spacing::SM),
-    )
-    .padding(PAGE_HEADER_PADDING)
-    .width(Length::Fill);
+        .spacing(spacing::MD + spacing::XS)
+        .align_y(iced::Alignment::Center),
+        text(context_label(app))
+            .size(font_size::CAPTION)
+            .style(move |theme: &Theme| text::Style {
+                color: Some(if has_target {
+                    styles::accent_text_color(theme)
+                } else {
+                    theme.extended_palette().secondary.base.color
+                }),
+            }),
+    ]
+    .spacing(spacing::SM);
+    // Matches in a pack that is off or forbidden: counted, never named.
+    if hidden > 0 {
+        head = head.push(
+            text(fl!("ui-tools-hidden-matches", count = hidden))
+                .size(font_size::CAPTION)
+                .style(text::secondary),
+        );
+    }
+    let header = container(head)
+        .padding(PAGE_HEADER_PADDING)
+        .width(Length::Fill);
     // On the window's own background, closed by a line, as the C# header's `SurfaceBrush` and
     // bottom border.
     column![
