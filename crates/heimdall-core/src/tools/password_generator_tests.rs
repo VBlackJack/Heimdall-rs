@@ -889,3 +889,28 @@ fn closed_syllables_are_worth_a_bit_per_coin_actually_tossed() {
         }
     }
 }
+
+#[test]
+fn an_unreadable_presets_file_is_left_untouched_and_the_tool_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(password_presets::PRESETS_FILE_NAME);
+    let sealed = "AQAAANCMnd8BFdERjHoAwE";
+    std::fs::write(&path, sealed).expect("written");
+    let mut generator = PasswordGenerator::new(Some(path.clone()), "en");
+    assert!(generator.presets_unreadable());
+    generator.save_preset("Mine");
+    generator.set(Setting::RememberSettings(true));
+    generator.persist_settings_if_remembering();
+    generator.delete_preset("Mine");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        sealed,
+        "not one byte written over it"
+    );
+    // A missing file is not unreadable, and is written.
+    let fresh = dir.path().join("fresh.json");
+    let mut generator = PasswordGenerator::new(Some(fresh.clone()), "en");
+    assert!(!generator.presets_unreadable());
+    generator.save_preset("Mine");
+    assert!(fresh.exists());
+}

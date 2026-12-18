@@ -24,9 +24,10 @@ use std::time::SystemTime;
 use heimdall_core::profile::display_address;
 use heimdall_core::store::RouteError;
 use heimdall_core::winrm::CommandError;
+use heimdall_net::proxy::{ProxyError, Refusal};
 use heimdall_ssh::known_hosts_import::Contradiction;
 use heimdall_ssh::{
-    AuthMethod, ConnectError, KeyFileError, KnownHostsError, PublicKey, fingerprint,
+    AuthMethod, ConnectError, KeyFileError, KnownHostsError, ProxyFailure, PublicKey, fingerprint,
 };
 use heimdall_tls::ValidationIssue;
 
@@ -42,6 +43,75 @@ pub struct ServerAddress {
 impl std::fmt::Display for ServerAddress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&display_address(&self.host, self.port))
+    }
+}
+
+/// Why an outbound proxy did not carry a connection, reduced to a fixed set of cases: nothing
+/// the proxy said is kept, so no sentence of the proxy's can reach the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyReason {
+    /// The proxy is on but has no host or no port.
+    Incomplete,
+    /// The proxy could not be reached.
+    Unreachable,
+    /// The proxy did not answer in time.
+    Timeout,
+    /// The connection to the proxy broke or was closed during the handshake.
+    Closed,
+    /// The proxy's answer is not one this protocol allows, or is too long.
+    BadAnswer,
+    /// The proxy wants a user name and password.
+    AuthRequired,
+    /// The proxy refused the user name and password.
+    AuthRefused,
+    /// The proxy accepts none of the authentication offered.
+    NoMethod,
+    /// The proxy refused, with no more said.
+    Refused,
+    /// The proxy's rules do not allow this destination.
+    NotAllowed,
+    /// The destination cannot be reached from the proxy.
+    TargetUnreachable,
+    /// The destination refused the connection.
+    TargetRefused,
+    /// An HTTP answer that is not a success, with its status code.
+    HttpStatus(u16),
+    /// The destination or the account cannot be sent through this kind of proxy.
+    Unsendable,
+    /// SOCKS4 sends an address: the destination's name could not be looked up here.
+    TargetLookup,
+}
+
+impl From<&ProxyFailure> for ProxyReason {
+    fn from(failure: &ProxyFailure) -> Self {
+        let ProxyFailure::Failed(error) = failure else {
+            return Self::Incomplete;
+        };
+        match error {
+            ProxyError::Connect(_) => Self::Unreachable,
+            ProxyError::Timeout => Self::Timeout,
+            ProxyError::Io(_) | ProxyError::Closed => Self::Closed,
+            ProxyError::Malformed | ProxyError::Oversized => Self::BadAnswer,
+            ProxyError::AuthRequired => Self::AuthRequired,
+            ProxyError::AuthRefused => Self::AuthRefused,
+            ProxyError::NoAcceptableMethod => Self::NoMethod,
+            ProxyError::TargetLookup => Self::TargetLookup,
+            ProxyError::InvalidTarget
+            | ProxyError::InvalidCredentials
+            | ProxyError::UnsupportedAddress => Self::Unsendable,
+            ProxyError::Refused(refusal) => match refusal {
+                Refusal::NotAllowed => Self::NotAllowed,
+                Refusal::NetworkUnreachable | Refusal::HostUnreachable => Self::TargetUnreachable,
+                Refusal::ConnectionRefused => Self::TargetRefused,
+                Refusal::Http(code) => Self::HttpStatus(*code),
+                Refusal::General
+                | Refusal::TtlExpired
+                | Refusal::CommandUnsupported
+                | Refusal::AddressUnsupported
+                | Refusal::Identity
+                | Refusal::Unknown => Self::Refused,
+            },
+        }
     }
 }
 
@@ -250,6 +320,8 @@ pub enum UiError {
         /// Port.
         port: u16,
     },
+    /// The outbound proxy the profile or gateway goes through did not carry the connection.
+    OutboundProxy(ProxyReason),
     /// The local port of the profile's SOCKS proxy could not be taken.
     ProxyPort {
         /// The port.
@@ -443,6 +515,7 @@ impl From<ConnectError> for UiError {
             ConnectError::SubsystemRefused { name } => Self::SubsystemRefused { name },
             ConnectError::JumpRefused { host, port } => Self::JumpRefused { host, port },
             ConnectError::RemoteForwardRefused { port } => Self::RemoteForwardRefused { port },
+            ConnectError::Proxy(ref failure) => Self::OutboundProxy(failure.into()),
             ConnectError::ProxyPort { port, source } => Self::ProxyPort {
                 port,
                 detail: source.to_string(),

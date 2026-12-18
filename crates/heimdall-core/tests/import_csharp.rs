@@ -446,6 +446,7 @@ fn a_profile_naming_a_gateway_already_saved_resolves_to_it_and_is_no_orphan() {
         username: None,
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     };
     let counts = reconcile(&mut report, &[saved], &mut || ProfileId::new("fresh"));
     assert_eq!(counts.orphans, 1, "the WinRM profile's gateway alone");

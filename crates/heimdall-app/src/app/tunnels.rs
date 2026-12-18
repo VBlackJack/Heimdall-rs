@@ -425,7 +425,7 @@ impl App {
                 .browse
                 .as_ref()
                 .map_or(std::net::Ipv4Addr::LOCALHOST, |browse| browse.loopback),
-            ssh: self.ssh_options(),
+            ssh: self.ssh_options_for(None, Some(&spec.gateway)),
             cancel: cancel.clone(),
         };
         self.tunnel_runs.push(TunnelRun {

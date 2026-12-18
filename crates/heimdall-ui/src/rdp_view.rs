@@ -283,6 +283,16 @@ fn status(row: &RdpRow) -> String {
     if row.partial {
         said.push(fl!("ui-rdp-status-partial"));
     }
+    // The C# preview flags a file that turns NLA off, and what the import will turn off.
+    if row.turns_nla_off() {
+        said.push(fl!("ui-rdp-status-nla-off"));
+    }
+    if !row.reset.is_empty() {
+        said.push(fl!(
+            "ui-rdp-status-reset",
+            switches = crate::texts::trust_switches(&row.reset)
+        ));
+    }
     if row.unknown > 0 {
         said.push(fl!("ui-rdp-status-unknown", count = row.unknown));
     }
@@ -293,14 +303,25 @@ fn status(row: &RdpRow) -> String {
 #[must_use]
 pub fn report_lines(dialog: &Dialog) -> Option<Vec<String>> {
     match dialog {
-        Dialog::RdpDone(done) => Some(vec![fl!(
-            "ui-rdp-done",
-            imported = done.imported,
-            replaced = done.replaced,
-            renamed = done.renamed,
-            skipped = done.skipped,
-            passwords = done.passwords
-        )]),
+        Dialog::RdpDone(done) => {
+            let mut lines = vec![fl!(
+                "ui-rdp-done",
+                imported = done.imported,
+                replaced = done.replaced,
+                renamed = done.renamed,
+                skipped = done.skipped,
+                passwords = done.passwords
+            )];
+            // Per profile, the redirections turned off, as the other imports' summaries.
+            lines.extend(done.reset.iter().map(|(name, switches)| {
+                fl!(
+                    "ui-import-trust-switches-off",
+                    profile = name.as_str(),
+                    switches = crate::texts::trust_switches(switches)
+                )
+            }));
+            Some(lines)
+        }
         Dialog::RdpNothing { unreadable } => {
             let mut lines = vec![fl!("ui-rdp-nothing")];
             if !unreadable.is_empty() {

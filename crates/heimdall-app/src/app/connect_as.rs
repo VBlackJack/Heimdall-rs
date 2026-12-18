@@ -114,7 +114,7 @@ impl App {
             return Vec::new();
         };
         let effects = self.open_transient(transient.clone(), purpose);
-        self.reopened_by(Reopen::Transient(Box::new(transient), purpose));
+        self.reopened_by(Reopen::Transient(Box::new(transient), purpose, None));
         effects
     }
 
@@ -164,6 +164,7 @@ fn transient(profile: &ProfileSummary, protocol: ConnectAs) -> Option<(TabProfil
                 ssh_mode: heimdall_core::profile::SshMode::Embedded,
                 x11_forwarding: false,
                 remote_os: heimdall_core::profile::RemoteOs::Auto,
+                proxy: heimdall_core::proxy::ProxySettings::default(),
             }),
             purpose,
         )

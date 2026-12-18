@@ -126,6 +126,58 @@ async fn a_download_arrives_whole_under_its_name_with_its_date() {
     );
 }
 
+/// C# `DownloadedFileTime`: a listed time of 1970 or in the future dates nothing; the copy
+/// keeps the time of the download. A real past time is kept.
+#[tokio::test]
+async fn an_unknown_or_future_listed_time_leaves_the_time_of_the_download() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    let Some((_server, client)) = start().await else {
+        return;
+    };
+    let now = SystemTime::now();
+    for (name, listed, kept) in [
+        ("epoch", UNIX_EPOCH, false),
+        ("future", now + Duration::from_hours(720), false),
+        (
+            "past",
+            UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+            true,
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let source = dir.path().join("source.bin");
+        std::fs::write(&source, b"data").expect("written");
+        std::fs::File::options()
+            .write(true)
+            .open(&source)
+            .and_then(|file| file.set_modified(listed))
+            .expect("dated");
+        let target = dir.path().join("target.bin");
+        step(download(
+            &client,
+            &remote(&source),
+            &target,
+            &TransferConfig::default(),
+            &CancellationToken::new(),
+            |_| {},
+        ))
+        .await
+        .expect("downloaded");
+        let got = std::fs::metadata(&target)
+            .and_then(|meta| meta.modified())
+            .expect("time");
+        if kept {
+            assert_eq!(got, listed, "{name}");
+        } else {
+            assert!(
+                got > now - Duration::from_hours(1) && got <= SystemTime::now(),
+                "{name}: {got:?}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_valid_earlier_attempt_is_resumed_from_its_mark() {
     let Some((_server, client)) = start().await else {

@@ -49,6 +49,7 @@ use crate::profile::{
     SUGGESTED_RDP_TUNNEL_PORT, SUGGESTED_SSH_TUNNEL_PORT, SUGGESTED_WINRM_TUNNEL_PORT, SshGateway,
     SshMode, SshProfile, TelnetProfile, ToolProfile, VncProfile, WinRmProfile, fixed_desktop,
 };
+use crate::proxy::{ProxySettings, ProxyType};
 use crate::scheduled::{
     DEFAULT_TIME_OF_DAY, FALLBACK_INTERVAL_MINUTES, Schedule, ScheduledTask, TimeOfDay, new_task_id,
 };
@@ -121,6 +122,8 @@ pub enum SkipReason {
     NotSsh(String),
     /// Has no host.
     MissingHost,
+    /// Its host is neither a host name nor an address; carries the value found.
+    InvalidHost(String),
     /// Has no identifier, so a later import could not update it.
     MissingId,
     /// Its port is outside 1 to 65535; carries the value found.
@@ -136,6 +139,9 @@ pub enum SkipReason {
     /// a NUL in the program, a NUL anywhere, a relative program path, or a folder on another
     /// machine, which Windows would reach, and hand its credentials to, on its own.
     UnsafeLocalCommand,
+    /// An outbound proxy type the C# Heimdall does not define: connecting without it would
+    /// leave the host directly, so the profile is not imported.
+    UnknownProxyType,
 }
 
 /// A profile that was not imported.
@@ -202,6 +208,9 @@ pub struct ImportReport {
     /// over. For the migration of this computer's own C# store only, never from a file
     /// picked.
     pub scheduled: Vec<ScheduledTask>,
+    /// What [`ImportReport::reset_trust`] took away from the profiles and gateways: the
+    /// switches turned off and the paths cleared, for the import summary.
+    pub trust_reset: Vec<super::trust::TrustReset>,
 }
 
 impl ImportReport {
@@ -392,12 +401,44 @@ pub enum ImportError {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LegacyServers {
-    #[serde(default)]
-    servers: Vec<LegacyServer>,
+    /// Each entry as the file has it: a `null` is kept as one, so that a server's place in
+    /// the list, said when it is skipped, is its place in the file.
+    #[serde(default, deserialize_with = "entries")]
+    servers: Vec<Option<LegacyServer>>,
     /// The SSH gateways of an exported document (schema 2); the app's own file keeps them
     /// in `settings.json`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present_entries")]
     gateways: Vec<LegacyGateway>,
+}
+
+/// The servers of the file that are not `null`, each with its place in the list: a `null`
+/// entry is nothing to import, and not an error of the whole file.
+fn present_servers(
+    servers: Vec<Option<LegacyServer>>,
+) -> impl Iterator<Item = (usize, LegacyServer)> {
+    servers
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, server)| server.map(|server| (index, server)))
+}
+
+/// The entries of a list of the file, a `null` one left as `None` and a `null` list empty:
+/// as the C#, one empty entry never fails the whole file.
+fn entries<'de, D, T>(deserializer: D) -> Result<Vec<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<Option<T>>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// The entries of a list of the file that are not `null`.
+fn present_entries<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(entries(deserializer)?.into_iter().flatten().collect())
 }
 
 /// `servers.json` as the C# writes it: an object, or a bare array of servers in the first
@@ -406,7 +447,7 @@ fn read_servers(text: &str) -> Result<LegacyServers, serde_json::Error> {
     let value: serde_json::Value = serde_json::from_str(text)?;
     if value.is_array() {
         Ok(LegacyServers {
-            servers: serde_json::from_value(value)?,
+            servers: serde_json::from_value::<Vec<Option<LegacyServer>>>(value)?,
             gateways: Vec::new(),
         })
     } else {
@@ -448,6 +489,14 @@ struct LegacyServer {
     ssh_username: Option<String>,
     ssh_port: Option<i64>,
     ssh_key_path: Option<String>,
+    /// A name or a number, as the C# converter accepts both; absent is no proxy.
+    ssh_proxy_type: Option<serde_json::Value>,
+    ssh_proxy_host: Option<String>,
+    ssh_proxy_port: Option<i64>,
+    ssh_proxy_username: Option<String>,
+    /// Encrypted by the C# Heimdall: never read, the password is typed again.
+    #[serde(rename = "sshProxyPasswordEncrypted")]
+    _ssh_proxy_password: Option<String>,
     remote_port: Option<i64>,
     rdp_username: Option<String>,
     rdp_domain: Option<String>,
@@ -624,7 +673,7 @@ fn default_connection_type() -> String {
 struct LegacySettings {
     #[serde(default)]
     group_defaults: HashMap<String, LegacyGroupDefaults>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present_entries")]
     ssh_gateways: Vec<LegacyGateway>,
     /// `host:port` or `[ipv6]:port` to the fingerprint and, when kept, the key.
     #[serde(default, rename = "trustedHostKeysV2")]
@@ -1183,6 +1232,11 @@ struct LegacyGateway {
     parent_gateway_id: Option<String>,
     /// The gateway's host key, pinned by fingerprint in its own settings.
     host_key_fingerprint: Option<String>,
+    /// As on a server: a name or a number; absent is no proxy.
+    ssh_proxy_type: Option<serde_json::Value>,
+    ssh_proxy_host: Option<String>,
+    ssh_proxy_port: Option<i64>,
+    ssh_proxy_username: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1233,7 +1287,7 @@ pub fn import(
         }
     }
     let (gateways, skipped_gateways) = convert_gateways(&legacy_gateways);
-    for (index, mut server) in servers.servers.into_iter().enumerate() {
+    for (index, mut server) in present_servers(servers.servers) {
         resolve_group_defaults(server.group.as_deref(), &settings.group_defaults)
             .apply_to(&mut server);
         let converted = if server
@@ -1398,11 +1452,22 @@ fn convert_gateways(legacy: &[LegacyGateway]) -> (Vec<SshGateway>, Vec<Skipped>)
             Err(SkipReason::MissingId)
         } else if gateway.host.trim().is_empty() {
             Err(SkipReason::MissingHost)
+        } else if !crate::shared_sessions::is_valid_host(gateway.host.trim()) {
+            // As any other host a file gives: a gateway that is not a host or an address is
+            // not one to route through.
+            Err(SkipReason::InvalidHost(gateway.host.trim().to_owned()))
         } else {
             port
         };
+        let proxy = proxy_of(
+            gateway.ssh_proxy_type.as_ref(),
+            gateway.ssh_proxy_host.as_ref(),
+            gateway.ssh_proxy_port,
+            gateway.ssh_proxy_username.as_ref(),
+        );
+        let checked = checked.and_then(|port| proxy.map(|proxy| (port, proxy)));
         match checked {
-            Ok(port) => kept.push(SshGateway {
+            Ok((port, proxy)) => kept.push(SshGateway {
                 id: ProfileId::new(gateway.id.clone()),
                 name: if gateway.name.is_empty() {
                     gateway.host.trim().to_owned()
@@ -1414,6 +1479,7 @@ fn convert_gateways(legacy: &[LegacyGateway]) -> (Vec<SshGateway>, Vec<Skipped>)
                 username: non_empty(gateway.user.as_ref()),
                 key_path: non_empty(gateway.key_path.as_ref()).map(PathBuf::from),
                 parent: non_empty(gateway.parent_gateway_id.as_ref()).map(ProfileId::new),
+                proxy,
             }),
             Err(reason) => skipped.push(Skipped {
                 id: gateway.id.clone(),
@@ -1601,6 +1667,46 @@ fn convert(server: &LegacyServer, suggested_tunnel_port: u16) -> Result<SshProfi
         },
         x11_forwarding: !sftp && server.ssh_x11_forwarding,
         remote_os: remote_os_of(server),
+        proxy: proxy_of(
+            server.ssh_proxy_type.as_ref(),
+            server.ssh_proxy_host.as_ref(),
+            server.ssh_proxy_port,
+            server.ssh_proxy_username.as_ref(),
+        )?,
+    })
+}
+
+/// The outbound proxy a server or gateway names, as the C# `SshProxyType` and its siblings.
+/// A host or user name is trimmed; a port out of range is kept as none, which the connection
+/// then refuses as the C# does (`ImportedProfileValidator`), rather than going out directly.
+/// The password is never carried: the C# stores it encrypted for one machine.
+fn proxy_of(
+    kind: Option<&serde_json::Value>,
+    host: Option<&String>,
+    port: Option<i64>,
+    username: Option<&String>,
+) -> Result<ProxySettings, SkipReason> {
+    let kind = match kind {
+        None | Some(serde_json::Value::Null) => ProxyType::None,
+        Some(serde_json::Value::Number(number)) => number
+            .as_i64()
+            .and_then(ProxyType::from_csharp_number)
+            .ok_or(SkipReason::UnknownProxyType)?,
+        Some(serde_json::Value::String(name)) => {
+            ProxyType::from_csharp_name(name).ok_or(SkipReason::UnknownProxyType)?
+        }
+        Some(_) => return Err(SkipReason::UnknownProxyType),
+    };
+    if kind.is_none() {
+        return Ok(ProxySettings::default());
+    }
+    Ok(ProxySettings {
+        kind,
+        host: host.map(|host| host.trim().to_owned()).unwrap_or_default(),
+        port: port.and_then(|port| u16::try_from(port).ok()).unwrap_or(0),
+        username: username
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty()),
     })
 }
 

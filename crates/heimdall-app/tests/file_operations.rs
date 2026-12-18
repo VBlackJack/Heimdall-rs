@@ -102,6 +102,7 @@ async fn tab(dir: &Path) -> (App, TabId) {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut app = App::new(AppConfig {
@@ -1409,6 +1410,20 @@ async fn a_move_goes_on_past_one_that_fails_and_never_replaces() {
     assert!(!dir.path().join("two").exists());
 }
 
+/// The gateway `gw`, direct.
+fn gateway_named_gw() -> heimdall_core::profile::SshGateway {
+    heimdall_core::profile::SshGateway {
+        id: ProfileId::new("gw"),
+        name: "GW".to_owned(),
+        host: "gw.lab".to_owned(),
+        port: 22,
+        username: Some("ops".to_owned()),
+        key_path: None,
+        parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }
+}
+
 #[tokio::test]
 async fn what_is_cut_is_pasted_only_on_the_same_server_behind_the_same_gateway() {
     let dir = tempfile::tempdir().expect("dir");
@@ -1435,21 +1450,14 @@ async fn what_is_cut_is_pasted_only_on_the_same_server_behind_the_same_gateway()
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     };
     store.merge([
         profile("direct", None),
         profile("again", None),
         profile("behind", Some("gw")),
     ]);
-    store.merge_gateways([heimdall_core::profile::SshGateway {
-        id: ProfileId::new("gw"),
-        name: "GW".to_owned(),
-        host: "gw.lab".to_owned(),
-        port: 22,
-        username: Some("ops".to_owned()),
-        key_path: None,
-        parent: None,
-    }]);
+    store.merge_gateways([gateway_named_gw()]);
     store.save().expect("save");
     let mut app = App::new(AppConfig {
         profiles_file,

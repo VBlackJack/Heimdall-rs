@@ -473,6 +473,7 @@ fn ssh_profile() -> SshProfile {
         ssh_mode: crate::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: crate::profile::RemoteOs::Auto,
+        proxy: crate::proxy::ProxySettings::default(),
     }
 }
 

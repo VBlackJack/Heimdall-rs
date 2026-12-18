@@ -44,6 +44,8 @@ pub enum CredentialProtocol {
     Ftp,
     /// A `WinRM` account, handed to `PowerShell` for `Enter-PSSession`.
     WinRm,
+    /// An outbound proxy's account (HTTP CONNECT, SOCKS): given back to that proxy alone.
+    Proxy,
 }
 
 impl CredentialProtocol {
@@ -54,6 +56,7 @@ impl CredentialProtocol {
             Self::Vnc => 3,
             Self::Ftp => 4,
             Self::WinRm => 5,
+            Self::Proxy => 6,
         }
     }
 
@@ -64,6 +67,7 @@ impl CredentialProtocol {
             3 => Some(Self::Vnc),
             4 => Some(Self::Ftp),
             5 => Some(Self::WinRm),
+            6 => Some(Self::Proxy),
             // A protocol of a later build: the entry reads as nothing, as an older build
             // reads this one's `WinRM` entries.
             _ => None,
@@ -358,7 +362,7 @@ mod tests {
         assert_eq!(bytes[1], 5, "the next free code");
         assert_eq!(decode(&bytes), Some(winrm));
         // What an older build does with it: a code it does not know reads as nothing.
-        for unknown in [0, 6, u8::MAX] {
+        for unknown in [0, 7, u8::MAX] {
             let mut later = bytes.to_vec();
             later[1] = unknown;
             assert_eq!(decode(&later), None, "code {unknown}");

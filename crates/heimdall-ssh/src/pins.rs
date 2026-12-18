@@ -258,7 +258,10 @@ pub(crate) fn record_in_full(
 ) -> Result<(), KnownHostsError> {
     known_hosts.learn_locked(lock, host, port, key)?;
     if let Err(error) = Pins::beside(known_hosts.path()).unpin_locked(lock, host, port) {
-        log::warn!("the pin of a server recorded in full stays: {error}");
+        log::warn!(
+            "the pin of a server recorded in full stays: {}",
+            crate::forward::log_text::variant_name(&error)
+        );
     }
     Ok(())
 }

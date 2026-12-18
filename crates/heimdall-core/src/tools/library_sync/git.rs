@@ -250,6 +250,7 @@ pub mod args {
     use std::ffi::OsString;
 
     use super::super::REPOSITORY_FILE;
+    use super::super::tombstones::TOMBSTONE_FILE;
 
     /// The remote's name.
     pub const REMOTE: &str = "origin";
@@ -378,6 +379,30 @@ pub mod args {
         arguments
     }
 
+    /// The size of the tombstone file in the last fetch; fails when it has none.
+    #[must_use]
+    pub fn fetched_tombstone_size() -> Vec<OsString> {
+        let mut arguments = of(&["cat-file", "-s"]);
+        arguments.push(format!("{FETCHED}:{TOMBSTONE_FILE}").into());
+        arguments
+    }
+
+    /// The tombstone file in the last fetch, read from the object database like the library.
+    #[must_use]
+    pub fn fetched_tombstone_content() -> Vec<OsString> {
+        let mut arguments = of(&["cat-file", "blob"]);
+        arguments.push(format!("{FETCHED}:{TOMBSTONE_FILE}").into());
+        arguments
+    }
+
+    /// The names at the root of the last fetch, to tell which layout the repository has.
+    #[must_use]
+    pub fn fetched_root() -> Vec<OsString> {
+        let mut arguments = of(&["ls-tree", "--name-only"]);
+        arguments.push(FETCHED.into());
+        arguments
+    }
+
     /// Moves the branch to the last fetch without touching the index or any file: the
     /// library file is read from the object database, and nothing is ever checked out, so no
     /// filter, hook or path of a repository we did not write can act on the folder. A commit
@@ -391,21 +416,55 @@ pub mod args {
     /// Stages the library file.
     #[must_use]
     pub fn stage() -> Vec<OsString> {
-        of(&["add", "--", REPOSITORY_FILE])
+        stage_files(false)
+    }
+
+    /// Stages the library file, and the tombstone file when `with_tombstones`.
+    #[must_use]
+    pub fn stage_files(with_tombstones: bool) -> Vec<OsString> {
+        let mut arguments = of(&["add", "--"]);
+        arguments.extend(files(with_tombstones));
+        arguments
+    }
+
+    /// The files a push writes: the library, and the tombstones when it changes them.
+    fn files(with_tombstones: bool) -> Vec<OsString> {
+        let mut files = of(&[REPOSITORY_FILE]);
+        if with_tombstones {
+            files.extend(of(&[TOMBSTONE_FILE]));
+        }
+        files
     }
 
     /// Whether the library file differs from the last commit: exit code 1 when it does.
     #[must_use]
     pub fn staged_changes() -> Vec<OsString> {
-        of(&["diff", "--cached", "--quiet", "--", REPOSITORY_FILE])
+        staged_changes_of(false)
+    }
+
+    /// [`staged_changes`], for the tombstone file too when `with_tombstones`.
+    #[must_use]
+    pub fn staged_changes_of(with_tombstones: bool) -> Vec<OsString> {
+        let mut arguments = of(&["diff", "--cached", "--quiet", "--"]);
+        arguments.extend(files(with_tombstones));
+        arguments
     }
 
     /// Commits the library file with `message`.
     #[must_use]
     pub fn commit(message: &str) -> Vec<OsString> {
+        commit_of(message, false)
+    }
+
+    /// [`commit`], for the tombstone file too when `with_tombstones`. The files are named, so
+    /// nothing else of the folder is committed, and a tombstone file this push did not write
+    /// stays as the remote has it.
+    #[must_use]
+    pub fn commit_of(message: &str, with_tombstones: bool) -> Vec<OsString> {
         let mut arguments = of(&["commit", "--quiet", "-m"]);
         arguments.push(message.into());
-        arguments.extend(of(&["--", REPOSITORY_FILE]));
+        arguments.extend(of(&["--"]));
+        arguments.extend(files(with_tombstones));
         arguments
     }
 

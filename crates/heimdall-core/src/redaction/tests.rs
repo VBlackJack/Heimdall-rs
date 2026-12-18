@@ -34,6 +34,7 @@ fn pseudonymize(input: &str) -> String {
         input,
         RedactionOptions {
             pseudonymize_hosts: true,
+            ..RedactionOptions::default()
         },
     )
     .expect("redaction finishes")
@@ -219,7 +220,10 @@ fn mixed_sample_masks_every_secret_and_keeps_the_rest() {
 #[test]
 fn redaction_is_idempotent_and_the_second_pass_counts_zero() {
     for pseudonymize_hosts in [false, true] {
-        let options = RedactionOptions { pseudonymize_hosts };
+        let options = RedactionOptions {
+            pseudonymize_hosts,
+            ..RedactionOptions::default()
+        };
         let sample =
             format!("{MIXED_SAMPLE}ping 10.1.2.4 web.example.com carol@hostB\nPassword: x y z\n");
 
@@ -235,6 +239,7 @@ fn redaction_is_idempotent_and_the_second_pass_counts_zero() {
 fn pseudonyms_same_host_same_pseudonym_new_host_next_number() {
     let options = RedactionOptions {
         pseudonymize_hosts: true,
+        ..RedactionOptions::default()
     };
 
     let result = redact(
@@ -780,7 +785,10 @@ fn adversarial_inputs_finish_without_a_timeout() {
     ];
     for (name, input) in inputs {
         for pseudonymize_hosts in [false, true] {
-            let options = RedactionOptions { pseudonymize_hosts };
+            let options = RedactionOptions {
+                pseudonymize_hosts,
+                ..RedactionOptions::default()
+            };
             let started = Instant::now();
             let result = redact_with_limits(&input, options, MAX_INPUT_BYTES, TEST_RULE_BUDGET);
             eprintln!("{name}: {:?}", started.elapsed());
@@ -804,6 +812,7 @@ fn five_megabyte_benign_buffer_finishes_and_masks_nothing() {
         &buffer,
         RedactionOptions {
             pseudonymize_hosts: true,
+            ..RedactionOptions::default()
         },
     )
     .expect("a benign buffer is not refused");
@@ -2070,4 +2079,44 @@ fn log_prefix_limits_are_the_documented_ones() {
         "INFO token: abc123xyz",
         "INFO token: [masked:key-value-secret]",
     )]);
+}
+
+#[test]
+fn a_terminal_line_asking_for_hidden_input_is_a_prompt() {
+    for prompt in [
+        "[sudo] password for julien:      ",
+        "Password: ",
+        "Mot de passe :",
+        "Enter passphrase (empty for no passphrase): ",
+        "Enter same passphrase again: ",
+        "Enter PEM pass phrase:",
+        "Enter pass phrase for x.key:",
+        "Password (again):",
+        "Kennwort:",
+        "Passwort: ",
+        "Contrase\u{f1}a:",
+        "Enter pass-phrase:",
+    ] {
+        assert!(is_hidden_input_prompt(prompt), "{prompt}");
+    }
+    for line in [
+        "julien@host:~$ ls -l   ",
+        "password policy updated",
+        "Password: hunter2 typed",
+        "mypassword:",
+        "",
+    ] {
+        assert!(!is_hidden_input_prompt(line), "{line}");
+    }
+    // A prompt inside a match rejected for the letter before it is still found.
+    assert!(is_hidden_input_prompt("xpassword passphrase:"));
+}
+
+#[test]
+fn a_very_long_line_is_read_by_its_end_only() {
+    let long = "password ".repeat(50_000);
+    assert!(!is_hidden_input_prompt(&long));
+    assert!(is_hidden_input_prompt(&format!("{long}Password: ")));
+    let multibyte = "\u{e9}".repeat(10_000);
+    assert!(is_hidden_input_prompt(&format!("{multibyte}Password: ")));
 }

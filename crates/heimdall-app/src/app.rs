@@ -123,6 +123,7 @@ mod profile_menu;
 mod profiles;
 mod provider;
 mod provider_connect;
+mod proxy_secret;
 mod putty_launch;
 mod quick_connect;
 mod rdp_import;
@@ -152,6 +153,7 @@ mod tab_folders;
 mod tab_menu;
 mod telnet_tab;
 mod tool_entry;
+mod tool_pack_gate;
 mod tools;
 mod transcripts;
 mod tree;
@@ -174,6 +176,7 @@ pub use broadcast::BroadcastMessage;
 pub use bulk_edit::{BulkField, BulkRefusal};
 pub use bulk_password::{BulkPasswordRefusal, BulkPasswordSkips, bulk_password_refusal};
 pub use citrix_import::CitrixImportOutcome;
+pub use citrix_launch::CitrixConfirmation;
 pub use command_capture::{
     CapturedCommand, LINUX_LINE_SEPARATOR, WINDOWS_LINE_SEPARATOR, capture_platform,
     clean_selection, to_command_line,
@@ -3164,6 +3167,9 @@ pub enum Dialog {
     },
     /// Run a local profile's command, shown whole, which the user has not approved yet.
     ConfirmLocalCommand(Box<LocalConfirmation>),
+    /// Launch the ICA file of a Citrix profile, shown whole, which the user has not
+    /// approved yet.
+    ConfirmCitrixIca(Box<CitrixConfirmation>),
     /// Run a script from the local file browser by its interpreter, the command shown
     /// whole: asked each time, nothing recorded.
     ConfirmRunScript(Box<ScriptConfirmation>),
@@ -3447,6 +3453,7 @@ impl Dialog {
             && !matches!(
                 self,
                 Self::ConfirmLocalCommand(_)
+                    | Self::ConfirmCitrixIca(_)
                     | Self::ConfirmRunScript(_)
                     | Self::ConfirmSendCommand(_)
                     | Self::ConfirmBroadcastCommand(_)
@@ -3591,6 +3598,8 @@ pub struct App {
     recent_hosts: Vec<(String, ProfileKind)>,
     /// The tools used lately, as the C# `RecentToolList`: for this run only.
     recent_tools: crate::tools::RecentTools,
+    /// What the organisation forbids of the tool packs, read once at the start.
+    pack_policy: heimdall_core::tool_packs::PackPolicy,
     /// The credentials kept for the session selected, as last read.
     detail: detail::DetailCache,
     /// The terminal macros kept.
@@ -3815,6 +3824,7 @@ impl App {
             pending_restore,
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
+            pack_policy: crate::tool_packs::machine_policy().clone(),
             detail: detail::DetailCache::default(),
             macros,
             monitor: reachability_monitor::Monitor::default(),
@@ -4476,7 +4486,7 @@ impl App {
             .store
             .route(profile.gateway.as_ref())
             .map_err(UiError::Route)?;
-        let mut options = self.ssh_options();
+        let mut options = self.ssh_options_for(Some(profile), profile.gateway.as_ref());
         options.initial_size = terminal_size(grid, None);
         options.forward_agent = profile.forward_agent;
         options.compression = profile.compression;
@@ -4981,7 +4991,7 @@ impl App {
         if let Some(bytes) = encode_key(&press, &tab.terminal.input_mode()) {
             tab.terminal.scroll_to_bottom();
             if let Some(recording) = tab.macro_recording.as_mut() {
-                recording.note(&bytes);
+                recording.note_typed(&bytes, &tab.terminal);
             }
             tab.write(bytes);
         }
@@ -5230,7 +5240,7 @@ impl App {
             if let Some(tab) = self.tab_mut(*target) {
                 let bytes = encode_paste(text, &tab.terminal.input_mode());
                 if let Some(recording) = tab.macro_recording.as_mut() {
-                    recording.note(&bytes);
+                    recording.note_typed(&bytes, &tab.terminal);
                 }
                 tab.write(bytes);
             }
@@ -5545,6 +5555,7 @@ impl App {
                 Vec::new()
             }
             Some(Dialog::ConfirmLocalCommand(confirmation)) => self.confirm_local(*confirmation),
+            Some(Dialog::ConfirmCitrixIca(confirmation)) => self.confirm_citrix_ica(*confirmation),
             Some(Dialog::ConfirmRunScript(confirmation)) => self.confirm_script(*confirmation),
             Some(Dialog::ConfirmSendCommand(confirmation)) => self.confirm_send(&confirmation),
             Some(Dialog::ConfirmBroadcastCommand(confirmation)) => {
@@ -5727,6 +5738,12 @@ impl App {
                 return;
             }
         };
+        // This computer's own C# store keeps its trust decisions on Windows: they were made
+        // here. Elsewhere the folder is a copy made by hand, which decided nothing here, and
+        // is read as a picked file is.
+        if !cfg!(windows) {
+            file_import::distrust(&mut report);
+        }
         let host_keys = std::mem::take(&mut report.host_keys);
         let scheduled = std::mem::take(&mut report.scheduled);
         // Bound to the server of the profile that trusted them, as imported now.

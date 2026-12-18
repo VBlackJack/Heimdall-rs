@@ -161,7 +161,13 @@ impl App {
     pub(super) fn migrate_legacy(&mut self, offer: Offer) {
         let conversion = offer.conversion;
         let imported = conversion.imported();
-        let Some(summary) = self.merge_import(conversion.report) else {
+        // A migration from another computer's copy decided nothing here: off Windows its
+        // profiles are read as a picked file's are, and what that took is in the summary.
+        let mut report = conversion.report;
+        if !cfg!(windows) {
+            super::file_import::distrust(&mut report);
+        }
+        let Some(summary) = self.merge_import(report) else {
             log::error!("Legacy migration failed: the profiles could not be saved.");
             return;
         };

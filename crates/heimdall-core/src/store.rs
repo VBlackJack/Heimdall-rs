@@ -91,6 +91,11 @@ struct ProfileFile {
     /// What each profile says of its server, by identifier.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     metadata: BTreeMap<String, MetadataEntry>,
+    /// The ICA file the user approved for each Citrix profile, by identifier. Always written,
+    /// even empty, so its presence marks the format; a file without it approves nothing, as
+    /// the C# reads a profile serialized before `ExecutionConfirmed` existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    citrix_ica_approved: Option<BTreeMap<String, String>>,
 }
 
 /// A profile's metadata as the file keeps it: words, read leniently.
@@ -247,6 +252,11 @@ pub struct ProfileStore {
     /// What folders give the sessions put in them, by normalised path, as the C#
     /// `GroupDefaultsDto`; none empty.
     folder_defaults: BTreeMap<String, FolderDefaults>,
+    /// The ICA file the user approved for each Citrix profile, as the C# `ExecutionConfirmed`
+    /// for a profile that runs one: an approval names what it approved, so it holds only
+    /// while the profile still names the same file. Kept here, not on the profile, so that
+    /// nothing a file brings can carry one.
+    citrix_ica_approved: BTreeMap<ProfileId, String>,
     /// What the file held when last read or written here, for a change made outside to be
     /// kept rather than overwritten.
     on_disk: OnDisk,
@@ -305,6 +315,7 @@ impl ProfileStore {
             metadata: BTreeMap::new(),
             folder_colors: BTreeMap::new(),
             folder_defaults: BTreeMap::new(),
+            citrix_ica_approved: BTreeMap::new(),
             on_disk: OnDisk::Unknown,
             recovered: false,
         }
@@ -343,7 +354,8 @@ impl ProfileStore {
                 expected: PROFILE_FILE_VERSION,
             });
         }
-        Ok(Self {
+        let approved_ica = file.citrix_ica_approved;
+        let mut store = Self {
             path,
             ssh: file.ssh,
             rdp: file.rdp,
@@ -400,7 +412,47 @@ impl ProfileStore {
                 OnDisk::Text(text)
             },
             recovered,
-        })
+            citrix_ica_approved: BTreeMap::new(),
+        };
+        // A file without the table approves nothing: the profiles ask once.
+        store.citrix_ica_approved = approved_ica
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, file)| (ProfileId::new(id), file))
+            .collect();
+        Ok(store)
+    }
+
+    /// Whether Citrix profile `profile` may launch without asking: it runs no ICA file, or
+    /// the user approved this very file for it. A profile that came from a file is never
+    /// approved by arriving.
+    #[must_use]
+    pub fn citrix_ica_approved(&self, profile: &CitrixProfile) -> bool {
+        match profile
+            .ica_file
+            .as_deref()
+            .filter(|file| !file.trim().is_empty())
+        {
+            None => true,
+            Some(file) => self
+                .citrix_ica_approved
+                .get(&profile.id)
+                .is_some_and(|approved| approved == file),
+        }
+    }
+
+    /// Records that the user approved ICA file `file` for the Citrix profile `id`, only if
+    /// the stored profile still names that file; whether it was recorded. A profile edited
+    /// while the question was open is not approved by the answer.
+    pub fn approve_citrix_ica(&mut self, id: &ProfileId, file: &str) -> bool {
+        let holds = self
+            .citrix
+            .iter()
+            .any(|profile| profile.id == *id && profile.ica_file.as_deref() == Some(file));
+        if holds {
+            self.citrix_ica_approved.insert(id.clone(), file.to_owned());
+        }
+        holds
     }
 
     /// Whether the file was unreadable when opened and its last good copy was read instead,
@@ -661,8 +713,13 @@ impl ProfileStore {
 
     /// Records the user's yes to the steps `steps` of profile `id`, shown to them as they
     /// are: approved, and none of them waits for a Run any more.
+    ///
+    /// Recorded only when the stored profile still holds exactly the steps that were shown, as
+    /// the C# checks before it saves the approval: when they changed while the question was
+    /// open, nothing is written and the next connect asks again. Whether it was recorded.
     pub fn trust_post_connect(&mut self, id: &ProfileId, steps: &[PostConnectStep]) -> bool {
         match self.ssh.iter_mut().find(|profile| profile.id == *id) {
+            Some(profile) if profile.post_connect.steps != steps => false,
             Some(profile) => {
                 profile.post_connect =
                     crate::post_connect::PostConnect::approved_as(steps.to_vec());
@@ -848,6 +905,7 @@ impl ProfileStore {
     pub fn remove(&mut self, id: &ProfileId) -> bool {
         self.set_favorite(id, false);
         self.metadata.remove(id);
+        self.citrix_ica_approved.remove(id);
         let before = self.len();
         self.ssh.retain(|profile| profile.id != *id);
         self.rdp.retain(|profile| profile.id != *id);
@@ -941,6 +999,31 @@ impl ProfileStore {
         }
         self.folders.push(path.clone());
         Ok(path)
+    }
+
+    /// Keeps every folder of `paths` for itself, the ones the tree has not got yet, in order:
+    /// the tree's folders are worked out once, not once per folder. The number kept.
+    pub fn add_folders(&mut self, paths: &[String]) -> usize {
+        let mut known: std::collections::HashSet<String> = self
+            .folder_paths()
+            .iter()
+            .map(|path| path.to_lowercase())
+            .collect();
+        let mut kept = 0;
+        for path in paths {
+            let path = folder::normal(path);
+            if path.is_empty() || !known.insert(path.to_lowercase()) {
+                continue;
+            }
+            // Its way there is the tree's from now on, as `folder_paths` lists it.
+            let parts = folder::parts(&path);
+            for end in 1..parts.len() {
+                known.insert(parts[..end].join("/").to_lowercase());
+            }
+            self.folders.push(path);
+            kept += 1;
+        }
+        kept
     }
 
     /// Renames folder `path` to `name`, at the same level: its profiles and its folders
@@ -1548,6 +1631,19 @@ impl ProfileStore {
                 .iter()
                 .map(|(path, defaults)| (path.clone(), DefaultsEntry::of(defaults)))
                 .collect(),
+            citrix_ica_approved: Some(
+                self.citrix_ica_approved
+                    .iter()
+                    // Only what a profile still names: an approval of a profile deleted and
+                    // added again with the same file is not one.
+                    .filter(|(id, file)| {
+                        self.citrix.iter().any(|profile| {
+                            profile.id == **id && profile.ica_file.as_ref() == Some(*file)
+                        })
+                    })
+                    .map(|(id, file)| (id.as_str().to_owned(), file.clone()))
+                    .collect(),
+            ),
         })?;
         last_good_copy::write_keeping_copy(&self.path, &text)?;
         Ok(text)
