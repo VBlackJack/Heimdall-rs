@@ -911,6 +911,7 @@ impl<'a> Gateways<'a> {
                     username: user.map(str::to_owned),
                     key_path: hop.identity_file.as_ref().map(PathBuf::from),
                     parent: parent.clone(),
+                    proxy: crate::proxy::ProxySettings::default(),
                 });
                 id
             };
@@ -1017,6 +1018,7 @@ pub fn plan<S: BuildHasher>(
             ssh_mode: crate::profile::SshMode::Embedded,
             x11_forwarding: false,
             remote_os: crate::profile::RemoteOs::Auto,
+            proxy: crate::proxy::ProxySettings::default(),
         });
     }
     plan.gateways = planner.made;

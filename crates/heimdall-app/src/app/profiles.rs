@@ -27,7 +27,8 @@ use heimdall_term::local;
 
 use super::{App, Dialog, Message};
 use crate::profile_draft::{
-    DraftError, DraftProfile, DraftProtocol, ProfileDraft, ProfileField, ProfileToggle, SavedSecret,
+    DraftError, DraftProfile, DraftProtocol, ProfileChoice, ProfileDraft, ProfileField,
+    ProfileToggle, SavedSecret,
 };
 use crate::text::server_text;
 
@@ -100,6 +101,13 @@ impl App {
             Message::ProfileChoice(choice) => {
                 if let Some(Dialog::EditProfile { draft, .. }) = self.dialog.as_mut() {
                     draft.choose(choice);
+                } else if let Some(Dialog::EditGateway { draft, .. }) = self.dialog.as_mut() {
+                    // The gateway dialog has the outbound proxy's lists alone.
+                    match choice {
+                        ProfileChoice::ProxyType(kind) => draft.proxy.choose(kind),
+                        ProfileChoice::ProxyPasswordCleared => draft.proxy.clear_saved(),
+                        _ => {}
+                    }
                 }
             }
             Message::PostConnectEdit(edit) => {
@@ -190,6 +198,10 @@ impl App {
         draft.password_saved = draft.protocol.saves_password() && self.password_saved(id);
         draft.passphrase =
             SavedSecret::from_saved(draft.protocol.has_key_file() && self.passphrase_saved(id));
+        if let Some(profile) = self.store.ssh_profiles().iter().find(|p| p.id == *id) {
+            draft.proxy.saved =
+                SavedSecret::from_saved(self.proxy_password_saved(id, &profile.proxy));
+        }
         if self.store.is_favorite(id) {
             draft.toggle(ProfileToggle::Favorite, true);
         }
@@ -284,6 +296,11 @@ impl App {
             matches!(&profile, DraftProfile::WinRm(winrm) if winrm.username.is_none());
         let favorite = draft.is_on(ProfileToggle::Favorite);
         let gateway = saved_gateway(&draft);
+        // The outbound proxy whose password the form saves: an SSH profile's.
+        let saved_proxy = match &profile {
+            DraftProfile::Ssh(profile) => Some((profile.id.clone(), profile.proxy.clone())),
+            _ => None,
+        };
         // The key whose passphrase the form saves: an SSH profile's, which may have none.
         let key_file = match &profile {
             DraftProfile::Ssh(profile) => Some(profile.key_path.clone()),
@@ -353,6 +370,11 @@ impl App {
             self.save_edited_password(&id, endpoint, typed, draft.clear_password);
         } else if drops_password && self.can_save_passwords() {
             self.drop_password(&id);
+        }
+        if let Some((id, proxy)) = &saved_proxy
+            && self.can_save_passwords()
+        {
+            self.save_edited_proxy_password(id, proxy, &draft.proxy);
         }
         if let Some(key_path) = key_file
             && self.can_save_passwords()

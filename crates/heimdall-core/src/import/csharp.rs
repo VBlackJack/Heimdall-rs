@@ -49,6 +49,7 @@ use crate::profile::{
     SUGGESTED_RDP_TUNNEL_PORT, SUGGESTED_SSH_TUNNEL_PORT, SUGGESTED_WINRM_TUNNEL_PORT, SshGateway,
     SshMode, SshProfile, TelnetProfile, ToolProfile, VncProfile, WinRmProfile, fixed_desktop,
 };
+use crate::proxy::{ProxySettings, ProxyType};
 use crate::scheduled::{
     DEFAULT_TIME_OF_DAY, FALLBACK_INTERVAL_MINUTES, Schedule, ScheduledTask, TimeOfDay, new_task_id,
 };
@@ -136,6 +137,9 @@ pub enum SkipReason {
     /// a NUL in the program, a NUL anywhere, a relative program path, or a folder on another
     /// machine, which Windows would reach, and hand its credentials to, on its own.
     UnsafeLocalCommand,
+    /// An outbound proxy type the C# Heimdall does not define: connecting without it would
+    /// leave the host directly, so the profile is not imported.
+    UnknownProxyType,
 }
 
 /// A profile that was not imported.
@@ -448,6 +452,14 @@ struct LegacyServer {
     ssh_username: Option<String>,
     ssh_port: Option<i64>,
     ssh_key_path: Option<String>,
+    /// A name or a number, as the C# converter accepts both; absent is no proxy.
+    ssh_proxy_type: Option<serde_json::Value>,
+    ssh_proxy_host: Option<String>,
+    ssh_proxy_port: Option<i64>,
+    ssh_proxy_username: Option<String>,
+    /// Encrypted by the C# Heimdall: never read, the password is typed again.
+    #[serde(rename = "sshProxyPasswordEncrypted")]
+    _ssh_proxy_password: Option<String>,
     remote_port: Option<i64>,
     rdp_username: Option<String>,
     rdp_domain: Option<String>,
@@ -1183,6 +1195,11 @@ struct LegacyGateway {
     parent_gateway_id: Option<String>,
     /// The gateway's host key, pinned by fingerprint in its own settings.
     host_key_fingerprint: Option<String>,
+    /// As on a server: a name or a number; absent is no proxy.
+    ssh_proxy_type: Option<serde_json::Value>,
+    ssh_proxy_host: Option<String>,
+    ssh_proxy_port: Option<i64>,
+    ssh_proxy_username: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1401,8 +1418,15 @@ fn convert_gateways(legacy: &[LegacyGateway]) -> (Vec<SshGateway>, Vec<Skipped>)
         } else {
             port
         };
+        let proxy = proxy_of(
+            gateway.ssh_proxy_type.as_ref(),
+            gateway.ssh_proxy_host.as_ref(),
+            gateway.ssh_proxy_port,
+            gateway.ssh_proxy_username.as_ref(),
+        );
+        let checked = checked.and_then(|port| proxy.map(|proxy| (port, proxy)));
         match checked {
-            Ok(port) => kept.push(SshGateway {
+            Ok((port, proxy)) => kept.push(SshGateway {
                 id: ProfileId::new(gateway.id.clone()),
                 name: if gateway.name.is_empty() {
                     gateway.host.trim().to_owned()
@@ -1414,6 +1438,7 @@ fn convert_gateways(legacy: &[LegacyGateway]) -> (Vec<SshGateway>, Vec<Skipped>)
                 username: non_empty(gateway.user.as_ref()),
                 key_path: non_empty(gateway.key_path.as_ref()).map(PathBuf::from),
                 parent: non_empty(gateway.parent_gateway_id.as_ref()).map(ProfileId::new),
+                proxy,
             }),
             Err(reason) => skipped.push(Skipped {
                 id: gateway.id.clone(),
@@ -1601,6 +1626,46 @@ fn convert(server: &LegacyServer, suggested_tunnel_port: u16) -> Result<SshProfi
         },
         x11_forwarding: !sftp && server.ssh_x11_forwarding,
         remote_os: remote_os_of(server),
+        proxy: proxy_of(
+            server.ssh_proxy_type.as_ref(),
+            server.ssh_proxy_host.as_ref(),
+            server.ssh_proxy_port,
+            server.ssh_proxy_username.as_ref(),
+        )?,
+    })
+}
+
+/// The outbound proxy a server or gateway names, as the C# `SshProxyType` and its siblings.
+/// A host or user name is trimmed; a port out of range is kept as none, which the connection
+/// then refuses as the C# does (`ImportedProfileValidator`), rather than going out directly.
+/// The password is never carried: the C# stores it encrypted for one machine.
+fn proxy_of(
+    kind: Option<&serde_json::Value>,
+    host: Option<&String>,
+    port: Option<i64>,
+    username: Option<&String>,
+) -> Result<ProxySettings, SkipReason> {
+    let kind = match kind {
+        None | Some(serde_json::Value::Null) => ProxyType::None,
+        Some(serde_json::Value::Number(number)) => number
+            .as_i64()
+            .and_then(ProxyType::from_csharp_number)
+            .ok_or(SkipReason::UnknownProxyType)?,
+        Some(serde_json::Value::String(name)) => {
+            ProxyType::from_csharp_name(name).ok_or(SkipReason::UnknownProxyType)?
+        }
+        Some(_) => return Err(SkipReason::UnknownProxyType),
+    };
+    if kind.is_none() {
+        return Ok(ProxySettings::default());
+    }
+    Ok(ProxySettings {
+        kind,
+        host: host.map(|host| host.trim().to_owned()).unwrap_or_default(),
+        port: port.and_then(|port| u16::try_from(port).ok()).unwrap_or(0),
+        username: username
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty()),
     })
 }
 

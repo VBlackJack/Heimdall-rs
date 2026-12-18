@@ -22,7 +22,7 @@
 use heimdall_app::citrix::CitrixRefusal;
 use heimdall_app::files::FilesError;
 use heimdall_app::profile_draft::DraftError;
-use heimdall_app::{KeyProblem, NetworkFailure, StepStatus, UiError, server_text};
+use heimdall_app::{KeyProblem, NetworkFailure, ProxyReason, StepStatus, UiError, server_text};
 use heimdall_core::import::csharp::{Dropped, LegacyElevation, SkipReason};
 use heimdall_core::profile::{FIXED_HEIGHT_MAX, FIXED_SIDE_MIN, FIXED_WIDTH_MAX, display_address};
 use heimdall_core::scheduled::{FailureKind, RefusalKind};
@@ -92,6 +92,27 @@ const HYBRID_REQUIRED_BY_SERVER: u32 = 5;
 /// the C# connect watchdog's `ConnectTimeout`, a server requiring `CredSSP`
 /// `NlaNotSupported` (2825), a gateway that could not reach the server
 /// `GatewayTargetUnreachable`.
+/// The fixed sentence of a refused outbound proxy: never a word of the proxy's own.
+fn proxy_reason_text(reason: ProxyReason) -> String {
+    match reason {
+        ProxyReason::Incomplete => fl!("ui-error-proxy-incomplete"),
+        ProxyReason::Unreachable => fl!("ui-error-proxy-unreachable"),
+        ProxyReason::Timeout => fl!("ui-error-proxy-timeout"),
+        ProxyReason::Closed => fl!("ui-error-proxy-closed"),
+        ProxyReason::BadAnswer => fl!("ui-error-proxy-bad-answer"),
+        ProxyReason::AuthRequired => fl!("ui-error-proxy-auth-required"),
+        ProxyReason::AuthRefused => fl!("ui-error-proxy-auth-refused"),
+        ProxyReason::NoMethod => fl!("ui-error-proxy-no-method"),
+        ProxyReason::Refused => fl!("ui-error-proxy-refused"),
+        ProxyReason::NotAllowed => fl!("ui-error-proxy-not-allowed"),
+        ProxyReason::TargetUnreachable => fl!("ui-error-proxy-target-unreachable"),
+        ProxyReason::TargetRefused => fl!("ui-error-proxy-target-refused"),
+        ProxyReason::HttpStatus(code) => fl!("ui-error-proxy-http-status", code = code.to_string()),
+        ProxyReason::Unsendable => fl!("ui-error-proxy-unsendable"),
+        ProxyReason::TargetLookup => fl!("ui-error-proxy-target-lookup"),
+    }
+}
+
 #[must_use]
 pub fn rdp_error(error: &UiError) -> Option<String> {
     let (severity, reason) = match error {
@@ -381,6 +402,7 @@ pub fn error(error: &UiError) -> String {
             "ui-error-jump-refused",
             target = display_address(&server_text(host), *port)
         ),
+        UiError::OutboundProxy(reason) => proxy_reason_text(*reason),
         UiError::ProxyPort { port, detail } => {
             fl!(
                 "ui-error-proxy-port",
@@ -592,6 +614,7 @@ pub fn skip_reason(reason: &SkipReason) -> String {
         SkipReason::UnsafeLocalCommand => fl!("ui-import-skip-unsafe-local"),
         SkipReason::MissingUsername => fl!("ui-import-skip-missing-username"),
         SkipReason::UnknownIdentityMode => fl!("ui-import-skip-unknown-identity"),
+        SkipReason::UnknownProxyType => fl!("ui-import-skip-unknown-proxy"),
     }
 }
 
@@ -655,6 +678,10 @@ pub fn draft_error(error: DraftError) -> String {
             max = RDP_RESIZE_ENABLE_DELAY_MAX_MS
         ),
         DraftError::GatewayLoop => fl!("ui-gateway-error-loop"),
+        DraftError::ProxyHostInvalid => fl!("ui-profile-error-proxy-host"),
+        DraftError::ProxyPortInvalid => fl!("ui-profile-error-proxy-port"),
+        DraftError::ProxyTargetNotAscii => fl!("ui-profile-error-proxy-host-ascii"),
+        DraftError::ProxyUsernameInvalid => fl!("ui-profile-error-proxy-username"),
         DraftError::SocksPortInvalid => fl!("ui-profile-error-socks-port"),
         DraftError::ArgumentsInvalid => fl!("ui-profile-error-local-arguments"),
         DraftError::RemoteBindPortInvalid => fl!("ui-profile-error-remote-bind-port"),

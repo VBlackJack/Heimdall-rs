@@ -598,6 +598,7 @@ mod tests {
             username: Some("ops".to_owned()),
             key_path: None,
             parent: None,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         }
         .as_hop();
         let given = Given::of(

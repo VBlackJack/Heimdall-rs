@@ -49,6 +49,8 @@ impl App {
                         GatewayDraft::from_gateway(gateway).with_trusted_fingerprint(trusted);
                     draft.password_saved = self.password_saved(&id);
                     draft.passphrase = SavedSecret::from_saved(self.passphrase_saved(&id));
+                    draft.proxy.saved =
+                        SavedSecret::from_saved(self.proxy_password_saved(&id, &gateway.proxy));
                     self.open_gateway(draft);
                 }
             }
@@ -154,6 +156,7 @@ impl App {
         };
         let id = gateway.id.clone();
         let key_path = gateway.key_path.clone();
+        let proxy = gateway.proxy.clone();
         if let Err(error) = self.store.apply(|store| store.merge_gateways([gateway])) {
             self.dialog = Some(Dialog::save_failed(&error));
             return;
@@ -174,6 +177,7 @@ impl App {
                 passphrase,
                 draft.passphrase == SavedSecret::Cleared,
             );
+            self.save_edited_proxy_password(&id, &proxy, &draft.proxy);
         }
     }
 
