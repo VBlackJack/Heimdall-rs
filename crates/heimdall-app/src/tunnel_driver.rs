@@ -153,6 +153,14 @@ async fn run(
     {
         return;
     }
+    // The count follows the listener, which the panel reads as it draws.
+    if tunnel
+        .send(TunnelEvent::Counting(forward.connections()))
+        .await
+        .is_err()
+    {
+        return;
+    }
     tokio::select! {
         () = request.cancel.cancelled() => log::info!("tunnel to {target} closed"),
         () = gateway.closed() => {

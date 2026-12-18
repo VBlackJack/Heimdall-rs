@@ -477,6 +477,8 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::TunnelFailed(_)
             | Notice::TunnelClosed { .. }
             | Notice::AllTunnelsClosed
+            | Notice::TunnelReconnected(_)
+            | Notice::TunnelReconnectStopped { .. }
             | Notice::PortCopied(_)) => {
                 crate::tunnels_view::notice_text(notice).unwrap_or_default()
             }

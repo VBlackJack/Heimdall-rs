@@ -2647,6 +2647,7 @@ impl Shell {
         }
         if locked_out
             || self.app.tabs.iter().any(|tab| tab.retry.is_some())
+            || self.tunnels_need_tick()
             || self.app.undo_offer().is_some()
             || self.letterbox_shown(std::time::Instant::now())
         {
@@ -5631,6 +5632,14 @@ impl Shell {
                 tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)),
                 move |()| Message::App(AppMessage::AutoReconnect { tab, attempt }),
             ),
+            Effect::TunnelRetryAt {
+                id,
+                attempt,
+                deadline,
+            } => Task::perform(
+                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)),
+                move |()| Message::App(AppMessage::Tunnel(TunnelMessage::RetryDue { id, attempt })),
+            ),
             Effect::WakeAt {
                 tab,
                 generation,
@@ -6140,7 +6149,11 @@ impl Shell {
             tree_view::tool_menu_entries(tool, self.app.is_favorite_tool(tool))
         } else if let TreeMenu::Tunnel(id) = *menu {
             // Only while the tunnel is listed.
-            tree_view::tunnel_menu_entries(id, self.app.tunnel(id)?.interrupted)
+            tree_view::tunnel_menu_entries(
+                id,
+                self.app.tunnel(id)?.status(std::time::Instant::now())
+                    == heimdall_app::tunnel::TunnelStatus::Interrupted,
+            )
         } else if let TreeMenu::Macros(tab) = *menu {
             self.macros_menu(tab)?
         } else if let TreeMenu::Capture(tab) = *menu {
@@ -6431,6 +6444,26 @@ impl Shell {
                     .into(),
             ],
         )
+    }
+
+    /// Whether the tunnels' figures change while drawn: a reconnection counts down, or live
+    /// tunnels' client counts show on the Tunnels page or in the panel under the sessions.
+    /// Nothing ticks for tunnels nobody can see, or none.
+    fn tunnels_need_tick(&self) -> bool {
+        if self
+            .app
+            .tunnels
+            .iter()
+            .any(|tunnel| tunnel.reconnect.is_some())
+        {
+            return true;
+        }
+        let shown = match self.page {
+            Page::Tunnels => true,
+            Page::Tab => self.app.tunnels_panel(),
+            _ => false,
+        };
+        shown && self.app.live_tunnels() > 0
     }
 
     /// The page of the window's navigation shown.

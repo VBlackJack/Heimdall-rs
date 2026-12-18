@@ -21,10 +21,13 @@
 //! system picks, and the browser is pointed at it once it listens.
 
 use std::net::SocketAddr;
-use std::time::SystemTime;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use heimdall_core::profile::ProfileId;
 
+use crate::error::{ProxyReason, UiError};
 use crate::event::ConnectionEvent;
 
 /// Lowest remote port, as the C# check.
@@ -40,6 +43,70 @@ pub const DEFAULT_LOCAL_PORT: u16 = 9090;
 /// The local port a web console's tunnel asks for: none, the system picks a free one, so
 /// that a console never fails for a port another program holds.
 pub const SYSTEM_PICKED_PORT: u16 = 0;
+
+/// Wait before the first reconnect attempt of a tunnel that dropped, as the C#
+/// `TunnelReconnectPolicy.BaseDelaySeconds`; each later attempt waits twice as long.
+pub const RECONNECT_BASE_DELAY: Duration = Duration::from_secs(2);
+/// The longest wait between two attempts, as the C# `TunnelReconnectPolicy.MaxDelaySeconds`.
+pub const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(32);
+/// Attempts made for one drop before giving up, as the C# `TunnelAutoReconnectMaxAttempts`
+/// default. The C# setting (1 to 20) has no Rust counterpart: Rust tunnels are not saved.
+pub const RECONNECT_MAX_ATTEMPTS: u32 = 5;
+/// The doubling stops after this many steps, as the C# `Math.Min(attempt - 1, 4)`: the wait
+/// is then already past [`RECONNECT_MAX_DELAY`] and is cut to it.
+const RECONNECT_MAX_DOUBLINGS: u32 = 4;
+
+/// The wait before reconnect attempt `attempt`, counted from 1, as the C#
+/// `TunnelReconnectPolicy.GetBackoffDelay`: 2, 4, 8, 16, then 32 seconds for every later one.
+#[must_use]
+pub fn reconnect_delay(attempt: u32) -> Duration {
+    let doublings = attempt.saturating_sub(1).min(RECONNECT_MAX_DOUBLINGS);
+    (RECONNECT_BASE_DELAY * 2u32.pow(doublings)).min(RECONNECT_MAX_DELAY)
+}
+
+/// Whether a tunnel that failed to come back for `error` may be tried again, as the C#
+/// `TunnelReconnectPolicy.ShouldRetry`: everything but what retrying cannot mend or must not
+/// repeat, which is a host key problem, a sign-in refusal (a disconnect during sign-in
+/// included, since each try would offer the keys again), a cancellation or a question the
+/// user would have to answer, and a configuration error.
+#[must_use]
+pub fn reconnect_retryable(error: &UiError) -> bool {
+    match error {
+        UiError::HostKeyChanged { .. }
+        | UiError::HostKeyAlgorithmMismatch { .. }
+        | UiError::HostCertificateRefused
+        | UiError::PinnedCertificateInvalid { .. }
+        | UiError::KnownHosts { .. }
+        | UiError::AuthenticationFailed { .. }
+        | UiError::AuthDisconnected { .. }
+        | UiError::KeyFile { .. }
+        | UiError::Cancelled
+        | UiError::PromptTimedOut
+        | UiError::InvalidHost
+        | UiError::InvalidUsername
+        | UiError::Route(_)
+        | UiError::ProxyPort { .. } => false,
+        // A proxy that carried nothing for a transport reason may carry it next time; one
+        // that wants or refused a sign-in, or whose settings are wrong, will not.
+        UiError::OutboundProxy(reason) => matches!(
+            reason,
+            ProxyReason::Unreachable
+                | ProxyReason::Timeout
+                | ProxyReason::Closed
+                | ProxyReason::TargetUnreachable
+                | ProxyReason::TargetRefused
+        ),
+        _ => true,
+    }
+}
+
+/// Whole seconds from `now` to `due`, rounded up so a countdown never shows 0 while it
+/// waits.
+#[must_use]
+pub fn seconds_until(due: Instant, now: Instant) -> u64 {
+    let left = due.saturating_duration_since(now);
+    left.as_secs() + u64::from(left.subsec_nanos() > 0)
+}
 
 /// A tunnel, from its opening to its end; never given to another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -106,6 +173,9 @@ pub struct TunnelForm {
     pub local_port: String,
     /// Label, as typed.
     pub label: String,
+    /// The "Reconnect automatically" box: the tunnel opens again by itself when its gateway
+    /// connection drops. Not saved, as the tunnel is not.
+    pub auto_reconnect: bool,
 }
 
 /// A tunnel to open: the dialog's fields, checked.
@@ -124,6 +194,9 @@ pub struct TunnelSpec {
     /// The web console it was opened for, pointed at in the browser once it listens; `None`
     /// for a tunnel of the "New tunnel" dialog.
     pub browse: Option<TunnelBrowse>,
+    /// It opens again by itself when its gateway connection drops, as the C# opt-in
+    /// `AutoReconnect` of a manual tunnel.
+    pub auto_reconnect: bool,
 }
 
 /// A web console a tunnel carries: what the browser opens on the tunnel's own address.
@@ -151,6 +224,7 @@ impl TunnelForm {
             remote_port: DEFAULT_REMOTE_PORT.to_string(),
             local_port: DEFAULT_LOCAL_PORT.to_string(),
             label: String::new(),
+            auto_reconnect: false,
         }
     }
 
@@ -192,6 +266,7 @@ impl TunnelForm {
             local_port,
             label: (!label.is_empty()).then(|| label.to_owned()),
             browse: None,
+            auto_reconnect: self.auto_reconnect,
         })
     }
 }
@@ -217,6 +292,11 @@ pub struct Tunnel {
     /// Its gateway connection went: it listens no more. Its row stays, said interrupted as
     /// the C# one, until it is closed or opened again.
     pub interrupted: bool,
+    /// Its automatic reconnection, while one is under way: waiting for its next attempt, or
+    /// making it. `None` once it is back, was never asked for, or gave up.
+    pub reconnect: Option<Reconnect>,
+    /// How many clients it has carried, the C# "Connections" column.
+    pub connections: ConnectionCount,
 }
 
 impl Tunnel {
@@ -225,7 +305,105 @@ impl Tunnel {
     pub fn started_clock(&self) -> String {
         clock(self.started)
     }
+
+    /// What its row says of its state at `now`, as the C# `TunnelLifecycleState`: active,
+    /// reconnecting (with the attempt, and the wait left before it), or interrupted for good.
+    #[must_use]
+    pub fn status(&self, now: Instant) -> TunnelStatus {
+        match &self.reconnect {
+            Some(reconnect) => TunnelStatus::Reconnecting {
+                attempt: reconnect.attempt,
+                max: reconnect.max,
+                wait: reconnect.due.map(|due| seconds_until(due, now)),
+            },
+            None if self.interrupted => TunnelStatus::Interrupted,
+            None => TunnelStatus::Active,
+        }
+    }
 }
+
+/// An automatic reconnection under way: attempt `attempt` of `max`, waiting until `due`, or
+/// being made when there is no due time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reconnect {
+    /// Which attempt, from 1.
+    pub attempt: u32,
+    /// The last one there will be.
+    pub max: u32,
+    /// When the attempt starts; `None` once it started.
+    pub due: Option<Instant>,
+}
+
+/// Why a tunnel stops opening again by itself, as the C# says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReconnectStop {
+    /// Every attempt failed.
+    Exhausted,
+    /// The gateway's key is not trusted, and nobody is there to ask.
+    HostKey,
+    /// A gateway asked a question nothing saved answers.
+    NeedsSignIn,
+    /// An attempt failed for a reason retrying does not mend.
+    Failed(UiError),
+}
+
+/// A tunnel row's state, as the C# `TunnelLifecycleState` shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TunnelStatus {
+    /// It listens.
+    Active,
+    /// Its gateway connection went and it opens again by itself.
+    Reconnecting {
+        /// Which attempt, from 1.
+        attempt: u32,
+        /// The last one there will be.
+        max: u32,
+        /// Whole seconds before the attempt starts; `None` while it is being made.
+        wait: Option<u64>,
+    },
+    /// Its gateway connection went and it stays so until it is closed or opened again.
+    Interrupted,
+}
+
+/// The clients a tunnel has carried, kept across its reconnections: the count of the
+/// listener now running, over those of the ones before it.
+#[derive(Debug, Clone, Default)]
+pub struct ConnectionCount {
+    carried: u64,
+    live: Option<Arc<AtomicU64>>,
+}
+
+impl ConnectionCount {
+    /// The clients carried so far.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.carried
+            + self
+                .live
+                .as_ref()
+                .map_or(0, |live| live.load(Ordering::Relaxed))
+    }
+
+    /// Counts with `live` from now on, the total so far kept.
+    pub(crate) fn follow(&mut self, live: Arc<AtomicU64>) {
+        self.carried = self.total();
+        self.live = Some(live);
+    }
+
+    /// Stops following the listener that went, its last count kept.
+    pub(crate) fn settle(&mut self) {
+        self.carried = self.total();
+        self.live = None;
+    }
+}
+
+impl PartialEq for ConnectionCount {
+    fn eq(&self, other: &Self) -> bool {
+        self.total() == other.total()
+    }
+}
+
+impl Eq for ConnectionCount {}
 
 /// A session going through gateways, listed beside the tunnels as the C# lists the forward
 /// it opens for one. Here the gateway carries it inside Heimdall: it has no local port, and
@@ -283,6 +461,9 @@ pub enum TunnelEvent {
     Route(ConnectionEvent),
     /// The tunnel listens, there.
     Opened(SocketAddr),
+    /// Right after [`TunnelEvent::Opened`]: the count of the clients the tunnel takes, which
+    /// the panel reads as it draws.
+    Counting(Arc<AtomicU64>),
     /// The tunnel ended by itself: its gateway connection is gone. Last event.
     Closed,
 }
@@ -320,6 +501,7 @@ mod tests {
                 local_port: 9090,
                 label: None,
                 browse: None,
+                auto_reconnect: false,
             })
         );
         form.set(TunnelField::Label, " wiki ".to_owned());
@@ -356,6 +538,135 @@ mod tests {
         assert!(form.spec(&[]).is_ok());
         form.set(TunnelField::RemotePort, "65536".to_owned());
         assert_eq!(form.spec(&[]), Err(TunnelProblem::RemotePort));
+    }
+
+    #[test]
+    fn the_reconnect_waits_double_from_two_seconds_and_stop_at_thirty_two() {
+        let secs: Vec<u64> = (1..=8).map(|n| reconnect_delay(n).as_secs()).collect();
+        assert_eq!(secs, [2, 4, 8, 16, 32, 32, 32, 32]);
+        assert_eq!(reconnect_delay(0).as_secs(), 2, "never before the first");
+        assert_eq!(reconnect_delay(u32::MAX), RECONNECT_MAX_DELAY);
+    }
+
+    #[test]
+    fn only_what_retrying_can_mend_is_tried_again() {
+        for retried in [
+            UiError::ConnectionLost,
+            UiError::Timeout,
+            UiError::Disconnected {
+                server_message: None,
+            },
+            UiError::Network {
+                failure: crate::error::NetworkFailure::Refused,
+                detail: String::new(),
+            },
+            UiError::JumpRefused {
+                host: "intranet.lab".to_owned(),
+                port: 443,
+            },
+            UiError::OutboundProxy(ProxyReason::Unreachable),
+            UiError::LocalPortUnavailable { port: 9090 },
+        ] {
+            assert!(reconnect_retryable(&retried), "{retried:?}");
+        }
+        for stopped in [
+            UiError::AuthenticationFailed {
+                tried: Vec::new(),
+                agent_keys: None,
+            },
+            // The server hung up while signing in: retrying would offer the keys again.
+            UiError::AuthDisconnected {
+                server_message: Some("Too many authentication failures".to_owned()),
+            },
+            UiError::HostKeyChanged {
+                target: None,
+                recorded: String::new(),
+                offered: String::new(),
+            },
+            UiError::HostCertificateRefused,
+            UiError::Cancelled,
+            UiError::PromptTimedOut,
+            UiError::OutboundProxy(ProxyReason::AuthRefused),
+        ] {
+            assert!(!reconnect_retryable(&stopped), "{stopped:?}");
+        }
+    }
+
+    #[test]
+    fn a_countdown_rounds_up_and_never_goes_below_zero() {
+        let now = Instant::now();
+        assert_eq!(seconds_until(now + Duration::from_millis(1500), now), 2);
+        assert_eq!(seconds_until(now + Duration::from_secs(4), now), 4);
+        assert_eq!(seconds_until(now, now), 0);
+        assert_eq!(seconds_until(now, now + Duration::from_secs(3)), 0);
+    }
+
+    #[test]
+    fn the_connections_survive_a_reconnection() {
+        let mut count = ConnectionCount::default();
+        assert_eq!(count.total(), 0);
+        let first = Arc::new(AtomicU64::new(0));
+        count.follow(Arc::clone(&first));
+        first.fetch_add(3, Ordering::Relaxed);
+        assert_eq!(count.total(), 3);
+        count.settle();
+        assert_eq!(count.total(), 3, "kept once its listener went");
+        let second = Arc::new(AtomicU64::new(0));
+        count.follow(Arc::clone(&second));
+        second.fetch_add(2, Ordering::Relaxed);
+        assert_eq!(count.total(), 5);
+    }
+
+    #[test]
+    fn a_row_says_active_interrupted_or_reconnecting_with_its_wait() {
+        let now = Instant::now();
+        let mut tunnel = Tunnel {
+            id: TunnelId::default(),
+            spec: filled().spec(&[]).expect("spec"),
+            gateway_name: "bastion".to_owned(),
+            local: SocketAddr::from(([127, 0, 0, 1], 9090)),
+            started: SystemTime::now(),
+            interrupted: false,
+            reconnect: None,
+            connections: ConnectionCount::default(),
+        };
+        assert_eq!(tunnel.status(now), TunnelStatus::Active);
+        tunnel.interrupted = true;
+        assert_eq!(tunnel.status(now), TunnelStatus::Interrupted);
+        tunnel.reconnect = Some(Reconnect {
+            attempt: 2,
+            max: RECONNECT_MAX_ATTEMPTS,
+            due: Some(now + Duration::from_millis(3200)),
+        });
+        assert_eq!(
+            tunnel.status(now),
+            TunnelStatus::Reconnecting {
+                attempt: 2,
+                max: RECONNECT_MAX_ATTEMPTS,
+                wait: Some(4)
+            }
+        );
+        tunnel.reconnect = Some(Reconnect {
+            attempt: 2,
+            max: RECONNECT_MAX_ATTEMPTS,
+            due: None,
+        });
+        assert_eq!(
+            tunnel.status(now),
+            TunnelStatus::Reconnecting {
+                attempt: 2,
+                max: RECONNECT_MAX_ATTEMPTS,
+                wait: None
+            }
+        );
+    }
+
+    #[test]
+    fn the_form_s_box_reaches_its_tunnel() {
+        let mut form = filled();
+        assert!(!form.spec(&[]).expect("spec").auto_reconnect);
+        form.auto_reconnect = true;
+        assert!(form.spec(&[]).expect("spec").auto_reconnect);
     }
 
     #[test]
