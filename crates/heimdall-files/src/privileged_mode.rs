@@ -46,7 +46,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use heimdall_sftp::path::{display_bytes, is_child_name};
+use heimdall_sftp::path::is_child_name;
 
 use crate::privileged::{
     Sudo, SudoScript, cleanup_fn, enter_work_folder, entry_stat, hex, leave_work_folder, pin_entry,
@@ -380,12 +380,11 @@ pub fn list_output(output: &[u8], done: &[u8]) -> Option<SudoListing> {
         .iter()
         .partition(|record| record.last().is_some_and(|name| is_child_name(name)));
     if !unsafe_names.is_empty() {
-        // A warning naming the folder, as the C# `SftpBrowser.ListDirectoryAsync`: an entry
-        // a listing hides may be what an administrator looks for. Server data: the count
-        // only, never the names.
+        // A warning, as the C# `SftpBrowser.ListDirectoryAsync`: an entry a listing hides may
+        // be what an administrator looks for. Server data: the count only, never the names
+        // nor the folder.
         log::warn!(
-            "sudo listing of {:?} left out {} entry name(s) that are not one clean segment",
-            display_bytes(folder),
+            "sudo listing left out {} entry name(s) that are not one clean segment",
             unsafe_names.len()
         );
     }

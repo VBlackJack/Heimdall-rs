@@ -450,9 +450,9 @@ fn palette_layer<'a>(
 
 /// The welcome tour's card over the window, veiled as under a dialog: what is under it is
 /// neither hovered nor clicked, as the C# overlay's scrim takes the pointer.
-fn tour_layer<'a>(tour: &crate::onboarding::Tour) -> Element<'a, Message> {
+fn tour_layer<'a>(tour: &crate::onboarding::Tour, tools: usize) -> Element<'a, Message> {
     opaque(
-        container(crate::onboarding::card(tour))
+        container(crate::onboarding::card(tour, tools))
             .center(Length::Fill)
             .padding(spacing::LG)
             .style(|theme: &Theme| container::Style {
@@ -3460,7 +3460,11 @@ impl Shell {
                 // As the C# launch from a card or the sidebar: the Sessions page shown first,
                 // a network tool on the selected session's host, named after it.
                 self.menu = None;
-                self.page = Page::Tab;
+                // A tool whose pack is off or forbidden is refused in the status bar, from
+                // where the user is.
+                if self.app.tool_available(tool) {
+                    self.page = Page::Tab;
+                }
                 let context = crate::tools::inherited_context(&self.app, tool);
                 let tabs_before = self.app.tabs.len();
                 let session = (tool == heimdall_app::tools::ToolId::CmdLib
@@ -5915,7 +5919,7 @@ impl Shell {
         }
         // Under a dialog, which stays answerable, as the C# dialogs open over its overlay.
         if let Some(tour) = self.tour.as_ref().filter(|_| !locked) {
-            layers = layers.push(tour_layer(tour));
+            layers = layers.push(tour_layer(tour, self.app.available_tools().len()));
         }
         if let Some(layer) = self.dialog_layer(locked) {
             layers = layers.push(layer);
@@ -10845,6 +10849,7 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
             vec![
                 text(fl!("ui-dialog-export-done", count = count.to_owned())),
                 text(fl!("ui-dialog-export-credentials")),
+                text(fl!("ui-dialog-export-proxy")),
             ],
         ),
         Dialog::ExportFailed { detail } => (
@@ -10912,6 +10917,7 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
             let (title, lines) = crate::rdp_view::report_lines(other)
                 .map(|lines| (fl!("ui-rdp-title"), lines))
                 .or_else(|| crate::sessions_view::report_lines(other))
+                .map(|report| crate::file_import_view::with_sessions_reset(report, other))
                 .or_else(|| crate::hostkeys_view::report_lines(other))
                 .or_else(|| crate::citrix_import_view::report_lines(other))
                 .unwrap_or_default();
@@ -11615,6 +11621,10 @@ fn labelled_field(
             fl!("ui-profile-field-mac-address"),
             fl!("ui-profile-mac-address-placeholder"),
         ),
+        ProfileField::ProxyHost
+        | ProfileField::ProxyPort
+        | ProfileField::ProxyUsername
+        | ProfileField::ProxyPassword => crate::proxy_form::field_text(field),
     };
     let placeholder = shown.unwrap_or(placeholder);
     let inherited = match field {
@@ -12135,6 +12145,11 @@ fn gateway_dialog<'a>(
             forms,
         ))
         .push(parent_gateway(draft, forms))
+        .push(crate::proxy_form::card(
+            &draft.proxy,
+            crate::proxy_form::Place::Gateway,
+            forms.passwords.blocked(),
+        ))
         .push(host_key_fingerprint(draft))
         .push(crate::route_test_view::card(draft, forms.gateways));
     if let Some(error) = error {
@@ -12698,7 +12713,11 @@ fn profile_form<'a>(
             forms.rdp_sub_tab,
         )
         .into(),
-        ProfileTab::Network => network_section(draft, forms.gateways),
+        ProfileTab::Network => crate::proxy_form::with_proxy(
+            network_section(draft, forms.gateways),
+            draft,
+            forms.passwords.blocked(),
+        ),
         ProfileTab::Info => info_tab(draft).into(),
     };
     // Once a save was refused, what is left to fix, as the C# counts it on each tab; a

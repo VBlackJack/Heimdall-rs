@@ -1199,6 +1199,25 @@ fn a_cron_expression_is_described_as_the_csharp_describes_it() {
 }
 
 #[test]
+fn a_one_minute_step_is_described_as_every_minute() {
+    for text in ["*/1 * * * *", "*/01 * * * *"] {
+        assert_eq!(
+            cron_builder::describe(&fields(text)),
+            Description::EveryMinute,
+            "{text}"
+        );
+    }
+    // Only a step of exactly 1 collapses; 10 and 0 keep their wording.
+    for (text, interval) in [("*/10 * * * *", "10"), ("*/0 * * * *", "0")] {
+        assert_eq!(
+            cron_builder::describe(&fields(text)),
+            Description::EveryNMinutes(interval.to_owned()),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn the_next_runs_follow_the_minute_after_now() {
     // Friday 2026-10-09 14:05 on the wall clock.
     let now = Minute::of(&Instant::from_unix_seconds(1_791_554_700).wall_clock(0));

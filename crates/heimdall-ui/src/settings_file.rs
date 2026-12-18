@@ -150,8 +150,39 @@ async fn read(path: std::path::PathBuf) -> Result<String, String> {
 /// Between the tools of a list of external tools, as the C# `ListSeparator`.
 const PROGRAMS_SEPARATOR: &str = ", ";
 
-/// A value as the list of changes shows it.
-fn shown(value: Option<&SettingValue>) -> String {
+/// Longest value the preview shows for a setting that is not flagged, in characters, as the C#
+/// `SettingsImportPreview.MaxValueLength`. A flagged setting is shown whole.
+const MAX_VALUE_CHARS: usize = 60;
+
+/// Closes a value cut at [`MAX_VALUE_CHARS`], as the C# `Ellipsis`.
+const ELLIPSIS: &str = "...";
+
+/// `text` with its hidden characters written out, then cut to [`MAX_VALUE_CHARS`] characters
+/// with [`ELLIPSIS`] in them, as the C# `Shorten`: the cut falls between two characters of
+/// `text`, never inside a `\u{...}` code.
+fn shortened(text: &str) -> String {
+    let visible = heimdall_app::visible_text(text);
+    if visible.chars().count() <= MAX_VALUE_CHARS {
+        return visible;
+    }
+    let room = MAX_VALUE_CHARS - ELLIPSIS.len();
+    let mut kept = String::new();
+    let mut length = 0;
+    for c in text.chars() {
+        let piece = heimdall_app::visible_text(c.encode_utf8(&mut [0; 4]));
+        length += piece.chars().count();
+        if length > room {
+            break;
+        }
+        kept.push_str(&piece);
+    }
+    kept.push_str(ELLIPSIS);
+    kept
+}
+
+/// A value as the list of changes shows it: `full` for a flagged setting, whole; otherwise a
+/// text is cut at [`MAX_VALUE_CHARS`].
+fn shown(value: Option<&SettingValue>, full: bool) -> String {
     match value {
         None => fl!("ui-settings-value-empty"),
         Some(SettingValue::Flag(true)) => fl!("ui-settings-value-on"),
@@ -159,15 +190,18 @@ fn shown(value: Option<&SettingValue>) -> String {
         Some(SettingValue::Text(text)) if text.trim().is_empty() => {
             fl!("ui-settings-value-empty")
         }
-        Some(SettingValue::Text(text)) => heimdall_app::server_text(text),
+        // Written out whole with every hidden character as a code, as the C#
+        // `MakeVisible`: a value from the file is never rendered raw.
+        Some(SettingValue::Text(text)) if full => heimdall_app::visible_text(text),
+        Some(SettingValue::Text(text)) => shortened(text),
         Some(SettingValue::List(count)) => fl!("ui-settings-value-items", count = (*count)),
         // Tool by tool, as the C# `DescribeFullValue`: what would run, never a count.
         Some(SettingValue::Programs(programs)) => programs
             .iter()
             .map(|shown| {
                 let (name, program) = (
-                    heimdall_app::server_text(&shown.name),
-                    heimdall_app::server_text(&shown.program),
+                    heimdall_app::visible_text(&shown.name),
+                    heimdall_app::visible_text(&shown.program),
                 );
                 if shown.administrator {
                     fl!(
@@ -186,11 +220,13 @@ fn shown(value: Option<&SettingValue>) -> String {
 
 /// One change: the setting, its value now and the file's.
 fn change_line(change: &SettingChange) -> String {
+    // As the C#, a flagged setting is shown at full length, whatever its size.
+    let full = change.sensitivity.is_some();
     fl!(
         "ui-dialog-settings-import-line",
-        key = change.key.as_str(),
-        before = shown(change.before.as_ref()),
-        after = shown(change.after.as_ref())
+        key = heimdall_app::visible_text(&change.key),
+        before = shown(change.before.as_ref(), full),
+        after = shown(change.after.as_ref(), full)
     )
 }
 
@@ -240,17 +276,14 @@ fn sensitive_part(read: &SettingsImport) -> Option<Element<'_, Message>> {
     ))
 }
 
-/// The settings the file holds but does not import, named, the first
-/// [`MAX_IGNORED_SHOWN`] of them; `None` when there is none.
-fn ignored_part(read: &SettingsImport) -> Option<Element<'_, Message>> {
-    if read.ignored.is_empty() {
-        return None;
-    }
+/// The names of the settings not imported as the preview lists them: the first
+/// [`MAX_IGNORED_SHOWN`], each with its hidden characters written out, then how many more.
+fn ignored_names(read: &SettingsImport) -> String {
     let mut names = read
         .ignored
         .iter()
         .take(MAX_IGNORED_SHOWN)
-        .map(|name| heimdall_app::server_text(name))
+        .map(|name| heimdall_app::visible_text(name))
         .collect::<Vec<_>>()
         .join(LIST_SEPARATOR);
     let rest = read.ignored.len().saturating_sub(MAX_IGNORED_SHOWN);
@@ -258,6 +291,16 @@ fn ignored_part(read: &SettingsImport) -> Option<Element<'_, Message>> {
         names.push_str(LIST_SEPARATOR);
         names.push_str(&fl!("ui-dialog-settings-import-more", count = rest));
     }
+    names
+}
+
+/// The settings the file holds but does not import, named, the first
+/// [`MAX_IGNORED_SHOWN`] of them; `None` when there is none.
+fn ignored_part(read: &SettingsImport) -> Option<Element<'_, Message>> {
+    if read.ignored.is_empty() {
+        return None;
+    }
+    let names = ignored_names(read);
     Some(
         column![
             dialog_parts::note(fl!(
@@ -308,4 +351,95 @@ pub fn export_question<'a>(count: usize) -> Element<'a, Message> {
         fl!("ui-dialog-settings-export-without"),
         fl!("ui-dialog-settings-export-with"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use heimdall_core::settings::ProgramShown;
+
+    /// A bidi override, a zero-width space and a control character, as a file could hold them.
+    const HIDDEN: &str = "a\u{202E}b\u{200B}c\u{0007}d";
+    const HIDDEN_SHOWN: &str = "a\\u{202E}b\\u{200B}c\\u{0007}d";
+
+    fn change(key: &str, after: SettingValue) -> SettingChange {
+        SettingChange {
+            key: key.to_owned(),
+            before: None,
+            after: Some(after),
+            sensitivity: None,
+        }
+    }
+
+    #[test]
+    fn a_text_value_from_the_file_shows_its_hidden_characters_as_codes() {
+        let value = SettingValue::Text(HIDDEN.to_owned());
+        assert_eq!(shown(Some(&value), false), HIDDEN_SHOWN);
+    }
+
+    #[test]
+    fn a_tool_name_and_program_from_the_file_show_their_hidden_characters() {
+        let value = SettingValue::Programs(vec![ProgramShown {
+            name: HIDDEN.to_owned(),
+            program: HIDDEN.to_owned(),
+            administrator: false,
+        }]);
+        let line = shown(Some(&value), true);
+        assert_eq!(line.matches(HIDDEN_SHOWN).count(), 2, "{line}");
+        assert!(!line.contains('\u{202E}') && !line.contains('\u{200B}'));
+    }
+
+    #[test]
+    fn a_setting_name_from_the_file_shows_its_hidden_characters() {
+        let line = change_line(&change(HIDDEN, SettingValue::Flag(true)));
+        assert!(line.contains(HIDDEN_SHOWN), "{line}");
+        assert!(!line.contains('\u{202E}') && !line.contains('\u{0007}'));
+    }
+
+    #[test]
+    fn an_ignored_setting_name_shows_its_hidden_characters() {
+        let read = SettingsImport {
+            settings: heimdall_core::settings::Settings::default(),
+            changes: Vec::new(),
+            ignored: vec![HIDDEN.to_owned()],
+        };
+        assert_eq!(ignored_names(&read), HIDDEN_SHOWN);
+    }
+
+    #[test]
+    fn a_long_value_is_cut_after_its_hidden_characters_are_written_out() {
+        // A zero-width space whose code straddles the cut.
+        let text = format!("{}\u{200B}{}", "x".repeat(55), "y".repeat(40));
+        let line = shown(Some(&SettingValue::Text(text.clone())), false);
+        assert_eq!(line, format!("{}{}", "x".repeat(55), ELLIPSIS));
+        assert!(line.chars().count() <= MAX_VALUE_CHARS);
+        // Whole when the setting is flagged.
+        let full = shown(Some(&SettingValue::Text(text)), true);
+        assert!(full.contains("\\u{200B}") && full.ends_with(&"y".repeat(40)));
+    }
+
+    #[test]
+    fn a_cut_keeps_a_code_that_fits_and_a_short_value_is_left_alone() {
+        let text = format!("{}\u{200B}{}", "x".repeat(40), "y".repeat(40));
+        let line = shown(Some(&SettingValue::Text(text)), false);
+        assert_eq!(
+            line,
+            format!("{}\\u{{200B}}{}{}", "x".repeat(40), "y".repeat(9), ELLIPSIS)
+        );
+        let exact = "z".repeat(MAX_VALUE_CHARS);
+        assert_eq!(
+            shown(Some(&SettingValue::Text(exact.clone())), false),
+            exact
+        );
+    }
+
+    #[test]
+    fn a_flagged_change_is_shown_whole_and_another_is_cut() {
+        let long = "w".repeat(100);
+        let mut flagged = change("a.b", SettingValue::Text(long.clone()));
+        flagged.sensitivity = Some(Sensitivity::RunsOnThisComputer);
+        assert!(change_line(&flagged).contains(&long));
+        let plain = change("a.b", SettingValue::Text(long.clone()));
+        assert!(!change_line(&plain).contains(&long));
+    }
 }

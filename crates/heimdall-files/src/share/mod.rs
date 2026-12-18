@@ -332,7 +332,8 @@ impl Share {
                 accepted = self.listener.accept() => match accepted {
                     Ok((stream, peer)) => {
                         let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
-                            log::warn!("share: {} refused, too many connections", peer.ip());
+                            let client = crate::log_id::client(peer.ip());
+                            log::warn!("share: {client} refused, too many connections");
                             continue;
                         };
                         let context = Arc::clone(&context);
@@ -346,7 +347,8 @@ impl Share {
                         });
                     }
                     Err(error) => {
-                        log::warn!("share: accept failed: {error}");
+                        let failure = crate::log_id::io_kind(&error);
+                        log::warn!("share: accept failed: {failure}");
                         tokio::time::sleep(ACCEPT_RETRY).await;
                     }
                 },
@@ -541,10 +543,12 @@ async fn serve(mut stream: TcpStream, peer: SocketAddr, context: &Context) {
     let status = reply.status;
     let link_refused = reply.link_refused.clone();
     let head_only = method == "HEAD";
-    log::info!("share: {} {method} {path} -> {status}", peer.ip());
-    if let Some(link) = &link_refused {
-        // The path up to the link only, never the query or any content.
-        log::warn!("share: link refused (not served): {link}");
+    // The client by id, the method and the status: never the path, which names a shared file.
+    let client = crate::log_id::client(peer.ip());
+    log::info!("share: {client} {method} -> {status}");
+    if link_refused.is_some() {
+        // That a link was refused, never where it is: the path names a shared folder.
+        log::warn!("share: link refused (not served)");
     }
     let record = ShareEvent::Request(RequestRecord {
         client: peer.ip(),

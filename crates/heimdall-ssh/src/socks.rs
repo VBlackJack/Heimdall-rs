@@ -95,14 +95,20 @@ pub async fn serve<O: Opener>(listener: TcpListener, opener: Arc<O>, cancel: Can
                         () = cancel.cancelled() => {}
                         result = serve_one(client, opener.as_ref()) => {
                             if let Err(error) = result {
-                                log::debug!("a SOCKS client ended: {error}");
+                                log::debug!(
+                                    "a SOCKS client ended: {}",
+                                    crate::forward::log_text::io_kind(&error)
+                                );
                             }
                         }
                     }
                 });
             }
             Err(error) => {
-                log::warn!("the SOCKS proxy could not take a client: {error}");
+                log::warn!(
+                    "the SOCKS proxy could not take a client: {}",
+                    crate::forward::log_text::io_kind(&error)
+                );
                 tokio::time::sleep(ACCEPT_RETRY).await;
             }
         }

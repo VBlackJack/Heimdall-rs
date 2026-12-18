@@ -96,6 +96,7 @@ fn app(dir: &Path, ftp_port: u16) -> App {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.merge_ftp([FtpProfile {
         remote_os: heimdall_core::profile::RemoteOs::default(),

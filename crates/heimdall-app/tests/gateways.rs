@@ -36,6 +36,7 @@ fn gateway(id: &str, parent: Option<&str>) -> SshGateway {
         username: Some("ops".to_owned()),
         key_path: None,
         parent: parent.map(ProfileId::new),
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
@@ -61,6 +62,7 @@ fn web(gateway: Option<&str>) -> SshProfile {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
@@ -239,6 +241,18 @@ fn migrating_the_csharp_store_carries_its_trusted_servers_over_once() {
     let Some(Dialog::ImportDone(summary)) = &app.dialog else {
         panic!("{:?}", app.dialog);
     };
+    if !cfg!(windows) {
+        // A copy made by hand elsewhere is read as a picked file: no server is trusted by it.
+        assert_eq!(
+            summary.host_keys,
+            Some(Ok(Carried {
+                keys: 0,
+                pins: 0,
+                left: 0
+            }))
+        );
+        return;
+    }
     assert_eq!(
         summary.host_keys,
         Some(Ok(Carried {
