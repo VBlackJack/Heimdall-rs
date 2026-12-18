@@ -1722,6 +1722,35 @@ ui-status-transcript-stopped = Transcript stopped
 ui-status-transcript-failed = The transcript could not be written and stopped: { $reason }
 ui-transcript-header = ===== Session started { $started } | { $protocol } | host { $host } | { $title } =====
 ui-transcript-footer = ===== Session ended { $ended } | duration { $duration } =====
+
+## Session recording (.cast), as the C# asciinema recorder.
+ui-tab-menu-start-cast = Record session (.cast)
+ui-tab-menu-stop-cast = Stop recording and export...
+ui-tab-menu-stop-cast-capped = Recording stopped at its size limit: export...
+ui-tab-menu-export-cast = Export the last recording...
+ui-cast-export-title = Mask secrets in .cast recording?
+ui-cast-export-message = Export the asciinema (.cast) recording with detected secrets (tokens, passwords, private keys) masked, or unmasked? Cancel or Esc discards the recording without exporting it.
+ui-cast-export-message-kept = Export the last asciinema (.cast) recording with detected secrets (tokens, passwords, private keys) masked, or unmasked? Cancel or Esc keeps the recording so it can be exported later.
+ui-cast-export-best-effort = What you type is not recorded as such, but everything the shell displays is, including what it echoes of your typing. Masking is best effort and works on the raw output: a secret of a shape no rule knows, or cut by display control codes, is not masked. Read a masked file before you share it.
+ui-cast-export-truncated = The recording reached its size limit and stops at that point.
+ui-cast-export-working = Preparing the recording...
+ui-cast-export-mask = Mask secrets
+ui-cast-export-unmasked = Export unmasked
+ui-cast-export-save-title = Save the recording
+ui-cast-export-filter = asciinema v2 (*.cast)
+ui-status-cast-started = Recording the session (.cast)...
+ui-status-cast-empty = The recording was empty, so it was not kept.
+ui-status-cast-kept = The recording of { $name } was kept. Use "Export the last recording" in a tab's menu.
+ui-status-cast-cap = The recording reached its size limit and takes nothing more. Stop it to export what it holds.
+ui-status-cast-saved = Recording saved to { $path } ({ $events ->
+    [one] { $events } event
+   *[other] { $events } events
+}).
+ui-status-cast-cancelled = Export cancelled; the last recording is still kept.
+ui-status-cast-refused = Export refused: the masking rule "{ $rule }" took too long. Nothing was written and the recording is kept.
+ui-status-cast-too-large = The recording is too long to be masked, so nothing was written. It is kept: export it unmasked if you accept that.
+ui-status-cast-failed = The recording could not be saved: { $reason }. It is kept.
+ui-status-cast-not-prepared = The recording could not be prepared. It is kept.
 ui-transcript-dropped = [... { $count } characters of output not recorded: the log folder could not be written ...]
 ui-settings-session-logging = Session Logging
 ui-settings-session-logging-record = Record session transcripts (what each terminal shows, typed input included)
@@ -1963,6 +1992,13 @@ ui-tunnel-closed = Tunnel on port { $port } closed.
 ui-tunnels-all-closed = All tunnels closed.
 ui-tunnel-port-copied = Port { $port } copied to clipboard.
 ui-tunnel-closed-reason = { $closed } ({ $reason })
+ui-tunnel-auto-reconnect-label = Reconnect automatically
+ui-tunnel-auto-reconnect-hint = If the connection drops, the tunnel opens again by itself: { $first } s before the first attempt, up to { $last } s between later ones, { $attempts } attempts at most. Not saved: it applies to this tunnel only.
+ui-tunnel-reconnected = Tunnel on port { $port } is open again.
+ui-tunnel-reconnect-stopped = Tunnel on port { $port } will not reconnect by itself: { $reason }
+ui-tunnel-reconnect-exhausted = Tunnel on port { $port } could not be opened again after { $attempts } attempts.
+ui-tunnel-reconnect-host-key = Tunnel on port { $port }: auto-reconnect stopped, the gateway's host key is not trusted. Open the tunnel again by hand to review it.
+ui-tunnel-reconnect-needs-sign-in = Tunnel on port { $port }: auto-reconnect stopped, the gateway needs a sign-in that is not saved. Open the tunnel again by hand.
 ui-error-local-port-unavailable = Local port { $port } is already in use, or reserved by the system.
 
 ## The tunnels panel and its status-bar button, as the C# ones.
@@ -2170,6 +2206,9 @@ ui-files-error-sudo-needs-terminal = sudo on this server requires a terminal (re
 ui-files-error-sudo-untrusted = The sudo found on the server is not the system's (not set-user-id root): nothing ran as root.
 ui-files-error-sudo-tooling = Privileged transfer refused: the server is missing a tool it needs (GNU coreutils: stat, cp, sync, mv). See the log for the tool named.
 ui-files-error-sudo-failed = Sudo authentication failed.
+ui-files-error-sudo-not-permitted = This account is not allowed to use sudo on the server.
+ui-files-error-sudo-missing = sudo was not found on the server: it is not installed, or not on this account's path.
+ui-files-error-sudo-locked-out = The account is locked on the server: no password will help until it is unlocked.
 ui-files-error-sudo-protected = Not deleted as root: "/", a top-level system folder, a home folder itself, or a path that is not absolute or goes up with "..".
 ui-files-error-sudo-path-link = Nothing ran as root: a symbolic link on the way to this entry is not trusted (it is not owned by root or by you, or its folder can be written by others). Open the folder by its real path instead.
 ui-files-error-sudo-hard-link = Nothing ran as root: this file has another hard link, in a folder that other accounts can write to.
@@ -2232,6 +2271,9 @@ ui-editor-notice-unencodable = Not saved: the character at line { $line }, colum
 ui-editor-notice-save-running = The save is still running.
 ui-editor-notice-session-ended = The session ended: your changes are kept. Reconnect to save them.
 ui-editor-notice-failed = Failed to save: { $reason }
+ui-editor-notice-no-recovery-copy = Nothing can keep a copy of this unsaved text if Heimdall ends unexpectedly: there is no system credential store and no master password.
+ui-editor-notice-recovered = Recovered from a copy kept before Heimdall closed.
+ui-editor-notice-recovered-changed = Recovered from a copy kept before Heimdall closed. The server's file changed or was replaced since the copy was made: saving asks before it overwrites it.
 ui-dialog-discard-editor-title = Unsaved Changes
 ui-dialog-discard-editor-body = File has unsaved changes. Close anyway?
 ui-dialog-close-editor-body = The editor on "{ $name }" has unsaved changes. Close and discard them?
@@ -2394,6 +2436,8 @@ ui-files-empty-hidden-only = This folder only contains hidden entries.
 ui-files-empty-show-hidden = Show hidden files
 ui-tunnels-status-active = Active
 ui-tunnels-status-interrupted = Interrupted
+ui-tunnels-status-reconnecting = Reconnecting { $attempt }/{ $max }...
+ui-tunnels-status-reconnecting-wait = Reconnecting { $attempt }/{ $max } in { $seconds } s
 ui-tunnels-menu-reopen = Reopen
 ui-settings-behavior = Behavior
 ui-settings-collapse-tunnels-panel = Collapse Tunnels panel by default
@@ -2537,6 +2581,20 @@ ui-restore-missing = Missing server ({ $id })
 ui-restore-files = { $protocol } files
 ui-restore-dont = Don't restore
 ui-restore-selected = Restore selected
+ui-recovered-title = Recovered edits
+ui-recovered-message = These changes were not saved on the server when Heimdall locked or ended. They are kept sealed on this computer for 7 days.
+ui-recovered-saved-at = Kept { $time }
+ui-recovered-unreadable = { $count ->
+    [one] { $count } kept copy could not be read and was deleted.
+   *[other] { $count } kept copies could not be read and were deleted.
+}
+ui-recovered-profile-missing = The server this file came from is no longer in your list: it can only be discarded.
+ui-recovered-host-changed = This server's address is no longer the one the file came from: the copy can only be discarded.
+ui-recovered-needs-sudo = This copy was made in sudo mode: open this server's files in sudo mode first to restore it.
+ui-recovered-restore = Restore
+ui-recovered-discard = Discard
+ui-recovered-discard-all = Discard all
+ui-recovered-close = Decide later
 ui-profile-field-environment = Environment
 ui-profile-environment-none = (None)
 ui-profile-environment-production = Production
@@ -2567,6 +2625,11 @@ ui-status-files-permissions-partial = { $failed ->
     [one] Permissions could not be changed on { $failed } item out of { $total }. "{ $name }": { $reason }
    *[other] Permissions could not be changed on { $failed } items out of { $total }. First, "{ $name }": { $reason }
 }
+ui-status-files-sudo-batch-stopped =
+    { $summary } { $count ->
+        [one] Root was not tried again for the { $count } remaining item that needed it.
+       *[other] Root was not tried again for the { $count } remaining items that needed it.
+    }
 ui-status-files-delete-stopped = { $total ->
     [one] Deletion cancelled: { $done } of { $total } item deleted.
    *[other] Deletion cancelled: { $done } of { $total } items deleted.
@@ -4001,6 +4064,8 @@ ui-error-report-kind = Failure:
 ui-error-report-anonymous-hint = Includes the time, the number of gateways, how long the session was connected, the application version and the kind of failure. Excludes server addresses, gateway names, account names and error message text.
 ui-hostkey-algorithm = Algorithm: { $algorithm }
 ui-tunnels-column-started = Started
+ui-tunnels-column-state = State
+ui-tunnels-column-connections = Connections
 ui-tunnels-manage-gateways = Manage gateways in Settings...
 ui-settings-powershell-policy = PowerShell Execution Policy
 ui-settings-powershell-policy-hint = Applied when launching local PowerShell/pwsh sessions
@@ -4238,6 +4303,104 @@ ui-tool-sshaudit-help =
     - Encryption status (unencrypted private keys flagged)
     - Format security (old PEM encryption vs modern OpenSSH)
 
+ui-tool-sshserveraudit-name = SSH Server Audit
+ui-tool-sshserveraudit-description = Cryptographic audit of an SSH server's key exchange, host key, cipher and MAC algorithms
+ui-tool-sshserveraudit-title = SSH Server Audit
+ui-tool-sshserveraudit-host = Host
+ui-tool-sshserveraudit-host-watermark = Hostname or IP address
+ui-tool-sshserveraudit-port = Port
+ui-tool-sshserveraudit-audit = Audit
+ui-tool-sshserveraudit-cancel = Cancel
+ui-tool-sshserveraudit-progress = Reading the server's algorithms...
+ui-tool-sshserveraudit-empty-state = Enter a host and port to audit the algorithms its SSH server offers
+ui-tool-sshserveraudit-grade = Grade
+ui-tool-sshserveraudit-findings = Findings
+ui-tool-sshserveraudit-algorithms = Advertised algorithms
+ui-tool-sshserveraudit-recommendation = Recommended sshd_config hardening
+ui-tool-sshserveraudit-copy-report = Copy report
+ui-tool-sshserveraudit-export-html = Export HTML
+ui-tool-sshserveraudit-export-csv = Export CSV
+ui-tool-sshserveraudit-copy-drop-in = Copy sshd_config drop-in
+ui-tool-sshserveraudit-error-host = Enter a valid host name or IP address
+ui-tool-sshserveraudit-error-port = Port must be between 1 and 65535
+ui-tool-sshserveraudit-error-timeout = The server did not answer in time
+ui-tool-sshserveraudit-error-connect = The connection could not be opened
+ui-tool-sshserveraudit-error-failed = The server did not answer like an SSH server, or closed the connection
+ui-tool-sshserveraudit-badge-anssi-pass = ANSSI / SecNumCloud: PASS
+ui-tool-sshserveraudit-badge-anssi-fail = ANSSI / SecNumCloud: FAIL
+ui-tool-sshserveraudit-badge-pq-yes = Post-quantum KEX: yes
+ui-tool-sshserveraudit-badge-pq-no = Post-quantum KEX: no
+ui-tool-sshserveraudit-badge-strict-yes = Strict KEX: yes
+ui-tool-sshserveraudit-badge-strict-no = Strict KEX: no
+ui-tool-sshserveraudit-finding-ssh1 = Legacy SSH-1 protocol advertised. Disable Protocol 1 immediately.
+ui-tool-sshserveraudit-finding-pq-supported = Hybrid post-quantum key exchange is advertised.
+ui-tool-sshserveraudit-finding-pq-missing = No hybrid post-quantum KEX advertised (mlkem768x25519-sha256 / sntrup761x25519-sha512).
+ui-tool-sshserveraudit-finding-strict-kex = Strict KEX extension (CVE-2023-48795 Terrapin mitigation) is advertised.
+ui-tool-sshserveraudit-finding-terrapin = Strict KEX extension missing while ChaCha20-Poly1305 or CBC+EtM is offered (CVE-2023-48795 Terrapin).
+ui-tool-sshserveraudit-finding-unknown = { $count ->
+    [one] { $count } algorithm not in Heimdall's tables: check it manually. Until Heimdall rates it, it keeps the server from A+ and from the ANSSI pass.
+   *[other] { $count } algorithms not in Heimdall's tables: check them manually. Until Heimdall rates them, they keep the server from A+ and from the ANSSI pass.
+}
+ui-tool-sshserveraudit-finding-ed25519 = Modern Ed25519 host key algorithm is available.
+ui-tool-sshserveraudit-finding-ed25519-missing = Server does not advertise an ssh-ed25519 host key.
+ui-tool-sshserveraudit-finding-insecure = { $count ->
+    [one] { $count } insecure algorithm advertised (SHA-1, MD5, CBC-legacy, RC4, 3DES, Blowfish, or ssh-dss/ssh-rsa).
+   *[other] { $count } insecure algorithms advertised (SHA-1, MD5, CBC-legacy, RC4, 3DES, Blowfish, or ssh-dss/ssh-rsa).
+}
+ui-tool-sshserveraudit-finding-weak = { $count ->
+    [one] { $count } weak or deprecated algorithm advertised (CBC ciphers, non-EtM/short MACs, or pre-auth zlib).
+   *[other] { $count } weak or deprecated algorithms advertised (CBC ciphers, non-EtM/short MACs, or pre-auth zlib).
+}
+ui-tool-sshserveraudit-finding-anssi = Advertised algorithms meet ANSSI / SecNumCloud baseline requirements.
+ui-tool-sshserveraudit-note-pq-hybrid = Hybrid post-quantum KEX
+ui-tool-sshserveraudit-note-sha1-dh = Weak SHA-1 or small DH group
+ui-tool-sshserveraudit-note-dh2048 = 2048-bit DH group; prefer Curve25519 or ML-KEM
+ui-tool-sshserveraudit-note-legacy-host-key = Legacy SHA-1 or DSA signature
+ui-tool-sshserveraudit-note-broken-cipher = Broken or legacy cipher
+ui-tool-sshserveraudit-note-cbc = CBC mode deprecated; prefer AEAD or CTR
+ui-tool-sshserveraudit-note-non-etm = Non-EtM MAC; prefer -etm@openssh.com
+ui-tool-sshserveraudit-note-weak-mac = Weak or truncated MAC
+ui-tool-sshserveraudit-note-zlib = Pre-authentication zlib; prefer zlib@openssh.com or none
+ui-tool-sshserveraudit-note-unknown = Not in Heimdall's algorithm tables; check it manually
+ui-tool-sshserveraudit-category-kex = Key exchange
+ui-tool-sshserveraudit-category-host-key = Host key
+ui-tool-sshserveraudit-category-encryption = Encryption
+ui-tool-sshserveraudit-category-mac = MAC
+ui-tool-sshserveraudit-category-compression = Compression
+ui-tool-sshserveraudit-rating-post-quantum = Post-quantum
+ui-tool-sshserveraudit-rating-strong = Strong
+ui-tool-sshserveraudit-rating-acceptable = Acceptable
+ui-tool-sshserveraudit-rating-weak = Weak
+ui-tool-sshserveraudit-rating-insecure = Insecure
+ui-tool-sshserveraudit-report-title = SSH Server Audit - { $host }:{ $port }
+ui-tool-sshserveraudit-report-banner = Banner
+ui-tool-sshserveraudit-report-anssi = ANSSI / SecNumCloud
+ui-tool-sshserveraudit-report-pq = Post-Quantum KEX
+ui-tool-sshserveraudit-report-strict = Strict KEX (Terrapin)
+ui-tool-sshserveraudit-report-pass = PASS
+ui-tool-sshserveraudit-report-fail = FAIL
+ui-tool-sshserveraudit-report-yes = YES
+ui-tool-sshserveraudit-report-no = NO
+ui-tool-sshserveraudit-column-category = Category
+ui-tool-sshserveraudit-column-algorithm = Algorithm
+ui-tool-sshserveraudit-column-rating = Rating
+ui-tool-sshserveraudit-column-notes = Notes
+ui-tool-sshserveraudit-help =
+    SSH Server Audit
+
+    Reads an SSH server's identification banner and the algorithms it offers, without logging in, and grades them.
+
+    Usage:
+    1. Enter a hostname or IP address
+    2. Enter the SSH port (default: 22)
+    3. Click Audit
+
+    Checks performed:
+    - Key exchange, host key, cipher, MAC and compression algorithms, each rated
+    - Post-quantum key exchange and strict KEX (Terrapin, CVE-2023-48795)
+    - ANSSI / SecNumCloud baseline and an overall grade (A+ through F)
+    - A hardened sshd_config drop-in, limited to the recommended algorithms the server already offers
+
 ui-tool-tlsaudit-name = TLS Auditor
 ui-tool-tlsaudit-description = TLS/SSL configuration auditor with cipher suite analysis
 ui-tool-tlsaudit-title = SSL/TLS Auditor
@@ -4434,7 +4597,7 @@ ui-tool-secnumcloud-name = SecNumCloud Audit
 ui-tool-secnumcloud-description = SecNumCloud v3.2 compliance audit across network, crypto, access, and operations
 ui-tool-secnumcloud-title = SecNumCloud v3.2 Compliance Audit
 ui-tool-secnumcloud-scope-label = Audit Scope
-ui-tool-secnumcloud-scope-placeholder = One host or IP address per line, or one IPv4 subnet (for example 192.168.1.0/24)
+ui-tool-secnumcloud-scope-placeholder = One host or IP per line, or one IPv4 subnet
 ui-tool-secnumcloud-depth-label = Depth
 ui-tool-secnumcloud-depth-quick = Quick
 ui-tool-secnumcloud-depth-standard = Standard
@@ -4445,12 +4608,18 @@ ui-tool-secnumcloud-chk-access = Access Control (Ch.11)
 ui-tool-secnumcloud-chk-operations = Operations (Ch.12)
 ui-tool-secnumcloud-btn-start = Start Audit
 ui-tool-secnumcloud-btn-stop = Stop
+ui-tool-secnumcloud-stopped = Audit stopped.
 ui-tool-secnumcloud-compliance = Compliance
 ui-tool-secnumcloud-status-pass = Pass
 ui-tool-secnumcloud-status-warn = Warning
 ui-tool-secnumcloud-status-fail = Fail
 ui-tool-secnumcloud-status-error = Error
 ui-tool-secnumcloud-status-skipped = Skipped
+ui-tool-secnumcloud-badge-pass = PASS
+ui-tool-secnumcloud-badge-warn = WARN
+ui-tool-secnumcloud-badge-fail = FAIL
+ui-tool-secnumcloud-badge-error = ERROR
+ui-tool-secnumcloud-badge-skip = SKIP
 ui-tool-secnumcloud-ch-network = Network Security
 ui-tool-secnumcloud-ch-crypto = Cryptography
 ui-tool-secnumcloud-ch-access = Access Control
@@ -4567,6 +4736,8 @@ ui-tool-dnssec-report-record = Record
 ui-tool-dnssec-report-detail = Detail
 ui-tool-dnssec-error-nslookup-missing = nslookup was not found. Install it (bind-utils / dnsutils on Linux) or ensure it is on PATH.
 ui-tool-secnumcloud-error-cidr = The subnet cannot be read. Enter one IPv4 subnet with a prefix from /16 to /32, for example 192.168.1.0/24.
+ui-tool-secnumcloud-error-cidr-prefix = The subnet prefix is not accepted. Use a prefix from /16 to /32, for example 192.168.1.0/24.
+ui-tool-secnumcloud-error-cidr-reserved = This subnet cannot be audited: addresses of this computer (127.x.x.x), 0.0.0.0, multicast and broadcast are refused. Enter the subnet of a network to audit.
 ui-tool-secnumcloud-error-url = A URL is not a host. Enter a host name or an IP address, one per line, without http:// or a path.
 ui-tool-secnumcloud-error-zone = An address with a zone id (%) is not accepted. Enter the address without the part after the percent sign.
 ui-tool-secnumcloud-error-port = A host with a port is not accepted: the audit probes its own ports. Enter a host name or an IP address only.
@@ -4575,46 +4746,121 @@ ui-tool-secnumcloud-no-score = No score
 ui-tool-secnumcloud-percent = { $percent } %
 ui-tool-secnumcloud-informational = Informational, not counted in the score
 ui-tool-secnumcloud-no-answer = No target answered: nothing was tested.
-ui-tool-secnumcloud-not-read = { $total } endpoints answered nothing readable: not tested.
-ui-tool-secnumcloud-partial = No finding on the { $tested } endpoints read, but { $unread } of { $total } could not be read.
+ui-tool-secnumcloud-not-read = { $total ->
+    [one] { $total } endpoint answered nothing readable
+   *[other] { $total } endpoints answered nothing readable
+}: not tested.
+ui-tool-secnumcloud-partial = No finding on { $tested ->
+    [one] { $tested } endpoint read
+   *[other] { $tested } endpoints read
+}, but { $unread } of { $total } could not be read.
 ui-tool-secnumcloud-net01-unreachable = No answer on any probed port.
-ui-tool-secnumcloud-net01-partial = { $reached } of { $hosts } targets answered, { $open } open ports inventoried. The others were not tested.
+ui-tool-secnumcloud-net01-partial = { $hosts ->
+    [one] { $reached } of { $hosts } target answered
+   *[other] { $reached } of { $hosts } targets answered
+}, { $open ->
+    [one] { $open } open port inventoried
+   *[other] { $open } open ports inventoried
+}. The others were not tested.
 ui-tool-secnumcloud-net03-unread = Port { $port }: no HTTP answer was read.
-ui-tool-secnumcloud-cry01-fail = { $count } TLS endpoints still accept SSL 3.0, TLS 1.0 or TLS 1.1.
+ui-tool-secnumcloud-cry01-fail = { $count ->
+    [one] { $count } TLS endpoint still accepts
+   *[other] { $count } TLS endpoints still accept
+} SSL 3.0, TLS 1.0 or TLS 1.1.
 ui-tool-secnumcloud-cry01-evidence = Port { $port }: accepts { $versions }
 ui-tool-secnumcloud-cry02-skipped = No TLS services found to check.
-ui-tool-secnumcloud-cry02-ok = No weak cipher suite accepted on { $count } TLS endpoints.
-ui-tool-secnumcloud-cry02-fail = { $count } TLS endpoints accept weak cipher suites (export, DES, 3DES, RC4, NULL or anonymous).
+ui-tool-secnumcloud-cry02-ok = No weak cipher suite accepted on { $count ->
+    [one] { $count } TLS endpoint
+   *[other] { $count } TLS endpoints
+}.
+ui-tool-secnumcloud-cry02-fail = { $count ->
+    [one] { $count } TLS endpoint accepts
+   *[other] { $count } TLS endpoints accept
+} weak cipher suites (export, DES, 3DES, RC4, NULL or anonymous).
 ui-tool-secnumcloud-cry02-evidence = Port { $port }: accepts { $suites }
-ui-tool-secnumcloud-cry03-fail = { $count } certificate problems: expired, or signed with MD2, MD5 or SHA-1.
-ui-tool-secnumcloud-cry03-warn-soon = { $count } certificates expire within { $days } days.
+ui-tool-secnumcloud-cry03-fail = { $count ->
+    [one] { $count } certificate problem
+   *[other] { $count } certificate problems
+}: expired, or signed with MD2, MD5 or SHA-1.
+ui-tool-secnumcloud-cry03-warn-soon = { $count ->
+    [one] { $count } certificate expires
+   *[other] { $count } certificates expire
+} { $days ->
+    [one] within { $days } day
+   *[other] within { $days } days
+}.
 ui-tool-secnumcloud-cry03-evidence-signature = Port { $port }: certificate signed with { $algorithm }
 ui-tool-secnumcloud-cry03-evidence-expired = Port { $port }: certificate expired on { $date }
 ui-tool-secnumcloud-cry03-evidence-soon = Port { $port }: certificate expires on { $date }
 ui-tool-secnumcloud-tls-unread = Port { $port }: no TLS answer was read.
 ui-tool-secnumcloud-acc01-skipped = Never tried by design: this audit does not log in with default credentials (the Default Credential Scanner does).
-ui-tool-secnumcloud-acc02-not-tested = { $count } SMB services found, none tested: SMB signing is not negotiated here.
-ui-tool-secnumcloud-acc03-not-tested = { $count } SNMP services found, none tested: no community string is sent here.
+ui-tool-secnumcloud-acc02-not-tested = { $count ->
+    [one] { $count } SMB service found
+   *[other] { $count } SMB services found
+}, none tested: SMB signing is not negotiated here.
+ui-tool-secnumcloud-acc03-not-tested = { $count ->
+    [one] { $count } SNMP service found
+   *[other] { $count } SNMP services found
+}, none tested: no community string is sent here.
 ui-tool-secnumcloud-clause = Clause { $clause }
 ui-tool-secnumcloud-unknown = unknown
-ui-tool-secnumcloud-net01-summary = Inventoried { $open } open ports across { $hosts } hosts.
-ui-tool-secnumcloud-net01-evidence = { $count } open ports: { $ports }
+ui-tool-secnumcloud-net01-summary = Inventoried { $open ->
+    [one] { $open } open port
+   *[other] { $open } open ports
+} across { $hosts ->
+    [one] { $hosts } host
+   *[other] { $hosts } hosts
+}.
+ui-tool-secnumcloud-net01-evidence = { $count ->
+    [one] { $count } open port
+   *[other] { $count } open ports
+}: { $ports }
 ui-tool-secnumcloud-net02-pass = No unnecessary or non-standard services detected.
-ui-tool-secnumcloud-net02-warn = { $count } non-standard ports found - review for operational necessity.
+ui-tool-secnumcloud-net02-warn = { $count ->
+    [one] { $count } non-standard port found
+   *[other] { $count } non-standard ports found
+} - review for operational necessity.
 ui-tool-secnumcloud-net02-evidence = Non-standard ports: { $ports }
 ui-tool-secnumcloud-net03-skipped = No HTTP/HTTPS services found to check.
-ui-tool-secnumcloud-net03-pass = All { $count } web services have the required security headers.
-ui-tool-secnumcloud-net03-fail = { $missing } web services out of { $checked } are missing required security headers (HSTS, CSP, XFO, XCTO).
+ui-tool-secnumcloud-net03-pass = { $count ->
+    [one] { $count } web service has
+   *[other] { $count } web services have
+} the required security headers.
+ui-tool-secnumcloud-net03-fail = { $missing ->
+    [one] { $missing } web service out of { $checked } is
+   *[other] { $missing } web services out of { $checked } are
+} missing required security headers (HSTS, CSP, XFO, XCTO).
 ui-tool-secnumcloud-net03-evidence = Port { $port }: missing headers: { $headers }
-ui-tool-secnumcloud-net04-summary = Detected { $count } subnets. Verify network segmentation according to ANSSI guidelines.
+ui-tool-secnumcloud-net04-summary = Detected { $count ->
+    [one] { $count } subnet
+   *[other] { $count } subnets
+}. Verify network segmentation according to ANSSI guidelines.
 ui-tool-secnumcloud-cry01-skipped = No TLS services found to check.
-ui-tool-secnumcloud-cry01-pass = All { $count } TLS endpoints verified for acceptable protocols.
-ui-tool-secnumcloud-cry03-pass = All { $count } certificates read are valid and signed with an acceptable algorithm.
-ui-tool-secnumcloud-phase-sweep = Phase 1/5: Network discovery, { $done } of { $total } addresses swept...
-ui-tool-secnumcloud-subnet-mostly-alive = { $alive } of { $total } addresses answered. This is rarely a real network: a firewall may answer for hosts that do not exist, so the inventory may be inflated.
+ui-tool-secnumcloud-cry01-pass = { $count ->
+    [one] { $count } TLS endpoint verified
+   *[other] All { $count } TLS endpoints verified
+} for acceptable protocols.
+ui-tool-secnumcloud-cry03-pass = { $count ->
+    [one] { $count } certificate read is valid and signed
+   *[other] { $count } certificates read are valid and signed
+} with an acceptable algorithm.
+ui-tool-secnumcloud-phase-sweep = Phase 1/5: Network discovery, { $total ->
+    [one] { $done } of { $total } address swept
+   *[other] { $done } of { $total } addresses swept
+}...
+ui-tool-secnumcloud-subnet-mostly-alive = { $total ->
+    [one] { $alive } of { $total } address answered
+   *[other] { $alive } of { $total } addresses answered
+}. This is rarely a real network: a firewall may answer for hosts that do not exist, so the inventory may be inflated.
 ui-tool-secnumcloud-cry04-skipped = No SSH services found to check.
-ui-tool-secnumcloud-cry04-pass = No weak host key algorithm and no short RSA key on { $count } SSH endpoints.
-ui-tool-secnumcloud-cry04-fail = { $count } SSH endpoints advertise a weak host key algorithm (DSA or SHA-1 RSA), an RSA host key under { $min } bits, or SSH protocol 1 only.
+ui-tool-secnumcloud-cry04-pass = No weak host key algorithm and no short RSA key on { $count ->
+    [one] { $count } SSH endpoint
+   *[other] { $count } SSH endpoints
+}.
+ui-tool-secnumcloud-cry04-fail = { $count ->
+    [one] { $count } SSH endpoint advertises
+   *[other] { $count } SSH endpoints advertise
+} a weak host key algorithm (DSA or SHA-1 RSA), an RSA host key under { $min } bits, or SSH protocol 1 only.
 ui-tool-secnumcloud-cry04-evidence-weak = Port { $port }: weak host key algorithms: { $algorithms }
 ui-tool-secnumcloud-cry04-evidence-short-rsa = Port { $port }: RSA host key of { $bits } bits, under the { $min } bits required
 ui-tool-secnumcloud-cry04-evidence-algorithms = Port { $port }: host key algorithms: { $algorithms }
@@ -4627,10 +4873,19 @@ ui-tool-secnumcloud-acc03-skipped = No SNMP services found to check.
 ui-tool-secnumcloud-ops01-skipped = No public domains configured in target scope for DNS checks.
 ui-tool-secnumcloud-ops02-skipped = No public domains configured in target scope for CAA checks.
 ui-tool-secnumcloud-ops03-pass = No known high-severity CVEs matched across scanned service banners.
-ui-tool-secnumcloud-ops03-warn = { $count } known CVEs matched across scanned services: verify the real versions, a banner may be out of date.
+ui-tool-secnumcloud-ops03-warn = { $count ->
+    [one] { $count } known CVE matched
+   *[other] { $count } known CVEs matched
+} across scanned services: verify the real versions, a banner may be out of date.
 ui-tool-secnumcloud-ops03-not-tested = No service banner was read: nothing was matched against known CVEs.
 ui-tool-secnumcloud-ops03-evidence = Port { $port }: { $software } { $version } affected by { $cve } ({ $severity })
-ui-tool-secnumcloud-ops04-summary = Inventoried { $count } services across { $hosts } hosts.
+ui-tool-secnumcloud-ops04-summary = Inventoried { $count ->
+    [one] { $count } service
+   *[other] { $count } services
+} across { $hosts ->
+    [one] { $hosts } host
+   *[other] { $hosts } hosts
+}.
 ui-tool-secnumcloud-ops04-evidence = Port { $port }: { $service }
 ui-tool-secnumcloud-html-doc-title = SecNumCloud Audit Report
 ui-tool-secnumcloud-html-heading = SecNumCloud v3.2 - Compliance Audit Report

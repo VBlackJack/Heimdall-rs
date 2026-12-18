@@ -143,6 +143,16 @@ pub enum Notice {
     },
     /// Every tunnel was closed.
     AllTunnelsClosed,
+    /// The tunnel on this local port is open again after its gateway connection dropped.
+    TunnelReconnected(u16),
+    /// The tunnel on this local port will not open again by itself: the reason, or none
+    /// when every attempt failed.
+    TunnelReconnectStopped {
+        /// Local port.
+        port: u16,
+        /// Why.
+        reason: crate::tunnel::ReconnectStop,
+    },
     /// A size typed in "Custom resolution" was not one.
     ResolutionInvalid,
     /// The session's size was kept as its profile's own.
@@ -405,6 +415,8 @@ pub enum Notice {
     TranscriptStopped,
     /// A transcript could not be written, for this reason, and stopped.
     TranscriptFailed(String),
+    /// Something about a `.cast` recording.
+    Cast(super::CastNotice),
     /// The server's folder at this path was bookmarked.
     Bookmarked(String),
     /// This folder of the server was taken off the bookmarks.

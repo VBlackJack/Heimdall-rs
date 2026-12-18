@@ -494,8 +494,12 @@ pub enum ScopeProblem {
     ZoneId,
     /// A host with a port (`host:443`, `[::1]:443`): the ports are the audit's own.
     HostPort,
-    /// A subnet that is not IPv4 CIDR from `/16` to `/32`.
+    /// A subnet that is not readable as an IPv4 address, slash and decimal prefix.
     Subnet,
+    /// A readable IPv4 subnet whose prefix is outside `/16` to `/32`.
+    SubnetPrefix,
+    /// A readable IPv4 subnet of this computer, multicast or broadcast: no host to audit.
+    SubnetReserved,
     /// Several subnets, or a subnet among hosts: a scope is host lines or exactly one subnet.
     Mixed,
 }
@@ -575,11 +579,8 @@ pub fn parse_scope(raw: &str) -> Result<ParsedScope, ScopeProblem> {
     if let Some(problem) = bad_host {
         return Err(problem);
     }
-    if subnets
-        .iter()
-        .any(|subnet| expand_audit_subnet(subnet).is_none())
-    {
-        return Err(ScopeProblem::Subnet);
+    for subnet in &subnets {
+        check_audit_subnet(subnet)?;
     }
     if subnets.len() > 1 || (subnets.len() == 1 && !targets.is_empty()) {
         return Err(ScopeProblem::Mixed);
@@ -599,14 +600,26 @@ pub fn parse_scope(raw: &str) -> Result<ParsedScope, ScopeProblem> {
 /// the prefix is outside `/16` to `/32`.
 #[must_use]
 pub fn expand_audit_subnet(cidr: &str) -> Option<Vec<std::net::Ipv4Addr>> {
-    let (address, prefix) = cidr.trim().split_once('/')?;
-    let address: std::net::Ipv4Addr = address.parse().ok()?;
+    check_audit_subnet(cidr).ok()
+}
+
+/// Like [`expand_audit_subnet`], with the reason a subnet is refused: [`ScopeProblem::Subnet`]
+/// when it is not readable, [`ScopeProblem::SubnetPrefix`] when the prefix is outside `/16` to
+/// `/32`, [`ScopeProblem::SubnetReserved`] when it is a range of this computer, multicast or
+/// broadcast.
+///
+/// # Errors
+///
+/// The [`ScopeProblem`] naming why the subnet is refused.
+pub fn check_audit_subnet(cidr: &str) -> Result<Vec<std::net::Ipv4Addr>, ScopeProblem> {
+    let (address, prefix) = cidr.trim().split_once('/').ok_or(ScopeProblem::Subnet)?;
+    let address: std::net::Ipv4Addr = address.parse().map_err(|_| ScopeProblem::Subnet)?;
     if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+        return Err(ScopeProblem::Subnet);
     }
-    let prefix: u32 = prefix.parse().ok()?;
+    let prefix: u32 = prefix.parse().map_err(|_| ScopeProblem::SubnetPrefix)?;
     if !(MIN_SCOPE_PREFIX..=MAX_SCOPE_PREFIX).contains(&prefix) {
-        return None;
+        return Err(ScopeProblem::SubnetPrefix);
     }
     let ip = u32::from(address);
     let mask = u32::MAX.checked_shl(MAX_SCOPE_PREFIX - prefix).unwrap_or(0);
@@ -617,24 +630,22 @@ pub fn expand_audit_subnet(cidr: &str) -> Option<Vec<std::net::Ipv4Addr>> {
         .iter()
         .any(|a| a.is_unspecified() || a.is_loopback() || a.is_multicast() || a.is_broadcast())
     {
-        return None;
+        return Err(ScopeProblem::SubnetReserved);
     }
     if prefix == MAX_SCOPE_PREFIX {
-        return Some(vec![address]);
+        return Ok(vec![address]);
     }
     let network = ip & mask;
     let broadcast = network | !mask;
     if prefix == POINT_TO_POINT_PREFIX {
-        return Some(vec![
+        return Ok(vec![
             std::net::Ipv4Addr::from(network),
             std::net::Ipv4Addr::from(broadcast),
         ]);
     }
-    Some(
-        (network + 1..broadcast)
-            .map(std::net::Ipv4Addr::from)
-            .collect(),
-    )
+    Ok((network + 1..broadcast)
+        .map(std::net::Ipv4Addr::from)
+        .collect())
 }
 
 /// The required security headers (see [`REQUIRED_SECURITY_HEADERS`]) a response lacks,
@@ -1204,8 +1215,8 @@ fn append_csv_row(
 
 /// Localized text for the standalone HTML report, supplied by the UI so the document is
 /// written in the language the application currently shows (the `lang` attribute, the
-/// title and headings, the field labels), while machine codes such as `PASS`/`WARN`
-/// stay language-independent.
+/// title and headings, the field labels, the status badges as the C# report writes them),
+/// while the CSV keeps the machine codes `PASS`/`WARN`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HtmlLabels {
     /// BCP-47 language code for the document's `lang` attribute (e.g. "en", "fr", "es").
@@ -1234,6 +1245,29 @@ pub struct HtmlLabels {
     pub clause_label: String,
     /// Footer attribution line.
     pub generated_by: String,
+    /// Badge text of a passing check (C# `AuditStatusPass`).
+    pub badge_pass: String,
+    /// Badge text of a warning check (C# `AuditStatusWarn`).
+    pub badge_warn: String,
+    /// Badge text of a failing check (C# `AuditStatusFail`).
+    pub badge_fail: String,
+    /// Badge text of a check that could not run (C# `AuditStatusError`).
+    pub badge_error: String,
+    /// Badge text of a skipped check (C# `AuditStatusSkip`).
+    pub badge_skip: String,
+}
+
+impl HtmlLabels {
+    /// The badge text shown for `status`; the machine code stays in the CSS class and the CSV.
+    fn badge(&self, status: AuditStatus) -> &str {
+        match status {
+            AuditStatus::Pass => &self.badge_pass,
+            AuditStatus::Warning => &self.badge_warn,
+            AuditStatus::Fail => &self.badge_fail,
+            AuditStatus::Error => &self.badge_error,
+            AuditStatus::Skipped => &self.badge_skip,
+        }
+    }
 }
 
 /// Generates a self-contained standalone HTML report for auditor presentation.
@@ -1322,7 +1356,7 @@ pub fn build_html_export(report: &AuditReport, labels: &HtmlLabels) -> String {
             html.push_str(&format!(
                 "<div><span class=\"badge {}\">{}</span> <strong>[{}] {}</strong> ({} {}{})</div>\n",
                 badge_cls,
-                check.status.code(),
+                escape_html(labels.badge(check.status)),
                 escape_html(&check.id),
                 escape_html(&check.name),
                 escape_html(&labels.clause_label),
@@ -1578,6 +1612,11 @@ mod tests {
             informational_label: "Informational".to_string(),
             clause_label: "Clause".to_string(),
             generated_by: "g".to_string(),
+            badge_pass: "PASS".to_string(),
+            badge_warn: "WARN".to_string(),
+            badge_fail: "FAIL".to_string(),
+            badge_error: "ERROR".to_string(),
+            badge_skip: "SKIP".to_string(),
         };
         let html = build_html_export(&report, &labels);
         assert!(html.contains("<strong>Compliance:</strong> No score"));
@@ -1606,6 +1645,11 @@ mod tests {
             informational_label: "Informational".to_string(),
             clause_label: "Clause".to_string(),
             generated_by: "g".to_string(),
+            badge_pass: "PASS".to_string(),
+            badge_warn: "WARN".to_string(),
+            badge_fail: "FAIL".to_string(),
+            badge_error: "ERROR".to_string(),
+            badge_skip: "SKIP".to_string(),
         };
         let html = build_html_export(&report, &labels);
         assert!(html.contains("<strong>Compliance:</strong> 50 %"));
@@ -1701,6 +1745,11 @@ mod tests {
             informational_label: "Informatif".to_string(),
             clause_label: "Clause".to_string(),
             generated_by: "Genere par Heimdall".to_string(),
+            badge_pass: "REUSSI".to_string(),
+            badge_warn: "AVERT.".to_string(),
+            badge_fail: "ECHEC".to_string(),
+            badge_error: "ERREUR".to_string(),
+            badge_skip: "IGNORE".to_string(),
         };
         let html = build_html_export(&report, &labels);
         assert!(html.starts_with("<!DOCTYPE html>"));
@@ -1709,8 +1758,9 @@ mod tests {
         assert!(html.contains("SecNumCloud v3.2 - Rapport de conformite"));
         assert!(html.contains("Conformite"));
         assert!(html.contains("NET-01"));
-        // Status codes stay machine-readable regardless of language.
-        assert!(html.contains("PASS"));
+        // The badge shows the localized word (as the C# report), the CSS class keeps the code.
+        assert!(html.contains("<span class=\"badge badge-pass\">REUSSI</span>"));
+        assert!(!html.contains(">PASS<"));
     }
 
     fn names(list: &[&str]) -> Vec<String> {
@@ -1876,17 +1926,30 @@ mod tests {
 
     #[test]
     fn a_bad_scope_gets_its_own_problem_in_a_fixed_order() {
-        for line in [
-            "192.168.1.0/99",
-            "not-a-subnet/24",
-            "10.0.0.0/8",
-            "fe80::/64",
-            "10.0.0.0/24/",
-            "10.0.0.0/",
-        ] {
+        for line in ["not-a-subnet/24", "fe80::/64", "10.0.0.0/24/", "10.0.0.0/"] {
             assert_eq!(
                 parse_scope(line).unwrap_err(),
                 ScopeProblem::Subnet,
+                "{line}"
+            );
+        }
+        for line in ["192.168.1.0/99", "10.0.0.0/8", "10.0.0.0/15"] {
+            assert_eq!(
+                parse_scope(line).unwrap_err(),
+                ScopeProblem::SubnetPrefix,
+                "{line}"
+            );
+        }
+        for line in [
+            "127.0.0.0/24",
+            "127.0.0.1/32",
+            "0.0.0.0/24",
+            "224.0.0.0/24",
+            "255.255.255.255/32",
+        ] {
+            assert_eq!(
+                parse_scope(line).unwrap_err(),
+                ScopeProblem::SubnetReserved,
                 "{line}"
             );
         }

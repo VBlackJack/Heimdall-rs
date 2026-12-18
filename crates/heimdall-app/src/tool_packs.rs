@@ -86,7 +86,8 @@ impl ToolId {
             | Self::TlsAudit
             | Self::Smb
             | Self::DefaultCreds
-            | Self::SecNumCloud => ToolPack::Audit,
+            | Self::SecNumCloud
+            | Self::SshServerAudit => ToolPack::Audit,
             Self::Notes | Self::CmdLib => ToolPack::Core,
         }
     }

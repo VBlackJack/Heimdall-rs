@@ -298,6 +298,13 @@ pub enum UiError {
         /// The server's own words, untrusted.
         server_message: Option<String>,
     },
+    /// The server closed the connection while the client was signing in (too many
+    /// authentication failures, a login grace time): said as a disconnect, but never
+    /// retried by itself.
+    AuthDisconnected {
+        /// The server's own words, untrusted.
+        server_message: Option<String>,
+    },
     /// The connection went away under a live session that the server never closed: the
     /// network dropped, or keepalives went unanswered.
     ConnectionLost,
@@ -507,6 +514,9 @@ impl From<ConnectError> for UiError {
                 agent_keys: agent_keys.filter(|_| gateway),
             },
             ConnectError::Disconnected { server_message } => Self::Disconnected { server_message },
+            ConnectError::AuthDisconnected { server_message } => {
+                Self::AuthDisconnected { server_message }
+            }
             ConnectError::Cancelled => Self::Cancelled,
             ConnectError::PromptTimedOut => Self::PromptTimedOut,
             ConnectError::PtyRefused => Self::PtyRefused,

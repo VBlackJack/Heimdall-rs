@@ -136,7 +136,7 @@ fn the_switches_show_the_default_state_and_send_the_pack_toggled() {
             "Audit and reconnaissance",
             "These tools probe or enumerate targets. Use them only where you are authorized.",
             "26 tools",
-            "9 tools",
+            "10 tools",
         ] {
             ui.find(said).expect(said);
         }
