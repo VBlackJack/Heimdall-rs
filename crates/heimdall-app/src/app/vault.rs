@@ -50,6 +50,7 @@ use heimdall_core::credentials::{
 };
 use heimdall_core::lockout::{Lockout, minutes_left};
 use heimdall_core::profile::ProfileId;
+use heimdall_core::proxy::proxy_password_entry;
 use heimdall_keyring::SystemKeyring;
 use heimdall_ssh::Secret;
 use sealvault::{Vault, VaultError};
@@ -560,6 +561,46 @@ impl VaultState {
     /// Removes this vault's Windows Hello envelope from the system's store.
     pub(super) fn remove_hello_record(&self) -> Result<(), String> {
         self.system.remove(&vault_hello::entry_name(&self.path))
+    }
+
+    /// Whether nothing keeps a secret: no master password, and no credential store.
+    pub(super) fn keeps_nothing(&self) -> bool {
+        !self.exists() && !self.system.available()
+    }
+
+    /// The key the copies of the integrated editor's unsaved text are sealed under, in the
+    /// vault when a master password is set and in the system's store otherwise; made on
+    /// first use when `create`.
+    pub(super) fn draft_key(&mut self, create: bool) -> super::recovered_edits::DraftKey {
+        use super::recovered_edits::DraftKey;
+        use crate::recovered_edit::KEY_ENTRY;
+        if self.keeps_nothing() {
+            return DraftKey::NoStore;
+        }
+        match self.read_checked(KEY_ENTRY) {
+            Err(error) => {
+                log::warn!("the key of the recovered edits could not be read: {error}");
+                DraftKey::Failed
+            }
+            Ok(Some(bytes)) => match sealvault::aead::Key::from_slice(&bytes) {
+                Ok(key) => DraftKey::Ready(key),
+                Err(_) => DraftKey::Failed,
+            },
+            Ok(None) if !create => DraftKey::Missing,
+            Ok(None) => {
+                let Ok(key) = sealvault::random::secret_key::<{ sealvault::aead::KEY_LEN }>()
+                else {
+                    return DraftKey::Failed;
+                };
+                match self.write(KEY_ENTRY, Some(key.as_bytes())) {
+                    Ok(()) => DraftKey::Ready(key),
+                    Err(error) => {
+                        log::warn!("the key of the recovered edits could not be kept: {error}");
+                        DraftKey::Failed
+                    }
+                }
+            }
+        }
     }
 
     /// Whether passwords can be read and saved now.
@@ -1209,7 +1250,13 @@ impl App {
             .chain(store.vnc_profiles().iter().map(|profile| &profile.id))
             .chain(store.ftp_profiles().iter().map(|profile| &profile.id))
             .chain(store.gateways().iter().map(|gateway| &gateway.id))
-            .flat_map(|id| [password_entry(id), passphrase_entry(id)])
+            .flat_map(|id| {
+                [
+                    password_entry(id),
+                    passphrase_entry(id),
+                    proxy_password_entry(id),
+                ]
+            })
             .chain(
                 store
                     .citrix_profiles()
@@ -1218,6 +1265,9 @@ impl App {
             )
             .collect();
         names.extend(self.shared_password_entries());
+        // The key of the recovered edits moves with the passwords, into the vault being
+        // made and back out of it.
+        names.push(crate::recovered_edit::KEY_ENTRY.to_owned());
         names
     }
 
@@ -1227,11 +1277,18 @@ impl App {
     /// settings ask. Without an open vault, nothing happens.
     pub(super) fn lock_vault(&mut self) {
         if self.vault_status() != VaultStatus::Open {
+            self.release_held_texts();
             return;
         }
+        // The text not saved is sealed first: the vault holds the key, and the sessions hold
+        // the editors.
+        self.seal_dirty_editors();
         self.vault.open = None;
+        self.release_held_texts();
+        self.forget_vault_key();
         if self.settings.disconnect_on_lock {
             self.close_all_for_lock();
+            self.keep_closed_drafts();
         }
         // Whoever unlocks it finds nothing of what was closed before, as nothing of the
         // sessions shown is drawn behind the lock screen.
@@ -1443,7 +1500,12 @@ impl App {
     /// Saves `from`'s password, key passphrase and Citrix launch line for `to` as well, a
     /// copy of the profile.
     pub(super) fn copy_password(&mut self, from: &ProfileId, to: &ProfileId) {
-        for entry in [password_entry, passphrase_entry, citrix_launch_entry] {
+        for entry in [
+            password_entry,
+            passphrase_entry,
+            citrix_launch_entry,
+            proxy_password_entry,
+        ] {
             if let Some(bytes) = self.vault.read(&entry(from))
                 && let Err(error) = self.vault.write(&entry(to), Some(&bytes))
             {
@@ -1459,6 +1521,7 @@ impl App {
             password_entry(profile),
             passphrase_entry(profile),
             citrix_launch_entry(profile),
+            proxy_password_entry(profile),
         ] {
             if self.vault.read(&entry).is_some()
                 && let Err(error) = self.vault.write(&entry, None)

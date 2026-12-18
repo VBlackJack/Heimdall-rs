@@ -116,6 +116,16 @@ struct Entry {
     ssh_key_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     session_logging_override: Option<bool>,
+    /// The C# `SshProxyType` by number, written only for a proxy that is on. The password
+    /// is never written: the C# keeps its own, encrypted for one machine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_proxy_type: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_proxy_host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_proxy_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_proxy_username: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     environment: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -293,6 +303,14 @@ struct Gateway {
     key_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent_gateway_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_proxy_type: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_proxy_host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_proxy_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_proxy_username: Option<String>,
 }
 
 /// The profiles and gateways of `store` as the C# session document, indented. A local
@@ -423,6 +441,12 @@ fn ssh(profile: &SshProfile) -> Entry {
         remote_os: remote_os_name(profile.remote_os),
         session_logging_override: profile.session_logging,
         post_connect_steps: profile.post_connect.steps.iter().map(step).collect(),
+        ssh_proxy_type: proxy_number(&profile.proxy),
+        ssh_proxy_host: proxy_on(&profile.proxy).then(|| profile.proxy.host.clone()),
+        ssh_proxy_port: proxy_on(&profile.proxy).then_some(profile.proxy.port),
+        ssh_proxy_username: proxy_on(&profile.proxy)
+            .then(|| profile.proxy.username.clone())
+            .flatten(),
         ..server(
             &profile.id,
             &profile.name,
@@ -706,5 +730,22 @@ fn gateway(gateway: &SshGateway) -> Gateway {
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
         parent_gateway_id: gateway.parent.as_ref().map(|id| id.as_str().to_owned()),
+        ssh_proxy_type: proxy_number(&gateway.proxy),
+        ssh_proxy_host: proxy_on(&gateway.proxy).then(|| gateway.proxy.host.clone()),
+        ssh_proxy_port: proxy_on(&gateway.proxy).then_some(gateway.proxy.port),
+        ssh_proxy_username: proxy_on(&gateway.proxy)
+            .then(|| gateway.proxy.username.clone())
+            .flatten(),
     }
+}
+
+/// Whether `proxy` is turned on, and so written.
+fn proxy_on(proxy: &crate::proxy::ProxySettings) -> bool {
+    !proxy.is_none()
+}
+
+/// The C# `SshProxyType` number of a proxy that is on; `SOCKS4a`, which the C# lacks, goes as
+/// SOCKS4.
+fn proxy_number(proxy: &crate::proxy::ProxySettings) -> Option<i64> {
+    proxy_on(proxy).then(|| proxy.kind.csharp_number())
 }

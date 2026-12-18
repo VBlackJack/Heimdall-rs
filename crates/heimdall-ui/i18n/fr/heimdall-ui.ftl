@@ -524,12 +524,21 @@ ui-import-file-confirm = { $count ->
     [one] Importer { $count } session ? Les sessions existantes avec le même ID seront mises à jour.
    *[other] Importer { $count } sessions ? Les sessions existantes avec le même ID seront mises à jour.
 }
+ui-import-file-confirm-folders = { $count ->
+    [one] Créer { $count } dossier vide à partir de ce fichier ? Aucune de ses sessions ne peut être importée.
+   *[other] Créer { $count } dossiers vides à partir de ce fichier ? Aucune de ses sessions ne peut être importée.
+}
 ui-import-file-confirm-mobaxterm = { $count ->
     [one] Importer { $count } session depuis MobaXterm ? Les mots de passe ne peuvent pas être importés et devront être ressaisis.
    *[other] Importer { $count } sessions depuis MobaXterm ? Les mots de passe ne peuvent pas être importés et devront être ressaisis.
 }
 ui-import-file-button = Importer
 ui-import-file-nothing = Aucune session trouvée dans le fichier sélectionné.
+ui-import-file-folders-created = { $count ->
+    [one] { $count } dossier vide créé.
+   *[other] { $count } dossiers vides créés.
+}
+ui-import-file-too-many-folders = Le fichier contient plus de dossiers que Heimdall n'en crée depuis un seul fichier : seuls les { $limit } premiers ont été conservés.
 ui-import-file-unreadable = Le fichier n'a pas pu être lu : { $detail }
 ui-import-file-encrypted = Le fichier est entièrement chiffré. Déchiffrez-le d'abord dans mRemoteNG (Fichier > Enregistrer sous, sans chiffrement).
 ui-import-mobaxterm-unresolved-variable = Session "{ $session }" : la variable [{ $name }] n'a pas de valeur, son identifiant a donc été conservé tel quel. Définissez-la dans Paramètres > Variables MobaXterm puis importez à nouveau.
@@ -564,6 +573,19 @@ ui-import-skip-missing-host = n'a pas d'hôte
 ui-import-skip-missing-id = n'a pas d'identifiant
 ui-import-skip-invalid-port = port invalide { $port }
 ui-import-skip-invalid-local-port = le port du tunnel local { $port } doit être compris entre 1 et 65535
+ui-import-skip-invalid-host = l'hôte "{ $host }" n'est ni un nom d'hôte ni une adresse
+ui-import-trust-switches-off = { $profile } : désactivés par l'import : { $switches }. Réactivez-les dans le profil si vous faites confiance à sa source.
+ui-import-path-cleared = { $profile } : le chemin { $field } pointait vers un partage réseau ou un périphérique et a été effacé ({ $value }). Saisissez-le de nouveau dans le profil si vous faites confiance à cet emplacement.
+ui-import-trust-agent = transfert de l'agent SSH
+ui-import-trust-x11 = transfert X11
+ui-import-trust-drives = redirection des lecteurs
+ui-import-trust-usb = redirection USB
+ui-import-trust-webcam = redirection de la webcam
+ui-import-trust-com-ports = redirection des ports série
+ui-import-path-ssh-key = de la clé privée
+ui-import-path-gateway-key = de la clé privée de la passerelle
+ui-import-path-folder-key = de la clé privée par défaut du dossier
+ui-import-path-ica-file = du fichier ICA
 
 ui-tab-files-title = { $name } (fichiers)
 ui-tab-rdp-forced-embedded-title = { $name } (forcé intégré)
@@ -676,6 +698,10 @@ ui-dialog-local-folder = Démarre dans : { $folder }
 ui-dialog-local-rereads = Ce programme relit sa ligne de commande avec ses propres règles : & | ^ < > et % y sont des commandes, pas du texte.
 ui-dialog-local-elevated = Il s'exécute en administrateur, dans sa propre fenêtre, une fois que Windows a demandé les droits d'administrateur.
 ui-dialog-local-confirm = Lancer
+ui-dialog-citrix-ica-title = Ouvrir ce fichier Citrix ?
+ui-dialog-citrix-ica-body = Le profil { $name } ouvre le fichier ICA ci-dessous avec Citrix Workspace. Heimdall ne l'ouvre qu'avec votre accord, et redemande si le profil désigne un autre fichier.
+ui-dialog-citrix-ica-confirm = Autoriser et lancer
+ui-dialog-citrix-ica-decline = Ne pas lancer
 ui-dialog-run-script-title = Lancer ce script ?
 ui-dialog-run-script-body = { $name } se lance dans un nouvel onglet avec la commande ci-dessous, avec vos droits. Heimdall redemande à chaque lancement.
 ui-dialog-send-command-title = Envoyer cette commande ?
@@ -688,9 +714,25 @@ ui-dialog-broadcast-command-body = La commande ci-dessous est saisie dans chaque
 ui-dialog-broadcast-command-confirm = Envoyer à toutes
 ui-error-remote-forward = La passerelle SSH n'a pas voulu écouter sur son port { $port } pour la redirection distante : la redirection y est désactivée, ou le port y est déjà pris.
 ui-error-proxy-port = Le proxy SOCKS n'a pas pu ouvrir le port local { $port } : un autre programme l'utilise peut-être. ({ $detail })
+ui-error-proxy-incomplete = Le proxy sortant est activé mais n'a ni hôte ni port. Corrigez-le dans le profil : Heimdall ne se connecte jamais directement à sa place.
+ui-error-proxy-unreachable = Le proxy sortant n'a pas pu être joint.
+ui-error-proxy-timeout = Le proxy sortant n'a pas répondu à temps.
+ui-error-proxy-closed = La connexion au proxy sortant s'est interrompue avant qu'il ne transmette la connexion.
+ui-error-proxy-bad-answer = Le proxy sortant a répondu d'une façon que ce protocole n'autorise pas. Vérifiez son type.
+ui-error-proxy-auth-required = Le proxy sortant demande un nom d'utilisateur et un mot de passe.
+ui-error-proxy-auth-refused = Le proxy sortant a refusé le nom d'utilisateur et le mot de passe.
+ui-error-proxy-no-method = Le proxy sortant n'accepte aucune des façons de s'identifier que Heimdall propose.
+ui-error-proxy-refused = Le proxy sortant a refusé de transmettre la connexion.
+ui-error-proxy-not-allowed = Les règles du proxy sortant n'autorisent pas cette destination.
+ui-error-proxy-target-unreachable = La destination n'est pas joignable depuis le proxy sortant.
+ui-error-proxy-target-refused = La destination a refusé la connexion établie par le proxy sortant.
+ui-error-proxy-http-status = Le proxy sortant a refusé la connexion (HTTP { $code }).
+ui-error-proxy-unsendable = Cette destination ou ce compte ne peut pas passer par ce type de proxy sortant.
+ui-error-proxy-target-lookup = Ce nom d'hôte n'a pas pu être résolu ici, ou n'a pas d'adresse IPv4 : SOCKS4 envoie une adresse, utilisez SOCKS4a ou SOCKS5 pour que le proxy le résolve.
 ui-error-jump-refused = La passerelle SSH n'a pas voulu se connecter à { $target } : la redirection y est désactivée, ou cet hôte n'est pas joignable depuis elle.
 ui-import-skip-missing-username = se connecte avec un compte qu'il ne nomme pas
 ui-import-skip-unknown-identity = se connecte avec un mode d'identité que Heimdall ne connaît pas
+ui-import-skip-unknown-proxy = utilise un type de proxy sortant que Heimdall ne connaît pas
 ui-error-hostkey-changed-at = La clé d'hôte de { $target } n'est pas celle enregistrée : la connexion est peut-être interceptée. Enregistrée : { $recorded }. Présentée : { $offered }.
 ui-error-gateway-missing = La passerelle SSH { $id } par laquelle passe ce profil n'est pas dans les profils.
 ui-error-gateway-loop = La passerelle SSH { $id } est atteinte par elle-même, via ses parents.
@@ -726,6 +768,7 @@ ui-dialog-export-done = { $count ->
    *[other] { $count } sessions exportées avec succès.
 }
 ui-dialog-export-credentials = Les identifiants n'ont pas été inclus dans le fichier exporté.
+ui-dialog-export-proxy = Un proxy SOCKS4a, le cas échéant, est écrit en SOCKS4 : relu, le nom du serveur est résolu sur cet ordinateur, et non par le proxy.
 ui-dialog-export-failed = Échec de l'export : { $detail }
 ui-export-filter-json = Fichiers JSON
 ui-tree-import-openssh = Importer une config OpenSSH...
@@ -871,6 +914,8 @@ ui-rdp-status-rd-gateway = Passe par une passerelle Bureau à distance, pas enco
 ui-rdp-status-conflict = Conflit avec { $name }
 ui-rdp-status-password = Mot de passe non importé
 ui-rdp-status-partial = Mapping partiel
+ui-rdp-status-nla-off = Désactive l'authentification au niveau du réseau (NLA)
+ui-rdp-status-reset = Seront désactivés : { $switches }
 ui-rdp-status-unknown = { $count ->
     [one] { $count } clé inconnue
    *[other] { $count } clés inconnues
@@ -1155,6 +1200,27 @@ ui-profile-error-fixed-width = La largeur fixe RDP doit être comprise entre { $
 ui-profile-error-fixed-height = La hauteur fixe RDP doit être comprise entre { $min } et { $max }.
 ui-profile-error-resize-delay = Laissez le délai de redimensionnement RDP vide pour hériter de la valeur globale, saisissez 0 pour désactiver le verrouillage, ou saisissez une valeur de { $min } à { $max } ms.
 ui-profile-error-socks-port = Le port SOCKS5 doit être un nombre de 0 à 65535 ; 0 désactive le proxy.
+ui-profile-error-proxy-host = L'hôte du proxy doit être un nom d'hôte ou une adresse, sans espace, sans nom d'utilisateur ni port.
+ui-profile-error-proxy-host-ascii = Avec un proxy sortant, le nom du serveur doit être en ASCII : écrivez un nom international sous sa forme xn--.
+ui-profile-error-proxy-port = Le port du proxy doit être un nombre de 1 à 65535.
+ui-profile-error-proxy-username = Le nom d'utilisateur du proxy ne doit pas contenir de caractère de contrôle.
+ui-proxy-title = Proxy sortant
+ui-proxy-desc = Joint le serveur par un proxy HTTP CONNECT ou SOCKS. Avec un proxy activé, Heimdall ne se connecte jamais directement : un proxy en échec refuse la connexion.
+ui-proxy-type = Type de proxy
+ui-proxy-type-none = Aucun (direct)
+ui-proxy-type-http = HTTP CONNECT
+ui-proxy-type-socks4 = SOCKS4
+ui-proxy-type-socks4a = SOCKS4a
+ui-proxy-type-socks5 = SOCKS5
+ui-proxy-host = Hôte du proxy
+ui-proxy-port = Port du proxy
+ui-proxy-username = Utilisateur du proxy
+ui-proxy-password = Mot de passe du proxy
+ui-proxy-password-saved = Mot de passe du proxy enregistré
+ui-proxy-password-clear = Supprimer
+ui-proxy-hint-gateway = Utilisé quand cette session se connecte directement. Par une passerelle SSH, réglez plutôt le proxy sur la passerelle.
+ui-proxy-hint-nested = Le proxy d'une passerelle sert quand elle est le premier saut. Derrière une autre passerelle, son proxy est ignoré.
+ui-proxy-hint-socks4 = SOCKS4 n'envoie que le nom d'utilisateur, jamais de mot de passe. SOCKS4a laisse en plus le proxy résoudre le nom d'hôte.
 ui-profile-error-remote-bind-port = Le port distant doit être un nombre de 0 à 65535 ; 0 désactive la redirection.
 ui-profile-error-remote-local-port = Le port local doit être un nombre de 0 à 65535 ; 0 reprend le port distant.
 ui-profile-gateway-routing = Routage par passerelle
@@ -1487,6 +1553,36 @@ ui-status-transcript-stopped = Transcription arrêtée
 ui-status-transcript-failed = La transcription n'a pas pu être écrite et s'est arrêtée : { $reason }
 ui-transcript-header = ===== Session démarrée { $started } | { $protocol } | hôte { $host } | { $title } =====
 ui-transcript-footer = ===== Session terminée { $ended } | durée { $duration } =====
+
+## Enregistrement de session (.cast), comme l'enregistreur asciinema du C#.
+ui-tab-menu-start-cast = Enregistrer la session (.cast)
+ui-tab-menu-stop-cast = Arrêter l'enregistrement et exporter...
+ui-tab-menu-stop-cast-capped = Enregistrement arrêté à sa limite de taille : exporter...
+ui-tab-menu-export-cast = Exporter le dernier enregistrement...
+ui-cast-export-title = Masquer les secrets dans l'enregistrement .cast ?
+ui-cast-export-message = Exporter l'enregistrement asciinema (.cast) avec les secrets détectés (jetons, mots de passe, clés privées) masqués, ou non masqués ? Annuler ou Échap abandonne l'enregistrement sans l'exporter.
+ui-cast-export-message-kept = Exporter le dernier enregistrement asciinema (.cast) avec les secrets détectés (jetons, mots de passe, clés privées) masqués, ou non masqués ? Annuler ou Échap conserve l'enregistrement pour l'exporter plus tard.
+ui-cast-export-best-effort = Ce que vous tapez n'est pas enregistré en tant que tel, mais tout ce que le shell affiche l'est, y compris l'écho de votre saisie. Le masquage est fait au mieux, sur la sortie brute : un secret d'une forme qu'aucune règle ne connaît, ou coupé par des codes de contrôle d'affichage, n'est pas masqué. Relisez un fichier masqué avant de le partager.
+ui-cast-export-truncated = L'enregistrement a atteint sa limite de taille et s'arrête à ce point.
+ui-cast-export-working = Préparation de l'enregistrement...
+ui-cast-export-mask = Masquer les secrets
+ui-cast-export-unmasked = Exporter sans masquer
+ui-cast-export-save-title = Enregistrer la session
+ui-cast-export-filter = asciinema v2 (*.cast)
+ui-status-cast-started = Enregistrement de la session (.cast) en cours...
+ui-status-cast-empty = L'enregistrement était vide, il n'a donc pas été conservé.
+ui-status-cast-kept = L'enregistrement de { $name } a été conservé. Utilisez "Exporter le dernier enregistrement" dans le menu d'un onglet.
+ui-status-cast-cap = L'enregistrement a atteint sa limite de taille et ne prend plus rien. Arrêtez-le pour exporter ce qu'il contient.
+ui-status-cast-saved = Enregistrement sauvegardé dans { $path } ({ $events ->
+    [one] { $events } événement
+   *[other] { $events } événements
+}).
+ui-status-cast-cancelled = Export annulé ; le dernier enregistrement est toujours conservé.
+ui-status-cast-refused = Export refusé : la règle de masquage "{ $rule }" a pris trop de temps. Rien n'a été écrit et l'enregistrement est conservé.
+ui-status-cast-too-large = L'enregistrement est trop long pour être masqué, rien n'a donc été écrit. Il est conservé : exportez-le sans masquer si vous l'acceptez.
+ui-status-cast-failed = L'enregistrement n'a pas pu être sauvegardé : { $reason }. Il est conservé.
+ui-status-cast-not-prepared = L'enregistrement n'a pas pu être préparé. Il est conservé.
+ui-transcript-dropped = [... { $count } caractères de sortie non enregistrés : le dossier des journaux était inaccessible en écriture ...]
 ui-settings-session-logging = Journalisation des sessions
 ui-settings-ssh-auto-reconnect = Reconnexion auto SSH
 ui-settings-ssh-auto-reconnect-description = Tente automatiquement de rétablir une session SSH déconnectée. Désactivé par défaut.
@@ -1701,6 +1797,13 @@ ui-tunnel-closed = Tunnel sur le port { $port } fermé.
 ui-tunnels-all-closed = Tous les tunnels fermés.
 ui-tunnel-port-copied = Port { $port } copié dans le presse-papiers.
 ui-tunnel-closed-reason = { $closed } ({ $reason })
+ui-tunnel-auto-reconnect-label = Se reconnecter automatiquement
+ui-tunnel-auto-reconnect-hint = Si la connexion tombe, le tunnel se rouvre tout seul : { $first } s avant la première tentative, jusqu'à { $last } s entre les suivantes, { $attempts } tentatives au plus. Non enregistré : ne vaut que pour ce tunnel.
+ui-tunnel-reconnected = Le tunnel du port { $port } est de nouveau ouvert.
+ui-tunnel-reconnect-stopped = Le tunnel du port { $port } ne se reconnectera pas tout seul : { $reason }
+ui-tunnel-reconnect-exhausted = Le tunnel du port { $port } n'a pas pu être rouvert après { $attempts } tentatives.
+ui-tunnel-reconnect-host-key = Tunnel du port { $port } : reconnexion automatique arrêtée, la clé d'hôte de la passerelle n'est pas approuvée. Rouvrez le tunnel à la main pour la vérifier.
+ui-tunnel-reconnect-needs-sign-in = Tunnel du port { $port } : reconnexion automatique arrêtée, la passerelle demande une connexion qui n'est pas enregistrée. Rouvrez le tunnel à la main.
 ui-error-local-port-unavailable = Le port local { $port } est déjà utilisé, ou réservé par le système.
 
 ## The tunnels panel and its status-bar button, as the C# ones.
@@ -1786,6 +1889,7 @@ ui-route-test-separator = {" "}→{" "}
 ## "Test reachability" in a profile's menu, as the C# tree says it in the status bar.
 ui-tree-test-reachability = Tester l'accessibilité
 ui-status-reachability-testing = Test de { $host }:{ $port } ...
+ui-status-reachability-proxy = Ce serveur sort par un proxy sortant : un test depuis cet ordinateur ne passerait pas par lui.
 ui-status-reachability-success = { $host }:{ $port } accessible en { $millis } ms
 ui-status-reachability-failed = { $host }:{ $port } inaccessible : { $reason }
 
@@ -1907,6 +2011,9 @@ ui-files-error-sudo-needs-terminal = sudo exige un terminal sur ce serveur (requ
 ui-files-error-sudo-untrusted = Le sudo trouvé sur le serveur n'est pas celui du système (pas set-user-id root) : rien n'a été exécuté en root.
 ui-files-error-sudo-tooling = Transfert privilégié refusé : il manque sur le serveur un outil nécessaire (GNU coreutils : stat, cp, sync, mv). Le journal nomme l'outil.
 ui-files-error-sudo-failed = Échec de l'authentification sudo.
+ui-files-error-sudo-not-permitted = Ce compte n'est pas autorisé à utiliser sudo sur le serveur.
+ui-files-error-sudo-missing = sudo est introuvable sur le serveur : il n'est pas installé, ou absent du chemin de ce compte.
+ui-files-error-sudo-locked-out = Le compte est verrouillé sur le serveur : aucun mot de passe n'aidera tant qu'il n'est pas déverrouillé.
 ui-files-error-sudo-protected = Non supprimé en tant que root : "/", un dossier système de premier niveau, un dossier personnel lui-même, ou un chemin qui n'est pas absolu ou qui remonte avec "..".
 ui-files-error-sudo-path-link = Rien n'a été exécuté en root : un lien symbolique sur le chemin de cet élément n'est pas de confiance (il n'appartient ni à root ni à vous, ou son dossier est modifiable par d'autres). Ouvrez plutôt le dossier par son vrai chemin.
 ui-files-error-sudo-hard-link = Rien n'a été exécuté en root : ce fichier a un autre lien physique, dans un dossier que d'autres comptes peuvent modifier.
@@ -1969,6 +2076,9 @@ ui-editor-notice-unencodable = Non enregistré : le caractère ligne { $line }, 
 ui-editor-notice-save-running = L'enregistrement est encore en cours.
 ui-editor-notice-session-ended = La session est terminée : vos modifications sont conservées. Reconnectez-vous pour les enregistrer.
 ui-editor-notice-failed = Échec de l'enregistrement : { $reason }
+ui-editor-notice-no-recovery-copy = Rien ne peut conserver une copie de ce texte non enregistré si Heimdall s'arrête brutalement : il n'y a ni magasin d'identifiants du système ni mot de passe maître.
+ui-editor-notice-recovered = Récupéré depuis une copie conservée avant la fermeture de Heimdall.
+ui-editor-notice-recovered-changed = Récupéré depuis une copie conservée avant la fermeture de Heimdall. Le fichier du serveur a changé ou été remplacé depuis la copie : l'enregistrement demande avant de l'écraser.
 ui-dialog-discard-editor-title = Modifications non enregistrées
 ui-dialog-discard-editor-body = Le fichier a des modifications non enregistrées. Fermer quand même ?
 ui-dialog-close-editor-body = L'éditeur sur "{ $name }" a des modifications non enregistrées. Fermer et les abandonner ?
@@ -2131,6 +2241,8 @@ ui-files-empty-hidden-only = Ce dossier ne contient que des entrées masquées.
 ui-files-empty-show-hidden = Afficher les fichiers masqués
 ui-tunnels-status-active = Actif
 ui-tunnels-status-interrupted = Interrompu
+ui-tunnels-status-reconnecting = Reconnexion { $attempt }/{ $max }...
+ui-tunnels-status-reconnecting-wait = Reconnexion { $attempt }/{ $max } dans { $seconds } s
 ui-tunnels-menu-reopen = Rouvrir
 ui-settings-behavior = Comportement
 ui-settings-collapse-tunnels-panel = Replier le panneau Tunnels par défaut
@@ -2274,6 +2386,20 @@ ui-restore-missing = Serveur introuvable ({ $id })
 ui-restore-files = Fichiers { $protocol }
 ui-restore-dont = Ne pas restaurer
 ui-restore-selected = Restaurer la sélection
+ui-recovered-title = Modifications récupérées
+ui-recovered-message = Ces modifications n'étaient pas enregistrées sur le serveur quand Heimdall s'est verrouillé ou arrêté. Elles sont conservées chiffrées sur cet ordinateur pendant 7 jours.
+ui-recovered-saved-at = Conservé { $time }
+ui-recovered-unreadable = { $count ->
+    [one] { $count } copie conservée n'a pas pu être lue et a été supprimée.
+   *[other] { $count } copies conservées n'ont pas pu être lues et ont été supprimées.
+}
+ui-recovered-profile-missing = Le serveur d'origine de ce fichier n'est plus dans votre liste : la copie ne peut qu'être supprimée.
+ui-recovered-host-changed = L'adresse de ce serveur n'est plus celle d'où venait le fichier : la copie ne peut qu'être supprimée.
+ui-recovered-needs-sudo = Cette copie a été faite en mode sudo : ouvrez d'abord les fichiers de ce serveur en mode sudo pour la restaurer.
+ui-recovered-restore = Restaurer
+ui-recovered-discard = Supprimer
+ui-recovered-discard-all = Tout supprimer
+ui-recovered-close = Décider plus tard
 ui-profile-field-environment = Environnement
 ui-profile-environment-none = (Aucun)
 ui-profile-environment-production = Production
@@ -2304,6 +2430,11 @@ ui-status-files-permissions-partial = { $failed ->
     [one] Permissions non modifiées pour { $failed } élément sur { $total }. "{ $name }" : { $reason }
    *[other] Permissions non modifiées pour { $failed } éléments sur { $total }. Le premier, "{ $name }" : { $reason }
 }
+ui-status-files-sudo-batch-stopped =
+    { $summary } { $count ->
+        [one] L'opération en tant que root n'a pas été retentée pour { $count } élément restant qui en avait besoin.
+       *[other] L'opération en tant que root n'a pas été retentée pour les { $count } éléments restants qui en avaient besoin.
+    }
 ui-status-files-delete-stopped = { $total ->
     [one] Suppression annulée : { $done } élément sur { $total } supprimé.
    *[other] Suppression annulée : { $done } éléments sur { $total } supprimés.
@@ -2516,6 +2647,7 @@ ui-reachability-reason-refused = Connexion refusée
 ui-reachability-reason-unreachable = Hôte injoignable
 ui-reachability-reason-dns = Résolution DNS échouée
 ui-reachability-reason-behind-gateway = Derrière une passerelle SSH - non sondé
+ui-reachability-reason-through-proxy = Derrière un proxy sortant - non sondé
 ui-reachability-reason-no-port = Pas de port à sonder pour ce protocole
 ui-reachability-reason-no-host = Aucun hôte configuré
 ui-status-dropped-profiles = { $count ->
@@ -2653,6 +2785,15 @@ ui-tool-export-filter-csv = Fichiers CSV
 ui-tool-export-filter-html = Fichiers HTML
 ui-tool-export-failed = Échec de l'export : { $detail }
 ui-tool-secret-copy-failed = Non copié : le presse-papiers n'a pas pu recevoir le secret avec sa protection. Rien n'y a été placé.
+ui-tool-file-failure-disk-full = Le disque est plein. Libérez de l'espace puis réessayez.
+ui-tool-file-failure-access-denied = Le système a refusé l'accès au fichier ou au dossier. Vérifiez qu'il n'est pas en lecture seule et que votre compte y a accès.
+ui-tool-file-failure-in-use = Le fichier est utilisé par un autre programme. Patientez ou fermez ce programme, puis réessayez.
+ui-tool-file-failure-not-found = Le fichier ou le dossier n'existe plus : il a peut-être été déplacé ou supprimé hors de Heimdall.
+ui-tool-file-failure-invalid-name = Ce nom n'est pas accepté. Il est peut-être vide, trop long ou contient un caractère interdit.
+ui-tool-file-failure-already-exists = Un fichier ou un dossier portant ce nom existe déjà.
+ui-tool-file-failure-network = L'emplacement réseau est inaccessible. Vérifiez la connexion puis réessayez.
+ui-tool-file-failure-other = L'opération a échoué.
+ui-tool-file-failure-other-code = L'opération a échoué (erreur système { $code }).
 ui-tool-base64-name = Encodeur / Décodeur Base64
 ui-tool-base64-description = Encodeur et décodeur Base64 pour texte et fichiers
 ui-tool-base64-title = Encodeur / Décodeur Base64
@@ -3374,6 +3515,7 @@ ui-tool-password-floor-set-length = Longueur portée à { $length } pour garanti
 ui-tool-password-floor-set-syllable = Réglé sur { $length } caractères, { $digits } chiffres et { $specials } caractères spéciaux, pour garantir { $floor } bits.
 ui-tool-password-floor-set-passphrase = Réglé sur { $words } mots, { $digits } chiffres et { $specials } caractères spéciaux, pour garantir { $floor } bits.
 ui-tool-password-floor-set-leet = Réglé sur { $digits } chiffres et { $specials } caractères spéciaux, pour garantir { $floor } bits.
+ui-tool-password-presets-unreadable = Les préréglages enregistrés n'ont pas pu être lus. Ils sont laissés intacts, et les modifications des préréglages ou des réglages ne seront pas enregistrées.
 ui-tool-password-exclude-ambiguous = Exclure les ambiguës (0O, 1lI)
 ui-tool-password-cli-safe = CLI-safe (exclure les caractères shell)
 ui-tool-password-layout-safe = Layout-safe (compatible AZERTY/QWERTY)
@@ -3744,6 +3886,8 @@ ui-nav-quick-connect = Connexion rapide (Ctrl+K)
 ui-nav-quick-connect-tooltip = Connexion rapide (Ctrl+K)
 ui-hostkey-algorithm = Algorithme : { $algorithm }
 ui-tunnels-column-started = Démarré
+ui-tunnels-column-state = État
+ui-tunnels-column-connections = Connexions
 ui-tunnels-manage-gateways = Gérer les passerelles dans les Paramètres...
 ui-settings-powershell-policy = Politique d'exécution PowerShell
 ui-settings-powershell-policy-hint = Appliqué au lancement des sessions PowerShell/pwsh locales
@@ -3912,6 +4056,7 @@ ui-status-putty-launched = Client externe lancé : { $name } s'est ouvert dans P
 ui-status-putty-launched-through = Client externe lancé : { $name } s'est ouvert dans PuTTY par la passerelle SSH { $gateway }.
 ui-status-putty-invalid-host = Hôte cible invalide (rejeté par la validation des entrées).
 ui-status-putty-invalid-username = Nom d'utilisateur SSH invalide (rejeté par la validation des entrées).
+ui-status-putty-proxy = Ce profil sort par un proxy sortant, que PuTTY ne reçoit pas. Ouvrez-le dans un onglet, ou retirez le proxy.
 ui-status-putty-key-file = Le fichier de clé { $path } est introuvable ou n'est pas désigné par un chemin absolu : PuTTY n'a pas été ouvert.
 ui-status-putty-host-key = PuTTY n'a pas été ouvert : { $reason }
 ui-status-putty-gateway = PuTTY n'a pas été ouvert, sa passerelle SSH n'a pas été atteinte : { $reason }
@@ -4291,6 +4436,7 @@ ui-tool-tlsaudit-protocols = Protocoles supportés
 ui-tool-tlsaudit-ciphers = Suites de chiffrement (TLS 1.2)
 ui-tool-tlsaudit-supported = Supporté
 ui-tool-tlsaudit-not-supported = Non supporté
+ui-tool-tlsaudit-not-tested = Non testé
 ui-tool-tlsaudit-strong = Fort
 ui-tool-tlsaudit-acceptable = Acceptable
 ui-tool-tlsaudit-weak = Faible
@@ -4299,6 +4445,8 @@ ui-tool-tlsaudit-finding-ssl3 = SSL 3.0 est supporté - vulnérable à l'attaque
 ui-tool-tlsaudit-finding-tls10 = TLS 1.0 est supporté - obsolète depuis 2020
 ui-tool-tlsaudit-finding-tls11 = TLS 1.1 est supporté - obsolète depuis 2020
 ui-tool-tlsaudit-finding-no-tls13 = TLS 1.3 n'est pas supporté - recommandé pour une sécurité optimale
+ui-tool-tlsaudit-finding-tls13-not-tested = TLS 1.3 n'a pas pu être testé - rien n'en est dit
+ui-tool-tlsaudit-finding-ciphers-not-tested = Les suites de chiffrement n'ont pas pu être testées - la note est plafonnée à A
 ui-tool-tlsaudit-finding-weak-cipher = Suite de chiffrement faible détectée : { $suite }
 ui-tool-tlsaudit-finding-no-pfs = Suites sans PFS acceptées (pas d'échange ECDHE/DHE)
 ui-tool-tlsaudit-finding-all-good = Configuration TLS robuste - uniquement des protocoles et chiffrements modernes
@@ -4475,7 +4623,7 @@ ui-tool-secnumcloud-name = Audit SecNumCloud
 ui-tool-secnumcloud-description = Audit de conformité SecNumCloud v3.2 sur réseau, crypto, accès et opérations
 ui-tool-secnumcloud-title = Audit de conformité SecNumCloud v3.2
 ui-tool-secnumcloud-scope-label = Périmètre d'audit
-ui-tool-secnumcloud-scope-placeholder = Un hôte ou une adresse IP par ligne
+ui-tool-secnumcloud-scope-placeholder = Hôte ou IP par ligne, ou un sous-réseau IPv4
 ui-tool-secnumcloud-depth-label = Profondeur
 ui-tool-secnumcloud-depth-quick = Rapide
 ui-tool-secnumcloud-depth-standard = Standard
@@ -4486,12 +4634,18 @@ ui-tool-secnumcloud-chk-access = Contrôle d'accès (Ch.11)
 ui-tool-secnumcloud-chk-operations = Exploitation (Ch.12)
 ui-tool-secnumcloud-btn-start = Lancer l'audit
 ui-tool-secnumcloud-btn-stop = Arrêter
+ui-tool-secnumcloud-stopped = Audit arrêté.
 ui-tool-secnumcloud-compliance = Conformité
 ui-tool-secnumcloud-status-pass = Conforme
 ui-tool-secnumcloud-status-warn = Avertissement
 ui-tool-secnumcloud-status-fail = Échec
 ui-tool-secnumcloud-status-error = Erreur
 ui-tool-secnumcloud-status-skipped = Ignoré
+ui-tool-secnumcloud-badge-pass = RÉUSSI
+ui-tool-secnumcloud-badge-warn = AVERT.
+ui-tool-secnumcloud-badge-fail = ÉCHEC
+ui-tool-secnumcloud-badge-error = ERREUR
+ui-tool-secnumcloud-badge-skip = IGNORÉ
 ui-tool-secnumcloud-ch-network = Sécurité réseau
 ui-tool-secnumcloud-ch-crypto = Cryptographie
 ui-tool-secnumcloud-ch-access = Contrôle d'accès
@@ -4521,7 +4675,7 @@ ui-tool-secnumcloud-phase-crypto = Phase 3/5 : Contrôles de cryptographie...
 ui-tool-secnumcloud-phase-access = Phase 4/5 : Contrôles de gestion des accès...
 ui-tool-secnumcloud-phase-operations = Phase 5/5 : Contrôles de sécurité opérationnelle...
 ui-tool-secnumcloud-phase-complete = Audit terminé.
-ui-tool-secnumcloud-summary = { $compliance } % de conformité ({ $pass } conforme, { $warn } avertissement, { $fail } échec)
+ui-tool-secnumcloud-summary = Conformité : { $compliance } ({ $pass } conforme, { $warn } avertissement, { $fail } échec, { $error } erreur)
 ui-tool-secnumcloud-help =
     Audit de conformité SecNumCloud v3.2
 
@@ -4607,38 +4761,160 @@ ui-tool-smb-help =
 ui-tool-dnssec-report-record = Enregistrement
 ui-tool-dnssec-report-detail = Détail
 ui-tool-dnssec-error-nslookup-missing = nslookup est introuvable. Installez-le (bind-utils / dnsutils sous Linux) ou assurez-vous qu'il est dans le PATH.
-ui-tool-secnumcloud-error-cidr = Les plages CIDR ne sont pas développées. Saisissez des hôtes individuels, un par ligne.
+ui-tool-secnumcloud-error-cidr = Le sous-réseau est illisible. Saisissez un seul sous-réseau IPv4 avec un préfixe de /16 à /32, par exemple 192.168.1.0/24.
+ui-tool-secnumcloud-error-cidr-prefix = Le préfixe du sous-réseau n'est pas accepté. Utilisez un préfixe de /16 à /32, par exemple 192.168.1.0/24.
+ui-tool-secnumcloud-error-cidr-reserved = Ce sous-réseau ne peut pas être audité : les adresses de cet ordinateur (127.x.x.x), 0.0.0.0, multicast et de diffusion sont refusées. Saisissez le sous-réseau d'un réseau à auditer.
+ui-tool-secnumcloud-error-url = Une URL n'est pas un hôte. Saisissez un nom d'hôte ou une adresse IP, un par ligne, sans http:// ni chemin.
+ui-tool-secnumcloud-error-zone = Une adresse avec identifiant de zone (%) n'est pas acceptée. Saisissez l'adresse sans la partie après le signe pour cent.
+ui-tool-secnumcloud-error-port = Un hôte avec un port n'est pas accepté : l'audit sonde ses propres ports. Saisissez uniquement un nom d'hôte ou une adresse IP.
+ui-tool-secnumcloud-error-mixed = Un périmètre est soit des lignes d'hôtes, soit un seul sous-réseau. Retirez les entrées en trop.
+ui-tool-secnumcloud-no-score = Pas de score
+ui-tool-secnumcloud-percent = { $percent } %
+ui-tool-secnumcloud-informational = Informatif, non compté dans le score
+ui-tool-secnumcloud-no-answer = Aucune cible n'a répondu : rien n'a été testé.
+ui-tool-secnumcloud-not-read = { $total ->
+    [one] { $total } point d'accès n'a rien renvoyé de lisible
+   *[other] { $total } points d'accès n'ont rien renvoyé de lisible
+} : non testé.
+ui-tool-secnumcloud-partial = Aucun constat sur { $tested ->
+    [one] { $tested } point d'accès lu
+   *[other] { $tested } points d'accès lus
+}, mais { $unread ->
+    [one] { $unread } sur { $total } n'a pas pu être lu
+   *[other] { $unread } sur { $total } n'ont pas pu être lus
+}.
+ui-tool-secnumcloud-net01-unreachable = Aucune réponse sur les ports sondés.
+ui-tool-secnumcloud-net01-partial = { $reached ->
+    [one] { $reached } cible sur { $hosts } a répondu
+   *[other] { $reached } cibles sur { $hosts } ont répondu
+}, { $open ->
+    [one] { $open } port ouvert recensé
+   *[other] { $open } ports ouverts recensés
+}. Les autres n'ont pas été testées.
+ui-tool-secnumcloud-net03-unread = Port { $port } : aucune réponse HTTP n'a été lue.
+ui-tool-secnumcloud-cry01-fail = { $count ->
+    [one] { $count } point d'accès TLS accepte encore
+   *[other] { $count } points d'accès TLS acceptent encore
+} SSL 3.0, TLS 1.0 ou TLS 1.1.
+ui-tool-secnumcloud-cry01-evidence = Port { $port } : accepte { $versions }
+ui-tool-secnumcloud-cry02-skipped = Aucun service TLS à vérifier.
+ui-tool-secnumcloud-cry02-ok = Aucune suite de chiffrement faible acceptée sur { $count ->
+    [one] { $count } point d'accès TLS
+   *[other] { $count } points d'accès TLS
+}.
+ui-tool-secnumcloud-cry02-fail = { $count ->
+    [one] { $count } point d'accès TLS accepte
+   *[other] { $count } points d'accès TLS acceptent
+} des suites de chiffrement faibles (export, DES, 3DES, RC4, NULL ou anonymes).
+ui-tool-secnumcloud-cry02-evidence = Port { $port } : accepte { $suites }
+ui-tool-secnumcloud-cry03-fail = { $count ->
+    [one] { $count } problème de certificat
+   *[other] { $count } problèmes de certificat
+} : expiré, ou signé avec MD2, MD5 ou SHA-1.
+ui-tool-secnumcloud-cry03-warn-soon = { $count ->
+    [one] { $count } certificat expire
+   *[other] { $count } certificats expirent
+} { $days ->
+    [one] dans { $days } jour
+   *[other] dans { $days } jours
+}.
+ui-tool-secnumcloud-cry03-evidence-signature = Port { $port } : certificat signé avec { $algorithm }
+ui-tool-secnumcloud-cry03-evidence-expired = Port { $port } : certificat expiré le { $date }
+ui-tool-secnumcloud-cry03-evidence-soon = Port { $port } : le certificat expire le { $date }
+ui-tool-secnumcloud-tls-unread = Port { $port } : aucune réponse TLS n'a été lue.
+ui-tool-secnumcloud-acc01-skipped = Volontairement non testé : cet audit ne se connecte pas avec des identifiants par défaut (le scanner d'identifiants par défaut le fait).
+ui-tool-secnumcloud-acc02-not-tested = { $count ->
+    [one] { $count } service SMB trouvé
+   *[other] { $count } services SMB trouvés
+}, aucun testé : la signature SMB n'est pas négociée ici.
+ui-tool-secnumcloud-acc03-not-tested = { $count ->
+    [one] { $count } service SNMP trouvé
+   *[other] { $count } services SNMP trouvés
+}, aucun testé : aucune chaîne de communauté n'est envoyée ici.
 ui-tool-secnumcloud-clause = Clause { $clause }
 ui-tool-secnumcloud-unknown = inconnu
-ui-tool-secnumcloud-net01-summary = { $open } ports ouverts recensés sur { $hosts } hôtes.
-ui-tool-secnumcloud-net01-evidence = { $count } ports ouverts : { $ports }
+ui-tool-secnumcloud-net01-summary = { $open ->
+    [one] { $open } port ouvert recensé
+   *[other] { $open } ports ouverts recensés
+} sur { $hosts ->
+    [one] { $hosts } hôte
+   *[other] { $hosts } hôtes
+}.
+ui-tool-secnumcloud-net01-evidence = { $count ->
+    [one] { $count } port ouvert
+   *[other] { $count } ports ouverts
+} : { $ports }
 ui-tool-secnumcloud-net02-pass = Aucun service superflu ou non standard détecté.
-ui-tool-secnumcloud-net02-warn = { $count } ports non standard trouvés - à examiner selon la nécessité opérationnelle.
+ui-tool-secnumcloud-net02-warn = { $count ->
+    [one] { $count } port non standard trouvé
+   *[other] { $count } ports non standard trouvés
+} - à examiner selon la nécessité opérationnelle.
 ui-tool-secnumcloud-net02-evidence = Ports non standard : { $ports }
 ui-tool-secnumcloud-net03-skipped = Aucun service HTTP/HTTPS à vérifier.
-ui-tool-secnumcloud-net03-pass = Les { $count } services web possèdent les en-têtes de sécurité requis.
-ui-tool-secnumcloud-net03-fail = { $missing } services web sur { $checked } n'ont pas les en-têtes de sécurité requis (HSTS, CSP, XFO, XCTO).
+ui-tool-secnumcloud-net03-pass = { $count ->
+    [one] { $count } service web possède
+   *[other] { $count } services web possèdent
+} les en-têtes de sécurité requis.
+ui-tool-secnumcloud-net03-fail = { $missing ->
+    [one] { $missing } service web sur { $checked } n'a pas
+   *[other] { $missing } services web sur { $checked } n'ont pas
+} les en-têtes de sécurité requis (HSTS, CSP, XFO, XCTO).
 ui-tool-secnumcloud-net03-evidence = Port { $port } : en-têtes manquants : { $headers }
-ui-tool-secnumcloud-net04-summary = { $count } sous-réseaux détectés. Vérifiez la segmentation réseau selon les recommandations de l'ANSSI.
+ui-tool-secnumcloud-net04-summary = { $count ->
+    [one] { $count } sous-réseau détecté
+   *[other] { $count } sous-réseaux détectés
+}. Vérifiez la segmentation réseau selon les recommandations de l'ANSSI.
 ui-tool-secnumcloud-cry01-skipped = Aucun service TLS à vérifier.
-ui-tool-secnumcloud-cry01-pass = { $count } points d'accès TLS vérifiés pour des protocoles acceptables.
-ui-tool-secnumcloud-cry02-pass = Aucune suite de chiffrement faible négociée sur les points d'accès audités.
-ui-tool-secnumcloud-cry03-pass = Tous les certificats capturés sont dans leur période de validité.
+ui-tool-secnumcloud-cry01-pass = { $count ->
+    [one] { $count } point d'accès TLS vérifié
+   *[other] { $count } points d'accès TLS vérifiés
+} pour des protocoles acceptables.
+ui-tool-secnumcloud-cry03-pass = { $count ->
+    [one] { $count } certificat lu est valide et signé
+   *[other] { $count } certificats lus sont valides et signés
+} avec un algorithme acceptable.
+ui-tool-secnumcloud-phase-sweep = Phase 1/5 : découverte réseau, { $done ->
+    [one] { $done } adresse sur { $total } balayée
+   *[other] { $done } adresses sur { $total } balayées
+}...
+ui-tool-secnumcloud-subnet-mostly-alive = { $alive ->
+    [one] { $alive } adresse sur { $total } a répondu
+   *[other] { $alive } adresses sur { $total } ont répondu
+}. C'est rarement un vrai réseau : un pare-feu peut répondre pour des hôtes qui n'existent pas, l'inventaire peut donc être gonflé.
 ui-tool-secnumcloud-cry04-skipped = Aucun service SSH à vérifier.
-ui-tool-secnumcloud-cry04-fail = { $weak } serveurs SSH sur { $checked } proposent des algorithmes de clé faibles.
-ui-tool-secnumcloud-cry04-pass = Les { $checked } serveurs SSH utilisent des algorithmes de clé acceptables.
-ui-tool-secnumcloud-cry04-evidence = Port 22 : algorithme de clé d'hôte SSH faible (DSA) détecté
-ui-tool-secnumcloud-acc01-pass = Aucun identifiant par défaut accepté sur les services audités.
+ui-tool-secnumcloud-cry04-pass = Aucun algorithme de clé d'hôte faible et aucune clé RSA courte sur { $count ->
+    [one] { $count } point d'accès SSH
+   *[other] { $count } points d'accès SSH
+}.
+ui-tool-secnumcloud-cry04-fail = { $count ->
+    [one] { $count } point d'accès SSH annonce
+   *[other] { $count } points d'accès SSH annoncent
+} un algorithme de clé d'hôte faible (DSA ou RSA SHA-1), une clé d'hôte RSA de moins de { $min } bits, ou le seul protocole SSH 1.
+ui-tool-secnumcloud-cry04-evidence-weak = Port { $port } : algorithmes de clé d'hôte faibles : { $algorithms }
+ui-tool-secnumcloud-cry04-evidence-short-rsa = Port { $port } : clé d'hôte RSA de { $bits } bits, sous les { $min } bits exigés
+ui-tool-secnumcloud-cry04-evidence-algorithms = Port { $port } : algorithmes de clé d'hôte : { $algorithms }
+ui-tool-secnumcloud-cry04-evidence-rsa-unread = Port { $port } : la taille de la clé d'hôte RSA n'a pas pu être lue.
+ui-tool-secnumcloud-cry04-evidence-unread = Port { $port } : aucune offre d'échange de clés SSH n'a été lue.
+ui-tool-secnumcloud-cry04-evidence-ssh1 = Port { $port } : le serveur ne parle que le protocole SSH 1.
+ui-tool-secnumcloud-cry04-raw-banner = Bannière : { $banner }
 ui-tool-secnumcloud-acc02-skipped = Aucun service SMB à vérifier.
-ui-tool-secnumcloud-acc02-pass = { $count } services SMB évalués pour la signature des messages.
 ui-tool-secnumcloud-acc03-skipped = Aucun service SNMP à vérifier.
-ui-tool-secnumcloud-acc03-pass = Aucune chaîne de communauté SNMP par défaut acceptée.
 ui-tool-secnumcloud-ops01-skipped = Aucun domaine public configuré dans la portée pour les vérifications DNS.
 ui-tool-secnumcloud-ops02-skipped = Aucun domaine public configuré dans la portée pour les vérifications CAA.
 ui-tool-secnumcloud-ops03-pass = Aucune CVE connue de gravité élevée identifiée dans les bannières de service analysées.
-ui-tool-secnumcloud-ops03-fail = { $count } CVE connues identifiées sur les services analysés.
+ui-tool-secnumcloud-ops03-warn = { $count ->
+    [one] { $count } CVE connue identifiée
+   *[other] { $count } CVE connues identifiées
+} sur les services analysés : vérifiez les versions réelles, une bannière peut être périmée.
+ui-tool-secnumcloud-ops03-not-tested = Aucune bannière de service n'a été lue : rien n'a été comparé aux CVE connues.
 ui-tool-secnumcloud-ops03-evidence = Port { $port } : { $software } { $version } affecté par { $cve } ({ $severity })
-ui-tool-secnumcloud-ops04-summary = { $count } services recensés sur { $hosts } hôtes.
+ui-tool-secnumcloud-ops04-summary = { $count ->
+    [one] { $count } service recensé
+   *[other] { $count } services recensés
+} sur { $hosts ->
+    [one] { $hosts } hôte
+   *[other] { $hosts } hôtes
+}.
 ui-tool-secnumcloud-ops04-evidence = Port { $port } : { $service }
 ui-tool-secnumcloud-html-doc-title = Rapport d'audit SecNumCloud
 ui-tool-secnumcloud-html-heading = SecNumCloud v3.2 - Rapport d'audit de conformité
@@ -5219,13 +5495,13 @@ ui-tool-hosts-invalid-comment = Un commentaire ne peut pas contenir de saut de l
 ui-tool-hosts-loaded = { $count } entrées chargées depuis { $path }
 ui-tool-hosts-save-success = Fichier hosts enregistré. Copie de sauvegarde de la version précédente : { $backup }
 ui-tool-hosts-unchanged = Aucune modification à enregistrer : le fichier hosts est resté tel quel.
-ui-tool-hosts-save-failed = Échec de l'enregistrement du fichier hosts : { $error }
+ui-tool-hosts-save-failed = Le fichier hosts n'a pas pu être enregistré.
 ui-tool-hosts-error-not-found = Fichier hosts introuvable.
 ui-tool-hosts-error-read-denied = Accès refusé (lecture). Exécutez en tant qu'administrateur.
-ui-tool-hosts-error-read = Le fichier hosts n'a pas pu être lu : { $error }
+ui-tool-hosts-error-read = Le fichier hosts n'a pas pu être lu.
 ui-tool-hosts-error-admin-required = Impossible d'écrire le fichier hosts. Lancez Heimdall en tant qu'administrateur pour enregistrer les modifications.
 ui-tool-hosts-error-changed = Un autre programme a modifié le fichier hosts depuis sa lecture. Rien n'a été écrit : rechargez-le, puis refaites vos modifications.
-ui-tool-hosts-error-backup = La copie de sauvegarde n'a pas pu être écrite, le fichier hosts n'a donc pas été modifié : { $error }
+ui-tool-hosts-error-backup = La copie de sauvegarde n'a pas pu être écrite, le fichier hosts n'a donc pas été modifié.
 ui-tool-hosts-empty-state = Aucune entrée trouvée dans le fichier hosts.
 ui-tool-hosts-loading-hint = Lecture du fichier hosts...
 ui-tool-hosts-col-enabled = Actif

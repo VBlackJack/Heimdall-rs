@@ -79,6 +79,7 @@ impl App {
             local_port: SYSTEM_PICKED_PORT,
             label: Some(profile.name.clone()),
             browse: Some(browse.clone()),
+            auto_reconnect: false,
         };
         if let Some(local) = self.web_tunnel(&wanted).map(|tunnel| tunnel.local) {
             return self.browse_tunnel(&browse, local);

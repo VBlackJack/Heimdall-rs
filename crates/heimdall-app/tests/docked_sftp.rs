@@ -77,6 +77,7 @@ fn profile(id: &str) -> SshProfile {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
@@ -104,6 +105,7 @@ fn app(dir: &Path) -> App {
         username: Some("ops".to_owned()),
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     App::new(AppConfig {

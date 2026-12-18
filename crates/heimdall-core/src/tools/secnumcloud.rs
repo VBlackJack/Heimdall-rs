@@ -156,6 +156,20 @@ pub struct AuditCheck {
     pub summary: String,
     /// Collected evidence items.
     pub evidence: Vec<AuditEvidence>,
+    /// Whether the check is informational: shown, never counted in the score (the
+    /// Operations checks, as the C# `AuditCheck.IsInformational`). Absent in a report saved
+    /// before the field existed: it was then a scored check.
+    #[serde(default)]
+    pub is_informational: bool,
+}
+
+impl AuditCheck {
+    /// Whether the check counts in the score: not informational, and actually tested (a
+    /// skipped check tested nothing).
+    #[must_use]
+    pub fn is_scored(&self) -> bool {
+        !self.is_informational && self.status != AuditStatus::Skipped
+    }
 }
 
 /// A chapter grouping related controls under a single SecNumCloud domain.
@@ -172,31 +186,36 @@ pub struct AuditChapter {
 }
 
 impl AuditChapter {
-    /// Count of checks that passed.
+    /// Count of scored checks with `status`.
+    fn scored_count(&self, status: AuditStatus) -> usize {
+        self.checks
+            .iter()
+            .filter(|c| c.is_scored() && c.status == status)
+            .count()
+    }
+
+    /// Count of scored checks that passed.
     #[must_use]
     pub fn pass_count(&self) -> usize {
-        self.checks
-            .iter()
-            .filter(|c| c.status == AuditStatus::Pass)
-            .count()
+        self.scored_count(AuditStatus::Pass)
     }
 
-    /// Count of checks with warnings.
+    /// Count of scored checks with warnings.
     #[must_use]
     pub fn warn_count(&self) -> usize {
-        self.checks
-            .iter()
-            .filter(|c| c.status == AuditStatus::Warning)
-            .count()
+        self.scored_count(AuditStatus::Warning)
     }
 
-    /// Count of checks that failed.
+    /// Count of scored checks that failed.
     #[must_use]
     pub fn fail_count(&self) -> usize {
-        self.checks
-            .iter()
-            .filter(|c| c.status == AuditStatus::Fail)
-            .count()
+        self.scored_count(AuditStatus::Fail)
+    }
+
+    /// Count of scored checks that could not run.
+    #[must_use]
+    pub fn error_count(&self) -> usize {
+        self.scored_count(AuditStatus::Error)
     }
 }
 
@@ -238,15 +257,24 @@ impl AuditReport {
         self.chapters.iter().map(AuditChapter::fail_count).sum()
     }
 
-    /// Overall compliance score as an integer percentage (0..=100).
+    /// Total number of checks that could not run.
     #[must_use]
-    pub fn compliance_percent(&self) -> u32 {
-        let total = self.total_checks();
-        if total == 0 {
-            return 0;
+    pub fn total_error(&self) -> usize {
+        self.chapters.iter().map(AuditChapter::error_count).sum()
+    }
+
+    /// Overall compliance score as an integer percentage (0..=100) of the scored checks
+    /// that passed: skipped checks (nothing tested) and informational ones are left out,
+    /// so Pass over Pass, Warning, Fail and Error is the percentage. `None` when no check
+    /// counts: a run where nothing answered shows no score, never a red 0 % (C#
+    /// `AuditScore.Compute`).
+    #[must_use]
+    pub fn compliance_percent(&self) -> Option<u32> {
+        let scored = self.total_pass() + self.total_warn() + self.total_fail() + self.total_error();
+        if scored == 0 {
+            return None;
         }
-        let pass = self.total_pass();
-        ((pass as f64 / total as f64) * 100.0).round() as u32
+        Some(((self.total_pass() as f64 / scored as f64) * 100.0).round() as u32)
     }
 }
 
@@ -282,6 +310,11 @@ pub struct DiscoveredHost {
     pub ip_address: String,
     /// Open services discovered.
     pub services: Vec<DiscoveredService>,
+    /// Whether the host answered at all: a connection made, or refused (a refusal comes
+    /// from the host). A host that never answered tested nothing, so no port of it counts
+    /// as closed.
+    #[serde(default)]
+    pub reachable: bool,
 }
 
 // ── Constants & Knowledge Bases ──────────────────────────────────────
@@ -294,6 +327,341 @@ pub const TLS_PORTS: &[u16] = &[443, 8443, 636, 993, 995, 465, 990, 3269, 9443];
 
 /// Ports that typically serve HTTP/HTTPS traffic.
 pub const HTTP_PORTS: &[u16] = &[80, 443, 8080, 8443, 9443];
+
+/// Where the number stands in [`HtmlLabels::percent_label`].
+pub const PERCENT_PLACEHOLDER: &str = "{percent}";
+
+/// Signature algorithm names a certificate must not be signed with (SHA-1, MD5, MD2), in
+/// the friendly names .NET and sealvault give them.
+const WEAK_SIGNATURE_PARTS: [&str; 4] = ["sha1", "sha-1", "md5", "md2"];
+
+/// The dotted OIDs of the weak signature algorithms, for the names sealvault leaves as an OID:
+/// md2WithRSA, md5WithRSA, sha1WithRSA (PKCS#1 and OIW) and dsaWithSHA1.
+const WEAK_SIGNATURE_OIDS: [&str; 5] = [
+    "1.2.840.113549.1.1.2",
+    "1.2.840.113549.1.1.4",
+    "1.2.840.113549.1.1.5",
+    "1.3.14.3.2.29",
+    "1.2.840.10040.4.3",
+];
+
+/// Whether a certificate's signature algorithm is SHA-1, MD5 or MD2 (CRY-03 fails it).
+#[must_use]
+pub fn is_weak_signature_algorithm(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    WEAK_SIGNATURE_PARTS.iter().any(|part| lower.contains(part))
+        || WEAK_SIGNATURE_OIDS.contains(&lower.as_str())
+}
+
+/// The status of a check that looked at `total` endpoints, `tested` of which could be read
+/// and `findings` of which were bad (C# 120801): nothing tested is skipped, never passed; a
+/// finding fails; endpoints left unread without any finding is a warning, since the unread
+/// ones may hold the finding.
+#[must_use]
+pub fn endpoint_status(findings: usize, tested: usize, total: usize) -> AuditStatus {
+    if total == 0 || (tested == 0 && findings == 0) {
+        AuditStatus::Skipped
+    } else if findings > 0 {
+        AuditStatus::Fail
+    } else if tested < total {
+        AuditStatus::Warning
+    } else {
+        AuditStatus::Pass
+    }
+}
+
+// ── SSH host keys (CRY-04) ───────────────────────────────────────────
+
+/// The smallest RSA host key ANSSI accepts for SSH (C# `MinRsaHostKeyBits`).
+pub const MIN_RSA_HOST_KEY_BITS: u32 = 2048;
+
+/// The SSH port: an open service on it is checked as SSH whatever it announces.
+pub const SSH_PORT: u16 = 22;
+
+/// The start of an SSH identification banner (RFC 4253, section 4.2).
+const SSH_BANNER_PREFIX: &str = "SSH-";
+
+/// The host key algorithms the C# `SshServerAuditEngine` rates insecure: DSA and the SHA-1
+/// RSA signature, each with its certificate form. CRY-04 fails a server advertising one.
+const INSECURE_SSH_HOST_KEYS: [&str; 4] = [
+    "ssh-dss",
+    "ssh-dss-cert-v01@openssh.com",
+    "ssh-rsa",
+    "ssh-rsa-cert-v01@openssh.com",
+];
+
+/// Whether an open port is SSH: port 22, a service named `ssh`, or an SSH banner (C#
+/// `IsSshService`), so an SSH server on another port is checked too.
+#[must_use]
+pub fn is_ssh_service(service: &DiscoveredService) -> bool {
+    service.is_open
+        && (service.port == SSH_PORT
+            || service
+                .service_name
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case("ssh"))
+            || service
+                .banner
+                .as_deref()
+                .is_some_and(|banner| banner.starts_with(SSH_BANNER_PREFIX)))
+}
+
+/// Whether a host key algorithm name is an RSA one (`ssh-rsa`, `rsa-sha2-*`, certificates
+/// included), whose key size CRY-04 then reads.
+#[must_use]
+pub fn is_rsa_host_key_algorithm(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("ssh-rsa") || lower.starts_with("rsa-sha2-")
+}
+
+/// The advertised host key algorithms that are DSA or SHA-1 RSA, in the order the server
+/// lists them (C# `SshServerAuditEngine`, host key category, rating insecure).
+#[must_use]
+pub fn insecure_ssh_host_keys(advertised: &[String]) -> Vec<String> {
+    advertised
+        .iter()
+        .filter(|name| {
+            INSECURE_SSH_HOST_KEYS
+                .iter()
+                .any(|insecure| insecure.eq_ignore_ascii_case(name))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Whether an RSA host key of `bits` bits is under [`MIN_RSA_HOST_KEY_BITS`].
+#[must_use]
+pub const fn is_short_rsa_key(bits: u32) -> bool {
+    bits < MIN_RSA_HOST_KEY_BITS
+}
+
+/// What CRY-04 concludes about one SSH server it read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SshHostKeyVerdict {
+    /// A weak host key algorithm, or an RSA key under the minimum: a finding.
+    Weak,
+    /// An RSA host key whose size could not be read: the server is only partly checked.
+    SizeUnread,
+    /// Nothing weak, and no RSA key left unmeasured.
+    Strong,
+}
+
+/// The verdict on a server that advertised `host_keys`, whose RSA host key (if it has one)
+/// measured `rsa_bits` (`None` when it could not be read), as the C# does: a weak
+/// algorithm or a short key fails; an RSA key never measured is not a pass.
+#[must_use]
+pub fn ssh_host_key_verdict(host_keys: &[String], rsa_bits: Option<u32>) -> SshHostKeyVerdict {
+    let has_rsa = host_keys.iter().any(|name| is_rsa_host_key_algorithm(name));
+    if !insecure_ssh_host_keys(host_keys).is_empty() || rsa_bits.is_some_and(is_short_rsa_key) {
+        SshHostKeyVerdict::Weak
+    } else if has_rsa && rsa_bits.is_none() {
+        SshHostKeyVerdict::SizeUnread
+    } else {
+        SshHostKeyVerdict::Strong
+    }
+}
+
+// ── Subnet scope ─────────────────────────────────────────────────────
+
+/// The widest subnet the audit takes: a `/16`, 65,534 hosts (C# `MinScanPrefixLength`).
+pub const MIN_SCOPE_PREFIX: u32 = 16;
+
+/// The longest prefix: a `/32` is the one host (C# `MaxPrefixLength`).
+pub const MAX_SCOPE_PREFIX: u32 = 32;
+
+/// The prefix of a point-to-point link (RFC 3021): both addresses are hosts.
+const POINT_TO_POINT_PREFIX: u32 = 31;
+
+/// A swept range where more than this percentage of the addresses answered looks like a
+/// firewall answering for hosts that do not exist.
+pub const MOSTLY_ALIVE_PERCENT: usize = 90;
+
+/// A sweep of fewer addresses says nothing about the share that answered.
+pub const MIN_SWEEP_FOR_ALIVE_WARNING: usize = 16;
+
+/// Whether `alive` of `swept` addresses answering is suspicious (see [`MOSTLY_ALIVE_PERCENT`]).
+#[must_use]
+pub const fn mostly_alive(alive: usize, swept: usize) -> bool {
+    swept >= MIN_SWEEP_FOR_ALIVE_WARNING && alive * 100 > swept * MOSTLY_ALIVE_PERCENT
+}
+
+/// What is wrong with the scope typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeProblem {
+    /// A URL (`https://host/`): a scheme and a path, not a host.
+    Url,
+    /// An address with a zone id (`fe80::1%eth0`).
+    ZoneId,
+    /// A host with a port (`host:443`, `[::1]:443`): the ports are the audit's own.
+    HostPort,
+    /// A subnet that is not readable as an IPv4 address, slash and decimal prefix.
+    Subnet,
+    /// A readable IPv4 subnet whose prefix is outside `/16` to `/32`.
+    SubnetPrefix,
+    /// A readable IPv4 subnet of this computer, multicast or broadcast: no host to audit.
+    SubnetReserved,
+    /// Several subnets, or a subnet among hosts: a scope is host lines or exactly one subnet.
+    Mixed,
+}
+
+/// The scope read from the text typed: host lines, or exactly one subnet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedScope {
+    /// The host targets, one per line.
+    pub targets: Vec<String>,
+    /// The one subnet, when the scope is a subnet.
+    pub subnet: Option<String>,
+}
+
+/// An entry is a subnet candidate when it has no `://` and either its text before the first
+/// slash is an IPv4 address (so a mistyped `10.0.0.0/24/` or `10.0.0.0/` gets the subnet
+/// error), or the text after the last slash is a non-empty run of ASCII digits (C# view
+/// `IsSubnetCandidate`).
+fn is_subnet_candidate(entry: &str) -> bool {
+    if entry.contains("://") {
+        return false;
+    }
+    let Some((before, _)) = entry.split_once('/') else {
+        return false;
+    };
+    if before.parse::<std::net::Ipv4Addr>().is_ok() {
+        return true;
+    }
+    let suffix = entry.rsplit('/').next().unwrap_or_default();
+    !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// What is wrong with one host entry, in the order a mistake is most telling: a URL has
+/// slashes and a colon too, and a zone id sits after a colon.
+fn host_entry_problem(entry: &str) -> Option<ScopeProblem> {
+    if entry.contains("://") {
+        Some(ScopeProblem::Url)
+    } else if entry.contains('%') {
+        Some(ScopeProblem::ZoneId)
+    } else if entry.contains('/') || entry.contains('\\') {
+        Some(ScopeProblem::Url)
+    } else if entry.contains('[')
+        || entry.contains(']')
+        || (entry.contains(':') && entry.parse::<std::net::IpAddr>().is_err())
+    {
+        Some(ScopeProblem::HostPort)
+    } else {
+        None
+    }
+}
+
+/// Reads the scope text, one entry per line, `#` comments and blank lines left out (C# view
+/// `ParseScope`). A scope is host lines or exactly one readable subnet, never a mix: the
+/// first bad host entry is reported first, then an unreadable subnet, then a mixed scope.
+///
+/// # Errors
+///
+/// The [`ScopeProblem`] of the first thing wrong with the scope.
+pub fn parse_scope(raw: &str) -> Result<ParsedScope, ScopeProblem> {
+    let mut targets = Vec::new();
+    let mut subnets = Vec::new();
+    let mut bad_host = None;
+    for entry in raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        if entry.contains('%') || entry.contains('[') || entry.contains(']') {
+            bad_host = bad_host.or(host_entry_problem(entry));
+        } else if is_subnet_candidate(entry) {
+            subnets.push(entry);
+        } else if let Some(problem) = host_entry_problem(entry) {
+            bad_host = bad_host.or(Some(problem));
+        } else {
+            targets.push(entry.to_owned());
+        }
+    }
+    if let Some(problem) = bad_host {
+        return Err(problem);
+    }
+    for subnet in &subnets {
+        check_audit_subnet(subnet)?;
+    }
+    if subnets.len() > 1 || (subnets.len() == 1 && !targets.is_empty()) {
+        return Err(ScopeProblem::Mixed);
+    }
+    Ok(ParsedScope {
+        targets,
+        subnet: subnets.first().map(|subnet| (*subnet).to_owned()),
+    })
+}
+
+/// The hosts of an IPv4 subnet from `/16` to `/32` (C# `CartographyEngine.ParseCidr`): `/16`
+/// to `/30` give the usable hosts, network and broadcast left out; `/31` gives both
+/// addresses (RFC 3021); `/32` gives the one address. The address may be any of the
+/// subnet's, as the C# masks it.
+///
+/// `None` when the text is no IPv4 address, slash and decimal prefix (no sign, no space), or
+/// the prefix is outside `/16` to `/32`.
+#[must_use]
+pub fn expand_audit_subnet(cidr: &str) -> Option<Vec<std::net::Ipv4Addr>> {
+    check_audit_subnet(cidr).ok()
+}
+
+/// Like [`expand_audit_subnet`], with the reason a subnet is refused: [`ScopeProblem::Subnet`]
+/// when it is not readable, [`ScopeProblem::SubnetPrefix`] when the prefix is outside `/16` to
+/// `/32`, [`ScopeProblem::SubnetReserved`] when it is a range of this computer, multicast or
+/// broadcast.
+///
+/// # Errors
+///
+/// The [`ScopeProblem`] naming why the subnet is refused.
+pub fn check_audit_subnet(cidr: &str) -> Result<Vec<std::net::Ipv4Addr>, ScopeProblem> {
+    let (address, prefix) = cidr.trim().split_once('/').ok_or(ScopeProblem::Subnet)?;
+    let address: std::net::Ipv4Addr = address.parse().map_err(|_| ScopeProblem::Subnet)?;
+    if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ScopeProblem::Subnet);
+    }
+    let prefix: u32 = prefix.parse().map_err(|_| ScopeProblem::SubnetPrefix)?;
+    if !(MIN_SCOPE_PREFIX..=MAX_SCOPE_PREFIX).contains(&prefix) {
+        return Err(ScopeProblem::SubnetPrefix);
+    }
+    let ip = u32::from(address);
+    let mask = u32::MAX.checked_shl(MAX_SCOPE_PREFIX - prefix).unwrap_or(0);
+    // A range of this computer, of multicast or the broadcast address is no host to audit
+    // (the C# takes any address; the audit would sweep this computer's own loopback).
+    let network_address = std::net::Ipv4Addr::from(ip & mask);
+    if [address, network_address]
+        .iter()
+        .any(|a| a.is_unspecified() || a.is_loopback() || a.is_multicast() || a.is_broadcast())
+    {
+        return Err(ScopeProblem::SubnetReserved);
+    }
+    if prefix == MAX_SCOPE_PREFIX {
+        return Ok(vec![address]);
+    }
+    let network = ip & mask;
+    let broadcast = network | !mask;
+    if prefix == POINT_TO_POINT_PREFIX {
+        return Ok(vec![
+            std::net::Ipv4Addr::from(network),
+            std::net::Ipv4Addr::from(broadcast),
+        ]);
+    }
+    Ok((network + 1..broadcast)
+        .map(std::net::Ipv4Addr::from)
+        .collect())
+}
+
+/// The required security headers (see [`REQUIRED_SECURITY_HEADERS`]) a response lacks,
+/// whatever the case of the names it sends.
+#[must_use]
+pub fn missing_required_headers(headers: &[(String, String)]) -> Vec<String> {
+    REQUIRED_SECURITY_HEADERS
+        .iter()
+        .filter(|required| {
+            !headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(required))
+        })
+        .map(|required| (*required).to_owned())
+        .collect()
+}
 
 /// Substrings matching known weak or broken cipher suites.
 pub const WEAK_CIPHER_PATTERNS: &[&str] = &["RC4", "3DES", "DES_CBC", "NULL", "EXPORT", "anon"];
@@ -601,6 +969,7 @@ pub fn build_network_chapter(chapter_name: String, check_names: [String; 4]) -> 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "NET-02".to_string(),
@@ -609,6 +978,7 @@ pub fn build_network_chapter(chapter_name: String, check_names: [String; 4]) -> 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "NET-03".to_string(),
@@ -617,6 +987,7 @@ pub fn build_network_chapter(chapter_name: String, check_names: [String; 4]) -> 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "NET-04".to_string(),
@@ -625,6 +996,7 @@ pub fn build_network_chapter(chapter_name: String, check_names: [String; 4]) -> 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
         ],
     }
@@ -646,6 +1018,7 @@ pub fn build_crypto_chapter(chapter_name: String, check_names: [String; 4]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "CRY-02".to_string(),
@@ -654,6 +1027,7 @@ pub fn build_crypto_chapter(chapter_name: String, check_names: [String; 4]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "CRY-03".to_string(),
@@ -662,6 +1036,7 @@ pub fn build_crypto_chapter(chapter_name: String, check_names: [String; 4]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "CRY-04".to_string(),
@@ -670,6 +1045,7 @@ pub fn build_crypto_chapter(chapter_name: String, check_names: [String; 4]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
         ],
     }
@@ -691,6 +1067,7 @@ pub fn build_access_chapter(chapter_name: String, check_names: [String; 3]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "ACC-02".to_string(),
@@ -699,6 +1076,7 @@ pub fn build_access_chapter(chapter_name: String, check_names: [String; 3]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "ACC-03".to_string(),
@@ -707,6 +1085,7 @@ pub fn build_access_chapter(chapter_name: String, check_names: [String; 3]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
         ],
     }
@@ -728,6 +1107,7 @@ pub fn build_operations_chapter(chapter_name: String, check_names: [String; 4]) 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: true,
             },
             AuditCheck {
                 id: "OPS-02".to_string(),
@@ -736,6 +1116,7 @@ pub fn build_operations_chapter(chapter_name: String, check_names: [String; 4]) 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: true,
             },
             AuditCheck {
                 id: "OPS-03".to_string(),
@@ -744,6 +1125,7 @@ pub fn build_operations_chapter(chapter_name: String, check_names: [String; 4]) 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: true,
             },
             AuditCheck {
                 id: "OPS-04".to_string(),
@@ -752,6 +1134,7 @@ pub fn build_operations_chapter(chapter_name: String, check_names: [String; 4]) 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: true,
             },
         ],
     }
@@ -832,8 +1215,8 @@ fn append_csv_row(
 
 /// Localized text for the standalone HTML report, supplied by the UI so the document is
 /// written in the language the application currently shows (the `lang` attribute, the
-/// title and headings, the field labels), while machine codes such as `PASS`/`WARN`
-/// stay language-independent.
+/// title and headings, the field labels, the status badges as the C# report writes them),
+/// while the CSV keeps the machine codes `PASS`/`WARN`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HtmlLabels {
     /// BCP-47 language code for the document's `lang` attribute (e.g. "en", "fr", "es").
@@ -850,10 +1233,41 @@ pub struct HtmlLabels {
     pub warn_label: String,
     /// Label for the failing-count figure.
     pub fail_label: String,
+    /// Label for the count of checks that could not run.
+    pub error_label: String,
+    /// What is shown instead of a percentage when no check counts.
+    pub no_score_label: String,
+    /// How a percentage is written, `{percent}` standing for the number.
+    pub percent_label: String,
+    /// Word after a check's clause saying it is informational and not scored.
+    pub informational_label: String,
     /// Word preceding a check's SecNumCloud clause.
     pub clause_label: String,
     /// Footer attribution line.
     pub generated_by: String,
+    /// Badge text of a passing check (C# `AuditStatusPass`).
+    pub badge_pass: String,
+    /// Badge text of a warning check (C# `AuditStatusWarn`).
+    pub badge_warn: String,
+    /// Badge text of a failing check (C# `AuditStatusFail`).
+    pub badge_fail: String,
+    /// Badge text of a check that could not run (C# `AuditStatusError`).
+    pub badge_error: String,
+    /// Badge text of a skipped check (C# `AuditStatusSkip`).
+    pub badge_skip: String,
+}
+
+impl HtmlLabels {
+    /// The badge text shown for `status`; the machine code stays in the CSS class and the CSV.
+    fn badge(&self, status: AuditStatus) -> &str {
+        match status {
+            AuditStatus::Pass => &self.badge_pass,
+            AuditStatus::Warning => &self.badge_warn,
+            AuditStatus::Fail => &self.badge_fail,
+            AuditStatus::Error => &self.badge_error,
+            AuditStatus::Skipped => &self.badge_skip,
+        }
+    }
 }
 
 /// Generates a self-contained standalone HTML report for auditor presentation.
@@ -889,15 +1303,21 @@ pub fn build_html_export(report: &AuditReport, labels: &HtmlLabels) -> String {
     html.push_str("<div class=\"header\">\n");
     html.push_str(&format!("<h1>{}</h1>\n", escape_html(&labels.heading)));
     html.push_str(&format!(
-        "<p><strong>{}:</strong> {}% | <strong>{}:</strong> {} | <strong>{}:</strong> {} | <strong>{}:</strong> {}</p>\n",
+        "<p><strong>{}:</strong> {} | <strong>{}:</strong> {} | <strong>{}:</strong> {} | <strong>{}:</strong> {} | <strong>{}:</strong> {}</p>\n",
         escape_html(&labels.compliance_label),
-        report.compliance_percent(),
+        report.compliance_percent().map_or_else(
+            || escape_html(&labels.no_score_label),
+            |percent| escape_html(&labels.percent_label)
+                .replace(PERCENT_PLACEHOLDER, &percent.to_string())
+        ),
         escape_html(&labels.pass_label),
         report.total_pass(),
         escape_html(&labels.warn_label),
         report.total_warn(),
         escape_html(&labels.fail_label),
-        report.total_fail()
+        report.total_fail(),
+        escape_html(&labels.error_label),
+        report.total_error()
     ));
     html.push_str("</div>\n");
 
@@ -905,7 +1325,7 @@ pub fn build_html_export(report: &AuditReport, labels: &HtmlLabels) -> String {
     for ch in &report.chapters {
         html.push_str("<div class=\"chapter\">\n");
         html.push_str(&format!(
-            "<div class=\"chapter-header\"><span>{} ({})</span><span>{}: {} | {}: {} | {}: {}</span></div>\n",
+            "<div class=\"chapter-header\"><span>{} ({})</span><span>{}: {} | {}: {} | {}: {} | {}: {}</span></div>\n",
             escape_html(&ch.name),
             escape_html(&ch.secnumcloud_ref),
             escape_html(&labels.pass_label),
@@ -913,7 +1333,9 @@ pub fn build_html_export(report: &AuditReport, labels: &HtmlLabels) -> String {
             escape_html(&labels.warn_label),
             ch.warn_count(),
             escape_html(&labels.fail_label),
-            ch.fail_count()
+            ch.fail_count(),
+            escape_html(&labels.error_label),
+            ch.error_count()
         ));
 
         for check in &ch.checks {
@@ -926,14 +1348,20 @@ pub fn build_html_export(report: &AuditReport, labels: &HtmlLabels) -> String {
             };
 
             html.push_str("<div class=\"check\">\n");
+            let informational = if check.is_informational {
+                format!(" - {}", escape_html(&labels.informational_label))
+            } else {
+                String::new()
+            };
             html.push_str(&format!(
-                "<div><span class=\"badge {}\">{}</span> <strong>[{}] {}</strong> ({} {})</div>\n",
+                "<div><span class=\"badge {}\">{}</span> <strong>[{}] {}</strong> ({} {}{})</div>\n",
                 badge_cls,
-                check.status.code(),
+                escape_html(labels.badge(check.status)),
                 escape_html(&check.id),
                 escape_html(&check.name),
                 escape_html(&labels.clause_label),
-                escape_html(&check.secnumcloud_clause)
+                escape_html(&check.secnumcloud_clause),
+                informational
             ));
             if !check.summary.is_empty() {
                 html.push_str(&format!("<p>{}</p>\n", escape_html(&check.summary)));
@@ -1018,9 +1446,20 @@ mod tests {
         assert!(secure_openssh.is_empty());
     }
 
-    #[test]
-    fn compliance_calculation_reflects_pass_ratio() {
-        let mut report = AuditReport {
+    fn check(id: &str, status: AuditStatus, is_informational: bool) -> AuditCheck {
+        AuditCheck {
+            id: id.to_string(),
+            name: id.to_string(),
+            secnumcloud_clause: "9.1.2".to_string(),
+            status,
+            summary: String::new(),
+            evidence: vec![],
+            is_informational,
+        }
+    }
+
+    fn report_of(checks: Vec<AuditCheck>) -> AuditReport {
+        AuditReport {
             start_time: "2026-10-14T12:00:00Z".to_string(),
             end_time: "2026-10-14T12:02:00Z".to_string(),
             scope: AuditScope::default(),
@@ -1028,34 +1467,215 @@ mod tests {
                 id: "NET".to_string(),
                 name: "Network".to_string(),
                 secnumcloud_ref: "9.1".to_string(),
-                checks: vec![
-                    AuditCheck {
-                        id: "NET-01".to_string(),
-                        name: "Open ports".to_string(),
-                        secnumcloud_clause: "9.1.2".to_string(),
-                        status: AuditStatus::Pass,
-                        summary: "OK".to_string(),
-                        evidence: vec![],
-                    },
-                    AuditCheck {
-                        id: "NET-02".to_string(),
-                        name: "Unnecessary services".to_string(),
-                        secnumcloud_clause: "9.1.3".to_string(),
-                        status: AuditStatus::Fail,
-                        summary: "Non-standard port".to_string(),
-                        evidence: vec![],
-                    },
-                ],
+                checks,
             }],
-        };
+        }
+    }
+
+    #[test]
+    fn compliance_calculation_reflects_pass_ratio() {
+        let mut report = report_of(vec![
+            check("NET-01", AuditStatus::Pass, false),
+            check("NET-02", AuditStatus::Fail, false),
+        ]);
 
         assert_eq!(report.total_checks(), 2);
         assert_eq!(report.total_pass(), 1);
         assert_eq!(report.total_fail(), 1);
-        assert_eq!(report.compliance_percent(), 50);
+        assert_eq!(report.compliance_percent(), Some(50));
 
         report.chapters[0].checks[1].status = AuditStatus::Pass;
-        assert_eq!(report.compliance_percent(), 100);
+        assert_eq!(report.compliance_percent(), Some(100));
+    }
+
+    #[test]
+    fn the_score_leaves_out_skipped_and_informational_checks() {
+        // One pass among four checks of which one is skipped and one informational: the
+        // score is over the two that count, not over four.
+        let report = report_of(vec![
+            check("NET-01", AuditStatus::Pass, false),
+            check("NET-02", AuditStatus::Fail, false),
+            check("NET-03", AuditStatus::Skipped, false),
+            check("OPS-01", AuditStatus::Fail, true),
+        ]);
+        assert_eq!(report.compliance_percent(), Some(50));
+        assert_eq!(
+            report.total_fail(),
+            1,
+            "the informational fail is not counted"
+        );
+        assert_eq!(report.total_pass(), 1);
+    }
+
+    #[test]
+    fn an_audit_where_nothing_was_tested_has_no_score_not_zero() {
+        let report = report_of(vec![
+            check("NET-01", AuditStatus::Skipped, false),
+            check("OPS-01", AuditStatus::Pass, true),
+        ]);
+        assert_eq!(report.compliance_percent(), None);
+        assert_eq!(report_of(vec![]).compliance_percent(), None);
+    }
+
+    #[test]
+    fn an_error_counts_in_the_score_and_has_its_own_counter() {
+        let report = report_of(vec![
+            check("NET-01", AuditStatus::Pass, false),
+            check("NET-02", AuditStatus::Error, false),
+            check("NET-03", AuditStatus::Error, true),
+        ]);
+        assert_eq!(report.total_error(), 1);
+        assert_eq!(report.chapters[0].error_count(), 1);
+        assert_eq!(report.compliance_percent(), Some(50));
+    }
+
+    #[test]
+    fn the_operations_checks_are_informational() {
+        let chapter = build_operations_chapter(
+            "Ops".to_string(),
+            [
+                "a".to_string(),
+                "b".to_string(),
+                "c".to_string(),
+                "d".to_string(),
+            ],
+        );
+        assert!(chapter.checks.iter().all(|c| c.is_informational));
+        let crypto = build_crypto_chapter(
+            "Cry".to_string(),
+            [
+                "a".to_string(),
+                "b".to_string(),
+                "c".to_string(),
+                "d".to_string(),
+            ],
+        );
+        assert!(crypto.checks.iter().all(|c| !c.is_informational));
+    }
+
+    #[test]
+    fn a_report_saved_before_the_flag_existed_reads_as_scored() {
+        let json = r#"{"id":"NET-01","name":"n","secnumcloud_clause":"9","status":"Pass","summary":"","evidence":[]}"#;
+        let check: AuditCheck = serde_json::from_str(json).expect("an old check");
+        assert!(!check.is_informational);
+    }
+
+    #[test]
+    fn an_endpoint_check_never_passes_what_it_did_not_read() {
+        assert_eq!(endpoint_status(0, 0, 0), AuditStatus::Skipped);
+        assert_eq!(endpoint_status(0, 0, 3), AuditStatus::Skipped);
+        assert_eq!(endpoint_status(0, 2, 3), AuditStatus::Warning);
+        assert_eq!(endpoint_status(0, 3, 3), AuditStatus::Pass);
+        assert_eq!(endpoint_status(1, 2, 3), AuditStatus::Fail);
+        // A finding is certain whatever else was unread.
+        assert_eq!(endpoint_status(1, 1, 3), AuditStatus::Fail);
+    }
+
+    #[test]
+    fn required_headers_are_found_whatever_their_case() {
+        let headers = vec![
+            (
+                "strict-transport-security".to_owned(),
+                "max-age=1".to_owned(),
+            ),
+            ("X-FRAME-OPTIONS".to_owned(), "DENY".to_owned()),
+        ];
+        assert_eq!(
+            missing_required_headers(&headers),
+            vec!["Content-Security-Policy", "X-Content-Type-Options"]
+        );
+        assert_eq!(
+            missing_required_headers(&[]).len(),
+            REQUIRED_SECURITY_HEADERS.len()
+        );
+    }
+
+    #[test]
+    fn html_export_shows_errors_no_score_and_informational_checks() {
+        let report = report_of(vec![
+            check("OPS-01", AuditStatus::Skipped, true),
+            check("NET-01", AuditStatus::Error, false),
+        ]);
+        let mut report = report;
+        report.chapters[0].checks[1].status = AuditStatus::Skipped;
+        let labels = HtmlLabels {
+            lang: "en".to_string(),
+            document_title: "t".to_string(),
+            heading: "h".to_string(),
+            compliance_label: "Compliance".to_string(),
+            pass_label: "Pass".to_string(),
+            warn_label: "Warn".to_string(),
+            fail_label: "Fail".to_string(),
+            error_label: "Error".to_string(),
+            no_score_label: "No score".to_string(),
+            percent_label: "{percent} %".to_string(),
+            informational_label: "Informational".to_string(),
+            clause_label: "Clause".to_string(),
+            generated_by: "g".to_string(),
+            badge_pass: "PASS".to_string(),
+            badge_warn: "WARN".to_string(),
+            badge_fail: "FAIL".to_string(),
+            badge_error: "ERROR".to_string(),
+            badge_skip: "SKIP".to_string(),
+        };
+        let html = build_html_export(&report, &labels);
+        assert!(html.contains("<strong>Compliance:</strong> No score"));
+        assert!(html.contains("<strong>Error:</strong> 0"));
+        assert!(html.contains("(Clause 9.1.2 - Informational)"));
+        assert!(!html.contains("0%"));
+    }
+
+    #[test]
+    fn html_export_writes_the_percentage_with_the_label_pattern() {
+        let report = report_of(vec![
+            check("NET-01", AuditStatus::Pass, false),
+            check("NET-02", AuditStatus::Fail, false),
+        ]);
+        let labels = HtmlLabels {
+            lang: "en".to_string(),
+            document_title: "t".to_string(),
+            heading: "h".to_string(),
+            compliance_label: "Compliance".to_string(),
+            pass_label: "Pass".to_string(),
+            warn_label: "Warn".to_string(),
+            fail_label: "Fail".to_string(),
+            error_label: "Error".to_string(),
+            no_score_label: "No score".to_string(),
+            percent_label: "{percent} %".to_string(),
+            informational_label: "Informational".to_string(),
+            clause_label: "Clause".to_string(),
+            generated_by: "g".to_string(),
+            badge_pass: "PASS".to_string(),
+            badge_warn: "WARN".to_string(),
+            badge_fail: "FAIL".to_string(),
+            badge_error: "ERROR".to_string(),
+            badge_skip: "SKIP".to_string(),
+        };
+        let html = build_html_export(&report, &labels);
+        assert!(html.contains("<strong>Compliance:</strong> 50 %"));
+        assert!(!html.contains(PERCENT_PLACEHOLDER));
+    }
+
+    #[test]
+    fn sha1_md5_and_md2_signatures_are_weak() {
+        for weak in [
+            "sha1RSA",
+            "sha1ECDSA",
+            "md5RSA",
+            "SHA-1",
+            "1.2.840.113549.1.1.2",
+        ] {
+            assert!(is_weak_signature_algorithm(weak), "{weak}");
+        }
+        for fine in [
+            "sha256RSA",
+            "sha384ECDSA",
+            "Ed25519",
+            "RSASSA-PSS",
+            "1.2.840.113549.1.1.11",
+        ] {
+            assert!(!is_weak_signature_algorithm(fine), "{fine}");
+        }
     }
 
     #[test]
@@ -1079,6 +1699,7 @@ mod tests {
                         detail: "Port 22 open".to_string(),
                         raw_data: "OpenSSH 9.3".to_string(),
                     }],
+                    is_informational: false,
                 }],
             }],
         };
@@ -1105,6 +1726,7 @@ mod tests {
                     status: AuditStatus::Pass,
                     summary: "All clean".to_string(),
                     evidence: vec![],
+                    is_informational: false,
                 }],
             }],
         };
@@ -1117,8 +1739,17 @@ mod tests {
             pass_label: "Reussite".to_string(),
             warn_label: "Avertissement".to_string(),
             fail_label: "Echec".to_string(),
+            error_label: "Erreur".to_string(),
+            no_score_label: "Pas de score".to_string(),
+            percent_label: "{percent} %".to_string(),
+            informational_label: "Informatif".to_string(),
             clause_label: "Clause".to_string(),
             generated_by: "Genere par Heimdall".to_string(),
+            badge_pass: "REUSSI".to_string(),
+            badge_warn: "AVERT.".to_string(),
+            badge_fail: "ECHEC".to_string(),
+            badge_error: "ERREUR".to_string(),
+            badge_skip: "IGNORE".to_string(),
         };
         let html = build_html_export(&report, &labels);
         assert!(html.starts_with("<!DOCTYPE html>"));
@@ -1127,7 +1758,235 @@ mod tests {
         assert!(html.contains("SecNumCloud v3.2 - Rapport de conformite"));
         assert!(html.contains("Conformite"));
         assert!(html.contains("NET-01"));
-        // Status codes stay machine-readable regardless of language.
-        assert!(html.contains("PASS"));
+        // The badge shows the localized word (as the C# report), the CSS class keeps the code.
+        assert!(html.contains("<span class=\"badge badge-pass\">REUSSI</span>"));
+        assert!(!html.contains(">PASS<"));
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    fn service(port: u16, name: Option<&str>, banner: Option<&str>) -> DiscoveredService {
+        DiscoveredService {
+            port,
+            is_open: true,
+            service_name: name.map(str::to_owned),
+            banner: banner.map(str::to_owned),
+            cert_subject: None,
+            cert_expiry: None,
+            cert_expired: false,
+            cert_expires_soon: false,
+            cert_sig_algo: None,
+            cert_sans: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn dsa_and_sha1_rsa_host_keys_are_insecure() {
+        let advertised = names(&["ssh-ed25519", "SSH-DSS", "rsa-sha2-512", "ssh-rsa"]);
+        assert_eq!(
+            insecure_ssh_host_keys(&advertised),
+            names(&["SSH-DSS", "ssh-rsa"])
+        );
+        assert!(insecure_ssh_host_keys(&names(&["ssh-ed25519", "rsa-sha2-256"])).is_empty());
+    }
+
+    #[test]
+    fn the_ssh_host_key_verdict_follows_the_csharp_rule() {
+        let modern = names(&["rsa-sha2-512", "rsa-sha2-256", "ssh-ed25519"]);
+        assert_eq!(
+            ssh_host_key_verdict(&modern, Some(3072)),
+            SshHostKeyVerdict::Strong
+        );
+        assert_eq!(
+            ssh_host_key_verdict(&modern, Some(2048)),
+            SshHostKeyVerdict::Strong
+        );
+        assert_eq!(
+            ssh_host_key_verdict(&modern, Some(1024)),
+            SshHostKeyVerdict::Weak
+        );
+        assert_eq!(
+            ssh_host_key_verdict(&modern, None),
+            SshHostKeyVerdict::SizeUnread
+        );
+        assert_eq!(
+            ssh_host_key_verdict(&names(&["ssh-ed25519", "ssh-dss"]), None),
+            SshHostKeyVerdict::Weak
+        );
+        // No RSA key, nothing weak: there is no size to read.
+        assert_eq!(
+            ssh_host_key_verdict(&names(&["ssh-ed25519"]), None),
+            SshHostKeyVerdict::Strong
+        );
+    }
+
+    #[test]
+    fn an_ssh_service_is_found_by_port_name_or_banner() {
+        assert!(is_ssh_service(&service(22, None, None)));
+        assert!(is_ssh_service(&service(2222, Some("SSH"), None)));
+        assert!(is_ssh_service(&service(
+            2222,
+            None,
+            Some("SSH-2.0-OpenSSH_9.6")
+        )));
+        assert!(!is_ssh_service(&service(
+            8080,
+            Some("http"),
+            Some("HTTP/1.1 200 OK")
+        )));
+        let mut closed = service(22, None, None);
+        closed.is_open = false;
+        assert!(!is_ssh_service(&closed));
+    }
+
+    #[test]
+    fn a_subnet_expands_to_its_usable_hosts_within_the_caps() {
+        assert_eq!(
+            expand_audit_subnet("192.168.1.0/24").map(|h| h.len()),
+            Some(254)
+        );
+        assert_eq!(
+            expand_audit_subnet("10.0.0.0/16").map(|h| h.len()),
+            Some(65_534)
+        );
+        assert_eq!(expand_audit_subnet("10.0.0.0/30").map(|h| h.len()), Some(2));
+        // The address may be any of the subnet's: the network is masked.
+        let masked = expand_audit_subnet("192.168.1.77/29").expect("a /29");
+        assert_eq!(
+            masked.first().map(ToString::to_string).as_deref(),
+            Some("192.168.1.73")
+        );
+        assert_eq!(
+            masked.last().map(ToString::to_string).as_deref(),
+            Some("192.168.1.78")
+        );
+        // /31 is both addresses, /32 the one.
+        assert_eq!(
+            expand_audit_subnet("10.0.0.4/31")
+                .map(|h| h.iter().map(ToString::to_string).collect::<Vec<_>>()),
+            Some(names(&["10.0.0.4", "10.0.0.5"]))
+        );
+        assert_eq!(
+            expand_audit_subnet("192.168.1.10/32")
+                .map(|h| h.iter().map(ToString::to_string).collect::<Vec<_>>()),
+            Some(names(&["192.168.1.10"]))
+        );
+    }
+
+    #[test]
+    fn a_subnet_outside_the_caps_or_unreadable_expands_to_nothing() {
+        for bad in [
+            "10.0.0.0/15",
+            "10.0.0.0/8",
+            "10.0.0.0/0",
+            "192.168.1.0/33",
+            "192.168.1.0/99",
+            "not-a-subnet/24",
+            "fe80::/64",
+            "10.0.0.0/24/",
+            "10.0.0.0/ 24",
+            "10.0.0.0/+24",
+            "10.0.0.0/",
+            "10.0.0.0",
+            "0.0.0.0/24",
+            "127.0.0.1/32",
+            "127.0.5.0/24",
+            "224.0.0.0/24",
+            "239.1.2.3/32",
+            "255.255.255.255/32",
+        ] {
+            assert_eq!(expand_audit_subnet(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_range_where_nearly_everything_answers_is_suspicious() {
+        assert!(mostly_alive(250, 254));
+        assert!(!mostly_alive(228, 254), "exactly 90 percent is not more");
+        assert!(!mostly_alive(100, 254));
+        assert!(!mostly_alive(8, 8), "too few addresses to say");
+    }
+
+    #[test]
+    fn the_scope_is_host_lines_or_one_subnet() {
+        let hosts =
+            parse_scope("\n  \nhost-a.example.test\r\n# note\n2001:db8::1\n").expect("hosts");
+        assert_eq!(
+            hosts.targets,
+            names(&["host-a.example.test", "2001:db8::1"])
+        );
+        assert_eq!(hosts.subnet, None);
+
+        let subnet = parse_scope("192.168.1.10/32").expect("one host subnet");
+        assert!(subnet.targets.is_empty());
+        assert_eq!(subnet.subnet.as_deref(), Some("192.168.1.10/32"));
+    }
+
+    #[test]
+    fn a_bad_scope_gets_its_own_problem_in_a_fixed_order() {
+        for line in ["not-a-subnet/24", "fe80::/64", "10.0.0.0/24/", "10.0.0.0/"] {
+            assert_eq!(
+                parse_scope(line).unwrap_err(),
+                ScopeProblem::Subnet,
+                "{line}"
+            );
+        }
+        for line in ["192.168.1.0/99", "10.0.0.0/8", "10.0.0.0/15"] {
+            assert_eq!(
+                parse_scope(line).unwrap_err(),
+                ScopeProblem::SubnetPrefix,
+                "{line}"
+            );
+        }
+        for line in [
+            "127.0.0.0/24",
+            "127.0.0.1/32",
+            "0.0.0.0/24",
+            "224.0.0.0/24",
+            "255.255.255.255/32",
+        ] {
+            assert_eq!(
+                parse_scope(line).unwrap_err(),
+                ScopeProblem::SubnetReserved,
+                "{line}"
+            );
+        }
+        for line in [
+            "https://example.com/x",
+            "server.example.test/",
+            "\\\\server\\share",
+            "/",
+        ] {
+            assert_eq!(parse_scope(line).unwrap_err(), ScopeProblem::Url, "{line}");
+        }
+        for line in ["host:443", "[::1]:443", "[::1]"] {
+            assert_eq!(
+                parse_scope(line).unwrap_err(),
+                ScopeProblem::HostPort,
+                "{line}"
+            );
+        }
+        for line in ["fe80::1%12", "[fe80::1%eth0]"] {
+            assert_eq!(
+                parse_scope(line).unwrap_err(),
+                ScopeProblem::ZoneId,
+                "{line}"
+            );
+        }
+        // The target error comes before the mixed scope error.
+        assert_eq!(
+            parse_scope("192.168.1.0/24\nhttps://example.com/x").unwrap_err(),
+            ScopeProblem::Url
+        );
+        assert_eq!(
+            parse_scope("192.168.1.0/24\nserver.example.test").unwrap_err(),
+            ScopeProblem::Mixed
+        );
+        assert_eq!(
+            parse_scope("192.168.1.0/24\r\n192.168.2.0/24").unwrap_err(),
+            ScopeProblem::Mixed
+        );
     }
 }

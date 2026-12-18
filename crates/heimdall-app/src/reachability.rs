@@ -119,6 +119,9 @@ pub enum DownReason {
 pub enum Unchecked {
     /// It is reached through a gateway: whether this computer reaches it says nothing.
     BehindGateway,
+    /// It goes out through an outbound proxy: whether this computer reaches it says nothing,
+    /// and dialling it here would go round the proxy.
+    ThroughProxy,
     /// Its protocol has no address to dial: a local shell.
     NoPort,
     /// No host is filled in.

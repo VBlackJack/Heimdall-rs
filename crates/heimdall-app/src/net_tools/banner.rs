@@ -91,7 +91,7 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use tokio::io::AsyncWriteExt as _;
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpSocket};
 
     use super::*;
 
@@ -153,11 +153,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_closed_port_has_no_time_and_no_banner() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .await
+        // A port bound but never listened on refuses every connection and stays reserved to
+        // this socket. A port freed by dropping a listener could be handed to a listener of a
+        // test running in parallel, and the connection would then succeed (a time of 0 ms).
+        let reserved = TcpSocket::new_v4().expect("socket");
+        reserved
+            .bind((Ipv4Addr::LOCALHOST, 0).into())
             .expect("bind");
-        let port = listener.local_addr().expect("address").port();
-        drop(listener);
+        let port = reserved.local_addr().expect("address").port();
         let result = grab(
             &LOOPBACK,
             port,
@@ -166,5 +169,6 @@ mod tests {
         )
         .await;
         assert_eq!(result, BannerProbeResult::closed(port));
+        drop(reserved);
     }
 }

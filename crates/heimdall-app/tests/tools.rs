@@ -387,6 +387,7 @@ fn a_network_tool_would_inherit_the_selected_session_host() {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut app = app(dir.path());
@@ -600,6 +601,7 @@ fn ssh_declaring(
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 

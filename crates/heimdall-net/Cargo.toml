@@ -18,6 +18,8 @@ log.workspace = true
 # expose. "all" adds the getters the tests read back and pulls no further crate.
 socket2 = { version = "0.6.5", features = ["all"] }
 tokio.workspace = true
+# The proxy password's copies in the request buffers are wiped once sent.
+zeroize.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

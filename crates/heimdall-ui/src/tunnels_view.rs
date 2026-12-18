@@ -20,12 +20,16 @@
 
 use heimdall_app::tunnel::{
     LOCAL_PORT_MIN, PORT_MAX, REMOTE_PORT_MIN, SessionRoute, Tunnel, TunnelField, TunnelForm,
-    TunnelId, TunnelProblem,
+    TunnelId, TunnelProblem, TunnelStatus,
+};
+use heimdall_app::tunnel::{
+    RECONNECT_BASE_DELAY, RECONNECT_MAX_ATTEMPTS, RECONNECT_MAX_DELAY, ReconnectStop,
 };
 use heimdall_app::{Message as AppMessage, Notice, TunnelMessage, server_text};
 use heimdall_core::profile::{ProfileId, SshGateway, display_address};
 use iced::widget::{
-    Column, button, column, container, mouse_area, pick_list, row, rule, space, text, tooltip,
+    Column, button, checkbox, column, container, mouse_area, pick_list, row, rule, space, text,
+    tooltip,
 };
 use iced::{Alignment, Border, Element, Font, Length, Theme};
 
@@ -56,6 +60,10 @@ const DOT_SIDE: f32 = 7.0;
 const LABEL_WIDTH: f32 = 90.0;
 const LOCAL_WIDTH: f32 = 60.0;
 const PORT_WIDTH: f32 = 50.0;
+/// Widths of the Connections column, in the panel and on the page, and of the State column on
+/// the page: wide enough for "Reconnecting 5/5 in 32 s".
+const CONNECTIONS_WIDTH: f32 = 90.0;
+const STATE_WIDTH: f32 = 170.0;
 
 /// Width of the column holding a row's close button.
 const CLOSE_WIDTH: f32 = 28.0;
@@ -178,7 +186,19 @@ pub fn new_tunnel<'a>(
             fl!("ui-tunnel-label-label"),
             &form.label,
             TunnelField::Label,
-        ));
+        ))
+        .push(
+            checkbox(form.auto_reconnect)
+                .style(styles::checkbox)
+                .label(fl!("ui-tunnel-auto-reconnect-label"))
+                .on_toggle(|on| tunnel(TunnelMessage::AutoReconnect(on))),
+        )
+        .push(crate::dialog_parts::note(fl!(
+            "ui-tunnel-auto-reconnect-hint",
+            first = RECONNECT_BASE_DELAY.as_secs(),
+            last = RECONNECT_MAX_DELAY.as_secs(),
+            attempts = RECONNECT_MAX_ATTEMPTS
+        )));
     if let Some(problem) = problem {
         content = content.push(crate::dialog_parts::error(problem_text(problem)));
     }
@@ -489,7 +509,11 @@ fn route_row(route: &SessionRoute, started: bool) -> Element<'static, Message> {
         .collect::<Vec<_>>()
         .join(&fl!("ui-route-test-separator"));
     let line = row![
-        status_dot(route.interrupted),
+        status_dot(if route.interrupted {
+            TunnelStatus::Interrupted
+        } else {
+            TunnelStatus::Active
+        }),
         text_cell(gateways, Length::Fill),
         text_cell(server_text(&route.title), LABEL_WIDTH),
         styles::tip(
@@ -502,6 +526,8 @@ fn route_row(route: &SessionRoute, started: bool) -> Element<'static, Message> {
         text_cell(server_text(&route.remote.0), Length::Fill),
         cell(route.remote.1.to_string()).width(PORT_WIDTH),
     ]
+    .push(started.then(|| space().width(STATE_WIDTH)))
+    .push(space().width(CONNECTIONS_WIDTH))
     .push(started.then(|| cell(route.started_clock()).width(STARTED_WIDTH)))
     .push(space().width(CLOSE_WIDTH))
     .spacing(spacing::SM)
@@ -523,6 +549,8 @@ fn columns<'a>(started: bool) -> Element<'a, Message> {
         title(fl!("ui-tunnels-column-remote")).width(Length::Fill),
         title(fl!("ui-tunnels-column-port")).width(PORT_WIDTH),
     ]
+    .push(started.then(|| title(fl!("ui-tunnels-column-state")).width(STATE_WIDTH)))
+    .push(title(fl!("ui-tunnels-column-connections")).width(CONNECTIONS_WIDTH))
     .push(started.then(|| title(fl!("ui-tunnels-column-started")).width(STARTED_WIDTH)))
     .push(space().width(CLOSE_WIDTH))
     .spacing(spacing::SM)
@@ -534,9 +562,9 @@ fn columns<'a>(started: bool) -> Element<'a, Message> {
 /// of the C# grid, the row selected marked as a session selected in the tree.
 fn tunnel_row(open: &Tunnel, place: Place) -> Element<'_, Message> {
     let started = place.started();
-    let interrupted = open.interrupted;
+    let status = open.status(std::time::Instant::now());
     let line = row![
-        status_dot(interrupted),
+        status_dot(status),
         text_cell(server_text(&open.gateway_name), Length::Fill),
         text_cell(
             open.spec
@@ -550,6 +578,8 @@ fn tunnel_row(open: &Tunnel, place: Place) -> Element<'_, Message> {
         text_cell(server_text(&open.spec.remote_host), Length::Fill),
         cell(open.spec.remote_port.to_string()).width(PORT_WIDTH),
     ]
+    .push(started.then(|| text_cell(status_text(status), STATE_WIDTH)))
+    .push(cell(open.connections.total().to_string()).width(CONNECTIONS_WIDTH))
     .push(started.then(|| cell(open.started_clock()).width(STARTED_WIDTH)))
     .push(
         styles::tip(
@@ -583,37 +613,64 @@ fn tunnel_row(open: &Tunnel, place: Place) -> Element<'_, Message> {
     }
 }
 
+/// What a row says of its state, as the C# state column: active, interrupted, or reconnecting
+/// with its attempt and the wait before it.
+#[must_use]
+pub fn status_text(status: TunnelStatus) -> String {
+    match status {
+        TunnelStatus::Active => fl!("ui-tunnels-status-active"),
+        TunnelStatus::Interrupted => fl!("ui-tunnels-status-interrupted"),
+        TunnelStatus::Reconnecting {
+            attempt,
+            max,
+            wait: Some(seconds),
+        } => fl!(
+            "ui-tunnels-status-reconnecting-wait",
+            attempt = attempt,
+            max = max,
+            seconds = seconds
+        ),
+        TunnelStatus::Reconnecting {
+            attempt,
+            max,
+            wait: None,
+        } => fl!(
+            "ui-tunnels-status-reconnecting",
+            attempt = attempt,
+            max = max
+        ),
+    }
+}
+
 /// A row's health: a full green dot while the tunnel listens; an empty red ring once its
-/// gateway went, the C# "Interrupted", told apart by its shape as much as by its colour.
-fn status_dot<'a>(interrupted: bool) -> Element<'a, Message> {
+/// gateway went, the C# "Interrupted"; an empty amber ring while it opens again by itself,
+/// told apart by their shape as much as by their colour.
+fn status_dot<'a>(status: TunnelStatus) -> Element<'a, Message> {
     let dot = container(space().width(DOT_SIDE).height(DOT_SIDE)).style(move |theme: &Theme| {
         let palette = theme.extended_palette();
         let border = Border {
             radius: (DOT_SIDE / 2.0).into(),
             ..Border::default()
         };
-        if interrupted {
-            container::Style {
-                border: Border {
-                    color: palette.danger.base.color,
-                    width: RING_WIDTH,
-                    ..border
-                },
-                ..container::Style::default()
-            }
-        } else {
-            container::Style {
+        let ring = |color| container::Style {
+            border: Border {
+                color,
+                width: RING_WIDTH,
+                ..border
+            },
+            ..container::Style::default()
+        };
+        match status {
+            TunnelStatus::Interrupted => ring(palette.danger.base.color),
+            TunnelStatus::Reconnecting { .. } => ring(palette.warning.base.color),
+            TunnelStatus::Active => container::Style {
                 background: Some(palette.success.base.color.into()),
                 border,
                 ..container::Style::default()
-            }
+            },
         }
     });
-    let label = if interrupted {
-        fl!("ui-tunnels-status-interrupted")
-    } else {
-        fl!("ui-tunnels-status-active")
-    };
+    let label = status_text(status);
     styles::tip(
         dot,
         text(label).size(font_size::CAPTION),
@@ -651,6 +708,21 @@ pub fn notice_text(notice: &Notice) -> Option<String> {
             }
         }
         Notice::AllTunnelsClosed => fl!("ui-tunnels-all-closed"),
+        Notice::TunnelReconnected(port) => fl!("ui-tunnel-reconnected", port = (*port)),
+        Notice::TunnelReconnectStopped { port, reason } => match reason {
+            ReconnectStop::Failed(error) => fl!(
+                "ui-tunnel-reconnect-stopped",
+                port = (*port),
+                reason = texts::error(error)
+            ),
+            ReconnectStop::Exhausted => fl!(
+                "ui-tunnel-reconnect-exhausted",
+                port = (*port),
+                attempts = RECONNECT_MAX_ATTEMPTS
+            ),
+            ReconnectStop::HostKey => fl!("ui-tunnel-reconnect-host-key", port = (*port)),
+            ReconnectStop::NeedsSignIn => fl!("ui-tunnel-reconnect-needs-sign-in", port = (*port)),
+        },
         Notice::PortCopied(port) => fl!("ui-tunnel-port-copied", port = (*port)),
         _ => return None,
     })
@@ -669,6 +741,7 @@ mod tests {
             username: username.map(str::to_owned),
             key_path: None,
             parent: None,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         }
     }
 

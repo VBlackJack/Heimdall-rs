@@ -70,6 +70,7 @@ fn bastion() -> SshGateway {
         username: Some("jump".to_owned()),
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
