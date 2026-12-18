@@ -495,7 +495,19 @@ pub fn sidebar_matches(tool: ToolId, filter: &str) -> bool {
         return true;
     }
     let searchable = format!("{} {}", label(tool), tool.prefixes().join(" ")).to_lowercase();
-    searchable.contains(&filter)
+    text_finds(&searchable, &filter)
+}
+
+/// Whether the lower-cased `filter` finds the lower-cased `searchable` text: it is held as
+/// typed, or each typed word starts a word of the text, so that "mot de passe" finds "Mots de
+/// passe" (a plural or a longer form must not hide the tool).
+fn text_finds(searchable: &str, filter: &str) -> bool {
+    searchable.contains(filter)
+        || filter.split_whitespace().all(|typed| {
+            searchable
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|word| word.starts_with(typed))
+        })
 }
 
 /// Whether the Tools page's search `search` finds `tool`, as the C#
@@ -514,7 +526,7 @@ pub fn page_matches(tool: ToolId, search: &str) -> bool {
         description(tool)
     )
     .to_lowercase();
-    searchable.contains(&search)
+    text_finds(&searchable, &search)
 }
 
 /// A copy button of a tool, by what it copies.
@@ -2604,6 +2616,13 @@ fn results_card<'a>(rows: impl IntoIterator<Item = Element<'a, Message>>) -> Ele
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_typed_word_finds_a_longer_form_of_it_in_the_label() {
+        assert!(text_finds("generateur de mots de passe", "mot de passe"));
+        assert!(text_finds("generateur de mots de passe", "mots"));
+        assert!(!text_finds("generateur de mots de passe", "mot de pass x"));
+    }
+
     use super::*;
 
     /// A tab id the core made for a tool, the app returned to keep its folder alive.
