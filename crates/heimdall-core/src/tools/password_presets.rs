@@ -331,15 +331,16 @@ fn is_plain(bytes: &[u8]) -> bool {
 
 /// The bytes of the file at `path` without a byte order mark and the white space around
 /// them; `Err(NotFound)` for no file.
-fn read_trimmed(path: &Path) -> io::Result<Vec<u8>> {
-    let raw = fs::read(path)?;
+fn read_trimmed(path: &Path) -> io::Result<Zeroizing<Vec<u8>>> {
+    // Wiped when dropped: the plain shapes hold what the user typed.
+    let raw = Zeroizing::new(fs::read(path)?);
     let bom = BYTE_ORDER_MARK.to_string();
-    let raw = raw.strip_prefix(bom.as_bytes()).unwrap_or(&raw);
+    let raw_bytes = raw.strip_prefix(bom.as_bytes()).unwrap_or(&raw);
     // Only the plain shapes are text: a sealed file is binary, and its bytes are not trimmed.
-    if raw.starts_with(SEALED_FAMILY) {
-        return Ok(raw.to_vec());
+    if raw_bytes.starts_with(SEALED_FAMILY) {
+        return Ok(Zeroizing::new(raw_bytes.to_vec()));
     }
-    Ok(raw.trim_ascii().to_vec())
+    Ok(Zeroizing::new(raw_bytes.trim_ascii().to_vec()))
 }
 
 /// The store parsed from plain JSON `json`, in either shape.
@@ -447,6 +448,30 @@ pub fn save_with(
         PresetsSeal::Sealed(key) => private_file::write_private(path, &seal_bytes(key, &json)?),
         _ => private_file::write_private(path, &json),
     }
+}
+
+/// The extension added to a presets file that cannot be opened when it is moved aside.
+const UNREADABLE_SUFFIX: &str = ".unreadable";
+
+/// Moves the presets file at `path`, which cannot be opened, aside to the same name with
+/// `.unreadable` added (replacing an older one), so that the tool starts clean and the bytes
+/// are still there. Returns where it went.
+///
+/// # Errors
+///
+/// The rename's error; the file is then where it was.
+pub fn move_aside_unreadable(path: &Path) -> io::Result<PathBuf> {
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(UNREADABLE_SUFFIX);
+    let aside = PathBuf::from(aside);
+    // A rename does not replace a file on every system.
+    match fs::remove_file(&aside) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    fs::rename(path, &aside)?;
+    Ok(aside)
 }
 
 /// What [`seal_existing`] and [`unseal_existing`] did to the file.
@@ -661,6 +686,23 @@ mod tests {
         );
         assert!(save_with(&path, &sample_store(), &PresetsSeal::Locked).is_err());
         assert_eq!(fs::read(&path).expect("read"), before);
+    }
+
+    #[test]
+    fn an_unopenable_file_is_moved_aside_replacing_an_older_one() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = path_in(&dir);
+        fs::write(&path, b"HRP1 first").expect("written");
+        let aside = move_aside_unreadable(&path).expect("moved");
+        assert!(
+            aside
+                .to_string_lossy()
+                .ends_with("password-presets.json.unreadable")
+        );
+        assert_eq!(load(&path), PresetsLoad::Missing);
+        fs::write(&path, b"HRP1 second").expect("written");
+        move_aside_unreadable(&path).expect("moved again");
+        assert_eq!(fs::read(&aside).expect("read"), b"HRP1 second");
     }
 
     #[test]

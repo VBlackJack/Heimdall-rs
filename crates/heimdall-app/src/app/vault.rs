@@ -614,12 +614,36 @@ impl VaultState {
         }
     }
 
+    /// The presets file written back as plain JSON before the vault is removed; whether it
+    /// was rewritten. A file the vault's key does not open is moved aside, to
+    /// `password-presets.json.unreadable`, and logged: nothing can read it, and left in place
+    /// it would block the presets for good. An error of the rewrite is returned.
+    fn unseal_presets(&self, vault: &Vault) -> Result<bool, VaultProblem> {
+        let presets = password_presets::presets_path(&self.path);
+        match password_presets::unseal_existing(&presets, &vault.data_key()[..]) {
+            Ok(Converted::Done) => Ok(true),
+            Ok(Converted::Unchanged) => Ok(false),
+            Ok(Converted::Unreadable) => {
+                match password_presets::move_aside_unreadable(&presets) {
+                    Ok(aside) => log::warn!(
+                        "the saved password presets could not be opened: moved to {}",
+                        aside.display()
+                    ),
+                    Err(error) => log::warn!(
+                        "the saved password presets could not be opened, nor moved aside: {error}"
+                    ),
+                }
+                Ok(false)
+            }
+            Err(error) => Err(VaultProblem::System {
+                detail: error.to_string(),
+            }),
+        }
+    }
+
     /// The presets file sealed once a vault is made, so it is not left in the clear until
     /// the tool is next opened. Logged, not fatal: the tool seals it when it reads it.
-    fn seal_presets(&self) {
-        let Some(vault) = self.open.as_ref() else {
-            return;
-        };
+    fn seal_presets(&self, vault: &Vault) {
         let presets = password_presets::presets_path(&self.path);
         if let Err(error) = password_presets::seal_existing(&presets, &vault.data_key()[..]) {
             log::warn!("the saved password presets could not be sealed: {error}");
@@ -808,26 +832,6 @@ impl VaultState {
     /// system's store, then deletes the vault. On a failure the vault stays where passwords
     /// are, whole; trying again finishes.
     fn move_out(&mut self, vault: &Vault) -> Result<(), VaultProblem> {
-        // The Password Generator's presets go back to plain JSON while the key still opens
-        // them, as the C# store's reverse pass: a file left sealed would be unreadable once
-        // the vault is gone. Done first, and it is repeatable, so a later step failing and a
-        // retry lose nothing.
-        let presets = password_presets::presets_path(&self.path);
-        match password_presets::unseal_existing(&presets, &vault.data_key()[..]) {
-            Ok(Converted::Unreadable) => {
-                // Not the vault's own (sealed by another vault or damaged): it could not be
-                // read with it either, and removing the vault loses nothing more.
-                log::warn!(
-                    "the saved password presets could not be unsealed and were left as they are"
-                );
-            }
-            Ok(_) => {}
-            Err(error) => {
-                return Err(VaultProblem::System {
-                    detail: error.to_string(),
-                });
-            }
-        }
         // Copies of remembered passwords a past `move_in` could not delete: forgotten in the
         // vault since, they must not come back to life in the system's store.
         let stale: Vec<String> = super::shared_passwords::system_entry_names(self)
@@ -845,9 +849,20 @@ impl VaultState {
                 .remove(name)
                 .map_err(|detail| VaultProblem::System { detail })?;
         }
-        std::fs::remove_file(&self.path).map_err(|error| VaultProblem::System {
-            detail: error.to_string(),
-        })?;
+        // The Password Generator's presets go back to plain JSON while the key still opens
+        // them, as the C# store's reverse pass: a file left sealed would be unreadable once
+        // the vault is gone. As late as possible, so that a step before it failing never
+        // leaves plain text beside a vault; a write error here aborts the removal.
+        let presets_unsealed = self.unseal_presets(vault)?;
+        if let Err(error) = std::fs::remove_file(&self.path) {
+            // The vault stays: so does the seal.
+            if presets_unsealed {
+                self.seal_presets(vault);
+            }
+            return Err(VaultProblem::System {
+                detail: error.to_string(),
+            });
+        }
         self.remove_files();
         self.open = None;
         Ok(())
@@ -1209,8 +1224,11 @@ impl App {
                 VaultMode::Disable => self.vault.move_out(&vault),
             }
         });
-        if mode == VaultMode::Create && done.is_ok() {
-            self.vault.seal_presets();
+        if mode == VaultMode::Create
+            && done.is_ok()
+            && let Some(vault) = self.vault.open.as_ref()
+        {
+            self.vault.seal_presets(vault);
         }
         let done = self.count_unlock(mode, done);
         log_vault_outcome(mode, &done);

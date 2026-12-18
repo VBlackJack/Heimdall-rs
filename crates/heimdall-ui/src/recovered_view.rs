@@ -110,18 +110,32 @@ mod tests {
 
     use super::kept_text;
 
+    /// The `YYYY-MM-DD HH:MM` stamp in `text`, whatever the words around it.
+    fn stamp(text: &str) -> Option<String> {
+        let shape = b"dddd-dd-dd dd:dd";
+        text.as_bytes().windows(shape.len()).find_map(|window| {
+            window
+                .iter()
+                .zip(shape)
+                .all(|(byte, kind)| match kind {
+                    b'd' => byte.is_ascii_digit(),
+                    other => byte == other,
+                })
+                .then(|| String::from_utf8_lossy(window).into_owned())
+        })
+    }
+
     #[test]
-    fn the_date_a_copy_was_kept_is_local_and_not_the_raw_iso_instant() {
+    fn the_date_a_copy_was_kept_is_a_local_day_and_minute_not_an_iso_instant() {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_766_044_882);
         let shown = kept_text(at);
-        assert!(
-            shown.contains(&heimdall_app::local_date_time(at)),
+        // The stamp of the other lists of dates, whatever the language around it; the
+        // seconds and the zone of an ISO instant are not there.
+        assert_eq!(
+            stamp(&shown),
+            Some(heimdall_app::local_date_time(at)),
             "{shown}"
         );
-        assert!(
-            !shown.contains(&heimdall_core::utc::UtcTime::of(at).iso()),
-            "{shown}"
-        );
-        assert!(!shown.contains('T') && !shown.contains('Z'), "{shown}");
+        assert!(!shown.contains(":22") && !shown.contains('Z'), "{shown}");
     }
 }

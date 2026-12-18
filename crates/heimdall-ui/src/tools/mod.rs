@@ -1212,6 +1212,9 @@ pub struct ToolPanes {
     /// What the tool tabs just made were told of their context left to run, and what the
     /// tabs just closed left to finish.
     prefilled: Vec<Task<Message>>,
+    /// Where the vault stood when the panes were last told how their presets are kept: the
+    /// key is derived again only when it moves.
+    vault_seen: Option<heimdall_app::VaultStatus>,
 }
 
 impl ToolPanes {
@@ -1260,10 +1263,13 @@ impl ToolPanes {
             }
         }
         // The vault locked, unlocked, created or removed since: the presets file is kept as
-        // it says now.
-        for state in self.panes.values_mut() {
-            if let Pane::Password(pane) = &mut state.pane {
-                pane.set_seal(app.presets_seal());
+        // it says now. Only then is the key derived again.
+        let vault = app.vault_status();
+        if self.vault_seen.replace(vault) != Some(vault) {
+            for state in self.panes.values_mut() {
+                if let Pane::Password(pane) = &mut state.pane {
+                    pane.set_seal(app.presets_seal());
+                }
             }
         }
         // The gateways a network tool can be routed through, as the core lists them now.

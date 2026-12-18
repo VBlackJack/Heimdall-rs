@@ -585,6 +585,8 @@ pub struct PasswordGenerator {
     presets_unreadable: bool,
     /// How the presets file is kept now: plain, or sealed with the vault's key.
     seal: PresetsSeal,
+    /// A save was refused because the vault is closed: written once it opens.
+    pending_save: bool,
     random: SecureRandom,
     password: Zeroizing<String>,
     phonetic: Zeroizing<String>,
@@ -662,6 +664,7 @@ impl PasswordGenerator {
             store: None,
             presets_unreadable: false,
             seal,
+            pending_save: false,
             random: SecureRandom::new(),
             password: Zeroizing::default(),
             phonetic: Zeroizing::default(),
@@ -718,6 +721,9 @@ impl PasswordGenerator {
     pub fn set_seal(&mut self, seal: PresetsSeal) {
         let changed = !self.seal.same_kind(&seal);
         self.seal = seal;
+        if self.pending_save && !matches!(self.seal, PresetsSeal::Locked) {
+            self.save_store();
+        }
         if changed && self.presets_unreadable {
             self.store = None;
             self.presets_unreadable = false;
@@ -1676,6 +1682,12 @@ impl PasswordGenerator {
         if self.presets_unreadable {
             return;
         }
+        if matches!(self.seal, PresetsSeal::Locked) {
+            // Not lost: the store stays in memory and is written when the vault opens.
+            self.pending_save = true;
+            return;
+        }
+        self.pending_save = false;
         let _ = password_presets::save_with(&path, &store, &self.seal);
     }
 

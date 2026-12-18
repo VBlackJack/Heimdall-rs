@@ -25,7 +25,7 @@ use heimdall_app::{
     VaultTicket, open_vault,
 };
 use heimdall_core::tools::password_presets::{
-    self, PasswordGeneratorStore, PasswordPreset, PresetsLoad,
+    self, PasswordGeneratorStore, PasswordPreset, PresetsLoad, PresetsSeal,
 };
 use heimdall_ssh::{AgentSource, Secret};
 use heimdall_term::GridSize;
@@ -95,7 +95,7 @@ async fn the_presets_follow_the_master_password_from_plain_to_sealed_and_back() 
     unlock(&mut app, MASTER).await;
     assert_eq!(app.vault_status(), VaultStatus::Open);
     let bytes = std::fs::read(&path).expect("read");
-    assert!(!bytes.starts_with(b"{"), "sealed, not plain JSON");
+    assert!(bytes.starts_with(b"HRP1"), "sealed, not plain JSON");
     assert_eq!(
         password_presets::load_with(&path, &app.presets_seal()),
         PresetsLoad::Loaded(store())
@@ -135,4 +135,41 @@ async fn the_presets_follow_the_master_password_from_plain_to_sealed_and_back() 
     assert_eq!(app.vault_status(), VaultStatus::Missing);
     assert!(std::fs::read(&path).expect("read").starts_with(b"{"));
     assert_eq!(password_presets::load(&path), PresetsLoad::Loaded(store()));
+}
+
+#[tokio::test]
+async fn a_presets_file_the_vault_cannot_open_is_moved_aside_when_it_is_removed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = password_presets::presets_path(&dir.path().join("profiles.toml"));
+    let mut app = app(dir.path());
+    unlock(&mut app, MASTER).await;
+    // Sealed by another vault: it does not open with this one's key.
+    let foreign = [9_u8; 32];
+    password_presets::save_with(&path, &store(), &PresetsSeal::from_data_key(&foreign))
+        .expect("saved");
+    let bytes = std::fs::read(&path).expect("read");
+    assert_eq!(
+        password_presets::load_with(&path, &app.presets_seal()),
+        PresetsLoad::Unreadable
+    );
+
+    app.update(Message::DisableMasterPassword);
+    let effects = app.update(Message::SubmitVault {
+        password: Secret::new(MASTER.to_owned()),
+        new: None,
+        confirm: None,
+    });
+    run(&mut app, effects).await;
+    assert_eq!(
+        app.vault_status(),
+        VaultStatus::Missing,
+        "the removal is not blocked"
+    );
+    assert_eq!(
+        password_presets::load(&path),
+        PresetsLoad::Missing,
+        "presets work again"
+    );
+    let aside = path.with_file_name("password-presets.json.unreadable");
+    assert_eq!(std::fs::read(aside).expect("kept"), bytes);
 }
