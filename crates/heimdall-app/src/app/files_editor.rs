@@ -96,6 +96,7 @@ impl App {
                 }
                 Vec::new()
             }
+            FilesMessage::EditorReload { tab, id } => self.editor_reload(tab, id),
             FilesMessage::EditorClose { tab, id } => {
                 self.editor_close(tab, id);
                 Vec::new()
@@ -113,6 +114,7 @@ impl App {
         | FilesMessage::EditorRecovered { tab, id }
         | FilesMessage::EditorSave { tab, id, .. }
         | FilesMessage::EditorSaved { tab, id, .. }
+        | FilesMessage::EditorReload { tab, id }
         | FilesMessage::EditorClose { tab, id } = &mut message
             && let Some(found) = self.tabs.iter().find(|found| {
                 found
@@ -320,6 +322,35 @@ impl App {
             bytes,
             expected: (!overwrite).then_some(fingerprint),
         }]
+    }
+
+    /// Reload, as the C# conflict question's: the unsaved text is dropped, with the copy kept
+    /// sealed for it, and the server's file is read again into a new editor of the same
+    /// file. Only when a save found the file changed and none is under way: the text is
+    /// never dropped for any other reason. The C# says it in the editor, "Your unsaved edit
+    /// was replaced", and so does the notice left.
+    fn editor_reload(&mut self, tab: TabId, id: EditorId) -> Vec<Effect> {
+        // Another question on screen is answered first: never replaced.
+        if self.dialog.is_some() {
+            return Vec::new();
+        }
+        let Some(edit) = self.editor_mut(tab, id) else {
+            return Vec::new();
+        };
+        if edit.saving || edit.notice != Some(EditorNotice::ChangedOnServer) {
+            return Vec::new();
+        }
+        let (remote, name, from_open) = (edit.remote.clone(), edit.name.clone(), edit.from_open);
+        let effects = self.open_editor_at(tab, remote, name, from_open);
+        if effects.is_empty() {
+            // The session is gone: the text stays where it is, to be saved once connected.
+            return effects;
+        }
+        self.forget_draft(id);
+        if let Some(edit) = self.files_mut(tab).and_then(|files| files.editor.as_mut()) {
+            edit.notice = Some(EditorNotice::Reloaded);
+        }
+        effects
     }
 
     /// Closes the integrated editor: not while it saves, and asked first when its text is

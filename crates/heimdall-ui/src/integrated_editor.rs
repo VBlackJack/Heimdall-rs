@@ -50,6 +50,8 @@ pub enum EditorKey {
     Save,
     /// Save over the server's file, which changed since it was opened.
     Overwrite,
+    /// Drop the text and read the server's file again, which changed since it was opened.
+    Reload,
     /// Close.
     Close,
     /// Take the last edit back.
@@ -381,6 +383,7 @@ impl Editors {
                 }
                 effects
             }
+            EditorKey::Reload => app.update(files(FilesMessage::EditorReload { tab, id })),
             EditorKey::Close => app.update(files(FilesMessage::EditorClose { tab, id })),
             EditorKey::Undo | EditorKey::Redo => {
                 let was = buffer.history.is_dirty();
@@ -555,6 +558,13 @@ pub fn view<'a>(
                     .style(styles::danger)
                     .on_press(key(EditorKey::Overwrite)),
             );
+            // The C# conflict question's second answer: take the server's version.
+            line = line.push(
+                button(text(fl!("ui-editor-reload")).size(font_size::CAPTION))
+                    .padding(crate::tokens::BUTTON_COMPACT_PADDING)
+                    .style(styles::secondary)
+                    .on_press(key(EditorKey::Reload)),
+            );
         }
         page = page.push(line);
     }
@@ -592,6 +602,7 @@ fn notice(edit: &IntegratedEdit, connected: bool) -> Option<String> {
         EditorNotice::Latin1 => fl!("ui-editor-notice-latin1"),
         EditorNotice::Saved => fl!("ui-editor-notice-saved"),
         EditorNotice::ChangedOnServer => fl!("ui-editor-notice-changed"),
+        EditorNotice::Reloaded => fl!("ui-editor-notice-reloaded", name = edit.name.as_str()),
         EditorNotice::Unencodable(at) => fl!(
             "ui-editor-notice-unencodable",
             line = at.line,

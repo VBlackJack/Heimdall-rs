@@ -65,6 +65,9 @@ pub enum EditorNotice {
     Saved,
     /// The server's file changed since it was opened: not written over, unless asked.
     ChangedOnServer,
+    /// The server's file was read again after a save found it changed: the unsaved text was
+    /// replaced by the server's.
+    Reloaded,
     /// A character the file's encoding cannot store: nothing was saved.
     Unencodable(Unencodable),
     /// A save is still under way.

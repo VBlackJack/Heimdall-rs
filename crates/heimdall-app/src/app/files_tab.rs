@@ -319,6 +319,14 @@ pub enum FilesMessage {
         /// The text still differs from what was saved: edited during the save.
         dirty: bool,
     },
+    /// Drop the text of the integrated editor and read the server's file again, as the C#
+    /// conflict question's Reload: only offered once a save found the file changed.
+    EditorReload {
+        /// Tab.
+        tab: TabId,
+        /// The editor.
+        id: crate::ids::EditorId,
+    },
     /// Close the integrated editor; asked first when its text is not saved.
     EditorClose {
         /// Tab.
@@ -798,6 +806,7 @@ impl std::fmt::Debug for FilesMessage {
             Self::EditorSaved { tab, result, .. } => {
                 write!(f, "EditorSaved({}, {})", tab.value(), result.is_ok())
             }
+            Self::EditorReload { tab, .. } => write!(f, "EditorReload({})", tab.value()),
             Self::EditorClose { tab, .. } => write!(f, "EditorClose({})", tab.value()),
             Self::EditStarted { tab, result } => {
                 write!(f, "EditStarted({}, {})", tab.value(), result.is_ok())

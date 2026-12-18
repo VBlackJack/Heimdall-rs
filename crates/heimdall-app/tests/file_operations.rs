@@ -2217,6 +2217,75 @@ async fn a_save_goes_only_over_the_file_opened_and_says_how_it_went() {
 }
 
 #[tokio::test]
+async fn reload_drops_the_text_and_reads_the_changed_server_file_again() {
+    use heimdall_app::integrated_edit::EditorNotice;
+    use heimdall_app::text_codec::TextEncoding;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab, id) = editing_inside(dir.path(), TextEncoding::Utf8 { bom: false }).await;
+    let reload = |app: &mut App, tab, id| files(app, FilesMessage::EditorReload { tab, id });
+    files(
+        &mut app,
+        FilesMessage::EditorChanged {
+            tab,
+            id,
+            dirty: true,
+        },
+    );
+    assert!(
+        reload(&mut app, tab, id).is_empty(),
+        "only once a save found the file changed"
+    );
+    assert_eq!(open_editor(&app, tab).expect("kept").id, id);
+
+    let sent = files(
+        &mut app,
+        FilesMessage::EditorSave {
+            tab,
+            id,
+            text: "mine".to_owned(),
+            overwrite: false,
+        },
+    );
+    assert!(matches!(sent.as_slice(), [Effect::SaveEditor { .. }]));
+    assert!(
+        reload(&mut app, tab, id).is_empty(),
+        "not while a save is under way"
+    );
+    files(
+        &mut app,
+        FilesMessage::EditorSaved {
+            tab,
+            id,
+            result: Err(FilesError::ChangedOnServer),
+            dirty: true,
+        },
+    );
+    assert_eq!(
+        open_editor(&app, tab).and_then(|edit| edit.notice),
+        Some(EditorNotice::ChangedOnServer)
+    );
+
+    let read = reload(&mut app, tab, id);
+    let [Effect::OpenEditor { id: fresh, .. }] = read.as_slice() else {
+        panic!("{read:?}");
+    };
+    let edit = open_editor(&app, tab).expect("a new editor of the same file");
+    assert_ne!(
+        *fresh, id,
+        "a new editor: the old text goes with the old one"
+    );
+    assert_eq!(edit.id, *fresh);
+    assert_eq!(edit.name, "a.txt");
+    assert!(!edit.dirty && edit.opened.is_none(), "read first");
+    assert_eq!(edit.notice, Some(EditorNotice::Reloaded));
+    assert!(
+        reload(&mut app, tab, id).is_empty(),
+        "the old editor is gone: nothing is reloaded twice"
+    );
+}
+
+#[tokio::test]
 async fn text_not_saved_is_asked_about_before_it_is_lost() {
     use heimdall_app::text_codec::TextEncoding;
 
