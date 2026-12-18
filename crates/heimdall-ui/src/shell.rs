@@ -2646,6 +2646,8 @@ impl Shell {
         }
         if locked_out
             || self.app.tabs.iter().any(|tab| tab.retry.is_some())
+            // The tunnels' live counts and reconnection countdowns are read as they draw.
+            || self.app.tunnels.iter().any(|tunnel| !tunnel.interrupted || tunnel.reconnect.is_some())
             || self.app.undo_offer().is_some()
             || self.letterbox_shown(std::time::Instant::now())
         {
@@ -5629,6 +5631,14 @@ impl Shell {
             } => Task::perform(
                 tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)),
                 move |()| Message::App(AppMessage::AutoReconnect { tab, attempt }),
+            ),
+            Effect::TunnelRetryAt {
+                id,
+                attempt,
+                deadline,
+            } => Task::perform(
+                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)),
+                move |()| Message::App(AppMessage::Tunnel(TunnelMessage::RetryDue { id, attempt })),
             ),
             Effect::WakeAt {
                 tab,

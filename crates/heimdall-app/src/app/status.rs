@@ -143,6 +143,16 @@ pub enum Notice {
     },
     /// Every tunnel was closed.
     AllTunnelsClosed,
+    /// The tunnel on this local port is open again after its gateway connection dropped.
+    TunnelReconnected(u16),
+    /// The tunnel on this local port will not open again by itself: the reason, or none
+    /// when every attempt failed.
+    TunnelReconnectStopped {
+        /// Local port.
+        port: u16,
+        /// What stopped it, when it was no mere failure of an attempt.
+        error: Option<UiError>,
+    },
     /// A size typed in "Custom resolution" was not one.
     ResolutionInvalid,
     /// The session's size was kept as its profile's own.

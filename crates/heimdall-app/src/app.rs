@@ -2019,6 +2019,16 @@ pub enum Effect {
         /// When.
         deadline: Instant,
     },
+    /// Wake the core at `deadline` with [`TunnelMessage::RetryDue`]: the wait before a
+    /// reconnect attempt of tunnel `id` is over.
+    TunnelRetryAt {
+        /// Tunnel.
+        id: crate::tunnel::TunnelId,
+        /// The attempt that comes.
+        attempt: u32,
+        /// When.
+        deadline: Instant,
+    },
     /// Save the document of tool tab `.0`, as its close question's Save asks, then ask
     /// again to close it once written.
     SaveTool(TabId),
@@ -2210,6 +2220,9 @@ impl fmt::Debug for Effect {
             }
             Self::RetryAt { tab, attempt, .. } => {
                 write!(f, "RetryAt({}, {})", tab.value(), attempt.value())
+            }
+            Self::TunnelRetryAt { id, attempt, .. } => {
+                write!(f, "TunnelRetryAt({}, {attempt})", id.value())
             }
             Self::OpenWindow(key) => write!(f, "OpenWindow({})", key.value()),
             Self::CloseWindow(key) => write!(f, "CloseWindow({})", key.value()),
