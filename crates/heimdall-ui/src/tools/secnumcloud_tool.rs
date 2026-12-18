@@ -39,14 +39,18 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use heimdall_app::TabId;
-use heimdall_app::net_tools::connect_routed;
+use heimdall_app::net_tools::{connect_routed, http};
 use heimdall_app::tool_route::ToolRoute;
+use heimdall_core::tools::http_headers::HttpTarget;
 use heimdall_core::tools::secnumcloud::{
     AuditChapter, AuditDepth, AuditEvidence, AuditOptions, AuditReport, AuditScope, AuditStatus,
-    DiscoveredHost, DiscoveredService, HTTP_PORTS, HtmlLabels, REQUIRED_SECURITY_HEADERS,
-    STANDARD_PORTS, TLS_PORTS, build_access_chapter, build_crypto_chapter, build_csv_export,
-    build_html_export, build_network_chapter, build_operations_chapter, find_cves_for_software,
-    parse_banner,
+    DiscoveredHost, DiscoveredService, HTTP_PORTS, HtmlLabels, STANDARD_PORTS, TLS_PORTS,
+    build_access_chapter, build_crypto_chapter, build_csv_export, build_html_export,
+    build_network_chapter, build_operations_chapter, endpoint_status, find_cves_for_software,
+    is_weak_signature_algorithm, missing_required_headers, parse_banner,
+};
+use heimdall_core::tools::tls_audit::{
+    self, PROTOCOL_DEFINITIONS, TlsProbeStatus, TlsProtocol, TlsProtocolTestResult, WeakProbeResult,
 };
 use heimdall_ssh::socks::Opener;
 use heimdall_ssh::tool_route::ToolGateway;
@@ -55,10 +59,13 @@ use iced::widget::{
     checkbox, column, container, pick_list, progress_bar, row, scrollable, text, text_input,
 };
 use iced::{Alignment, Background, Border, Element, Length, Task, Theme};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::time::timeout;
 
 use super::file_export::FileExport;
+use super::tls_probe::{
+    probe_handshake_flight, probe_hello, probe_weak_suites, version_probe_suites,
+};
 use super::{CopySlot, ToolMessage, ToolPane, key_parts};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -67,6 +74,17 @@ use crate::tokens::{font_size, radius, spacing};
 
 /// Connection timeout for individual port probes in milliseconds.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long a port of the host inventory is given to accept or refuse a connection. Windows
+/// retries a connect to a closed port for about two seconds before it reports the refusal, so
+/// a shorter wait would take the refusal of a host that closes every port for silence and call
+/// the host unreachable.
+const PORT_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// A certificate expiring within this many days is a warning (the C# `cert_expires_soon`).
+const CERT_EXPIRES_SOON_DAYS: u64 = 30;
+
+/// Seconds in a day.
+const SECONDS_PER_DAY: u64 = 86_400;
 
 /// Height of the progress bar during scans.
 const PROGRESS_HEIGHT: f32 = 4.0;
@@ -212,10 +230,11 @@ impl SecNumCloudPane {
                     return Outcome::None;
                 }
 
-                // The scope takes individual hosts only. CIDR ranges are never expanded,
-                // so a slashed entry is refused instead of being probed as a literal host.
-                if scope_contains_cidr(&self.scope) {
-                    self.error = Some(fl!("ui-tool-secnumcloud-error-cidr"));
+                // The scope takes bare hosts only: a URL, an address with a zone id, a host
+                // with a port and a subnet are each refused with their own message instead of
+                // being probed as if they were a host name.
+                if let Some(problem) = scope_problem(&self.scope) {
+                    self.error = Some(problem.message());
                     return Outcome::None;
                 }
 
@@ -417,9 +436,12 @@ impl SecNumCloudPane {
                             .size(font_size::BODY)
                             .style(text::secondary)
                             .width(Length::Fill),
-                        text(format!("{:.0}%", fraction * 100.0))
-                            .size(font_size::BODY)
-                            .style(text::secondary),
+                        text(fl!(
+                            "ui-tool-secnumcloud-percent",
+                            percent = format!("{:.0}", fraction * 100.0)
+                        ))
+                        .size(font_size::BODY)
+                        .style(text::secondary),
                     ]
                     .align_y(Alignment::Center),
                     progress_bar(0.0..=1.0, *fraction)
@@ -458,12 +480,14 @@ impl SecNumCloudPane {
                 send(SecNumCloudMessage::ExportCsv),
             );
 
+            let compliance_str = compliance_text(report);
             let summary_str = fl!(
                 "ui-tool-secnumcloud-summary",
-                compliance = report.compliance_percent(),
+                compliance = compliance_str.as_str(),
                 pass = report.total_pass(),
                 warn = report.total_warn(),
-                fail = report.total_fail()
+                fail = report.total_fail(),
+                error = report.total_error()
             );
 
             let footer_row = row![
@@ -491,16 +515,16 @@ impl SecNumCloudPane {
     ) -> Element<'a, Message> {
         let compliance = report.compliance_percent();
 
-        let badge_color = if compliance >= 80 {
-            styles::success_text_color(theme)
-        } else if compliance >= 50 {
-            styles::warning_text_color(theme)
-        } else {
-            styles::error_text_color(theme)
+        // No scored check was tested: no score, in the neutral colour, never a red 0 %.
+        let badge_color = match compliance {
+            Some(percent) if percent >= 80 => styles::success_text_color(theme),
+            Some(percent) if percent >= 50 => styles::warning_text_color(theme),
+            Some(_) => styles::error_text_color(theme),
+            None => theme.extended_palette().secondary.base.color,
         };
 
         let badge_row = row![
-            text(format!("{compliance}%"))
+            text(compliance_text(report))
                 .size(font_size::HEADLINE)
                 .font(styles::SEMIBOLD)
                 .color(badge_color),
@@ -529,6 +553,14 @@ impl SecNumCloudPane {
                         "{}: {}",
                         fl!("ui-tool-secnumcloud-status-fail"),
                         report.total_fail()
+                    ))
+                    .size(font_size::BODY)
+                    .color(styles::error_text_color(theme)),
+                    text(" | ").size(font_size::BODY).style(text::secondary),
+                    text(format!(
+                        "{}: {}",
+                        fl!("ui-tool-secnumcloud-status-error"),
+                        report.total_error()
                     ))
                     .size(font_size::BODY)
                     .color(styles::error_text_color(theme)),
@@ -576,6 +608,13 @@ impl SecNumCloudPane {
                     "{}: {}",
                     fl!("ui-tool-secnumcloud-status-fail"),
                     ch.fail_count()
+                ))
+                .size(font_size::CAPTION)
+                .color(styles::error_text_color(theme)),
+                text(format!(
+                    "{}: {}",
+                    fl!("ui-tool-secnumcloud-status-error"),
+                    ch.error_count()
                 ))
                 .size(font_size::CAPTION)
                 .color(styles::error_text_color(theme)),
@@ -631,12 +670,9 @@ impl SecNumCloudPane {
                         .size(font_size::BODY)
                         .font(styles::SEMIBOLD)
                         .width(Length::Fill),
-                    text(fl!(
-                        "ui-tool-secnumcloud-clause",
-                        clause = check.secnumcloud_clause.as_str()
-                    ))
-                    .size(font_size::CAPTION)
-                    .style(text::secondary),
+                    text(clause_text(check))
+                        .size(font_size::CAPTION)
+                        .style(text::secondary),
                 ]
                 .spacing(spacing::SM)
                 .align_y(Alignment::Center);
@@ -684,6 +720,27 @@ impl SecNumCloudPane {
             .width(Length::Fill)
             .height(Length::Shrink);
         key_parts::card(column![scroll])
+    }
+}
+
+/// The headline of the report: the percentage, or that there is no score.
+fn compliance_text(report: &AuditReport) -> String {
+    report.compliance_percent().map_or_else(
+        || fl!("ui-tool-secnumcloud-no-score"),
+        |percent| fl!("ui-tool-secnumcloud-percent", percent = percent),
+    )
+}
+
+/// A check's clause, with that it is not scored when it is informational.
+fn clause_text(check: &heimdall_core::tools::secnumcloud::AuditCheck) -> String {
+    let clause = fl!(
+        "ui-tool-secnumcloud-clause",
+        clause = check.secnumcloud_clause.as_str()
+    );
+    if check.is_informational {
+        format!("{clause} - {}", fl!("ui-tool-secnumcloud-informational"))
+    } else {
+        clause
     }
 }
 
@@ -787,7 +844,8 @@ fn audit_stream(
                 fl!("ui-tool-secnumcloud-cry04-name"),
             ];
             let mut ch = build_crypto_chapter(chapter_name, check_names);
-            run_crypto_checks(&mut ch, &discovered_hosts).await;
+            let tls_services = inspect_tls_services(gateway, &discovered_hosts).await;
+            run_crypto_checks(&mut ch, &tls_services);
             chapters.push(ch);
         }
 
@@ -808,7 +866,7 @@ fn audit_stream(
                 fl!("ui-tool-secnumcloud-acc03-name"),
             ];
             let mut ch = build_access_chapter(chapter_name, check_names);
-            run_access_checks(&mut ch, &discovered_hosts).await;
+            run_access_checks(&mut ch, &discovered_hosts);
             chapters.push(ch);
         }
 
@@ -830,7 +888,7 @@ fn audit_stream(
                 fl!("ui-tool-secnumcloud-ops04-name"),
             ];
             let mut ch = build_operations_chapter(chapter_name, check_names);
-            run_operations_checks(&mut ch, &discovered_hosts).await;
+            run_operations_checks(&mut ch, &discovered_hosts);
             chapters.push(ch);
         }
 
@@ -870,14 +928,56 @@ fn parse_scope_targets(raw: &str) -> Vec<String> {
     targets
 }
 
-/// Whether any scope entry is a CIDR range (contains `/`). The tool probes individual
-/// hosts only and never expands a range, so such an entry is rejected rather than scanned
-/// as if `10.0.0.0/24` were a hostname.
-fn scope_contains_cidr(raw: &str) -> bool {
+/// What is wrong with an entry of the scope, which takes bare hosts and addresses only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScopeProblem {
+    /// A URL (`https://host/`): a scheme and a path, not a host.
+    Url,
+    /// An address with a zone id (`fe80::1%eth0`).
+    ZoneId,
+    /// A subnet or a path (a slash): ranges are never expanded.
+    Subnet,
+    /// A host with a port (`host:443`, `[::1]:443`): the ports are the audit's own.
+    HostPort,
+}
+
+impl ScopeProblem {
+    /// The message shown for the problem.
+    fn message(self) -> String {
+        match self {
+            Self::Url => fl!("ui-tool-secnumcloud-error-url"),
+            Self::ZoneId => fl!("ui-tool-secnumcloud-error-zone"),
+            Self::Subnet => fl!("ui-tool-secnumcloud-error-cidr"),
+            Self::HostPort => fl!("ui-tool-secnumcloud-error-port"),
+        }
+    }
+}
+
+/// The first problem of the scope's entries, comments and blank lines left out.
+fn scope_problem(raw: &str) -> Option<ScopeProblem> {
     raw.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .any(|line| line.contains('/'))
+        .find_map(entry_problem)
+}
+
+/// What is wrong with one entry, in the order a mistake is most telling: a URL has slashes
+/// and a colon too, and a zone id sits after a colon.
+fn entry_problem(entry: &str) -> Option<ScopeProblem> {
+    if entry.contains("://") {
+        Some(ScopeProblem::Url)
+    } else if entry.contains('%') {
+        Some(ScopeProblem::ZoneId)
+    } else if entry.contains('/') || entry.contains('\\') {
+        Some(ScopeProblem::Subnet)
+    } else if entry.contains('[')
+        || entry.contains(']')
+        || (entry.contains(':') && entry.parse::<std::net::IpAddr>().is_err())
+    {
+        Some(ScopeProblem::HostPort)
+    } else {
+        None
+    }
 }
 
 /// A local timestamp for the audit's start and end, formatted like the C# `DateTime.Now`.
@@ -898,6 +998,13 @@ fn html_labels() -> HtmlLabels {
         pass_label: fl!("ui-tool-secnumcloud-status-pass"),
         warn_label: fl!("ui-tool-secnumcloud-status-warn"),
         fail_label: fl!("ui-tool-secnumcloud-status-fail"),
+        error_label: fl!("ui-tool-secnumcloud-status-error"),
+        no_score_label: fl!("ui-tool-secnumcloud-no-score"),
+        percent_label: fl!(
+            "ui-tool-secnumcloud-percent",
+            percent = heimdall_core::tools::secnumcloud::PERCENT_PLACEHOLDER
+        ),
+        informational_label: fl!("ui-tool-secnumcloud-informational"),
         clause_label: fl!("ui-tool-secnumcloud-html-clause"),
         generated_by: fl!("ui-tool-secnumcloud-html-generated-by"),
     }
@@ -908,9 +1015,22 @@ async fn probe_host<O: Opener>(gateway: Option<&ToolGateway<O>>, host: &str) -> 
         21, 22, 23, 25, 53, 80, 161, 443, 445, 1433, 3306, 3389, 5432, 6379, 8080, 8443,
     ];
     let mut services = Vec::new();
+    // A direct refusal comes from the host, so a host that refuses every port is there. Through
+    // a gateway a refusal is ambiguous (the gateway refuses onward connections the same way),
+    // so only an accepted connection proves the host answered. A host that answers nothing at
+    // all is unreachable and tested nothing.
+    let mut reachable = false;
 
     for &port in probe_ports {
-        if let Ok(mut stream) = connect_routed(gateway, host, port, PROBE_TIMEOUT).await {
+        let connected = connect_routed(gateway, host, port, PORT_CONNECT_TIMEOUT).await;
+        if gateway.is_none()
+            && let Err(error) = &connected
+            && error.kind() == std::io::ErrorKind::ConnectionRefused
+        {
+            reachable = true;
+        }
+        if let Ok(mut stream) = connected {
+            reachable = true;
             let mut banner = None;
             let mut buf = [0u8; 256];
             if let Ok(Ok(n)) = timeout(Duration::from_millis(500), stream.read(&mut buf)).await {
@@ -937,6 +1057,7 @@ async fn probe_host<O: Opener>(gateway: Option<&ToolGateway<O>>, host: &str) -> 
     DiscoveredHost {
         ip_address: host.to_string(),
         services,
+        reachable,
     }
 }
 
@@ -971,8 +1092,11 @@ async fn run_network_checks<O: Opener>(
     gateway: Option<&ToolGateway<O>>,
 ) {
     let unknown = fl!("ui-tool-secnumcloud-unknown");
+    let reached = hosts.iter().filter(|h| h.reachable).count();
+    let unreachable = hosts.len() - reached;
 
-    // NET-01: Open ports inventory
+    // NET-01: Open ports inventory. A target that answered nothing tested nothing: a warning
+    // when some did not answer, skipped when none did, never a pass.
     if let Some(c) = chapter.checks.get_mut(0) {
         let mut total_open = 0;
         for host in hosts {
@@ -990,13 +1114,33 @@ async fn run_network_checks<O: Opener>(
                     raw_data: String::new(),
                 });
             }
+            if !host.reachable {
+                c.evidence.push(AuditEvidence {
+                    host: host.ip_address.clone(),
+                    detail: fl!("ui-tool-secnumcloud-net01-unreachable"),
+                    raw_data: String::new(),
+                });
+            }
         }
-        c.status = AuditStatus::Pass;
-        c.summary = fl!(
-            "ui-tool-secnumcloud-net01-summary",
-            open = total_open,
-            hosts = hosts.len()
-        );
+        if reached == 0 {
+            c.status = AuditStatus::Skipped;
+            c.summary = fl!("ui-tool-secnumcloud-no-answer");
+        } else if unreachable > 0 {
+            c.status = AuditStatus::Warning;
+            c.summary = fl!(
+                "ui-tool-secnumcloud-net01-partial",
+                reached = reached,
+                hosts = hosts.len(),
+                open = total_open
+            );
+        } else {
+            c.status = AuditStatus::Pass;
+            c.summary = fl!(
+                "ui-tool-secnumcloud-net01-summary",
+                open = total_open,
+                hosts = hosts.len()
+            );
+        }
     }
 
     // NET-02: Unnecessary services
@@ -1021,7 +1165,10 @@ async fn run_network_checks<O: Opener>(
                 });
             }
         }
-        if non_standard_count == 0 {
+        if reached == 0 {
+            c.status = AuditStatus::Skipped;
+            c.summary = fl!("ui-tool-secnumcloud-no-answer");
+        } else if non_standard_count == 0 {
             c.status = AuditStatus::Pass;
             c.summary = fl!("ui-tool-secnumcloud-net02-pass");
         } else {
@@ -1030,10 +1177,12 @@ async fn run_network_checks<O: Opener>(
         }
     }
 
-    // NET-03: HTTP security headers
+    // NET-03: HTTP security headers. An answer that is no HTTP is not read, and an endpoint
+    // not read is never a pass.
     if let Some(c) = chapter.checks.get_mut(2) {
         let mut missing_count = 0;
-        let mut checked_count = 0;
+        let mut read_count = 0;
+        let mut total_count = 0;
 
         for host in hosts {
             for svc in host
@@ -1041,55 +1190,72 @@ async fn run_network_checks<O: Opener>(
                 .iter()
                 .filter(|s| s.is_open && HTTP_PORTS.contains(&s.port))
             {
-                checked_count += 1;
-                let missing = fetch_missing_headers(gateway, &host.ip_address, svc.port).await;
-                if !missing.is_empty() {
-                    missing_count += 1;
-                    let headers = missing.join(", ");
-                    c.evidence.push(AuditEvidence {
+                total_count += 1;
+                match read_web_headers(gateway, &host.ip_address, svc.port).await {
+                    WebRead::Headers(missing) => {
+                        read_count += 1;
+                        if !missing.is_empty() {
+                            missing_count += 1;
+                            let headers = missing.join(", ");
+                            c.evidence.push(AuditEvidence {
+                                host: host.ip_address.clone(),
+                                detail: fl!(
+                                    "ui-tool-secnumcloud-net03-evidence",
+                                    port = svc.port,
+                                    headers = headers.as_str()
+                                ),
+                                raw_data: String::new(),
+                            });
+                        }
+                    }
+                    WebRead::NotRead => c.evidence.push(AuditEvidence {
                         host: host.ip_address.clone(),
-                        detail: fl!(
-                            "ui-tool-secnumcloud-net03-evidence",
-                            port = svc.port,
-                            headers = headers.as_str()
-                        ),
+                        detail: fl!("ui-tool-secnumcloud-net03-unread", port = svc.port),
                         raw_data: String::new(),
-                    });
+                    }),
                 }
             }
         }
 
-        if checked_count == 0 {
-            c.status = AuditStatus::Skipped;
-            c.summary = fl!("ui-tool-secnumcloud-net03-skipped");
-        } else if missing_count == 0 {
-            c.status = AuditStatus::Pass;
-            c.summary = fl!("ui-tool-secnumcloud-net03-pass", count = checked_count);
-        } else {
-            c.status = AuditStatus::Fail;
-            c.summary = fl!(
+        c.status = endpoint_status(missing_count, read_count, total_count);
+        c.summary = match c.status {
+            _ if total_count == 0 => fl!("ui-tool-secnumcloud-net03-skipped"),
+            AuditStatus::Skipped => fl!("ui-tool-secnumcloud-not-read", total = total_count),
+            AuditStatus::Fail => fl!(
                 "ui-tool-secnumcloud-net03-fail",
                 missing = missing_count,
-                checked = checked_count
-            );
-        }
+                checked = read_count
+            ),
+            AuditStatus::Warning => fl!(
+                "ui-tool-secnumcloud-partial",
+                tested = read_count,
+                unread = total_count.saturating_sub(read_count),
+                total = total_count
+            ),
+            _ => fl!("ui-tool-secnumcloud-net03-pass", count = read_count),
+        };
     }
 
     // NET-04: Network segmentation
     if let Some(c) = chapter.checks.get_mut(3) {
         let mut subnets = HashSet::new();
-        for host in hosts {
+        for host in hosts.iter().filter(|h| h.reachable) {
             let parts: Vec<&str> = host.ip_address.split('.').collect();
             if parts.len() == 4 {
                 subnets.insert(format!("{}.{}.{}.0/24", parts[0], parts[1], parts[2]));
             }
         }
-        c.status = if subnets.len() > 1 {
-            AuditStatus::Pass
+        if reached == 0 {
+            c.status = AuditStatus::Skipped;
+            c.summary = fl!("ui-tool-secnumcloud-no-answer");
         } else {
-            AuditStatus::Warning
-        };
-        c.summary = fl!("ui-tool-secnumcloud-net04-summary", count = subnets.len());
+            c.status = if subnets.len() > 1 {
+                AuditStatus::Pass
+            } else {
+                AuditStatus::Warning
+            };
+            c.summary = fl!("ui-tool-secnumcloud-net04-summary", count = subnets.len());
+        }
     }
 }
 
@@ -1109,135 +1275,435 @@ fn format_port_list(services: &[&DiscoveredService], unknown: &str) -> String {
         .join(", ")
 }
 
-async fn fetch_missing_headers<O: Opener>(
+/// What a web port said to a request for its security headers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WebRead {
+    /// An HTTP answer was read: the required headers it lacks.
+    Headers(Vec<String>),
+    /// No HTTP answer was read: silent, not HTTP, or the connection failed.
+    NotRead,
+}
+
+/// The security headers `host:port` lacks. A TLS port is asked over TLS, as the HTTP headers
+/// tool does, never with a plain request a TLS server cannot read; an answer counts only when
+/// it starts with `HTTP/`, so a banner or a TLS alert is "not read", never "every header
+/// missing". With a `gateway` the connection is a channel it opens, never one from here.
+async fn read_web_headers<O: Opener>(
     gateway: Option<&ToolGateway<O>>,
     host: &str,
     port: u16,
-) -> Vec<String> {
-    let mut missing = Vec::new();
-    if let Ok(mut stream) = connect_routed(gateway, host, port, PROBE_TIMEOUT).await {
-        let req = format!("HEAD / HTTP/1.0\r\nHost: {host}\r\n\r\n");
-        let _ = stream.write_all(req.as_bytes()).await;
-        let mut buf = [0u8; 1024];
-        if let Ok(Ok(n)) = timeout(PROBE_TIMEOUT, stream.read(&mut buf)).await {
-            let resp = String::from_utf8_lossy(&buf[..n]);
-            for header in REQUIRED_SECURITY_HEADERS {
-                if !resp.contains(header) {
-                    missing.push((*header).to_string());
-                }
-            }
+) -> WebRead {
+    let target = HttpTarget {
+        https: TLS_PORTS.contains(&port),
+        host: host.to_owned(),
+        port,
+        path: "/".to_owned(),
+    };
+    let fetched = match gateway {
+        Some(gateway) => http::fetch_via(&target, gateway).await,
+        None => http::fetch(&target).await,
+    };
+    match fetched {
+        Ok(fetch)
+            if fetch
+                .info
+                .header_section
+                .starts_with(HTTP_STATUS_LINE_PREFIX) =>
+        {
+            WebRead::Headers(missing_required_headers(&fetch.info.headers))
         }
+        _ => WebRead::NotRead,
     }
-    missing
 }
 
-async fn run_crypto_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHost]) {
-    // CRY-01: TLS protocol versions
-    if let Some(c) = chapter.checks.get_mut(0) {
-        let tls_svcs: Vec<_> = hosts
+/// What the first line of an HTTP response starts with.
+const HTTP_STATUS_LINE_PREFIX: &str = "HTTP/";
+
+/// What the TLS probes found on one TLS endpoint: the protocols spoken, the weak suites
+/// accepted, and the certificate. Read once and shared by CRY-01, CRY-02 and CRY-03.
+#[derive(Debug, Clone)]
+struct TlsService {
+    host: String,
+    port: u16,
+    /// The five versions, SSL 3.0 to TLS 1.3, each supported, not supported or not tested.
+    protocols: Vec<TlsProtocolTestResult>,
+    /// The weak suites offered at `weak_protocol`; `None` when no version up to TLS 1.2 is
+    /// spoken, so there was nothing to offer them to.
+    weak: Option<WeakProbeResult>,
+    /// The certificate, when the server's flight could be read.
+    certificate: Option<sealvault::cert::CertificateSummary>,
+}
+
+impl TlsService {
+    /// The versions SSL 3.0, TLS 1.0 and TLS 1.1 the server speaks.
+    fn weak_versions(&self) -> Vec<&str> {
+        self.protocols
             .iter()
-            .flat_map(|h| {
-                h.services
+            .filter(|p| p.rating != tls_audit::TlsProtocolRating::Strong && p.supported())
+            .map(|p| p.name.as_str())
+            .collect()
+    }
+
+    /// Whether CRY-01 could say something: a weak version was seen, or none of the weak
+    /// versions is left untested.
+    fn protocols_tested(&self) -> bool {
+        !self.weak_versions().is_empty()
+            || self
+                .protocols
+                .iter()
+                .filter(|p| p.rating != tls_audit::TlsProtocolRating::Strong)
+                .all(|p| p.status != TlsProbeStatus::NotTested)
+                && self.protocols.iter().any(TlsProtocolTestResult::supported)
+    }
+
+    /// The weak suites accepted, by name.
+    fn weak_suites(&self) -> Vec<&'static str> {
+        self.weak
+            .as_ref()
+            .map(|weak| {
+                weak.accepted
                     .iter()
-                    .filter(|s| s.is_open && TLS_PORTS.contains(&s.port))
+                    .filter_map(|id| tls_audit::weak_suite_name(*id))
+                    .collect()
             })
-            .collect();
-        if tls_svcs.is_empty() {
-            c.status = AuditStatus::Skipped;
-            c.summary = fl!("ui-tool-secnumcloud-cry01-skipped");
-        } else {
-            c.status = AuditStatus::Pass;
-            c.summary = fl!("ui-tool-secnumcloud-cry01-pass", count = tls_svcs.len());
+            .unwrap_or_default()
+    }
+
+    /// Whether TLS 1.3 is supported and SSL 3.0 to TLS 1.2 are all refused, for certain.
+    fn only_tls13(&self) -> bool {
+        let status_of = |protocol: TlsProtocol| {
+            self.protocols
+                .iter()
+                .find(|result| result.name == protocol.name())
+                .map(|result| result.status)
+        };
+        status_of(TlsProtocol::Tls13) == Some(TlsProbeStatus::Supported)
+            && [
+                TlsProtocol::Ssl3,
+                TlsProtocol::Tls10,
+                TlsProtocol::Tls11,
+                TlsProtocol::Tls12,
+            ]
+            .into_iter()
+            .all(|protocol| status_of(protocol) == Some(TlsProbeStatus::NotSupported))
+    }
+
+    /// Whether CRY-02 could say something: a weak suite was seen, the offer ran to its end,
+    /// or the server speaks only TLS 1.3 (no weak suite exists there).
+    fn suites_tested(&self) -> bool {
+        if !self.weak_suites().is_empty() {
+            return true;
         }
-    }
-
-    // CRY-02: Weak cipher suites
-    if let Some(c) = chapter.checks.get_mut(1) {
-        c.status = AuditStatus::Pass;
-        c.summary = fl!("ui-tool-secnumcloud-cry02-pass");
-    }
-
-    // CRY-03: Certificate validity
-    if let Some(c) = chapter.checks.get_mut(2) {
-        c.status = AuditStatus::Pass;
-        c.summary = fl!("ui-tool-secnumcloud-cry03-pass");
-    }
-
-    // CRY-04: SSH key strength
-    if let Some(c) = chapter.checks.get_mut(3) {
-        let mut weak_ssh = 0;
-        let mut checked_ssh = 0;
-        for host in hosts {
-            for svc in host.services.iter().filter(|s| s.is_open && s.port == 22) {
-                checked_ssh += 1;
-                if let Some(b) = &svc.banner {
-                    if b.to_ascii_lowercase().contains("dsa") || b.contains("ssh-dss") {
-                        weak_ssh += 1;
-                        c.evidence.push(AuditEvidence {
-                            host: host.ip_address.clone(),
-                            detail: fl!("ui-tool-secnumcloud-cry04-evidence"),
-                            raw_data: b.clone(),
-                        });
-                    }
-                }
-            }
-        }
-        if checked_ssh == 0 {
-            c.status = AuditStatus::Skipped;
-            c.summary = fl!("ui-tool-secnumcloud-cry04-skipped");
-        } else if weak_ssh > 0 {
-            c.status = AuditStatus::Fail;
-            c.summary = fl!(
-                "ui-tool-secnumcloud-cry04-fail",
-                weak = weak_ssh,
-                checked = checked_ssh
-            );
-        } else {
-            c.status = AuditStatus::Pass;
-            c.summary = fl!("ui-tool-secnumcloud-cry04-pass", checked = checked_ssh);
+        match &self.weak {
+            Some(weak) => weak.completed,
+            // No weak probe ran: no version up to TLS 1.2 was seen speaking. Only a server
+            // seen speaking TLS 1.3 and refusing every older version has no weak suite.
+            None => self.only_tls13(),
         }
     }
 }
 
-async fn run_access_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHost]) {
-    // ACC-01: Default credentials
+/// Probes every open TLS endpoint of the reachable hosts once: its versions, its weak
+/// suites at the highest version up to TLS 1.2, and its certificate.
+async fn inspect_tls_services<O: Opener>(
+    gateway: Option<&ToolGateway<O>>,
+    hosts: &[DiscoveredHost],
+) -> Vec<TlsService> {
+    let mut services = Vec::new();
+    for host in hosts {
+        for svc in host
+            .services
+            .iter()
+            .filter(|s| s.is_open && TLS_PORTS.contains(&s.port))
+        {
+            services.push(inspect_tls_service(gateway, &host.ip_address, svc.port).await);
+        }
+    }
+    services
+}
+
+/// The TLS facts of `host:port`, from hand-built hellos sent through `gateway` when there is
+/// one.
+async fn inspect_tls_service<O: Opener>(
+    gateway: Option<&ToolGateway<O>>,
+    host: &str,
+    port: u16,
+) -> TlsService {
+    let mut outcomes = Vec::with_capacity(PROTOCOL_DEFINITIONS.len());
+    for protocol in PROTOCOL_DEFINITIONS {
+        let probe = probe_hello(
+            gateway,
+            host,
+            port,
+            protocol,
+            version_probe_suites(protocol),
+            PROBE_TIMEOUT,
+        )
+        .await;
+        outcomes.push(probe.outcome);
+    }
+    // The verdicts are read once all are made: a reset is a refusal only when the host has
+    // answered another probe.
+    let protocols: Vec<TlsProtocolTestResult> = PROTOCOL_DEFINITIONS
+        .iter()
+        .zip(tls_audit::classify_outcomes(&outcomes))
+        .map(|(protocol, status)| TlsProtocolTestResult {
+            name: protocol.name().to_owned(),
+            status,
+            rating: protocol.rating(),
+        })
+        .collect();
+
+    let weak = match tls_audit::highest_weak_probe_protocol(&protocols) {
+        Some(protocol) => {
+            Some(probe_weak_suites(gateway, host, port, protocol, PROBE_TIMEOUT).await)
+        }
+        None => None,
+    };
+
+    let hello = tls_audit::build_client_hello(
+        TlsProtocol::Tls12,
+        host,
+        &super::tls_probe::TLS12_VERSION_SUITES,
+    );
+    let certificate = match probe_handshake_flight(gateway, host, port, &hello, PROBE_TIMEOUT).await
+    {
+        Ok(Some(flight)) => tls_audit::extract_certificate_from_handshake(&flight)
+            .and_then(|der| sealvault::cert::inspect(&der)),
+        _ => None,
+    };
+
+    TlsService {
+        host: host.to_owned(),
+        port,
+        protocols,
+        weak,
+        certificate,
+    }
+}
+
+/// Seconds since the Unix epoch.
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn run_crypto_checks(chapter: &mut AuditChapter, tls_services: &[TlsService]) {
+    let total = tls_services.len();
+
+    // CRY-01: TLS protocol versions, really offered: SSL 3.0, TLS 1.0 and TLS 1.1 are asked for
+    // with our own hello, so this computer's TLS stack cannot hide them.
     if let Some(c) = chapter.checks.get_mut(0) {
-        c.status = AuditStatus::Pass;
-        c.summary = fl!("ui-tool-secnumcloud-acc01-pass");
+        let mut tested = 0;
+        let mut findings = 0;
+        for svc in tls_services {
+            let weak = svc.weak_versions();
+            if !weak.is_empty() {
+                findings += 1;
+                let joined = weak.join(", ");
+                c.evidence.push(AuditEvidence {
+                    host: svc.host.clone(),
+                    detail: fl!(
+                        "ui-tool-secnumcloud-cry01-evidence",
+                        port = svc.port,
+                        versions = joined.as_str()
+                    ),
+                    raw_data: String::new(),
+                });
+            }
+            if svc.protocols_tested() {
+                tested += 1;
+            } else {
+                c.evidence.push(unread_evidence(svc));
+            }
+        }
+        c.status = endpoint_status(findings, tested, total);
+        c.summary = match c.status {
+            _ if total == 0 => fl!("ui-tool-secnumcloud-cry01-skipped"),
+            AuditStatus::Skipped => fl!("ui-tool-secnumcloud-not-read", total = total),
+            AuditStatus::Fail => fl!("ui-tool-secnumcloud-cry01-fail", count = findings),
+            AuditStatus::Warning => fl!(
+                "ui-tool-secnumcloud-partial",
+                tested = tested,
+                unread = total.saturating_sub(tested),
+                total = total
+            ),
+            _ => fl!("ui-tool-secnumcloud-cry01-pass", count = tested),
+        };
     }
 
-    // ACC-02: SMB signing
+    // CRY-02: Weak cipher suites, offered in repeated multi-suite hellos.
     if let Some(c) = chapter.checks.get_mut(1) {
-        let smb_svcs: Vec<_> = hosts
+        let mut tested = 0;
+        let mut findings = 0;
+        for svc in tls_services {
+            let weak = svc.weak_suites();
+            if !weak.is_empty() {
+                findings += 1;
+                let joined = weak.join(", ");
+                c.evidence.push(AuditEvidence {
+                    host: svc.host.clone(),
+                    detail: fl!(
+                        "ui-tool-secnumcloud-cry02-evidence",
+                        port = svc.port,
+                        suites = joined.as_str()
+                    ),
+                    raw_data: String::new(),
+                });
+            }
+            if svc.suites_tested() {
+                tested += 1;
+            } else {
+                c.evidence.push(unread_evidence(svc));
+            }
+        }
+        c.status = endpoint_status(findings, tested, total);
+        c.summary = match c.status {
+            _ if total == 0 => fl!("ui-tool-secnumcloud-cry02-skipped"),
+            AuditStatus::Skipped => fl!("ui-tool-secnumcloud-not-read", total = total),
+            AuditStatus::Fail => fl!("ui-tool-secnumcloud-cry02-fail", count = findings),
+            AuditStatus::Warning => fl!(
+                "ui-tool-secnumcloud-partial",
+                tested = tested,
+                unread = total.saturating_sub(tested),
+                total = total
+            ),
+            _ => fl!("ui-tool-secnumcloud-cry02-ok", count = tested),
+        };
+    }
+
+    // CRY-03: Certificate, from the certificate itself: expired, or signed with MD2, MD5 or
+    // SHA-1, fails; expiring within `CERT_EXPIRES_SOON_DAYS` days warns. A certificate that could not be read is not tested.
+    if let Some(c) = chapter.checks.get_mut(2) {
+        let now = now_unix();
+        let soon_limit = now + CERT_EXPIRES_SOON_DAYS * SECONDS_PER_DAY;
+        let mut tested = 0;
+        let mut findings = 0;
+        let mut expiring = 0;
+        for svc in tls_services {
+            let Some(cert) = &svc.certificate else {
+                c.evidence.push(unread_evidence(svc));
+                continue;
+            };
+            tested += 1;
+            if is_weak_signature_algorithm(&cert.signature_algorithm) {
+                findings += 1;
+                c.evidence.push(AuditEvidence {
+                    host: svc.host.clone(),
+                    detail: fl!(
+                        "ui-tool-secnumcloud-cry03-evidence-signature",
+                        port = svc.port,
+                        algorithm = cert.signature_algorithm.as_str()
+                    ),
+                    raw_data: cert.subject.clone(),
+                });
+            }
+            if cert.not_after_unix < now {
+                findings += 1;
+                c.evidence.push(AuditEvidence {
+                    host: svc.host.clone(),
+                    detail: fl!(
+                        "ui-tool-secnumcloud-cry03-evidence-expired",
+                        port = svc.port,
+                        date = cert.not_after.as_str()
+                    ),
+                    raw_data: cert.subject.clone(),
+                });
+            } else if cert.not_after_unix < soon_limit {
+                expiring += 1;
+                c.evidence.push(AuditEvidence {
+                    host: svc.host.clone(),
+                    detail: fl!(
+                        "ui-tool-secnumcloud-cry03-evidence-soon",
+                        port = svc.port,
+                        date = cert.not_after.as_str()
+                    ),
+                    raw_data: cert.subject.clone(),
+                });
+            }
+        }
+        c.status = endpoint_status(findings, tested, total);
+        if c.status == AuditStatus::Pass && expiring > 0 {
+            c.status = AuditStatus::Warning;
+        }
+        c.summary = match c.status {
+            _ if total == 0 => fl!("ui-tool-secnumcloud-cry01-skipped"),
+            AuditStatus::Skipped => fl!("ui-tool-secnumcloud-not-read", total = total),
+            AuditStatus::Fail => fl!("ui-tool-secnumcloud-cry03-fail", count = findings),
+            AuditStatus::Warning if expiring > 0 => {
+                fl!(
+                    "ui-tool-secnumcloud-cry03-warn-soon",
+                    count = expiring,
+                    days = CERT_EXPIRES_SOON_DAYS
+                )
+            }
+            AuditStatus::Warning => fl!(
+                "ui-tool-secnumcloud-partial",
+                tested = tested,
+                unread = total.saturating_sub(tested),
+                total = total
+            ),
+            _ => fl!("ui-tool-secnumcloud-cry03-pass", count = tested),
+        };
+    }
+
+    // CRY-04: SSH key strength. The key exchange is not probed yet, and an SSH banner never
+    // names a key algorithm, so nothing is known: skipped, never a pass.
+    if let Some(c) = chapter.checks.get_mut(3) {
+        c.status = AuditStatus::Skipped;
+        c.summary = fl!("ui-tool-secnumcloud-cry04-not-tested");
+    }
+}
+
+/// The evidence line of an endpoint a check could not read.
+fn unread_evidence(svc: &TlsService) -> AuditEvidence {
+    AuditEvidence {
+        host: svc.host.clone(),
+        detail: fl!("ui-tool-secnumcloud-tls-unread", port = svc.port),
+        raw_data: String::new(),
+    }
+}
+
+fn run_access_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHost]) {
+    // ACC-01: Default credentials. Never tried by design, as the Default Credential Scanner
+    // is the tool that logs in: skipped, never a pass nothing tested.
+    if let Some(c) = chapter.checks.get_mut(0) {
+        c.status = AuditStatus::Skipped;
+        c.summary = fl!("ui-tool-secnumcloud-acc01-skipped");
+    }
+
+    // ACC-02: SMB signing. No SMB negotiation is made here: what is found is listed, not
+    // judged.
+    if let Some(c) = chapter.checks.get_mut(1) {
+        let found = hosts
             .iter()
             .flat_map(|h| h.services.iter().filter(|s| s.is_open && s.port == 445))
-            .collect();
-        if smb_svcs.is_empty() {
-            c.status = AuditStatus::Skipped;
-            c.summary = fl!("ui-tool-secnumcloud-acc02-skipped");
+            .count();
+        c.status = AuditStatus::Skipped;
+        c.summary = if found == 0 {
+            fl!("ui-tool-secnumcloud-acc02-skipped")
         } else {
-            c.status = AuditStatus::Pass;
-            c.summary = fl!("ui-tool-secnumcloud-acc02-pass", count = smb_svcs.len());
-        }
+            fl!("ui-tool-secnumcloud-acc02-not-tested", count = found)
+        };
     }
 
-    // ACC-03: SNMP community strings
+    // ACC-03: SNMP community strings. No SNMP request is sent over UDP here.
     if let Some(c) = chapter.checks.get_mut(2) {
-        let snmp_svcs: Vec<_> = hosts
+        let found = hosts
             .iter()
             .flat_map(|h| h.services.iter().filter(|s| s.is_open && s.port == 161))
-            .collect();
-        if snmp_svcs.is_empty() {
-            c.status = AuditStatus::Skipped;
-            c.summary = fl!("ui-tool-secnumcloud-acc03-skipped");
+            .count();
+        c.status = AuditStatus::Skipped;
+        c.summary = if found == 0 {
+            fl!("ui-tool-secnumcloud-acc03-skipped")
         } else {
-            c.status = AuditStatus::Pass;
-            c.summary = fl!("ui-tool-secnumcloud-acc03-pass");
-        }
+            fl!("ui-tool-secnumcloud-acc03-not-tested", count = found)
+        };
     }
 }
 
-async fn run_operations_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHost]) {
+fn run_operations_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHost]) {
     let unknown = fl!("ui-tool-secnumcloud-unknown");
 
     // OPS-01: SPF/DKIM/DMARC records
@@ -1255,9 +1721,11 @@ async fn run_operations_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHo
     // OPS-03: Known CVE detection
     if let Some(c) = chapter.checks.get_mut(2) {
         let mut matched_cves = 0;
+        let mut checked_banners = 0;
         for host in hosts {
             for svc in host.services.iter().filter(|s| s.is_open) {
                 if let Some(banner) = &svc.banner {
+                    checked_banners += 1;
                     if let Some((software, version)) = parse_banner(banner) {
                         let cves = find_cves_for_software(software, &version);
                         for cve in cves {
@@ -1279,16 +1747,21 @@ async fn run_operations_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHo
                 }
             }
         }
-        if matched_cves == 0 {
+        // A match is a warning to verify (a banner can lie or be out of date), and no banner
+        // read means nothing was matched.
+        if checked_banners == 0 {
+            c.status = AuditStatus::Skipped;
+            c.summary = fl!("ui-tool-secnumcloud-ops03-not-tested");
+        } else if matched_cves == 0 {
             c.status = AuditStatus::Pass;
             c.summary = fl!("ui-tool-secnumcloud-ops03-pass");
         } else {
-            c.status = AuditStatus::Fail;
-            c.summary = fl!("ui-tool-secnumcloud-ops03-fail", count = matched_cves);
+            c.status = AuditStatus::Warning;
+            c.summary = fl!("ui-tool-secnumcloud-ops03-warn", count = matched_cves);
         }
     }
 
-    // OPS-04: Service inventory
+    // OPS-04: Service inventory. Nothing was inventoried on a host that never answered.
     if let Some(c) = chapter.checks.get_mut(3) {
         let mut count = 0;
         for host in hosts {
@@ -1305,12 +1778,17 @@ async fn run_operations_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHo
                 });
             }
         }
-        c.status = AuditStatus::Pass;
-        c.summary = fl!(
-            "ui-tool-secnumcloud-ops04-summary",
-            count = count,
-            hosts = hosts.len()
-        );
+        if hosts.iter().any(|h| h.reachable) {
+            c.status = AuditStatus::Pass;
+            c.summary = fl!(
+                "ui-tool-secnumcloud-ops04-summary",
+                count = count,
+                hosts = hosts.len()
+            );
+        } else {
+            c.status = AuditStatus::Skipped;
+            c.summary = fl!("ui-tool-secnumcloud-no-answer");
+        }
     }
 }
 
@@ -1318,6 +1796,7 @@ async fn run_operations_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHo
 mod tests {
     use heimdall_core::tools::secnumcloud::AuditCheck;
 
+    use tokio::io::AsyncWriteExt;
     use tokio::net::TcpListener;
 
     use super::super::file_export::Format;
@@ -1345,6 +1824,7 @@ mod tests {
                         detail: "Server: <script>alert(1)</script>".to_owned(),
                         raw_data: "=HYPERLINK(\"http://x\")".to_owned(),
                     }],
+                    is_informational: false,
                 }],
             }],
         }
@@ -1422,7 +1902,385 @@ mod tests {
         let gateway = ToolGateway::over(Refusing, 4);
         let host = probe_host(Some(&gateway), "127.0.0.1").await;
         assert!(host.services.is_empty());
-        let missing = fetch_missing_headers(Some(&gateway), "127.0.0.1", 80).await;
-        assert!(missing.is_empty());
+        assert!(
+            !host.reachable,
+            "a refused channel is no answer from the host"
+        );
+        // A web port is read through the channel too: a listener nobody may reach from here
+        // is never connected to.
+        let (port, watch) = super::super::route_bar::doubles::bait().await;
+        let read = read_web_headers(Some(&gateway), "127.0.0.1", port).await;
+        assert_eq!(read, WebRead::NotRead);
+        assert!(!watch.await.expect("watch"), "nothing connected from here");
+    }
+
+    #[test]
+    fn ssh_key_strength_is_never_passed_on_a_banner() {
+        // The SSH banner of a host never reaches the check: it is not a key probe.
+        let mut chapter = chapter_of("CRY", 4);
+        run_crypto_checks(&mut chapter, &[]);
+        assert_eq!(chapter.checks[3].status, AuditStatus::Skipped);
+        assert_eq!(
+            chapter.checks[3].summary,
+            fl!("ui-tool-secnumcloud-cry04-not-tested")
+        );
+    }
+
+    #[tokio::test]
+    async fn segmentation_counts_the_hosts_that_answered_only() {
+        let none: Option<&ToolGateway<Loopback>> = None;
+        let mut silent = chapter_of("NET", 4);
+        run_network_checks(
+            &mut silent,
+            &[host("10.0.0.1", false), host("10.0.1.1", false)],
+            none,
+        )
+        .await;
+        assert_eq!(silent.checks[3].status, AuditStatus::Skipped);
+        let mut one = chapter_of("NET", 4);
+        run_network_checks(
+            &mut one,
+            &[host("10.0.0.1", true), host("10.0.1.1", false)],
+            none,
+        )
+        .await;
+        assert_eq!(one.checks[3].status, AuditStatus::Warning);
+        let mut two = chapter_of("NET", 4);
+        run_network_checks(
+            &mut two,
+            &[host("10.0.0.1", true), host("10.0.1.1", true)],
+            none,
+        )
+        .await;
+        assert_eq!(two.checks[3].status, AuditStatus::Pass);
+    }
+
+    #[test]
+    fn a_cve_match_is_a_warning_and_no_banner_is_not_tested() {
+        let mut bare = host("10.0.0.1", true);
+        bare.services = vec![open(80)];
+        let mut chapter = chapter_of("OPS", 4);
+        run_operations_checks(&mut chapter, &[bare]);
+        assert_eq!(chapter.checks[2].status, AuditStatus::Skipped);
+
+        let mut old = host("10.0.0.1", true);
+        let mut ssh = open(22);
+        ssh.banner = Some("SSH-2.0-OpenSSH_7.2p2".to_owned());
+        old.services = vec![ssh];
+        let mut chapter = chapter_of("OPS", 4);
+        run_operations_checks(&mut chapter, &[old]);
+        assert_eq!(chapter.checks[2].status, AuditStatus::Warning);
+    }
+
+    #[test]
+    fn weak_suites_are_untested_unless_the_server_speaks_only_tls_13() {
+        // TLS 1.3 refused and every older version not tested: nothing is known.
+        let unknown = tls_service([NT, NT, NT, NT, NS], None, None);
+        assert!(!unknown.suites_tested());
+        // TLS 1.3 supported but TLS 1.2 not tested: an older version may hide weak suites.
+        let doubtful = tls_service([NS, NS, NS, NT, SU], None, None);
+        assert!(!doubtful.suites_tested());
+        let only13 = tls_service([NS, NS, NS, NS, SU], None, None);
+        assert!(only13.suites_tested());
+    }
+
+    /// A server that answers every connection with `answer`, then closes.
+    async fn answering(answer: &'static [u8]) -> std::net::SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0_u8; 1024];
+                let _ = socket.read(&mut request).await;
+                let _ = socket.write_all(answer).await;
+            }
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_not_http_is_not_read_and_never_a_pass() {
+        let address = answering(b"SSH-2.0-OpenSSH_9.6\r\n\r\n").await;
+        let gateway = ToolGateway::over(Loopback(address), 4);
+        assert_eq!(
+            read_web_headers(Some(&gateway), "app.internal", 80).await,
+            WebRead::NotRead
+        );
+    }
+
+    #[tokio::test]
+    async fn an_http_answer_lists_the_headers_it_lacks() {
+        let address =
+            answering(b"HTTP/1.1 200 OK\r\nstrict-transport-security: max-age=1\r\n\r\n").await;
+        let gateway = ToolGateway::over(Loopback(address), 4);
+        match read_web_headers(Some(&gateway), "app.internal", 80).await {
+            WebRead::Headers(missing) => {
+                assert_eq!(missing.len(), 3);
+                assert!(!missing.iter().any(|h| h == "Strict-Transport-Security"));
+            }
+            WebRead::NotRead => panic!("an HTTP answer is read"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_connection_means_the_host_answered() {
+        // A bound-then-dropped port refuses: the host is there.
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        drop(listener);
+        let refused = connect_routed::<heimdall_ssh::Connection>(
+            None,
+            "127.0.0.1",
+            port,
+            PORT_CONNECT_TIMEOUT,
+        )
+        .await;
+        assert_eq!(
+            refused.err().map(|e| e.kind()),
+            Some(std::io::ErrorKind::ConnectionRefused)
+        );
+        let host = probe_host::<heimdall_ssh::Connection>(None, "127.0.0.1").await;
+        assert!(host.reachable, "refusals and open ports are answers");
+    }
+
+    fn host(name: &str, reachable: bool) -> DiscoveredHost {
+        DiscoveredHost {
+            ip_address: name.to_owned(),
+            services: Vec::new(),
+            reachable,
+        }
+    }
+
+    fn open(port: u16) -> DiscoveredService {
+        DiscoveredService {
+            port,
+            is_open: true,
+            service_name: None,
+            banner: None,
+            cert_subject: None,
+            cert_expiry: None,
+            cert_expired: false,
+            cert_expires_soon: false,
+            cert_sig_algo: None,
+            cert_sans: Vec::new(),
+        }
+    }
+
+    fn chapter_of(id: &str, count: usize) -> AuditChapter {
+        use heimdall_core::tools::secnumcloud::AuditCheck;
+        AuditChapter {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            secnumcloud_ref: String::new(),
+            checks: (0..count)
+                .map(|i| AuditCheck {
+                    id: format!("{id}-{i}"),
+                    name: String::new(),
+                    secnumcloud_clause: String::new(),
+                    status: AuditStatus::Skipped,
+                    summary: String::new(),
+                    evidence: Vec::new(),
+                    is_informational: false,
+                })
+                .collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_inventory_passes_only_what_answered() {
+        let none: Option<&ToolGateway<Loopback>> = None;
+        let mut silent = chapter_of("NET", 4);
+        run_network_checks(&mut silent, &[host("10.0.0.1", false)], none).await;
+        assert_eq!(silent.checks[0].status, AuditStatus::Skipped);
+        assert_eq!(silent.checks[1].status, AuditStatus::Skipped);
+
+        let mut half = chapter_of("NET", 4);
+        run_network_checks(
+            &mut half,
+            &[host("10.0.0.1", true), host("10.0.0.2", false)],
+            none,
+        )
+        .await;
+        assert_eq!(half.checks[0].status, AuditStatus::Warning);
+
+        let mut all = chapter_of("NET", 4);
+        run_network_checks(&mut all, &[host("10.0.0.1", true)], none).await;
+        assert_eq!(all.checks[0].status, AuditStatus::Pass);
+    }
+
+    #[test]
+    fn the_service_inventory_passes_only_a_host_that_answered() {
+        let mut silent = chapter_of("OPS", 4);
+        run_operations_checks(&mut silent, &[host("10.0.0.1", false)]);
+        assert_eq!(silent.checks[3].status, AuditStatus::Skipped);
+        let mut answered = chapter_of("OPS", 4);
+        run_operations_checks(&mut answered, &[host("10.0.0.1", true)]);
+        assert_eq!(answered.checks[3].status, AuditStatus::Pass);
+    }
+
+    #[test]
+    fn no_access_check_passes_what_it_did_not_test() {
+        let mut found = host("10.0.0.1", true);
+        found.services = vec![open(445), open(161)];
+        let mut chapter = chapter_of("ACC", 3);
+        run_access_checks(&mut chapter, &[found]);
+        for check in &chapter.checks {
+            assert_eq!(check.status, AuditStatus::Skipped, "{}", check.id);
+        }
+        assert_eq!(
+            chapter.checks[0].summary,
+            fl!("ui-tool-secnumcloud-acc01-skipped")
+        );
+    }
+
+    fn tls_service(
+        protocols: [TlsProbeStatus; 5],
+        weak: Option<WeakProbeResult>,
+        certificate: Option<sealvault::cert::CertificateSummary>,
+    ) -> TlsService {
+        TlsService {
+            host: "10.0.0.1".to_owned(),
+            port: 443,
+            protocols: PROTOCOL_DEFINITIONS
+                .iter()
+                .zip(protocols)
+                .map(|(p, status)| TlsProtocolTestResult {
+                    name: p.name().to_owned(),
+                    status,
+                    rating: p.rating(),
+                })
+                .collect(),
+            weak,
+            certificate,
+        }
+    }
+
+    const NS: TlsProbeStatus = TlsProbeStatus::NotSupported;
+    const SU: TlsProbeStatus = TlsProbeStatus::Supported;
+    const NT: TlsProbeStatus = TlsProbeStatus::NotTested;
+
+    fn crypto(services: &[TlsService]) -> AuditChapter {
+        let mut chapter = chapter_of("CRY", 4);
+        run_crypto_checks(&mut chapter, services);
+        chapter
+    }
+
+    #[test]
+    fn a_tls_port_is_never_passed_without_a_probe() {
+        // No TLS endpoint, or one that said nothing readable: skipped, never passed.
+        let none = crypto(&[]);
+        assert!(
+            none.checks[..3]
+                .iter()
+                .all(|c| c.status == AuditStatus::Skipped)
+        );
+        let silent = crypto(&[tls_service([NT; 5], None, None)]);
+        assert!(
+            silent.checks[..3]
+                .iter()
+                .all(|c| c.status == AuditStatus::Skipped)
+        );
+    }
+
+    #[test]
+    fn a_weak_protocol_or_suite_fails_the_check() {
+        let weak = WeakProbeResult {
+            accepted: vec![0x0009],
+            completed: true,
+        };
+        let chapter = crypto(&[tls_service([NS, SU, NS, SU, NS], Some(weak), None)]);
+        assert_eq!(chapter.checks[0].status, AuditStatus::Fail);
+        assert_eq!(chapter.checks[1].status, AuditStatus::Fail);
+        assert!(
+            chapter.checks[1].evidence[0]
+                .detail
+                .contains("TLS_RSA_WITH_DES_CBC_SHA")
+        );
+        // The certificate could not be read: not tested.
+        assert_eq!(chapter.checks[2].status, AuditStatus::Skipped);
+    }
+
+    #[test]
+    fn a_clean_endpoint_passes_and_a_half_read_one_only_warns() {
+        let clean_weak = WeakProbeResult {
+            accepted: Vec::new(),
+            completed: true,
+        };
+        let clean = tls_service([NS, NS, NS, SU, SU], Some(clean_weak.clone()), None);
+        let chapter = crypto(std::slice::from_ref(&clean));
+        assert_eq!(chapter.checks[0].status, AuditStatus::Pass);
+        assert_eq!(chapter.checks[1].status, AuditStatus::Pass);
+
+        let unread = tls_service([NT; 5], None, None);
+        let chapter = crypto(&[clean, unread]);
+        assert_eq!(chapter.checks[0].status, AuditStatus::Warning);
+        assert_eq!(chapter.checks[1].status, AuditStatus::Warning);
+    }
+
+    fn certificate(algorithm: &str, not_after_unix: u64) -> sealvault::cert::CertificateSummary {
+        sealvault::cert::CertificateSummary {
+            subject: "CN=lab".to_owned(),
+            issuer: "CN=lab".to_owned(),
+            not_before: String::new(),
+            not_after: "2030-01-01T00:00:00Z".to_owned(),
+            not_before_unix: 0,
+            not_after_unix,
+            serial: String::new(),
+            signature_algorithm: algorithm.to_owned(),
+            alt_names: Vec::new(),
+            key_size_bits: 2048,
+        }
+    }
+
+    #[test]
+    fn the_certificate_decides_cry_03() {
+        let far = now_unix() + 365 * SECONDS_PER_DAY;
+        let status = |cert| {
+            let service = tls_service([NS, NS, NS, SU, SU], None, Some(cert));
+            crypto(&[service]).checks[2].status
+        };
+        assert_eq!(status(certificate("sha256RSA", far)), AuditStatus::Pass);
+        assert_eq!(status(certificate("sha1RSA", far)), AuditStatus::Fail);
+        assert_eq!(status(certificate("md5RSA", far)), AuditStatus::Fail);
+        assert_eq!(status(certificate("sha256RSA", 1)), AuditStatus::Fail);
+        let soon = now_unix() + 5 * SECONDS_PER_DAY;
+        assert_eq!(status(certificate("sha256RSA", soon)), AuditStatus::Warning);
+    }
+
+    #[test]
+    fn each_kind_of_bad_scope_entry_has_its_own_message() {
+        assert_eq!(scope_problem("https://host/path"), Some(ScopeProblem::Url));
+        assert_eq!(scope_problem("fe80::1%eth0"), Some(ScopeProblem::ZoneId));
+        assert_eq!(scope_problem("host.lab:443"), Some(ScopeProblem::HostPort));
+        assert_eq!(scope_problem("[::1]:443"), Some(ScopeProblem::HostPort));
+        assert_eq!(scope_problem("10.0.0.0/24"), Some(ScopeProblem::Subnet));
+        assert_eq!(scope_problem("# note\n\n10.0.0.1\n::1\nhost.lab"), None);
+        let messages = [
+            ScopeProblem::Url.message(),
+            ScopeProblem::ZoneId.message(),
+            ScopeProblem::HostPort.message(),
+            ScopeProblem::Subnet.message(),
+        ];
+        for (i, a) in messages.iter().enumerate() {
+            for b in &messages[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
+    #[test]
+    fn a_report_with_nothing_tested_shows_no_score() {
+        let mut report = hostile_report();
+        report.chapters[0].checks[0].status = AuditStatus::Skipped;
+        assert_eq!(
+            compliance_text(&report),
+            fl!("ui-tool-secnumcloud-no-score")
+        );
+        let mut pane = SecNumCloudPane::default();
+        pane.scan_id_counter = 1;
+        pane.is_auditing = true;
+        pane.finished(1, Ok(report));
+        let html = pane.export_html().expect("a report");
+        assert!(!html.content().contains("0%"));
     }
 }

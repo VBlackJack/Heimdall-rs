@@ -156,6 +156,20 @@ pub struct AuditCheck {
     pub summary: String,
     /// Collected evidence items.
     pub evidence: Vec<AuditEvidence>,
+    /// Whether the check is informational: shown, never counted in the score (the
+    /// Operations checks, as the C# `AuditCheck.IsInformational`). Absent in a report saved
+    /// before the field existed: it was then a scored check.
+    #[serde(default)]
+    pub is_informational: bool,
+}
+
+impl AuditCheck {
+    /// Whether the check counts in the score: not informational, and actually tested (a
+    /// skipped check tested nothing).
+    #[must_use]
+    pub fn is_scored(&self) -> bool {
+        !self.is_informational && self.status != AuditStatus::Skipped
+    }
 }
 
 /// A chapter grouping related controls under a single SecNumCloud domain.
@@ -172,31 +186,36 @@ pub struct AuditChapter {
 }
 
 impl AuditChapter {
-    /// Count of checks that passed.
+    /// Count of scored checks with `status`.
+    fn scored_count(&self, status: AuditStatus) -> usize {
+        self.checks
+            .iter()
+            .filter(|c| c.is_scored() && c.status == status)
+            .count()
+    }
+
+    /// Count of scored checks that passed.
     #[must_use]
     pub fn pass_count(&self) -> usize {
-        self.checks
-            .iter()
-            .filter(|c| c.status == AuditStatus::Pass)
-            .count()
+        self.scored_count(AuditStatus::Pass)
     }
 
-    /// Count of checks with warnings.
+    /// Count of scored checks with warnings.
     #[must_use]
     pub fn warn_count(&self) -> usize {
-        self.checks
-            .iter()
-            .filter(|c| c.status == AuditStatus::Warning)
-            .count()
+        self.scored_count(AuditStatus::Warning)
     }
 
-    /// Count of checks that failed.
+    /// Count of scored checks that failed.
     #[must_use]
     pub fn fail_count(&self) -> usize {
-        self.checks
-            .iter()
-            .filter(|c| c.status == AuditStatus::Fail)
-            .count()
+        self.scored_count(AuditStatus::Fail)
+    }
+
+    /// Count of scored checks that could not run.
+    #[must_use]
+    pub fn error_count(&self) -> usize {
+        self.scored_count(AuditStatus::Error)
     }
 }
 
@@ -238,15 +257,24 @@ impl AuditReport {
         self.chapters.iter().map(AuditChapter::fail_count).sum()
     }
 
-    /// Overall compliance score as an integer percentage (0..=100).
+    /// Total number of checks that could not run.
     #[must_use]
-    pub fn compliance_percent(&self) -> u32 {
-        let total = self.total_checks();
-        if total == 0 {
-            return 0;
+    pub fn total_error(&self) -> usize {
+        self.chapters.iter().map(AuditChapter::error_count).sum()
+    }
+
+    /// Overall compliance score as an integer percentage (0..=100) of the scored checks
+    /// that passed: skipped checks (nothing tested) and informational ones are left out,
+    /// so Pass over Pass, Warning, Fail and Error is the percentage. `None` when no check
+    /// counts: a run where nothing answered shows no score, never a red 0 % (C#
+    /// `AuditScore.Compute`).
+    #[must_use]
+    pub fn compliance_percent(&self) -> Option<u32> {
+        let scored = self.total_pass() + self.total_warn() + self.total_fail() + self.total_error();
+        if scored == 0 {
+            return None;
         }
-        let pass = self.total_pass();
-        ((pass as f64 / total as f64) * 100.0).round() as u32
+        Some(((self.total_pass() as f64 / scored as f64) * 100.0).round() as u32)
     }
 }
 
@@ -282,6 +310,11 @@ pub struct DiscoveredHost {
     pub ip_address: String,
     /// Open services discovered.
     pub services: Vec<DiscoveredService>,
+    /// Whether the host answered at all: a connection made, or refused (a refusal comes
+    /// from the host). A host that never answered tested nothing, so no port of it counts
+    /// as closed.
+    #[serde(default)]
+    pub reachable: bool,
 }
 
 // ── Constants & Knowledge Bases ──────────────────────────────────────
@@ -294,6 +327,63 @@ pub const TLS_PORTS: &[u16] = &[443, 8443, 636, 993, 995, 465, 990, 3269, 9443];
 
 /// Ports that typically serve HTTP/HTTPS traffic.
 pub const HTTP_PORTS: &[u16] = &[80, 443, 8080, 8443, 9443];
+
+/// Where the number stands in [`HtmlLabels::percent_label`].
+pub const PERCENT_PLACEHOLDER: &str = "{percent}";
+
+/// Signature algorithm names a certificate must not be signed with (SHA-1, MD5, MD2), in
+/// the friendly names .NET and sealvault give them.
+const WEAK_SIGNATURE_PARTS: [&str; 4] = ["sha1", "sha-1", "md5", "md2"];
+
+/// The dotted OIDs of the weak signature algorithms, for the names sealvault leaves as an OID:
+/// md2WithRSA, md5WithRSA, sha1WithRSA (PKCS#1 and OIW) and dsaWithSHA1.
+const WEAK_SIGNATURE_OIDS: [&str; 5] = [
+    "1.2.840.113549.1.1.2",
+    "1.2.840.113549.1.1.4",
+    "1.2.840.113549.1.1.5",
+    "1.3.14.3.2.29",
+    "1.2.840.10040.4.3",
+];
+
+/// Whether a certificate's signature algorithm is SHA-1, MD5 or MD2 (CRY-03 fails it).
+#[must_use]
+pub fn is_weak_signature_algorithm(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    WEAK_SIGNATURE_PARTS.iter().any(|part| lower.contains(part))
+        || WEAK_SIGNATURE_OIDS.contains(&lower.as_str())
+}
+
+/// The status of a check that looked at `total` endpoints, `tested` of which could be read
+/// and `findings` of which were bad (C# 120801): nothing tested is skipped, never passed; a
+/// finding fails; endpoints left unread without any finding is a warning, since the unread
+/// ones may hold the finding.
+#[must_use]
+pub fn endpoint_status(findings: usize, tested: usize, total: usize) -> AuditStatus {
+    if total == 0 || (tested == 0 && findings == 0) {
+        AuditStatus::Skipped
+    } else if findings > 0 {
+        AuditStatus::Fail
+    } else if tested < total {
+        AuditStatus::Warning
+    } else {
+        AuditStatus::Pass
+    }
+}
+
+/// The required security headers (see [`REQUIRED_SECURITY_HEADERS`]) a response lacks,
+/// whatever the case of the names it sends.
+#[must_use]
+pub fn missing_required_headers(headers: &[(String, String)]) -> Vec<String> {
+    REQUIRED_SECURITY_HEADERS
+        .iter()
+        .filter(|required| {
+            !headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(required))
+        })
+        .map(|required| (*required).to_owned())
+        .collect()
+}
 
 /// Substrings matching known weak or broken cipher suites.
 pub const WEAK_CIPHER_PATTERNS: &[&str] = &["RC4", "3DES", "DES_CBC", "NULL", "EXPORT", "anon"];
@@ -601,6 +691,7 @@ pub fn build_network_chapter(chapter_name: String, check_names: [String; 4]) -> 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "NET-02".to_string(),
@@ -609,6 +700,7 @@ pub fn build_network_chapter(chapter_name: String, check_names: [String; 4]) -> 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "NET-03".to_string(),
@@ -617,6 +709,7 @@ pub fn build_network_chapter(chapter_name: String, check_names: [String; 4]) -> 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "NET-04".to_string(),
@@ -625,6 +718,7 @@ pub fn build_network_chapter(chapter_name: String, check_names: [String; 4]) -> 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
         ],
     }
@@ -646,6 +740,7 @@ pub fn build_crypto_chapter(chapter_name: String, check_names: [String; 4]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "CRY-02".to_string(),
@@ -654,6 +749,7 @@ pub fn build_crypto_chapter(chapter_name: String, check_names: [String; 4]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "CRY-03".to_string(),
@@ -662,6 +758,7 @@ pub fn build_crypto_chapter(chapter_name: String, check_names: [String; 4]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "CRY-04".to_string(),
@@ -670,6 +767,7 @@ pub fn build_crypto_chapter(chapter_name: String, check_names: [String; 4]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
         ],
     }
@@ -691,6 +789,7 @@ pub fn build_access_chapter(chapter_name: String, check_names: [String; 3]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "ACC-02".to_string(),
@@ -699,6 +798,7 @@ pub fn build_access_chapter(chapter_name: String, check_names: [String; 3]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
             AuditCheck {
                 id: "ACC-03".to_string(),
@@ -707,6 +807,7 @@ pub fn build_access_chapter(chapter_name: String, check_names: [String; 3]) -> A
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: false,
             },
         ],
     }
@@ -728,6 +829,7 @@ pub fn build_operations_chapter(chapter_name: String, check_names: [String; 4]) 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: true,
             },
             AuditCheck {
                 id: "OPS-02".to_string(),
@@ -736,6 +838,7 @@ pub fn build_operations_chapter(chapter_name: String, check_names: [String; 4]) 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: true,
             },
             AuditCheck {
                 id: "OPS-03".to_string(),
@@ -744,6 +847,7 @@ pub fn build_operations_chapter(chapter_name: String, check_names: [String; 4]) 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: true,
             },
             AuditCheck {
                 id: "OPS-04".to_string(),
@@ -752,6 +856,7 @@ pub fn build_operations_chapter(chapter_name: String, check_names: [String; 4]) 
                 status: AuditStatus::Skipped,
                 summary: String::new(),
                 evidence: Vec::new(),
+                is_informational: true,
             },
         ],
     }
@@ -850,6 +955,14 @@ pub struct HtmlLabels {
     pub warn_label: String,
     /// Label for the failing-count figure.
     pub fail_label: String,
+    /// Label for the count of checks that could not run.
+    pub error_label: String,
+    /// What is shown instead of a percentage when no check counts.
+    pub no_score_label: String,
+    /// How a percentage is written, `{percent}` standing for the number.
+    pub percent_label: String,
+    /// Word after a check's clause saying it is informational and not scored.
+    pub informational_label: String,
     /// Word preceding a check's SecNumCloud clause.
     pub clause_label: String,
     /// Footer attribution line.
@@ -889,15 +1002,21 @@ pub fn build_html_export(report: &AuditReport, labels: &HtmlLabels) -> String {
     html.push_str("<div class=\"header\">\n");
     html.push_str(&format!("<h1>{}</h1>\n", escape_html(&labels.heading)));
     html.push_str(&format!(
-        "<p><strong>{}:</strong> {}% | <strong>{}:</strong> {} | <strong>{}:</strong> {} | <strong>{}:</strong> {}</p>\n",
+        "<p><strong>{}:</strong> {} | <strong>{}:</strong> {} | <strong>{}:</strong> {} | <strong>{}:</strong> {} | <strong>{}:</strong> {}</p>\n",
         escape_html(&labels.compliance_label),
-        report.compliance_percent(),
+        report.compliance_percent().map_or_else(
+            || escape_html(&labels.no_score_label),
+            |percent| escape_html(&labels.percent_label)
+                .replace(PERCENT_PLACEHOLDER, &percent.to_string())
+        ),
         escape_html(&labels.pass_label),
         report.total_pass(),
         escape_html(&labels.warn_label),
         report.total_warn(),
         escape_html(&labels.fail_label),
-        report.total_fail()
+        report.total_fail(),
+        escape_html(&labels.error_label),
+        report.total_error()
     ));
     html.push_str("</div>\n");
 
@@ -905,7 +1024,7 @@ pub fn build_html_export(report: &AuditReport, labels: &HtmlLabels) -> String {
     for ch in &report.chapters {
         html.push_str("<div class=\"chapter\">\n");
         html.push_str(&format!(
-            "<div class=\"chapter-header\"><span>{} ({})</span><span>{}: {} | {}: {} | {}: {}</span></div>\n",
+            "<div class=\"chapter-header\"><span>{} ({})</span><span>{}: {} | {}: {} | {}: {} | {}: {}</span></div>\n",
             escape_html(&ch.name),
             escape_html(&ch.secnumcloud_ref),
             escape_html(&labels.pass_label),
@@ -913,7 +1032,9 @@ pub fn build_html_export(report: &AuditReport, labels: &HtmlLabels) -> String {
             escape_html(&labels.warn_label),
             ch.warn_count(),
             escape_html(&labels.fail_label),
-            ch.fail_count()
+            ch.fail_count(),
+            escape_html(&labels.error_label),
+            ch.error_count()
         ));
 
         for check in &ch.checks {
@@ -926,14 +1047,20 @@ pub fn build_html_export(report: &AuditReport, labels: &HtmlLabels) -> String {
             };
 
             html.push_str("<div class=\"check\">\n");
+            let informational = if check.is_informational {
+                format!(" - {}", escape_html(&labels.informational_label))
+            } else {
+                String::new()
+            };
             html.push_str(&format!(
-                "<div><span class=\"badge {}\">{}</span> <strong>[{}] {}</strong> ({} {})</div>\n",
+                "<div><span class=\"badge {}\">{}</span> <strong>[{}] {}</strong> ({} {}{})</div>\n",
                 badge_cls,
                 check.status.code(),
                 escape_html(&check.id),
                 escape_html(&check.name),
                 escape_html(&labels.clause_label),
-                escape_html(&check.secnumcloud_clause)
+                escape_html(&check.secnumcloud_clause),
+                informational
             ));
             if !check.summary.is_empty() {
                 html.push_str(&format!("<p>{}</p>\n", escape_html(&check.summary)));
@@ -1018,9 +1145,20 @@ mod tests {
         assert!(secure_openssh.is_empty());
     }
 
-    #[test]
-    fn compliance_calculation_reflects_pass_ratio() {
-        let mut report = AuditReport {
+    fn check(id: &str, status: AuditStatus, is_informational: bool) -> AuditCheck {
+        AuditCheck {
+            id: id.to_string(),
+            name: id.to_string(),
+            secnumcloud_clause: "9.1.2".to_string(),
+            status,
+            summary: String::new(),
+            evidence: vec![],
+            is_informational,
+        }
+    }
+
+    fn report_of(checks: Vec<AuditCheck>) -> AuditReport {
+        AuditReport {
             start_time: "2026-10-14T12:00:00Z".to_string(),
             end_time: "2026-10-14T12:02:00Z".to_string(),
             scope: AuditScope::default(),
@@ -1028,34 +1166,205 @@ mod tests {
                 id: "NET".to_string(),
                 name: "Network".to_string(),
                 secnumcloud_ref: "9.1".to_string(),
-                checks: vec![
-                    AuditCheck {
-                        id: "NET-01".to_string(),
-                        name: "Open ports".to_string(),
-                        secnumcloud_clause: "9.1.2".to_string(),
-                        status: AuditStatus::Pass,
-                        summary: "OK".to_string(),
-                        evidence: vec![],
-                    },
-                    AuditCheck {
-                        id: "NET-02".to_string(),
-                        name: "Unnecessary services".to_string(),
-                        secnumcloud_clause: "9.1.3".to_string(),
-                        status: AuditStatus::Fail,
-                        summary: "Non-standard port".to_string(),
-                        evidence: vec![],
-                    },
-                ],
+                checks,
             }],
-        };
+        }
+    }
+
+    #[test]
+    fn compliance_calculation_reflects_pass_ratio() {
+        let mut report = report_of(vec![
+            check("NET-01", AuditStatus::Pass, false),
+            check("NET-02", AuditStatus::Fail, false),
+        ]);
 
         assert_eq!(report.total_checks(), 2);
         assert_eq!(report.total_pass(), 1);
         assert_eq!(report.total_fail(), 1);
-        assert_eq!(report.compliance_percent(), 50);
+        assert_eq!(report.compliance_percent(), Some(50));
 
         report.chapters[0].checks[1].status = AuditStatus::Pass;
-        assert_eq!(report.compliance_percent(), 100);
+        assert_eq!(report.compliance_percent(), Some(100));
+    }
+
+    #[test]
+    fn the_score_leaves_out_skipped_and_informational_checks() {
+        // One pass among four checks of which one is skipped and one informational: the
+        // score is over the two that count, not over four.
+        let report = report_of(vec![
+            check("NET-01", AuditStatus::Pass, false),
+            check("NET-02", AuditStatus::Fail, false),
+            check("NET-03", AuditStatus::Skipped, false),
+            check("OPS-01", AuditStatus::Fail, true),
+        ]);
+        assert_eq!(report.compliance_percent(), Some(50));
+        assert_eq!(
+            report.total_fail(),
+            1,
+            "the informational fail is not counted"
+        );
+        assert_eq!(report.total_pass(), 1);
+    }
+
+    #[test]
+    fn an_audit_where_nothing_was_tested_has_no_score_not_zero() {
+        let report = report_of(vec![
+            check("NET-01", AuditStatus::Skipped, false),
+            check("OPS-01", AuditStatus::Pass, true),
+        ]);
+        assert_eq!(report.compliance_percent(), None);
+        assert_eq!(report_of(vec![]).compliance_percent(), None);
+    }
+
+    #[test]
+    fn an_error_counts_in_the_score_and_has_its_own_counter() {
+        let report = report_of(vec![
+            check("NET-01", AuditStatus::Pass, false),
+            check("NET-02", AuditStatus::Error, false),
+            check("NET-03", AuditStatus::Error, true),
+        ]);
+        assert_eq!(report.total_error(), 1);
+        assert_eq!(report.chapters[0].error_count(), 1);
+        assert_eq!(report.compliance_percent(), Some(50));
+    }
+
+    #[test]
+    fn the_operations_checks_are_informational() {
+        let chapter = build_operations_chapter(
+            "Ops".to_string(),
+            [
+                "a".to_string(),
+                "b".to_string(),
+                "c".to_string(),
+                "d".to_string(),
+            ],
+        );
+        assert!(chapter.checks.iter().all(|c| c.is_informational));
+        let crypto = build_crypto_chapter(
+            "Cry".to_string(),
+            [
+                "a".to_string(),
+                "b".to_string(),
+                "c".to_string(),
+                "d".to_string(),
+            ],
+        );
+        assert!(crypto.checks.iter().all(|c| !c.is_informational));
+    }
+
+    #[test]
+    fn a_report_saved_before_the_flag_existed_reads_as_scored() {
+        let json = r#"{"id":"NET-01","name":"n","secnumcloud_clause":"9","status":"Pass","summary":"","evidence":[]}"#;
+        let check: AuditCheck = serde_json::from_str(json).expect("an old check");
+        assert!(!check.is_informational);
+    }
+
+    #[test]
+    fn an_endpoint_check_never_passes_what_it_did_not_read() {
+        assert_eq!(endpoint_status(0, 0, 0), AuditStatus::Skipped);
+        assert_eq!(endpoint_status(0, 0, 3), AuditStatus::Skipped);
+        assert_eq!(endpoint_status(0, 2, 3), AuditStatus::Warning);
+        assert_eq!(endpoint_status(0, 3, 3), AuditStatus::Pass);
+        assert_eq!(endpoint_status(1, 2, 3), AuditStatus::Fail);
+        // A finding is certain whatever else was unread.
+        assert_eq!(endpoint_status(1, 1, 3), AuditStatus::Fail);
+    }
+
+    #[test]
+    fn required_headers_are_found_whatever_their_case() {
+        let headers = vec![
+            (
+                "strict-transport-security".to_owned(),
+                "max-age=1".to_owned(),
+            ),
+            ("X-FRAME-OPTIONS".to_owned(), "DENY".to_owned()),
+        ];
+        assert_eq!(
+            missing_required_headers(&headers),
+            vec!["Content-Security-Policy", "X-Content-Type-Options"]
+        );
+        assert_eq!(
+            missing_required_headers(&[]).len(),
+            REQUIRED_SECURITY_HEADERS.len()
+        );
+    }
+
+    #[test]
+    fn html_export_shows_errors_no_score_and_informational_checks() {
+        let report = report_of(vec![
+            check("OPS-01", AuditStatus::Skipped, true),
+            check("NET-01", AuditStatus::Error, false),
+        ]);
+        let mut report = report;
+        report.chapters[0].checks[1].status = AuditStatus::Skipped;
+        let labels = HtmlLabels {
+            lang: "en".to_string(),
+            document_title: "t".to_string(),
+            heading: "h".to_string(),
+            compliance_label: "Compliance".to_string(),
+            pass_label: "Pass".to_string(),
+            warn_label: "Warn".to_string(),
+            fail_label: "Fail".to_string(),
+            error_label: "Error".to_string(),
+            no_score_label: "No score".to_string(),
+            percent_label: "{percent} %".to_string(),
+            informational_label: "Informational".to_string(),
+            clause_label: "Clause".to_string(),
+            generated_by: "g".to_string(),
+        };
+        let html = build_html_export(&report, &labels);
+        assert!(html.contains("<strong>Compliance:</strong> No score"));
+        assert!(html.contains("<strong>Error:</strong> 0"));
+        assert!(html.contains("(Clause 9.1.2 - Informational)"));
+        assert!(!html.contains("0%"));
+    }
+
+    #[test]
+    fn html_export_writes_the_percentage_with_the_label_pattern() {
+        let report = report_of(vec![
+            check("NET-01", AuditStatus::Pass, false),
+            check("NET-02", AuditStatus::Fail, false),
+        ]);
+        let labels = HtmlLabels {
+            lang: "en".to_string(),
+            document_title: "t".to_string(),
+            heading: "h".to_string(),
+            compliance_label: "Compliance".to_string(),
+            pass_label: "Pass".to_string(),
+            warn_label: "Warn".to_string(),
+            fail_label: "Fail".to_string(),
+            error_label: "Error".to_string(),
+            no_score_label: "No score".to_string(),
+            percent_label: "{percent} %".to_string(),
+            informational_label: "Informational".to_string(),
+            clause_label: "Clause".to_string(),
+            generated_by: "g".to_string(),
+        };
+        let html = build_html_export(&report, &labels);
+        assert!(html.contains("<strong>Compliance:</strong> 50 %"));
+        assert!(!html.contains(PERCENT_PLACEHOLDER));
+    }
+
+    #[test]
+    fn sha1_md5_and_md2_signatures_are_weak() {
+        for weak in [
+            "sha1RSA",
+            "sha1ECDSA",
+            "md5RSA",
+            "SHA-1",
+            "1.2.840.113549.1.1.2",
+        ] {
+            assert!(is_weak_signature_algorithm(weak), "{weak}");
+        }
+        for fine in [
+            "sha256RSA",
+            "sha384ECDSA",
+            "Ed25519",
+            "RSASSA-PSS",
+            "1.2.840.113549.1.1.11",
+        ] {
+            assert!(!is_weak_signature_algorithm(fine), "{fine}");
+        }
     }
 
     #[test]
@@ -1079,6 +1388,7 @@ mod tests {
                         detail: "Port 22 open".to_string(),
                         raw_data: "OpenSSH 9.3".to_string(),
                     }],
+                    is_informational: false,
                 }],
             }],
         };
@@ -1105,6 +1415,7 @@ mod tests {
                     status: AuditStatus::Pass,
                     summary: "All clean".to_string(),
                     evidence: vec![],
+                    is_informational: false,
                 }],
             }],
         };
@@ -1117,6 +1428,10 @@ mod tests {
             pass_label: "Reussite".to_string(),
             warn_label: "Avertissement".to_string(),
             fail_label: "Echec".to_string(),
+            error_label: "Erreur".to_string(),
+            no_score_label: "Pas de score".to_string(),
+            percent_label: "{percent} %".to_string(),
+            informational_label: "Informatif".to_string(),
             clause_label: "Clause".to_string(),
             generated_by: "Genere par Heimdall".to_string(),
         };
