@@ -365,6 +365,7 @@ mod tests {
             ssh_mode: SshMode::Embedded,
             x11_forwarding: false,
             remote_os: RemoteOs::Auto,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         }
     }
 
@@ -381,6 +382,7 @@ mod tests {
             username: None,
             key_path: Some(PathBuf::from("//evil/share/hop")),
             parent: None,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
         });
         let probed = Cell::new(0);
         let exists = |key: &Path| {
