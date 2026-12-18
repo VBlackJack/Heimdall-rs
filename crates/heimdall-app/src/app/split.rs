@@ -41,7 +41,8 @@ pub const MAX_RATIO: f32 = split_layouts::MAX_RATIO;
 /// The outer split's divider, the first numbered.
 pub const OUTER_DIVIDER: usize = 0;
 
-/// The share a new split gives its first pane, and a reset gives back.
+/// The share a new split gives its first pane, and a reset gives back for a split the user
+/// made.
 pub const DEFAULT_RATIO: f32 = 0.5;
 
 /// How the two sides of a split are placed.
@@ -92,6 +93,11 @@ pub enum Node {
         axis: Axis,
         /// The share `first` takes, within [`MIN_RATIO`] and [`MAX_RATIO`].
         ratio: f32,
+        /// The share the split opened with, which a reset gives back, as the C#
+        /// `SplitContainerModel.ResetRatio`: [`DEFAULT_RATIO`] for a split the user made, the
+        /// share the settings give the SFTP pane for the one docked beside a shell. A swap
+        /// mirrors it with the panes.
+        home: f32,
         /// The node left or above.
         first: Box<Node>,
         /// The node right or below.
@@ -160,12 +166,14 @@ impl Node {
             Self::Split {
                 axis,
                 ratio,
+                home,
                 first,
                 second,
             } => match (first.remove_leaf(id), second.remove_leaf(id)) {
                 (Some(first), Some(second)) => Some(Self::Split {
                     axis,
                     ratio,
+                    home,
                     first: Box::new(first),
                     second: Box::new(second),
                 }),
@@ -224,8 +232,8 @@ impl Node {
         self.split_leaf_with(leaf, added, axis, placement, DEFAULT_RATIO)
     }
 
-    /// The node `leaf` stands in split with `added`, `added` on the side `placement` says,
-    /// the first side taking `ratio`, held within [`MIN_RATIO`] and [`MAX_RATIO`].
+    /// As [`Node::split_leaf_at`], the first side taking `ratio`, and a reset giving
+    /// [`DEFAULT_RATIO`] back: a split the user made.
     pub fn split_leaf_with(
         &mut self,
         leaf: TabId,
@@ -233,6 +241,21 @@ impl Node {
         axis: Axis,
         placement: Placement,
         ratio: f32,
+    ) -> bool {
+        self.split_leaf_homed(leaf, added, axis, placement, ratio, DEFAULT_RATIO)
+    }
+
+    /// The node `leaf` stands in split with `added`, `added` on the side `placement` says,
+    /// the first side taking `ratio` and a reset giving `home` back, both held within
+    /// [`MIN_RATIO`] and [`MAX_RATIO`].
+    pub fn split_leaf_homed(
+        &mut self,
+        leaf: TabId,
+        added: TabId,
+        axis: Axis,
+        placement: Placement,
+        ratio: f32,
+        home: f32,
     ) -> bool {
         match self {
             Self::Leaf(id) if *id == leaf => {
@@ -243,6 +266,7 @@ impl Node {
                 *self = Self::Split {
                     axis,
                     ratio: ratio.clamp(MIN_RATIO, MAX_RATIO),
+                    home: home.clamp(MIN_RATIO, MAX_RATIO),
                     first: Box::new(Self::Leaf(first)),
                     second: Box::new(Self::Leaf(second)),
                 };
@@ -250,8 +274,8 @@ impl Node {
             }
             Self::Leaf(_) => false,
             Self::Split { first, second, .. } => {
-                first.split_leaf_with(leaf, added, axis, placement, ratio)
-                    || second.split_leaf_with(leaf, added, axis, placement, ratio)
+                first.split_leaf_homed(leaf, added, axis, placement, ratio, home)
+                    || second.split_leaf_homed(leaf, added, axis, placement, ratio, home)
             }
         }
     }
@@ -318,6 +342,14 @@ impl Layout {
         self.set_divider_ratio(OUTER_DIVIDER, value);
     }
 
+    /// The share divider `divider` opened with, the one a reset gives back.
+    fn divider_home(&mut self, divider: usize) -> Option<f32> {
+        match self.root.divider_mut(divider) {
+            Some(Node::Split { home, .. }) => Some(*home),
+            _ => None,
+        }
+    }
+
     /// The first pane of each side of divider `divider`, the panes the C# remembers its
     /// share for.
     fn divider_sides(&mut self, divider: usize) -> Option<(TabId, TabId, Axis, f32)> {
@@ -327,6 +359,7 @@ impl Layout {
                 ratio,
                 first,
                 second,
+                ..
             }) => Some((first.first_leaf(), second.first_leaf(), *axis, *ratio)),
             _ => None,
         }
@@ -338,9 +371,20 @@ impl Layout {
         }
     }
 
+    /// Swaps the outer split's panes, each keeping its size: the share and the one a reset
+    /// gives back are mirrored with them, as the C# `SplitContainerModel.Swap`.
     fn swap(&mut self) {
-        if let Node::Split { first, second, .. } = &mut self.root {
+        if let Node::Split {
+            ratio,
+            home,
+            first,
+            second,
+            ..
+        } = &mut self.root
+        {
             std::mem::swap(first, second);
+            *ratio = (1.0 - *ratio).clamp(MIN_RATIO, MAX_RATIO);
+            *home = (1.0 - *home).clamp(MIN_RATIO, MAX_RATIO);
         }
     }
 }
@@ -400,7 +444,8 @@ pub enum SplitMessage {
         /// The share, clamped between [`MIN_RATIO`] and [`MAX_RATIO`].
         ratio: f32,
     },
-    /// The share of one divider back to [`DEFAULT_RATIO`], as a double click on it.
+    /// The share of one divider back to the one its split opened with, as a double click on
+    /// it: [`DEFAULT_RATIO`], or the share the settings give a docked SFTP pane.
     ResetRatio {
         /// The split tab.
         host: TabId,
@@ -536,7 +581,7 @@ impl App {
                 tab,
                 axis,
                 placement,
-            } => return self.merge(host, tab, axis, placement),
+            } => return self.merge(host, tab, axis, placement, None),
             SplitMessage::OpenInSplit { profile, axis } => {
                 // The tab shown when chosen, as the C# reads the active session on the click.
                 let Some(host) = self.shown_tab().map(|tab| tab.id) else {
@@ -563,7 +608,13 @@ impl App {
             }
             SplitMessage::Resize { .. } => {}
             SplitMessage::ResetRatio { host, divider } => {
-                self.set_divider(host, divider, DEFAULT_RATIO);
+                let home = self
+                    .tab_mut(host)
+                    .and_then(|tab| tab.layout.as_mut())
+                    .and_then(|layout| layout.divider_home(divider));
+                if let Some(home) = home {
+                    self.set_divider(host, divider, home);
+                }
             }
             SplitMessage::Focus(tab) => return self.focus_pane(tab),
             SplitMessage::ClosePane(tab) => self.request_pane_close(tab),
@@ -591,7 +642,19 @@ impl App {
     /// `placement` says, and shows them. A tab still connecting is merged too: it connects
     /// in its pane. The split starts at the share last given to the pair of their profiles,
     /// and is remembered, as the C# merge does.
-    fn merge(&mut self, host: TabId, tab: TabId, axis: Axis, placement: Placement) -> Vec<Effect> {
+    ///
+    /// With `docked` the first side's share, the split opens at it, a reset gives it back,
+    /// and nothing is read from or remembered for the pair of profiles: the share the
+    /// settings give the SFTP pane, which the C# companion never takes from a remembered
+    /// split either.
+    pub(super) fn merge(
+        &mut self,
+        host: TabId,
+        tab: TabId,
+        axis: Axis,
+        placement: Placement,
+        docked: Option<f32>,
+    ) -> Vec<Effect> {
         let mergeable = host != tab
             && self.tab(host).is_some()
             && self.tab(tab).is_some_and(|found| found.layout.is_none())
@@ -614,7 +677,8 @@ impl App {
             Placement::First => (tab, beside),
             Placement::Second => (beside, tab),
         };
-        let ratio = self.remembered_ratio(first, second);
+        let ratio = docked.unwrap_or_else(|| self.remembered_ratio(first, second));
+        let home = docked.unwrap_or(DEFAULT_RATIO);
         let Some(found) = self.tab_mut(host) else {
             return Vec::new();
         };
@@ -624,13 +688,15 @@ impl App {
         });
         layout
             .root
-            .split_leaf_with(beside, tab, axis, placement, ratio);
+            .split_leaf_homed(beside, tab, axis, placement, ratio, home);
         layout.focus = focus;
         // Off the strip, a tab is never pinned.
         if let Some(merged) = self.tab_mut(tab) {
             merged.pinned = false;
         }
-        self.remember_split(first, second, axis, ratio);
+        if docked.is_none() {
+            self.remember_split(first, second, axis, ratio);
+        }
         self.select_tab(host)
     }
 
@@ -706,7 +772,7 @@ impl App {
             .map(|tab| tab.id)
             .find(|id| !before.contains(id));
         if let Some(opened) = opened {
-            effects.extend(self.merge(host, opened, axis, Placement::Second));
+            effects.extend(self.merge(host, opened, axis, Placement::Second, None));
         }
         effects
     }

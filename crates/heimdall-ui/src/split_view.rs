@@ -18,9 +18,10 @@
 //! a divider between two sides, each pane under a slim header.
 //!
 //! The divider is dragged with the layout following live, the share kept by the window
-//! and handed to the application once let go; a double click gives the sides half each. A
-//! click on the divider gives it the keyboard: the arrows along its axis move it a step,
-//! Escape or a click elsewhere gives the keyboard back.
+//! and handed to the application once let go; a double click gives the split the share it
+//! opened with, half each for one the user made. A click on the divider gives it the
+//! keyboard: the arrows along its axis move it a step, Escape or a click elsewhere gives the
+//! keyboard back.
 //!
 //! A press anywhere in a pane gives that pane the keyboard. It is seen here, before the
 //! pane's own widgets: a terminal or a desktop takes its presses for its session, so a
@@ -136,6 +137,7 @@ impl Shape {
                 ratio,
                 first,
                 second,
+                ..
             } => {
                 let number = *dividers;
                 *dividers += 1;

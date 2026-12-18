@@ -48,12 +48,27 @@ pub enum ReportCheck {
     SkippedSession,
     /// A login that names a variable the user has not defined.
     UnresolvedVariable,
+    /// A duplicate pair whose one session is mismatched and whose other is named after the
+    /// host: most likely a line copied without its host being changed
+    /// ([`correlate_copy_errors`]).
+    LikelyCopyError,
     /// A session whose name is neither its host nor the host's first label.
     NameHostMismatch,
-    /// A session that takes another route than the one most of its folder takes.
-    GatewayOutlier,
     /// A host filed more than once in the same folder.
     DuplicateHost,
+    /// A session that takes another route than the one most of its folder takes.
+    GatewayOutlier,
+}
+
+/// How much a finding asks of the people who keep the file, as the C#
+/// `SharedSessionReportSeverity`. Derived from the check, never stored: the offline copy of a
+/// report does not hold it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Severity {
+    /// Most likely a mistake in the file, worth fixing.
+    Warning,
+    /// Unusual and often deliberate: worth a look, not necessarily a fix.
+    Info,
 }
 
 /// Why a session of the file was not taken.
@@ -127,13 +142,25 @@ impl SkipReason {
 }
 
 impl ReportCheck {
+    /// The severity of the check: a gateway outlier is often a session routed through another
+    /// bastion on purpose, so it informs; every other check warns (the C#
+    /// `SharedSessionReportEntry.SeverityOf`).
+    #[must_use]
+    pub fn severity(self) -> Severity {
+        match self {
+            Self::GatewayOutlier => Severity::Info,
+            _ => Severity::Warning,
+        }
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::SkippedSession => "skipped",
             Self::UnresolvedVariable => "unresolved",
+            Self::LikelyCopyError => "copy-error",
             Self::NameHostMismatch => "mismatch",
-            Self::GatewayOutlier => "gateway-outlier",
             Self::DuplicateHost => "duplicate-host",
+            Self::GatewayOutlier => "gateway-outlier",
         }
     }
 
@@ -141,9 +168,10 @@ impl ReportCheck {
         [
             Self::SkippedSession,
             Self::UnresolvedVariable,
+            Self::LikelyCopyError,
             Self::NameHostMismatch,
-            Self::GatewayOutlier,
             Self::DuplicateHost,
+            Self::GatewayOutlier,
         ]
         .into_iter()
         .find(|check| check.key() == key)
@@ -163,8 +191,9 @@ pub struct ReportEntry {
     /// gateway outlier, the route the session takes: the gateway's name, empty for a direct
     /// connection.
     pub detail: String,
-    /// More about it: for a host filed twice, the other sessions that have it; for a gateway
-    /// outlier, the route most of the folder takes, named as `detail` is.
+    /// More about it: for a host filed twice, the other sessions that have it; for a likely
+    /// copy error, the session named after the host; for a gateway outlier, the route most of
+    /// the folder takes, named as `detail` is.
     pub context: String,
     /// Why a session was not taken, for [`ReportCheck::SkippedSession`].
     pub reason: Option<SkipReason>,
@@ -181,6 +210,37 @@ pub struct Refused {
     pub reason: SkipReason,
     /// The protocol or the host the file gives.
     pub detail: String,
+}
+
+/// One session a finding covers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRef {
+    /// The folder it is filed in, empty at the root.
+    pub folder: String,
+    /// Its name.
+    pub session: String,
+}
+
+/// A finding as the report shows it: the entries that say the same thing about several
+/// sessions are one, as the C# `GroupUnresolvedVariables` makes them. The model keeps one
+/// entry per session ([`ImportReport::entries`], so the offline copy is unchanged); this is
+/// the view over it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    /// The finding itself. For a folded one, `folder` and `session` are kept only when they
+    /// are the same for every session it covers, else empty.
+    pub entry: ReportEntry,
+    /// The sessions it covers, in folder then name order; one for an ordinary finding.
+    pub sessions: Vec<SessionRef>,
+}
+
+/// How many of `findings` ([`ImportReport::grouped`]) are of `severity`: the header's counts.
+#[must_use]
+pub fn count_by_severity(findings: &[Finding], severity: Severity) -> usize {
+    findings
+        .iter()
+        .filter(|finding| finding.entry.check.severity() == severity)
+        .count()
 }
 
 /// A session that was taken, as the checks look at it.
@@ -223,6 +283,94 @@ impl ImportReport {
             .count()
     }
 
+    /// The findings as shown: one per variable for the logins that name a variable with no
+    /// value, however many sessions use it; every other entry is one finding. A folded finding
+    /// takes the place of the first entry it folds, so the order of [`Self::entries`] stands.
+    #[must_use]
+    pub fn grouped(&self) -> Vec<Finding> {
+        let mut findings: Vec<Finding> = Vec::new();
+        let mut by_variable: HashMap<String, usize> = HashMap::new();
+        for entry in &self.entries {
+            let session = SessionRef {
+                folder: entry.folder.clone(),
+                session: entry.session.clone(),
+            };
+            if entry.check != ReportCheck::UnresolvedVariable {
+                findings.push(Finding {
+                    entry: entry.clone(),
+                    sessions: vec![session],
+                });
+                continue;
+            }
+            // Compared without case, the first spelling kept: one variable to fix.
+            if let Some(&at) = by_variable.get(&entry.detail.to_lowercase()) {
+                findings[at].sessions.push(session);
+            } else {
+                by_variable.insert(entry.detail.to_lowercase(), findings.len());
+                findings.push(Finding {
+                    entry: entry.clone(),
+                    sessions: vec![session],
+                });
+            }
+        }
+        for finding in &mut findings {
+            if finding.sessions.len() < 2 {
+                continue;
+            }
+            finding.sessions.sort_by(|a, b| {
+                a.folder
+                    .to_lowercase()
+                    .cmp(&b.folder.to_lowercase())
+                    .then_with(|| a.session.to_lowercase().cmp(&b.session.to_lowercase()))
+            });
+            finding.sessions.dedup_by(|a, b| {
+                a.folder.to_lowercase() == b.folder.to_lowercase()
+                    && a.session.to_lowercase() == b.session.to_lowercase()
+            });
+            let first = finding.sessions[0].clone();
+            let one_folder = finding
+                .sessions
+                .iter()
+                .all(|session| session.folder.to_lowercase() == first.folder.to_lowercase());
+            finding.entry.folder = if one_folder {
+                first.folder
+            } else {
+                String::new()
+            };
+            finding.entry.session = if finding.sessions.len() == 1 {
+                first.session
+            } else {
+                String::new()
+            };
+        }
+        // Sorted after the folding, as the C# sorts its grouped findings: a folded finding takes
+        // its place by its own folder and session (empty for several), not by its first entry.
+        findings.sort_by(|a, b| {
+            a.entry
+                .check
+                .cmp(&b.entry.check)
+                .then_with(|| {
+                    a.entry
+                        .folder
+                        .to_lowercase()
+                        .cmp(&b.entry.folder.to_lowercase())
+                })
+                .then_with(|| {
+                    a.entry
+                        .session
+                        .to_lowercase()
+                        .cmp(&b.entry.session.to_lowercase())
+                })
+                .then_with(|| {
+                    a.entry
+                        .detail
+                        .to_lowercase()
+                        .cmp(&b.entry.detail.to_lowercase())
+                })
+        });
+        findings
+    }
+
     /// The report of a read: `refused` sessions, the `unresolved` variables as (folder,
     /// session, variable), and the checks over the sessions `taken`.
     #[must_use]
@@ -252,9 +400,10 @@ impl ImportReport {
                 reason: Some(session.reason),
             });
         }
+        let mut findings = Vec::new();
         for session in taken {
             if name_matches_host(session.name, session.host) == Some(false) {
-                entries.push(ReportEntry {
+                findings.push(ReportEntry {
                     check: ReportCheck::NameHostMismatch,
                     folder: session.folder.to_owned(),
                     session: session.name.to_owned(),
@@ -264,13 +413,15 @@ impl ImportReport {
                 });
             }
         }
+        findings.extend(duplicate_hosts(taken));
+        entries.extend(correlate_copy_errors(findings));
         entries.extend(gateway_outliers(taken));
-        entries.extend(duplicate_hosts(taken));
         entries.sort_by(|a, b| {
             a.check
                 .cmp(&b.check)
                 .then_with(|| a.folder.to_lowercase().cmp(&b.folder.to_lowercase()))
                 .then_with(|| a.session.to_lowercase().cmp(&b.session.to_lowercase()))
+                .then_with(|| a.detail.to_lowercase().cmp(&b.detail.to_lowercase()))
         });
         Self { entries }
     }
@@ -341,6 +492,72 @@ pub fn name_matches_host(name: &str, host: &str) -> Option<bool> {
     }
     let first = host.split('.').next().unwrap_or(host);
     Some(name.eq_ignore_ascii_case(host) || name.eq_ignore_ascii_case(first))
+}
+
+/// Folds each copy error of `findings` into one finding, as the C# `CorrelateCopyErrors`. A copy
+/// error is a duplicate pair, two sessions of a folder and nothing else on one host, where one
+/// session has a name and host mismatch and the other is named after the host: its mismatch and
+/// both duplicate findings become one [`ReportCheck::LikelyCopyError`] on the mismatched
+/// session, with the other session as its context. Every other finding is returned unchanged;
+/// the folded ones are appended last.
+#[must_use]
+pub fn correlate_copy_errors(findings: Vec<ReportEntry>) -> Vec<ReportEntry> {
+    let same_session = |entry: &ReportEntry, folder: &str, session: &str| {
+        entry.folder.trim().eq_ignore_ascii_case(folder.trim())
+            && entry.session.eq_ignore_ascii_case(session)
+    };
+    let same_host = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    let duplicates: Vec<usize> = (0..findings.len())
+        .filter(|&at| findings[at].check == ReportCheck::DuplicateHost)
+        .collect();
+    let mut folded = vec![false; findings.len()];
+    let mut copy_errors = Vec::new();
+    for (at, mismatch) in findings
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.check == ReportCheck::NameHostMismatch)
+    {
+        let Some(&own) = duplicates.iter().find(|&&other| {
+            same_session(&findings[other], &mismatch.folder, &mismatch.session)
+                && same_host(&findings[other].detail, &mismatch.detail)
+        }) else {
+            continue;
+        };
+        let own_entry = &findings[own];
+        // A duplicate lists the other sessions on its host as its context: a pair is two
+        // findings that each name the other and only the other.
+        let Some(&other) = duplicates.iter().find(|&&other| {
+            same_session(&findings[other], &own_entry.folder, &own_entry.context)
+                && same_host(&findings[other].detail, &own_entry.detail)
+                && findings[other]
+                    .context
+                    .eq_ignore_ascii_case(&own_entry.session)
+        }) else {
+            continue;
+        };
+        let other_entry = &findings[other];
+        if name_matches_host(&other_entry.session, &other_entry.detail) != Some(true) {
+            continue;
+        }
+        folded[at] = true;
+        folded[own] = true;
+        folded[other] = true;
+        copy_errors.push(ReportEntry {
+            check: ReportCheck::LikelyCopyError,
+            folder: mismatch.folder.clone(),
+            session: mismatch.session.clone(),
+            detail: own_entry.detail.clone(),
+            context: other_entry.session.clone(),
+            reason: None,
+        });
+    }
+    let mut result: Vec<ReportEntry> = findings
+        .into_iter()
+        .zip(folded)
+        .filter_map(|(entry, folded)| (!folded).then_some(entry))
+        .collect();
+    result.extend(copy_errors);
+    result
 }
 
 /// The sessions of a folder that take another route than the one most of the folder takes, as
@@ -526,6 +743,247 @@ mod tests {
     }
 
     #[test]
+    fn the_checks_come_in_the_order_of_the_csharp_enum_and_only_outliers_inform() {
+        let mut checks = [
+            ReportCheck::GatewayOutlier,
+            ReportCheck::DuplicateHost,
+            ReportCheck::NameHostMismatch,
+            ReportCheck::LikelyCopyError,
+            ReportCheck::UnresolvedVariable,
+            ReportCheck::SkippedSession,
+        ];
+        checks.sort();
+        assert_eq!(
+            checks,
+            [
+                ReportCheck::SkippedSession,
+                ReportCheck::UnresolvedVariable,
+                ReportCheck::LikelyCopyError,
+                ReportCheck::NameHostMismatch,
+                ReportCheck::DuplicateHost,
+                ReportCheck::GatewayOutlier,
+            ]
+        );
+        for check in checks {
+            let expected = if check == ReportCheck::GatewayOutlier {
+                Severity::Info
+            } else {
+                Severity::Warning
+            };
+            assert_eq!(check.severity(), expected, "{check:?}");
+        }
+    }
+
+    #[test]
+    fn a_copy_error_is_listed_before_the_gateway_outliers() {
+        let report = ImportReport::build(
+            Vec::new(),
+            Vec::new(),
+            &[
+                routed("a", "x"),
+                routed("b", "x"),
+                routed("c", "x"),
+                routed("d", ""),
+                taken("Lab", "db01", "db01.example.com"),
+                taken("Lab", "db01-bis", "db01.example.com"),
+            ],
+        );
+        let checks: Vec<ReportCheck> = report.entries.iter().map(|entry| entry.check).collect();
+        assert_eq!(
+            checks,
+            [ReportCheck::LikelyCopyError, ReportCheck::GatewayOutlier]
+        );
+    }
+
+    #[test]
+    fn a_copied_line_is_one_likely_copy_error_on_the_session_to_fix() {
+        let report = ImportReport::build(
+            Vec::new(),
+            Vec::new(),
+            &[
+                taken("Prod", "db01", "db01.example.com"),
+                taken("Prod", "db01-bis", "DB01.example.com"),
+                taken("Prod", "web01", "web01.example.com"),
+            ],
+        );
+        assert_eq!(report.entries.len(), 1, "{report:?}");
+        let entry = &report.entries[0];
+        assert_eq!(entry.check, ReportCheck::LikelyCopyError);
+        assert_eq!(entry.session, "db01-bis");
+        assert_eq!(entry.folder, "Prod");
+        assert_eq!(entry.detail, "DB01.example.com");
+        assert_eq!(entry.context, "db01");
+        // The offline copy keeps it under its own key.
+        assert_eq!(report.to_json()[0]["check"], "copy-error");
+        assert_eq!(ImportReport::from_json(&report.to_json()), report);
+    }
+
+    #[test]
+    fn two_mismatched_sessions_on_one_host_are_not_a_copy_error() {
+        // Neither is named after the host: both stay as the C# reports them.
+        let report = ImportReport::build(
+            Vec::new(),
+            Vec::new(),
+            &[
+                taken("Prod", "primary", "db01.example.com"),
+                taken("Prod", "replica", "db01.example.com"),
+            ],
+        );
+        assert_eq!(report.count_of(ReportCheck::LikelyCopyError), 0);
+        assert_eq!(report.count_of(ReportCheck::NameHostMismatch), 2);
+        assert_eq!(report.count_of(ReportCheck::DuplicateHost), 2);
+    }
+
+    #[test]
+    fn a_run_of_three_sessions_on_one_host_is_not_folded() {
+        let report = ImportReport::build(
+            Vec::new(),
+            Vec::new(),
+            &[
+                taken("Prod", "db01", "db01.example.com"),
+                taken("Prod", "db01-bis", "db01.example.com"),
+                taken("Prod", "db01-ter", "db01.example.com"),
+            ],
+        );
+        assert_eq!(
+            report.count_of(ReportCheck::LikelyCopyError),
+            0,
+            "{report:?}"
+        );
+        assert_eq!(report.count_of(ReportCheck::NameHostMismatch), 2);
+        assert_eq!(report.count_of(ReportCheck::DuplicateHost), 3);
+    }
+
+    #[test]
+    fn a_pair_in_two_folders_is_not_a_duplicate_so_not_a_copy_error() {
+        let report = ImportReport::build(
+            Vec::new(),
+            Vec::new(),
+            &[
+                taken("Prod", "db01", "db01.example.com"),
+                taken("Lab", "db01-bis", "db01.example.com"),
+            ],
+        );
+        assert_eq!(report.count_of(ReportCheck::LikelyCopyError), 0);
+        assert_eq!(report.count_of(ReportCheck::NameHostMismatch), 1);
+    }
+
+    fn count_of_check(report: &ImportReport, check: ReportCheck) -> usize {
+        report
+            .grouped()
+            .iter()
+            .filter(|finding| finding.entry.check == check)
+            .count()
+    }
+
+    fn unresolved(folder: &str, session: &str, variable: &str) -> (String, String, String) {
+        (folder.to_owned(), session.to_owned(), variable.to_owned())
+    }
+
+    #[test]
+    fn many_sessions_on_one_missing_variable_are_one_finding_and_stay_79_entries() {
+        let sessions: Vec<_> = (0..79)
+            .map(|at| {
+                unresolved(
+                    if at % 2 == 0 { "A" } else { "B" },
+                    &format!("s{at:02}"),
+                    "DAS",
+                )
+            })
+            .collect();
+        let report = ImportReport::build(Vec::new(), sessions, &[]);
+        assert_eq!(
+            report.entries.len(),
+            79,
+            "the offline copy keeps one per session"
+        );
+        let grouped = report.grouped();
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].sessions.len(), 79);
+        assert_eq!(grouped[0].entry.detail, "DAS");
+        assert_eq!(grouped[0].entry.folder, "", "two folders: none kept");
+        assert_eq!(grouped[0].entry.session, "");
+        assert_eq!(count_of_check(&report, ReportCheck::UnresolvedVariable), 1);
+        assert_eq!(count_by_severity(&grouped, Severity::Warning), 1);
+        assert_eq!(ImportReport::from_json(&report.to_json()), report);
+    }
+
+    #[test]
+    fn a_variable_is_one_finding_without_case_and_each_variable_has_its_own() {
+        let report = ImportReport::build(
+            Vec::new(),
+            vec![
+                unresolved("Prod", "b", "DAS"),
+                unresolved("Prod", "a", "das"),
+                unresolved("Prod", "c", "OTHER"),
+            ],
+            &[],
+        );
+        let grouped = report.grouped();
+        assert_eq!(grouped.len(), 2);
+        let das = &grouped[0];
+        assert_eq!(das.sessions.len(), 2);
+        assert_eq!(das.sessions[0].session, "a", "sessions in name order");
+        assert_eq!(das.entry.folder, "Prod", "one folder is kept");
+        assert_eq!(grouped[1].sessions.len(), 1);
+        assert_eq!(grouped[1].entry.session, "c");
+    }
+
+    #[test]
+    fn a_folded_finding_is_placed_by_its_own_folder_not_its_first_entry() {
+        // OTHER is used in folder A only; DAS in B and C, so its finding has no folder and
+        // comes before A's, as the C# sorts after folding.
+        let report = ImportReport::build(
+            Vec::new(),
+            vec![
+                unresolved("A", "x", "OTHER"),
+                unresolved("B", "y", "DAS"),
+                unresolved("C", "z", "DAS"),
+            ],
+            &[],
+        );
+        let grouped = report.grouped();
+        let names: Vec<&str> = grouped
+            .iter()
+            .map(|finding| finding.entry.detail.as_str())
+            .collect();
+        assert_eq!(names, ["DAS", "OTHER"]);
+        assert_eq!(
+            report.entries[0].detail, "OTHER",
+            "the model keeps its order"
+        );
+    }
+
+    #[test]
+    fn the_header_counts_info_apart_from_warnings() {
+        let report = ImportReport::build(
+            Vec::new(),
+            Vec::new(),
+            &[
+                routed("a", "x"),
+                routed("b", "x"),
+                routed("c", "x"),
+                routed("d", ""),
+            ],
+        );
+        let grouped = report.grouped();
+        assert_eq!(count_by_severity(&grouped, Severity::Warning), 0);
+        assert_eq!(count_by_severity(&grouped, Severity::Info), 1);
+        assert_eq!(count_of_check(&report, ReportCheck::GatewayOutlier), 1);
+    }
+
+    #[test]
+    fn an_old_offline_copy_loads_and_an_unknown_entry_is_dropped() {
+        let report = ImportReport::from_json(&json!([
+            {"check": "duplicate-host", "folder": "F", "session": "a", "detail": "h", "context": "b"},
+            {"check": "from-the-future", "folder": "F", "session": "a"},
+            {"check": "copy-error", "folder": "F", "session": "a-bis", "detail": "h", "context": "a"},
+        ]));
+        assert_eq!(report.entries.len(), 2);
+        assert_eq!(report.entries[1].check, ReportCheck::LikelyCopyError);
+    }
+
+    #[test]
     fn a_clean_file_has_an_empty_report() {
         let report = ImportReport::build(
             Vec::new(),
@@ -630,11 +1088,25 @@ mod tests {
         };
         let report = ImportReport::build(Vec::new(), Vec::new(), &[ssh, rdp]);
         assert_eq!(report.count_of(ReportCheck::DuplicateHost), 0);
+        assert_eq!(report.count_of(ReportCheck::LikelyCopyError), 0);
         let again = Taken {
             name: "box2",
             ..ssh
         };
         let report = ImportReport::build(Vec::new(), Vec::new(), &[ssh, again]);
+        // Two sessions on one host over one protocol: filed twice. As one of them is named
+        // after the host and the other is not, it is one likely copy error (C# 14a1f11f).
+        assert_eq!(report.count_of(ReportCheck::DuplicateHost), 0);
+        assert_eq!(report.count_of(ReportCheck::LikelyCopyError), 1);
+        let again = Taken {
+            name: "other",
+            ..again
+        };
+        let third = Taken {
+            name: "third",
+            ..again
+        };
+        let report = ImportReport::build(Vec::new(), Vec::new(), &[again, third]);
         assert_eq!(report.count_of(ReportCheck::DuplicateHost), 2);
     }
 

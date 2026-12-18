@@ -1495,6 +1495,30 @@ ui-settings-minimum-contrast-off = Désactivé
 ui-settings-minimum-contrast-low = 3:1 (grand texte)
 ui-settings-minimum-contrast-standard = 4,5:1
 ui-settings-minimum-contrast-high = 7:1 (strict)
+
+## Règles de surlignage du terminal dans la page Paramètres, comme les "Règles de surlignage" de la carte Terminal du C#.
+ui-settings-terminal-highlights = Surligner les mots-clés des journaux dans les terminaux
+ui-settings-terminal-highlights-hint = Affiche en couleur le texte qui correspond à une règle ci-dessous. Seul l'affichage change : la session, sa transcription et ce que vous copiez gardent le texte tel qu'il a été envoyé. Les programmes plein écran restent tels qu'ils se dessinent.
+ui-terminal-highlight-title = Règles de surlignage
+ui-terminal-highlight-description = Quand plusieurs règles reconnaissent un morceau de texte, la correspondance qui commence en premier l'emporte, et à égalité la règle la plus haute de la liste. { $max } règles au plus ; chaque motif est une expression régulière, appliquée à une ligne de l'écran à la fois.
+ui-terminal-highlight-name = Nom
+ui-terminal-highlight-pattern = Motif (expression régulière)
+ui-terminal-highlight-add = Ajouter une règle
+ui-terminal-highlight-remove = Supprimer
+ui-terminal-highlight-up = Monter
+ui-terminal-highlight-down = Descendre
+ui-terminal-highlight-reset = Rétablir les règles par défaut
+ui-terminal-highlight-max-rules = { $max } règles de surlignage au plus.
+ui-terminal-highlight-pattern-required = Le motif est obligatoire.
+ui-terminal-highlight-pattern-too-long = Le motif ne peut pas dépasser { $max } caractères.
+ui-terminal-highlight-pattern-invalid = Motif non valide : { $reason }
+ui-terminal-highlight-name-too-long = Le nom ne peut pas dépasser { $max } caractères.
+ui-terminal-highlight-color-red = Rouge
+ui-terminal-highlight-color-yellow = Jaune
+ui-terminal-highlight-color-green = Vert
+ui-terminal-highlight-color-cyan = Cyan
+ui-terminal-highlight-color-magenta = Magenta
+ui-terminal-highlight-color-blue = Bleu
 ui-settings-appearance = Apparence
 ui-vault-problem-locked-out = Trop de tentatives incorrectes. Réessayez dans { $minutes ->
     [one] { $minutes } minute.
@@ -3997,6 +4021,10 @@ ui-settings-sftp-auto-open = Ouvrir le panneau SFTP automatiquement lors d'une c
 ui-settings-sftp-follow = Le SFTP suit le répertoire courant SSH
 ui-settings-dock-local-browser = Ancrer un explorateur de fichiers à côté des shells locaux
 ui-settings-local-follow = L'explorateur local suit le répertoire courant du shell
+ui-settings-sftp-companion-width = Largeur du panneau SFTP
+ui-settings-sftp-companion-width-hint = Part de la zone de session que prend le panneau SFTP à côté d'un shell SSH. S'applique aux panneaux ouverts après la modification ; modifiable quand le navigateur SFTP et son ouverture automatique sont activés.
+ui-settings-sftp-companion-width-refused = La largeur du panneau SFTP doit être comprise entre { $min } et { $max } pour cent.
+ui-settings-percent-unit = %
 ui-settings-ssh-tmout-reset-interval = Intervalle de réinitialisation TMOUT (0 = désactivé)
 ui-settings-ssh-tmout-reset-refused = L'intervalle de réinitialisation TMOUT SSH doit être compris entre { $min } et { $max } secondes.
 ui-status-link-not-a-folder = { $name } ne pointe pas vers un dossier.
@@ -6563,6 +6591,10 @@ ui-mobaxterm-variables-name-required = Saisissez un nom.
 ui-mobaxterm-variables-name-invalid = Utilisez des lettres, des chiffres et des tirets bas, en commençant par une lettre ou un tiret bas.
 ui-mobaxterm-variables-name-duplicate = Une autre variable porte ce nom.
 ui-mobaxterm-variables-value-required = Saisissez une valeur.
+ui-mobaxterm-variables-missing = Utilisées par les sources partagées mais non définies : { $list }
+ui-mobaxterm-variables-missing-item = { $name } ({ $sources })
+ui-mobaxterm-variables-missing-separator = { ", " }
+ui-mobaxterm-variables-add-missing = Ajouter { $name }
 ui-shared-sources-title = Sources de sessions partagées
 ui-shared-sources-description = Fichiers de sessions MobaXterm tenus par une équipe, lus et jamais modifiés. Leurs sessions SSH, SFTP, RDP, Telnet et VNC apparaissent dans l'arborescence, en lecture seule. Le chemin est absolu ou commence par une variable comme %USERPROFILE%.
 ui-shared-sources-name = Nom
@@ -6593,31 +6625,6 @@ ui-shared-report-taken =
     }
 ui-shared-report-empty = Rien à signaler : toutes les sessions du fichier ont été prises telles quelles.
 ui-shared-report-close = Fermer
-ui-shared-report-skipped =
-    { $count ->
-        [one] { $count } session ignorée
-       *[other] { $count } sessions ignorées
-    }
-ui-shared-report-unresolved =
-    { $count ->
-        [one] { $count } identifiant avec une variable non définie
-       *[other] { $count } identifiants avec une variable non définie
-    }
-ui-shared-report-mismatch =
-    { $count ->
-        [one] { $count } nom qui n'est pas celui de son hôte
-       *[other] { $count } noms qui ne sont pas ceux de leur hôte
-    }
-ui-shared-report-gateway-outlier =
-    { $count ->
-        [one] { $count } session qui passe par une autre passerelle que son dossier
-       *[other] { $count } sessions qui passent par une autre passerelle que leur dossier
-    }
-ui-shared-report-duplicate-host =
-    { $count ->
-        [one] { $count } session sur un hôte classé deux fois
-       *[other] { $count } sessions sur un hôte classé deux fois
-    }
 ui-shared-report-reason-other-protocol = Le type de session { $kind } n'est pas pris en charge, seuls SSH, SFTP, RDP, Telnet et VNC sont pris.
 ui-shared-report-reason-ftp = Les sessions FTP ne sont pas encore prises : FTP envoie son mot de passe en clair.
 ui-shared-report-reason-wsl = Distribution WSL : un système Linux de l'ordinateur qui exécute MobaXterm, rien à quoi se connecter.
@@ -6625,9 +6632,14 @@ ui-shared-report-reason-invalid-host = L'hôte { $host } n'est ni un nom d'hôte
 ui-shared-report-reason-invalid-gateway = La passerelle SSH { $host } n'est ni un nom d'hôte ni une adresse, la session n'a donc pas été prise : elle atteindrait son hôte sans passer par la passerelle.
 ui-shared-report-reason-duplicate-session = Une autre session du fichier a le même dossier et le même nom.
 ui-shared-report-reason-over-limit = La source contient déjà autant de sessions qu'elle peut en contenir.
-ui-shared-report-detail-unresolved = L'identifiant utilise la variable { $name }, qui n'a pas de valeur. Définissez-la dans les variables d'import MobaXterm.
+ui-shared-report-detail-unresolved =
+    { $count ->
+        [one] [{ $name }] n'a pas de valeur dans les variables d'import MobaXterm : { $count } session chargée avec le jeton tel qu'écrit.
+       *[other] [{ $name }] n'a pas de valeur dans les variables d'import MobaXterm : { $count } sessions chargées avec le jeton tel qu'écrit.
+    }
 ui-shared-report-detail-mismatch = Le nom n'est ni l'hôte { $host } ni son premier libellé.
-ui-shared-report-detail-duplicate-host = L'hôte { $host } est aussi utilisé par { $others }.
+ui-shared-report-detail-copy-error = Nommée { $name } mais joint { $host }, qui est la session { $other } de ce dossier : erreur de copie probable.
+ui-shared-report-detail-duplicate-host = Joint { $host }, le même hôte que la session { $others }.
 ui-shared-report-detail-gateway-outlier = Elle se connecte par { $route }, alors que la plupart des sessions de son dossier passent par { $usual }.
 ui-shared-report-route-direct = aucune passerelle (connexion directe)
 ui-shared-report-reason-jump-host = La session passe par l'hôte de rebond SSH { $host } ; Heimdall n'achemine pas ce protocole par un hôte de rebond, et une connexion directe le contournerait.
@@ -6637,17 +6649,35 @@ ui-shared-report-reason-rd-gateway = La session passe par la passerelle RD { $ho
 ui-shared-report-reason-invalid-rd-gateway = La passerelle RD { $host } n'est ni un nom d'hôte ni une adresse, la session n'a donc pas été prise : elle atteindrait son hôte sans passer par la passerelle.
 ui-shared-report-check-skipped = Sessions ignorées
 ui-shared-report-check-unresolved = Variables non résolues
+ui-shared-report-check-copy-error = Erreurs de copie probables
 ui-shared-report-check-mismatch = Nom et hôte différents
 ui-shared-report-check-gateway-outlier = Passerelles inhabituelles
 ui-shared-report-check-duplicate-host = Hôtes en double
 ui-shared-report-top-folder = (racine)
-ui-shared-report-total =
+ui-shared-report-total = { $warnings }, { $info }
+ui-shared-report-warning-count =
     { $count ->
-        [one] { $count } constat
-       *[other] { $count } constats
+        [one] { $count } avertissement
+       *[other] { $count } avertissements
     }
+ui-shared-report-info-count =
+    { $count ->
+        [one] { $count } info
+       *[other] { $count } infos
+    }
+ui-shared-report-group-header = { $check } ({ $severity }) : { $count }
 ui-shared-report-summary-line = { $check } : { $count }
 ui-shared-report-plain-entry = { $folder } / { $session } : { $explanation }
+ui-shared-report-plain-session = { "  " }- { $folder } / { $session }
+ui-shared-report-severity-warning = Avertissement
+ui-shared-report-severity-info = Info
+ui-shared-report-several-folders = (plusieurs dossiers)
+ui-shared-report-session-count =
+    { $count ->
+        [one] { $count } session
+       *[other] { $count } sessions
+    }
+ui-shared-report-column-severity = Gravité
 ui-shared-report-column-check = Vérification
 ui-shared-report-column-folder = Dossier
 ui-shared-report-column-session = Session
