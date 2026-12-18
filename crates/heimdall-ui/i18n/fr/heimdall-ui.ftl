@@ -4460,7 +4460,7 @@ ui-tool-secnumcloud-name = Audit SecNumCloud
 ui-tool-secnumcloud-description = Audit de conformité SecNumCloud v3.2 sur réseau, crypto, accès et opérations
 ui-tool-secnumcloud-title = Audit de conformité SecNumCloud v3.2
 ui-tool-secnumcloud-scope-label = Périmètre d'audit
-ui-tool-secnumcloud-scope-placeholder = Un hôte ou une adresse IP par ligne, ou un sous-réseau IPv4 (par exemple 192.168.1.0/24)
+ui-tool-secnumcloud-scope-placeholder = Hôte ou IP par ligne, ou un sous-réseau IPv4
 ui-tool-secnumcloud-depth-label = Profondeur
 ui-tool-secnumcloud-depth-quick = Rapide
 ui-tool-secnumcloud-depth-standard = Standard
@@ -4471,12 +4471,18 @@ ui-tool-secnumcloud-chk-access = Contrôle d'accès (Ch.11)
 ui-tool-secnumcloud-chk-operations = Exploitation (Ch.12)
 ui-tool-secnumcloud-btn-start = Lancer l'audit
 ui-tool-secnumcloud-btn-stop = Arrêter
+ui-tool-secnumcloud-stopped = Audit arrêté.
 ui-tool-secnumcloud-compliance = Conformité
 ui-tool-secnumcloud-status-pass = Conforme
 ui-tool-secnumcloud-status-warn = Avertissement
 ui-tool-secnumcloud-status-fail = Échec
 ui-tool-secnumcloud-status-error = Erreur
 ui-tool-secnumcloud-status-skipped = Ignoré
+ui-tool-secnumcloud-badge-pass = RÉUSSI
+ui-tool-secnumcloud-badge-warn = AVERT.
+ui-tool-secnumcloud-badge-fail = ÉCHEC
+ui-tool-secnumcloud-badge-error = ERREUR
+ui-tool-secnumcloud-badge-skip = IGNORÉ
 ui-tool-secnumcloud-ch-network = Sécurité réseau
 ui-tool-secnumcloud-ch-crypto = Cryptographie
 ui-tool-secnumcloud-ch-access = Contrôle d'accès
@@ -4593,6 +4599,8 @@ ui-tool-dnssec-report-record = Enregistrement
 ui-tool-dnssec-report-detail = Détail
 ui-tool-dnssec-error-nslookup-missing = nslookup est introuvable. Installez-le (bind-utils / dnsutils sous Linux) ou assurez-vous qu'il est dans le PATH.
 ui-tool-secnumcloud-error-cidr = Le sous-réseau est illisible. Saisissez un seul sous-réseau IPv4 avec un préfixe de /16 à /32, par exemple 192.168.1.0/24.
+ui-tool-secnumcloud-error-cidr-prefix = Le préfixe du sous-réseau n'est pas accepté. Utilisez un préfixe de /16 à /32, par exemple 192.168.1.0/24.
+ui-tool-secnumcloud-error-cidr-reserved = Ce sous-réseau ne peut pas être audité : les adresses de cet ordinateur (127.x.x.x), 0.0.0.0, multicast et de diffusion sont refusées. Saisissez le sous-réseau d'un réseau à auditer.
 ui-tool-secnumcloud-error-url = Une URL n'est pas un hôte. Saisissez un nom d'hôte ou une adresse IP, un par ligne, sans http:// ni chemin.
 ui-tool-secnumcloud-error-zone = Une adresse avec identifiant de zone (%) n'est pas acceptée. Saisissez l'adresse sans la partie après le signe pour cent.
 ui-tool-secnumcloud-error-port = Un hôte avec un port n'est pas accepté : l'audit sonde ses propres ports. Saisissez uniquement un nom d'hôte ou une adresse IP.
@@ -4601,46 +4609,124 @@ ui-tool-secnumcloud-no-score = Pas de score
 ui-tool-secnumcloud-percent = { $percent } %
 ui-tool-secnumcloud-informational = Informatif, non compté dans le score
 ui-tool-secnumcloud-no-answer = Aucune cible n'a répondu : rien n'a été testé.
-ui-tool-secnumcloud-not-read = { $total } points d'accès n'ont rien renvoyé de lisible : non testé.
-ui-tool-secnumcloud-partial = Aucun constat sur les { $tested } points d'accès lus, mais { $unread } sur { $total } n'ont pas pu être lus.
+ui-tool-secnumcloud-not-read = { $total ->
+    [one] { $total } point d'accès n'a rien renvoyé de lisible
+   *[other] { $total } points d'accès n'ont rien renvoyé de lisible
+} : non testé.
+ui-tool-secnumcloud-partial = Aucun constat sur { $tested ->
+    [one] { $tested } point d'accès lu
+   *[other] { $tested } points d'accès lus
+}, mais { $unread ->
+    [one] { $unread } sur { $total } n'a pas pu être lu
+   *[other] { $unread } sur { $total } n'ont pas pu être lus
+}.
 ui-tool-secnumcloud-net01-unreachable = Aucune réponse sur les ports sondés.
-ui-tool-secnumcloud-net01-partial = { $reached } cibles sur { $hosts } ont répondu, { $open } ports ouverts recensés. Les autres n'ont pas été testées.
+ui-tool-secnumcloud-net01-partial = { $reached ->
+    [one] { $reached } cible sur { $hosts } a répondu
+   *[other] { $reached } cibles sur { $hosts } ont répondu
+}, { $open ->
+    [one] { $open } port ouvert recensé
+   *[other] { $open } ports ouverts recensés
+}. Les autres n'ont pas été testées.
 ui-tool-secnumcloud-net03-unread = Port { $port } : aucune réponse HTTP n'a été lue.
-ui-tool-secnumcloud-cry01-fail = { $count } points d'accès TLS acceptent encore SSL 3.0, TLS 1.0 ou TLS 1.1.
+ui-tool-secnumcloud-cry01-fail = { $count ->
+    [one] { $count } point d'accès TLS accepte encore
+   *[other] { $count } points d'accès TLS acceptent encore
+} SSL 3.0, TLS 1.0 ou TLS 1.1.
 ui-tool-secnumcloud-cry01-evidence = Port { $port } : accepte { $versions }
 ui-tool-secnumcloud-cry02-skipped = Aucun service TLS à vérifier.
-ui-tool-secnumcloud-cry02-ok = Aucune suite de chiffrement faible acceptée sur { $count } points d'accès TLS.
-ui-tool-secnumcloud-cry02-fail = { $count } points d'accès TLS acceptent des suites de chiffrement faibles (export, DES, 3DES, RC4, NULL ou anonymes).
+ui-tool-secnumcloud-cry02-ok = Aucune suite de chiffrement faible acceptée sur { $count ->
+    [one] { $count } point d'accès TLS
+   *[other] { $count } points d'accès TLS
+}.
+ui-tool-secnumcloud-cry02-fail = { $count ->
+    [one] { $count } point d'accès TLS accepte
+   *[other] { $count } points d'accès TLS acceptent
+} des suites de chiffrement faibles (export, DES, 3DES, RC4, NULL ou anonymes).
 ui-tool-secnumcloud-cry02-evidence = Port { $port } : accepte { $suites }
-ui-tool-secnumcloud-cry03-fail = { $count } problèmes de certificat : expiré, ou signé avec MD2, MD5 ou SHA-1.
-ui-tool-secnumcloud-cry03-warn-soon = { $count } certificats expirent dans les { $days } jours.
+ui-tool-secnumcloud-cry03-fail = { $count ->
+    [one] { $count } problème de certificat
+   *[other] { $count } problèmes de certificat
+} : expiré, ou signé avec MD2, MD5 ou SHA-1.
+ui-tool-secnumcloud-cry03-warn-soon = { $count ->
+    [one] { $count } certificat expire
+   *[other] { $count } certificats expirent
+} { $days ->
+    [one] dans { $days } jour
+   *[other] dans { $days } jours
+}.
 ui-tool-secnumcloud-cry03-evidence-signature = Port { $port } : certificat signé avec { $algorithm }
 ui-tool-secnumcloud-cry03-evidence-expired = Port { $port } : certificat expiré le { $date }
 ui-tool-secnumcloud-cry03-evidence-soon = Port { $port } : le certificat expire le { $date }
 ui-tool-secnumcloud-tls-unread = Port { $port } : aucune réponse TLS n'a été lue.
 ui-tool-secnumcloud-acc01-skipped = Volontairement non testé : cet audit ne se connecte pas avec des identifiants par défaut (le scanner d'identifiants par défaut le fait).
-ui-tool-secnumcloud-acc02-not-tested = { $count } services SMB trouvés, aucun testé : la signature SMB n'est pas négociée ici.
-ui-tool-secnumcloud-acc03-not-tested = { $count } services SNMP trouvés, aucun testé : aucune chaîne de communauté n'est envoyée ici.
+ui-tool-secnumcloud-acc02-not-tested = { $count ->
+    [one] { $count } service SMB trouvé
+   *[other] { $count } services SMB trouvés
+}, aucun testé : la signature SMB n'est pas négociée ici.
+ui-tool-secnumcloud-acc03-not-tested = { $count ->
+    [one] { $count } service SNMP trouvé
+   *[other] { $count } services SNMP trouvés
+}, aucun testé : aucune chaîne de communauté n'est envoyée ici.
 ui-tool-secnumcloud-clause = Clause { $clause }
 ui-tool-secnumcloud-unknown = inconnu
-ui-tool-secnumcloud-net01-summary = { $open } ports ouverts recensés sur { $hosts } hôtes.
-ui-tool-secnumcloud-net01-evidence = { $count } ports ouverts : { $ports }
+ui-tool-secnumcloud-net01-summary = { $open ->
+    [one] { $open } port ouvert recensé
+   *[other] { $open } ports ouverts recensés
+} sur { $hosts ->
+    [one] { $hosts } hôte
+   *[other] { $hosts } hôtes
+}.
+ui-tool-secnumcloud-net01-evidence = { $count ->
+    [one] { $count } port ouvert
+   *[other] { $count } ports ouverts
+} : { $ports }
 ui-tool-secnumcloud-net02-pass = Aucun service superflu ou non standard détecté.
-ui-tool-secnumcloud-net02-warn = { $count } ports non standard trouvés - à examiner selon la nécessité opérationnelle.
+ui-tool-secnumcloud-net02-warn = { $count ->
+    [one] { $count } port non standard trouvé
+   *[other] { $count } ports non standard trouvés
+} - à examiner selon la nécessité opérationnelle.
 ui-tool-secnumcloud-net02-evidence = Ports non standard : { $ports }
 ui-tool-secnumcloud-net03-skipped = Aucun service HTTP/HTTPS à vérifier.
-ui-tool-secnumcloud-net03-pass = Les { $count } services web possèdent les en-têtes de sécurité requis.
-ui-tool-secnumcloud-net03-fail = { $missing } services web sur { $checked } n'ont pas les en-têtes de sécurité requis (HSTS, CSP, XFO, XCTO).
+ui-tool-secnumcloud-net03-pass = { $count ->
+    [one] { $count } service web possède
+   *[other] { $count } services web possèdent
+} les en-têtes de sécurité requis.
+ui-tool-secnumcloud-net03-fail = { $missing ->
+    [one] { $missing } service web sur { $checked } n'a pas
+   *[other] { $missing } services web sur { $checked } n'ont pas
+} les en-têtes de sécurité requis (HSTS, CSP, XFO, XCTO).
 ui-tool-secnumcloud-net03-evidence = Port { $port } : en-têtes manquants : { $headers }
-ui-tool-secnumcloud-net04-summary = { $count } sous-réseaux détectés. Vérifiez la segmentation réseau selon les recommandations de l'ANSSI.
+ui-tool-secnumcloud-net04-summary = { $count ->
+    [one] { $count } sous-réseau détecté
+   *[other] { $count } sous-réseaux détectés
+}. Vérifiez la segmentation réseau selon les recommandations de l'ANSSI.
 ui-tool-secnumcloud-cry01-skipped = Aucun service TLS à vérifier.
-ui-tool-secnumcloud-cry01-pass = { $count } points d'accès TLS vérifiés pour des protocoles acceptables.
-ui-tool-secnumcloud-cry03-pass = Les { $count } certificats lus sont valides et signés avec un algorithme acceptable.
-ui-tool-secnumcloud-phase-sweep = Phase 1/5 : découverte réseau, { $done } adresses sur { $total } balayées...
-ui-tool-secnumcloud-subnet-mostly-alive = { $alive } adresses sur { $total } ont répondu. C'est rarement un vrai réseau : un pare-feu peut répondre pour des hôtes qui n'existent pas, l'inventaire peut donc être gonflé.
+ui-tool-secnumcloud-cry01-pass = { $count ->
+    [one] { $count } point d'accès TLS vérifié
+   *[other] { $count } points d'accès TLS vérifiés
+} pour des protocoles acceptables.
+ui-tool-secnumcloud-cry03-pass = { $count ->
+    [one] { $count } certificat lu est valide et signé
+   *[other] { $count } certificats lus sont valides et signés
+} avec un algorithme acceptable.
+ui-tool-secnumcloud-phase-sweep = Phase 1/5 : découverte réseau, { $done ->
+    [one] { $done } adresse sur { $total } balayée
+   *[other] { $done } adresses sur { $total } balayées
+}...
+ui-tool-secnumcloud-subnet-mostly-alive = { $alive ->
+    [one] { $alive } adresse sur { $total } a répondu
+   *[other] { $alive } adresses sur { $total } ont répondu
+}. C'est rarement un vrai réseau : un pare-feu peut répondre pour des hôtes qui n'existent pas, l'inventaire peut donc être gonflé.
 ui-tool-secnumcloud-cry04-skipped = Aucun service SSH à vérifier.
-ui-tool-secnumcloud-cry04-pass = Aucun algorithme de clé d'hôte faible et aucune clé RSA courte sur { $count } points d'accès SSH.
-ui-tool-secnumcloud-cry04-fail = { $count } points d'accès SSH annoncent un algorithme de clé d'hôte faible (DSA ou RSA SHA-1), une clé d'hôte RSA de moins de { $min } bits, ou le seul protocole SSH 1.
+ui-tool-secnumcloud-cry04-pass = Aucun algorithme de clé d'hôte faible et aucune clé RSA courte sur { $count ->
+    [one] { $count } point d'accès SSH
+   *[other] { $count } points d'accès SSH
+}.
+ui-tool-secnumcloud-cry04-fail = { $count ->
+    [one] { $count } point d'accès SSH annonce
+   *[other] { $count } points d'accès SSH annoncent
+} un algorithme de clé d'hôte faible (DSA ou RSA SHA-1), une clé d'hôte RSA de moins de { $min } bits, ou le seul protocole SSH 1.
 ui-tool-secnumcloud-cry04-evidence-weak = Port { $port } : algorithmes de clé d'hôte faibles : { $algorithms }
 ui-tool-secnumcloud-cry04-evidence-short-rsa = Port { $port } : clé d'hôte RSA de { $bits } bits, sous les { $min } bits exigés
 ui-tool-secnumcloud-cry04-evidence-algorithms = Port { $port } : algorithmes de clé d'hôte : { $algorithms }
@@ -4653,10 +4739,19 @@ ui-tool-secnumcloud-acc03-skipped = Aucun service SNMP à vérifier.
 ui-tool-secnumcloud-ops01-skipped = Aucun domaine public configuré dans la portée pour les vérifications DNS.
 ui-tool-secnumcloud-ops02-skipped = Aucun domaine public configuré dans la portée pour les vérifications CAA.
 ui-tool-secnumcloud-ops03-pass = Aucune CVE connue de gravité élevée identifiée dans les bannières de service analysées.
-ui-tool-secnumcloud-ops03-warn = { $count } CVE connues identifiées sur les services analysés : vérifiez les versions réelles, une bannière peut être périmée.
+ui-tool-secnumcloud-ops03-warn = { $count ->
+    [one] { $count } CVE connue identifiée
+   *[other] { $count } CVE connues identifiées
+} sur les services analysés : vérifiez les versions réelles, une bannière peut être périmée.
 ui-tool-secnumcloud-ops03-not-tested = Aucune bannière de service n'a été lue : rien n'a été comparé aux CVE connues.
 ui-tool-secnumcloud-ops03-evidence = Port { $port } : { $software } { $version } affecté par { $cve } ({ $severity })
-ui-tool-secnumcloud-ops04-summary = { $count } services recensés sur { $hosts } hôtes.
+ui-tool-secnumcloud-ops04-summary = { $count ->
+    [one] { $count } service recensé
+   *[other] { $count } services recensés
+} sur { $hosts ->
+    [one] { $hosts } hôte
+   *[other] { $hosts } hôtes
+}.
 ui-tool-secnumcloud-ops04-evidence = Port { $port } : { $service }
 ui-tool-secnumcloud-html-doc-title = Rapport d'audit SecNumCloud
 ui-tool-secnumcloud-html-heading = SecNumCloud v3.2 - Rapport d'audit de conformité
