@@ -2153,6 +2153,9 @@ ui-files-error-sudo-needs-terminal = sudo on this server requires a terminal (re
 ui-files-error-sudo-untrusted = The sudo found on the server is not the system's (not set-user-id root): nothing ran as root.
 ui-files-error-sudo-tooling = Privileged transfer refused: the server is missing a tool it needs (GNU coreutils: stat, cp, sync, mv). See the log for the tool named.
 ui-files-error-sudo-failed = Sudo authentication failed.
+ui-files-error-sudo-not-permitted = This account is not allowed to use sudo on the server.
+ui-files-error-sudo-missing = sudo was not found on the server: it is not installed, or not on this account's path.
+ui-files-error-sudo-locked-out = The account is locked on the server: no password will help until it is unlocked.
 ui-files-error-sudo-protected = Not deleted as root: "/", a top-level system folder, a home folder itself, or a path that is not absolute or goes up with "..".
 ui-files-error-sudo-path-link = Nothing ran as root: a symbolic link on the way to this entry is not trusted (it is not owned by root or by you, or its folder can be written by others). Open the folder by its real path instead.
 ui-files-error-sudo-hard-link = Nothing ran as root: this file has another hard link, in a folder that other accounts can write to.
@@ -2215,6 +2218,9 @@ ui-editor-notice-unencodable = Not saved: the character at line { $line }, colum
 ui-editor-notice-save-running = The save is still running.
 ui-editor-notice-session-ended = The session ended: your changes are kept. Reconnect to save them.
 ui-editor-notice-failed = Failed to save: { $reason }
+ui-editor-notice-no-recovery-copy = Nothing can keep a copy of this unsaved text if Heimdall ends unexpectedly: there is no system credential store and no master password.
+ui-editor-notice-recovered = Recovered from a copy kept before Heimdall closed.
+ui-editor-notice-recovered-changed = Recovered from a copy kept before Heimdall closed. The server's file changed or was replaced since the copy was made: saving asks before it overwrites it.
 ui-dialog-discard-editor-title = Unsaved Changes
 ui-dialog-discard-editor-body = File has unsaved changes. Close anyway?
 ui-dialog-close-editor-body = The editor on "{ $name }" has unsaved changes. Close and discard them?
@@ -2522,6 +2528,20 @@ ui-restore-missing = Missing server ({ $id })
 ui-restore-files = { $protocol } files
 ui-restore-dont = Don't restore
 ui-restore-selected = Restore selected
+ui-recovered-title = Recovered edits
+ui-recovered-message = These changes were not saved on the server when Heimdall locked or ended. They are kept sealed on this computer for 7 days.
+ui-recovered-saved-at = Kept { $time }
+ui-recovered-unreadable = { $count ->
+    [one] { $count } kept copy could not be read and was deleted.
+   *[other] { $count } kept copies could not be read and were deleted.
+}
+ui-recovered-profile-missing = The server this file came from is no longer in your list: it can only be discarded.
+ui-recovered-host-changed = This server's address is no longer the one the file came from: the copy can only be discarded.
+ui-recovered-needs-sudo = This copy was made in sudo mode: open this server's files in sudo mode first to restore it.
+ui-recovered-restore = Restore
+ui-recovered-discard = Discard
+ui-recovered-discard-all = Discard all
+ui-recovered-close = Decide later
 ui-profile-field-environment = Environment
 ui-profile-environment-none = (None)
 ui-profile-environment-production = Production
@@ -2552,6 +2572,11 @@ ui-status-files-permissions-partial = { $failed ->
     [one] Permissions could not be changed on { $failed } item out of { $total }. "{ $name }": { $reason }
    *[other] Permissions could not be changed on { $failed } items out of { $total }. First, "{ $name }": { $reason }
 }
+ui-status-files-sudo-batch-stopped =
+    { $summary } { $count ->
+        [one] Root was not tried again for the { $count } remaining item that needed it.
+       *[other] Root was not tried again for the { $count } remaining items that needed it.
+    }
 ui-status-files-delete-stopped = { $total ->
     [one] Deletion cancelled: { $done } of { $total } item deleted.
    *[other] Deletion cancelled: { $done } of { $total } items deleted.

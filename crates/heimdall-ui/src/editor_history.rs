@@ -162,6 +162,12 @@ impl History {
         self.saved = Some(self.undo.len());
     }
 
+    /// The text differs from the text saved, though no edit is in this history: it was put
+    /// back from a copy kept sealed.
+    pub fn mark_unsaved(&mut self) {
+        self.saved = None;
+    }
+
     /// The text of `version` was saved: the text saved now, unless it changed since; then
     /// the text saved is one no undo reaches.
     pub fn mark_saved_if(&mut self, version: u64) {

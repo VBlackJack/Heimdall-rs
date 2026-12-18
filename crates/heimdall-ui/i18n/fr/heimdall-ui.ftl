@@ -1982,6 +1982,9 @@ ui-files-error-sudo-needs-terminal = sudo exige un terminal sur ce serveur (requ
 ui-files-error-sudo-untrusted = Le sudo trouvé sur le serveur n'est pas celui du système (pas set-user-id root) : rien n'a été exécuté en root.
 ui-files-error-sudo-tooling = Transfert privilégié refusé : il manque sur le serveur un outil nécessaire (GNU coreutils : stat, cp, sync, mv). Le journal nomme l'outil.
 ui-files-error-sudo-failed = Échec de l'authentification sudo.
+ui-files-error-sudo-not-permitted = Ce compte n'est pas autorisé à utiliser sudo sur le serveur.
+ui-files-error-sudo-missing = sudo est introuvable sur le serveur : il n'est pas installé, ou absent du chemin de ce compte.
+ui-files-error-sudo-locked-out = Le compte est verrouillé sur le serveur : aucun mot de passe n'aidera tant qu'il n'est pas déverrouillé.
 ui-files-error-sudo-protected = Non supprimé en tant que root : "/", un dossier système de premier niveau, un dossier personnel lui-même, ou un chemin qui n'est pas absolu ou qui remonte avec "..".
 ui-files-error-sudo-path-link = Rien n'a été exécuté en root : un lien symbolique sur le chemin de cet élément n'est pas de confiance (il n'appartient ni à root ni à vous, ou son dossier est modifiable par d'autres). Ouvrez plutôt le dossier par son vrai chemin.
 ui-files-error-sudo-hard-link = Rien n'a été exécuté en root : ce fichier a un autre lien physique, dans un dossier que d'autres comptes peuvent modifier.
@@ -2044,6 +2047,9 @@ ui-editor-notice-unencodable = Non enregistré : le caractère ligne { $line }, 
 ui-editor-notice-save-running = L'enregistrement est encore en cours.
 ui-editor-notice-session-ended = La session est terminée : vos modifications sont conservées. Reconnectez-vous pour les enregistrer.
 ui-editor-notice-failed = Échec de l'enregistrement : { $reason }
+ui-editor-notice-no-recovery-copy = Rien ne peut conserver une copie de ce texte non enregistré si Heimdall s'arrête brutalement : il n'y a ni magasin d'identifiants du système ni mot de passe maître.
+ui-editor-notice-recovered = Récupéré depuis une copie conservée avant la fermeture de Heimdall.
+ui-editor-notice-recovered-changed = Récupéré depuis une copie conservée avant la fermeture de Heimdall. Le fichier du serveur a changé ou été remplacé depuis la copie : l'enregistrement demande avant de l'écraser.
 ui-dialog-discard-editor-title = Modifications non enregistrées
 ui-dialog-discard-editor-body = Le fichier a des modifications non enregistrées. Fermer quand même ?
 ui-dialog-close-editor-body = L'éditeur sur "{ $name }" a des modifications non enregistrées. Fermer et les abandonner ?
@@ -2351,6 +2357,20 @@ ui-restore-missing = Serveur introuvable ({ $id })
 ui-restore-files = Fichiers { $protocol }
 ui-restore-dont = Ne pas restaurer
 ui-restore-selected = Restaurer la sélection
+ui-recovered-title = Modifications récupérées
+ui-recovered-message = Ces modifications n'étaient pas enregistrées sur le serveur quand Heimdall s'est verrouillé ou arrêté. Elles sont conservées chiffrées sur cet ordinateur pendant 7 jours.
+ui-recovered-saved-at = Conservé { $time }
+ui-recovered-unreadable = { $count ->
+    [one] { $count } copie conservée n'a pas pu être lue et a été supprimée.
+   *[other] { $count } copies conservées n'ont pas pu être lues et ont été supprimées.
+}
+ui-recovered-profile-missing = Le serveur d'origine de ce fichier n'est plus dans votre liste : la copie ne peut qu'être supprimée.
+ui-recovered-host-changed = L'adresse de ce serveur n'est plus celle d'où venait le fichier : la copie ne peut qu'être supprimée.
+ui-recovered-needs-sudo = Cette copie a été faite en mode sudo : ouvrez d'abord les fichiers de ce serveur en mode sudo pour la restaurer.
+ui-recovered-restore = Restaurer
+ui-recovered-discard = Supprimer
+ui-recovered-discard-all = Tout supprimer
+ui-recovered-close = Décider plus tard
 ui-profile-field-environment = Environnement
 ui-profile-environment-none = (Aucun)
 ui-profile-environment-production = Production
@@ -2381,6 +2401,11 @@ ui-status-files-permissions-partial = { $failed ->
     [one] Permissions non modifiées pour { $failed } élément sur { $total }. "{ $name }" : { $reason }
    *[other] Permissions non modifiées pour { $failed } éléments sur { $total }. Le premier, "{ $name }" : { $reason }
 }
+ui-status-files-sudo-batch-stopped =
+    { $summary } { $count ->
+        [one] L'opération en tant que root n'a pas été retentée pour { $count } élément restant qui en avait besoin.
+       *[other] L'opération en tant que root n'a pas été retentée pour les { $count } éléments restants qui en avaient besoin.
+    }
 ui-status-files-delete-stopped = { $total ->
     [one] Suppression annulée : { $done } élément sur { $total } supprimé.
    *[other] Suppression annulée : { $done } éléments sur { $total } supprimés.
