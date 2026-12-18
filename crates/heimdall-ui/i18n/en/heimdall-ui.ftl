@@ -3591,6 +3591,7 @@ ui-tool-password-floor-set-length = Length set to { $length } to guarantee { $fl
 ui-tool-password-floor-set-syllable = Set to { $length } characters with { $digits } digits and { $specials } specials, to guarantee { $floor } bits.
 ui-tool-password-floor-set-passphrase = Set to { $words } words with { $digits } digits and { $specials } specials, to guarantee { $floor } bits.
 ui-tool-password-floor-set-leet = Set to { $digits } digits and { $specials } specials, to guarantee { $floor } bits.
+ui-tool-password-presets-unreadable = The saved presets could not be read. They are left untouched, and changes to presets or settings will not be saved.
 ui-tool-password-exclude-ambiguous = Exclude ambiguous (0O, 1lI)
 ui-tool-password-cli-safe = CLI-safe (exclude shell chars)
 ui-tool-password-layout-safe = Layout-safe (AZERTY/QWERTY compatible)

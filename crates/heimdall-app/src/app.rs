@@ -4954,7 +4954,7 @@ impl App {
         if let Some(bytes) = encode_key(&press, &tab.terminal.input_mode()) {
             tab.terminal.scroll_to_bottom();
             if let Some(recording) = tab.macro_recording.as_mut() {
-                recording.note(&bytes);
+                recording.note_typed(&bytes, &tab.terminal);
             }
             tab.write(bytes);
         }
@@ -5203,7 +5203,7 @@ impl App {
             if let Some(tab) = self.tab_mut(*target) {
                 let bytes = encode_paste(text, &tab.terminal.input_mode());
                 if let Some(recording) = tab.macro_recording.as_mut() {
-                    recording.note(&bytes);
+                    recording.note_typed(&bytes, &tab.terminal);
                 }
                 tab.write(bytes);
             }
