@@ -943,6 +943,31 @@ impl ProfileStore {
         Ok(path)
     }
 
+    /// Keeps every folder of `paths` for itself, the ones the tree has not got yet, in order:
+    /// the tree's folders are worked out once, not once per folder. The number kept.
+    pub fn add_folders(&mut self, paths: &[String]) -> usize {
+        let mut known: std::collections::HashSet<String> = self
+            .folder_paths()
+            .iter()
+            .map(|path| path.to_lowercase())
+            .collect();
+        let mut kept = 0;
+        for path in paths {
+            let path = folder::normal(path);
+            if path.is_empty() || !known.insert(path.to_lowercase()) {
+                continue;
+            }
+            // Its way there is the tree's from now on, as `folder_paths` lists it.
+            let parts = folder::parts(&path);
+            for end in 1..parts.len() {
+                known.insert(parts[..end].join("/").to_lowercase());
+            }
+            self.folders.push(path);
+            kept += 1;
+        }
+        kept
+    }
+
     /// Renames folder `path` to `name`, at the same level: its profiles and its folders
     /// follow. Its new path.
     ///

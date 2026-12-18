@@ -1151,6 +1151,7 @@ fn shared_gateway(
         username: username.map(str::to_owned),
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     })
 }
 
@@ -1269,6 +1270,7 @@ fn ssh_profile(
         ssh_mode: SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 

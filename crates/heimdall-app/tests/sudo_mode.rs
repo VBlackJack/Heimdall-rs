@@ -347,6 +347,102 @@ async fn protected_paths_are_refused_before_anything_runs_as_root() {
 }
 
 #[tokio::test]
+async fn the_root_side_refuses_what_it_cannot_trust_and_says_why() {
+    let server = ssh::start(ssh::Spec::default()).await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = shell(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let sudo_path = fake_sudo(dir.path());
+    let sudo = Sudo::Unchecked(sudo_path.to_str().expect("utf-8"));
+    let access = SudoAccess {
+        shell: connection,
+        password: Some(SudoPassword::new(PASSWORD)),
+    };
+    let set_mode = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+
+    // A link on the way, in a folder others can write to: the delete and the change refused,
+    // whatever the link points to.
+    let real = dir.path().join("real");
+    std::fs::create_dir(&real).expect("real");
+    std::fs::write(real.join("f"), b"x").expect("file");
+    set_mode(&real.join("f"), 0o600);
+    let open = dir.path().join("open");
+    std::fs::create_dir(&open).expect("open");
+    std::os::unix::fs::symlink(&real, open.join("l")).expect("link");
+    set_mode(&open, 0o777);
+    let through = remote(&open.join("l/f"));
+    let inode = std::fs::metadata(real.join("f")).expect("there").ino();
+    assert_eq!(
+        sudo_remove(
+            &access,
+            &through,
+            (EntryKind::File, Some(inode)),
+            None,
+            sudo
+        )
+        .await,
+        Err(FilesError::SudoPathLink)
+    );
+    assert_eq!(
+        chmod_or_sudo(&denied().await, Some(&access), &through, 0o777, sudo).await,
+        Err(FilesError::SudoPathLink)
+    );
+    assert!(real.join("f").exists());
+    assert_eq!(
+        real.join("f").metadata().expect("there").mode() & 0o777,
+        0o600
+    );
+    // The same link in a folder only the account can write is followed.
+    set_mode(&open, 0o755);
+    chmod_or_sudo(&denied().await, Some(&access), &through, 0o640, sudo)
+        .await
+        .expect("followed");
+    assert_eq!(
+        real.join("f").metadata().expect("there").mode() & 0o777,
+        0o640
+    );
+
+    // A file with another hard link, in a folder like /tmp.
+    let shared = dir.path().join("shared");
+    std::fs::create_dir(&shared).expect("shared");
+    std::fs::write(shared.join("f"), b"x").expect("file");
+    std::fs::hard_link(shared.join("f"), shared.join("second")).expect("hard link");
+    set_mode(&shared, 0o1777);
+    assert_eq!(
+        chmod_or_sudo(
+            &denied().await,
+            Some(&access),
+            &remote(&shared.join("f")),
+            0o777,
+            sudo
+        )
+        .await,
+        Err(FilesError::SudoHardLink)
+    );
+
+    // A socket is not changed.
+    let socket = dir.path().join("sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
+    assert_eq!(
+        chmod_or_sudo(
+            &denied().await,
+            Some(&access),
+            &remote(&socket),
+            0o777,
+            sudo
+        )
+        .await,
+        Err(FilesError::SudoSpecialFile)
+    );
+}
+
+async fn denied() -> RemoteSession {
+    answering(StatusCode::PermissionDenied).await
+}
+
+#[tokio::test]
 async fn permissions_refused_to_the_account_are_given_as_root_only_while_the_mode_is_on() {
     let server = ssh::start(ssh::Spec::default()).await;
     let keys = tempfile::tempdir().expect("keys");
@@ -459,6 +555,7 @@ async fn opened(dir: &Path, shell: Option<Connection>) -> (App, TabId, AttemptId
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut app = App::new(AppConfig {

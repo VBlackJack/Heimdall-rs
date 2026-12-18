@@ -313,6 +313,7 @@ fn putty_notice(notice: &Notice) -> String {
                 "ui-status-putty-host-key",
                 reason = crate::texts::error(error)
             ),
+            PuttyRefusal::ProxyUnsupported => fl!("ui-status-putty-proxy"),
             PuttyRefusal::NotFound => fl!("ui-status-putty-not-found"),
             PuttyRefusal::NotStarted(reason) => {
                 fl!("ui-status-putty-not-started", reason = server_text(reason))
@@ -450,6 +451,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             Notice::ResolutionInvalid => fl!("ui-resolution-custom-invalid"),
             Notice::ResolutionSaved => fl!("ui-resolution-save-default-done"),
             Notice::ResolutionSaveUnavailable => fl!("ui-resolution-save-default-unavailable"),
+            Notice::ReachabilityThroughProxy => fl!("ui-status-reachability-proxy"),
             Notice::ReachabilityTesting { host, port } => fl!(
                 "ui-status-reachability-testing",
                 host = server_text(host),
@@ -483,6 +485,9 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
                 fl!("ui-files-bookmark-removed", path = path.as_str())
             }
             Notice::FavoriteSaveFailed => fl!("ui-status-favorite-save-failed"),
+            Notice::ToolPackRefused { pack, by_policy } => {
+                crate::tools::packs::refusal_text(*pack, *by_policy)
+            }
             Notice::BulkPortUpdated(count) => fl!("ui-status-bulk-port-updated", count = (*count)),
             Notice::BulkPortUnchanged => fl!("ui-status-bulk-port-unchanged"),
             Notice::BulkGatewayUpdated(0) => fl!("ui-status-bulk-gateway-unchanged"),

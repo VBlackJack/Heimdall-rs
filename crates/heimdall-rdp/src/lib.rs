@@ -33,6 +33,7 @@ mod input;
 mod kdc;
 mod keep_alive;
 pub mod known_hosts;
+mod log_id;
 mod reason;
 pub mod session;
 mod time_zone;
