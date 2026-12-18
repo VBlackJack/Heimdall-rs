@@ -333,14 +333,59 @@ impl App {
                 DraftProfile::WinRm(profile) => store.merge_winrm([profile]),
                 DraftProfile::Telnet(profile) => store.merge_telnet([profile]),
                 DraftProfile::Ftp(profile) => store.merge_ftp([profile]),
-                DraftProfile::Citrix(profile) => store.merge_citrix([profile]),
+                // An ICA file written or changed in the form is approved by the one who
+                // wrote it; one left as it was keeps what it had (see the local profile).
+                DraftProfile::Citrix(mut profile) => {
+                    let existing = store
+                        .citrix_profiles()
+                        .iter()
+                        .find(|existing| existing.id == profile.id)
+                        .cloned();
+                    // Decided on what was typed: the saved path is trimmed, so comparing it
+                    // would take a rename for a change.
+                    let file_changed = existing
+                        .as_ref()
+                        .is_none_or(|existing| draft.ica_file_edited(existing));
+                    if let Some(existing) = existing.filter(|_| !file_changed) {
+                        profile.ica_file = existing.ica_file;
+                    }
+                    let file = profile
+                        .ica_file
+                        .clone()
+                        .filter(|file| !file.trim().is_empty());
+                    let saved = profile.id.clone();
+                    let report = store.merge_citrix([profile]);
+                    if let Some(file) = file.filter(|_| file_changed) {
+                        store.approve_citrix_ica(&saved, &file);
+                    }
+                    report
+                }
                 DraftProfile::Web(profile) => store.merge_web([profile]),
                 // Written in the form: approved by the one who wrote it, the program as it is
                 // found now, as the C# dialog confirms it when it saves. A program found
                 // nowhere is saved unapproved; opening it says why it cannot run.
-                DraftProfile::Local(profile) => {
-                    let approval = local::program_path(profile.command.program.as_deref())
-                        .ok()
+                //
+                // Only a command the user wrote or changed counts as written: a saved
+                // profile whose command is unchanged (a rename, a folder, any other field)
+                // keeps the approval it has, or the lack of one, so that opening an imported
+                // profile to rename it never approves what it runs.
+                DraftProfile::Local(mut profile) => {
+                    let existing = store
+                        .local_profiles()
+                        .iter()
+                        .find(|existing| existing.id == profile.id)
+                        .cloned();
+                    // Decided on what was typed, before the form normalises it: a form left
+                    // as it was keeps the command as stored.
+                    let command_changed = existing
+                        .as_ref()
+                        .is_none_or(|existing| draft.local_command_edited(existing));
+                    if let Some(existing) = existing.filter(|_| !command_changed) {
+                        profile.command = existing.command;
+                    }
+                    let approval = command_changed
+                        .then(|| local::program_path(profile.command.program.as_deref()).ok())
+                        .flatten()
                         .map(|program_path| LocalApproval {
                             command: profile.command.clone(),
                             program_path,
