@@ -6514,6 +6514,10 @@ ui-mobaxterm-variables-name-required = Introduce un nombre.
 ui-mobaxterm-variables-name-invalid = Usa letras, dígitos y guiones bajos, empezando por una letra o un guion bajo.
 ui-mobaxterm-variables-name-duplicate = Otra variable tiene este nombre.
 ui-mobaxterm-variables-value-required = Introduce un valor.
+ui-mobaxterm-variables-missing = Usadas por los orígenes compartidos pero no definidas: { $list }
+ui-mobaxterm-variables-missing-item = { $name } ({ $sources })
+ui-mobaxterm-variables-missing-separator = { ", " }
+ui-mobaxterm-variables-add-missing = Añadir { $name }
 ui-shared-sources-title = Fuentes de sesiones compartidas
 ui-shared-sources-description = Archivos de sesiones de MobaXterm mantenidos por un equipo, leídos y nunca escritos. Sus sesiones SSH, SFTP, RDP, Telnet y VNC aparecen en el árbol, de solo lectura. La ruta es absoluta o empieza por una variable como %USERPROFILE%.
 ui-shared-sources-name = Nombre
@@ -6544,31 +6548,6 @@ ui-shared-report-taken =
     }
 ui-shared-report-empty = Nada que señalar: todas las sesiones del archivo se tomaron tal cual.
 ui-shared-report-close = Cerrar
-ui-shared-report-skipped =
-    { $count ->
-        [one] { $count } sesión omitida
-       *[other] { $count } sesiones omitidas
-    }
-ui-shared-report-unresolved =
-    { $count ->
-        [one] { $count } inicio de sesión con una variable sin definir
-       *[other] { $count } inicios de sesión con una variable sin definir
-    }
-ui-shared-report-mismatch =
-    { $count ->
-        [one] { $count } nombre que no es el de su host
-       *[other] { $count } nombres que no son los de su host
-    }
-ui-shared-report-gateway-outlier =
-    { $count ->
-        [one] { $count } sesión que usa otra pasarela que su carpeta
-       *[other] { $count } sesiones que usan otra pasarela que su carpeta
-    }
-ui-shared-report-duplicate-host =
-    { $count ->
-        [one] { $count } sesión en un host archivado dos veces
-       *[other] { $count } sesiones en un host archivado dos veces
-    }
 ui-shared-report-reason-other-protocol = El tipo de sesión { $kind } no es compatible, solo se toman SSH, SFTP, RDP, Telnet y VNC.
 ui-shared-report-reason-ftp = Las sesiones FTP todavía no se toman: FTP envía su contraseña en claro.
 ui-shared-report-reason-wsl = Distribución WSL: un sistema Linux del equipo que ejecuta MobaXterm, nada a lo que conectarse.
@@ -6576,9 +6555,14 @@ ui-shared-report-reason-invalid-host = El host { $host } no es un nombre de host
 ui-shared-report-reason-invalid-gateway = La pasarela SSH { $host } no es un nombre de host ni una dirección, así que la sesión no se tomó: alcanzaría su host sin pasar por la pasarela.
 ui-shared-report-reason-duplicate-session = Otra sesión del archivo tiene la misma carpeta y el mismo nombre.
 ui-shared-report-reason-over-limit = La fuente ya contiene tantas sesiones como puede contener.
-ui-shared-report-detail-unresolved = El inicio de sesión usa la variable { $name }, que no tiene valor. Defínala en las variables de importación de MobaXterm.
+ui-shared-report-detail-unresolved =
+    { $count ->
+        [one] [{ $name }] no tiene valor en las variables de importación de MobaXterm: { $count } sesión cargada con el token tal cual.
+       *[other] [{ $name }] no tiene valor en las variables de importación de MobaXterm: { $count } sesiones cargadas con el token tal cual.
+    }
 ui-shared-report-detail-mismatch = El nombre no es el host { $host } ni su primera etiqueta.
-ui-shared-report-detail-duplicate-host = El host { $host } también lo usa { $others }.
+ui-shared-report-detail-copy-error = Se llama { $name } pero se conecta a { $host }, que es la sesión { $other } de esta carpeta: probable error de copia.
+ui-shared-report-detail-duplicate-host = Se conecta a { $host }, el mismo host que la sesión { $others }.
 ui-shared-report-detail-gateway-outlier = Se conecta por { $route }, mientras que la mayoría de las sesiones de su carpeta se conectan por { $usual }.
 ui-shared-report-route-direct = sin pasarela (conexión directa)
 ui-shared-report-reason-jump-host = La sesión pasa por el host de salto SSH { $host }; Heimdall no enruta este protocolo a través de un host de salto, y una conexión directa lo eludiría.
@@ -6588,17 +6572,35 @@ ui-shared-report-reason-rd-gateway = La sesión pasa por la puerta de enlace RD 
 ui-shared-report-reason-invalid-rd-gateway = La puerta de enlace RD { $host } no es un nombre de host ni una dirección, así que la sesión no se tomó: alcanzaría su host sin pasar por la puerta de enlace.
 ui-shared-report-check-skipped = Sesiones omitidas
 ui-shared-report-check-unresolved = Variables sin resolver
+ui-shared-report-check-copy-error = Probables errores de copia
 ui-shared-report-check-mismatch = Nombre y host distintos
 ui-shared-report-check-gateway-outlier = Pasarelas atípicas
 ui-shared-report-check-duplicate-host = Hosts duplicados
 ui-shared-report-top-folder = (raíz)
-ui-shared-report-total =
+ui-shared-report-total = { $warnings }, { $info }
+ui-shared-report-warning-count =
     { $count ->
-        [one] { $count } hallazgo
-       *[other] { $count } hallazgos
+        [one] { $count } advertencia
+       *[other] { $count } advertencias
     }
+ui-shared-report-info-count =
+    { $count ->
+        [one] { $count } informativo
+       *[other] { $count } informativos
+    }
+ui-shared-report-group-header = { $check } ({ $severity }): { $count }
 ui-shared-report-summary-line = { $check }: { $count }
 ui-shared-report-plain-entry = { $folder } / { $session }: { $explanation }
+ui-shared-report-plain-session = { "  " }- { $folder } / { $session }
+ui-shared-report-severity-warning = Advertencia
+ui-shared-report-severity-info = Info
+ui-shared-report-several-folders = (varias carpetas)
+ui-shared-report-session-count =
+    { $count ->
+        [one] { $count } sesión
+       *[other] { $count } sesiones
+    }
+ui-shared-report-column-severity = Gravedad
 ui-shared-report-column-check = Comprobación
 ui-shared-report-column-folder = Carpeta
 ui-shared-report-column-session = Sesión

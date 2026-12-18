@@ -6466,6 +6466,10 @@ ui-mobaxterm-variables-name-required = Enter a name.
 ui-mobaxterm-variables-name-invalid = Use letters, digits and underscores, starting with a letter or an underscore.
 ui-mobaxterm-variables-name-duplicate = Another variable has this name.
 ui-mobaxterm-variables-value-required = Enter a value.
+ui-mobaxterm-variables-missing = Used by shared sources but not defined: { $list }
+ui-mobaxterm-variables-missing-item = { $name } ({ $sources })
+ui-mobaxterm-variables-missing-separator = { ", " }
+ui-mobaxterm-variables-add-missing = Add { $name }
 ui-shared-sources-title = Shared session sources
 ui-shared-sources-description = MobaXterm session files kept by a team, read and never written. Their SSH, SFTP, RDP, Telnet and VNC sessions appear in the tree, read-only. The path is absolute or starts with a variable such as %USERPROFILE%.
 ui-shared-sources-name = Name
@@ -6496,31 +6500,6 @@ ui-shared-report-taken =
     }
 ui-shared-report-empty = Nothing to report: every session of the file was taken as it stands.
 ui-shared-report-close = Close
-ui-shared-report-skipped =
-    { $count ->
-        [one] { $count } session skipped
-       *[other] { $count } sessions skipped
-    }
-ui-shared-report-unresolved =
-    { $count ->
-        [one] { $count } login with an undefined variable
-       *[other] { $count } logins with an undefined variable
-    }
-ui-shared-report-mismatch =
-    { $count ->
-        [one] { $count } name that is not its host
-       *[other] { $count } names that are not their host
-    }
-ui-shared-report-gateway-outlier =
-    { $count ->
-        [one] { $count } session that takes another gateway than its folder
-       *[other] { $count } sessions that take another gateway than their folder
-    }
-ui-shared-report-duplicate-host =
-    { $count ->
-        [one] { $count } session on a host filed twice
-       *[other] { $count } sessions on a host filed twice
-    }
 ui-shared-report-reason-other-protocol = Session type { $kind } is not supported, only SSH, SFTP, RDP, Telnet and VNC are taken.
 ui-shared-report-reason-ftp = FTP sessions are not taken yet: FTP sends its password in clear.
 ui-shared-report-reason-wsl = WSL distribution: a Linux system on the computer that runs MobaXterm, nothing to connect to.
@@ -6528,9 +6507,14 @@ ui-shared-report-reason-invalid-host = The host { $host } is not a host name or 
 ui-shared-report-reason-invalid-gateway = The SSH gateway { $host } is not a host name or an address, so the session was not taken: it would reach its host around the gateway.
 ui-shared-report-reason-duplicate-session = Another session of the file has the same folder and name.
 ui-shared-report-reason-over-limit = The source already holds as many sessions as one may.
-ui-shared-report-detail-unresolved = The login names the variable { $name }, which has no value. Define it in the MobaXterm import variables.
+ui-shared-report-detail-unresolved =
+    { $count ->
+        [one] [{ $name }] has no value in the MobaXterm import variables: { $count } session loaded with the token as written.
+       *[other] [{ $name }] has no value in the MobaXterm import variables: { $count } sessions loaded with the token as written.
+    }
 ui-shared-report-detail-mismatch = The name is not the host { $host } nor its first label.
-ui-shared-report-detail-duplicate-host = The host { $host } is also used by { $others }.
+ui-shared-report-detail-copy-error = Named { $name } but reaches { $host }, which is session { $other } in this folder: likely copy error.
+ui-shared-report-detail-duplicate-host = Reaches { $host }, same host as session { $others }.
 ui-shared-report-detail-gateway-outlier = It connects through { $route }, while most of its folder connects through { $usual }.
 ui-shared-report-route-direct = no gateway (direct connection)
 ui-shared-report-reason-jump-host = The session goes through the SSH jump host { $host }; Heimdall does not route this protocol through a jump host, and a direct connection would go around it.
@@ -6540,17 +6524,35 @@ ui-shared-report-reason-rd-gateway = The session goes through the RD Gateway { $
 ui-shared-report-reason-invalid-rd-gateway = The RD Gateway { $host } is not a host name or an address, so the session was not taken: it would reach its host around the gateway.
 ui-shared-report-check-skipped = Skipped sessions
 ui-shared-report-check-unresolved = Unresolved variables
+ui-shared-report-check-copy-error = Likely copy errors
 ui-shared-report-check-mismatch = Name and host mismatch
 ui-shared-report-check-gateway-outlier = Gateway outliers
 ui-shared-report-check-duplicate-host = Duplicate hosts
 ui-shared-report-top-folder = (top level)
-ui-shared-report-total =
+ui-shared-report-total = { $warnings }, { $info }
+ui-shared-report-warning-count =
     { $count ->
-        [one] { $count } finding
-       *[other] { $count } findings
+        [one] { $count } warning
+       *[other] { $count } warnings
     }
+ui-shared-report-info-count =
+    { $count ->
+        [one] { $count } info
+       *[other] { $count } info
+    }
+ui-shared-report-group-header = { $check } ({ $severity }): { $count }
 ui-shared-report-summary-line = { $check }: { $count }
 ui-shared-report-plain-entry = { $folder } / { $session }: { $explanation }
+ui-shared-report-plain-session = { "  " }- { $folder } / { $session }
+ui-shared-report-severity-warning = Warning
+ui-shared-report-severity-info = Info
+ui-shared-report-several-folders = (several folders)
+ui-shared-report-session-count =
+    { $count ->
+        [one] { $count } session
+       *[other] { $count } sessions
+    }
+ui-shared-report-column-severity = Severity
 ui-shared-report-column-check = Check
 ui-shared-report-column-folder = Folder
 ui-shared-report-column-session = Session

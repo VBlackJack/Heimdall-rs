@@ -175,6 +175,10 @@ pub struct Parsed {
     pub warnings: Vec<FileWarning>,
     /// Passwords the file stores, never read: counted to say they must be entered again.
     pub stored_credentials: usize,
+    /// Every `[NAME]` variable the logins of the sessions taken name, resolved or not, each
+    /// once (compared without case, the first spelling kept): the C#
+    /// `ReferencedVariables`. Empty for formats without variables.
+    pub referenced_variables: Vec<String>,
     /// The folders the file holds, each path once, parents before their children, in the
     /// file's order, those without a session included: the C# `ImportResult.Containers`.
     pub containers: Vec<String>,

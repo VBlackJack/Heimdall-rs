@@ -31,6 +31,12 @@ serveurs est différent, changez la valeur là ; la colonne **Devient** montre c
 devient. Une variable sans valeur figure dans le rapport d'import (section 8) et le login est
 gardé tel qu'écrit.
 
+La carte nomme aussi les variables que vos sources partagées utilisent et qu'aucune ligne ne
+définit, par exemple `Utilisées par les sources partagées mais non définies : DAS (Team)`, avec
+un bouton **Ajouter DAS** qui ajoute une ligne nommée `DAS` avec une valeur vide. Saisissez votre
+login dans la case **Valeur** : le Nom est ce que le fichier écrit entre crochets (`DAS`), la
+Valeur est votre propre login. Rien ne s'applique tant que la ligne n'a pas de valeur.
+
 ## 3. Ce qui est en lecture seule, et pourquoi
 
 Les sessions partagées appartiennent au fichier, que d'autres personnes maintiennent. Dans
@@ -165,23 +171,36 @@ elle ne tape rien après la connexion. Retirer la source supprime sa copie.
 ## 8. Lire le rapport d'import
 
 Chaque lecture vérifie aussi le fichier à la recherche d'erreurs courantes. Dans **Paramètres >
-Général > Sources de sessions partagées**, cliquez sur **Rapport d'import** sur une source. Le rapport
-liste, par dossier et par session :
+Général > Sources de sessions partagées**, cliquez sur **Rapport d'import** sur une source.
+L'en-tête indique `N avertissements, M infos`. Le rapport liste six contrôles, par dossier et par
+session, chaque groupe ayant pour titre son contrôle, sa gravité et son nombre. Les sessions
+ignorées, les variables non résolues, les erreurs de copie probables, les noms et hôtes différents
+et les hôtes en double sont des avertissements ; les passerelles inhabituelles sont une
+information, car une session routée par un autre bastion l'est souvent volontairement.
 
-- **Sessions ignorées** : les sessions non chargées, et pourquoi (ci-dessous).
-- **Variables non résolues** : un `[NOM]` sans valeur (section 2).
-- **Nom et hôte différents** : une session dont le nom n'est ni son hôte ni le premier
+- **Sessions ignorées** (avertissement) : les sessions non chargées, et pourquoi (ci-dessous).
+- **Variables non résolues** (avertissement) : un `[NOM]` sans valeur (section 2). C'est un
+  constat par variable, quel que soit le nombre de sessions qui l'utilisent : `[DAS]` avec 79
+  sessions est un seul constat, formulé avec son nombre de sessions.
+- **Erreurs de copie probables** (avertissement) : deux sessions d'un même dossier atteignent le
+  même hôte, l'une porte le nom de cet hôte et l'autre non. C'est très probablement une ligne
+  copiée sans que son hôte ait été changé : elle est signalée une fois, sur la session à corriger,
+  au lieu d'un nom différent plus deux hôtes en double. Trois sessions ou plus sur un même hôte ne
+  sont pas regroupées.
+- **Nom et hôte différents** (avertissement) : une session dont le nom n'est ni son hôte ni le premier
   élément de son hôte.
-- **Passerelles inhabituelles** : dans un dossier d'au moins 3 sessions où une route couvre au moins 60
+- **Passerelles inhabituelles** (info) : dans un dossier d'au moins 3 sessions où une route couvre au moins 60
   pour cent d'entre elles, une session qui prend une autre route. Seuls comptent les types qui
   peuvent nommer un hôte de rebond dans MobaXterm, c'est-à-dire SSH et RDP : une session Telnet,
   VNC ou SFTP est directe quoi que fasse son dossier.
-- **Hôtes en double** : deux sessions d'un même dossier qui atteignent le même hôte avec le même
+- **Hôtes en double** (avertissement) : deux sessions d'un même dossier qui atteignent le même hôte avec le même
   protocole. Une session SSH et une session RDP ou SFTP vers un même hôte sont deux façons de
   l'utiliser, pas des doublons ; deux sessions SSH vers lui en sont.
 
-**Copier** met le rapport dans le presse-papiers et **Exporter en CSV...** l'écrit dans un fichier, à
-envoyer à la personne qui maintient le fichier. Seules les sessions écartées manquent à l'arbre ;
+**Copier** met le rapport dans le presse-papiers, en listant dessous les sessions d'un constat qui
+en couvre plusieurs, et **Exporter en CSV...** l'écrit dans un fichier, à envoyer à la personne qui
+maintient le fichier. Le CSV compte une ligne par session et sa première colonne est **Gravité** :
+un script qui lit les colonnes par position doit se décaler d'une colonne. Seules les sessions écartées manquent à l'arbre ;
 tout autre constat est un conseil, et sa session reste chargée.
 
 ### Pourquoi une session est écartée
