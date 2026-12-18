@@ -48,6 +48,7 @@ fn lines() -> TranscriptLines {
             )
         }),
         footer: Arc::new(|_, lasted: Duration| format!("end after {}s", lasted.as_secs())),
+        dropped: None,
     }
 }
 
@@ -320,6 +321,7 @@ fn the_files_a_transcript_writes_are_the_ones_its_retention_removes() {
     let marked = TranscriptLines {
         header: Arc::new(|_: &TranscriptContext| format!("{HEADER_MARKER} start {HEADER_MARKER}")),
         footer: Arc::new(|_, _| String::new()),
+        dropped: None,
     };
     // Two of the same second, each continued past its cap.
     let first =
@@ -368,4 +370,69 @@ fn a_link_named_as_a_transcript_is_never_followed_nor_removed() {
     );
     assert!(link.symlink_metadata().is_ok(), "the link stays");
     assert!(target.exists(), "what it points to stays");
+}
+
+#[test]
+fn text_a_failed_rollover_could_not_write_is_written_with_the_next_chunk() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut transcript =
+        Transcript::start(dir.path(), &context("web.lab"), None, 16).expect("started");
+    let first = transcript.path().to_owned();
+    transcript.write(b"0123456789").expect("first chunk");
+    // A folder where the continuation belongs: the rollover cannot open it.
+    let second = first.with_extension("1.log");
+    std::fs::create_dir(&second).expect("blocker");
+    // A failure does not stop the transcript: the text waits.
+    assert!(transcript.write(b"abcdefghij").is_ok());
+    std::fs::remove_dir(&second).expect("unblock");
+    transcript.write(b"KLM").expect("retried");
+    drop(transcript);
+    assert_eq!(read(&first), "0123456789");
+    assert_eq!(read(&second), "abcdefghijKLM");
+}
+
+#[test]
+fn the_text_kept_after_a_failure_is_bounded_the_newest_is_left_out_and_said_once() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut lines = lines();
+    lines.dropped = Some(Arc::new(|count| format!("left out {count}")));
+    // The cap is 4 bytes, so 16 are kept.
+    let mut transcript =
+        Transcript::start(dir.path(), &context("web.lab"), Some(&lines), 4).expect("started");
+    let first = transcript.path().to_owned();
+    let second = first.with_extension("1.log");
+    std::fs::create_dir(&second).expect("blocker");
+    for chunk in ["0123456789", "ABCDEFGHIJ", "KLMNOPQRST"] {
+        assert!(transcript.write(chunk.as_bytes()).is_ok());
+    }
+    std::fs::remove_dir(&second).expect("unblock");
+    transcript.write(b"Z").expect("retried");
+    drop(transcript);
+    let kept = read(&second);
+    // The first chunk waited, the second did not fit with it, the third neither.
+    assert!(kept.starts_with("0123456789"), "{kept}");
+    assert!(
+        !kept.contains("ABCDEFGHIJ") && !kept.contains("KLMNOPQRST"),
+        "{kept}"
+    );
+    assert_eq!(kept.matches("left out 20").count(), 1, "{kept}");
+    // Its line comes before the text kept after it.
+    assert!(kept.find("left out") < kept.find('Z'), "{kept}");
+}
+
+#[test]
+fn a_transcript_with_no_footer_tries_its_waiting_text_when_it_ends() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut transcript =
+        Transcript::start(dir.path(), &context("web.lab"), None, 4).expect("started");
+    let first = transcript.path().to_owned();
+    transcript.write(b"abcd").expect("first chunk");
+    let second = first.with_extension("1.log");
+    std::fs::create_dir(&second).expect("blocker");
+    transcript.write(b"tail").expect("kept");
+    std::fs::remove_dir(&second).expect("unblock");
+    transcript
+        .finish(UNIX_EPOCH + Duration::from_secs(STARTED))
+        .expect("finished");
+    assert_eq!(read(&second), "tail");
 }
