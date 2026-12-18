@@ -1732,6 +1732,7 @@ fn the_sftp_browser_settings_are_kept_and_the_auto_open_needs_the_browser() {
         follow_ssh_directory: true,
         dock_local_browser: false,
         follow_local_directory: false,
+        companion_width_percent: 50,
     };
     assert!(
         !chosen.auto_opens(),
@@ -1747,12 +1748,69 @@ fn the_sftp_browser_settings_are_kept_and_the_auto_open_needs_the_browser() {
     assert!(text.contains("browser_enabled = false"), "{text}");
     assert!(text.contains("dock_local_browser = false"), "{text}");
     assert!(text.contains("follow_local_directory = false"), "{text}");
+    assert!(text.contains("sftp_companion_width_percent = 50"), "{text}");
     assert_eq!(Settings::load(&path).expect("read").sftp_browser, chosen);
     let off = written(
         dir.path(),
         "version = 1\n[files]\nauto_open_on_ssh = false\n",
     );
     assert!(off.sftp_browser.enabled && !off.sftp_browser.auto_opens());
+}
+
+#[test]
+fn the_sftp_companion_width_is_a_third_by_default_clamped_and_absent_from_an_older_file() {
+    use heimdall_core::settings::{
+        SFTP_COMPANION_WIDTH_MAX, SFTP_COMPANION_WIDTH_MIN, SftpBrowser,
+        sftp_companion_width_accepted,
+    };
+
+    let dir = tempfile::tempdir().expect("dir");
+    let defaults = SftpBrowser::default();
+    assert_eq!(defaults.companion_width_percent, 33, "the C# default");
+    assert_eq!(
+        (SFTP_COMPANION_WIDTH_MIN, SFTP_COMPANION_WIDTH_MAX),
+        (25, 80)
+    );
+    assert!((defaults.shell_share() - 0.67).abs() < 1e-6);
+    assert!(sftp_companion_width_accepted(25) && sftp_companion_width_accepted(80));
+    assert!(!sftp_companion_width_accepted(24) && !sftp_companion_width_accepted(81));
+    // A file written before the setting existed: the files section holds other keys, or none.
+    let older = written(
+        dir.path(),
+        "version = 1\n[files]\nbrowser_enabled = false\n",
+    );
+    assert_eq!(older.sftp_browser.companion_width_percent, 33);
+    assert!(!older.sftp_browser.enabled, "the rest of the section read");
+    let none = written(dir.path(), "version = 1\n");
+    assert_eq!(none.sftp_browser.companion_width_percent, 33);
+    // Out of the range, as a file edited by hand: held within it when read.
+    for (typed, kept) in [(5, 25), (24, 25), (50, 50), (81, 80), (200, 80)] {
+        let read = written(
+            dir.path(),
+            &format!("version = 1\n[files]\nsftp_companion_width_percent = {typed}\n"),
+        );
+        assert_eq!(read.sftp_browser.companion_width_percent, kept, "{typed}");
+    }
+    // A number a byte cannot hold must not cost the file its other settings.
+    let huge = written(
+        dir.path(),
+        "version = 1\n[files]\nbrowser_enabled = false\nsftp_companion_width_percent = 300\n",
+    );
+    assert_eq!(huge.sftp_browser.companion_width_percent, 80);
+    assert!(!huge.sftp_browser.enabled, "the rest of the file read");
+    // Held within it too when a value out of it is held in memory.
+    let wide = SftpBrowser {
+        companion_width_percent: 200,
+        ..SftpBrowser::default()
+    };
+    assert_eq!(wide.companion_width(), 80);
+    assert!((wide.shell_share() - 0.2).abs() < 1e-6);
+    let narrow = SftpBrowser {
+        companion_width_percent: 0,
+        ..SftpBrowser::default()
+    };
+    assert_eq!(narrow.companion_width(), 25);
+    assert!((narrow.shell_share() - 0.75).abs() < 1e-6);
 }
 
 #[test]
