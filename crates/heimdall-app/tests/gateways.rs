@@ -36,6 +36,7 @@ fn gateway(id: &str, parent: Option<&str>) -> SshGateway {
         username: Some("ops".to_owned()),
         key_path: None,
         parent: parent.map(ProfileId::new),
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
@@ -61,6 +62,7 @@ fn web(gateway: Option<&str>) -> SshProfile {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 

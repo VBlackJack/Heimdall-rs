@@ -56,6 +56,7 @@ pub mod notes;
 mod paste_guard;
 mod post_connect;
 pub mod profile_draft;
+pub mod proxy_draft;
 pub mod putty;
 pub mod putty_driver;
 pub mod putty_store;
@@ -81,6 +82,7 @@ pub mod telnet_driver;
 mod text;
 pub mod text_codec;
 pub mod time_zone;
+pub mod tool_packs;
 pub mod tool_route;
 pub mod tools;
 pub mod transcript;
@@ -144,7 +146,7 @@ pub use desktop::{
     Aspect, DesktopFramebuffer, DesktopInput, DesktopPane, PointerButton, SaveState, SpecialKeys,
 };
 pub use driver::{AnswerRegistry, ConnectRequest, Purpose, connection_events};
-pub use error::{KeyProblem, NetworkFailure, ServerAddress, UiError};
+pub use error::{KeyProblem, NetworkFailure, ProxyReason, ServerAddress, UiError};
 pub use event::{
     Answer, CertificateDetails, ConnectionEvent, PostConnectProgress, QuestionKind, Renewal,
     ServerPasswordQuestion, StepStatus,

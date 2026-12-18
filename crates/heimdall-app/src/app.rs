@@ -123,6 +123,7 @@ mod profile_menu;
 mod profiles;
 mod provider;
 mod provider_connect;
+mod proxy_secret;
 mod putty_launch;
 mod quick_connect;
 mod rdp_import;
@@ -152,6 +153,7 @@ mod tab_folders;
 mod tab_menu;
 mod telnet_tab;
 mod tool_entry;
+mod tool_pack_gate;
 mod tools;
 mod transcripts;
 mod tree;
@@ -3559,6 +3561,8 @@ pub struct App {
     recent_hosts: Vec<(String, ProfileKind)>,
     /// The tools used lately, as the C# `RecentToolList`: for this run only.
     recent_tools: crate::tools::RecentTools,
+    /// What the organisation forbids of the tool packs, read once at the start.
+    pack_policy: heimdall_core::tool_packs::PackPolicy,
     /// The credentials kept for the session selected, as last read.
     detail: detail::DetailCache,
     /// The terminal macros kept.
@@ -3783,6 +3787,7 @@ impl App {
             pending_restore,
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
+            pack_policy: crate::tool_packs::machine_policy().clone(),
             detail: detail::DetailCache::default(),
             macros,
             monitor: reachability_monitor::Monitor::default(),
@@ -4444,7 +4449,7 @@ impl App {
             .store
             .route(profile.gateway.as_ref())
             .map_err(UiError::Route)?;
-        let mut options = self.ssh_options();
+        let mut options = self.ssh_options_for(Some(profile), profile.gateway.as_ref());
         options.initial_size = terminal_size(grid, None);
         options.forward_agent = profile.forward_agent;
         options.compression = profile.compression;

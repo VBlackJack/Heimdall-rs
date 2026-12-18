@@ -135,7 +135,13 @@ pub async fn read(path: PathBuf) -> Result<ImportFile, String> {
 #[must_use]
 pub fn question(pending: &PendingImport) -> (String, String, String) {
     let count = pending.count();
-    let body = if pending.kind == FileKind::MobaXterm {
+    let body = if pending.folders_only() {
+        // C# ConfirmImportEmptyFoldersMessage: no session to import, only folders to create.
+        fl!(
+            "ui-import-file-confirm-folders",
+            count = pending.folders.len()
+        )
+    } else if pending.kind == FileKind::MobaXterm {
         fl!("ui-import-file-confirm-mobaxterm", count = count)
     } else {
         fl!("ui-import-file-confirm", count = count)
@@ -170,6 +176,14 @@ pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {
                 fl!("ui-import-file-unreadable", detail = detail.as_str())
             }
             FileWarning::FullyEncrypted => fl!("ui-import-file-encrypted"),
+            FileWarning::TooManyFolders { limit } => {
+                let limit: usize = *limit;
+                fl!("ui-import-file-too-many-folders", limit = limit)
+            }
+            FileWarning::EmptyFoldersCreated { count } => {
+                let count: usize = *count;
+                fl!("ui-import-file-folders-created", count = count)
+            }
             FileWarning::UnresolvedVariable { session, name } => fl!(
                 "ui-import-mobaxterm-unresolved-variable",
                 session = session.as_str(),
