@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 
+use heimdall_app::CitrixConfirmation;
 use heimdall_app::files::{EntryKind, FilesError, FilesKey, Side, list_local, list_remote};
 use heimdall_app::ftp_driver::ftp_events;
 use heimdall_app::gateway_draft::{GATEWAY_FIELDS, GatewayDraft};
@@ -13683,6 +13684,39 @@ fn local_command_dialog(confirmation: &LocalConfirmation) -> Element<'_, Message
     )
 }
 
+/// The ICA file a Citrix profile would hand to Citrix Workspace, shown whole before it does.
+fn citrix_ica_dialog(confirmation: &CitrixConfirmation) -> Element<'_, Message> {
+    let body = column![
+        dialog_parts::body(fl!(
+            "ui-dialog-citrix-ica-body",
+            name = confirmation.name.as_str()
+        )),
+        container(
+            styles::scroll(
+                text(confirmation.ica_file.as_str())
+                    .font(iced::Font::MONOSPACE)
+                    .wrapping(text::Wrapping::Glyph)
+            )
+            .height(Length::Shrink)
+        )
+        .max_height(LOCAL_COMMAND_HEIGHT)
+        .padding(spacing::MD)
+        .style(container::rounded_box),
+    ]
+    .spacing(spacing::SM);
+    dialog_parts::message(
+        Severity::Warning,
+        fl!("ui-dialog-citrix-ica-title"),
+        body,
+        dialog_parts::buttons([
+            dialog_parts::action(fl!("ui-dialog-citrix-ica-decline"), styles::secondary)
+                .on_press(Message::App(AppMessage::DismissDialog)),
+            dialog_parts::action(fl!("ui-dialog-citrix-ica-confirm"), styles::danger)
+                .on_press(Message::App(AppMessage::ConfirmDialog)),
+        ]),
+    )
+}
+
 /// The command a script of the local file browser would run, its interpreter's, shown whole
 /// as a local profile's is before it runs; asked each time.
 fn run_script_dialog(confirmation: &ScriptConfirmation) -> Element<'_, Message> {
@@ -15269,6 +15303,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>) -> Element<'a, Message
         Dialog::AskName { action, value, .. } => name_dialog(*action, value),
         Dialog::EditProfile { draft, error } => profile_form(draft, *error, forms),
         Dialog::ConfirmLocalCommand(confirmation) => local_command_dialog(confirmation),
+        Dialog::ConfirmCitrixIca(confirmation) => citrix_ica_dialog(confirmation),
         Dialog::ConfirmRunScript(confirmation) => run_script_dialog(confirmation),
         Dialog::ConfirmSendCommand(confirmation) => send_command_dialog(confirmation),
         Dialog::ConfirmBroadcastCommand(confirmation) => broadcast_command_dialog(confirmation),
