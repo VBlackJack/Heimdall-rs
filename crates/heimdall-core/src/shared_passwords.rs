@@ -93,6 +93,7 @@ fn protocol_code(protocol: CredentialProtocol) -> u8 {
         CredentialProtocol::Vnc => 3,
         CredentialProtocol::Ftp => 4,
         CredentialProtocol::WinRm => 5,
+        CredentialProtocol::Proxy => 6,
     }
 }
 

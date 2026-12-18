@@ -173,6 +173,11 @@ impl App {
             .chain(std::iter::once(&gateway))
             .map(SshGateway::as_hop)
             .collect();
+        let options = self.with_gateway_proxy_password(
+            self.ssh_options_for(None, gateway.parent.as_ref()),
+            &gateway,
+            &draft.proxy,
+        );
         let run = self.next_route_test;
         self.next_route_test += 1;
         let cancel = CancellationToken::new();
@@ -186,7 +191,7 @@ impl App {
                 hops,
                 secrets,
                 destination: target,
-                options: self.ssh_options(),
+                options,
                 cancel,
             }),
         }]

@@ -311,6 +311,7 @@ fn an_imported_gateway_with_the_address_of_a_saved_one_is_that_one_its_profiles_
         username: Some("jump".to_owned()),
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut app = app(dir.path());
@@ -394,6 +395,7 @@ fn an_imported_gateway_whose_identifier_names_another_saved_one_gets_one_of_its_
         username: None,
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     };
     store.merge_gateways([elsewhere.clone()]);
     store.save().expect("save");
@@ -442,6 +444,7 @@ fn a_profile_whose_gateway_is_missing_is_imported_naming_it_and_counted_as_the_c
         username: None,
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut app = app(dir.path());
@@ -538,6 +541,7 @@ fn a_mobaxterm_gateway_is_created_linked_and_counted_and_a_saved_one_is_reused()
         username: Some("jb".to_owned()),
         key_path: None,
         parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut app = app(dir.path());

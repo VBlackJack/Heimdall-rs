@@ -567,7 +567,7 @@ pub fn sync(
                 Trusting::Learn | Trusting::LearnPinned => done.imported += 1,
                 Trusting::Recorded => {
                     done.matched += 1;
-                    log::info!("known_hosts import matched existing trust entry for {host}:{port}");
+                    log::info!("known_hosts import matched an existing trust entry");
                     host_key_details::record(
                         &lock,
                         store,

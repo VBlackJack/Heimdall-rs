@@ -360,22 +360,19 @@ impl TlsAuditPane {
             text(format!("{}: {}", fl!("ui-tool-tlsaudit-grade"), grade_str))
                 .size(font_size::SUBTITLE)
                 .font(styles::SEMIBOLD)
-                .style(move |t: &Theme| {
-                    let palette = t.extended_palette();
-                    match grade {
-                        TlsGrade::APlus | TlsGrade::A => text::Style {
-                            color: Some(styles::success_text_color(t)),
-                        },
-                        TlsGrade::B | TlsGrade::C => text::Style {
-                            color: Some(styles::warning_text_color(t)),
-                        },
-                        TlsGrade::D | TlsGrade::F => text::Style {
-                            color: Some(styles::error_text_color(t)),
-                        },
-                        TlsGrade::T => text::Style {
-                            color: Some(palette.secondary.base.color),
-                        },
-                    }
+                .style(move |t: &Theme| match grade {
+                    TlsGrade::APlus | TlsGrade::A => text::Style {
+                        color: Some(styles::success_text_color(t)),
+                    },
+                    TlsGrade::B | TlsGrade::C => text::Style {
+                        color: Some(styles::warning_text_color(t)),
+                    },
+                    TlsGrade::D | TlsGrade::F => text::Style {
+                        color: Some(styles::error_text_color(t)),
+                    },
+                    TlsGrade::T => text::Style {
+                        color: Some(styles::neutral_badge(t).text),
+                    },
                 }),
         )
         .padding([8.0, 16.0])
@@ -389,7 +386,10 @@ impl TlsAuditPane {
                     (palette.warning.weak.color, palette.warning.base.color)
                 }
                 TlsGrade::D | TlsGrade::F => (palette.danger.weak.color, palette.danger.base.color),
-                TlsGrade::T => (palette.secondary.weak.color, palette.secondary.base.color),
+                TlsGrade::T => {
+                    let neutral = styles::neutral_badge(t);
+                    (neutral.fill, neutral.border)
+                }
             };
             container::Style {
                 background: Some(Background::Color(bg)),
@@ -433,7 +433,7 @@ impl TlsAuditPane {
                         color: Some(match verdict {
                             Some(true) => styles::success_text_color(t),
                             Some(false) => styles::error_text_color(t),
-                            None => t.extended_palette().secondary.base.color,
+                            None => styles::neutral_badge(t).text,
                         }),
                     }),
             )
@@ -443,7 +443,10 @@ impl TlsAuditPane {
                 let (bg, border_color) = match verdict {
                     Some(true) => (palette.success.weak.color, palette.success.base.color),
                     Some(false) => (palette.danger.weak.color, palette.danger.base.color),
-                    None => (palette.secondary.weak.color, palette.secondary.base.color),
+                    None => {
+                        let neutral = styles::neutral_badge(t);
+                        (neutral.fill, neutral.border)
+                    }
                 };
                 container::Style {
                     background: Some(Background::Color(bg)),
