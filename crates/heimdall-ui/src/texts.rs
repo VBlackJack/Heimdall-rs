@@ -388,11 +388,16 @@ pub fn error(error: &UiError) -> String {
         }
         UiError::Disconnected {
             server_message: Some(message),
+        }
+        | UiError::AuthDisconnected {
+            server_message: Some(message),
         } if !server_text(message).is_empty() => fl!(
             "ui-error-disconnected-message",
             message = server_text(message)
         ),
-        UiError::Disconnected { .. } => fl!("ui-error-disconnected"),
+        UiError::Disconnected { .. } | UiError::AuthDisconnected { .. } => {
+            fl!("ui-error-disconnected")
+        }
         UiError::ConnectionLost => fl!("ui-error-connection-lost"),
         UiError::Cancelled => fl!("ui-error-cancelled"),
         UiError::CertificateRefused => fl!("ui-rdp-certificate-refused"),
@@ -796,6 +801,9 @@ pub fn files_error(error: &FilesError) -> String {
         FilesError::SudoUntrusted => fl!("ui-files-error-sudo-untrusted"),
         FilesError::SudoToolingMissing => fl!("ui-files-error-sudo-tooling"),
         FilesError::SudoFailed => fl!("ui-files-error-sudo-failed"),
+        FilesError::SudoNotPermitted => fl!("ui-files-error-sudo-not-permitted"),
+        FilesError::SudoMissing => fl!("ui-files-error-sudo-missing"),
+        FilesError::SudoLockedOut => fl!("ui-files-error-sudo-locked-out"),
         FilesError::SudoProtected => fl!("ui-files-error-sudo-protected"),
         FilesError::ChangedSinceConfirmed => fl!("ui-files-error-changed-since-confirmed"),
         FilesError::SudoPathLink => fl!("ui-files-error-sudo-path-link"),

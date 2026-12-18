@@ -1765,6 +1765,13 @@ ui-tunnel-closed = Túnel en el puerto { $port } cerrado.
 ui-tunnels-all-closed = Todos los túneles cerrados.
 ui-tunnel-port-copied = Puerto { $port } copiado al portapapeles.
 ui-tunnel-closed-reason = { $closed } ({ $reason })
+ui-tunnel-auto-reconnect-label = Reconectar automáticamente
+ui-tunnel-auto-reconnect-hint = Si la conexión se cae, el túnel se vuelve a abrir solo: { $first } s antes del primer intento, hasta { $last } s entre los siguientes, { $attempts } intentos como máximo. No se guarda: solo vale para este túnel.
+ui-tunnel-reconnected = El túnel del puerto { $port } vuelve a estar abierto.
+ui-tunnel-reconnect-stopped = El túnel del puerto { $port } no se reconectará solo: { $reason }
+ui-tunnel-reconnect-exhausted = No se pudo volver a abrir el túnel del puerto { $port } tras { $attempts } intentos.
+ui-tunnel-reconnect-host-key = Túnel del puerto { $port }: reconexión automática detenida, la clave de host de la pasarela no es de confianza. Vuelva a abrir el túnel a mano para revisarla.
+ui-tunnel-reconnect-needs-sign-in = Túnel del puerto { $port }: reconexión automática detenida, la pasarela pide un inicio de sesión que no está guardado. Vuelva a abrir el túnel a mano.
 ui-error-local-port-unavailable = El puerto local { $port } ya está en uso o reservado por el sistema.
 
 ## The tunnels panel and its status-bar button, as the C# ones.
@@ -1972,6 +1979,9 @@ ui-files-error-sudo-needs-terminal = sudo requiere un terminal en este servidor 
 ui-files-error-sudo-untrusted = El sudo encontrado en el servidor no es el del sistema (no es set-user-id root): nada se ejecutó como root.
 ui-files-error-sudo-tooling = Transferencia privilegiada rechazada: al servidor le falta una herramienta que necesita (GNU coreutils: stat, cp, sync, mv). Consulta el registro para ver el nombre de la herramienta.
 ui-files-error-sudo-failed = Falló la autenticación de sudo.
+ui-files-error-sudo-not-permitted = Esta cuenta no tiene permiso para usar sudo en el servidor.
+ui-files-error-sudo-missing = No se encuentra sudo en el servidor: no está instalado o no está en la ruta de esta cuenta.
+ui-files-error-sudo-locked-out = La cuenta está bloqueada en el servidor: ninguna contraseña servirá hasta que se desbloquee.
 ui-files-error-sudo-protected = No eliminado como root: "/", una carpeta de sistema de primer nivel, una carpeta personal en sí, o una ruta que no es absoluta o que sube con "..".
 ui-files-error-sudo-path-link = No se ejecutó nada como root: un enlace simbólico en la ruta de esta entrada no es de confianza (no pertenece a root ni a ti, o su carpeta puede ser modificada por otros). Abre la carpeta por su ruta real.
 ui-files-error-sudo-hard-link = No se ejecutó nada como root: este archivo tiene otro enlace físico, en una carpeta que otras cuentas pueden modificar.
@@ -2199,6 +2209,8 @@ ui-files-empty-hidden-only = Esta carpeta solo contiene entradas ocultas.
 ui-files-empty-show-hidden = Mostrar archivos ocultos
 ui-tunnels-status-active = Activo
 ui-tunnels-status-interrupted = Interrumpido
+ui-tunnels-status-reconnecting = Reconectando { $attempt }/{ $max }...
+ui-tunnels-status-reconnecting-wait = Reconectando { $attempt }/{ $max } en { $seconds } s
 ui-tunnels-menu-reopen = Reabrir
 ui-settings-behavior = Comportamiento
 ui-settings-collapse-tunnels-panel = Contraer el panel de túneles de forma predeterminada
@@ -2386,6 +2398,11 @@ ui-status-files-permissions-partial = { $failed ->
     [one] No se pudieron cambiar los permisos de { $failed } elemento de { $total }. "{ $name }": { $reason }
    *[other] No se pudieron cambiar los permisos de { $failed } elementos de { $total }. El primero, "{ $name }": { $reason }
 }
+ui-status-files-sudo-batch-stopped =
+    { $summary } { $count ->
+        [one] No se volvió a intentar como root con { $count } elemento restante que lo necesitaba.
+       *[other] No se volvió a intentar como root con los { $count } elementos restantes que lo necesitaban.
+    }
 ui-status-files-delete-stopped = { $total ->
     [one] Eliminación cancelada: { $done } de { $total } elemento eliminado.
    *[other] Eliminación cancelada: { $done } de { $total } elementos eliminados.
@@ -3834,6 +3851,8 @@ ui-nav-quick-connect = Conexión rápida (Ctrl+K)
 ui-nav-quick-connect-tooltip = Conexión rápida (Ctrl+K)
 ui-hostkey-algorithm = Algoritmo: { $algorithm }
 ui-tunnels-column-started = Iniciado
+ui-tunnels-column-state = Estado
+ui-tunnels-column-connections = Conexiones
 ui-tunnels-manage-gateways = Gestionar pasarelas en Ajustes...
 ui-settings-powershell-policy = Política de ejecución de PowerShell
 ui-settings-powershell-policy-hint = Se aplica al iniciar sesiones locales de PowerShell/pwsh

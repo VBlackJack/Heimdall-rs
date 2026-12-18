@@ -1174,6 +1174,14 @@ pub enum FilesError {
     SudoToolingMissing,
     /// sudo did not do it, for a reason it gave in the log.
     SudoFailed,
+    /// The account is not allowed to use sudo on the server (not in the sudoers file, not
+    /// allowed to authenticate as root).
+    SudoNotPermitted,
+    /// sudo was not found on the server: not installed, or not on the account's path.
+    SudoMissing,
+    /// The account is locked out on the server (PAM says its account is locked): no password
+    /// would help.
+    SudoLockedOut,
     /// Not deleted as root: `/`, a top-level system folder, a home folder itself, or a path
     /// that is not absolute or goes up with `..`.
     SudoProtected,
@@ -1217,6 +1225,26 @@ impl FilesError {
     #[must_use]
     pub fn local(error: &std::io::Error) -> Self {
         Self::from(&RemoteError::local(error))
+    }
+
+    /// Whether no other entry of the same run could do better as root: sudo's password was
+    /// refused or is missing, sudo wants a terminal, is not the system's, or lacks its
+    /// tooling. The run then stops trying as root instead of asking again for each entry, as
+    /// the C# 2026.111601 does (its stop list: not permitted, sudo missing, password refused or
+    /// unavailable, tooling missing). A timeout or a refused command stays per entry.
+    #[must_use]
+    pub const fn stops_sudo(&self) -> bool {
+        matches!(
+            self,
+            Self::SudoPasswordNeeded
+                | Self::SudoPasswordRejected
+                | Self::SudoNeedsTerminal
+                | Self::SudoUntrusted
+                | Self::SudoToolingMissing
+                | Self::SudoNotPermitted
+                | Self::SudoMissing
+                | Self::SudoLockedOut
+        )
     }
 }
 
@@ -1358,6 +1386,13 @@ pub struct Batch {
     pub failures: Vec<(String, FilesError)>,
     /// Stop asked: the entry being worked on finishes, no other starts.
     pub stopping: bool,
+    /// A sudo failure no later entry can change was met (see [`FilesError::stops_sudo`]):
+    /// no entry is tried as root any more in this run, as the C# stops asking per file.
+    pub sudo_stopped: bool,
+    /// The failure that stopped sudo, said again for each root-only entry not tried.
+    sudo_stop_reason: Option<FilesError>,
+    /// How many entries that needed root were not tried as root once sudo was stopped.
+    pub not_tried_as_root: usize,
     /// The entries left, in order, each with its name.
     left: VecDeque<(String, FileOperation)>,
 }
@@ -1383,6 +1418,9 @@ impl Batch {
                 current,
                 failures: Vec::new(),
                 stopping: false,
+                sudo_stopped: false,
+                sudo_stop_reason: None,
+                not_tried_as_root: 0,
                 left,
             },
             first,
@@ -1394,14 +1432,60 @@ impl Batch {
     pub fn step(&mut self, result: Result<(), FilesError>) -> Option<FileOperation> {
         self.done += 1;
         if let Err(error) = result {
+            if error.stops_sudo() && self.sudo_stop_reason.is_none() {
+                self.sudo_stopped = true;
+                self.sudo_stop_reason = Some(error.clone());
+            }
             self.failures.push((self.current.clone(), error));
         }
         if self.stopping {
             return None;
         }
-        let (name, next) = self.left.pop_front()?;
-        self.current = name;
-        Some(next)
+        loop {
+            let (name, next) = self.left.pop_front()?;
+            if !self.sudo_stopped {
+                self.current = name;
+                return Some(next);
+            }
+            match next {
+                // Only root was asked for: root is not tried again, as the C# does; the entry
+                // is tried once with the account's own rights when the operation carries its
+                // session, and says why root was not tried when it cannot.
+                FileOperation::RemoteSudoRemove { client, path, .. } => {
+                    self.not_tried_as_root += 1;
+                    if let Some(client) = client {
+                        self.current = name;
+                        return Some(FileOperation::RemoteRemove { client, path });
+                    }
+                    let reason = self
+                        .sudo_stop_reason
+                        .clone()
+                        .unwrap_or(FilesError::SudoFailed);
+                    self.done += 1;
+                    self.failures.push((name, reason));
+                }
+                // Tried with the account's own rights, as the C# does for the rest.
+                FileOperation::RemoteSetPermissions {
+                    client,
+                    path,
+                    mode,
+                    sudo: Some(_),
+                } => {
+                    self.not_tried_as_root += 1;
+                    self.current = name;
+                    return Some(FileOperation::RemoteSetPermissions {
+                        client,
+                        path,
+                        mode,
+                        sudo: None,
+                    });
+                }
+                other => {
+                    self.current = name;
+                    return Some(other);
+                }
+            }
+        }
     }
 
     /// What the run comes to, once over: nothing to say when every entry was done.
@@ -1421,6 +1505,7 @@ impl Batch {
             total: self.total,
             first: name.clone(),
             reason: reason.clone(),
+            not_tried_as_root: self.not_tried_as_root,
         })
     }
 }
@@ -1440,6 +1525,9 @@ pub enum BatchOutcome {
         first: String,
         /// Why it failed.
         reason: FilesError,
+        /// How many entries were not tried as root again after sudo failed for a reason no
+        /// entry could change, as the C# says.
+        not_tried_as_root: usize,
     },
     /// The user stopped it.
     Stopped {
@@ -2075,6 +2163,9 @@ pub enum FileOperation {
     /// still of the kind and inode it had when the delete was confirmed; a folder with
     /// everything in it on its own file system, never following a link.
     RemoteSudoRemove {
+        /// The session of the account itself, for the entry to be tried with the account's
+        /// own rights when root is no longer tried in its run.
+        client: Option<RemoteSession>,
         /// The connection and the password.
         access: crate::sudo_mode::SudoAccess,
         /// What to delete.
@@ -2200,6 +2291,7 @@ pub async fn file_operation(operation: FileOperation) -> Result<(), FilesError> 
             kind,
             inode,
             home,
+            ..
         } => {
             crate::sudo_mode::sudo_remove(
                 &access,
@@ -2516,6 +2608,46 @@ mod tests {
         );
         assert!(handed[1].cancel.is_cancelled(), "the run stops");
         assert_eq!(pane.running(), 0);
+    }
+
+    #[test]
+    fn a_sudo_failure_no_entry_can_change_stops_the_run_asking_root_but_not_the_others() {
+        let local = |name: &str| {
+            (
+                name.to_owned(),
+                super::FileOperation::LocalRemove {
+                    path: std::path::PathBuf::from(name),
+                },
+            )
+        };
+        let (mut batch, _) = super::Batch::start(
+            super::Side::Remote,
+            super::BatchKind::Delete,
+            vec![local("a"), local("b"), local("c")],
+        )
+        .expect("a run");
+        assert!(!batch.sudo_stopped);
+        let next = batch.step(Err(super::FilesError::SudoPasswordRejected));
+        assert!(batch.sudo_stopped, "the refused password is remembered");
+        assert!(
+            matches!(next, Some(super::FileOperation::LocalRemove { .. })),
+            "an entry that never needed root goes on"
+        );
+        assert_eq!(batch.current, "b");
+        for refused in [
+            super::FilesError::SudoPasswordNeeded,
+            super::FilesError::SudoPasswordRejected,
+            super::FilesError::SudoNeedsTerminal,
+            super::FilesError::SudoUntrusted,
+            super::FilesError::SudoToolingMissing,
+        ] {
+            assert!(refused.stops_sudo(), "{refused:?}");
+        }
+        assert!(
+            !super::FilesError::SudoFailed.stops_sudo(),
+            "that one is per entry"
+        );
+        assert!(!super::FilesError::SudoProtected.stops_sudo());
     }
 
     #[test]

@@ -1939,6 +1939,13 @@ ui-tunnel-closed = Tunnel on port { $port } closed.
 ui-tunnels-all-closed = All tunnels closed.
 ui-tunnel-port-copied = Port { $port } copied to clipboard.
 ui-tunnel-closed-reason = { $closed } ({ $reason })
+ui-tunnel-auto-reconnect-label = Reconnect automatically
+ui-tunnel-auto-reconnect-hint = If the connection drops, the tunnel opens again by itself: { $first } s before the first attempt, up to { $last } s between later ones, { $attempts } attempts at most. Not saved: it applies to this tunnel only.
+ui-tunnel-reconnected = Tunnel on port { $port } is open again.
+ui-tunnel-reconnect-stopped = Tunnel on port { $port } will not reconnect by itself: { $reason }
+ui-tunnel-reconnect-exhausted = Tunnel on port { $port } could not be opened again after { $attempts } attempts.
+ui-tunnel-reconnect-host-key = Tunnel on port { $port }: auto-reconnect stopped, the gateway's host key is not trusted. Open the tunnel again by hand to review it.
+ui-tunnel-reconnect-needs-sign-in = Tunnel on port { $port }: auto-reconnect stopped, the gateway needs a sign-in that is not saved. Open the tunnel again by hand.
 ui-error-local-port-unavailable = Local port { $port } is already in use, or reserved by the system.
 
 ## The tunnels panel and its status-bar button, as the C# ones.
@@ -2146,6 +2153,9 @@ ui-files-error-sudo-needs-terminal = sudo on this server requires a terminal (re
 ui-files-error-sudo-untrusted = The sudo found on the server is not the system's (not set-user-id root): nothing ran as root.
 ui-files-error-sudo-tooling = Privileged transfer refused: the server is missing a tool it needs (GNU coreutils: stat, cp, sync, mv). See the log for the tool named.
 ui-files-error-sudo-failed = Sudo authentication failed.
+ui-files-error-sudo-not-permitted = This account is not allowed to use sudo on the server.
+ui-files-error-sudo-missing = sudo was not found on the server: it is not installed, or not on this account's path.
+ui-files-error-sudo-locked-out = The account is locked on the server: no password will help until it is unlocked.
 ui-files-error-sudo-protected = Not deleted as root: "/", a top-level system folder, a home folder itself, or a path that is not absolute or goes up with "..".
 ui-files-error-sudo-path-link = Nothing ran as root: a symbolic link on the way to this entry is not trusted (it is not owned by root or by you, or its folder can be written by others). Open the folder by its real path instead.
 ui-files-error-sudo-hard-link = Nothing ran as root: this file has another hard link, in a folder that other accounts can write to.
@@ -2373,6 +2383,8 @@ ui-files-empty-hidden-only = This folder only contains hidden entries.
 ui-files-empty-show-hidden = Show hidden files
 ui-tunnels-status-active = Active
 ui-tunnels-status-interrupted = Interrupted
+ui-tunnels-status-reconnecting = Reconnecting { $attempt }/{ $max }...
+ui-tunnels-status-reconnecting-wait = Reconnecting { $attempt }/{ $max } in { $seconds } s
 ui-tunnels-menu-reopen = Reopen
 ui-settings-behavior = Behavior
 ui-settings-collapse-tunnels-panel = Collapse Tunnels panel by default
@@ -2560,6 +2572,11 @@ ui-status-files-permissions-partial = { $failed ->
     [one] Permissions could not be changed on { $failed } item out of { $total }. "{ $name }": { $reason }
    *[other] Permissions could not be changed on { $failed } items out of { $total }. First, "{ $name }": { $reason }
 }
+ui-status-files-sudo-batch-stopped =
+    { $summary } { $count ->
+        [one] Root was not tried again for the { $count } remaining item that needed it.
+       *[other] Root was not tried again for the { $count } remaining items that needed it.
+    }
 ui-status-files-delete-stopped = { $total ->
     [one] Deletion cancelled: { $done } of { $total } item deleted.
    *[other] Deletion cancelled: { $done } of { $total } items deleted.
@@ -3994,6 +4011,8 @@ ui-error-report-kind = Failure:
 ui-error-report-anonymous-hint = Includes the time, the number of gateways, how long the session was connected, the application version and the kind of failure. Excludes server addresses, gateway names, account names and error message text.
 ui-hostkey-algorithm = Algorithm: { $algorithm }
 ui-tunnels-column-started = Started
+ui-tunnels-column-state = State
+ui-tunnels-column-connections = Connections
 ui-tunnels-manage-gateways = Manage gateways in Settings...
 ui-settings-powershell-policy = PowerShell Execution Policy
 ui-settings-powershell-policy-hint = Applied when launching local PowerShell/pwsh sessions
