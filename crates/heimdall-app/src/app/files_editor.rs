@@ -40,7 +40,27 @@ impl App {
                     if dirty && edit.notice == Some(EditorNotice::Saved) {
                         edit.notice = None;
                     }
+                    if dirty {
+                        self.editor_became_dirty(tab, id);
+                    } else {
+                        // Back to the saved text: nothing to recover.
+                        self.forget_draft(id);
+                    }
                 }
+                Vec::new()
+            }
+            FilesMessage::EditorSealDue { tab, id, text } => {
+                if self.editor_mut(tab, id).is_some_and(|edit| edit.dirty) {
+                    self.draft_due(tab, id, text);
+                }
+                Vec::new()
+            }
+            FilesMessage::EditorTexts { texts } => {
+                self.hold_editor_texts(texts);
+                Vec::new()
+            }
+            FilesMessage::EditorRecovered { tab, id } => {
+                self.editor_recovered(tab, id);
                 Vec::new()
             }
             FilesMessage::EditorSave {
@@ -55,6 +75,7 @@ impl App {
                 result,
                 dirty,
             } => {
+                let saved = result.is_ok() && !dirty;
                 if let Some(edit) = self.editor_mut(tab, id) {
                     edit.saving = false;
                     edit.dirty = dirty;
@@ -68,6 +89,10 @@ impl App {
                         Err(FilesError::ChangedOnServer) => EditorNotice::ChangedOnServer,
                         Err(error) => EditorNotice::Failed(error),
                     });
+                    // Saved on the server: the copy has nothing more to keep.
+                    if saved {
+                        self.forget_draft(id);
+                    }
                 }
                 Vec::new()
             }
@@ -84,6 +109,8 @@ impl App {
     fn to_editor_tab(&self, mut message: FilesMessage) -> FilesMessage {
         if let FilesMessage::EditorOpened { tab, id, .. }
         | FilesMessage::EditorChanged { tab, id, .. }
+        | FilesMessage::EditorSealDue { tab, id, .. }
+        | FilesMessage::EditorRecovered { tab, id }
         | FilesMessage::EditorSave { tab, id, .. }
         | FilesMessage::EditorSaved { tab, id, .. }
         | FilesMessage::EditorClose { tab, id } = &mut message
@@ -146,15 +173,34 @@ impl App {
             files.remote.error = Some(FilesError::TooLargeForEditor);
             return Vec::new();
         }
+        if files.client.is_none() {
+            return Vec::new();
+        }
+        let remote = files.remote.entries_folder().join(&entry.name);
+        let name = entry.label.clone();
+        self.open_editor_at(tab, remote, name, from_open)
+    }
+
+    /// Reads `remote`, shown as `name`, for the integrated editor of `tab`: the file the user
+    /// chose, or the one a copy kept sealed came from.
+    pub(super) fn open_editor_at(
+        &mut self,
+        tab: TabId,
+        remote: heimdall_files::RemotePath,
+        name: String,
+        from_open: bool,
+    ) -> Vec<Effect> {
+        let Some(files) = self.files_mut(tab) else {
+            return Vec::new();
+        };
         let Some(client) = files.client.clone() else {
             return Vec::new();
         };
-        let remote = files.remote.entries_folder().join(&entry.name);
         let id = EditorId::fresh();
         files.editor = Some(IntegratedEdit {
             id,
             remote: remote.clone(),
-            name: entry.label.clone(),
+            name,
             opened: None,
             dirty: false,
             saving: false,

@@ -94,6 +94,7 @@ fn profile(id: &str, group: Option<&str>) -> SshProfile {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 
@@ -1732,6 +1733,77 @@ fn the_tree_keys_move_connect_rename_delete_and_edit_as_the_csharp_ones() {
     let _ = shell.update(Message::DialogKey { confirm: true });
     assert_eq!(shell.app().tabs.len(), 1);
     assert_eq!(shell.app().tabs[0].title, "server b");
+}
+
+#[test]
+fn enter_declines_a_profile_deletion_and_a_click_on_its_named_button_agrees() {
+    use heimdall_app::Dialog;
+    use heimdall_app::files::FilesKey;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = Shell::with_app(app(dir.path()));
+    let profiles = shell.app().profiles().len();
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    let _ = shell.update(Message::FilesKey(FilesKey::Delete));
+    assert!(matches!(
+        shell.app().dialog,
+        Some(Dialog::ConfirmDeleteProfile { .. })
+    ));
+    // The dialog names its act, and its default is the safe button.
+    simulator(&shell).find("Delete").expect("named button");
+    simulator(&shell).find("Cancel").expect("safe button");
+
+    let _ = shell.update(Message::DialogKey { confirm: true });
+    assert!(shell.app().dialog.is_none(), "Enter closed the question");
+    assert_eq!(
+        shell.app().profiles().len(),
+        profiles,
+        "and deleted nothing"
+    );
+
+    let _ = shell.update(Message::FilesKey(FilesKey::Delete));
+    let _ = shell.update(Message::App(AppMessage::ConfirmDialog));
+    assert_eq!(
+        shell.app().profiles().len(),
+        profiles - 1,
+        "the click agrees"
+    );
+}
+
+#[test]
+fn enter_declines_the_destructive_questions_and_leaves_the_others_as_they_were() {
+    use heimdall_app::Dialog;
+
+    let declining = [
+        Dialog::ConfirmDeleteMacro("m".to_owned()),
+        Dialog::ConfirmResetAllSettings,
+        Dialog::ConfirmResetRdpDefaults,
+        Dialog::ConfirmDeleteFolder {
+            path: "f".to_owned(),
+            name: "f".to_owned(),
+            count: 2,
+        },
+    ];
+    for dialog in declining {
+        assert!(dialog.declines_on_enter(), "{dialog:?}");
+        assert!(!dialog.confirms_on_enter(), "{dialog:?}");
+        let dir = tempfile::tempdir().expect("dir");
+        let mut core = app(dir.path());
+        core.dialog = Some(dialog);
+        let mut shell = Shell::with_app(core);
+        let _ = shell.update(Message::DialogKey { confirm: true });
+        assert!(shell.app().dialog.is_none(), "Enter closed it");
+    }
+    // Unchanged: leaving the window and the Hello enrolment keep their old Enter.
+    for dialog in [
+        Dialog::ConfirmExit {
+            live: 1,
+            unsaved: 0,
+        },
+        Dialog::ConfirmVaultHelloEnrolAgain,
+    ] {
+        assert!(!dialog.declines_on_enter(), "{dialog:?}");
+    }
 }
 
 #[test]

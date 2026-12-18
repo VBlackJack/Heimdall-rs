@@ -332,6 +332,7 @@ mod tests {
                 username: Some("jump".to_owned()),
                 key_path: None,
                 parent: None,
+                proxy: heimdall_core::proxy::ProxySettings::default(),
             }]);
             store.save().expect("save");
             let mut app = App::new(AppConfig {

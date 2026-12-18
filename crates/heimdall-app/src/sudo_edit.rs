@@ -157,6 +157,23 @@ const NEEDS_TERMINAL_SAID: &[&str] = &[
     "interaction is required",
 ];
 
+/// What sudo says when the account may not use it at all, in lowercase: sudo's own words,
+/// then sudo-rs's (the C# `NotPermittedMessages`). No password would help.
+const NOT_PERMITTED_SAID: &[&str] = &[
+    "not in the sudoers",
+    "may not run sudo",
+    "is not allowed to execute",
+    "is not allowed to run sudo",
+    "i'm afraid i can't do that",
+    "is not allowed to authenticate as",
+];
+
+/// What PAM says when the account is locked out, in lowercase: no password would help.
+const LOCKED_OUT_SAID: &[&str] = &["account locked", "account is locked", "locked out"];
+
+/// The status of a shell that did not find the command it was to run.
+const COMMAND_NOT_FOUND: u32 = 127;
+
 /// What sudo says when it refuses the password, in lowercase: sudo's own words, then sudo-rs's
 /// (the C# `PasswordRejectedMessages`).
 const PASSWORD_REJECTED_SAID: &[&str] = &[
@@ -181,7 +198,7 @@ pub(crate) fn sudo_error(ended: &CommandEnd) -> FilesError {
 
 /// The error a script's exit `status` and what sudo `said` (lowercase) make. A refusal sudo
 /// words as "not allowed" ("i'm afraid i can't do that", "is not allowed to authenticate as")
-/// is [`FilesError::SudoFailed`], with the words in the log.
+/// is [`FilesError::SudoNotPermitted`]; the words stay in the log.
 fn classify(status: Option<u32>, said: &str) -> FilesError {
     let said_any = |words: &[&str]| words.iter().any(|word| said.contains(word));
     match status {
@@ -204,6 +221,10 @@ fn classify(status: Option<u32>, said: &str) -> FilesError {
         Some(CHANGED_DURING) => FilesError::SudoChangedDuring,
         Some(LENGTH_MISMATCH) => FilesError::SudoIncompleteContent,
         Some(PIN_FAILED) => FilesError::SudoPinFailed,
+        // sudo itself is not there: the status alone would name any missing command.
+        Some(COMMAND_NOT_FOUND) if said.contains("sudo") => FilesError::SudoMissing,
+        Some(AUTHENTICATION) if said_any(NOT_PERMITTED_SAID) => FilesError::SudoNotPermitted,
+        Some(AUTHENTICATION) if said_any(LOCKED_OUT_SAID) => FilesError::SudoLockedOut,
         Some(AUTHENTICATION) if said_any(NEEDS_TERMINAL_SAID) => FilesError::SudoNeedsTerminal,
         Some(AUTHENTICATION) if said_any(PASSWORD_REJECTED_SAID) => {
             FilesError::SudoPasswordRejected
@@ -376,17 +397,34 @@ mod tests {
                 FilesError::SudoNeedsTerminal,
             ),
             // A refusal of the account itself: no password would help.
-            ("sudo: i'm afraid i can't do that", FilesError::SudoFailed),
+            (
+                "sudo: i'm afraid i can't do that",
+                FilesError::SudoNotPermitted,
+            ),
             (
                 "user is not allowed to authenticate as root",
-                FilesError::SudoFailed,
+                FilesError::SudoNotPermitted,
             ),
-            ("user is not in the sudoers file", FilesError::SudoFailed),
+            (
+                "user is not in the sudoers file",
+                FilesError::SudoNotPermitted,
+            ),
+            ("sudo: account locked by pam", FilesError::SudoLockedOut),
             ("", FilesError::SudoFailed),
         ];
         for (said, expected) in table {
             assert_eq!(classify(Some(AUTHENTICATION), said), *expected, "{said}");
         }
+        // sudo missing: the shell's own status, with sudo named; another missing command is
+        // an ordinary failure.
+        assert_eq!(
+            classify(Some(127), "sh: 1: sudo: not found"),
+            FilesError::SudoMissing
+        );
+        assert_eq!(
+            classify(Some(127), "sh: 1: stat: not found"),
+            FilesError::SudoFailed
+        );
         // The words only count for an authentication: another status keeps its meaning.
         assert_eq!(
             classify(Some(PATH_LINK), "sorry, try again"),

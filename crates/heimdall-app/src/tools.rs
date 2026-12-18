@@ -141,6 +141,8 @@ pub enum ToolId {
     /// The remote `authorized_keys` manager of one connected host: the C# manage-keys
     /// dialog of a server, here a tool working on an open SSH session.
     AuthorizedKeys,
+    /// The SSH server audit, the C# `SSHSERVERAUDIT`.
+    SshServerAudit,
     /// The TLS auditor, the C# `TLSAUDIT`.
     TlsAudit,
     /// The DNS security checker, the C# `DNSSEC`.
@@ -256,7 +258,7 @@ impl ToolDescriptor {
 
 impl ToolId {
     /// Every tool ported, in the C# registry's order.
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 59] = [
         Self::Ping,
         Self::Dns,
         Self::Cert,
@@ -284,6 +286,7 @@ impl ToolId {
         Self::PwdAudit,
         Self::SshAudit,
         Self::AuthorizedKeys,
+        Self::SshServerAudit,
         Self::TlsAudit,
         Self::DnsSec,
         Self::Smb,
@@ -366,6 +369,11 @@ impl ToolId {
                 "AUTHKEYS",
                 ToolCategory::Security,
                 &["authkeys", "authorized_keys", "authorizedkeys"],
+            ),
+            Self::SshServerAudit => ToolDescriptor::network(
+                "SSHSERVERAUDIT",
+                ToolCategory::Security,
+                &["sshserveraudit", "ssh-audit", "sshd-audit"],
             ),
             Self::TlsAudit => ToolDescriptor::network(
                 "TLSAUDIT",

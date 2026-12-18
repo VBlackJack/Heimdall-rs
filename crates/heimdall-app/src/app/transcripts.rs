@@ -157,8 +157,8 @@ impl App {
         }
     }
 
-    /// Adds `bytes`, output of `tab_id`, to its transcript; one that cannot be written
-    /// stops, and says so.
+    /// Adds `bytes`, output of `tab_id`, to its transcript. Text that cannot be written is
+    /// kept by the transcript and written with the next, as the C# does.
     pub(super) fn record(&mut self, tab_id: TabId, bytes: &[u8]) {
         let Some(tab) = self.tab_mut(tab_id) else {
             return;
@@ -166,10 +166,8 @@ impl App {
         let Some(transcript) = tab.transcript.as_mut() else {
             return;
         };
-        if let Err(error) = transcript.write(bytes) {
-            // Dropped: it tries its footer, and a failure then is this one again.
-            tab.transcript = None;
-            self.tell(Notice::TranscriptFailed(error.to_string()));
-        }
+        // A write that fails does not end the transcript: the text is kept and tried again
+        // with the next, said once in the diagnostics log.
+        let _ = transcript.write(bytes);
     }
 }

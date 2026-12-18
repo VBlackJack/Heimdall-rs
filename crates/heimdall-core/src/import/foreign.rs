@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 
 use super::csharp::{self, ImportReport};
+use super::trust::{PathField, TrustSwitch};
 use crate::profile::ProfileId;
 
 /// Prefix of the identifier a session carries until it is given its own.
@@ -33,6 +34,9 @@ const PLACEHOLDER_ID: &str = "foreign-";
 
 /// The key of a session's SSH gateway in its C# fields.
 pub const GATEWAY_ID_KEY: &str = "sshGatewayId";
+
+/// How many folders one file may create: a hostile file cannot fill the store with them.
+pub const MAX_FOLDERS_PER_FILE: usize = 10_000;
 
 /// Something a whole file says, beyond its sessions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +121,18 @@ pub enum FileWarning {
         /// The jump host, as written.
         host: String,
     },
+    /// An `mRemoteNG` file holds more folders than are kept: only the first `limit`, in the
+    /// file's order, are created; the sessions are all imported.
+    TooManyFolders {
+        /// How many folders are kept.
+        limit: usize,
+    },
+    /// Empty folders the import created: said in the summary, as the C#
+    /// `ImportEmptyFoldersCreated`.
+    EmptyFoldersCreated {
+        /// How many.
+        count: usize,
+    },
     /// A `MobaXterm` session goes through a proxy Heimdall does not use: not imported, since a
     /// direct connection would go around it (`MobaXtermImporter.cs:318-326`).
     ProxyNotSupported {
@@ -126,6 +142,25 @@ pub enum FileWarning {
         folder: String,
         /// The proxy host, as written; empty when the file gives none.
         host: String,
+    },
+    /// A profile written elsewhere came with switches turned on that give a remote host a
+    /// reach into this computer; the import turned them off
+    /// ([`super::trust::TrustSwitch`]).
+    TrustSwitchesTurnedOff {
+        /// The profile's name.
+        profile: String,
+        /// The switches that were on.
+        switches: Vec<TrustSwitch>,
+    },
+    /// A profile or gateway pointed a key or an ICA file at a network share or a device; the
+    /// import cleared it, with the value so a user who trusts it can enter it again.
+    PathCleared {
+        /// The profile's or gateway's name.
+        profile: String,
+        /// Which path it was.
+        field: PathField,
+        /// The value as the file wrote it.
+        value: String,
     },
 }
 
@@ -140,6 +175,9 @@ pub struct Parsed {
     pub warnings: Vec<FileWarning>,
     /// Passwords the file stores, never read: counted to say they must be entered again.
     pub stored_credentials: usize,
+    /// The folders the file holds, each path once, parents before their children, in the
+    /// file's order, those without a session included: the C# `ImportResult.Containers`.
+    pub containers: Vec<String>,
 }
 
 impl Parsed {

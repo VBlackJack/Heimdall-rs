@@ -77,10 +77,12 @@ impl App {
         }
         let mut probes = Vec::new();
         let mut verdicts = HashMap::new();
+        let proxied = self.proxied_servers();
         for profile in self.profile_summaries() {
             let id = profile.id;
             let verdict = match (&profile.gateway, profile.endpoint) {
                 (Some(_), _) => Verdict::Unchecked(Unchecked::BehindGateway),
+                (None, _) if proxied.contains(&id) => Verdict::Unchecked(Unchecked::ThroughProxy),
                 (None, None) => Verdict::Unchecked(Unchecked::NoPort),
                 (None, Some((host, _))) if host.trim().is_empty() => {
                     Verdict::Unchecked(Unchecked::NoHost)
@@ -111,6 +113,16 @@ impl App {
             timeout: Duration::from_millis(u64::from(settings.timeout)),
             at_once: usize::try_from(settings.probes).unwrap_or(1).max(1),
         }]
+    }
+
+    /// The SSH profiles that connect straight out through an outbound proxy.
+    pub(super) fn proxied_servers(&self) -> std::collections::HashSet<ProfileId> {
+        self.store
+            .ssh_profiles()
+            .iter()
+            .filter(|profile| profile.gateway.is_none() && !profile.proxy.is_none())
+            .map(|profile| profile.id.clone())
+            .collect()
     }
 
     /// Server `id` answered the background check, or did not.

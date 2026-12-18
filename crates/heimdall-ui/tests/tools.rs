@@ -219,6 +219,7 @@ fn the_tools_tab_lists_favorites_first_filters_by_name_or_alias_and_opens_a_tool
                     ToolId::Smb,
                     ToolId::SshAudit,
                     ToolId::SshKey,
+                    ToolId::SshServerAudit,
                     ToolId::TlsAudit,
                     ToolId::Totp,
                 ],
@@ -1226,6 +1227,7 @@ fn a_tool_opens_on_the_selected_host_or_the_palette_argument_named_after_it() {
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     store.save().expect("save");
     let mut app = app(dir.path());

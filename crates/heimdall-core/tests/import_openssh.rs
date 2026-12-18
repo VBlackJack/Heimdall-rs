@@ -389,6 +389,7 @@ fn gateway(
         username: user.map(str::to_owned),
         key_path: None,
         parent: parent.map(ProfileId::new),
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 

@@ -58,6 +58,9 @@ pub enum ClosedTab {
         profile: Box<TabProfile>,
         /// What it was opened for.
         purpose: Purpose,
+        /// The shared session it was opened from, which opens again as the source says it
+        /// now when the source still lists it.
+        shared: Option<ProfileId>,
     },
 }
 
@@ -69,12 +72,13 @@ impl ClosedTab {
                 id: id.clone(),
                 purpose: tab.purpose,
             }),
-            Reopen::Transient(profile, purpose)
+            Reopen::Transient(profile, purpose, shared)
                 if !matches!(**profile, TabProfile::Local(_) | TabProfile::Tool(_)) =>
             {
                 Some(Self::Transient {
                     profile: profile.clone(),
                     purpose: *purpose,
+                    shared: shared.clone(),
                 })
             }
             Reopen::Transient(..)
@@ -209,8 +213,17 @@ impl App {
         for tab in tabs {
             let (reopen, purpose) = match tab {
                 ClosedTab::Profile { id, purpose } => (Reopen::Profile(id), purpose),
-                ClosedTab::Transient { profile, purpose } => {
-                    (Reopen::Transient(profile, purpose), purpose)
+                ClosedTab::Transient {
+                    profile,
+                    purpose,
+                    shared,
+                } => {
+                    // A shared session still listed opens as its source says it now.
+                    if let Some(id) = shared.as_ref().filter(|id| self.shared.find(id).is_some()) {
+                        effects.extend(self.connect_shared(id));
+                        continue;
+                    }
+                    (Reopen::Transient(profile, purpose, shared), purpose)
                 }
             };
             effects.extend(self.open_again(reopen, purpose));

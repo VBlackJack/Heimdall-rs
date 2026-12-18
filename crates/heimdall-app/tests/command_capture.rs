@@ -56,6 +56,7 @@ fn ssh(id: &str, host: &str, user: Option<&str>, remote_os: RemoteOs) -> SshProf
         ssh_mode: heimdall_core::profile::SshMode::Embedded,
         x11_forwarding: false,
         remote_os,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
     }
 }
 

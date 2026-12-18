@@ -39,8 +39,10 @@ pub(super) enum Reopen {
     /// A script run from the local file browser, by its interpreter as first agreed: asked
     /// again before each run, never run again as it is.
     Script(Box<LocalShell>),
-    /// The same session saved nowhere, as "Connect as..." opened it, for its purpose.
-    Transient(Box<TabProfile>, Purpose),
+    /// The same session saved nowhere, as "Connect as..." opened it, for its purpose; the
+    /// shared session it was opened from, when it was one, which the session snapshot keeps
+    /// to open it again at the next start.
+    Transient(Box<TabProfile>, Purpose, Option<ProfileId>),
     /// Nothing: the file browser docked beside a local shell is no session, and opens
     /// with the shell's start.
     LocalBrowser,
@@ -195,6 +197,11 @@ impl App {
                 // As the text in the integrated editor: saved once connected again.
                 files.editor = before.editor.take();
             }
+            // A recording of the old session is kept, as when its tab closes.
+            if let Some(recorder) = old.cast.take() {
+                let name = old.display_title().to_owned();
+                self.keep_cast(recorder, name);
+            }
             old.stop();
             self.active = match keyboard {
                 KeyboardAfter::Reopened => Some(reopened),
@@ -224,12 +231,12 @@ impl App {
                 Vec::new()
             }
             Reopen::LocalBrowser | Reopen::Tool => Vec::new(),
-            Reopen::Transient(profile, purpose) => {
+            Reopen::Transient(profile, purpose, shared) => {
                 let before = self.tabs.len();
                 let effects = self.open_transient(TabProfile::clone(&profile), purpose);
                 // None opened past the session limit: the last tab is another's.
                 if self.tabs.len() > before {
-                    self.reopened_by(Reopen::Transient(profile, purpose));
+                    self.reopened_by(Reopen::Transient(profile, purpose, shared));
                 }
                 effects
             }

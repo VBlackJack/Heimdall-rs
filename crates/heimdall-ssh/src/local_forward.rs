@@ -30,7 +30,7 @@
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::net::TcpListener;
@@ -49,6 +49,7 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 #[derive(Debug)]
 pub struct LocalForward {
     address: SocketAddr,
+    connections: Arc<AtomicU64>,
     _stop: DropGuard,
 }
 
@@ -57,6 +58,14 @@ impl LocalForward {
     #[must_use]
     pub fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// How many clients the forward has taken since it started, for the tunnels panel's live
+    /// "Connections" count, as the C# `TunnelSession.TotalConnections`. The counter lives as
+    /// long as any clone of it, so a reader keeps its last value once the forward is dropped.
+    #[must_use]
+    pub fn connections(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.connections)
     }
 }
 
@@ -164,8 +173,9 @@ pub async fn start_preferred<O: Opener>(
                  the system picks"
             ),
             Err(error) => log::warn!(
-                "the preferred local port {preferred} could not be taken ({error}); using one \
-                 the system picks"
+                "the preferred local port {preferred} could not be taken ({}); using one \
+                 the system picks",
+                crate::forward::log_text::io_kind(&error)
             ),
         }
     }
@@ -185,9 +195,18 @@ async fn listen<O: Opener>(
     let listener = TcpListener::bind((address, local.unwrap_or(0))).await?;
     let address = listener.local_addr()?;
     let stop = CancellationToken::new();
-    tokio::spawn(serve(listener, opener, destination, limit, stop.clone()));
+    let connections = Arc::new(AtomicU64::new(0));
+    tokio::spawn(serve(
+        listener,
+        opener,
+        destination,
+        limit,
+        stop.clone(),
+        Arc::clone(&connections),
+    ));
     Ok(LocalForward {
         address,
+        connections,
         _stop: stop.drop_guard(),
     })
 }
@@ -216,6 +235,7 @@ async fn serve<O: Opener>(
     destination: (String, u16),
     limit: usize,
     cancel: CancellationToken,
+    connections: Arc<AtomicU64>,
 ) {
     let carried = Arc::new(AtomicUsize::new(0));
     loop {
@@ -226,21 +246,25 @@ async fn serve<O: Opener>(
         let (mut client, peer) = match accepted {
             Ok(accepted) => accepted,
             Err(error) => {
-                log::warn!("the local forward could not take a client: {error}");
+                log::warn!(
+                    "the local forward could not take a client: {}",
+                    crate::forward::log_text::io_kind(&error)
+                );
                 tokio::time::sleep(ACCEPT_RETRY).await;
                 continue;
             }
         };
         if !admits(peer) {
-            log::warn!("the local forward refused {peer}: not on the loopback address");
+            log::warn!("the local forward refused a client: not on the loopback address");
             continue;
         }
         if carried.load(Ordering::Acquire) >= limit {
-            log::warn!("the local forward refused {peer}: {limit} clients already");
+            log::warn!("the local forward refused a client: {limit} clients already");
             continue;
         }
-        log::debug!("the local forward took {peer}");
+        log::debug!("the local forward took a client");
         carried.fetch_add(1, Ordering::AcqRel);
+        connections.fetch_add(1, Ordering::Relaxed);
         let opener = Arc::clone(&opener);
         let cancel = cancel.clone();
         let carried = Arc::clone(&carried);
@@ -257,7 +281,10 @@ async fn serve<O: Opener>(
                 () = cancel.cancelled() => {}
                 result = carry => {
                     if let Err(error) = result {
-                        log::debug!("a local forward client ended: {error}");
+                        log::debug!(
+                            "a local forward client ended: {}",
+                            crate::forward::log_text::io_kind(&error)
+                        );
                     }
                 }
             }
@@ -428,6 +455,8 @@ mod tests {
             *gateway.asked.lock().expect("asked"),
             [("dc.lab".to_owned(), 5985), ("dc.lab".to_owned(), 5985)]
         );
+        // Both clients were taken: the live count a tunnels panel shows.
+        assert_eq!(forward.connections().load(Ordering::Relaxed), 2);
     }
 
     #[tokio::test]

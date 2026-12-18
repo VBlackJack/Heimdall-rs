@@ -228,7 +228,7 @@ impl App {
             .store
             .route(profile.gateway.as_ref())
             .map_err(UiError::Route)?;
-        let ssh = self.ssh_options();
+        let ssh = self.ssh_options_for(None, profile.gateway.as_ref());
         Ok(RdpRequest {
             profile: profile.clone(),
             known_hosts: self.known_rdp_hosts(),

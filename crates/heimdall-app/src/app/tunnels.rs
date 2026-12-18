@@ -24,8 +24,9 @@
 //! same dialog asks about the key of a server `PuTTY` is to open. A launch of `PuTTY` through
 //! a gateway answers its route's questions the same way.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use heimdall_core::profile::{ProfileId, RdpProfile, SshProfile};
 use heimdall_ssh::known_hosts_import::{self, OtherAlgorithm, Trusting};
@@ -37,7 +38,9 @@ use crate::error::UiError;
 use crate::event::{Answer, ConnectionEvent, QuestionKind};
 use crate::ids::QuestionId;
 use crate::tunnel::{
-    Tunnel, TunnelBadge, TunnelEvent, TunnelField, TunnelForm, TunnelId, TunnelSpec,
+    ConnectionCount, RECONNECT_MAX_ATTEMPTS, Reconnect, ReconnectStop, Tunnel, TunnelBadge,
+    TunnelEvent, TunnelField, TunnelForm, TunnelId, TunnelSpec, reconnect_delay,
+    reconnect_retryable,
 };
 use crate::tunnel_driver::TunnelRequest;
 
@@ -55,6 +58,15 @@ pub enum TunnelMessage {
     },
     /// A gateway was chosen in the dialog.
     Gateway(ProfileId),
+    /// The dialog's "Reconnect automatically" box was set.
+    AutoReconnect(bool),
+    /// The wait before reconnect attempt `attempt` of tunnel `id` is over.
+    RetryDue {
+        /// Tunnel.
+        id: TunnelId,
+        /// The attempt that comes.
+        attempt: u32,
+    },
     /// What a tunnel's attempt, then the tunnel, report.
     Event {
         /// Tunnel.
@@ -237,6 +249,13 @@ impl App {
                 }
                 Vec::new()
             }
+            TunnelMessage::AutoReconnect(on) => {
+                if let Some(Dialog::NewTunnel(form)) = &mut self.dialog {
+                    form.auto_reconnect = on;
+                }
+                Vec::new()
+            }
+            TunnelMessage::RetryDue { id, attempt } => self.tunnel_retry_due(id, attempt),
             TunnelMessage::Event { id, event } => self.tunnel_event(id, event),
             TunnelMessage::Close(id) => {
                 if let Some(port) = self.close_tunnel(id) {
@@ -254,29 +273,9 @@ impl App {
                 Some(id) => self.tunnel_message(TunnelMessage::Close(id)),
                 None => Vec::new(),
             },
-            TunnelMessage::Reopen(id) => {
-                let Some(index) = self
-                    .tunnels
-                    .iter()
-                    .position(|tunnel| tunnel.id == id && tunnel.interrupted)
-                else {
-                    return Vec::new();
-                };
-                let spec = self.tunnels.remove(index).spec;
-                self.open_tunnel(spec)
-            }
+            TunnelMessage::Reopen(id) => self.reopen_tunnel(id),
             TunnelMessage::CloseAll => {
-                // The interrupted ones too: their rows go.
-                let ids: Vec<TunnelId> = self
-                    .tunnel_runs
-                    .iter()
-                    .map(|run| run.id)
-                    .chain(self.tunnels.iter().map(|tunnel| tunnel.id))
-                    .collect();
-                for id in ids {
-                    self.close_tunnel(id);
-                }
-                self.tell(Notice::AllTunnelsClosed);
+                self.close_all_tunnels();
                 Vec::new()
             }
             TunnelMessage::TogglePanel => {
@@ -316,6 +315,35 @@ impl App {
         }
     }
 
+    /// Opens interrupted tunnel `id` again, as it was asked for, its row replaced by the new
+    /// attempt's; not one that is opening again by itself.
+    fn reopen_tunnel(&mut self, id: TunnelId) -> Vec<Effect> {
+        let Some(index) = self
+            .tunnels
+            .iter()
+            .position(|tunnel| tunnel.id == id && tunnel.interrupted && tunnel.reconnect.is_none())
+        else {
+            return Vec::new();
+        };
+        let spec = self.tunnels.remove(index).spec;
+        self.open_tunnel(spec)
+    }
+
+    /// Closes every tunnel, the interrupted ones and those waiting to reconnect too: their
+    /// rows go.
+    fn close_all_tunnels(&mut self) {
+        let ids: Vec<TunnelId> = self
+            .tunnel_runs
+            .iter()
+            .map(|run| run.id)
+            .chain(self.tunnels.iter().map(|tunnel| tunnel.id))
+            .collect();
+        for id in ids {
+            self.close_tunnel(id);
+        }
+        self.tell(Notice::AllTunnelsClosed);
+    }
+
     /// The open tunnel `id`.
     #[must_use]
     pub fn tunnel(&self, id: TunnelId) -> Option<&Tunnel> {
@@ -351,12 +379,19 @@ impl App {
     /// A web console's tunnel, on a port the system picks, holds the one it listens on.
     #[must_use]
     pub fn tunnel_ports(&self) -> Vec<u16> {
+        // A tunnel waiting to open again keeps its port: a new one may not take it meanwhile.
+        let waiting = self
+            .tunnels
+            .iter()
+            .filter(|tunnel| tunnel.reconnect.is_some())
+            .map(|tunnel| tunnel.local.port());
         self.tunnel_runs
             .iter()
             .map(|run| {
                 self.tunnel(run.id)
                     .map_or(run.spec.local_port, |tunnel| tunnel.local.port())
             })
+            .chain(waiting)
             .filter(|port| *port != crate::tunnel::SYSTEM_PICKED_PORT)
             .collect()
     }
@@ -397,11 +432,18 @@ impl App {
 
     /// Starts the attempt of a tunnel `spec` asks for.
     pub(super) fn open_tunnel(&mut self, spec: TunnelSpec) -> Vec<Effect> {
+        self.start_tunnel(None, spec).unwrap_or_default()
+    }
+
+    /// Starts the attempt of a tunnel `spec` asks for, under `again` when it is the one of a
+    /// row that stays (an automatic reconnection), else under a new identifier. `None` when
+    /// it cannot start, the user told why.
+    fn start_tunnel(&mut self, again: Option<TunnelId>, spec: TunnelSpec) -> Option<Vec<Effect>> {
         let route = match self.store.route(Some(&spec.gateway)) {
             Ok(route) => route,
             Err(error) => {
                 self.tell(Notice::TunnelFailed(UiError::Route(error)));
-                return Vec::new();
+                return None;
             }
         };
         let mut hops: Vec<_> = route
@@ -410,10 +452,13 @@ impl App {
             .collect();
         let Some(gateway) = hops.pop() else {
             self.tell(Notice::TunnelFailed(UiError::Cancelled));
-            return Vec::new();
+            return None;
         };
-        let id = self.next_tunnel;
-        self.next_tunnel = id.next();
+        let id = again.unwrap_or_else(|| {
+            let id = self.next_tunnel;
+            self.next_tunnel = id.next();
+            id
+        });
         let cancel = CancellationToken::new();
         let request = TunnelRequest {
             before: hops,
@@ -425,7 +470,7 @@ impl App {
                 .browse
                 .as_ref()
                 .map_or(std::net::Ipv4Addr::LOCALHOST, |browse| browse.loopback),
-            ssh: self.ssh_options(),
+            ssh: self.ssh_options_for(None, Some(&spec.gateway)),
             cancel: cancel.clone(),
         };
         self.tunnel_runs.push(TunnelRun {
@@ -434,10 +479,86 @@ impl App {
             cancel,
             answered: Vec::new(),
         });
-        vec![Effect::OpenTunnel {
+        Some(vec![Effect::OpenTunnel {
             id,
             request: Box::new(request),
+        }])
+    }
+
+    /// Waits for reconnect attempt `attempt` of tunnel `id`, after the backoff the C#
+    /// `TunnelReconnectPolicy` gives it.
+    fn schedule_reconnect(&mut self, id: TunnelId, attempt: u32) -> Vec<Effect> {
+        let Some(tunnel) = self.tunnels.iter_mut().find(|tunnel| tunnel.id == id) else {
+            return Vec::new();
+        };
+        let deadline = Instant::now() + reconnect_delay(attempt);
+        tunnel.reconnect = Some(Reconnect {
+            attempt,
+            max: RECONNECT_MAX_ATTEMPTS,
+            due: Some(deadline),
+        });
+        vec![Effect::TunnelRetryAt {
+            id,
+            attempt,
+            deadline,
         }]
+    }
+
+    /// The wait before attempt `attempt` of tunnel `id` is over: the attempt starts, unless
+    /// the tunnel was closed, opened by hand again or its reconnection stopped meanwhile, the
+    /// wait then being one nobody wants.
+    fn tunnel_retry_due(&mut self, id: TunnelId, attempt: u32) -> Vec<Effect> {
+        let Some(tunnel) = self.tunnels.iter_mut().find(|tunnel| tunnel.id == id) else {
+            return Vec::new();
+        };
+        match &mut tunnel.reconnect {
+            Some(reconnect) if reconnect.attempt == attempt && reconnect.due.is_some() => {
+                reconnect.due = None;
+            }
+            _ => return Vec::new(),
+        }
+        let spec = tunnel.spec.clone();
+        if let Some(effects) = self.start_tunnel(Some(id), spec) {
+            return effects;
+        }
+        if let Some(tunnel) = self.tunnels.iter_mut().find(|tunnel| tunnel.id == id) {
+            tunnel.reconnect = None;
+        }
+        Vec::new()
+    }
+
+    /// Reconnect attempt of tunnel `id` failed, for `error` when the way there said why: the
+    /// next attempt is waited for, unless this was the last or the cause is one that retrying
+    /// cannot mend (a host key, a sign-in, a refusal), as the C# stops on those. The row stays,
+    /// interrupted, to be opened again by hand or closed.
+    fn reconnect_failed(&mut self, id: TunnelId, error: UiError) -> Vec<Effect> {
+        let Some(reconnect) = self
+            .tunnels
+            .iter()
+            .find(|tunnel| tunnel.id == id)
+            .and_then(|tunnel| tunnel.reconnect)
+        else {
+            return Vec::new();
+        };
+        if !reconnect_retryable(&error) {
+            return self.stop_reconnect(id, ReconnectStop::Failed(error));
+        }
+        if reconnect.attempt >= reconnect.max {
+            return self.stop_reconnect(id, ReconnectStop::Exhausted);
+        }
+        self.schedule_reconnect(id, reconnect.attempt + 1)
+    }
+
+    /// Ends the automatic reconnection of tunnel `id` for `reason`, the user told: its row
+    /// stays, interrupted, to be opened again by hand or closed.
+    fn stop_reconnect(&mut self, id: TunnelId, reason: ReconnectStop) -> Vec<Effect> {
+        let Some(tunnel) = self.tunnels.iter_mut().find(|tunnel| tunnel.id == id) else {
+            return Vec::new();
+        };
+        tunnel.reconnect = None;
+        let port = tunnel.local.port();
+        self.tell(Notice::TunnelReconnectStopped { port, reason });
+        Vec::new()
     }
 
     /// Applies what tunnel `id` reports.
@@ -452,7 +573,18 @@ impl App {
         match event {
             TunnelEvent::Route(ConnectionEvent::Question { question, kind }) => {
                 let answer = self.tunnel_saved_answer(id, &kind);
-                vec![Effect::Answer { question, answer }]
+                let needs_user = answer.is_none() && self.tunnels.iter().any(|row| row.id == id);
+                let mut effects = vec![Effect::Answer { question, answer }];
+                // Nobody is there to answer while a tunnel opens again by itself: the
+                // reconnection stops, as the C# `StopReconnectNeedsUser`, the user to ask for
+                // it again by hand.
+                if needs_user {
+                    if let Some(run) = self.take_run(id) {
+                        run.cancel.cancel();
+                    }
+                    effects.extend(self.stop_reconnect(id, ReconnectStop::NeedsSignIn));
+                }
+                effects
             }
             TunnelEvent::Route(ConnectionEvent::UnknownHostKey {
                 host,
@@ -463,6 +595,12 @@ impl App {
                 let Some(run) = self.take_run(id) else {
                     return Vec::new();
                 };
+                // Nobody is there to ask while a tunnel opens again by itself: the key stays
+                // untrusted and the reconnection stops, as the C# `StopReconnectOnHostKey`.
+                if self.tunnels.iter().any(|tunnel| tunnel.id == id) {
+                    run.cancel.cancel();
+                    return self.stop_reconnect(id, ReconnectStop::HostKey);
+                }
                 // Never queued behind another dialog, never accepted unseen.
                 if self.dialog.is_some() {
                     self.tell(Notice::TunnelFailed(UiError::Cancelled));
@@ -487,63 +625,98 @@ impl App {
                     // A saved password given on the way may be what the gateway refused.
                     self.refuse_saved(run.answered);
                 }
+                // A tunnel opening again by itself keeps its row, and says nothing of each
+                // attempt that fails: the row counts them.
+                if self.tunnels.iter().any(|tunnel| tunnel.id == id) {
+                    return self.reconnect_failed(id, error);
+                }
                 self.tell(Notice::TunnelFailed(error));
                 Vec::new()
             }
             TunnelEvent::Route(_) => Vec::new(),
-            TunnelEvent::Opened(local) => {
-                let Some(run) = self.tunnel_runs.iter().find(|run| run.id == id) else {
-                    return Vec::new();
-                };
-                let gateway_name = self
-                    .store
-                    .gateways()
-                    .iter()
-                    .find(|gateway| gateway.id == run.spec.gateway)
-                    .map_or_else(
-                        || run.spec.gateway.to_string(),
-                        |gateway| gateway.name.clone(),
-                    );
-                let tunnel = Tunnel {
-                    id,
-                    spec: run.spec.clone(),
-                    gateway_name,
-                    local,
-                    started: SystemTime::now(),
-                    interrupted: false,
-                };
-                self.tell(Notice::TunnelOpened {
-                    port: local.port(),
-                    host: tunnel.spec.remote_host.clone(),
-                    remote_port: tunnel.spec.remote_port,
-                });
-                let browse = tunnel.spec.browse.clone();
-                self.tunnels.push(tunnel);
-                // A web console's tunnel: the browser is pointed at it now that it listens.
-                match browse {
-                    Some(browse) => self.browse_tunnel(&browse, local),
-                    None => Vec::new(),
+            TunnelEvent::Opened(local) => self.tunnel_listening(id, local),
+            TunnelEvent::Counting(live) => {
+                if let Some(tunnel) = self.tunnels.iter_mut().find(|tunnel| tunnel.id == id) {
+                    tunnel.connections.follow(live);
                 }
-            }
-            TunnelEvent::Closed => {
-                // Kept and said interrupted, as the C# row: which one went stays in sight,
-                // to be opened again or closed.
-                let Some(run) = self.take_run(id) else {
-                    return Vec::new();
-                };
-                run.cancel.cancel();
-                let Some(tunnel) = self.tunnels.iter_mut().find(|tunnel| tunnel.id == id) else {
-                    return Vec::new();
-                };
-                tunnel.interrupted = true;
-                let port = tunnel.local.port();
-                self.tell(Notice::TunnelClosed {
-                    port,
-                    error: Some(UiError::ConnectionLost),
-                });
                 Vec::new()
             }
+            TunnelEvent::Closed => self.tunnel_dropped(id),
         }
+    }
+
+    /// Tunnel `id` listens at `local`: a new row, or the one of a tunnel that opened again.
+    fn tunnel_listening(&mut self, id: TunnelId, local: SocketAddr) -> Vec<Effect> {
+        let Some(run) = self.tunnel_runs.iter().find(|run| run.id == id) else {
+            return Vec::new();
+        };
+        // Back after a drop: the row is the same, its attempts counted afresh at the
+        // next one, as the C# `ApplyReconnectSuccess`.
+        if let Some(tunnel) = self.tunnels.iter_mut().find(|tunnel| tunnel.id == id) {
+            tunnel.local = local;
+            tunnel.started = SystemTime::now();
+            tunnel.interrupted = false;
+            tunnel.reconnect = None;
+            self.tell(Notice::TunnelReconnected(local.port()));
+            return Vec::new();
+        }
+        let gateway_name = self
+            .store
+            .gateways()
+            .iter()
+            .find(|gateway| gateway.id == run.spec.gateway)
+            .map_or_else(
+                || run.spec.gateway.to_string(),
+                |gateway| gateway.name.clone(),
+            );
+        let tunnel = Tunnel {
+            id,
+            spec: run.spec.clone(),
+            gateway_name,
+            local,
+            started: SystemTime::now(),
+            interrupted: false,
+            reconnect: None,
+            connections: ConnectionCount::default(),
+        };
+        self.tell(Notice::TunnelOpened {
+            port: local.port(),
+            host: tunnel.spec.remote_host.clone(),
+            remote_port: tunnel.spec.remote_port,
+        });
+        let browse = tunnel.spec.browse.clone();
+        self.tunnels.push(tunnel);
+        // A web console's tunnel: the browser is pointed at it now that it listens.
+        match browse {
+            Some(browse) => self.browse_tunnel(&browse, local),
+            None => Vec::new(),
+        }
+    }
+
+    /// Tunnel `id` lost its gateway connection.
+    fn tunnel_dropped(&mut self, id: TunnelId) -> Vec<Effect> {
+        // Kept and said interrupted, as the C# row: which one went stays in sight,
+        // to be opened again or closed.
+        let Some(run) = self.take_run(id) else {
+            return Vec::new();
+        };
+        run.cancel.cancel();
+        let Some(tunnel) = self.tunnels.iter_mut().find(|tunnel| tunnel.id == id) else {
+            return Vec::new();
+        };
+        tunnel.interrupted = true;
+        tunnel.connections.settle();
+        let (port, reconnect) = (tunnel.local.port(), tunnel.spec.auto_reconnect);
+        self.tell(Notice::TunnelClosed {
+            port,
+            error: Some(UiError::ConnectionLost),
+        });
+        // Dropped, not closed by the user: a tunnel that asked for it opens again by
+        // itself, the first attempt after the shortest wait.
+        if reconnect {
+            return self.schedule_reconnect(id, 1);
+        }
+        Vec::new()
     }
 
     /// The answer to `kind` for tunnel `id`: what is saved for the gateway on the way that
