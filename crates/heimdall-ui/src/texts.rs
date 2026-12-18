@@ -22,8 +22,9 @@
 use heimdall_app::citrix::CitrixRefusal;
 use heimdall_app::files::FilesError;
 use heimdall_app::profile_draft::DraftError;
-use heimdall_app::{KeyProblem, NetworkFailure, StepStatus, UiError, server_text};
+use heimdall_app::{KeyProblem, NetworkFailure, ProxyReason, StepStatus, UiError, server_text};
 use heimdall_core::import::csharp::{Dropped, LegacyElevation, SkipReason};
+use heimdall_core::import::trust::{PathField, TrustSwitch};
 use heimdall_core::profile::{FIXED_HEIGHT_MAX, FIXED_SIDE_MIN, FIXED_WIDTH_MAX, display_address};
 use heimdall_core::scheduled::{FailureKind, RefusalKind};
 use heimdall_core::settings::{RDP_RESIZE_ENABLE_DELAY_MAX_MS, RDP_RESIZE_ENABLE_DELAY_MIN_MS};
@@ -92,6 +93,27 @@ const HYBRID_REQUIRED_BY_SERVER: u32 = 5;
 /// the C# connect watchdog's `ConnectTimeout`, a server requiring `CredSSP`
 /// `NlaNotSupported` (2825), a gateway that could not reach the server
 /// `GatewayTargetUnreachable`.
+/// The fixed sentence of a refused outbound proxy: never a word of the proxy's own.
+fn proxy_reason_text(reason: ProxyReason) -> String {
+    match reason {
+        ProxyReason::Incomplete => fl!("ui-error-proxy-incomplete"),
+        ProxyReason::Unreachable => fl!("ui-error-proxy-unreachable"),
+        ProxyReason::Timeout => fl!("ui-error-proxy-timeout"),
+        ProxyReason::Closed => fl!("ui-error-proxy-closed"),
+        ProxyReason::BadAnswer => fl!("ui-error-proxy-bad-answer"),
+        ProxyReason::AuthRequired => fl!("ui-error-proxy-auth-required"),
+        ProxyReason::AuthRefused => fl!("ui-error-proxy-auth-refused"),
+        ProxyReason::NoMethod => fl!("ui-error-proxy-no-method"),
+        ProxyReason::Refused => fl!("ui-error-proxy-refused"),
+        ProxyReason::NotAllowed => fl!("ui-error-proxy-not-allowed"),
+        ProxyReason::TargetUnreachable => fl!("ui-error-proxy-target-unreachable"),
+        ProxyReason::TargetRefused => fl!("ui-error-proxy-target-refused"),
+        ProxyReason::HttpStatus(code) => fl!("ui-error-proxy-http-status", code = code.to_string()),
+        ProxyReason::Unsendable => fl!("ui-error-proxy-unsendable"),
+        ProxyReason::TargetLookup => fl!("ui-error-proxy-target-lookup"),
+    }
+}
+
 #[must_use]
 pub fn rdp_error(error: &UiError) -> Option<String> {
     let (severity, reason) = match error {
@@ -381,6 +403,7 @@ pub fn error(error: &UiError) -> String {
             "ui-error-jump-refused",
             target = display_address(&server_text(host), *port)
         ),
+        UiError::OutboundProxy(reason) => proxy_reason_text(*reason),
         UiError::ProxyPort { port, detail } => {
             fl!(
                 "ui-error-proxy-port",
@@ -487,6 +510,40 @@ pub fn scheduled_failure(failure: FailureKind, name: &str) -> String {
     }
 }
 
+/// A switch an import turned off on a profile, named.
+#[must_use]
+pub fn trust_switch(switch: TrustSwitch) -> String {
+    match switch {
+        TrustSwitch::AgentForwarding => fl!("ui-import-trust-agent"),
+        TrustSwitch::X11Forwarding => fl!("ui-import-trust-x11"),
+        TrustSwitch::Drives => fl!("ui-import-trust-drives"),
+        TrustSwitch::Usb => fl!("ui-import-trust-usb"),
+        TrustSwitch::Webcam => fl!("ui-import-trust-webcam"),
+        TrustSwitch::ComPorts => fl!("ui-import-trust-com-ports"),
+    }
+}
+
+/// The switches an import turned off, named and joined: one line's worth.
+#[must_use]
+pub fn trust_switches(switches: &[TrustSwitch]) -> String {
+    switches
+        .iter()
+        .map(|switch| trust_switch(*switch))
+        .collect::<Vec<_>>()
+        .join(&fl!("ui-dialog-import-dropped-separator"))
+}
+
+/// The path of an imported profile an import cleared, named.
+#[must_use]
+pub fn path_field(field: PathField) -> String {
+    match field {
+        PathField::SshKey => fl!("ui-import-path-ssh-key"),
+        PathField::GatewayKey => fl!("ui-import-path-gateway-key"),
+        PathField::IcaFile => fl!("ui-import-path-ica-file"),
+        PathField::FolderKey => fl!("ui-import-path-folder-key"),
+    }
+}
+
 /// A setting an imported profile came without.
 #[must_use]
 pub fn dropped_setting(dropped: Dropped) -> String {
@@ -582,6 +639,9 @@ pub fn skip_reason(reason: &SkipReason) -> String {
     match reason {
         SkipReason::NotSsh(kind) => fl!("ui-import-skip-not-ssh", kind = server_text(kind)),
         SkipReason::MissingHost => fl!("ui-import-skip-missing-host"),
+        SkipReason::InvalidHost(host) => {
+            fl!("ui-import-skip-invalid-host", host = server_text(host))
+        }
         SkipReason::MissingId => fl!("ui-import-skip-missing-id"),
         SkipReason::InvalidPort(port) => {
             fl!("ui-import-skip-invalid-port", port = port.to_string())
@@ -592,6 +652,7 @@ pub fn skip_reason(reason: &SkipReason) -> String {
         SkipReason::UnsafeLocalCommand => fl!("ui-import-skip-unsafe-local"),
         SkipReason::MissingUsername => fl!("ui-import-skip-missing-username"),
         SkipReason::UnknownIdentityMode => fl!("ui-import-skip-unknown-identity"),
+        SkipReason::UnknownProxyType => fl!("ui-import-skip-unknown-proxy"),
     }
 }
 
@@ -655,6 +716,10 @@ pub fn draft_error(error: DraftError) -> String {
             max = RDP_RESIZE_ENABLE_DELAY_MAX_MS
         ),
         DraftError::GatewayLoop => fl!("ui-gateway-error-loop"),
+        DraftError::ProxyHostInvalid => fl!("ui-profile-error-proxy-host"),
+        DraftError::ProxyPortInvalid => fl!("ui-profile-error-proxy-port"),
+        DraftError::ProxyTargetNotAscii => fl!("ui-profile-error-proxy-host-ascii"),
+        DraftError::ProxyUsernameInvalid => fl!("ui-profile-error-proxy-username"),
         DraftError::SocksPortInvalid => fl!("ui-profile-error-socks-port"),
         DraftError::ArgumentsInvalid => fl!("ui-profile-error-local-arguments"),
         DraftError::RemoteBindPortInvalid => fl!("ui-profile-error-remote-bind-port"),
@@ -806,7 +871,9 @@ mod tests {
     use heimdall_core::import::csharp::SkipReason;
     use heimdall_ssh::AuthMethod;
 
-    use super::{error, skip_reason};
+    use heimdall_core::import::trust::{PathField, TrustSwitch};
+
+    use super::{error, path_field, skip_reason, trust_switch, trust_switches};
 
     #[test]
     fn a_gateway_s_refusal_says_what_the_agents_offered_as_the_csharp() {
@@ -1040,6 +1107,40 @@ mod tests {
         assert!(skip_reason(&SkipReason::InvalidPort(70000)).contains("70000"));
         assert!(skip_reason(&SkipReason::InvalidLocalTunnelPort(70000)).contains("70000"));
         assert!(skip_reason(&SkipReason::NotSsh("RDP".to_owned())).contains("RDP"));
+        assert!(skip_reason(&SkipReason::InvalidHost("bad host".to_owned())).contains("bad host"));
+    }
+
+    #[test]
+    fn what_an_import_turned_off_is_named_switch_by_switch() {
+        let all = [
+            TrustSwitch::AgentForwarding,
+            TrustSwitch::X11Forwarding,
+            TrustSwitch::Drives,
+            TrustSwitch::Usb,
+            TrustSwitch::Webcam,
+            TrustSwitch::ComPorts,
+        ];
+        let names: std::collections::HashSet<String> =
+            all.iter().map(|switch| trust_switch(*switch)).collect();
+        assert_eq!(names.len(), all.len(), "each switch has its own words");
+        assert!(names.iter().all(|name| !name.is_empty()));
+        let joined = trust_switches(&[TrustSwitch::Webcam, TrustSwitch::ComPorts]);
+        assert!(
+            joined.contains(&trust_switch(TrustSwitch::Webcam)),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(&trust_switch(TrustSwitch::ComPorts)),
+            "{joined}"
+        );
+        for field in [
+            PathField::SshKey,
+            PathField::GatewayKey,
+            PathField::IcaFile,
+            PathField::FolderKey,
+        ] {
+            assert!(!path_field(field).is_empty());
+        }
     }
 
     #[test]

@@ -36,6 +36,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use russh::keys::PublicKey;
 
+use crate::forward::log_text;
 use crate::known_hosts::{KnownHosts, KnownHostsError, fingerprint, plain_host, validate_host};
 use crate::pins::{is_fingerprint, pattern};
 use crate::trust_files::{self, TrustLock};
@@ -289,8 +290,8 @@ impl DetailsFile {
     pub(crate) fn details(&self) -> HashMap<ServerKey, HostKeyDetails> {
         let read = self.read().unwrap_or_else(|error| {
             log::warn!(
-                "{}: the details of the trusted host keys cannot be read: {error}",
-                self.path.display()
+                "the details of the trusted host keys cannot be read: {}",
+                log_text::io_kind(&error)
             );
             Read::default()
         });
@@ -370,8 +371,7 @@ impl DetailsFile {
         file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
         if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_FILE_BYTES {
             log::warn!(
-                "{}: larger than {MAX_FILE_BYTES} bytes, read as empty and replaced at the next write",
-                self.path.display()
+                "the details of the trusted host keys are larger than {MAX_FILE_BYTES} bytes, read as empty and replaced at the next write"
             );
             return Ok(Read {
                 oversized: true,
@@ -495,7 +495,10 @@ pub(crate) fn now() -> u64 {
 /// key.
 pub(crate) fn record(lock: &TrustLock, known_hosts: &KnownHosts, changes: &[Change<'_>]) {
     if let Err(error) = DetailsFile::beside(known_hosts.path()).apply(lock, known_hosts, changes) {
-        log::warn!("the details of a trusted host key are not recorded: {error}");
+        log::warn!(
+            "the details of a trusted host key are not recorded: {}",
+            log_text::variant_name(&error)
+        );
     }
 }
 

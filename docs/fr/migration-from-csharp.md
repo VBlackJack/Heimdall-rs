@@ -41,6 +41,15 @@ seule fois, à l'import, et écrit le résultat dans chaque profil. Modifier ens
 par défaut de dossier dans le C# ne change pas les profils déjà importés : importez de
 nouveau pour la reprendre.
 
+Importer un fichier que vous avez choisi, y compris votre propre export C# ou `servers.json`,
+réinitialise les réglages qui donnent à un hôte distant une prise sur cet ordinateur : le
+transfert de l'agent SSH, le transfert X11 et la redirection RDP des lecteurs, de l'USB, de
+la webcam et des ports série sont désactivés, et un chemin de clé ou de fichier ICA sur un
+partage réseau ou un périphérique est effacé. Réimporter votre propre export réinitialise donc
+ces réglages ; le résumé d'import les liste par profil, et vous les réactivez dans le profil.
+L'**Import des connexions** automatique des données C# de cet ordinateur sous Windows les
+conserve.
+
 ### Ce qui n'est pas importé
 
 - **Mots de passe, phrases secrètes, code PIN et autres secrets.** Le C# les protège avec
@@ -81,10 +90,15 @@ nouveau pour la reprendre.
 | Élévation du shell local | **Exécuter en tant qu'administrateur** sur un profil de shell local (Windows seulement) lance le shell dans une fenêtre à lui, par l'invite d'élévation de Windows, comme le mode "Fenêtre externe" (Runas) du C# ; l'onglet indique seulement où il tourne. Une invite refusée n'exécute rien : jamais un shell non élevé à sa place. Les modes Auto et gsudo du C#, qui gardent le shell élevé dans l'onglet, sont importés en **Exécuter en tant qu'administrateur**, et la boîte d'import nomme chaque profil élevé, Runas compris ; None reste non élevé. gsudo dans l'onglet est l'issue #448. | Windows ne rend aucun processus à suivre pour un lancement élevé : le shell ne peut pas vivre dans un onglet sans un assistant comme gsudo, qui n'est pas encore porté. |
 | Lecteurs d'écran | Pas de prise en charge des lecteurs d'écran : iced, la boîte à outils qui dessine Heimdall-rs, n'expose pas encore d'arbre d'accessibilité, donc aucun contrôle n'a de nom qu'un lecteur d'écran puisse lire. **Ctrl+Maj+A** copie dans le presse-papiers ce que la barre d'état a dit récemment, pour qu'un lecteur d'écran le lise. Le clavier passe d'un contrôle à l'autre, un thème à contraste élevé est pris tant que le contraste élevé de Windows est actif, et la réduction des animations de Windows arrête le clignotement du curseur et la pulsation du point d'onglet. Le C# est WCAG 2.1 AA grâce à UI Automation (noms accessibles, régions dynamiques). | Une limite de la boîte à outils, pas un choix. |
 | Paramètres de temporisation | Les délais, attentes et nombres de tentatives que le C# expose en près de trente paramètres (`ExternalToolTimeoutMs`, `HostKeyProbeTimeoutMs`, `TelnetConnectTimeoutMs`, `TunnelRetryDelayMs`, `SftpUploadDebounceMs`, `SharedSourceReloadRetryCount`, `ProcessKillTimeoutMs`, `SleepPreventionIntervalSeconds` et autres) sont des valeurs fixes dans Heimdall-rs. Un import de paramètres C# ne les lit pas : la relecture d'un fichier **Export settings** du C# liste chacun comme sans équivalent ici, et depuis `settings.json` ils sont laissés de côté sans ligne. | Pas encore exposés : l'issue #499 décide lesquels deviennent des paramètres. |
+| Bibliothèque de commandes, suppressions | Supprimer une action ou un runbook est mémorisé dans un fichier `_deleted.json` à la racine du dépôt Git, dans la forme qu'écrit le C#, pour que la suppression atteigne les autres ordinateurs. Le fichier est fusionné par union et ses entrées n'expirent jamais avec l'âge ; un élément modifié après sa suppression est conservé et retire la suppression au push suivant. Les deux applications ne partagent pas la même disposition de synchronisation (le C# écrit une arborescence de dossiers, Heimdall-rs un seul `command-library.json`) : un dépôt par application, et mettez à jour tous les clients Heimdall-rs qui partagent une bibliothèque. Voir [Bibliothèque de commandes : synchronisation Git](command-library-git-sync.md#suppressions). | Une suppression faite sur un ordinateur n'est pas défaite par la synchronisation suivante d'un autre. |
+| Lignes de journal | Chaque ligne du journal passe par un filtre qui masque les secrets (mots de passe, jetons, clés, identifiants dans une URL) et les dossiers personnels ; le C# ne masque que les dossiers personnels. Dans les parties RDP, transfert de fichiers et TLS, une ligne désigne une connexion par un identifiant court et un genre, comme le C#, jamais par l'hôte, un chemin ou le texte d'une erreur. Les autres parties de l'application ne sont pas encore converties. | Un journal joint à un rapport ne doit révéler ni hôte, ni chemin, ni secret. |
 
 ## Pas encore porté
 
 - **Privilege Launcher** (`PRIVLAUNCH`), le 58e outil du C# : cette version a les 57 autres. Une entrée d'outil C# pour lui est importée et conservée, et l'ouvrir indique que l'outil n'est pas dans cette version. Pas encore d'issue.
+- **Recipes** (outils de programmes définis par l'utilisateur, côté C#) : non portés, par décision. Le C# les restreint avec les permissions de fichiers Windows et des objets de travail, qui demandent des appels natifs que cette version ne fait pas, et il n'existe pas de règle équivalente sous Linux. Les lanceurs d'outils externes sont disponibles.
+- **Lecteur asciinema (`.cast`)** : non porté, par décision. Heimdall-rs ne rejoue pas un enregistrement dans l'application ; ouvrez un fichier `.cast` dans un lecteur externe.
+- **Nouvel essai en root avec consentement** (le réglage du C# qui propose de répéter en root une opération de fichier refusée : Ask, Automatic, Never) : non porté, par décision. L'accès root du panneau de fichiers passe uniquement par le mode sudo, que vous activez vous-même ; `SftpSudoFallbackMax` n'est pas lu.
 - **Projets**, regroupement des profils par projet : issue #498.
 - **Paramètres de temporisation** (voir le tableau) : issue #499.
 - **TFTP** dans le partage de dossier : issue #494.

@@ -17,8 +17,11 @@
 //! Connection settings and their defaults.
 
 use crate::run_trust::RunTrust;
+use crate::secret::Secret;
 use crate::x11::X11Display;
+use heimdall_core::profile::ProfileId;
 use heimdall_core::settings::AgentPreference;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -103,6 +106,12 @@ pub struct ConnectOptions {
     /// Forward X11 to this display from the server's shell (`ssh -X`); `None` forwards
     /// nothing. Never asked on a gateway: only the shell of the server asks.
     pub x11: Option<X11Display>,
+    /// The password of the outbound proxy each profile or gateway goes through, when one is
+    /// saved for it; the profile file holds none. A proxy that asks for one it was not given
+    /// refuses the connection, which is then said as a refused proxy.
+    pub proxy_passwords: HashMap<ProfileId, Secret>,
+    /// Time allowed to an outbound proxy for its handshake, once connected to it.
+    pub proxy_handshake_timeout: Duration,
 }
 
 impl ConnectOptions {
@@ -122,6 +131,8 @@ impl ConnectOptions {
             forward_agent: false,
             compression: false,
             x11: None,
+            proxy_passwords: HashMap::new(),
+            proxy_handshake_timeout: heimdall_net::proxy::DEFAULT_HANDSHAKE_TIMEOUT,
         }
     }
 }

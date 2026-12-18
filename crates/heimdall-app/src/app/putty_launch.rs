@@ -75,9 +75,10 @@ impl App {
         if let Some(gateway) = profile.gateway.clone() {
             return self.open_putty_route(profile, gateway);
         }
+        let options = self.ssh_options_for(Some(&profile), None);
         vec![Effect::ProbePuttyHostKey {
             profile: Box::new(profile),
-            options: Box::new(self.ssh_options()),
+            options: Box::new(options),
         }]
     }
 
@@ -113,7 +114,7 @@ impl App {
             gateway: last,
             launch: putty::plan(&profile, &self.settings, String::new()),
             profile: profile.clone(),
-            ssh: self.ssh_options(),
+            ssh: self.ssh_options_for(None, Some(&gateway)),
             cancel: cancel.clone(),
         };
         self.putty_routes.push(PuttyRoute {

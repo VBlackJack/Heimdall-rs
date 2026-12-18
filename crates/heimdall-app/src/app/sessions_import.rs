@@ -22,8 +22,10 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use heimdall_core::import::openssh::{self, Assessment, Candidate, Status};
+use heimdall_core::import::foreign::FileWarning;
+use heimdall_core::import::openssh::{self, Assessment, Candidate, Plan, Status};
 use heimdall_core::import::putty::{self, RawSession};
+use heimdall_core::import::trust::{self, TrustReset};
 use heimdall_core::metadata::ProfileOrigin;
 use heimdall_core::profile::ProfileId;
 
@@ -254,29 +256,20 @@ impl App {
                 return id;
             }
         };
-        let plan = openssh::plan(
+        let mut plan = openssh::plan(
             &chosen,
             &self.profile_names(),
             self.store.gateways(),
             &mut new_id,
         );
-        // As the C# import warns: a key that is not there is kept, for the user to fix.
-        let warnings = plan
-            .profiles
-            .iter()
-            .filter(|profile| {
-                profile
-                    .key_path
-                    .as_deref()
-                    .is_some_and(|key| !Path::new(key).exists())
-            })
-            .count();
+        let (warnings, reset) = distrust_plan(&mut plan, &|key| key.exists());
         let counts = SessionsCounts {
             imported: plan.profiles.len(),
             gateways: plan.gateways.len(),
             duplicates: plan.duplicates.len(),
             invalid: plan.invalid.len(),
             warnings,
+            reset,
         };
         let origin = match preview.source {
             SessionsSource::OpenSsh => ProfileOrigin::OpenSsh,
@@ -300,8 +293,29 @@ impl App {
     }
 }
 
+/// The key and gateway key paths of `plan` that name a network share or a device cleared, as
+/// the C# import does before any existence test (probing such a path makes Windows open a
+/// session to the host it names), then the profiles whose key is not there counted, as the C#
+/// warns: a key that is not there is kept, for the user to fix. `exists` is asked of no path
+/// that was cleared. Returns that count and what was cleared, as the lines of the summary.
+fn distrust_plan(plan: &mut Plan, exists: &dyn Fn(&Path) -> bool) -> (usize, Vec<FileWarning>) {
+    let mut cleared: Vec<TrustReset> = Vec::new();
+    cleared.extend(plan.gateways.iter_mut().filter_map(trust::reset_gateway));
+    cleared.extend(
+        plan.profiles
+            .iter_mut()
+            .filter_map(trust::reset_ssh_profile),
+    );
+    let missing = plan
+        .profiles
+        .iter()
+        .filter(|profile| profile.key_path.as_deref().is_some_and(|key| !exists(key)))
+        .count();
+    (missing, super::file_import::trust_warnings(cleared))
+}
+
 /// What an OpenSSH or `PuTTY` import did, as the C# counts it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionsCounts {
     /// Profiles added.
     pub imported: usize,
@@ -313,4 +327,91 @@ pub struct SessionsCounts {
     pub invalid: usize,
     /// Profiles whose key file is not there.
     pub warnings: usize,
+    /// What the import took from the profiles and gateways: a key on a network share or a
+    /// device, cleared, with the value, as lines of the summary.
+    pub reset: Vec<FileWarning>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::path::PathBuf;
+
+    use heimdall_core::import::openssh::Plan;
+    use heimdall_core::import::trust::PathField;
+    use heimdall_core::profile::{Forwards, RemoteOs, SshGateway, SshMode, SshProfile};
+
+    use super::*;
+
+    fn profile(name: &str, key: &str) -> SshProfile {
+        SshProfile {
+            id: ProfileId::new(name),
+            name: name.to_owned(),
+            group: None,
+            host: "h.lab".to_owned(),
+            port: 22,
+            username: None,
+            key_path: Some(PathBuf::from(key)),
+            gateway: None,
+            local_tunnel_port: None,
+            vault_entry: None,
+            forwards: Forwards::default(),
+            post_connect: heimdall_core::post_connect::PostConnect::default(),
+            forward_agent: false,
+            compression: false,
+            sftp: false,
+            legacy_algorithms: false,
+            session_logging: None,
+            ssh_mode: SshMode::Embedded,
+            x11_forwarding: false,
+            remote_os: RemoteOs::Auto,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
+        }
+    }
+
+    #[test]
+    fn a_key_or_hop_key_on_a_share_is_cleared_and_never_probed() {
+        let mut plan = Plan::default();
+        plan.profiles.push(profile("share", r"\\evil\share\k"));
+        plan.profiles.push(profile("local", "C:/keys/k"));
+        plan.gateways.push(SshGateway {
+            id: ProfileId::new("hop"),
+            name: "hop".to_owned(),
+            host: "hop.lab".to_owned(),
+            port: 22,
+            username: None,
+            key_path: Some(PathBuf::from("//evil/share/hop")),
+            parent: None,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
+        });
+        let probed = Cell::new(0);
+        let exists = |key: &Path| {
+            assert!(
+                !trust::is_network_or_device_path(&key.to_string_lossy()),
+                "probed {key:?}"
+            );
+            probed.set(probed.get() + 1);
+            false
+        };
+        let (warnings, reset) = distrust_plan(&mut plan, &exists);
+        assert_eq!(probed.get(), 1, "only the local key is looked for");
+        assert_eq!(warnings, 1, "and it is not there");
+        assert_eq!(plan.profiles[0].key_path, None);
+        assert_eq!(plan.gateways[0].key_path, None);
+        assert_eq!(
+            plan.profiles[1].key_path.as_deref(),
+            Some(Path::new("C:/keys/k"))
+        );
+        assert!(reset.contains(&FileWarning::PathCleared {
+            profile: "share".to_owned(),
+            field: PathField::SshKey,
+            value: r"\\evil\share\k".to_owned(),
+        }));
+        assert!(reset.contains(&FileWarning::PathCleared {
+            profile: "hop".to_owned(),
+            field: PathField::GatewayKey,
+            value: "//evil/share/hop".to_owned(),
+        }));
+        assert_eq!(reset.len(), 2);
+    }
 }

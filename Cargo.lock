@@ -2331,6 +2331,7 @@ dependencies = [
  "log",
  "socket2",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

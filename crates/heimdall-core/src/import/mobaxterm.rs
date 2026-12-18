@@ -625,8 +625,14 @@ fn session(
             set_text(&mut dto, "rdpGateway", &route.server);
         }
     }
-    // A port that is not a positive number is the protocol's default, as the C#.
-    let port = field(1).trim().parse::<i64>().ok().filter(|port| *port > 0);
+    // A port that is not a number from 1 to 65535 is the protocol's default, as the C#: one
+    // above 65535 used to be carried and refuse the whole session.
+    let port = field(1)
+        .trim()
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port > 0)
+        .map(i64::from);
     let user = replace_variables(field(2), resolve, unresolved);
     let user = user.as_str();
     match *connection_type {

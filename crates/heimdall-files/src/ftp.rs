@@ -295,8 +295,8 @@ impl FtpClient {
         }
         .map_err(|e| ftp_error(&e))?;
         let listing = read_lines(&lines, self.machine_listing);
-        // The folder named: an entry a listing hides may be what an administrator looks for.
-        // Server data: the counts only, never the lines or names themselves.
+        // An entry a listing hides may be what an administrator looks for. Server data: the
+        // counts only, never the lines, the names or the folder.
         let LeftOut {
             unsafe_names,
             unread_lines,
@@ -304,16 +304,13 @@ impl FtpClient {
         if unread_lines > 0 {
             log::log!(
                 level,
-                "FTP listing of {:?} left out {unread_lines} line(s) that do not read",
-                path.display()
+                "FTP listing left out {unread_lines} line(s) that do not read"
             );
         }
         if unsafe_names > 0 {
             log::log!(
                 level,
-                "FTP listing of {:?} left out {unsafe_names} entry name(s) that are not one \
-                 clean segment",
-                path.display()
+                "FTP listing left out {unsafe_names} entry name(s) that are not one clean segment"
             );
         }
         Ok(listing)
@@ -642,7 +639,8 @@ impl FtpClient {
     /// file that stays there is said in the log, as the C#
     /// `FtpBrowser.RollbackUploadTempFileAsync` warns (FtpBrowser.cs:1039). One that is not
     /// there, the data never sent, is no failure, as the C# looks before it deletes. The
-    /// path and the server's reply only: never the session's host, user or password.
+    /// log says that a file was left, never its path nor the server's reply: a path names a
+    /// folder of the server, and the reply may repeat it.
     async fn remove_temporary_locked(
         &self,
         control: &mut AsyncRustlsFtpStream,
@@ -654,11 +652,8 @@ impl FtpClient {
         if matches!(self.entry_locked(control, temporary).await, Ok(None)) {
             return;
         }
-        log::warn!(
-            "FTP temporary upload file {:?} could not be removed: {:?}",
-            temporary.display(),
-            error.to_string()
-        );
+        let failure = crate::log_id::variant_name(&error);
+        log::warn!("FTP temporary upload file could not be removed: {failure}");
     }
 
     /// Whether `path` is still the regular file `expected` describes.
@@ -800,6 +795,10 @@ async fn download_locked(
     finished.map_err(|e| ftp_error(&e))?;
     file.flush().await.map_err(|e| local_error(&e))?;
     drop(file);
+    // C# e570a398: the copy is dated as the server lists the file (never an unknown or future time).
+    if let Some(listed) = entry.modified {
+        let _ = heimdall_sftp::transfer::keep_server_time(&part, listed);
+    }
     match heimdall_sftp::transfer::commit_local(&part, local, replace).await {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
