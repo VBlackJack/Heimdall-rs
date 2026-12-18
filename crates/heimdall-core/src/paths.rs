@@ -278,6 +278,17 @@ pub fn edit_dir() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join(EDIT_DIR_NAME))
 }
 
+/// Name of the folder the unsaved text of the integrated editor is kept in, inside the local
+/// data directory.
+const RECOVERED_EDITS_DIR_NAME: &str = "recovered-edits";
+
+/// Folder the sealed copies of the integrated editor's unsaved text are kept in: local to
+/// the machine, the user's own.
+#[must_use]
+pub fn recovered_edits_dir() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join(RECOVERED_EDITS_DIR_NAME))
+}
+
 /// The user's home folder, where a Files tab starts; `None` when the platform reports none.
 /// On Windows, the profile folder Windows says, never the one `USERPROFILE` names.
 #[must_use]

@@ -2044,6 +2044,9 @@ ui-editor-notice-unencodable = No guardado: el carácter de la línea { $line },
 ui-editor-notice-save-running = El guardado sigue en curso.
 ui-editor-notice-session-ended = La sesión terminó: sus cambios se conservan. Vuelva a conectar para guardarlos.
 ui-editor-notice-failed = Error al guardar: { $reason }
+ui-editor-notice-no-recovery-copy = Nada puede conservar una copia de este texto sin guardar si Heimdall termina de forma inesperada: no hay almacén de credenciales del sistema ni contraseña maestra.
+ui-editor-notice-recovered = Recuperado de una copia conservada antes de que Heimdall se cerrara.
+ui-editor-notice-recovered-changed = Recuperado de una copia conservada antes de que Heimdall se cerrara. El archivo del servidor cambió o fue reemplazado desde la copia: al guardar se le preguntará antes de sobrescribirlo.
 ui-dialog-discard-editor-title = Cambios sin guardar
 ui-dialog-discard-editor-body = El archivo tiene cambios sin guardar. ¿Cerrar de todos modos?
 ui-dialog-close-editor-body = El editor de "{ $name }" tiene cambios sin guardar. ¿Cerrar y descartarlos?
@@ -2351,6 +2354,20 @@ ui-restore-missing = Servidor no encontrado ({ $id })
 ui-restore-files = Archivos { $protocol }
 ui-restore-dont = No restaurar
 ui-restore-selected = Restaurar seleccionadas
+ui-recovered-title = Ediciones recuperadas
+ui-recovered-message = Estos cambios no estaban guardados en el servidor cuando Heimdall se bloqueó o terminó. Se conservan cifrados en este equipo durante 7 días.
+ui-recovered-saved-at = Conservado { $time }
+ui-recovered-unreadable = { $count ->
+    [one] { $count } copia conservada no se pudo leer y se eliminó.
+   *[other] { $count } copias conservadas no se pudieron leer y se eliminaron.
+}
+ui-recovered-profile-missing = El servidor de origen de este archivo ya no está en tu lista: la copia solo se puede descartar.
+ui-recovered-host-changed = La dirección de este servidor ya no es la de la que venía el archivo: la copia solo se puede descartar.
+ui-recovered-needs-sudo = Esta copia se hizo en modo sudo: abre primero los archivos de este servidor en modo sudo para restaurarla.
+ui-recovered-restore = Restaurar
+ui-recovered-discard = Descartar
+ui-recovered-discard-all = Descartar todo
+ui-recovered-close = Decidir más tarde
 ui-profile-field-environment = Entorno
 ui-profile-environment-none = (Ninguno)
 ui-profile-environment-production = Producción

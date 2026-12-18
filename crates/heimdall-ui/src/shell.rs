@@ -93,6 +93,8 @@ mod drag_out;
 mod files_input;
 mod floating_files;
 mod floating_find;
+#[cfg(test)]
+mod recovered_hand_over;
 mod settings_page;
 mod tab_strip;
 
@@ -3221,9 +3223,15 @@ impl Shell {
                 self.files_key(FilesKey::SwitchPane)
             }
             Message::LockKey => self.closing_menu(AppMessage::LockVault),
-            Message::IdleTick => self
-                .app
-                .update(AppMessage::Idle(crate::idle::idle_time(self.last_input))),
+            Message::IdleTick => {
+                // The lock this tick may bring seals the text of the editors first: handed
+                // over only when this tick locks.
+                let idle = crate::idle::idle_time(self.last_input);
+                if self.app.idle_would_lock(idle) {
+                    self.hand_over_editor_texts();
+                }
+                self.app.update(AppMessage::Idle(idle))
+            }
             Message::SystemHighContrast(on) => {
                 self.forced_theme = on.then_some(AppTheme::HighContrast);
                 Vec::new()
@@ -3497,6 +3505,24 @@ impl Shell {
         };
         let mut tasks: Vec<Task<Message>> =
             effects.into_iter().map(|effect| self.run(effect)).collect();
+        // The text of an editor left alone for a few seconds is kept sealed.
+        tasks.extend(
+            self.editors
+                .take_due()
+                .into_iter()
+                .map(|(tab, id, version)| {
+                    Task::perform(
+                        tokio::time::sleep(heimdall_app::recovered_edit::SEAL_DEBOUNCE),
+                        move |()| {
+                            Message::Editor(crate::integrated_editor::EditorMessage::SealDue {
+                                tab,
+                                id,
+                                version,
+                            })
+                        },
+                    )
+                }),
+        );
         // sudo's question gone, answered or not: what was typed for it goes too.
         if !matches!(self.app.dialog, Some(Dialog::SudoPassword { .. }))
             && !self.sudo_password.is_empty()
@@ -3528,6 +3554,8 @@ impl Shell {
             // and the master password already given.
             self.app.offer_legacy_migration();
             self.app.offer_restore();
+            // The unsaved text a lock or an abnormal end left sealed.
+            self.app.offer_recovered_edits();
             // The welcome tour of a first start, once nothing else is asked.
             if self.tour_pending && self.app.dialog.is_none() {
                 self.tour_pending = false;
@@ -3855,7 +3883,21 @@ impl Shell {
             self.tools.save_before_closing();
             self.tools.report_unsaved(&mut self.app);
         }
+        if matches!(message, AppMessage::LockVault) {
+            self.hand_over_editor_texts();
+        }
         self.app.update(message)
+    }
+
+    /// Hands the core the text of every integrated editor not saved: a lock seals it before
+    /// the vault that holds the key closes, and the core has no text of its own.
+    fn hand_over_editor_texts(&mut self) {
+        let texts = self.editors.dirty_texts(&self.app);
+        if !texts.is_empty() {
+            let _ = self
+                .app
+                .update(AppMessage::Files(FilesMessage::EditorTexts { texts }));
+        }
     }
 
     /// Closes the open menu, then hands `message` to the core.
@@ -15353,6 +15395,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>) -> Element<'a, Message
         }
         Dialog::LegacyMigrationDone(done) => legacy_migration_done(done, ok_button()),
         Dialog::RestoreSessions(dialog) => crate::restore_view::view(dialog),
+        Dialog::RecoveredEdits(dialog) => crate::recovered_view::view(dialog),
         Dialog::Shortcuts => crate::shortcuts_view::view(ok_button()),
         Dialog::FileProperties(properties) => {
             crate::files_view::properties(properties, ok_button())
