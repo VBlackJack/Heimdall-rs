@@ -125,7 +125,8 @@ pub fn of(error: &UiError, dropped: bool) -> Option<Details> {
         | UiError::AuthenticationFailed { .. }
         | UiError::KeyFile { .. }
         | UiError::HostKeyAlgorithmMismatch { .. }
-        | UiError::Disconnected { .. } => (Stage::Tunnel, None, None),
+        | UiError::Disconnected { .. }
+        | UiError::AuthDisconnected { .. } => (Stage::Tunnel, None, None),
         _ => return None,
     };
     Some(Details {
