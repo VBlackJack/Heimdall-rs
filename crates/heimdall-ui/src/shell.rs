@@ -135,6 +135,26 @@ use crate::trusted_keys_view::{HostKeyColumn, HostKeySort, TrustedList};
 use heimdall_app::split::{Axis, Layout as SplitLayout, MAX_PANES, Placement, SplitMessage};
 
 /// Grid of a tab before its first layout.
+/// How soon after a tool opened a press on the same tool is taken for the second click of a
+/// double click and ignored, so that a double click opens one tab.
+const REPEAT_OPEN_WINDOW: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Whether opening `tool` at `now` repeats the open of `last` within [`REPEAT_OPEN_WINDOW`];
+/// when it does not, `last` becomes this open.
+fn repeats_open(
+    last: &mut Option<(heimdall_app::tools::ToolId, std::time::Instant)>,
+    tool: heimdall_app::tools::ToolId,
+    now: std::time::Instant,
+) -> bool {
+    let repeat = last.is_some_and(|(before, at)| {
+        before == tool && now.saturating_duration_since(at) < REPEAT_OPEN_WINDOW
+    });
+    if !repeat {
+        *last = Some((tool, now));
+    }
+    repeat
+}
+
 const INITIAL_GRID: GridSize = GridSize { cols: 80, rows: 24 };
 
 /// Width of the profile list at a first start, in logical pixels: the width the C# window
@@ -1839,6 +1859,9 @@ pub struct Shell {
     split_drag: Option<(TabId, usize, f32)>,
     /// The letters typed in the tree so far, and when the last one was.
     type_ahead: (String, Option<std::time::Instant>),
+    /// The tool last opened from the sidebar or a card, and when: a second press on it within
+    /// [`REPEAT_OPEN_WINDOW`] is the second click of a double click, not a second tab.
+    last_tool_open: Option<(heimdall_app::tools::ToolId, std::time::Instant)>,
     /// Quick Connect, while open.
     palette: Option<Palette>,
     /// The terminal's search bar, while open.
@@ -2235,6 +2258,7 @@ impl Shell {
             ftps_certificate_search: String::new(),
             vnc_certificate_search: String::new(),
             last_input: std::time::Instant::now(),
+            last_tool_open: None,
             files_hovered: 0,
             drops: crate::drop_batch::DropBatches::default(),
             desktop_fit: HashMap::new(),
@@ -3477,6 +3501,9 @@ impl Shell {
                 Vec::new()
             }
             Message::OpenTool(tool) => {
+                if repeats_open(&mut self.last_tool_open, tool, std::time::Instant::now()) {
+                    return Task::none();
+                }
                 // As the C# launch from a card or the sidebar: the Sessions page shown first,
                 // a network tool on the selected session's host, named after it.
                 self.menu = None;
@@ -15486,6 +15513,20 @@ mod tests {
     use iced::keyboard::{Key, Location, Modifiers};
 
     use super::*;
+
+    #[test]
+    fn the_second_press_of_a_double_click_on_a_tool_does_not_open_a_second_tab() {
+        use heimdall_app::tools::ToolId;
+        let start = std::time::Instant::now();
+        let mut last = None;
+        assert!(!repeats_open(&mut last, ToolId::Uuid, start));
+        let soon = start + REPEAT_OPEN_WINDOW / 2;
+        assert!(repeats_open(&mut last, ToolId::Uuid, soon));
+        // Another tool, or the same one later on, opens.
+        assert!(!repeats_open(&mut last, ToolId::Ping, soon));
+        let later = soon + REPEAT_OPEN_WINDOW;
+        assert!(!repeats_open(&mut last, ToolId::Ping, later));
+    }
 
     #[test]
     fn a_saved_sidebar_width_is_kept_only_when_a_drag_chose_it() {
