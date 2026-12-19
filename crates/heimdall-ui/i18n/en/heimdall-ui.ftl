@@ -2033,6 +2033,33 @@ ui-tunnels-count =
     }
 ui-tunnels-collapse-button = ▼
 
+## Port forwards added to a live SSH session, as the C# "Add session port forward" says them.
+ui-forward-title = Session port forwards
+ui-forward-description = Attach a new -L or -D forward directly to this active SSH session without reconnecting.
+ui-forward-toggle = Port forwards ({ $count })
+ui-forward-toggle-tooltip = Show or hide the port forwards of this session
+ui-forward-mode-local = Local forward (-L)
+ui-forward-mode-socks = Dynamic SOCKS5 proxy (-D)
+ui-forward-local-port-label = Local port
+ui-forward-socks-port-label = SOCKS5 port
+ui-forward-remote-host-label = Remote host
+ui-forward-remote-port-label = Remote port
+ui-forward-label-label = Label (optional)
+ui-forward-loopback-note = Local listeners are restricted to loopback (127.0.0.1) for security.
+ui-forward-add-button = Add forward
+ui-forward-close-tooltip = Close this forward
+ui-forward-empty = No port forward on this session.
+ui-forward-opening = Opening...
+ui-forward-row-local = { $bind }:{ $port } → { $host }:{ $remote }
+ui-forward-row-socks = SOCKS5 proxy on { $bind }:{ $port }
+ui-forward-lifetime = Forwards close when this session closes or reconnects.
+ui-forward-session-closed = This session is closed: its port forwards are closed.
+ui-forward-problem-port = Port must be a number between { $min } and { $max }.
+ui-forward-problem-host = Enter a valid remote hostname or IP address.
+ui-forward-problem-port-in-use = Local port { $port } is already used by a forward of this session.
+ui-forward-problem-not-connected = SSH session is not connected.
+ui-forward-failed = Port forward failed: { $reason }
+
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = SSH key file not found: { $path }
 ui-error-auth-agent-none = No key was loaded in an SSH agent when Heimdall dialled this gateway, so no agent key was offered. If this gateway signs in with an agent key, load it in Pageant or in the Windows OpenSSH Agent and connect again; otherwise check the sign-in details saved for this gateway.

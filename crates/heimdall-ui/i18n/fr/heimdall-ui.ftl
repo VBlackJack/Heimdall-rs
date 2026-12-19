@@ -1858,6 +1858,33 @@ ui-tunnels-count =
     }
 ui-tunnels-collapse-button = ▼
 
+## Port forwards added to a live SSH session, as the C# "Add session port forward" says them.
+ui-forward-title = Redirections de ports de la session
+ui-forward-description = Ajoute une redirection -L ou -D directement à cette session SSH active, sans reconnexion.
+ui-forward-toggle = Redirections de ports ({ $count })
+ui-forward-toggle-tooltip = Afficher ou masquer les redirections de ports de cette session
+ui-forward-mode-local = Redirection locale (-L)
+ui-forward-mode-socks = Proxy SOCKS5 dynamique (-D)
+ui-forward-local-port-label = Port local
+ui-forward-socks-port-label = Port SOCKS5
+ui-forward-remote-host-label = Hôte distant
+ui-forward-remote-port-label = Port distant
+ui-forward-label-label = Libellé (facultatif)
+ui-forward-loopback-note = Par sécurité, les écoutes locales sont limitées à la boucle locale (127.0.0.1).
+ui-forward-add-button = Ajouter la redirection
+ui-forward-close-tooltip = Fermer cette redirection
+ui-forward-empty = Aucune redirection de port sur cette session.
+ui-forward-opening = Ouverture...
+ui-forward-row-local = { $bind }:{ $port } → { $host }:{ $remote }
+ui-forward-row-socks = Proxy SOCKS5 sur { $bind }:{ $port }
+ui-forward-lifetime = Les redirections se ferment quand cette session se ferme ou se reconnecte.
+ui-forward-session-closed = Cette session est fermée : ses redirections de ports sont fermées.
+ui-forward-problem-port = Le port doit être un nombre entre { $min } et { $max }.
+ui-forward-problem-host = Saisissez un nom d'hôte ou une adresse IP distante valide.
+ui-forward-problem-port-in-use = Le port local { $port } est déjà utilisé par une redirection de cette session.
+ui-forward-problem-not-connected = La session SSH n'est pas connectée.
+ui-forward-failed = Échec de la redirection de port : { $reason }
+
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = Fichier de clé SSH introuvable : { $path }
 ui-error-auth-agent-none = Aucune clé n'était chargée dans un agent SSH au moment de l'appel de cette passerelle, aucune clé d'agent n'a donc été présentée. Si cette passerelle se connecte avec une clé d'agent, chargez-la dans Pageant ou dans l'agent OpenSSH de Windows puis reconnectez-vous ; sinon, vérifiez les identifiants enregistrés pour cette passerelle.
