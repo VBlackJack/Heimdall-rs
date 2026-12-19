@@ -570,7 +570,16 @@ fn forward_row(entry: &SessionForwardRow, started: bool) -> Element<'static, Mes
             server_text(remote_host),
             remote_port.to_string(),
         ),
-        _ => (fl!("ui-forward-kind-socks"), String::new(), String::new()),
+        ForwardSpec::Socks { .. } => (fl!("ui-forward-kind-socks"), String::new(), String::new()),
+        // The server's port in the remote column, where the connections come to in the local
+        // one, as the C# row of a session `-R`.
+        ForwardSpec::Remote { remote_port, .. } => (
+            fl!("ui-forward-kind-remote"),
+            String::new(),
+            remote_port.to_string(),
+        ),
+        // A kind this page does not know has nothing to say of its target.
+        _ => (String::new(), String::new(), String::new()),
     };
     let port = entry.spec.local_port();
     let local = said_whole(
@@ -591,7 +600,7 @@ fn forward_row(entry: &SessionForwardRow, started: bool) -> Element<'static, Mes
         text_cell(host, Length::Fill),
         cell(remote_port).width(PORT_WIDTH),
     ]
-    .push(started.then(|| space().width(STATE_WIDTH)))
+    .push(started.then(|| save_cell(entry)))
     .push(space().width(CONNECTIONS_WIDTH))
     .push(started.then(|| space().width(STARTED_WIDTH)))
     .push(
@@ -611,6 +620,28 @@ fn forward_row(entry: &SessionForwardRow, started: bool) -> Element<'static, Mes
     )
     .spacing(spacing::SM)
     .align_y(Alignment::Center)
+    .into()
+}
+
+/// The action that keeps a session forward as its profile's own, as the C# "Save as preset /
+/// profile", in the state column the row has no state for; empty for a forward a profile has
+/// no field for.
+fn save_cell(entry: &SessionForwardRow) -> Element<'static, Message> {
+    if !entry.spec.keeps_in_profile() {
+        return space().width(STATE_WIDTH).into();
+    }
+    row![
+        button(text(fl!("ui-forward-save-to-profile")).size(font_size::CAPTION))
+            .style(styles::subtle)
+            .on_press(Message::App(AppMessage::Forward(
+                ForwardMessage::SaveToProfile {
+                    tab: entry.tab,
+                    id: entry.id,
+                }
+            ))),
+        space::horizontal(),
+    ]
+    .width(STATE_WIDTH)
     .into()
 }
 
@@ -802,6 +833,10 @@ pub fn notice_text(notice: &Notice) -> Option<String> {
         Notice::PortCopied(port) => fl!("ui-tunnel-port-copied", port = (*port)),
         Notice::SessionForwardOpened(port) => fl!("ui-forward-status-opened", port = (*port)),
         Notice::SessionForwardClosed(port) => fl!("ui-forward-status-closed", port = (*port)),
+        Notice::SessionForwardSaved(name) => {
+            fl!("ui-forward-status-saved", name = server_text(name))
+        }
+        Notice::SessionForwardSaveUnavailable => fl!("ui-forward-status-save-unavailable"),
         _ => return None,
     })
 }
