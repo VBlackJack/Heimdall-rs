@@ -155,15 +155,7 @@ impl App {
         else {
             return;
         };
-        let saved = match &found.profile {
-            TabProfile::Ssh(profile) => self
-                .store
-                .ssh_profiles()
-                .iter()
-                .find(|saved| saved.id == profile.id)
-                .cloned(),
-            _ => None,
-        };
+        let saved = self.saved_profile_for_forwards(tab);
         let Some(mut profile) = saved else {
             self.tell(Notice::SessionForwardSaveUnavailable);
             return;
@@ -196,6 +188,20 @@ impl App {
         }
     }
 
+    /// The saved profile `tab` was opened from, when it can keep a forward: its forward
+    /// fields only apply on the gateway route here, and the editor hides them without one, so
+    /// a direct profile would say saved and never use them.
+    fn saved_profile_for_forwards(&self, tab: TabId) -> Option<SshProfile> {
+        let TabProfile::Ssh(opened) = &self.tab(tab)?.profile else {
+            return None;
+        };
+        self.store
+            .ssh_profiles()
+            .iter()
+            .find(|saved| saved.id == opened.id && saved.gateway.is_some())
+            .cloned()
+    }
+
     /// The live forwards of every open shell tab, in the tabs' order: the rows the Tunnels
     /// page lists beside the tunnels opened by hand. They go with their tab.
     #[must_use]
@@ -213,6 +219,8 @@ impl App {
                         id: entry.id,
                         spec: entry.spec.clone(),
                         label: entry.label.clone(),
+                        savable: entry.spec.keeps_in_profile()
+                            && self.saved_profile_for_forwards(tab.id).is_some(),
                     })
             })
             .collect()

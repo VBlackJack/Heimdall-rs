@@ -334,6 +334,9 @@ pub struct SessionForwardRow {
     pub spec: ForwardSpec,
     /// The name the user gave it.
     pub label: Option<String>,
+    /// It can be kept as its profile's own: the tab was opened from a saved profile that goes
+    /// through a gateway, and the profile has a field for this kind.
+    pub savable: bool,
 }
 
 /// The fields of the form that adding a forward empties.

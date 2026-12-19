@@ -627,7 +627,7 @@ fn forward_row(entry: &SessionForwardRow, started: bool) -> Element<'static, Mes
 /// profile", in the state column the row has no state for; empty for a forward a profile has
 /// no field for.
 fn save_cell(entry: &SessionForwardRow) -> Element<'static, Message> {
-    if !entry.spec.keeps_in_profile() {
+    if !entry.savable {
         return space().width(STATE_WIDTH).into();
     }
     row![

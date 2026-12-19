@@ -478,6 +478,7 @@ fn forward_rows(shell: &mut Shell) -> Vec<heimdall_app::session_forward::Session
                 remote_port: 5432,
             },
             label: None,
+            savable: false,
         },
         SessionForwardRow {
             tab,
@@ -485,6 +486,7 @@ fn forward_rows(shell: &mut Shell) -> Vec<heimdall_app::session_forward::Session
             id: ForwardId::new(2),
             spec: ForwardSpec::Socks { local_port: 1080 },
             label: None,
+            savable: false,
         },
     ]
 }
@@ -609,6 +611,7 @@ fn a_remote_forward_row_names_its_kind_and_ports_and_only_a_savable_one_offers_t
             local_port: 8080,
         },
         label: None,
+        savable: true,
     };
     let page = |rows: &[SessionForwardRow]| {
         let settings = Settings {
@@ -625,6 +628,15 @@ fn a_remote_forward_row_names_its_kind_and_ports_and_only_a_savable_one_offers_t
     // A -L alone has no field in the profile: nothing to save.
     let mut ui = page(&local[..1]);
     ui.find("-L").expect("the local kind");
+    assert!(ui.find("Save as preset / profile").is_err());
+
+    // A -R whose profile goes through no gateway cannot be kept: no save action.
+    let direct = SessionForwardRow {
+        savable: false,
+        ..remote.clone()
+    };
+    let mut ui = page(std::slice::from_ref(&direct));
+    ui.find("-R").expect("the remote kind");
     assert!(ui.find("Save as preset / profile").is_err());
 
     // A -R: its kind, its target here and the server's port, and the save action.
