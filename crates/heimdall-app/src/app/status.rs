@@ -344,6 +344,15 @@ pub enum Notice {
         /// The folder.
         folder: Option<String>,
     },
+    /// The sessions of a folder were put back in alphabetical order, none for no folder, as
+    /// the C# `StatusFolderSortedAlphabetically`.
+    FolderSorted(Option<String>),
+    /// The properties panel's form was dropped with changes typed in it, because the
+    /// selection moved off its session; the session's name.
+    PropertiesEditDiscarded(String),
+    /// The properties panel's form was not saved: its session's protocol changed since the
+    /// edit began; the session's name, as the C# `PropertiesEditProtocolChanged`.
+    PropertiesEditProtocolChanged(String),
     /// The last change of the tree's organization was undone.
     MoveUndone,
     /// The last change could not be undone: what it changed has changed since.

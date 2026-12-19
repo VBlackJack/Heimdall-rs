@@ -61,6 +61,8 @@ pub enum OrganizationChange {
     FolderMove,
     /// A folder renamed.
     FolderRename,
+    /// A folder's sessions put back in alphabetical order, as the C# "Sort A to Z".
+    FolderSort,
 }
 
 /// What places a session in the tree: its name, folder and rank.
@@ -163,6 +165,54 @@ impl App {
             },
             Instant::now(),
         ));
+    }
+
+    /// Whether "Sort A to Z" has something to undo in folder `path` ([`NO_FOLDER`] for the
+    /// sessions outside any folder): a session of that level, not of a folder under it, has a
+    /// place given by hand. As the C# `CanSortFolderAlphabetically`, the entry is offered only
+    /// then.
+    #[must_use]
+    pub fn can_sort_folder(&self, path: &str) -> bool {
+        let group = Self::sort_level(path);
+        self.folder_sessions(group.as_deref())
+            .iter()
+            .any(placed_by_hand)
+    }
+
+    /// The level "Sort A to Z" works on: `None` for the sessions outside any folder.
+    fn sort_level(path: &str) -> Option<String> {
+        Some(folder::normal(path)).filter(|path| path != NO_FOLDER && !path.is_empty())
+    }
+
+    /// Puts the sessions of folder `path` back in alphabetical order, as the C#
+    /// `SortFolderAlphabeticallyAsync`: each loses its place given by hand, so the tree's
+    /// name order applies again. Only this level: what is arranged deeper is left alone. The
+    /// change is kept to undo, which puts the places back while nothing was rearranged since.
+    pub(super) fn sort_folder_alphabetically(&mut self, path: &str) {
+        let group = Self::sort_level(path);
+        let level = self.folder_sessions(group.as_deref());
+        let placed: Vec<ProfileSummary> = level.into_iter().filter(placed_by_hand).collect();
+        // Nothing arranged on this level: no write, no undo entry.
+        if placed.is_empty() {
+            return;
+        }
+        let ids: Vec<ProfileId> = placed.iter().map(|profile| profile.id.clone()).collect();
+        let before = self.organizations(&ids);
+        let saved = self.store.apply(|store| {
+            for profile in &placed {
+                let metadata = heimdall_core::metadata::ProfileMetadata {
+                    sort_order: None,
+                    ..store.metadata(&profile.id).cloned().unwrap_or_default()
+                };
+                store.set_metadata(&profile.id, metadata);
+            }
+        });
+        if let Err(error) = saved {
+            self.dialog = Some(Dialog::save_failed(&error));
+            return;
+        }
+        self.tell(Notice::FolderSorted(group));
+        self.record_organization(OrganizationChange::FolderSort, before);
     }
 
     /// The sessions of `group`, in the tree's order, the ones a filter hides included.
@@ -429,6 +479,12 @@ impl App {
         })?;
         Ok(true)
     }
+}
+
+/// Whether a session has a place given by hand: a stored order other than zero, which the
+/// C# `SessionOrdering.Unordered` is.
+fn placed_by_hand(profile: &ProfileSummary) -> bool {
+    profile.metadata.sort_order.is_some_and(|order| order != 0)
 }
 
 /// Sessions picked from several places, in the tree's order: folder by folder as the tree

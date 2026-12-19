@@ -2666,8 +2666,13 @@ pub fn tool_menu_entries<'a>(
 }
 
 /// A folder's menu, in the C# order: Connect all, Add Session and New folder in it, then,
-/// for a folder of its own, Rename, Move to and Delete folder.
-pub fn folder_menu_entries<'a>(path: &str, connectable: usize) -> Element<'a, Message> {
+/// for a folder of its own, Rename, Move to and Delete folder. "Sort A to Z" follows New
+/// folder, only when `sortable`: a session of that level was placed by hand.
+pub fn folder_menu_entries<'a>(
+    path: &str,
+    connectable: usize,
+    sortable: bool,
+) -> Element<'a, Message> {
     let folder = |message| Some(AppMessage::Folder(message));
     let mut entries = MenuColumn::new()
         .push(entry(
@@ -2686,6 +2691,12 @@ pub fn folder_menu_entries<'a>(path: &str, connectable: usize) -> Element<'a, Me
                 folder: (path != NO_FOLDER).then(|| path.to_owned()),
             })),
         ));
+    let sort = || {
+        entry(
+            fl!("ui-folder-sort"),
+            folder(FolderMessage::SortAlphabetically(path.to_owned())),
+        )
+    };
     if path == NO_FOLDER {
         entries = entries.push(entry(
             fl!("ui-folder-new"),
@@ -2693,14 +2704,20 @@ pub fn folder_menu_entries<'a>(path: &str, connectable: usize) -> Element<'a, Me
                 parent: String::new(),
             }),
         ));
+        if sortable {
+            entries = entries.push(sort());
+        }
     } else {
+        entries = entries.push(entry(
+            fl!("ui-folder-new"),
+            folder(FolderMessage::New {
+                parent: path.to_owned(),
+            }),
+        ));
+        if sortable {
+            entries = entries.push(sort());
+        }
         entries = entries
-            .push(entry(
-                fl!("ui-folder-new"),
-                folder(FolderMessage::New {
-                    parent: path.to_owned(),
-                }),
-            ))
             .push(separator())
             .push(keyed_entry(
                 fl!("ui-folder-rename"),
