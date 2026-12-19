@@ -22,8 +22,11 @@ use heimdall_app::session_forward::{
     PORT_MIN, SessionForward, SessionForwards,
 };
 use heimdall_app::{ForwardMessage, Message as AppMessage, TabId};
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::widget::{Operation, Tree};
+use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
 use iced::widget::{Column, button, column, container, radio, row, space, text, tooltip};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Event, Length, Rectangle, Size, Theme, Vector, touch};
 
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -222,11 +225,151 @@ pub fn view(tab: TabId, forwards: &SessionForwards) -> Element<'_, Message> {
                 .on_press_maybe(open.then(|| forward(ForwardMessage::Add(tab)))),
         )
         .push(crate::dialog_parts::hint(fl!("ui-forward-lifetime")));
-    container(styles::scroll(panel.padding(spacing::SM)))
+    let shown = container(styles::scroll(panel.padding(spacing::SM)))
         .width(PANEL_WIDTH)
         .height(Length::Fill)
-        .style(styles::panel)
-        .into()
+        .style(styles::panel);
+    // A text field takes the press that focuses it, so the panel watches it from outside:
+    // the keyboard is its fields', not the terminal's beside it.
+    Element::new(PressNoted {
+        content: shown.into(),
+        message: Message::ForwardsFocus(tab),
+    })
+}
+
+/// `content`, publishing `message` for a press over it without taking the press: what is
+/// inside (a field gaining the focus, a button) still gets it.
+struct PressNoted<'a> {
+    content: Element<'a, Message>,
+    message: Message,
+}
+
+impl Widget<Message, Theme, iced::Renderer> for PressNoted<'_> {
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        if cursor.is_over(layout.bounds())
+            && matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    | Event::Touch(touch::Event::FingerPressed { .. })
+            )
+        {
+            shell.publish(self.message.clone());
+        }
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, iced::Renderer>> {
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
 }
 
 /// The slim bar under a shell's terminal that shows or hides the panel, its count of
