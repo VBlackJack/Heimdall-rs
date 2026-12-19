@@ -1,0 +1,465 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+//! The port forwards of a live SSH shell: added over the session's own connection, listed,
+//! closed one at a time, and closed with the session. The in-process server connects onward
+//! as a gateway does.
+
+#![cfg(unix)]
+
+#[path = "../../heimdall-ssh/tests/common/mod.rs"]
+mod ssh;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use heimdall_app::session_forward::{
+    ForwardEvent, ForwardFailure, ForwardField, ForwardMode, ForwardProblem, ForwardState,
+    forward_events,
+};
+use heimdall_app::{
+    App, AppConfig, AttemptId, ConnectionEvent, Effect, ForwardMessage, InputSink, Message, TabId,
+    UiError,
+};
+use heimdall_core::profile::{ProfileId, SshProfile};
+use heimdall_core::store::ProfileStore;
+use heimdall_ssh::{AgentSource, Connection, SessionClosed, TerminalSize, establish};
+use heimdall_term::GridSize;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_stream::{Stream, StreamExt as _};
+use tokio_util::sync::CancellationToken;
+
+/// A session nobody reads.
+#[derive(Debug)]
+struct Quiet;
+
+impl InputSink for Quiet {
+    fn write(&self, _bytes: Vec<u8>) -> Result<(), SessionClosed> {
+        Ok(())
+    }
+    fn resize(&self, _size: TerminalSize) -> Result<(), SessionClosed> {
+        Ok(())
+    }
+    fn close(&self) {}
+}
+
+async fn connection(server: &ssh::TestServer, dir: &Path) -> Connection {
+    let options = ssh::options_trusting(dir, server.port, "host-ed25519");
+    let prompter = Arc::new(ssh::ScriptedPrompter::passwords(&[ssh::PASSWORD]));
+    tokio::time::timeout(
+        ssh::STEP_TIMEOUT,
+        establish(
+            &ssh::profile(server.port, None),
+            &options,
+            prompter,
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("in time")
+    .expect("connected")
+}
+
+fn app(dir: &Path) -> App {
+    let profiles_file = dir.join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge([SshProfile {
+        id: ProfileId::new("web"),
+        name: "web".to_owned(),
+        group: None,
+        host: "web.lab".to_owned(),
+        port: 22,
+        username: Some("admin".to_owned()),
+        key_path: None,
+        gateway: None,
+        local_tunnel_port: None,
+        vault_entry: None,
+        forwards: heimdall_core::profile::Forwards::default(),
+        post_connect: heimdall_core::post_connect::PostConnect::default(),
+        forward_agent: false,
+        compression: false,
+        sftp: false,
+        legacy_algorithms: false,
+        session_logging: None,
+        ssh_mode: heimdall_core::profile::SshMode::Embedded,
+        x11_forwarding: false,
+        remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
+    store.save().expect("save");
+    App::new(AppConfig {
+        profiles_file,
+        known_hosts: dir.join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.to_owned(),
+        system_credentials: heimdall_app::SystemCredentials::memory(),
+    })
+}
+
+/// A connected shell of "web", given `connection` as its session's.
+fn connected(app: &mut App, connection: &Connection) -> TabId {
+    let effects = app.update(Message::OpenProfile(ProfileId::new("web")));
+    let [Effect::Connect { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let (tab, attempt): (TabId, AttemptId) = (*tab, *attempt);
+    for event in [
+        ConnectionEvent::Connected {
+            input: Arc::new(Quiet) as Arc<dyn InputSink>,
+        },
+        ConnectionEvent::SshConnection(connection.downgrade()),
+    ] {
+        app.update(Message::Connection {
+            tab,
+            attempt,
+            event,
+        });
+    }
+    tab
+}
+
+/// The longest a step of these tests waits.
+const STEP: std::time::Duration = ssh::STEP_TIMEOUT;
+
+/// An echo server on a port of the loopback address: what the forwards carry to.
+async fn echo() -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("echo");
+    let port = listener.local_addr().expect("address").port();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let (mut reader, mut writer) = client.split();
+                let _ = tokio::io::copy(&mut reader, &mut writer).await;
+            });
+        }
+    });
+    port
+}
+
+/// A port of the loopback address nobody holds.
+async fn free_port() -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("free");
+    listener.local_addr().expect("address").port()
+}
+
+fn fill(app: &mut App, tab: TabId, mode: ForwardMode, fields: &[(ForwardField, &str)]) {
+    app.update(Message::Forward(ForwardMessage::Mode { tab, mode }));
+    for (field, value) in fields {
+        app.update(Message::Forward(ForwardMessage::Field {
+            tab,
+            field: *field,
+            value: (*value).to_owned(),
+        }));
+    }
+}
+
+fn problem(app: &App, tab: TabId) -> Option<ForwardFailure> {
+    app.tab(tab).expect("tab").forwards.problem.clone()
+}
+
+/// Adds the forward the form of `tab` asks for, and runs it: its id and what it reports.
+fn add(
+    app: &mut App,
+    tab: TabId,
+) -> (
+    heimdall_app::session_forward::ForwardId,
+    std::pin::Pin<Box<dyn Stream<Item = ForwardEvent> + Send>>,
+) {
+    let mut effects = app.update(Message::Forward(ForwardMessage::Add(tab)));
+    let Some(Effect::OpenSessionForward { id, start, .. }) = effects.pop() else {
+        panic!("no forward was opened");
+    };
+    assert!(effects.is_empty(), "{effects:?}");
+    (id, Box::pin(forward_events(*start)))
+}
+
+async fn next(events: &mut (impl Stream<Item = ForwardEvent> + Unpin)) -> ForwardEvent {
+    tokio::time::timeout(STEP, events.next())
+        .await
+        .expect("in time")
+        .expect("an event")
+}
+
+fn listening(event: ForwardEvent) -> std::net::SocketAddr {
+    match event {
+        ForwardEvent::Listening(address) => address,
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn exchange(address: std::net::SocketAddr, bytes: &[u8]) -> Vec<u8> {
+    let mut client = TcpStream::connect(address).await.expect("connect");
+    client.write_all(bytes).await.expect("write");
+    let mut back = vec![0; bytes.len()];
+    tokio::time::timeout(STEP, client.read_exact(&mut back))
+        .await
+        .expect("in time")
+        .expect("read");
+    back
+}
+
+async fn server() -> ssh::TestServer {
+    ssh::start(ssh::Spec {
+        forwarding: true,
+        ..ssh::Spec::default()
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_local_forward_added_to_a_live_shell_carries_connections_and_closes_on_its_own() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    let target = echo().await;
+    let local = free_port().await;
+
+    app.update(Message::Forward(ForwardMessage::Toggle(tab)));
+    assert!(app.tab(tab).expect("tab").forwards.shown);
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Local,
+        &[
+            (ForwardField::LocalPort, &local.to_string()),
+            (ForwardField::RemotePort, &target.to_string()),
+            (ForwardField::Label, "echo"),
+        ],
+    );
+    let (id, mut events) = add(&mut app, tab);
+    {
+        let forwards = &app.tab(tab).expect("tab").forwards;
+        assert_eq!(forwards.entries.len(), 1);
+        assert_eq!(forwards.entries[0].state, ForwardState::Opening);
+        assert_eq!(forwards.entries[0].label.as_deref(), Some("echo"));
+        assert!(
+            forwards.form.local_port.is_empty(),
+            "the next is typed afresh"
+        );
+    }
+    let event = next(&mut events).await;
+    let address = listening(event.clone());
+    assert_eq!(address.ip().to_string(), "127.0.0.1", "loopback only");
+    assert_eq!(address.port(), local);
+    app.update(Message::Forward(ForwardMessage::Event { tab, id, event }));
+    assert_eq!(
+        app.tab(tab).expect("tab").forwards.entries[0].state,
+        ForwardState::Listening(address)
+    );
+    assert_eq!(
+        exchange(address, b"through the session").await,
+        b"through the session"
+    );
+
+    // The same local port again: refused, and nothing opened.
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, &local.to_string())],
+    );
+    assert!(
+        app.update(Message::Forward(ForwardMessage::Add(tab)))
+            .is_empty()
+    );
+    assert_eq!(
+        problem(&app, tab),
+        Some(ForwardFailure::Form(ForwardProblem::LocalPortInUse(local)))
+    );
+
+    // Closed on its own: the port is free again, the shell stays.
+    app.update(Message::Forward(ForwardMessage::Remove { tab, id }));
+    assert!(app.tab(tab).expect("tab").forwards.entries.is_empty());
+    assert!(app.tab(tab).expect("tab").forwards.available());
+    let end = tokio::time::timeout(STEP, events.next())
+        .await
+        .expect("in time");
+    assert!(end.is_none(), "the forward ended: {end:?}");
+    assert!(TcpStream::connect(address).await.is_err());
+}
+
+#[tokio::test]
+async fn a_socks_forward_answers_a_socks5_client_on_its_port() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    let local = free_port().await;
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, &local.to_string())],
+    );
+    let (id, mut events) = add(&mut app, tab);
+    let address = listening(next(&mut events).await);
+    assert_eq!(
+        (address.ip().to_string(), address.port()),
+        ("127.0.0.1".to_owned(), local)
+    );
+    let mut client = TcpStream::connect(address).await.expect("connect");
+    // SOCKS5 greeting: version 5, one method, no authentication.
+    client.write_all(&[5, 1, 0]).await.expect("greeting");
+    let mut answer = [0; 2];
+    tokio::time::timeout(STEP, client.read_exact(&mut answer))
+        .await
+        .expect("in time")
+        .expect("answer");
+    assert_eq!(answer, [5, 0]);
+    app.update(Message::Forward(ForwardMessage::Remove { tab, id }));
+}
+
+#[tokio::test]
+async fn a_port_another_program_holds_is_said_and_leaves_no_row() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    let held = TcpListener::bind(("127.0.0.1", 0)).await.expect("held");
+    let port = held.local_addr().expect("address").port();
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, &port.to_string())],
+    );
+    let (id, mut events) = add(&mut app, tab);
+    let event = next(&mut events).await;
+    assert_eq!(
+        event,
+        ForwardEvent::Failed(UiError::LocalPortUnavailable { port })
+    );
+    app.update(Message::Forward(ForwardMessage::Event { tab, id, event }));
+    let forwards = &app.tab(tab).expect("tab").forwards;
+    assert!(forwards.entries.is_empty());
+    assert_eq!(
+        forwards.problem,
+        Some(ForwardFailure::Opening(UiError::LocalPortUnavailable {
+            port
+        }))
+    );
+}
+
+#[tokio::test]
+async fn the_forwards_close_with_the_session_and_none_is_added_to_a_closed_one() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    let local = free_port().await;
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, &local.to_string())],
+    );
+    let (id, mut events) = add(&mut app, tab);
+    let address = listening(next(&mut events).await);
+    app.update(Message::Forward(ForwardMessage::Event {
+        tab,
+        id,
+        event: ForwardEvent::Listening(address),
+    }));
+
+    // The session ends: its connection goes, and with it the forward.
+    drop(connection);
+    assert_eq!(next(&mut events).await, ForwardEvent::Ended);
+    app.update(Message::Forward(ForwardMessage::Event {
+        tab,
+        id,
+        event: ForwardEvent::Ended,
+    }));
+    assert!(app.tab(tab).expect("tab").forwards.entries.is_empty());
+    assert!(!app.tab(tab).expect("tab").forwards.available());
+
+    // Nothing is added to a session that is gone.
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, &free_port().await.to_string())],
+    );
+    assert!(
+        app.update(Message::Forward(ForwardMessage::Add(tab)))
+            .is_empty()
+    );
+    assert_eq!(
+        problem(&app, tab),
+        Some(ForwardFailure::Form(ForwardProblem::NotConnected))
+    );
+}
+
+#[tokio::test]
+async fn a_session_that_ends_in_the_tab_closes_its_forwards_and_a_new_one_starts_none() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let effects = app.update(Message::OpenProfile(ProfileId::new("web")));
+    let [Effect::Connect { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let (tab, attempt): (TabId, AttemptId) = (*tab, *attempt);
+    for event in [
+        ConnectionEvent::Connected {
+            input: Arc::new(Quiet) as Arc<dyn InputSink>,
+        },
+        ConnectionEvent::SshConnection(connection.downgrade()),
+    ] {
+        app.update(Message::Connection {
+            tab,
+            attempt,
+            event,
+        });
+    }
+    let local = free_port().await;
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, &local.to_string())],
+    );
+    let (_id, mut events) = add(&mut app, tab);
+    listening(next(&mut events).await);
+    assert_eq!(app.tab(tab).expect("tab").forwards.entries.len(), 1);
+
+    app.update(Message::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::Closed {
+            exit_status: Some(0),
+        },
+    });
+    assert!(app.tab(tab).expect("tab").forwards.entries.is_empty());
+    // Its guard went with the row: the forward ends.
+    let end = tokio::time::timeout(STEP, events.next())
+        .await
+        .expect("in time");
+    assert!(end.is_none(), "{end:?}");
+}

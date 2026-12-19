@@ -1037,6 +1037,10 @@ pub enum Message {
     TreeClick(ProfileId),
     /// A click in the session shown: the keyboard goes back to it from the tree.
     ContentFocus,
+    /// A press in a tab's port forwards panel: its fields have the keyboard, not the terminal.
+    ForwardsFocus(TabId),
+    /// A press in a terminal while a forwards field has the keyboard: the terminal has it back.
+    TerminalFocus,
     /// Ctrl+E or Ctrl+N uncaptured by any widget, or the Quick Connect button.
     TreeShortcut(TreeShortcut),
     /// The gateway picked, in the Gateways tab, for the references to a missing one.
@@ -1396,6 +1400,8 @@ impl fmt::Debug for Message {
             Self::Modifiers(modifiers) => write!(f, "Modifiers({modifiers:?})"),
             Self::TreeClick(id) => write!(f, "TreeClick({id})"),
             Self::ContentFocus => f.write_str("ContentFocus"),
+            Self::ForwardsFocus(_) => f.write_str("ForwardsFocus"),
+            Self::TerminalFocus => f.write_str("TerminalFocus"),
             Self::TreeShortcut(shortcut) => write!(f, "TreeShortcut({shortcut:?})"),
             Self::GatewayReassignPicked { missing, to } => {
                 write!(f, "GatewayReassignPicked({missing}, {to})")
@@ -1780,6 +1786,9 @@ pub struct Shell {
     modifiers: keyboard::Modifiers,
     /// The tree has the keyboard: a click in it took it from the session shown.
     tree_focused: bool,
+    /// The tab whose port forwards panel has the keyboard: a press in the panel took it from
+    /// the terminal beside it, which a press in the terminal gives back.
+    forwards_focused: Option<TabId>,
     /// The moving end of a Shift+arrow range in the tree; where it started is the profile
     /// selected.
     tree_focus: Option<ProfileId>,
@@ -2197,6 +2206,7 @@ impl Shell {
             density: 1.0,
             modifiers: keyboard::Modifiers::empty(),
             tree_focused: false,
+            forwards_focused: None,
             tree_focus: None,
             language_shown,
             gateway_reassign: std::collections::BTreeMap::new(),
@@ -3420,6 +3430,8 @@ impl Shell {
             }
             message @ (Message::TreeClick(_)
             | Message::ContentFocus
+            | Message::ForwardsFocus(_)
+            | Message::TerminalFocus
             | Message::ContentRelease
             | Message::TreeShortcut(_)
             | Message::TreeHover(_)
@@ -3957,6 +3969,7 @@ impl Shell {
         ) {
             self.search.clear();
             self.tree_focused = true;
+            self.forwards_focused = None;
         }
         self.update_app(message)
     }
@@ -4539,6 +4552,8 @@ impl Shell {
             && self.app.dialog.is_none()
             && self.palette.is_none()
             && (!self.tree_focused || self.app.is_floating(tab.id))
+            // A field of the port forwards panel beside the terminal has what is typed.
+            && !(tab.forwards.shown && self.forwards_focused == Some(tab.id))
     }
 
     /// The search bar over the terminal of `tab`, when open there: its own window's when the
@@ -4556,17 +4571,35 @@ impl Shell {
 
     /// `tab`'s terminal, with its search bar over it when open. Under the bar the terminal
     /// takes no keys: Escape and what is typed are the bar's.
-    /// A shell tab's page: its terminal, and its server health panel beside it when shown.
+    /// A shell tab's page: its terminal, and its server health panel and its port forwards
+    /// panel beside it when shown, a slim bar under them offering the forwards while the
+    /// session is open.
     fn shell_page<'a>(&'a self, tab: &'a Tab, focused: bool) -> Element<'a, Message> {
-        let terminal = self.searchable_terminal(tab, self.takes_keys(tab, focused));
-        if tab.health.shown {
-            row![
-                container(terminal).width(Length::Fill),
-                crate::health_view::view(&tab.health)
+        let mut terminal = self.searchable_terminal(tab, self.takes_keys(tab, focused));
+        if tab.forwards.shown && self.forwards_focused == Some(tab.id) {
+            // The terminal takes no keys now: a press in it takes the keyboard back.
+            terminal = mouse_area(terminal).on_press(Message::TerminalFocus).into();
+        }
+        let body: Element<'a, Message> = if tab.health.shown || tab.forwards.shown {
+            let mut panels = row![container(terminal).width(Length::Fill)];
+            if tab.health.shown {
+                panels = panels.push(crate::health_view::view(&tab.health));
+            }
+            if tab.forwards.shown {
+                panels = panels.push(crate::forwards_view::view(tab.id, &tab.forwards));
+            }
+            panels.into()
+        } else {
+            terminal
+        };
+        if tab.forwards.shown || tab.forwards.available() {
+            column![
+                container(body).height(Length::Fill),
+                crate::forwards_view::bar(tab.id, &tab.forwards)
             ]
             .into()
         } else {
-            terminal
+            body
         }
     }
 
@@ -5399,6 +5432,22 @@ impl Shell {
                     stream::once(async move { tunnel_events(*request, registry) }).flatten();
                 Task::stream(events).map(move |event| {
                     Message::App(AppMessage::Tunnel(TunnelMessage::Event { id, event }))
+                })
+            }
+            Effect::OpenSessionForward { tab, id, start } => {
+                // Started once the task runs, on the runtime; its end is the forward's own:
+                // closing it drops the stream.
+                let events =
+                    stream::once(
+                        async move { heimdall_app::session_forward::forward_events(*start) },
+                    )
+                    .flatten();
+                Task::stream(events).map(move |event| {
+                    Message::App(AppMessage::Forward(heimdall_app::ForwardMessage::Event {
+                        tab,
+                        id,
+                        event,
+                    }))
                 })
             }
             Effect::Answer { question, answer } => {
@@ -7801,6 +7850,7 @@ impl Shell {
             {
                 self.page = Page::Tab;
                 self.tree_focused = false;
+                self.forwards_focused = None;
             }
             // A tab's menu is the tab bar's, an entry's the Files tab's: the keyboard stays
             // where it was.
@@ -7817,10 +7867,24 @@ impl Shell {
             | Message::OpenTreeMenuBelow(..)
             | Message::TreeClick(_)
             // The desktop takes no more keys: the tree has them, as after a click in it.
-            | Message::ContentRelease => self.tree_focused = true,
+            | Message::ContentRelease => {
+                self.tree_focused = true;
+                self.forwards_focused = None;
+            }
             // A press in a pane of the split shown gives the keyboard back from the tree too.
+            // The forwards panel keeps what it has: a press in it reaches the window as this
+            // too when the tree had the keyboard, and the panel's own message came first.
             Message::ContentFocus | Message::App(AppMessage::Split(SplitMessage::Focus(_))) => {
                 self.tree_focused = false;
+            }
+            // The panel's fields have the keyboard, from the tree as from the terminal.
+            Message::ForwardsFocus(tab) => {
+                self.tree_focused = false;
+                self.forwards_focused = Some(*tab);
+            }
+            Message::TerminalFocus => {
+                self.tree_focused = false;
+                self.forwards_focused = None;
             }
             _ => {}
         }
@@ -8692,6 +8756,7 @@ impl Shell {
             }
             (Message::SearchDown, [first, ..]) => {
                 self.tree_focused = true;
+                self.forwards_focused = None;
                 let effects = self.app.update(AppMessage::SelectProfile(first.clone()));
                 let tasks: Vec<Task<Message>> =
                     effects.into_iter().map(|effect| self.run(effect)).collect();

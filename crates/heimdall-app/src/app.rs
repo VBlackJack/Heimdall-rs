@@ -142,6 +142,7 @@ mod scheduled_page;
 mod selection;
 mod send_command;
 mod session_events;
+mod session_forwards_tab;
 mod session_load;
 mod session_restore;
 mod sessions_import;
@@ -235,6 +236,7 @@ pub use selection::SelectionMessage;
 pub use send_command::{
     BroadcastConfirmation, Delivery, SendConfirmation, SendTarget, SentCommand,
 };
+pub use session_forwards_tab::ForwardMessage;
 pub use session_load::SessionLoadNotice;
 pub use session_restore::{RestoreDialog, RestoreRow};
 pub use sessions_import::{
@@ -566,6 +568,8 @@ pub enum Message {
     Files(FilesMessage),
     /// Something about the tunnels the user opens by hand.
     Tunnel(TunnelMessage),
+    /// Something about the port forwards of a live SSH shell.
+    Forward(ForwardMessage),
     /// Something about "Share folder".
     Share(ShareMessage),
     /// Something about "Copy output, secrets masked".
@@ -1133,6 +1137,7 @@ impl fmt::Debug for Message {
             Self::ReconnectTab(tab) => write!(f, "ReconnectTab({})", tab.value()),
             Self::Files(message) => write!(f, "Files({message:?})"),
             Self::Tunnel(message) => write!(f, "Tunnel({message:?})"),
+            Self::Forward(message) => write!(f, "Forward({message:?})"),
             Self::Share(message) => write!(f, "Share({message:?})"),
             Self::MaskedCopy(message) => write!(f, "MaskedCopy({message:?})"),
             Self::Cast(message) => write!(f, "Cast({message:?})"),
@@ -1477,6 +1482,16 @@ pub enum Effect {
         id: crate::tunnel::TunnelId,
         /// What to open.
         request: Box<crate::tunnel_driver::TunnelRequest>,
+    },
+    /// Open a port forward on a live SSH shell and feed its events back as
+    /// [`ForwardMessage::Event`].
+    OpenSessionForward {
+        /// Tab.
+        tab: TabId,
+        /// Forward.
+        id: crate::session_forward::ForwardId,
+        /// What to open.
+        start: Box<crate::session_forward::ForwardStart>,
     },
     /// Start a `WinRM` session through an SSH gateway and feed its events back as
     /// [`Message::Connection`].
@@ -2087,6 +2102,9 @@ impl fmt::Debug for Effect {
             }
             Self::LaunchElevated { tab, .. } => write!(f, "LaunchElevated({})", tab.value()),
             Self::OpenTunnel { id, .. } => write!(f, "OpenTunnel({})", id.value()),
+            Self::OpenSessionForward { tab, id, .. } => {
+                write!(f, "OpenSessionForward({}, {})", tab.value(), id.value())
+            }
             Self::ListShareAddresses => f.write_str("ListShareAddresses"),
             Self::PickShareFolder { .. } => f.write_str("PickShareFolder"),
             Self::StartShare { run, .. } => write!(f, "StartShare({run})"),
@@ -2386,6 +2404,8 @@ pub struct Tab {
     pub cast: Option<heimdall_core::cast::CastRecorder>,
     /// Its server health panel, for an SSH shell.
     pub health: crate::server_health::HealthPane,
+    /// Its port forwards, for an SSH shell.
+    pub forwards: crate::session_forward::SessionForwards,
     /// Connection state.
     pub phase: Phase,
     /// Its session failed once open: what it showed stays in sight. See [`Tab::dropped`].
@@ -2630,6 +2650,7 @@ impl Tab {
             transcript: None,
             cast: None,
             health: crate::server_health::HealthPane::default(),
+            forwards: crate::session_forward::SessionForwards::default(),
             pinned: false,
             tunnels_panel: None,
             opened: std::time::SystemTime::now(),
@@ -4165,6 +4186,7 @@ impl App {
             }
             Message::Files(message) => self.files(message),
             Message::Tunnel(message) => self.tunnel_message(message),
+            Message::Forward(message) => self.forward_message(message),
             Message::Share(message) => self.share_message(message),
             Message::MaskedCopy(message) => self.masked_copy_message(message),
             Message::Cast(message) => self.cast_message(message),
@@ -4773,7 +4795,17 @@ impl App {
         let was_connected = self
             .tab(tab_id)
             .is_some_and(|tab| tab.phase == Phase::Connected);
+        // A forward lasts as long as its session, as the C# session-bound forward.
+        let ends = matches!(
+            event,
+            ConnectionEvent::Closed { .. }
+                | ConnectionEvent::Ended { .. }
+                | ConnectionEvent::Failed(_)
+        );
         let effects = self.apply_session_event(tab_id, event);
+        if ends && let Some(tab) = self.tab_mut(tab_id) {
+            tab.forwards.clear();
+        }
         self.note_connected(tab_id, was_connected);
         effects
     }
@@ -4840,7 +4872,10 @@ impl App {
                 vec![Effect::WriteClipboard(String::clone(&text))]
             }
             ConnectionEvent::RemoteImage(image) => vec![Effect::WriteClipboardImage(image)],
-            ConnectionEvent::SshConnection(connection) => self.shell_connection(tab_id, connection),
+            ConnectionEvent::SshConnection(connection) => {
+                self.forwards_connection(tab_id, connection.clone());
+                self.shell_connection(tab_id, connection)
+            }
             ConnectionEvent::X11ServerNotFound => {
                 self.tell(Notice::X11ServerNotFound);
                 Vec::new()

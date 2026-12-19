@@ -1656,6 +1656,90 @@ fn the_tree_takes_the_keyboard_from_a_terminal_until_a_click_gives_it_back() {
 }
 
 #[test]
+fn a_forwards_field_takes_the_keyboard_from_the_terminal_until_a_click_gives_it_back() {
+    use heimdall_app::ForwardMessage;
+    use heimdall_app::session_forward::ForwardField;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    let (tab, attempt) = open(&mut core, "a");
+    core.update(AppMessage::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::Connected {
+            input: Arc::new(NullSink),
+        },
+    });
+    // The panel shown without a live connection: its fields are drawn all the same.
+    core.tabs
+        .iter_mut()
+        .find(|found| found.id == tab)
+        .expect("tab")
+        .forwards
+        .shown = true;
+    let mut shell = Shell::with_app(core);
+    let typed = |shell: &Shell| {
+        let mut ui = simulator(shell);
+        ui.typewrite("x");
+        ui.into_messages()
+            .filter(|message| matches!(message, Message::App(AppMessage::Key { tab: t, .. }) if *t == tab))
+            .count()
+    };
+    assert_eq!(typed(&shell), 1, "the terminal has it beside the panel");
+    // A press on a field of the panel, which takes the press itself, still says so.
+    {
+        let mut ui = simulator(&shell);
+        ui.click("Local port").expect("the panel");
+        let pressed = ui
+            .into_messages()
+            .any(|message| matches!(message, Message::ForwardsFocus(t) if t == tab));
+        assert!(pressed, "a press in the panel");
+    }
+    let _ = shell.update(Message::ForwardsFocus(tab));
+    assert_eq!(typed(&shell), 0, "the panel's field has it");
+    // What is typed in a field changes nothing of that.
+    let _ = shell.update(Message::App(AppMessage::Forward(ForwardMessage::Field {
+        tab,
+        field: ForwardField::LocalPort,
+        value: "18080".to_owned(),
+    })));
+    assert_eq!(typed(&shell), 0, "still the field's");
+    // A press in the terminal gives it back.
+    {
+        let mut ui = simulator(&shell);
+        ui.point_at(iced::Point::new(400.0, 300.0));
+        ui.simulate([
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)),
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                iced::mouse::Button::Left,
+            )),
+        ]);
+        assert!(
+            ui.into_messages()
+                .any(|message| matches!(message, Message::TerminalFocus)),
+            "a press in the terminal"
+        );
+    }
+    let _ = shell.update(Message::TerminalFocus);
+    assert_eq!(typed(&shell), 1, "given back");
+    // The tree and the panel take it from one another, and a panel press wins over the
+    // window's own press in the session when the tree had it.
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    assert_eq!(typed(&shell), 0, "the tree took it");
+    let _ = shell.update(Message::ForwardsFocus(tab));
+    let _ = shell.update(Message::ContentFocus);
+    assert_eq!(typed(&shell), 0, "the panel kept it");
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    let _ = shell.update(Message::ContentFocus);
+    assert_eq!(typed(&shell), 1, "the tree's click released the panel");
+    // Choosing the tab again gives it back as well.
+    let _ = shell.update(Message::ForwardsFocus(tab));
+    assert_eq!(typed(&shell), 0);
+    let _ = shell.update(Message::App(AppMessage::SelectTab(tab)));
+    assert_eq!(typed(&shell), 1, "the tab chosen again");
+}
+
+#[test]
 fn the_tree_keys_move_connect_rename_delete_and_edit_as_the_csharp_ones() {
     use heimdall_app::Dialog;
     use heimdall_app::files::FilesKey;

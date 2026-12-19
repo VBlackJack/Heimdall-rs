@@ -70,6 +70,7 @@ pub mod route_test;
 pub mod scheduled_form;
 pub mod script_shell;
 pub mod server_health;
+pub mod session_forward;
 pub mod session_log;
 pub mod share;
 pub mod shared_cache;
@@ -111,9 +112,9 @@ pub use app::{
     BulkPasswordRefusal, BulkPasswordSkips, BulkRefusal, CertificateContext, CitrixConfirmation,
     CitrixImportOutcome, ClosedTab, ConflictRow, ConnectAs, Delivery, Dialog, DropTarget, Effect,
     ElevatedPane, ElevatedState, ExportOutcome, FileKind, FilesMessage, FilterMessage,
-    FloatMessage, Floating, FolderMessage, FolderNaming, GatewayBadge, HostKeyRow, HostKeysMessage,
-    HostKeysOutcome, HostKeysPreview, IDLE_POLL, ImportFile, ImportSummary, KeyInput,
-    LONG_MASTER_PASSWORD_CHARS, LocalConfirmation, MIN_MASTER_PASSWORD_CHARS,
+    FloatMessage, Floating, FolderMessage, FolderNaming, ForwardMessage, GatewayBadge, HostKeyRow,
+    HostKeysMessage, HostKeysOutcome, HostKeysPreview, IDLE_POLL, ImportFile, ImportSummary,
+    KeyInput, LONG_MASTER_PASSWORD_CHARS, LocalConfirmation, MIN_MASTER_PASSWORD_CHARS,
     MIN_MASTER_PASSWORD_CLASSES, Message, NO_FOLDER, NameAction, Notice, OpenedVault,
     OrganizationChange, PendingImport, Phase, PinDialog, PinFailure, PinMessage, PinMode,
     PointerInput, PostConnectConfirmation, ProfileCopy, ProfileKind, ProfileMenuMessage,
