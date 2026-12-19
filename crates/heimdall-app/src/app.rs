@@ -3063,6 +3063,14 @@ pub enum Dialog {
         /// The document, as the question names it.
         name: String,
     },
+    /// The properties panel's typed changes, kept aside while the selection moved to another
+    /// session, as the C# "Unsaved changes" asks: Discard or Save, Enter and Escape giving Save.
+    ConfirmSavePropertiesEdit {
+        /// The edit, for the session it was typed for.
+        edit: Box<PropertiesEdit>,
+        /// That session's name, as the question names it.
+        name: String,
+    },
     /// Close the integrated editor and lose its text not saved, as the C# "Unsaved
     /// Changes".
     ConfirmDiscardEditor {
@@ -4568,6 +4576,10 @@ impl App {
                 action: SudoAction::List(_),
                 ..
             }) => effects = self.sudo_mode_off(tab),
+            // Escape is the answer that loses nothing, as the C# one: Save.
+            Some(Dialog::ConfirmSavePropertiesEdit { edit, .. }) => {
+                self.save_detached_properties_edit(*edit);
+            }
             // "Don't restore": answered, the snapshot goes.
             Some(Dialog::RestoreSessions(_)) => self.forget_snapshot(),
             // Closed: the copies not answered stay on disk, offered at the next start.
@@ -5612,6 +5624,10 @@ impl App {
             }
             Some(Dialog::ConfirmDisconnectDesktop { tab, .. }) => {
                 self.disconnect_desktop(tab);
+                Vec::new()
+            }
+            Some(Dialog::ConfirmSavePropertiesEdit { edit, .. }) => {
+                self.save_detached_properties_edit(*edit);
                 Vec::new()
             }
             Some(Dialog::ConfirmCitrixTerminate { tab, pid, force }) => {

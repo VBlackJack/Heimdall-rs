@@ -21,8 +21,8 @@ use std::path::Path;
 
 use heimdall_app::profile_draft::DraftError;
 use heimdall_app::{
-    App, AppConfig, DropTarget, Message, Notice, ProfileKind, PropertiesCapabilities,
-    PropertiesEditMessage, PropertiesField,
+    App, AppConfig, Dialog, DropTarget, FilterMessage, Message, Notice, ProfileKind,
+    PropertiesCapabilities, PropertiesEditMessage, PropertiesField,
 };
 use heimdall_core::post_connect::{PostConnect, PostConnectStep};
 use heimdall_core::profile::{ProfileId, SshProfile};
@@ -265,27 +265,120 @@ fn an_imported_profile_keeps_its_unapproved_steps_when_saved_from_the_panel() {
     assert!(saved.post_connect.to_run().is_empty());
 }
 
+/// Moves the selection to `b` with a valid change typed for `a`: the question opens.
+fn leave_with_typed_changes(app: &mut App) {
+    begin(app, "a");
+    type_in(app, PropertiesField::Name, "Alpha");
+    app.update(Message::SelectProfile(ProfileId::new("b")));
+}
+
+fn asks_to_save(app: &App) -> bool {
+    matches!(
+        app.dialog,
+        Some(Dialog::ConfirmSavePropertiesEdit { ref name, .. }) if name == "server a"
+    )
+}
+
 #[test]
-fn the_form_goes_with_the_selection_and_says_when_typed_changes_are_dropped() {
+fn nothing_typed_leaves_with_the_selection_without_a_question() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
     begin(&mut app, "a");
     app.update(Message::SelectProfile(ProfileId::new("b")));
-    assert!(app.properties_edit().is_none(), "nothing typed: silent");
-    assert_ne!(
-        app.notice(),
-        Some(&Notice::PropertiesEditDiscarded("server a".to_owned()))
-    );
+    assert!(app.properties_edit().is_none());
+    assert!(app.dialog.is_none());
+    assert_eq!(app.notice(), None);
+}
 
+#[test]
+fn typed_changes_left_behind_ask_to_save_and_discard_drops_them() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    leave_with_typed_changes(&mut app);
+    assert!(app.properties_edit().is_none(), "the panel is for b now");
+    assert!(asks_to_save(&app));
+    app.update(Message::PropertiesEdit(
+        PropertiesEditMessage::DiscardDetached,
+    ));
+    assert!(app.dialog.is_none());
+    assert_eq!(stored(&app, "a").name, "server a");
+}
+
+#[test]
+fn save_writes_the_session_the_edit_was_typed_for_and_the_selection_stays() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    leave_with_typed_changes(&mut app);
+    app.update(Message::ConfirmDialog);
+    assert!(app.dialog.is_none());
+    assert_eq!(stored(&app, "a").name, "Alpha");
+    assert_eq!(stored(&app, "b").name, "server b");
+    assert_eq!(app.selected_profile, Some(ProfileId::new("b")));
+    assert!(app.properties_edit().is_none());
+}
+
+#[test]
+fn escape_is_save_too_as_the_answer_that_loses_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    leave_with_typed_changes(&mut app);
+    app.update(Message::DismissDialog);
+    assert!(app.dialog.is_none());
+    assert_eq!(stored(&app, "a").name, "Alpha");
+}
+
+#[test]
+fn enter_confirms_the_question() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    leave_with_typed_changes(&mut app);
+    let dialog = app.dialog.as_ref().expect("asked");
+    assert!(dialog.confirms_on_enter());
+    assert!(!dialog.declines_on_enter());
+}
+
+#[test]
+fn typed_changes_that_are_not_valid_are_dropped_and_said_without_a_question() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
     begin(&mut app, "a");
-    type_in(&mut app, PropertiesField::Name, "Alpha");
+    type_in(&mut app, PropertiesField::Port, "99999");
     app.update(Message::SelectProfile(ProfileId::new("b")));
+    assert!(app.dialog.is_none());
     assert!(app.properties_edit().is_none());
     assert_eq!(
         app.notice(),
-        Some(&Notice::PropertiesEditDiscarded("server a".to_owned()))
+        Some(&Notice::PropertiesEditDiscardedInvalid(
+            "server a".to_owned()
+        ))
     );
-    assert_eq!(stored(&app, "a").name, "server a");
+    assert_eq!(stored(&app, "a").port, 22);
+}
+
+#[test]
+fn a_session_deleted_meanwhile_drops_its_edit_with_its_status() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    begin(&mut app, "a");
+    type_in(&mut app, PropertiesField::Name, "Alpha");
+    app.update(Message::RequestDeleteProfile(ProfileId::new("a")));
+    app.update(Message::ConfirmDialog);
+    assert!(app.properties_edit().is_none());
+    assert!(app.dialog.is_none(), "nothing left to save");
+    assert_eq!(app.notice(), Some(&Notice::PropertiesEditSessionGone));
+}
+
+#[test]
+fn a_filter_hiding_the_row_keeps_the_edit() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    begin(&mut app, "a");
+    type_in(&mut app, PropertiesField::Name, "Alpha");
+    app.update(Message::Filter(FilterMessage::Favorites));
+    app.update(Message::ToggleFolder("Prod".to_owned()));
+    assert!(app.dialog.is_none());
+    let open = app.properties_edit().expect("kept");
+    assert_eq!(open.typed.get(PropertiesField::Name), "Alpha");
 }
 
 #[test]
