@@ -435,7 +435,14 @@ impl App {
             }
         };
         match undone {
-            Ok(true) => self.tell(Notice::MoveUndone),
+            // What was undone picks the line: a sort has its own, no flag kept anywhere.
+            Ok(true) => self.tell(match last {
+                UndoMove::Sessions {
+                    change: OrganizationChange::FolderSort,
+                    ..
+                } => Notice::SortUndone,
+                _ => Notice::MoveUndone,
+            }),
             Ok(false) => self.tell(Notice::UndoConflict),
             Err(error) => {
                 self.dialog = Some(Dialog::save_failed(&error));

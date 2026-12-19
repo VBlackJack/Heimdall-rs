@@ -864,7 +864,7 @@ fn sort_a_to_z_clears_the_manual_order_of_one_level_and_undo_puts_it_back() {
     app.update(Message::UndoMove);
     assert_eq!(in_folder(&app, "Prod/Web"), ["web", "api"]);
     assert_eq!((rank(&app, "web"), rank(&app, "api")), (Some(10), Some(20)));
-    assert_eq!(app.notice(), Some(&Notice::MoveUndone));
+    assert_eq!(app.notice(), Some(&Notice::SortUndone));
 }
 
 #[test]
