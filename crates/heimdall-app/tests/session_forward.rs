@@ -260,6 +260,15 @@ async fn a_local_forward_added_to_a_live_shell_carries_connections_and_closes_on
     let address = listening(event.clone());
     assert_eq!(address.ip().to_string(), "127.0.0.1", "loopback only");
     assert_eq!(address.port(), local);
+    assert!(
+        app.tab(tab)
+            .expect("tab")
+            .forwards
+            .form
+            .local_port
+            .is_empty(),
+        "cleared for good once the forward listens"
+    );
     app.update(Message::Forward(ForwardMessage::Event { tab, id, event }));
     assert_eq!(
         app.tab(tab).expect("tab").forwards.entries[0].state,
@@ -331,6 +340,37 @@ async fn a_socks_forward_answers_a_socks5_client_on_its_port() {
 }
 
 #[tokio::test]
+async fn a_failed_forward_does_not_overwrite_the_next_one_already_typed() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, "1080")],
+    );
+    let (id, _events) = add(&mut app, tab);
+    // The next one is started before the first reports.
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, "1081")],
+    );
+    app.update(Message::Forward(ForwardMessage::Event {
+        tab,
+        id,
+        event: ForwardEvent::Failed(UiError::LocalPortUnavailable { port: 1080 }),
+    }));
+    let forwards = &app.tab(tab).expect("tab").forwards;
+    assert_eq!(forwards.form.local_port, "1081");
+}
+
+#[tokio::test]
 async fn a_port_another_program_holds_is_said_and_leaves_no_row() {
     let server = server().await;
     let keys = tempfile::tempdir().expect("keys");
@@ -344,7 +384,10 @@ async fn a_port_another_program_holds_is_said_and_leaves_no_row() {
         &mut app,
         tab,
         ForwardMode::Socks,
-        &[(ForwardField::LocalPort, &port.to_string())],
+        &[
+            (ForwardField::LocalPort, &port.to_string()),
+            (ForwardField::Label, "proxy"),
+        ],
     );
     let (id, mut events) = add(&mut app, tab);
     let event = next(&mut events).await;
@@ -355,6 +398,9 @@ async fn a_port_another_program_holds_is_said_and_leaves_no_row() {
     app.update(Message::Forward(ForwardMessage::Event { tab, id, event }));
     let forwards = &app.tab(tab).expect("tab").forwards;
     assert!(forwards.entries.is_empty());
+    // Kept as typed, so one value can be fixed.
+    assert_eq!(forwards.form.local_port, port.to_string());
+    assert_eq!(forwards.form.label, "proxy");
     assert_eq!(
         forwards.problem,
         Some(ForwardFailure::Opening(UiError::LocalPortUnavailable {

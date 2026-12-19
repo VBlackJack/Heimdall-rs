@@ -2725,6 +2725,7 @@ ui-status-dropped-profiles-none = { $count ->
 ui-status-dropped-folder = Dossier { $name } déplacé. Ctrl+Z l'annule.
 ui-status-drop-refused = Un dossier de ce nom s'y trouve déjà : rien n'a été déplacé.
 ui-status-move-undone = Déplacement annulé.
+ui-status-sort-undone = Tri annulé.
 ui-status-listing-cancelled = Chargement annulé.
 ui-status-listing-in-progress = Chargement du dossier en cours : attendez qu'il s'affiche, puis réessayez.
 ui-status-sftp-auto-open-failed = Ouverture automatique SFTP échouée : { $reason }

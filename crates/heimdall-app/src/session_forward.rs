@@ -255,6 +255,24 @@ pub struct SessionForward {
     pub state: ForwardState,
     /// Closes the forward when it is dropped: removed from the list, or its tab closed.
     _stop: DropGuard,
+    /// The fields as typed when it was added, put back in the form if it cannot be opened,
+    /// so one value can be fixed instead of all typed again.
+    typed: TypedFields,
+}
+
+/// The fields of the form that adding a forward empties.
+#[derive(Debug, Clone, Default)]
+struct TypedFields {
+    local_port: String,
+    remote_port: String,
+    label: String,
+}
+
+impl TypedFields {
+    /// Whether none of the fields has anything typed in it.
+    fn is_empty(&self) -> bool {
+        self.local_port.is_empty() && self.remote_port.is_empty() && self.label.is_empty()
+    }
 }
 
 /// What a forward reports.
@@ -344,11 +362,13 @@ impl SessionForwards {
             label: request.label,
             state: ForwardState::Opening,
             _stop: cancel.clone().drop_guard(),
+            typed: TypedFields {
+                local_port: std::mem::take(&mut self.form.local_port),
+                remote_port: std::mem::take(&mut self.form.remote_port),
+                label: std::mem::take(&mut self.form.label),
+            },
         });
         // The next one is typed afresh: the ports and the name are its own.
-        self.form.local_port.clear();
-        self.form.remote_port.clear();
-        self.form.label.clear();
         self.problem = None;
         Ok((
             id,
@@ -370,7 +390,19 @@ impl SessionForwards {
                 self.entries[at].state = ForwardState::Listening(address);
             }
             ForwardEvent::Failed(error) => {
-                self.entries.remove(at);
+                let failed = self.entries.remove(at);
+                // Kept as typed so one value can be fixed, unless the next forward was
+                // already started in the form.
+                let current = TypedFields {
+                    local_port: self.form.local_port.clone(),
+                    remote_port: self.form.remote_port.clone(),
+                    label: self.form.label.clone(),
+                };
+                if current.is_empty() {
+                    self.form.local_port = failed.typed.local_port;
+                    self.form.remote_port = failed.typed.remote_port;
+                    self.form.label = failed.typed.label;
+                }
                 self.problem = Some(ForwardFailure::Opening(error));
             }
             ForwardEvent::Ended => {
