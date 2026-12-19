@@ -33,6 +33,7 @@ use heimdall_app::{
 };
 use heimdall_core::folder::FolderColor;
 use heimdall_core::profile::{ProfileId, RdpMode, Resolution, fixed_desktop};
+use heimdall_core::settings::TabGroupNaming;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, Widget};
 use iced::advanced::{Clipboard, Shell, mouse, overlay, renderer};
@@ -109,6 +110,9 @@ pub enum TreeMenu {
     MoveFolder(String),
     /// Which colour a folder takes.
     FolderColor(String),
+    /// What a folder without a name of its own shows on the tab strip, as the C# "Name shown
+    /// for a folder" submenu of a tab's menu.
+    TabGroupNaming,
     /// Which folder a profile can move to.
     MoveProfile(ProfileId),
     /// The tree's filters, as the C# filter button's menu.
@@ -169,6 +173,7 @@ impl TreeMenu {
                 | Self::ExternalTools(_)
                 | Self::MoveFolder(_)
                 | Self::FolderColor(_)
+                | Self::TabGroupNaming
                 | Self::MoveProfile(_)
                 | Self::MoveSelection
                 | Self::EditSelection
@@ -564,6 +569,26 @@ pub fn folder_color_entries<'a>(path: &str, current: Option<FolderColor>) -> Ele
         )
         .push(separator())
         .push(item(fl!("ui-folder-color-none"), current.is_none(), None));
+    menu_card(entries).into()
+}
+
+/// The choices of a tab's "Name shown for a folder" menu, the one in force ticked, as the C#
+/// `CreateTabGroupNamingMenu`.
+#[must_use]
+pub fn tab_group_naming_entries<'a>(current: TabGroupNaming) -> Element<'a, Message> {
+    let entries = MenuColumn::new().extend(TabGroupNaming::ALL.into_iter().map(|naming| {
+        checked_entry(
+            match naming {
+                TabGroupNaming::FolderName => fl!("ui-tab-group-naming-folder-name"),
+                TabGroupNaming::ParentsWhenAmbiguous => {
+                    fl!("ui-tab-group-naming-parents-when-ambiguous")
+                }
+                TabGroupNaming::FullPath => fl!("ui-tab-group-naming-full-path"),
+            },
+            current == naming,
+            AppMessage::TabMenu(TabMenuMessage::GroupNaming(naming)),
+        )
+    }));
     menu_card(entries).into()
 }
 
@@ -2255,6 +2280,13 @@ fn own_tab_entries<'a>(state: &TabMenuState) -> Vec<Element<'a, Message>> {
         state.grouped,
         AppMessage::TabMenu(TabMenuMessage::ToggleGroupByFolder),
     ));
+    // Beside it, as the C# menu: greyed while the tabs are not gathered by folder, because the
+    // choice has no effect then.
+    own.push(if state.grouped {
+        submenu(fl!("ui-tab-menu-group-naming"), TreeMenu::TabGroupNaming)
+    } else {
+        entry(fl!("ui-tab-menu-group-naming"), None)
+    });
     if let Some(folder) = state.folder {
         own.push(entry(
             if folder.folded {
@@ -2672,6 +2704,7 @@ pub fn folder_menu_entries<'a>(
     path: &str,
     connectable: usize,
     sortable: bool,
+    tab_name: bool,
 ) -> Element<'a, Message> {
     let folder = |message| Some(AppMessage::Folder(message));
     let mut entries = MenuColumn::new()
@@ -2736,16 +2769,24 @@ pub fn folder_menu_entries<'a>(
                         path.to_owned(),
                     )))
                     .opens_menu(),
-            )
-            .push(
-                button(text(fl!("ui-folder-delete")).size(font_size::BODY_LARGE))
-                    .width(Length::Fill)
-                    .style(danger_style)
-                    .on_press(Message::MenuChoice(AppMessage::Folder(
-                        FolderMessage::RequestDelete(path.to_owned()),
-                    )))
-                    .menu_item(),
             );
+        // The name only matters on the tab strip, and only while the tabs are gathered by
+        // folder, as the C# offers it.
+        if tab_name {
+            entries = entries.push(entry(
+                fl!("ui-folder-tab-name"),
+                folder(FolderMessage::TabName(path.to_owned())),
+            ));
+        }
+        entries = entries.push(
+            button(text(fl!("ui-folder-delete")).size(font_size::BODY_LARGE))
+                .width(Length::Fill)
+                .style(danger_style)
+                .on_press(Message::MenuChoice(AppMessage::Folder(
+                    FolderMessage::RequestDelete(path.to_owned()),
+                )))
+                .menu_item(),
+        );
     }
     menu_card(entries).into()
 }

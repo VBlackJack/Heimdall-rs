@@ -21,6 +21,7 @@ use heimdall_core::folder::{self, FolderColor, FolderError};
 use heimdall_core::store::ProfileStore;
 
 use super::folders::NO_FOLDER;
+use super::tab_group_labels::{prefill_tab_name, validate_tab_name};
 use super::tree::{ProfileKind, ProfileSummary};
 use super::{App, Dialog, Effect};
 
@@ -52,6 +53,11 @@ pub enum FolderMessage {
     /// Put the sessions of a folder, or of [`NO_FOLDER`], back in alphabetical order, as the
     /// C# "Sort A to Z".
     SortAlphabetically(String),
+    /// Ask for the name a folder carries on the session tab strip, as the C# "Name on the
+    /// tabs...".
+    TabName(String),
+    /// The tab name typed so far.
+    TabNameEdited(String),
     /// Give a folder a colour, or take its own away for `None`, as the C# "Colour" menu.
     Color {
         /// The folder.
@@ -127,6 +133,28 @@ impl App {
             FolderMessage::Move { path, to } => {
                 self.change_folders(&path, |store| store.move_folder(&path, &to));
             }
+            FolderMessage::TabName(path) => {
+                // The name only matters on the strip, and only while the tabs are gathered
+                // by folder.
+                if self.settings.group_tabs_by_folder && self.store.folder_paths().contains(&path) {
+                    self.dialog = Some(Dialog::FolderTabName {
+                        value: prefill_tab_name(self.store.folder_tab_name(&path)),
+                        path,
+                        error: None,
+                    });
+                }
+            }
+            FolderMessage::TabNameEdited(value) => {
+                if let Some(Dialog::FolderTabName {
+                    value: typed,
+                    error,
+                    ..
+                }) = self.dialog.as_mut()
+                {
+                    *typed = value;
+                    *error = None;
+                }
+            }
             FolderMessage::Color { path, color } => {
                 // The menu offers only folders that are there.
                 if let Err(error) = self
@@ -184,6 +212,13 @@ impl App {
         self.store.own_folder_color(path)
     }
 
+    /// The name folder `path` carries on the session tab strip, made safe to show; `None` when
+    /// it has none. Its own only: the folders inside it do not inherit it.
+    #[must_use]
+    pub fn folder_tab_name(&self, path: &str) -> Option<String> {
+        super::tab_group_labels::clean_tab_name(self.store.folder_tab_name(path))
+    }
+
     /// How many sessions "Connect all" of `path` opens.
     #[must_use]
     pub fn folder_connectable(&self, path: &str) -> usize {
@@ -228,6 +263,35 @@ impl App {
             }
         };
         self.after_folder_change(result, naming, value);
+    }
+
+    /// Gives folder `path` the name `value` on the tab strip as the open dialog asks, or takes
+    /// it away for an empty one; the dialog stays, saying why, when the name cannot be taken.
+    /// Taking away a name the folder never had writes nothing, as the C#.
+    pub(super) fn confirm_folder_tab_name(&mut self, path: String, value: &str) {
+        let name = match validate_tab_name(value) {
+            Ok(name) => name,
+            Err(error) => {
+                self.dialog = Some(Dialog::FolderTabName {
+                    path,
+                    value: value.to_owned(),
+                    error: Some(error),
+                });
+                return;
+            }
+        };
+        if name.is_none() && self.store.folder_tab_name(&path).is_none() {
+            return;
+        }
+        // Whatever the settings change this makes moves the tabs: the chips read the store.
+        match self
+            .store
+            .apply(|store| store.set_folder_tab_name(&path, name.as_deref()))
+        {
+            // The menu offers only folders that are there.
+            Ok(_) => {}
+            Err(error) => self.dialog = Some(Dialog::save_failed(&error)),
+        }
     }
 
     /// Renames folder `path` to `value`, its folds following it.

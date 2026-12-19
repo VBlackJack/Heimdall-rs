@@ -133,6 +133,7 @@ use crate::tree_view::{
 };
 use crate::trusted_keys_view::{HostKeyColumn, HostKeySort, TrustedList};
 use heimdall_app::split::{Axis, Layout as SplitLayout, MAX_PANES, Placement, SplitMessage};
+use heimdall_app::tab_group_labels::{MAX_TAB_NAME_UNITS, TabNameError};
 
 /// Grid of a tab before its first layout.
 /// How soon after a tool opened a press on the same tool is taken for the second click of a
@@ -5186,6 +5187,7 @@ impl Shell {
                 | Dialog::CustomResolution { .. }
                 | Dialog::AddTool(_)
                 | Dialog::FolderName { .. }
+                | Dialog::FolderTabName { .. }
                 | Dialog::RenameProfile { .. }
                 | Dialog::BulkEdit { .. },
             ) => (Some(DialogFocus::Name), name_field_id()),
@@ -6407,11 +6409,14 @@ impl Shell {
                 path,
                 self.app.folder_connectable(path),
                 self.app.can_sort_folder(path),
+                self.app.groups_tabs_by_folder(),
             )
         } else if let TreeMenu::MoveFolder(path) = menu {
             tree_view::move_folder_entries(path, &self.app.folder_targets(path))
         } else if let TreeMenu::FolderColor(path) = menu {
             tree_view::folder_color_entries(path, self.app.own_folder_color(path))
+        } else if let TreeMenu::TabGroupNaming = menu {
+            tree_view::tab_group_naming_entries(self.app.tab_group_naming())
         } else if let TreeMenu::MoveProfile(id) = menu {
             tree_view::move_profile_entries(id, &self.app.profile_move_targets(id))
         } else if let TreeMenu::Filter = menu {
@@ -6503,6 +6508,7 @@ impl Shell {
                 | TreeMenu::Folder(_)
                 | TreeMenu::MoveFolder(_)
                 | TreeMenu::FolderColor(_)
+                | TreeMenu::TabGroupNaming
                 | TreeMenu::MoveProfile(_)
                 | TreeMenu::Selection
                 | TreeMenu::MoveSelection
@@ -13422,6 +13428,30 @@ fn rename_profile_dialog(value: &str) -> Element<'_, Message> {
     )
 }
 
+/// The dialog asking the name a folder carries on the session tab strip.
+fn folder_tab_name_dialog(value: &str, error: Option<TabNameError>) -> Element<'_, Message> {
+    let mut content = column![
+        dialog_parts::prompt(fl!("ui-folder-tab-name-prompt")),
+        styles::field(&fl!("ui-folder-tab-name-placeholder"), value)
+            .style(styles::text_input)
+            .id(name_field_id())
+            .on_input(|value| Message::App(AppMessage::Folder(FolderMessage::TabNameEdited(value))))
+            .on_submit(Message::App(AppMessage::ConfirmDialog)),
+    ]
+    .spacing(spacing::SM);
+    if let Some(error) = error {
+        content = content.push(dialog_parts::error(match error {
+            TabNameError::Invalid => fl!("ui-folder-tab-name-invalid"),
+            TabNameError::TooLong => fl!("ui-folder-tab-name-too-long", max = MAX_TAB_NAME_UNITS),
+        }));
+    }
+    dialog_parts::form(
+        dialog_parts::title(fl!("ui-folder-tab-name-title")),
+        content,
+        confirm_buttons(fl!("ui-dialog-rename-confirm")),
+    )
+}
+
 /// The dialogs about the tree: a folder's name, its deletion, connecting all it holds, a
 /// profile's name.
 fn folder_dialog(dialog: &Dialog) -> Element<'_, Message> {
@@ -13464,6 +13494,7 @@ fn folder_dialog(dialog: &Dialog) -> Element<'_, Message> {
                 confirm_buttons(action),
             );
         }
+        Dialog::FolderTabName { value, error, .. } => return folder_tab_name_dialog(value, *error),
         Dialog::ConfirmDeleteFolder { name, count, .. } => (
             Severity::Danger,
             fl!("ui-folder-delete"),
@@ -15477,6 +15508,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::CustomResolution { .. }
         | Dialog::ConfirmPaste { .. } => tab_dialog(dialog),
         Dialog::FolderName { .. }
+        | Dialog::FolderTabName { .. }
         | Dialog::ConfirmDeleteFolder { .. }
         | Dialog::ConfirmConnectFolder { .. }
         | Dialog::RenameProfile { .. }

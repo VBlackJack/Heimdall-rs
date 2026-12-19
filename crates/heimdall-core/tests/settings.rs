@@ -1048,6 +1048,61 @@ prevent_sleep = true
 }
 
 #[test]
+fn a_folder_shows_its_name_on_the_tabs_until_another_choice_is_made_and_kept() {
+    use heimdall_core::settings::TabGroupNaming;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(SETTINGS_FILE_NAME);
+    let mut settings = Settings::load(&path).expect("defaults");
+    assert_eq!(
+        settings.session_tab_group_naming,
+        TabGroupNaming::FolderName,
+        "as the C# default, so today's display is unchanged"
+    );
+    assert_eq!(
+        written(
+            dir.path(),
+            "version = 1
+[general]
+group_tabs_by_folder = true
+"
+        )
+        .session_tab_group_naming,
+        TabGroupNaming::FolderName,
+        "a file written before the choice existed"
+    );
+    for naming in TabGroupNaming::ALL {
+        settings.session_tab_group_naming = naming;
+        settings.save(&path).expect("save");
+        assert_eq!(
+            Settings::load(&path)
+                .expect("load")
+                .session_tab_group_naming,
+            naming
+        );
+    }
+    assert_eq!(
+        written(
+            dir.path(),
+            "version = 1
+[general]
+session_tab_group_naming = \"somethingelse\"
+"
+        )
+        .session_tab_group_naming,
+        TabGroupNaming::FolderName,
+        "a name not known shows the folder name"
+    );
+    settings.session_tab_group_naming = TabGroupNaming::FullPath;
+    settings.reset_all();
+    assert_eq!(
+        settings.session_tab_group_naming,
+        TabGroupNaming::FullPath,
+        "a view choice of the tab menu, kept by a reset as the grouping is"
+    );
+}
+
+#[test]
 fn the_gateway_badge_is_shown_until_hidden_and_an_older_file_shows_it() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join(SETTINGS_FILE_NAME);

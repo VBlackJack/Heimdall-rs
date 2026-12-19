@@ -85,6 +85,10 @@ struct ProfileFile {
     /// A folder's colour by its path, the colour by name; one not known is left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     folder_color: BTreeMap<String, String>,
+    /// The name a folder carries on the session tab strip, by its path, as the C#
+    /// `GroupDefaultsDto.TabGroupName`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    folder_tab_name: BTreeMap<String, String>,
     /// What a folder gives the sessions put in it, by its path.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     folder_default: BTreeMap<String, DefaultsEntry>,
@@ -249,6 +253,9 @@ pub struct ProfileStore {
     metadata: BTreeMap<ProfileId, ProfileMetadata>,
     /// The colours given to folders, by normalised path, as the C# group colour.
     folder_colors: BTreeMap<String, FolderColor>,
+    /// The names given to folders for the session tab strip, by normalised path, kept as
+    /// stored: a label only, never inherited by the folders inside.
+    folder_tab_names: BTreeMap<String, String>,
     /// What folders give the sessions put in them, by normalised path, as the C#
     /// `GroupDefaultsDto`; none empty.
     folder_defaults: BTreeMap<String, FolderDefaults>,
@@ -314,6 +321,7 @@ impl ProfileStore {
             favorites: Vec::new(),
             metadata: BTreeMap::new(),
             folder_colors: BTreeMap::new(),
+            folder_tab_names: BTreeMap::new(),
             folder_defaults: BTreeMap::new(),
             citrix_ica_approved: BTreeMap::new(),
             on_disk: OnDisk::Unknown,
@@ -394,6 +402,15 @@ impl ProfileStore {
                     let path = folder::normal(path);
                     let color = FolderColor::named(name)?;
                     (!path.is_empty()).then_some((path, color))
+                })
+                .collect(),
+            folder_tab_names: file
+                .folder_tab_name
+                .iter()
+                .filter_map(|(path, name)| {
+                    let path = folder::normal(path);
+                    let name = name.trim();
+                    (!path.is_empty() && !name.is_empty()).then(|| (path, name.to_owned()))
                 })
                 .collect(),
             folder_defaults: file
@@ -1093,6 +1110,18 @@ impl ProfileStore {
                 }
             })
             .collect();
+        // And the names they carry on the tabs.
+        let names = std::mem::take(&mut self.folder_tab_names);
+        self.folder_tab_names = names
+            .into_iter()
+            .map(|(named, name)| {
+                if folder::is_within(&named, &path) {
+                    (folder::relabel(&named, &path, to), name)
+                } else {
+                    (named, name)
+                }
+            })
+            .collect();
         // So do their defaults, as `FolderRenameService` moves the group defaults.
         let defaults = std::mem::take(&mut self.folder_defaults);
         self.folder_defaults = defaults
@@ -1358,6 +1387,8 @@ impl ProfileStore {
         self.folders.retain(|kept| !folder::is_within(kept, path));
         self.folder_colors
             .retain(|colored, _| !folder::is_within(colored, path));
+        self.folder_tab_names
+            .retain(|named, _| !folder::is_within(named, path));
         // And their defaults, as `FolderDeletionService` removes the group defaults.
         self.folder_defaults
             .retain(|named, _| !folder::is_within(named, path));
@@ -1403,6 +1434,46 @@ impl ProfileStore {
             Some(color) => self.folder_colors.insert(path, color),
             None => self.folder_colors.remove(&path),
         };
+        Ok(())
+    }
+
+    /// The name folder `path` carries on the session tab strip, as stored; `None` when it has
+    /// none. Its own only: the folders inside it do not inherit it. Paths compare without case,
+    /// as the tree's do.
+    #[must_use]
+    pub fn folder_tab_name(&self, path: &str) -> Option<&str> {
+        self.folder_tab_names
+            .iter()
+            .find(|(named, _)| folder::same_folder(named, path))
+            .map(|(_, name)| name.as_str())
+    }
+
+    /// Gives folder `path` the name `name` on the session tab strip, or takes it away for
+    /// `None`. The name is stored as given: the caller checks what may be typed. Taking away a
+    /// name the folder never had writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`FolderError::Missing`] for no such folder.
+    pub fn set_folder_tab_name(
+        &mut self,
+        path: &str,
+        name: Option<&str>,
+    ) -> Result<(), FolderError> {
+        let path = folder::normal(path);
+        let Some(held) = self
+            .folder_paths()
+            .into_iter()
+            .find(|held| folder::same_folder(held, &path))
+        else {
+            return Err(FolderError::Missing);
+        };
+        // Whatever case an older spelling of the path was filed under goes with it.
+        self.folder_tab_names
+            .retain(|named, _| !folder::same_folder(named, &held));
+        if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+            self.folder_tab_names.insert(held, name.to_owned());
+        }
         Ok(())
     }
 
@@ -1626,6 +1697,7 @@ impl ProfileStore {
                 .iter()
                 .map(|(path, color)| (path.clone(), color.name().to_owned()))
                 .collect(),
+            folder_tab_name: self.folder_tab_names.clone(),
             folder_default: self
                 .folder_defaults
                 .iter()
