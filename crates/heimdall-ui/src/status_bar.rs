@@ -182,6 +182,7 @@ fn files_notice(notice: &Notice) -> String {
             )
         }
         Notice::MoveUndone => fl!("ui-status-move-undone"),
+        Notice::SortUndone => fl!("ui-status-sort-undone"),
         Notice::ListingCancelled => fl!("ui-status-listing-cancelled"),
         Notice::ListingInProgress => fl!("ui-status-listing-in-progress"),
         Notice::SftpAutoOpenFailed(error) => fl!(
@@ -429,6 +430,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::PropertiesEditDiscarded(_)
             | Notice::PropertiesEditProtocolChanged(_)
             | Notice::MoveUndone
+            | Notice::SortUndone
             | Notice::ListingCancelled
             | Notice::ListingInProgress
             | Notice::SftpAutoOpenFailed(_)

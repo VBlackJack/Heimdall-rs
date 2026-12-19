@@ -355,6 +355,8 @@ pub enum Notice {
     PropertiesEditProtocolChanged(String),
     /// The last change of the tree's organization was undone.
     MoveUndone,
+    /// The last "Sort A to Z" of a folder was undone.
+    SortUndone,
     /// The last change could not be undone: what it changed has changed since.
     UndoConflict,
     /// No move made by a drop is there to undo.
