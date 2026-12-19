@@ -13570,6 +13570,29 @@ fn close_tool_dialog(name: &str) -> Element<'_, Message> {
     )
 }
 
+/// "Save changes to X?" when the selection leaves the properties panel's typed changes, as the
+/// C# `PropertiesEditUnsavedMessage`: Discard, then Save. Enter and Escape answer Save, the
+/// answer that loses nothing, so Save is the main button and there is no Cancel.
+fn properties_unsaved_dialog(name: &str) -> Element<'_, Message> {
+    dialog_parts::message(
+        Severity::Warning,
+        fl!("ui-properties-edit-unsaved-title"),
+        dialog_parts::body(fl!(
+            "ui-properties-edit-unsaved-message",
+            name = server_text(name)
+        )),
+        dialog_parts::buttons([
+            dialog_parts::action(fl!("ui-dialog-close-tool-discard"), styles::danger).on_press(
+                Message::App(AppMessage::PropertiesEdit(
+                    heimdall_app::PropertiesEditMessage::DiscardDetached,
+                )),
+            ),
+            dialog_parts::action(fl!("ui-editor-save"), styles::primary)
+                .on_press(Message::App(AppMessage::ConfirmDialog)),
+        ]),
+    )
+}
+
 /// The dialogs about a tab: closing it or others, naming it, pasting several lines in it.
 fn tab_dialog(dialog: &Dialog) -> Element<'_, Message> {
     let (severity, title, body, action) = match dialog {
@@ -15489,6 +15512,7 @@ fn ok_button<'a>() -> iced::widget::Button<'a, Message> {
 fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<'a, Message> {
     match dialog {
         Dialog::AddTool(form) => crate::tool_picker::dialog(form),
+        Dialog::ConfirmSavePropertiesEdit { name, .. } => properties_unsaved_dialog(name),
         Dialog::SudoPassword { name, .. } => sudo_password_dialog(name, forms.sudo_password),
         Dialog::ConfirmSudoDelete { names, more, .. } => {
             files_view::sudo_delete_question(names, *more)

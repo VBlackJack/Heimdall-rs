@@ -357,6 +357,12 @@ pub enum Notice {
     /// The properties panel's form was not saved: its session's protocol changed since the
     /// edit began; the session's name, as the C# `PropertiesEditProtocolChanged`.
     PropertiesEditProtocolChanged(String),
+    /// The form's typed changes were dropped because they were not valid when the selection
+    /// moved off its session; the session's name, as the C# `PropertiesEditDiscardedInvalid`.
+    PropertiesEditDiscardedInvalid(String),
+    /// The form's typed changes were dropped because their session is gone or is not one the
+    /// form edits, as the C# `ErrorServerNotFound` says.
+    PropertiesEditSessionGone,
     /// The last change of the tree's organization was undone.
     MoveUndone,
     /// The last "Sort A to Z" of a folder was undone.

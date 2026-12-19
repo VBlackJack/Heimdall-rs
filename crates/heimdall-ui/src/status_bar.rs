@@ -181,6 +181,13 @@ fn files_notice(notice: &Notice) -> String {
                 name = server_text(name)
             )
         }
+        Notice::PropertiesEditDiscardedInvalid(name) => {
+            fl!(
+                "ui-properties-edit-discarded-invalid",
+                name = server_text(name)
+            )
+        }
+        Notice::PropertiesEditSessionGone => fl!("ui-properties-edit-session-gone"),
         Notice::MoveUndone => fl!("ui-status-move-undone"),
         Notice::SortUndone => fl!("ui-status-sort-undone"),
         Notice::ListingCancelled => fl!("ui-status-listing-cancelled"),
@@ -429,6 +436,8 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::FolderSorted(_)
             | Notice::PropertiesEditDiscarded(_)
             | Notice::PropertiesEditProtocolChanged(_)
+            | Notice::PropertiesEditDiscardedInvalid(_)
+            | Notice::PropertiesEditSessionGone
             | Notice::MoveUndone
             | Notice::SortUndone
             | Notice::ListingCancelled

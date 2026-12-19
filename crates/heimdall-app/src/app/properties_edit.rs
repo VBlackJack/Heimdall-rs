@@ -28,7 +28,7 @@
 use heimdall_core::profile::ProfileId;
 
 use super::tree::ProfileKind;
-use super::{App, Notice};
+use super::{App, Dialog, Notice};
 use crate::profile_draft::{DraftError, ProfileDraft, ProfileField};
 
 /// One of the five fields the panel edits.
@@ -219,6 +219,9 @@ pub enum PropertiesEditMessage {
     Save,
     /// Leave the form, dropping what was typed.
     Cancel,
+    /// The "Unsaved changes" question's Discard: the edit kept aside is dropped. Save is the
+    /// dialog's own confirm, which Enter and Escape give too.
+    DiscardDetached,
 }
 
 impl App {
@@ -247,6 +250,11 @@ impl App {
             }
             PropertiesEditMessage::Save => self.save_properties_edit(),
             PropertiesEditMessage::Cancel => self.properties_edit = None,
+            PropertiesEditMessage::DiscardDetached => {
+                if matches!(self.dialog, Some(Dialog::ConfirmSavePropertiesEdit { .. })) {
+                    self.dialog = None;
+                }
+            }
         }
     }
 
@@ -297,17 +305,22 @@ impl App {
         Some(draft)
     }
 
+    /// What the profile form's rules say of `edit`'s typed values, none when they pass.
+    fn judged(&self, edit: &PropertiesEdit) -> Option<DraftError> {
+        self.merged_draft(edit, false).and_then(|draft| {
+            draft
+                .to_saved(edit.id.clone())
+                .and_then(|_| draft.metadata().map(|_| ()))
+                .err()
+        })
+    }
+
     /// Runs the profile form's rules on what is typed, and keeps the first refusal.
     fn judge_properties_edit(&mut self) {
         let Some(edit) = self.properties_edit.as_deref().cloned() else {
             return;
         };
-        let error = self.merged_draft(&edit, false).and_then(|draft| {
-            draft
-                .to_saved(edit.id.clone())
-                .and_then(|_| draft.metadata().map(|_| ()))
-                .err()
-        });
+        let error = self.judged(&edit);
         if let Some(edit) = self.properties_edit.as_mut() {
             edit.error = error;
         }
@@ -318,34 +331,61 @@ impl App {
         let Some(edit) = self.properties_edit.as_deref().cloned() else {
             return;
         };
-        if !edit.can_save() {
-            return;
-        }
-        let Some(summary) = self.profile_summary(&edit.id) else {
-            self.properties_edit = None;
-            return;
-        };
-        // The protocol the edit began with: a profile that became another since is not
-        // written over, as the C# says.
-        if summary.kind != edit.kind {
-            self.properties_edit = None;
-            self.tell(Notice::PropertiesEditProtocolChanged(summary.name));
-            return;
-        }
-        let Some(draft) = self.merged_draft(&edit, true) else {
-            self.properties_edit = None;
-            return;
-        };
-        // The form's own save: the same refusals, the same approvals, the same write.
-        self.save_profile(draft, None, None);
-        // A refusal or a failed write opens its dialog and the form stays for another try.
-        if self.dialog.is_none() {
+        if self.write_properties_edit(&edit) {
             self.properties_edit = None;
         }
     }
 
-    /// Drops the edit once the selection has moved off its session, or the session is gone;
-    /// what was typed is said as discarded.
+    /// Writes `edit` through the form's own save. True when the edit is finished with, false
+    /// when it stays open for another try: it cannot be saved yet, or the save opened a
+    /// dialog.
+    fn write_properties_edit(&mut self, edit: &PropertiesEdit) -> bool {
+        if !edit.can_save() {
+            return false;
+        }
+        let Some(summary) = self.profile_summary(&edit.id) else {
+            return true;
+        };
+        // The protocol the edit began with: a profile that became another since is not
+        // written over, as the C# says.
+        if summary.kind != edit.kind {
+            self.tell(Notice::PropertiesEditProtocolChanged(summary.name));
+            return true;
+        }
+        let Some(draft) = self.merged_draft(edit, true) else {
+            return true;
+        };
+        // The form's own save: the same refusals, the same approvals, the same write.
+        self.save_profile(draft, None, None);
+        // A refusal or a failed write opens its dialog and the form stays for another try.
+        self.dialog.is_none()
+    }
+
+    /// Answers "Save changes to X?" with Save: the edit kept aside is written for ITS
+    /// session, whatever the panel shows now, through the same save as the panel's button.
+    pub(super) fn save_detached_properties_edit(&mut self, mut edit: PropertiesEdit) {
+        edit.error = self.judged(&edit);
+        if !edit.can_save() {
+            // What changed in the profile since the question was asked made the edit invalid.
+            let name = self.edit_name(&edit);
+            self.tell(Notice::PropertiesEditDiscardedInvalid(name));
+            return;
+        }
+        self.write_properties_edit(&edit);
+    }
+
+    /// The name `edit`'s session shows now, or the one it had when the edit began.
+    fn edit_name(&self, edit: &PropertiesEdit) -> String {
+        self.profile_summary(&edit.id)
+            .map_or_else(|| edit.original.name.clone(), |summary| summary.name)
+    }
+
+    /// Deals with the edit once the selection has moved off its session, or the session is
+    /// gone, as the C# `ResolvePropertiesEditOnSelectionChange`. A search or a fold hiding the
+    /// row never clears the selection here, so the edit simply waits with it. Otherwise: nothing
+    /// typed goes silently; typed but not valid, or the session gone or not one the form edits,
+    /// is dropped and said; typed and valid asks whether to save, and the edit waits aside in
+    /// the question while the panel shows the new selection.
     pub(super) fn sync_properties_edit(&mut self) {
         let Some(edit) = self.properties_edit.as_ref() else {
             return;
@@ -356,13 +396,33 @@ impl App {
         if still_selected {
             return;
         }
-        let changed = edit.changed();
-        let name = self
-            .profile_summary(&edit.id)
-            .map_or_else(|| edit.original.name.clone(), |summary| summary.name);
-        self.properties_edit = None;
-        if changed {
-            self.tell(Notice::PropertiesEditDiscarded(name));
+        let Some(mut edit) = self.properties_edit.take().map(|edit| *edit) else {
+            return;
+        };
+        if !edit.changed() {
+            return;
         }
+        let name = self.edit_name(&edit);
+        edit.error = self.judged(&edit);
+        if edit.error.is_some() {
+            self.tell(Notice::PropertiesEditDiscardedInvalid(name));
+            return;
+        }
+        let editable = self
+            .profile_summary(&edit.id)
+            .is_some_and(|summary| summary.kind != ProfileKind::Tool);
+        if !editable {
+            self.tell(Notice::PropertiesEditSessionGone);
+            return;
+        }
+        if self.dialog.is_some() {
+            // Another question is open and must not be replaced: the old way, said.
+            self.tell(Notice::PropertiesEditDiscarded(name));
+            return;
+        }
+        self.dialog = Some(Dialog::ConfirmSavePropertiesEdit {
+            edit: Box::new(edit),
+            name,
+        });
     }
 }
