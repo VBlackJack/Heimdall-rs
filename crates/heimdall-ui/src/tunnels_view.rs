@@ -18,6 +18,7 @@
 //! question about a gateway's unknown key on the way, the panel listing them under the
 //! sessions, and what the status bar says of them.
 
+use heimdall_app::session_forward::{ForwardSpec, SessionForwardRow};
 use heimdall_app::tunnel::{
     LOCAL_PORT_MIN, PORT_MAX, REMOTE_PORT_MIN, SessionRoute, Tunnel, TunnelField, TunnelForm,
     TunnelId, TunnelProblem, TunnelStatus,
@@ -25,7 +26,7 @@ use heimdall_app::tunnel::{
 use heimdall_app::tunnel::{
     RECONNECT_BASE_DELAY, RECONNECT_MAX_ATTEMPTS, RECONNECT_MAX_DELAY, ReconnectStop,
 };
-use heimdall_app::{Message as AppMessage, Notice, TunnelMessage, server_text};
+use heimdall_app::{ForwardMessage, Message as AppMessage, Notice, TunnelMessage, server_text};
 use heimdall_core::profile::{ProfileId, SshGateway, display_address};
 use iced::widget::{
     Column, button, checkbox, column, container, mouse_area, pick_list, row, rule, space, text,
@@ -302,7 +303,7 @@ pub fn panel<'a>(tunnels: &'a [Tunnel], routes: &[SessionRoute]) -> Element<'a, 
     ]
     .spacing(spacing::SM)
     .align_y(Alignment::Center);
-    let body = rows(tunnels, routes, Place::Panel);
+    let body = rows(tunnels, routes, &[], Place::Panel);
     container(
         column![header, columns(false), rule::horizontal(1), body]
             .spacing(spacing::XS)
@@ -321,6 +322,7 @@ pub fn panel<'a>(tunnels: &'a [Tunnel], routes: &[SessionRoute]) -> Element<'a, 
 pub fn page<'a>(
     tunnels: &'a [Tunnel],
     routes: &[SessionRoute],
+    forwards: &[SessionForwardRow],
     selected: Option<TunnelId>,
 ) -> Element<'a, Message> {
     // As the C# page header (`MainWindow.xaml:2424-2450`): a 15 px semi-bold title, the buttons
@@ -361,7 +363,7 @@ pub fn page<'a>(
     };
     // The column titles and their line are always there, as the C# grid's, over the rows or
     // over the empty state's card.
-    let content: Element<'a, Message> = if page_is_empty(tunnels, routes) {
+    let content: Element<'a, Message> = if page_is_empty(tunnels, routes, forwards) {
         // As the C# page (`5b97e7b7`): the shared card, the gateways link as its hint, New as
         // its action.
         column![
@@ -384,7 +386,7 @@ pub fn page<'a>(
         .height(Length::Fill)
         .into()
     } else {
-        let body = rows(tunnels, routes, Place::Page { selected });
+        let body = rows(tunnels, routes, forwards, Place::Page { selected });
         // As the C# page's link under the grid.
         column![header, columns(true), rule::horizontal(1), body, manage()]
             .spacing(spacing::SM)
@@ -399,11 +401,15 @@ pub fn page<'a>(
         .into()
 }
 
-/// Whether the Tunnels page has nothing to list: no tunnel opened by hand and no session
-/// route, which the page lists under its own title.
+/// Whether the Tunnels page has nothing to list: no tunnel opened by hand, no session route
+/// and no live port forward of a session, which the page lists under their own titles.
 #[must_use]
-pub fn page_is_empty(tunnels: &[Tunnel], routes: &[SessionRoute]) -> bool {
-    tunnels.is_empty() && routes.is_empty()
+pub fn page_is_empty(
+    tunnels: &[Tunnel],
+    routes: &[SessionRoute],
+    forwards: &[SessionForwardRow],
+) -> bool {
+    tunnels.is_empty() && routes.is_empty() && forwards.is_empty()
 }
 
 /// Width of the "Started" column, as the C# grid's.
@@ -473,7 +479,12 @@ fn text_cell<'a>(value: String, width: impl Into<Length>) -> Element<'a, Message
 
 /// The tunnels opened by hand, then the sessions' routes under their own title: what Close
 /// All closes kept apart from what it leaves.
-fn rows<'a>(tunnels: &'a [Tunnel], routes: &[SessionRoute], place: Place) -> Element<'a, Message> {
+fn rows<'a>(
+    tunnels: &'a [Tunnel],
+    routes: &[SessionRoute],
+    forwards: &[SessionForwardRow],
+    place: Place,
+) -> Element<'a, Message> {
     let started = place.started();
     let size = if started {
         None
@@ -495,6 +506,13 @@ fn rows<'a>(tunnels: &'a [Tunnel], routes: &[SessionRoute], place: Place) -> Ele
     if !routes.is_empty() {
         list = list.push(note(fl!("ui-tunnels-session-routes", count = routes.len())));
         list = list.extend(routes.iter().map(|route| route_row(route, started)));
+    }
+    if !forwards.is_empty() {
+        list = list.push(note(fl!(
+            "ui-forward-tunnels-title",
+            count = forwards.len()
+        )));
+        list = list.extend(forwards.iter().map(|entry| forward_row(entry, started)));
     }
     styles::scroll(list).height(Length::Fill).into()
 }
@@ -536,6 +554,64 @@ fn route_row(route: &SessionRoute, started: bool) -> Element<'static, Message> {
         .on_press(Message::App(AppMessage::SelectTab(route.tab)))
         .interaction(iced::mouse::Interaction::Pointer)
         .into()
+}
+
+/// A live port forward of a session, as the C# session-bound row: its health dot, the tab
+/// that carries it, its kind, the port it listens on, its target, and the button that closes
+/// it in its tab; nothing to start, stop or edit.
+fn forward_row(entry: &SessionForwardRow, started: bool) -> Element<'static, Message> {
+    let (kind, host, remote_port) = match &entry.spec {
+        ForwardSpec::Local {
+            remote_host,
+            remote_port,
+            ..
+        } => (
+            fl!("ui-forward-kind-local"),
+            server_text(remote_host),
+            remote_port.to_string(),
+        ),
+        _ => (fl!("ui-forward-kind-socks"), String::new(), String::new()),
+    };
+    let port = entry.spec.local_port();
+    let local = said_whole(
+        cell(port.to_string()).width(LOCAL_WIDTH),
+        format!("{}:{port}", crate::forwards_view::LOOPBACK),
+    );
+    let label = entry.label.as_deref().map(server_text).unwrap_or_default();
+    let kind = if label.is_empty() {
+        kind
+    } else {
+        format!("{kind} {label}")
+    };
+    row![
+        status_dot(TunnelStatus::Active),
+        text_cell(server_text(&entry.title), Length::Fill),
+        text_cell(kind, LABEL_WIDTH),
+        local,
+        text_cell(host, Length::Fill),
+        cell(remote_port).width(PORT_WIDTH),
+    ]
+    .push(started.then(|| space().width(STATE_WIDTH)))
+    .push(space().width(CONNECTIONS_WIDTH))
+    .push(started.then(|| space().width(STARTED_WIDTH)))
+    .push(
+        styles::tip(
+            button(text(fl!("ui-tab-close-button")).size(font_size::CAPTION))
+                .style(styles::subtle)
+                .width(CLOSE_WIDTH)
+                .on_press(Message::App(AppMessage::Forward(ForwardMessage::Remove {
+                    tab: entry.tab,
+                    id: entry.id,
+                }))),
+            text(fl!("ui-forward-close-tooltip")).size(font_size::CAPTION),
+            tooltip::Position::Left,
+        )
+        .padding(styles::TOOLTIP_PADDING)
+        .style(styles::tooltip),
+    )
+    .spacing(spacing::SM)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// The column titles, as the C# grid's; `started` on the page, which has the room.
@@ -724,6 +800,8 @@ pub fn notice_text(notice: &Notice) -> Option<String> {
             ReconnectStop::NeedsSignIn => fl!("ui-tunnel-reconnect-needs-sign-in", port = (*port)),
         },
         Notice::PortCopied(port) => fl!("ui-tunnel-port-copied", port = (*port)),
+        Notice::SessionForwardOpened(port) => fl!("ui-forward-status-opened", port = (*port)),
+        Notice::SessionForwardClosed(port) => fl!("ui-forward-status-closed", port = (*port)),
         _ => return None,
     })
 }

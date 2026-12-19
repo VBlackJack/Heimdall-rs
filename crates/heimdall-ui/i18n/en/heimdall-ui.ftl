@@ -2060,6 +2060,11 @@ ui-forward-problem-host = Enter a valid remote hostname or IP address.
 ui-forward-problem-port-in-use = Local port { $port } is already used by a forward of this session.
 ui-forward-problem-not-connected = SSH session is not connected.
 ui-forward-failed = Port forward failed: { $reason }
+ui-forward-tunnels-title = Session port forwards ({ $count })
+ui-forward-kind-local = -L
+ui-forward-kind-socks = -D
+ui-forward-status-opened = Session port forward active on port { $port }
+ui-forward-status-closed = Session port forward closed (port { $port })
 
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = SSH key file not found: { $path }

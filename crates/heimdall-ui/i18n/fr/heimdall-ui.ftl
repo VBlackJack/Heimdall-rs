@@ -1885,6 +1885,11 @@ ui-forward-problem-host = Saisissez un nom d'hôte ou une adresse IP distante va
 ui-forward-problem-port-in-use = Le port local { $port } est déjà utilisé par une redirection de cette session.
 ui-forward-problem-not-connected = La session SSH n'est pas connectée.
 ui-forward-failed = Échec de la redirection de port : { $reason }
+ui-forward-tunnels-title = Redirections de port de session ({ $count })
+ui-forward-kind-local = -L
+ui-forward-kind-socks = -D
+ui-forward-status-opened = Redirection de port active sur le port { $port }
+ui-forward-status-closed = Redirection de port fermée (port { $port })
 
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = Fichier de clé SSH introuvable : { $path }

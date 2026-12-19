@@ -509,3 +509,72 @@ async fn a_session_that_ends_in_the_tab_closes_its_forwards_and_a_new_one_starts
         .expect("in time");
     assert!(end.is_none(), "{end:?}");
 }
+
+#[tokio::test]
+async fn the_tunnels_page_lists_the_live_forwards_closes_them_and_says_so() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    assert!(app.session_forward_rows().is_empty());
+    let local = free_port().await;
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, &local.to_string())],
+    );
+    let (id, mut events) = add(&mut app, tab);
+    // Opening: not listed yet, nothing said.
+    assert!(app.session_forward_rows().is_empty());
+    let event = next(&mut events).await;
+    listening(event.clone());
+    app.update(Message::Forward(ForwardMessage::Event { tab, id, event }));
+    assert_eq!(
+        app.notice(),
+        Some(&heimdall_app::Notice::SessionForwardOpened(local))
+    );
+    let rows = app.session_forward_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tab, tab);
+    assert_eq!(rows[0].id, id);
+    assert_eq!(rows[0].spec.local_port(), local);
+    assert_eq!(rows[0].title, app.tab(tab).expect("tab").display_title());
+
+    // Closed from the page: the same message as the panel's button.
+    app.update(Message::Forward(ForwardMessage::Remove { tab, id }));
+    assert!(app.tab(tab).expect("tab").forwards.entries.is_empty());
+    assert!(app.session_forward_rows().is_empty());
+    assert_eq!(
+        app.notice(),
+        Some(&heimdall_app::Notice::SessionForwardClosed(local))
+    );
+}
+
+#[tokio::test]
+async fn the_forwards_of_a_tab_go_from_the_tunnels_page_with_the_tab() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    let local = free_port().await;
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, &local.to_string())],
+    );
+    let (id, mut events) = add(&mut app, tab);
+    let event = next(&mut events).await;
+    app.update(Message::Forward(ForwardMessage::Event { tab, id, event }));
+    assert_eq!(app.session_forward_rows().len(), 1);
+
+    app.update(Message::RequestCloseTab(tab));
+    app.update(Message::ConfirmDialog);
+    assert!(app.tab(tab).is_none());
+    assert!(app.session_forward_rows().is_empty());
+}

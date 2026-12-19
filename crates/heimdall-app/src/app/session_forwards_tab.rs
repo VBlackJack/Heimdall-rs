@@ -18,10 +18,11 @@
 //! user's word, a forward added over the session's own connection, each removed on its own,
 //! all closed with the session.
 
-use super::{App, Effect};
+use super::{App, Effect, Notice};
 use crate::ids::TabId;
 use crate::session_forward::{
     ForwardEvent, ForwardFailure, ForwardField, ForwardId, ForwardMode, ForwardProblem,
+    ForwardState, SessionForwardRow,
 };
 
 /// What the user does with the forwards of a tab, and what a forward reports.
@@ -92,18 +93,66 @@ impl App {
             }
             ForwardMessage::Add(tab) => self.add_forward(tab),
             ForwardMessage::Remove { tab, id } => {
-                if let Some(found) = self.tab_mut(tab) {
-                    found.forwards.remove(id);
-                }
+                self.close_forward(tab, id);
                 Vec::new()
             }
             ForwardMessage::Event { tab, id, event } => {
-                if let Some(found) = self.tab_mut(tab) {
-                    found.forwards.apply(id, event);
+                let opened = matches!(event, ForwardEvent::Listening(_));
+                let port = self.forward_port(tab, id);
+                let still_listed = self
+                    .tab_mut(tab)
+                    .is_some_and(|found| found.forwards.apply(id, event));
+                // As the C# `HotForwardStatusAdded`, once the forward holds its port.
+                if let (true, true, Some(port)) = (opened, still_listed, port) {
+                    self.tell(Notice::SessionForwardOpened(port));
                 }
                 Vec::new()
             }
         }
+    }
+
+    /// The local port of forward `id` of `tab`, while it is listed.
+    fn forward_port(&self, tab: TabId, id: ForwardId) -> Option<u16> {
+        self.tab(tab)?
+            .forwards
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.spec.local_port())
+    }
+
+    /// Closes forward `id` of `tab` and says so, as the C# `HotForwardStatusRemoved`: the
+    /// panel's button and the Tunnels page's both come here.
+    fn close_forward(&mut self, tab: TabId, id: ForwardId) {
+        let port = self.forward_port(tab, id);
+        let closed = self
+            .tab_mut(tab)
+            .is_some_and(|found| found.forwards.remove(id));
+        if let (true, Some(port)) = (closed, port) {
+            self.tell(Notice::SessionForwardClosed(port));
+        }
+    }
+
+    /// The live forwards of every open shell tab, in the tabs' order: the rows the Tunnels
+    /// page lists beside the tunnels opened by hand. They go with their tab.
+    #[must_use]
+    pub fn session_forward_rows(&self) -> Vec<SessionForwardRow> {
+        self.tabs
+            .iter()
+            .flat_map(|tab| {
+                tab.forwards
+                    .entries
+                    .iter()
+                    .filter(|entry| matches!(entry.state, ForwardState::Listening(_)))
+                    .map(|entry| SessionForwardRow {
+                        tab: tab.id,
+                        title: tab.display_title().to_owned(),
+                        id: entry.id,
+                        spec: entry.spec.clone(),
+                        label: entry.label.clone(),
+                    })
+            })
+            .collect()
     }
 
     /// Adds the forward the form of `tab` asks for, or says what refuses it.
