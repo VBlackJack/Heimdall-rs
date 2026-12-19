@@ -153,6 +153,10 @@ pub enum Notice {
         /// Why.
         reason: crate::tunnel::ReconnectStop,
     },
+    /// A forward of a session listens on this local port, as the C# `HotForwardStatusAdded`.
+    SessionForwardOpened(u16),
+    /// A forward of a session on this local port was closed, as the C# `HotForwardStatusRemoved`.
+    SessionForwardClosed(u16),
     /// A size typed in "Custom resolution" was not one.
     ResolutionInvalid,
     /// The session's size was kept as its profile's own.

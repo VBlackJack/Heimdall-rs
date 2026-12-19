@@ -6660,6 +6660,7 @@ impl Shell {
             Page::Tunnels => crate::tunnels_view::page(
                 &self.app.tunnels,
                 &self.app.session_routes(),
+                &self.app.session_forward_rows(),
                 self.app.selected_tunnel(),
             ),
             Page::Tools => crate::tools::catalog::page(&self.app, &self.tools_search),

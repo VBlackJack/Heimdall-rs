@@ -226,6 +226,12 @@ fn port(text: &str) -> Option<u16> {
 pub struct ForwardId(u64);
 
 impl ForwardId {
+    /// The identifier with this raw value, to name a forward in a row built elsewhere.
+    #[must_use]
+    pub fn new(value: u64) -> Self {
+        Self(value)
+    }
+
     /// The raw value, for logs.
     #[must_use]
     pub fn value(self) -> u64 {
@@ -258,6 +264,22 @@ pub struct SessionForward {
     /// The fields as typed when it was added, put back in the form if it cannot be opened,
     /// so one value can be fixed instead of all typed again.
     typed: TypedFields,
+}
+
+/// A live forward of an open shell tab, as the Tunnels page lists it beside the tunnels
+/// opened by hand: the C# session-bound rows, which only offer to close.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionForwardRow {
+    /// The tab whose session carries it.
+    pub tab: crate::ids::TabId,
+    /// The tab's title.
+    pub title: String,
+    /// The forward in that tab.
+    pub id: ForwardId,
+    /// What it does.
+    pub spec: ForwardSpec,
+    /// The name the user gave it.
+    pub label: Option<String>,
 }
 
 /// The fields of the form that adding a forward empties.

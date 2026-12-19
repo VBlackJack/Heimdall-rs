@@ -39,7 +39,7 @@ const PANEL_WIDTH: f32 = 300.0;
 
 /// The address every forward listens on, said beside its port: the loopback address, as the
 /// C# restricts every hot forward to it.
-const LOOPBACK: &str = "127.0.0.1";
+pub(crate) const LOOPBACK: &str = "127.0.0.1";
 
 fn forward(message: ForwardMessage) -> Message {
     Message::App(AppMessage::Forward(message))

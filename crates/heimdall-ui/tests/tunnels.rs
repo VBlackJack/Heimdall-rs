@@ -452,3 +452,115 @@ fn a_row_of_the_tunnels_page_is_selected_by_a_click_and_closed_by_close_selected
     ui.find("Tunnel on port 9443 closed.")
         .expect("the C# status line");
 }
+
+/// A session forward of the tab shown: a -L to `db:5432` on 8080, and a -D on 1080.
+fn forward_rows(shell: &mut Shell) -> Vec<heimdall_app::session_forward::SessionForwardRow> {
+    use heimdall_app::session_forward::{ForwardId, ForwardSpec, SessionForwardRow};
+
+    let _ = shell.update(Message::App(AppMessage::ConnectProfile(ProfileId::new(
+        "inner",
+    ))));
+    let tab = shell.app().active.expect("a tab");
+    let title = shell
+        .app()
+        .tab(tab)
+        .expect("tab")
+        .display_title()
+        .to_owned();
+    vec![
+        SessionForwardRow {
+            tab,
+            title: title.clone(),
+            id: ForwardId::new(1),
+            spec: ForwardSpec::Local {
+                local_port: 8080,
+                remote_host: "db.lab".to_owned(),
+                remote_port: 5432,
+            },
+            label: None,
+        },
+        SessionForwardRow {
+            tab,
+            title,
+            id: ForwardId::new(2),
+            spec: ForwardSpec::Socks { local_port: 1080 },
+            label: None,
+        },
+    ]
+}
+
+#[test]
+fn the_tunnels_page_lists_the_forwards_of_sessions_with_their_tab_and_a_close_button() {
+    use heimdall_app::ForwardMessage;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let profiles_file = dir.path().join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge([heimdall_core::profile::SshProfile {
+        id: ProfileId::new("inner"),
+        name: "Inner".to_owned(),
+        group: None,
+        host: "inner.lab".to_owned(),
+        port: 22,
+        username: Some("admin".to_owned()),
+        key_path: None,
+        gateway: None,
+        local_tunnel_port: None,
+        vault_entry: None,
+        forwards: heimdall_core::profile::Forwards::default(),
+        post_connect: heimdall_core::post_connect::PostConnect::default(),
+        forward_agent: false,
+        compression: false,
+        sftp: false,
+        legacy_algorithms: false,
+        session_logging: None,
+        ssh_mode: heimdall_core::profile::SshMode::Embedded,
+        x11_forwarding: false,
+        remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
+    store.save().expect("save");
+    let mut shell = shell(dir.path(), Vec::new());
+    let rows = forward_rows(&mut shell);
+    assert!(!heimdall_ui::tunnels_view::page_is_empty(&[], &[], &rows));
+    assert!(heimdall_ui::tunnels_view::page_is_empty(&[], &[], &[]));
+    let settings = Settings {
+        fonts: FONTS.iter().map(|face| (*face).into()).collect(),
+        ..Settings::default()
+    };
+    let mut ui = common::simulator(
+        settings,
+        WINDOW,
+        heimdall_ui::tunnels_view::page(&[], &[], &rows, None),
+    );
+    ui.find("Session port forwards (2)")
+        .expect("their own group");
+    ui.find("db.lab").expect("the -L target");
+    ui.find("-D").expect("the SOCKS kind");
+    ui.click("db.lab").expect("the row");
+    assert!(
+        ui.into_messages().next().is_none(),
+        "a row of a session forward is neither selected nor edited"
+    );
+
+    // The close button closes it in its tab: the message of the panel's own button.
+    let settings = Settings {
+        fonts: FONTS.iter().map(|face| (*face).into()).collect(),
+        ..Settings::default()
+    };
+    let mut ui = common::simulator(
+        settings,
+        WINDOW,
+        heimdall_ui::tunnels_view::page(&[], &[], &rows, None),
+    );
+    ui.click("\u{2715}").expect("the close button");
+    let messages: Vec<Message> = ui.into_messages().collect();
+    assert!(
+        messages.iter().any(|message| matches!(
+            message,
+            Message::App(AppMessage::Forward(ForwardMessage::Remove { tab, id }))
+                if *tab == rows[0].tab && *id == rows[0].id
+        )),
+        "{messages:?}"
+    );
+}
