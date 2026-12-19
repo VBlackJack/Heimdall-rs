@@ -498,6 +498,7 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
     ("CollapseTunnelsPanelByDefault", "false"),
     ("ShowGatewayBadge", "false"),
     ("GroupSessionTabsByFolder", "true"),
+    ("SessionTabGroupNaming", r#""FullPath""#),
     ("UseExternalCredentialProvider", "true"),
     ("CredentialProviderType", "1"),
     ("CredentialProviderCommand", r#""pass show {Title}""#),

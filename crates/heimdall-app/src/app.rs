@@ -154,6 +154,7 @@ mod shell_directory;
 pub mod split;
 mod status;
 mod tab_folders;
+pub mod tab_group_labels;
 mod tab_menu;
 mod telnet_tab;
 mod tool_entry;
@@ -247,7 +248,7 @@ pub use share::{ShareMessage, ShareStatus};
 pub use status::{
     ANNOUNCEMENTS_KEPT, Announced, Announcement, Notice, SessionState, SessionStatus,
 };
-pub use tab_menu::{TabGroup, TabMenuMessage, folder_label};
+pub use tab_menu::{TabFolderLabel, TabGroup, TabMenuMessage, folder_label};
 pub use tool_entry::{ToolEntryEdit, ToolEntryForm};
 pub use tools::ToolsMessage;
 pub use tree::{GatewayBadge, ProfileCopy, ProfileKind, ProfileSummary, search_folded};
@@ -3417,6 +3418,15 @@ pub enum Dialog {
         /// Why the last name was refused, until the user types again.
         error: Option<heimdall_core::folder::FolderError>,
     },
+    /// A name for a folder on the session tab strip, the one it has written in.
+    FolderTabName {
+        /// The folder.
+        path: String,
+        /// The name typed so far.
+        value: String,
+        /// Why the last name was refused, until the user types again.
+        error: Option<tab_group_labels::TabNameError>,
+    },
     /// Delete several profiles.
     ConfirmDeleteProfiles {
         /// The profiles.
@@ -5586,6 +5596,10 @@ impl App {
             }
             Some(Dialog::FolderName { naming, value, .. }) => {
                 self.confirm_folder_name(naming, value);
+                Vec::new()
+            }
+            Some(Dialog::FolderTabName { path, value, .. }) => {
+                self.confirm_folder_tab_name(path, &value);
                 Vec::new()
             }
             Some(Dialog::ConfirmDeleteProfiles { ids, .. }) => {

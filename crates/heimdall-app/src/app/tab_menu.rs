@@ -18,7 +18,15 @@
 //! second tab, the other tabs or those to the right closed at once. Reconnect, Edit and the
 //! copies send the messages the failure card and the tree already send.
 
+use std::collections::HashMap;
+
+use heimdall_core::folder;
+use heimdall_core::settings::TabGroupNaming;
+
 use super::reconnect::Reopen;
+use super::tab_group_labels::{
+    GroupLabel, GroupLabelInput, GroupNameInfo, clean_tab_name, compute_group_labels, group_key,
+};
 use super::tree::{ProfileKind, ProfileSummary};
 use super::{App, Dialog, Effect, Tab, TabProfile};
 use crate::driver::Purpose;
@@ -57,6 +65,9 @@ pub enum TabMenuMessage {
     /// Gather the tabs by the folder of their profile, or no longer, as the C# "Arrange tabs
     /// by folder" (`SessionTabContextMenuFactory.cs:286`).
     ToggleGroupByFolder,
+    /// Choose what a folder without a name of its own shows on the strip, as the C# "Name
+    /// shown for a folder" (`SessionTabContextMenuFactory.CreateTabGroupNamingMenu`).
+    GroupNaming(TabGroupNaming),
     /// Fold the folder group of a tab behind its chip, or unfold it, as the C# "Collapse this
     /// folder's tabs" and a click on the chip (`ConnectionViewModel.ToggleTabGroupCollapsed`).
     ToggleFolderFold(TabId),
@@ -79,6 +90,19 @@ pub enum TabMenuMessage {
         /// Which of the others.
         group: TabGroup,
     },
+}
+
+/// What the strip shows for a folder group, and what is said of it to someone who cannot see
+/// the strip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabFolderLabel {
+    /// The parents drawn before the folder name, then the name drawn on the chip.
+    pub label: GroupLabel,
+    /// The name the folder was given for the tabs, cleaned for display; `None` for a folder
+    /// shown under its own name.
+    pub own_name: Option<String>,
+    /// The folder's path.
+    pub path: String,
 }
 
 /// Tabs closed together from a tab's menu.
@@ -135,6 +159,10 @@ impl App {
             }
             TabMenuMessage::ToggleGroupByFolder => {
                 self.toggle_group_tabs_by_folder();
+                Vec::new()
+            }
+            TabMenuMessage::GroupNaming(naming) => {
+                self.choose_group_naming(naming);
                 Vec::new()
             }
             TabMenuMessage::ToggleFolderFold(tab) => self.toggle_folder_fold(tab),
@@ -388,6 +416,76 @@ impl App {
             self.settings.group_tabs_by_folder = !self.settings.group_tabs_by_folder;
             self.dialog = Some(Dialog::save_failed(&error));
         }
+    }
+
+    /// What a folder without a name of its own shows on the strip.
+    #[must_use]
+    pub fn tab_group_naming(&self) -> TabGroupNaming {
+        self.settings.session_tab_group_naming
+    }
+
+    /// Chooses what a folder without a name of its own shows, saved at once as the C# saves
+    /// `SessionTabGroupNaming`; choosing the one in force again writes nothing, and a choice
+    /// that cannot be saved is said and not made.
+    fn choose_group_naming(&mut self, naming: TabGroupNaming) {
+        let before = self.settings.session_tab_group_naming;
+        if before == naming {
+            return;
+        }
+        self.settings.session_tab_group_naming = naming;
+        if let Err(error) = self.settings.save(&self.settings_file) {
+            self.settings.session_tab_group_naming = before;
+            self.dialog = Some(Dialog::save_failed(&error));
+        }
+    }
+
+    /// What the strip shows for each folder group present, by [`group_key`]: the tabs of
+    /// every folder, the folders told apart as the choice of the tab menu says, a folder given
+    /// a name of its own showing it. Worked out for all the groups together, because a label
+    /// depends on the other groups there. Empty while the tabs are not gathered by folder.
+    #[must_use]
+    pub fn tab_folder_labels(&self) -> HashMap<String, TabFolderLabel> {
+        let mut seen = std::collections::HashSet::new();
+        let mut inputs = Vec::new();
+        let mut details = HashMap::new();
+        for tab in self.strip() {
+            let Some(path) = self.tab_folder(tab) else {
+                continue;
+            };
+            let key = group_key(&path);
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let own_name = clean_tab_name(self.store.folder_tab_name(&path));
+            let segments: Vec<String> = folder::parts(&path)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            inputs.push(GroupLabelInput {
+                key: path.clone(),
+                default_label: folder_label(&path).to_owned(),
+                info: Some(GroupNameInfo {
+                    own_name: own_name.clone(),
+                    segments,
+                    path: path.clone(),
+                }),
+            });
+            details.insert(key, (own_name, path));
+        }
+        compute_group_labels(&inputs, self.settings.session_tab_group_naming)
+            .into_iter()
+            .filter_map(|(key, label)| {
+                let (own_name, path) = details.remove(&key)?;
+                Some((
+                    key,
+                    TabFolderLabel {
+                        label,
+                        own_name,
+                        path,
+                    },
+                ))
+            })
+            .collect()
     }
 
     /// The folder `tab` is grouped under while the tabs are gathered by folder: the path of

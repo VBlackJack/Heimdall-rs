@@ -51,7 +51,7 @@ use crate::profile::{ColorDepth, RESOLUTION_PRESETS, RdpMode, SshMode};
 use crate::settings::{
     Accent, AgentPreference, AppTheme, BroadcastScope, ColorScheme, ExecutionPolicy, Language,
     RDP_DEFAULT_HEIGHT_DEFAULT, RDP_DEFAULT_WIDTH_DEFAULT, SFTP_COMPANION_WIDTH_DEFAULT, Settings,
-    SftpBrowser, anti_idle_interval_accepted, auto_lock_idle_minutes_accepted,
+    SftpBrowser, TabGroupNaming, anti_idle_interval_accepted, auto_lock_idle_minutes_accepted,
     default_mobaxterm_variables, file_share_port_accepted, max_sessions_accepted,
     rdp_auto_reconnect_attempts_accepted, rdp_default_resolution_accepted,
     rdp_keep_alive_interval_accepted, rdp_resize_enable_delay_accepted,
@@ -638,6 +638,13 @@ const BROADCAST_SCOPES: [(&str, BroadcastScope); 3] = [
     ("SelectedPanes", BroadcastScope::SelectedTabs),
 ];
 
+/// The names of the C# `SessionTabGroupNaming`, in its order, and their equivalent here.
+const TAB_GROUP_NAMINGS: [(&str, TabGroupNaming); 3] = [
+    ("FolderName", TabGroupNaming::FolderName),
+    ("ParentsWhenAmbiguous", TabGroupNaming::ParentsWhenAmbiguous),
+    ("FullPath", TabGroupNaming::FullPath),
+];
+
 /// Every C# preference Heimdall-rs has an equivalent of, in the order of `AppSettings`.
 #[expect(
     clippy::too_many_lines,
@@ -1133,6 +1140,16 @@ fn preferences_table() -> Vec<Preference> {
             "GroupSessionTabsByFolder",
             |value, settings| flag(value, false, &mut settings.group_tabs_by_folder),
             group_tabs_by_folder
+        ),
+        preference!(
+            "SessionTabGroupNaming",
+            |value, settings| choice(
+                value,
+                ("FolderName", true),
+                &TAB_GROUP_NAMINGS,
+                &mut settings.session_tab_group_naming
+            ),
+            session_tab_group_naming
         ),
         preference!(
             "UseExternalCredentialProvider",

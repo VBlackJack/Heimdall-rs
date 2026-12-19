@@ -106,6 +106,7 @@ pub use app::SavedCredentials;
 pub use app::SessionLoadNotice;
 pub use app::SettingsTransferMessage;
 pub use app::split;
+pub use app::tab_group_labels;
 pub use app::{ANNOUNCEMENTS_KEPT, Announced, Announcement};
 pub use app::{
     AgentChip, App, AppConfig, BroadcastConfirmation, BroadcastMessage, BulkField,
@@ -125,12 +126,13 @@ pub use app::{
     RecoveredRow, ResolutionChoice, RestoreDialog, RestoreRow, Retry, ScriptConfirmation,
     SelectionMessage, SendConfirmation, SendTarget, SentCommand, SessionState, SessionStatus,
     SessionsCounts, SessionsMessage, SessionsPreview, SessionsRow, SessionsSource, SettingsMessage,
-    ShareMessage, ShareStatus, SudoAction, SystemCredentials, Tab, TabGroup, TabMenuMessage,
-    TabProfile, ToolWords, TreeFilter, TreeRow, TrustedKey, TrustedKeys, TrustedKeysMessage,
-    TunnelMessage, UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus, VAULT_FILE_NAME, VaultDialog,
-    VaultHelloCard, VaultHelloMessage, VaultHelloStatus, VaultJob, VaultMode, VaultProblem,
-    VaultStatus, VaultTicket, WHEEL_LINES, bulk_password_refusal, folder_label, local_date_time,
-    master_password_problem, open_vault, search_folded, should_auto_lock,
+    ShareMessage, ShareStatus, SudoAction, SystemCredentials, Tab, TabFolderLabel, TabGroup,
+    TabMenuMessage, TabProfile, ToolWords, TreeFilter, TreeRow, TrustedKey, TrustedKeys,
+    TrustedKeysMessage, TunnelMessage, UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus,
+    VAULT_FILE_NAME, VaultDialog, VaultHelloCard, VaultHelloMessage, VaultHelloStatus, VaultJob,
+    VaultMode, VaultProblem, VaultStatus, VaultTicket, WHEEL_LINES, bulk_password_refusal,
+    folder_label, local_date_time, master_password_problem, open_vault, search_folded,
+    should_auto_lock,
 };
 pub use app::{CapturedCommand, capture_platform, clean_selection, to_command_line};
 pub use app::{CarriedCertificates, ImportedPreferences};

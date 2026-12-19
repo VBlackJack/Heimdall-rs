@@ -142,6 +142,45 @@ impl BroadcastScope {
 /// The C#'s name for the tabs marked, read as [`BroadcastScope::SelectedTabs`].
 const SELECTED_PANES: &str = "SelectedPanes";
 
+/// What a folder shows on the session tab strip when the tabs are gathered by folder and the
+/// folder has no name of its own for the tabs, as the C# `SessionTabGroupNaming`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabGroupNaming {
+    /// The name of the last folder of the path, as before: two folders can look alike.
+    #[default]
+    FolderName,
+    /// The name of the last folder, with as many parent folders in front as it takes to tell
+    /// the folders on the strip apart.
+    ParentsWhenAmbiguous,
+    /// The whole path of the folder, parents first.
+    FullPath,
+}
+
+impl TabGroupNaming {
+    /// Every choice, in the order of the tab menu.
+    pub const ALL: [Self; 3] = [Self::FolderName, Self::ParentsWhenAmbiguous, Self::FullPath];
+
+    /// The name the file holds, the C#'s.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::FolderName => "FolderName",
+            Self::ParentsWhenAmbiguous => "ParentsWhenAmbiguous",
+            Self::FullPath => "FullPath",
+        }
+    }
+
+    /// The choice named `name`, whatever its case; for a name not known, the folder name, which
+    /// keeps today's display, as the C# tolerant reader.
+    #[must_use]
+    pub fn named(name: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|naming| naming.name().eq_ignore_ascii_case(name.trim()))
+            .unwrap_or_default()
+    }
+}
+
 /// The window's theme, as the C# `DefaultTheme` names the `ThemeForge` palettes. Apart
 /// from the terminals' colour scheme, as in the C#.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -791,6 +830,10 @@ pub struct Settings {
     /// `GroupSessionTabsByFolder` (`AppSettings.cs:369`): off. Chosen from a tab's menu, kept
     /// across runs.
     pub group_tabs_by_folder: bool,
+    /// What a folder without a name of its own shows on the tab strip while the tabs are
+    /// gathered by folder, as the C# `SessionTabGroupNaming`: the folder name. Chosen from a
+    /// tab's menu, kept across runs.
+    pub session_tab_group_naming: TabGroupNaming,
     /// Whether, and how often, a newer release is looked for.
     pub updates: Updates,
     /// The last look for a newer release and the release skipped, kept across runs on
@@ -1568,6 +1611,7 @@ impl Default for Settings {
             show_gateway_badge: true,
             show_properties_panel: false,
             group_tabs_by_folder: false,
+            session_tab_group_naming: TabGroupNaming::default(),
             updates: Updates::default(),
             update_check: UpdateCheck::default(),
             windows_hello: WindowsHello::default(),
@@ -2247,6 +2291,9 @@ struct GeneralSection {
     /// Absent, from a file written before it, is the C# default: off.
     #[serde(default)]
     group_tabs_by_folder: Option<bool>,
+    /// Absent, from a file written before it, is the C# default: the folder name.
+    #[serde(default)]
+    session_tab_group_naming: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -2409,6 +2456,7 @@ impl Settings {
             show_gateway_badge: self.show_gateway_badge,
             show_properties_panel: self.show_properties_panel,
             group_tabs_by_folder: self.group_tabs_by_folder,
+            session_tab_group_naming: self.session_tab_group_naming,
             update_check: std::mem::take(&mut self.update_check),
             last_used_gateway: self.last_used_gateway.take(),
             tools: std::mem::take(&mut self.tools),
@@ -2722,6 +2770,12 @@ impl Settings {
             show_gateway_badge: file.general.show_gateway_badge.unwrap_or(true),
             show_properties_panel: file.general.show_properties_panel.unwrap_or(false),
             group_tabs_by_folder: file.general.group_tabs_by_folder.unwrap_or(false),
+            session_tab_group_naming: file
+                .general
+                .session_tab_group_naming
+                .as_deref()
+                .map(TabGroupNaming::named)
+                .unwrap_or_default(),
             updates: Updates {
                 enabled: file.updates.enabled.unwrap_or(true),
                 interval_hours: within(
@@ -2862,6 +2916,7 @@ impl Settings {
                 show_gateway_badge: Some(self.show_gateway_badge),
                 show_properties_panel: Some(self.show_properties_panel),
                 group_tabs_by_folder: Some(self.group_tabs_by_folder),
+                session_tab_group_naming: Some(self.session_tab_group_naming.name().to_owned()),
             },
             vault_unlock: VaultUnlockSection {
                 failures: self.vault_unlock.failures(),
