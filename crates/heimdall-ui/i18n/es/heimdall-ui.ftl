@@ -2713,6 +2713,7 @@ ui-status-dropped-profiles-none = { $count ->
 ui-status-dropped-folder = Carpeta { $name } movida. Ctrl+Z lo deshace.
 ui-status-drop-refused = Ya hay una carpeta con ese nombre: no se movió nada.
 ui-status-move-undone = Movimiento deshecho.
+ui-status-sort-undone = Orden deshecho.
 ui-status-listing-cancelled = Carga cancelada.
 ui-status-listing-in-progress = Listado en curso: espera a que se cargue la carpeta y vuelve a intentarlo.
 ui-status-sftp-auto-open-failed = Falló la apertura automática de SFTP: { $reason }

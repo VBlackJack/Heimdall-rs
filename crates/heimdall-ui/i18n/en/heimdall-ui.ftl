@@ -2891,6 +2891,7 @@ ui-status-dropped-profiles-none = { $count ->
 ui-status-dropped-folder = Moved the folder { $name }. Ctrl+Z undoes it.
 ui-status-drop-refused = A folder of that name is already there: nothing was moved.
 ui-status-move-undone = Move undone.
+ui-status-sort-undone = Sort undone.
 ui-status-listing-cancelled = Loading cancelled.
 ui-status-listing-in-progress = Listing in progress: wait for the folder to load, then try again.
 ui-status-sftp-auto-open-failed = SFTP auto-open failed: { $reason }
