@@ -169,6 +169,27 @@ fn save_is_off_until_something_changed_and_every_field_passes() {
 }
 
 #[test]
+fn a_submit_while_the_form_cannot_save_is_a_no_op() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    begin(&mut app, "a");
+    // Enter in a field always sends Save; unchanged, it does nothing.
+    edit(&mut app, PropertiesEditMessage::Save);
+    assert!(app.properties_edit().is_some());
+    assert!(app.dialog.is_none());
+    assert_eq!(stored(&app, "a").name, "server a");
+
+    // Name emptied: the error stays under its field, nothing is written, no dialog opens
+    // and no session is connected.
+    type_in(&mut app, PropertiesField::Name, "");
+    edit(&mut app, PropertiesEditMessage::Save);
+    let open = app.properties_edit().expect("form stays");
+    assert_eq!(open.error, Some(DraftError::NameMissing));
+    assert!(app.dialog.is_none());
+    assert_eq!(stored(&app, "a").name, "server a");
+}
+
+#[test]
 fn save_writes_the_five_fields_through_the_forms_save_and_closes_the_form() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());

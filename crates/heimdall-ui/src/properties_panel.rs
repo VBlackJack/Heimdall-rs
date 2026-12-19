@@ -771,7 +771,10 @@ fn edit_form<'a>(name: &str, edit: &PropertiesEdit, open: bool) -> Element<'a, M
                     value,
                 }))
             })
-            .on_submit_maybe(edit.can_save().then(save_message));
+            // Always a submit: Enter belongs to the form even when it cannot save (the save
+            // message refuses on its own), so it never falls through to the window and
+            // connects the selection.
+            .on_submit(save_message());
         let mut one = Column::new()
             .push(text(label).size(font_size::CAPTION).style(text::secondary))
             .push(input)
