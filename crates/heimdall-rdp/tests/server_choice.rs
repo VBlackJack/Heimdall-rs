@@ -128,9 +128,12 @@ async fn a_server_selecting_standard_rdp_security_is_refused_whichever_security_
     for security in [Security::Nla, Security::NlaOrTls] {
         let outcome = attempt(security).await;
         let error = outcome.expect_err("refused: the connection opened");
+        let RdpError::Negotiation { ref detail, .. } = error else {
+            panic!("{security:?}: not a negotiation error: {error:?}");
+        };
         assert!(
-            matches!(error, RdpError::Protocol(_)),
-            "{security:?}: {error:?}"
+            detail.contains("STANDARD_RDP_SECURITY"),
+            "{security:?}: {detail}"
         );
     }
 }
