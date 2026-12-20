@@ -77,11 +77,9 @@ async fn idle_client() -> RemoteSession {
     )
 }
 
-/// A Files tab with `/srv` listed on the server and `dir` on this computer.
-async fn tab(dir: &Path) -> (App, TabId) {
-    let profiles_file = dir.join("profiles.toml");
-    let mut store = ProfileStore::open(&profiles_file).expect("store");
-    store.merge([SshProfile {
+/// Profile "a", as the Files tabs use it.
+fn profile_a() -> SshProfile {
+    SshProfile {
         id: ProfileId::new("a"),
         name: "server a".to_owned(),
         group: None,
@@ -103,7 +101,24 @@ async fn tab(dir: &Path) -> (App, TabId) {
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
         proxy: heimdall_core::proxy::ProxySettings::default(),
-    }]);
+    }
+}
+
+/// A Files tab with `/srv` listed on the server and `dir` on this computer.
+async fn tab(dir: &Path) -> (App, TabId) {
+    tab_with(dir, |_, _| {}).await
+}
+
+/// The same, with the profile and the store adjusted first.
+async fn tab_with(
+    dir: &Path,
+    adjust: impl FnOnce(&mut ProfileStore, &mut SshProfile),
+) -> (App, TabId) {
+    let profiles_file = dir.join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    let mut profile = profile_a();
+    adjust(&mut store, &mut profile);
+    store.merge([profile]);
     store.save().expect("save");
     let mut app = App::new(AppConfig {
         profiles_file,
@@ -1754,6 +1769,60 @@ async fn open_in_terminal_opens_a_shell_of_the_profile_in_the_folder_chosen() {
         open(&mut app).is_empty(),
         "a line a shell cannot carry as it is"
     );
+}
+
+#[tokio::test]
+async fn open_in_terminal_never_opens_a_remote_forward_nobody_allowed() {
+    use heimdall_app::Purpose;
+    use heimdall_core::profile::{Forwards, SshGateway};
+
+    let forwarding = |store: &mut ProfileStore, profile: &mut SshProfile| {
+        store.merge_gateways([SshGateway {
+            id: ProfileId::new("gw"),
+            name: "GW".to_owned(),
+            host: "gw.lab".to_owned(),
+            port: 22,
+            username: None,
+            key_path: None,
+            parent: None,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
+        }]);
+        profile.gateway = Some(ProfileId::new("gw"));
+        profile.forwards = Forwards {
+            remote_bind_port: Some(8022),
+            remote_local_port: Some(9000),
+            ..Forwards::default()
+        };
+    };
+    // Not allowed: the shell opens without it, said so, and nothing is asked on the way.
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab) = tab_with(dir.path(), forwarding).await;
+    let effects = files(&mut app, FilesMessage::OpenInTerminal { tab });
+    let [Effect::Connect { request, .. }] = effects.as_slice() else {
+        panic!("expected a shell, got {effects:?}");
+    };
+    assert_eq!(request.purpose, Purpose::Shell);
+    assert_eq!(request.remote_forward_approved, None);
+    assert_eq!(request.profile.forwards.remote(), None);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert!(matches!(
+        app.notice(),
+        Some(heimdall_app::Notice::RemoteForwardDeclined(_))
+    ));
+
+    // Allowed: it opens with it.
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab) = tab_with(dir.path(), |store, profile| {
+        forwarding(store, profile);
+        store.merge([profile.clone()]);
+        assert!(store.approve_remote_forward(&ProfileId::new("a"), 8022, 9000));
+    })
+    .await;
+    let effects = files(&mut app, FilesMessage::OpenInTerminal { tab });
+    let [Effect::Connect { request, .. }] = effects.as_slice() else {
+        panic!("expected a shell, got {effects:?}");
+    };
+    assert_eq!(request.remote_forward_approved, Some((8022, 9000)));
 }
 
 #[tokio::test]

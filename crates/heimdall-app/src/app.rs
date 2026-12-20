@@ -134,6 +134,7 @@ mod reachability_monitor;
 mod recently_closed;
 mod reconnect;
 mod recovered_edits;
+mod remote_forward;
 mod resolution;
 mod route_test;
 mod run_in_shell;
@@ -229,6 +230,7 @@ pub use rdp_import::{RDP_EXTENSION, RdpMessage, RdpNames, RdpOutcome, RdpPreview
 use rdp_tab::ResizeFallback;
 pub use recently_closed::{ClosedTab, RECENTLY_CLOSED_CAPACITY, RecentlyClosed};
 pub use recovered_edits::{RecoveredBlock, RecoveredDialog, RecoveredRow};
+pub use remote_forward::RemoteForwardConfirmation;
 pub use resolution::ResolutionChoice;
 pub use run_in_shell::ScriptConfirmation;
 pub use scheduled::{SCHEDULED_TICK, ScheduledNotice};
@@ -785,6 +787,8 @@ pub enum Message {
     ConfirmDialog,
     /// Open the shell asked about without typing its steps.
     SkipPostConnect,
+    /// Open the shell asked about without its remote forward.
+    SkipRemoteForward,
     /// Stop the post-connect steps of a tab.
     StopPostConnect(TabId),
     /// Dismiss the open dialog.
@@ -1232,6 +1236,7 @@ impl fmt::Debug for Message {
             Self::DeleteProfile => f.write_str("DeleteProfile"),
             Self::ConfirmDialog => f.write_str("ConfirmDialog"),
             Self::SkipPostConnect => f.write_str("SkipPostConnect"),
+            Self::SkipRemoteForward => f.write_str("SkipRemoteForward"),
             Self::StopPostConnect(tab) => write!(f, "StopPostConnect({})", tab.value()),
             Self::DismissDialog => f.write_str("DismissDialog"),
             Self::DropProfiles { ids, onto } => write!(f, "DropProfiles({}, {onto:?})", ids.len()),
@@ -3259,6 +3264,9 @@ pub enum Dialog {
     ConfirmBroadcastCommand(Box<BroadcastConfirmation>),
     /// Type post-connect steps, shown whole, which the user has not approved yet.
     ConfirmPostConnect(Box<PostConnectConfirmation>),
+    /// Open a remote forward (`ssh -R`) the user has not allowed yet, shown whole: it lets the
+    /// far end reach this computer.
+    ConfirmRemoteForward(Box<RemoteForwardConfirmation>),
     /// Result of an import.
     ImportDone(ImportSummary),
     /// Result of the network scanner's Add: the hosts chosen, merged as an import is, but
@@ -3544,6 +3552,7 @@ impl Dialog {
                     | Self::ConfirmSendCommand(_)
                     | Self::ConfirmBroadcastCommand(_)
                     | Self::ConfirmPostConnect(_)
+                    | Self::ConfirmRemoteForward(_)
                     | Self::Vault(_)
                     | Self::Pin(_)
                     | Self::EditGateway { .. }
@@ -4366,6 +4375,7 @@ impl App {
             | Message::DismissDialog
             | Message::ShowShortcuts
             | Message::SkipPostConnect
+            | Message::SkipRemoteForward
             | Message::StopPostConnect(_)) => self.dialog_message(&message),
             message @ (Message::SelectProfile(_)
             | Message::FoldAll(_)
@@ -4630,6 +4640,8 @@ impl App {
             options,
             x11,
             cancel,
+            // Whatever opened this attempt, the forward opens only if it is allowed.
+            remote_forward_approved: self.approved_remote_forward(&profile.id, profile.forwards),
         })
     }
 
@@ -4643,13 +4655,24 @@ impl App {
     /// Opens a tab for `profile`, a shell or its files, without asking about its steps: its
     /// files only while the SFTP browser is on, as the C# SFTP handler refuses them, the
     /// open sessions banner shown past the threshold.
-    pub(super) fn open_ssh_now(&mut self, profile: SshProfile, purpose: Purpose) -> Vec<Effect> {
+    pub(super) fn open_ssh_now(
+        &mut self,
+        mut profile: SshProfile,
+        purpose: Purpose,
+    ) -> Vec<Effect> {
         if purpose == Purpose::Files && !self.settings.sftp_browser.enabled {
             self.tell(Notice::SftpBrowserDisabled);
             return Vec::new();
         }
         self.note_new_connection();
-        self.open_ssh_tab(profile, purpose).1
+        // A forward nobody allowed does not open, whoever asked for the connection: it is
+        // cleared on the profile the tab keeps, so a retry and a reconnect keep the answer.
+        let declined = self.without_unapproved_remote_forward(&mut profile, purpose);
+        let effects = self.open_ssh_tab(profile, purpose).1;
+        if let Some(name) = declined {
+            self.tell(Notice::RemoteForwardDeclined(name));
+        }
+        effects
     }
 
     /// Opens a tab for `profile`, a shell or its files, the last of the tabs and the active
@@ -5728,6 +5751,9 @@ impl App {
                 self.confirm_command_broadcast(&confirmation)
             }
             Some(Dialog::ConfirmPostConnect(confirmation)) => self.run_post_connect(*confirmation),
+            Some(Dialog::ConfirmRemoteForward(confirmation)) => {
+                self.confirm_remote_forward(*confirmation)
+            }
             // sudo's question is answered with the password the window holds, never by a
             // bare confirm.
             Some(

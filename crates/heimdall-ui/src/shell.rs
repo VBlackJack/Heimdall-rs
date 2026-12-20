@@ -62,8 +62,8 @@ use heimdall_app::{
     master_password_problem, open_vault, server_text,
 };
 use heimdall_app::{
-    BroadcastConfirmation, LegacyMigrationMessage, QuickRow, SendConfirmation, ToolsMessage,
-    VaultHelloMessage, VaultTicket, vault_hello, windows_hello,
+    BroadcastConfirmation, LegacyMigrationMessage, QuickRow, RemoteForwardConfirmation,
+    SendConfirmation, ToolsMessage, VaultHelloMessage, VaultTicket, vault_hello, windows_hello,
 };
 use heimdall_core::folder::FolderError;
 use heimdall_core::folder_defaults::InheritedField;
@@ -14169,7 +14169,7 @@ fn post_connect_dialog(confirmation: &PostConnectConfirmation) -> Element<'_, Me
             count = count
         )
     };
-    let body = column![
+    let mut body = column![
         dialog_parts::body(question),
         container(
             styles::scroll(
@@ -14184,6 +14184,23 @@ fn post_connect_dialog(confirmation: &PostConnectConfirmation) -> Element<'_, Me
         .style(container::rounded_box),
     ]
     .spacing(spacing::SM);
+    // A remote forward the profile also asks for is one more row of the same question: the
+    // one answer allows everything shown, as the C# lists it among the gated values.
+    if let Some((bind, local)) = confirmation.remote_forward {
+        body = body
+            .push(
+                container(text(fl!(
+                    "ui-dialog-post-connect-remote-forward",
+                    bind = bind,
+                    local = local
+                )))
+                .padding(spacing::MD)
+                .style(container::rounded_box),
+            )
+            .push(dialog_parts::body(fl!(
+                "ui-dialog-post-connect-remote-forward-note"
+            )));
+    }
     // As the C# `ShowConfirm` of the warning's severity.
     dialog_parts::message(
         Severity::Warning,
@@ -14193,6 +14210,32 @@ fn post_connect_dialog(confirmation: &PostConnectConfirmation) -> Element<'_, Me
             dialog_parts::action(fl!("ui-dialog-post-connect-skip"), styles::secondary)
                 .on_press(Message::App(AppMessage::SkipPostConnect)),
             dialog_parts::action(fl!("ui-dialog-post-connect-run"), styles::danger)
+                .on_press(Message::App(AppMessage::ConfirmDialog)),
+        ]),
+    )
+}
+
+/// The C# question about a profile's remote forward, with the ports shown: Yes allows it and
+/// remembers the choice, No opens the shell without it.
+fn remote_forward_dialog(confirmation: &RemoteForwardConfirmation) -> Element<'_, Message> {
+    let body = column![
+        dialog_parts::body(fl!(
+            "ui-dialog-remote-forward-body",
+            name = confirmation.name.as_str(),
+            bind = confirmation.bind,
+            local = confirmation.local
+        )),
+        dialog_parts::body(fl!("ui-dialog-remote-forward-caution")),
+    ]
+    .spacing(spacing::SM);
+    dialog_parts::message(
+        Severity::Warning,
+        fl!("ui-dialog-remote-forward-title"),
+        body,
+        dialog_parts::buttons([
+            dialog_parts::action(fl!("ui-dialog-remote-forward-decline"), styles::secondary)
+                .on_press(Message::App(AppMessage::SkipRemoteForward)),
+            dialog_parts::action(fl!("ui-dialog-remote-forward-allow"), styles::danger)
                 .on_press(Message::App(AppMessage::ConfirmDialog)),
         ]),
     )
@@ -15589,6 +15632,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         Dialog::ConfirmSendCommand(confirmation) => send_command_dialog(confirmation),
         Dialog::ConfirmBroadcastCommand(confirmation) => broadcast_command_dialog(confirmation),
         Dialog::ConfirmPostConnect(confirmation) => post_connect_dialog(confirmation),
+        Dialog::ConfirmRemoteForward(confirmation) => remote_forward_dialog(confirmation),
         Dialog::ForgetTrustedKey(key) => crate::trusted_keys_view::forget_question(key),
         Dialog::TrustedHostKeyDetails(entry) => crate::trusted_keys_view::details(entry),
         Dialog::ForgetTrustedServer { key, count } => {

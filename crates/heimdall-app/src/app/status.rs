@@ -157,6 +157,13 @@ pub enum Notice {
     SessionForwardOpened(u16),
     /// A forward of a session on this local port was closed, as the C# `HotForwardStatusRemoved`.
     SessionForwardClosed(u16),
+    /// The remote forward of the profile of this name was not opened: the user did not allow
+    /// it, as the C# `StatusRemoteForwardDeclined`.
+    RemoteForwardDeclined(String),
+    /// The auto-reconnect of the profile of this name stopped: its remote forward needs the
+    /// user's confirmation, which only a Reconnect by hand asks for, as the C#
+    /// `StatusSessionReconnectNeedsRemoteForwardConfirm`.
+    ReconnectNeedsRemoteForward(String),
     /// A size typed in "Custom resolution" was not one.
     ResolutionInvalid,
     /// The session's size was kept as its profile's own.

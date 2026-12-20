@@ -42,6 +42,10 @@ pub struct PostConnectConfirmation {
     /// The session comes from a shared file other people edit: the approval is for these
     /// commands only, and is asked again when the file changes them.
     pub shared: bool,
+    /// The remote forward (gateway port, local port) the profile also asks for and the user
+    /// has not allowed, asked about with the steps in the one question, as the C# does: Yes
+    /// allows both, No skips the steps and the forward.
+    pub remote_forward: Option<(u16, u16)>,
 }
 
 impl App {
@@ -53,6 +57,7 @@ impl App {
             return effects;
         }
         self.approve_known_shared_steps(&mut profile);
+        let remote_forward = self.unapproved_remote_forward(&profile, purpose);
         if purpose == Purpose::Shell && profile.post_connect.needs_approval() {
             let commands = profile
                 .post_connect
@@ -66,9 +71,16 @@ impl App {
                     name: server_text(&profile.name),
                     commands,
                     shared: self.is_shared_shell(&profile),
+                    remote_forward,
                     profile,
                 },
             )));
+            return Vec::new();
+        }
+        // Only the forward is due: its own question, as the C# asks for a profile that
+        // carries no steps.
+        if let Some(pair) = remote_forward {
+            self.ask_remote_forward(profile, pair);
             return Vec::new();
         }
         self.open_ssh_now(profile, purpose)
@@ -95,6 +107,13 @@ impl App {
             self.dialog = Some(Dialog::save_failed(&error));
             return Vec::new();
         }
+        // The forward shown with the steps is allowed by the same answer.
+        if let Some(pair) = confirmation.remote_forward
+            && let Err(error) = self.record_remote_forward(&profile.id, pair)
+        {
+            self.dialog = Some(Dialog::save_failed(&error));
+            return Vec::new();
+        }
         // Approved for this session whether or not the profile is still saved: the user
         // agreed to what was shown.
         profile.post_connect = PostConnect::approved_as(steps);
@@ -107,6 +126,7 @@ impl App {
     pub(super) fn post_connect_message(&mut self, message: &Message) -> Vec<Effect> {
         match message {
             Message::SkipPostConnect => self.skip_post_connect(),
+            Message::SkipRemoteForward => self.skip_remote_forward(),
             Message::StopPostConnect(tab) => {
                 self.stop_post_connect(*tab);
                 Vec::new()
@@ -115,8 +135,8 @@ impl App {
         }
     }
 
-    /// Opens the shell without typing the steps shown, as the C# answer No does; the next
-    /// session asks again.
+    /// Opens the shell without typing the steps shown, as the C# answer No does, and without
+    /// the remote forward shown with them; the next session asks again.
     fn skip_post_connect(&mut self) -> Vec<Effect> {
         let Some(Dialog::ConfirmPostConnect(confirmation)) = self.dialog.take() else {
             return Vec::new();

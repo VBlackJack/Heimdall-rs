@@ -342,6 +342,7 @@ async fn a_shell_in_a_tab_opens_nothing_on_the_profile_s_port() {
         options: options(dir.path(), &lab),
         x11: None,
         cancel: CancellationToken::new(),
+        remote_forward_approved: None,
     };
     let mut events: std::pin::Pin<Box<dyn Stream<Item = ConnectionEvent> + Send>> =
         Box::pin(connection_events(request, registry.clone()));

@@ -251,6 +251,7 @@ ui-scheduled-refusal-winrm-no-account = elle se connecte avec le compte Windows 
 ui-scheduled-refusal-winrm-password = son mot de passe n'est pas enregistré
 ui-scheduled-refusal-x11 = elle transfère X11, ce qui démarrerait le serveur X local
 ui-scheduled-refusal-steps = ses étapes post-connexion ne sont pas approuvées
+ui-scheduled-refusal-remote-forward = sa redirection distante (-R) n'est pas encore autorisée
 ui-scheduled-refusal-files-browser = le navigateur de fichiers est désactivé
 ui-status-scheduled-deferred = La connexion planifiée à { $name } attend le déverrouillage de l'espace de travail
 ui-scheduled-failure-not-found = Serveur "{ $name }" introuvable
@@ -1253,6 +1254,13 @@ ui-dialog-post-connect-shared-body = { $count ->
     [one] "{ $name }" vient d'un fichier partagé que d'autres personnes peuvent modifier. Elle va exécuter automatiquement { $count } commande dans cette session. Ne continuez que si vous faites confiance à ce fichier : la question est reposée chaque fois que le fichier la modifie. L'exécuter et mémoriser ce choix ?
    *[other] "{ $name }" vient d'un fichier partagé que d'autres personnes peuvent modifier. Elle va exécuter automatiquement { $count } commandes dans cette session. Ne continuez que si vous faites confiance à ce fichier : la question est reposée chaque fois que le fichier les modifie. Les exécuter et mémoriser ce choix ?
 }
+ui-dialog-remote-forward-title = Ouvrir la redirection distante ?
+ui-dialog-remote-forward-body = Le profil "{ $name }" n'est pas encore approuvé, par exemple parce qu'il provient d'un fichier. Il demande au serveur d'ouvrir le port { $bind } et de renvoyer chaque connexion reçue vers le port { $local } de cet ordinateur. Si vous l'autorisez, il le fait maintenant et à chaque connexion suivante, sans redemander.
+ui-dialog-remote-forward-caution = Ne l'autorisez que si vous faites confiance au serveur et à ce profil.
+ui-dialog-remote-forward-allow = Autoriser et ouvrir
+ui-dialog-remote-forward-decline = Se connecter sans elle
+ui-dialog-post-connect-remote-forward = Redirection distante : port serveur { $bind } vers port local { $local }
+ui-dialog-post-connect-remote-forward-note = Il demande aussi au serveur d'ouvrir ce port et de renvoyer chaque connexion reçue vers cet ordinateur. L'autoriser ouvre la redirection maintenant et à chaque connexion suivante.
 ui-profile-toggle-forward-agent = Transférer l'agent SSH
 ui-profile-ssh-mode = Mode SSH
 ui-profile-ssh-mode-embedded = Intégré (dans l'application)
@@ -2735,6 +2743,8 @@ ui-status-listing-cancelled = Chargement annulé.
 ui-status-listing-in-progress = Chargement du dossier en cours : attendez qu'il s'affiche, puis réessayez.
 ui-status-sftp-auto-open-failed = Ouverture automatique SFTP échouée : { $reason }
 ui-status-sftp-browser-disabled = Le navigateur SFTP intégré est désactivé dans les paramètres.
+ui-status-remote-forward-declined = La redirection distante de { $name } n'a pas été ouverte : elle n'a pas été autorisée.
+ui-status-reconnect-needs-remote-forward = Reconnexion automatique de { $name } arrêtée : sa redirection distante demande votre confirmation. Utilisez Reconnecter pour que la question vous soit posée.
 ui-status-nothing-to-undo = Rien à annuler.
 ui-shortcuts-undo-move = Annuler le dernier déplacement fait en glissant dans l'arborescence
 ui-vnc-scaling-tooltip = Mode de mise à l'échelle

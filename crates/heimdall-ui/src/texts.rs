@@ -488,6 +488,7 @@ pub fn scheduled_refusal(refusal: RefusalKind) -> String {
         RefusalKind::WinRmPasswordNotStored => fl!("ui-scheduled-refusal-winrm-password"),
         RefusalKind::X11Forwarding => fl!("ui-scheduled-refusal-x11"),
         RefusalKind::StepsNotApproved => fl!("ui-scheduled-refusal-steps"),
+        RefusalKind::RemoteForwardNotApproved => fl!("ui-scheduled-refusal-remote-forward"),
         RefusalKind::FilesBrowserOff => fl!("ui-scheduled-refusal-files-browser"),
     }
 }

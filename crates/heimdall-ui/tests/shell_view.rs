@@ -28,7 +28,7 @@ use std::sync::Arc;
 use heimdall_app::tools::SidebarTab;
 use heimdall_app::{
     App, AppConfig, AttemptId, ConnectionEvent, Dialog, Message as AppMessage,
-    PostConnectConfirmation, QuestionId, QuestionKind, TabId, UiError,
+    PostConnectConfirmation, QuestionId, QuestionKind, RemoteForwardConfirmation, TabId, UiError,
 };
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
@@ -4167,6 +4167,7 @@ fn one_post_connect_command_is_said_in_the_singular() {
             name: "server a".to_owned(),
             commands: vec!["uptime".to_owned()],
             shared: false,
+            remote_forward: None,
         },
     )));
     let shell = Shell::with_app(core);
@@ -4176,6 +4177,55 @@ fn one_post_connect_command_is_said_in_the_singular() {
          continue if you trust this profile. Run it and remember this choice?",
     )
     .expect("the singular, chosen by the number");
+}
+
+#[test]
+fn a_remote_forward_is_asked_about_with_its_ports_and_answered_either_way() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    core.dialog = Some(Dialog::ConfirmRemoteForward(Box::new(
+        RemoteForwardConfirmation {
+            profile: profile("a", None),
+            name: "server a".to_owned(),
+            bind: 8022,
+            local: 9000,
+        },
+    )));
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    ui.find("Open remote forward?").expect("title");
+    ui.find(
+        "The profile \"server a\" is not trusted yet, for example because it comes from a file. \
+         It asks the server to open port 8022 and send every connection made to it to port 9000 \
+         on this computer. If you allow it, it does so now and at every later connection, \
+         without asking again.",
+    )
+    .expect("the ports");
+    ui.find("Allow and open").expect("yes");
+    ui.click("Connect without it").expect("no");
+    assert!(
+        ui.into_messages()
+            .any(|message| matches!(message, Message::App(AppMessage::SkipRemoteForward)))
+    );
+}
+
+#[test]
+fn the_remote_forward_is_one_more_row_of_the_post_connect_question() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    core.dialog = Some(Dialog::ConfirmPostConnect(Box::new(
+        PostConnectConfirmation {
+            profile: profile("a", None),
+            name: "server a".to_owned(),
+            commands: vec!["uptime".to_owned()],
+            shared: false,
+            remote_forward: Some((8022, 9000)),
+        },
+    )));
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    ui.find("Remote forward: server port 8022 to local port 9000")
+        .expect("the forward among the rows");
 }
 
 #[test]

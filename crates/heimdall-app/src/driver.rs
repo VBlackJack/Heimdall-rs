@@ -205,6 +205,21 @@ pub struct ConnectRequest {
     pub x11: Option<X11Settings>,
     /// Cancels the attempt and, once connected, the session.
     pub cancel: CancellationToken,
+    /// The remote forward (`-R`: gateway port, local port) the user allowed for this
+    /// profile; the forward the profile carries opens only when it is exactly this pair, as
+    /// the C# opens none that is not confirmed.
+    pub remote_forward_approved: Option<(u16, u16)>,
+}
+
+impl ConnectRequest {
+    /// Opens the ports of the profile through `gateway`, the remote forward only as far as
+    /// the request says it was allowed; see [`open_forwards`].
+    async fn open_forwards(
+        &self,
+        gateway: Option<&Connection>,
+    ) -> Result<OpenForwards, ConnectError> {
+        open_forwards(self.profile.forwards, self.remote_forward_approved, gateway).await
+    }
 }
 
 /// Starts an attempt on the current tokio runtime; its events arrive on the stream, which
@@ -249,7 +264,7 @@ async fn run(
         Ok(Routed { server, gateway }) => {
             let weak = server.downgrade();
             let options = shell_options(&request, &events).await;
-            match open_forwards(request.profile.forwards, gateway.as_ref()).await {
+            match request.open_forwards(gateway.as_ref()).await {
                 Ok(forwards) => server
                     .open_shell(&options, request.cancel.clone())
                     .await
@@ -401,7 +416,9 @@ pub(crate) struct OpenForwards {
 }
 
 /// Opens the ports of `forwards` through `gateway`, when the profile goes through one: the
-/// SOCKS proxy, then the remote forward.
+/// SOCKS proxy, then the remote forward, which only when `approved_remote` is exactly the
+/// pair the profile carries: a forward lets the far end reach this computer, so none opens
+/// that the user did not allow.
 ///
 /// # Errors
 ///
@@ -409,6 +426,7 @@ pub(crate) struct OpenForwards {
 /// [`ConnectError::RemoteForwardRefused`] when the gateway will not listen on its port.
 pub(crate) async fn open_forwards(
     forwards: Forwards,
+    approved_remote: Option<(u16, u16)>,
     gateway: Option<&Connection>,
 ) -> Result<OpenForwards, ConnectError> {
     let Some(gateway) = gateway else {
@@ -424,7 +442,10 @@ pub(crate) async fn open_forwards(
             Err(source) => return Err(ConnectError::ProxyPort { port, source }),
         },
     };
-    let remote = match forwards.remote() {
+    let remote = match forwards
+        .remote()
+        .filter(|pair| approved_remote == Some(*pair))
+    {
         None => None,
         Some((port, local)) => {
             let remote = gateway.forward_remote(port, local).await?;
