@@ -463,6 +463,7 @@ fn ssh_profile() -> SshProfile {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: crate::profile::Forwards::default(),
         post_connect: crate::post_connect::PostConnect::default(),
         forward_agent: false,

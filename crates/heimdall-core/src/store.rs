@@ -44,10 +44,10 @@ use crate::profile::{
 /// included, 9 the favorites, 10 the folders' colours and a profile's own session logging,
 /// 11 the profiles' metadata, 12 Citrix profiles, 13 web consoles, 14 tool entries, 15 the
 /// defaults a folder gives its sessions, 16 the operating system an SSH or Telnet profile
-/// declares for its far end. A build that knows an
+/// declares for its far end, 17 the local forwards an SSH profile carries. A build that knows an
 /// older version refuses a newer file rather than reading it, dropping what it does not
 /// know, and saving it back.
-pub const PROFILE_FILE_VERSION: u32 = 16;
+pub const PROFILE_FILE_VERSION: u32 = 17;
 
 /// Oldest format version still read; its files hold SSH profiles only.
 const OLDEST_READ_VERSION: u32 = 1;

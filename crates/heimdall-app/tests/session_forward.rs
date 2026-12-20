@@ -107,6 +107,7 @@ fn app_with(dir: &Path, through_gateway: bool) -> App {
         gateway: through_gateway.then(|| ProfileId::new("bastion")),
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,

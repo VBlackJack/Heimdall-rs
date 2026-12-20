@@ -1888,6 +1888,7 @@ impl ProfileDraft {
                 gateway: self.routed_gateway(),
                 local_tunnel_port: self.saved_local_tunnel_port()?,
                 vault_entry: optional(vault_entry),
+                local_forwards: Vec::new(),
                 forwards: self.saved_forwards()?,
                 post_connect: self.saved_post_connect(),
                 forward_agent: self.protocol == DraftProtocol::Ssh
@@ -2224,6 +2225,7 @@ impl ProfileDraft {
             gateway: self.gateway.clone(),
             local_tunnel_port: self.saved_local_tunnel_port()?,
             vault_entry: optional(self.vault_entry.trim()),
+            local_forwards: Vec::new(),
             forwards: self.saved_forwards()?,
             post_connect: self.saved_post_connect(),
             forward_agent: self.is_on(ProfileToggle::ForwardAgent),
@@ -2428,6 +2430,7 @@ mod tests {
             gateway: None,
             local_tunnel_port: None,
             vault_entry: None,
+            local_forwards: Vec::new(),
             forwards: heimdall_core::profile::Forwards::default(),
             post_connect: heimdall_core::post_connect::PostConnect::default(),
             forward_agent: false,

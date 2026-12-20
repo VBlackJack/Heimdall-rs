@@ -120,9 +120,17 @@ pub struct SshProfile {
     /// its name, as the C# `VaultEntryName`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vault_entry: Option<String>,
-    /// Ports this computer opens through the gateway while the session runs.
+    /// Ports this computer opens while the session runs: the SOCKS proxy and the remote
+    /// forward through the gateway when there is one, or over the server's own connection
+    /// when there is none.
     #[serde(default, flatten)]
     pub forwards: Forwards,
+    /// The local forwards (`ssh -L`) a shell opens over the server's connection, whatever the
+    /// route, as the C# `SshLocalForwards`: the rules as written, one text each, read with
+    /// [`crate::local_forward::LocalForward::parse`] only when a session opens them or the
+    /// editor checks them, so a rule this build cannot read is kept, not dropped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_forwards: Vec<String>,
     /// Commands the shell types by itself once ready.
     #[serde(default, skip_serializing_if = "PostConnect::is_empty")]
     pub post_connect: PostConnect,
@@ -315,8 +323,10 @@ impl RdpMode {
     }
 }
 
-/// Ports a session reached through a gateway opens on this computer's loopback address, as
-/// the C# Heimdall's gateway profiles do. Each is used only through a gateway.
+/// Ports a session opens on this computer's loopback address, as the C# Heimdall's profiles
+/// do: the SOCKS proxy (`-D`) and the remote forward (`-R`). An SSH shell opens them through
+/// its gateway when it has one and over the server's own connection when it has none; an RDP
+/// profile (which flattens this too) uses them only through a gateway.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Forwards {
     /// A SOCKS5 proxy whose connections leave from the gateway (`ssh -D`); `None` for none,
@@ -388,6 +398,7 @@ impl SshGateway {
             local_tunnel_port: None,
             vault_entry: None,
             forwards: Forwards::default(),
+            local_forwards: Vec::new(),
             post_connect: PostConnect::default(),
             forward_agent: false,
             compression: false,

@@ -64,6 +64,7 @@ fn ssh(name: &str, gateway: Option<&str>, forwards: Forwards) -> SshProfile {
         gateway: gateway.map(id),
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards,
         post_connect: PostConnect::default(),
         forward_agent: false,

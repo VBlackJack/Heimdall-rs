@@ -55,6 +55,7 @@ fn ssh(name: &str, host: &str, port: u16, username: Option<&str>) -> SshProfile 
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,

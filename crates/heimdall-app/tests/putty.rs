@@ -50,6 +50,7 @@ fn profile() -> SshProfile {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: Forwards::default(),
         post_connect: PostConnect::default(),
         forward_agent: true,

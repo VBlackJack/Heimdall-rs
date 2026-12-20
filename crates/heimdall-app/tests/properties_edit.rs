@@ -42,6 +42,7 @@ fn profile(id: &str, group: Option<&str>, post_connect: PostConnect) -> SshProfi
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect,
         forward_agent: false,

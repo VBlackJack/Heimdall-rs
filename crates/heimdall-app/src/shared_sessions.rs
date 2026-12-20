@@ -1253,6 +1253,7 @@ fn ssh_profile(
         gateway,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: Forwards::default(),
         post_connect: PostConnect {
             // From a file other people write: each step waits for its own Run.

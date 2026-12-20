@@ -41,6 +41,7 @@ fn profile(id: &str, host: &str) -> SshProfile {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -359,7 +360,7 @@ fn a_version_1_file_still_opens_and_is_saved_as_the_current_version() {
         text.starts_with(&format!("version = {PROFILE_FILE_VERSION}\n")),
         "{text}"
     );
-    assert_eq!(PROFILE_FILE_VERSION, 16);
+    assert_eq!(PROFILE_FILE_VERSION, 17);
 }
 
 #[test]
@@ -921,6 +922,62 @@ fn a_socks_port_is_saved_only_when_set() {
         .map(|profile| (profile.id.as_str(), profile.forwards.socks_port))
         .collect();
     assert_eq!(ports, [("none", None), ("proxied", Some(1080))]);
+}
+
+#[test]
+fn local_forwards_are_saved_only_when_set_and_read_back_as_written() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    let mut store = ProfileStore::open(&path).expect("opens");
+    store.merge([profile("none", "h1")]);
+    store.save().expect("saves");
+    assert!(
+        !fs::read_to_string(&path)
+            .expect("read")
+            .contains("local_forwards"),
+        "no forward, nothing written"
+    );
+
+    // As written, an unreadable rule and a repeated one included: the list is not judged.
+    let rules = vec![
+        "8080:db.internal:5432".to_owned(),
+        "[::1]:8443:app.local:443".to_owned(),
+        "not a rule".to_owned(),
+        "8080:db.internal:5432".to_owned(),
+    ];
+    let mut forwarding = profile("fwd", "h2");
+    forwarding.local_forwards = rules.clone();
+    store.merge([forwarding]);
+    store.save().expect("saves");
+    let text = fs::read_to_string(&path).expect("read");
+    assert!(text.starts_with("version = 17\n"), "{text}");
+    let reopened = ProfileStore::open(&path).expect("reopens");
+    let kept: Vec<_> = reopened
+        .ssh_profiles()
+        .iter()
+        .map(|profile| (profile.id.as_str(), profile.local_forwards.clone()))
+        .collect();
+    assert_eq!(kept, [("none", Vec::new()), ("fwd", rules)]);
+}
+
+#[test]
+fn a_version_16_file_still_opens_without_local_forwards() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    fs::write(
+        &path,
+        "version = 16\n\n[[ssh]]\nid = \"a\"\nname = \"A\"\nhost = \"h\"\nport = 22\n",
+    )
+    .expect("writes");
+    let mut store = ProfileStore::open(&path).expect("a version 16 file opens");
+    assert!(store.ssh_profiles()[0].local_forwards.is_empty());
+    store.merge([profile("b", "h2")]);
+    store.save().expect("saves");
+    assert!(
+        fs::read_to_string(&path)
+            .expect("reads")
+            .starts_with("version = 17\n")
+    );
 }
 
 #[test]
@@ -1712,7 +1769,7 @@ fn a_version_15_file_reads_with_no_far_end_os_and_a_declared_one_is_kept() {
     store.merge_telnet([linux]);
     store.save().expect("saves");
     let text = fs::read_to_string(&path).expect("reads");
-    assert!(text.starts_with("version = 16\n"), "{text}");
+    assert!(text.starts_with("version = 17\n"), "{text}");
     assert!(text.contains("remote_os = \"windows\""), "{text}");
     assert!(text.contains("remote_os = \"linux\""), "{text}");
     let back = ProfileStore::open(&path).expect("reopens");
