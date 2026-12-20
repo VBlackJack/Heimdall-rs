@@ -58,6 +58,7 @@ use ironrdp::pdu::rdp::headers::{
     StreamPriority,
 };
 use ironrdp::pdu::rdp::server_license::{LicensePdu, LicensingErrorMessage};
+use ironrdp::pdu::rdp::server_redirection::ServerRedirectionPdu;
 use ironrdp::pdu::x224::{X224, X224Data};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio_rustls::TlsAcceptor;
@@ -106,6 +107,8 @@ const UNCOMPRESSED: u16 = 100;
 const POINTER_POSITION_COMPRESSED: u8 = 0x88;
 const BROKEN_FLAGS: u8 = 0x21;
 const BROKEN_DATA: &[u8] = &[0xff; 4];
+/// The session a redirecting server names: the client does not go there.
+const REDIRECTED_SESSION: u32 = 7;
 
 /// When the fake server compresses a PDU of the connection finalization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +119,9 @@ enum Finalization {
     AlwaysCompressed,
     /// Never: then, once connected, a compressed update the session cannot read.
     BrokenUpdateAfter,
+    /// Never compressed, but a Server Redirection PDU where the finalization ends: the
+    /// server sends the client to another server.
+    Redirected,
 }
 
 fn acceptor() -> TlsAcceptor {
@@ -317,9 +323,20 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let compressed = match finalization {
         Finalization::CompressedWhenOffered => offered,
         Finalization::AlwaysCompressed => true,
-        Finalization::BrokenUpdateAfter => false,
+        Finalization::BrokenUpdateAfter | Finalization::Redirected => false,
     };
-    if compressed {
+    if finalization == Finalization::Redirected {
+        indicate(
+            &mut tls,
+            share_control(ShareControlPdu::ServerRedirect(Box::new(
+                ServerRedirectionPdu {
+                    session_id: REDIRECTED_SESSION,
+                    ..ServerRedirectionPdu::default()
+                },
+            ))),
+        )
+        .await;
+    } else if compressed {
         // The client refuses it and hangs up: nothing more is sent, the stream may be gone.
         indicate(&mut tls, compressed_set_error_info()).await;
     } else {
@@ -498,4 +515,22 @@ async fn a_compressed_update_the_session_cannot_read_ends_it_as_compression_refu
         "{reason:?}"
     );
     assert_eq!(offered(&served, 1).await, [true]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_redirecting_the_client_is_refused_not_followed() {
+    let (outcome, served) = attempt(Finalization::Redirected, true).await;
+    assert!(
+        matches!(outcome, Err(RdpError::Redirected)),
+        "{:?}",
+        outcome.map(|_| ())
+    );
+    // The one connection only: the client never goes where the server sent it.
+    assert_eq!(offered(&served, 1).await, [true]);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        served.lock().expect("lock").len(),
+        1,
+        "no second connection"
+    );
 }
