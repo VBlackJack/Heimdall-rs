@@ -17,10 +17,18 @@
 //! Authentication, in this order:
 //!
 //! 1. `none`, to learn the allowed methods;
-//! 2. the profile's key file: signed by the agent when the agent holds that key, otherwise
-//!    decrypted locally, so a wrong passphrase costs no server attempt;
-//! 3. other agent keys, only when the profile names no key, and at most
-//!    [`MAX_OTHER_AGENT_KEYS`], so they do not exhaust the server's `MaxAuthTries`;
+//! 2. the profile's key file. First its certificate, at most one: the `<key>-cert.pub` beside
+//!    the file, else a certificate an agent holds for that key. It is signed by the agent
+//!    holding the key, otherwise by the key decrypted locally (once, whatever follows), so a
+//!    wrong passphrase costs no server attempt. A certificate that is not a user certificate,
+//!    is outside its validity window, certifies another key or cannot be read is not offered
+//!    and never stops the connection. Then the plain key: signed by the agent when it holds
+//!    that key, otherwise decrypted locally. A key an agent signed for and the server refused
+//!    is not offered a second time, locally: the answer would be the same;
+//! 3. other agent identities, keys and certificates in the agents' order, only when the
+//!    profile names no key, and at most [`MAX_OTHER_AGENT_KEYS`] of them, so they do not
+//!    exhaust the server's `MaxAuthTries`. An agent's certificate outside its validity window,
+//!    or not a user certificate, is left out before the count: every server refuses it;
 //! 4. keyboard-interactive; once started it is never abandoned for another method, because
 //!    russh waits for the round's answer and ignores anything else. Its first round that asks
 //!    for the account's password alone is asked as the password method asks it, so a saved or
@@ -28,6 +36,11 @@
 //!    `AnswerKeyboardInteractivePrompts` (`SshConnectionFactory.cs`); every other round is
 //!    the user's;
 //! 5. password.
+//!
+//! A certificate attempt is recorded as the method that signed it, [`AuthMethod::Agent`] or
+//! [`AuthMethod::KeyFile`]: there is no method of its own, so a second factor never offers the
+//! keys again. A certificate accepted as one factor of several ends the key attempts of its
+//! pass, the plain key included.
 //!
 //! keyboard-interactive comes before password, as in OpenSSH's default
 //! `PreferredAuthentications`: a PAM server asks its factors there, and a server offering both
@@ -40,11 +53,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use russh::client::{Handle, KeyboardInteractiveAuthResponse};
-use russh::keys::{Algorithm, HashAlg, PrivateKeyWithHashAlg, PublicKey};
+use russh::keys::{Algorithm, Certificate, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 use russh::{Disconnect, MethodKind, MethodSet};
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::{self, Agent};
+use crate::agent::{self, Agent, Held};
+use crate::certificate::{self, AgentKeySigner, LocalSignError, LocalSigner};
 use crate::client::{ClientHandler, ServerMessage, ask};
 use crate::error::{AuthMethod, ConnectError};
 use crate::key_file::{KeyFile, KeyFileError};
@@ -56,9 +70,9 @@ use crate::prompter::{
 };
 use crate::secret::Secret;
 
-/// Agent keys tried when the profile names no key file, taken from each agent in turn, so a
-/// second agent's first key comes second: more would spend the server's `MaxAuthTries` (6 by
-/// default) before a password could be asked.
+/// Agent identities (keys and certificates) tried when the profile names no key file, taken
+/// from each agent in turn, so a second agent's first key comes second: more would spend the
+/// server's `MaxAuthTries` (6 by default) before a password could be asked.
 pub(crate) const MAX_OTHER_AGENT_KEYS: usize = 3;
 
 /// Password questions before giving up, a keyboard-interactive round asked as one included.
@@ -97,9 +111,10 @@ struct Attempts<'a, P: Prompter> {
     rsa_hash: Option<HashAlg>,
     /// Every agent reached, in the order their keys are offered.
     agents: Vec<Agent>,
-    /// Each key an agent holds with the agent holding it, a key held twice kept once, taken
-    /// from each agent in turn.
-    agent_keys: Vec<(usize, PublicKey)>,
+    /// Each key and certificate an agent holds with the agent holding it, one held twice
+    /// kept once, taken from each agent in turn. A certificate no server could accept is not
+    /// in it.
+    agent_identities: Vec<(usize, Held)>,
     /// The agents were asked for their keys.
     agents_loaded: bool,
     /// A method of this pass was accepted as one factor among several.
@@ -131,10 +146,10 @@ pub(crate) fn rsa_hash(
 
 /// The keys of every agent, each with its agent's place in `held`: the first of each agent,
 /// then the second of each, and so on; a key a previous agent holds is kept at its first place.
-pub(crate) fn interleave(held: Vec<Vec<PublicKey>>) -> Vec<(usize, PublicKey)> {
-    let mut queues: Vec<std::vec::IntoIter<PublicKey>> =
-        held.into_iter().map(Vec::into_iter).collect();
-    let mut keys: Vec<(usize, PublicKey)> = Vec::new();
+/// Keys and certificates alike: an identity is the same as another when every byte is.
+pub(crate) fn interleave_all<T: PartialEq>(held: Vec<Vec<T>>) -> Vec<(usize, T)> {
+    let mut queues: Vec<std::vec::IntoIter<T>> = held.into_iter().map(Vec::into_iter).collect();
+    let mut keys: Vec<(usize, T)> = Vec::new();
     loop {
         let mut any = false;
         for (index, queue) in queues.iter_mut().enumerate() {
@@ -149,6 +164,32 @@ pub(crate) fn interleave(held: Vec<Vec<PublicKey>>) -> Vec<(usize, PublicKey)> {
             return keys;
         }
     }
+}
+
+/// [`interleave_all`] for plain keys.
+#[cfg(test)]
+pub(crate) fn interleave(held: Vec<Vec<PublicKey>>) -> Vec<(usize, PublicKey)> {
+    interleave_all(held)
+}
+
+/// Notes that `method` was tried, once however many attempts it made.
+fn note(tried: &mut Vec<AuthMethod>, method: AuthMethod) {
+    if !tried.contains(&method) {
+        tried.push(method);
+    }
+}
+
+/// What came of an attempt signed for one identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Signed {
+    /// The server accepted it, whole or as one factor.
+    Accepted,
+    /// The signature reached the server and it refused. Signing it again would be refused
+    /// again.
+    Refused,
+    /// Nothing reached the server's check: the agent is not there, does not hold the
+    /// identity or could not sign.
+    Failed,
 }
 
 /// Takes the message the server sent with its disconnect, if any.
@@ -185,7 +226,7 @@ pub(crate) async fn authenticate<P: Prompter>(ctx: AuthContext<'_, P>) -> Result
         tried: Vec::new(),
         rsa_hash: None,
         agents: Vec::new(),
-        agent_keys: Vec::new(),
+        agent_identities: Vec::new(),
         agents_loaded: false,
         partial: false,
         password_questions: 0,
@@ -218,7 +259,12 @@ impl<P: Prompter> Attempts<'_, P> {
     fn refused(&mut self) -> ConnectError {
         let agent_keys = (self.agents_loaded
             && !matches!(self.ctx.options.agent, AgentSource::Disabled))
-        .then_some(self.agent_keys.len());
+        .then(|| {
+            self.agent_identities
+                .iter()
+                .filter(|(_, held)| matches!(held, Held::Key(_)))
+                .count()
+        });
         ConnectError::AuthenticationFailed {
             tried: std::mem::take(&mut self.tried),
             agent_keys,
@@ -262,11 +308,40 @@ impl<P: Prompter> Attempts<'_, P> {
         }
         self.agents_loaded = true;
         self.agents = agent::connect_all(&self.ctx.options.agent).await;
+        let user = self.ctx.username;
+        let now = certificate::unix_now();
         let mut held = Vec::with_capacity(self.agents.len());
         for agent in &mut self.agents {
-            held.push(agent::identities(agent).await);
+            let mut identities = agent::held_identities(agent).await;
+            identities.retain(|identity| match identity {
+                Held::Key(_) => true,
+                Held::Certificate(cert) => certificate::offerable_from_agent(cert, user, now),
+            });
+            held.push(identities);
         }
-        self.agent_keys = interleave(held);
+        self.agent_identities = interleave_all(held);
+    }
+
+    /// The agent holding `key` as a plain key.
+    fn agent_holding(&self, key: &PublicKey) -> Option<usize> {
+        self.agent_identities
+            .iter()
+            .find_map(|(index, held)| match held {
+                Held::Key(known) if known.key_data() == key.key_data() => Some(*index),
+                _ => None,
+            })
+    }
+
+    /// A certificate of `key` an agent holds, with that agent.
+    fn agent_certificate_for(&self, key: &PublicKey) -> Option<(usize, Certificate)> {
+        self.agent_identities
+            .iter()
+            .find_map(|(index, held)| match held {
+                Held::Certificate(cert) if cert.public_key() == key.key_data() => {
+                    Some((*index, Certificate::clone(cert)))
+                }
+                _ => None,
+            })
     }
 
     fn allows(&self, method: MethodKind) -> bool {
@@ -274,7 +349,11 @@ impl<P: Prompter> Attempts<'_, P> {
     }
 
     fn hash_for(&self, key: &PublicKey) -> Option<HashAlg> {
-        matches!(key.algorithm(), Algorithm::Rsa { .. })
+        self.hash_for_algorithm(&key.algorithm())
+    }
+
+    fn hash_for_algorithm(&self, algorithm: &Algorithm) -> Option<HashAlg> {
+        matches!(algorithm, Algorithm::Rsa { .. })
             .then_some(self.rsa_hash)
             .flatten()
     }
@@ -315,57 +394,200 @@ impl<P: Prompter> Attempts<'_, P> {
         }
     }
 
-    /// Signs with the agent holding `key`.
-    async fn with_agent(&mut self, key: &PublicKey) -> Result<bool, ConnectError> {
+    /// Signs with agent `index`, which holds `key`.
+    async fn with_agent(&mut self, index: usize, key: &PublicKey) -> Result<Signed, ConnectError> {
         let hash = self.hash_for(key);
-        let Some(index) = self
-            .agent_keys
-            .iter()
-            .find(|(_, held)| held == key)
-            .map(|(index, _)| *index)
-        else {
-            return Ok(false);
-        };
         let Some(agent) = self.agents.get_mut(index) else {
-            return Ok(false);
+            return Ok(Signed::Failed);
         };
-        self.tried.push(AuthMethod::Agent);
+        note(&mut self.tried, AuthMethod::Agent);
         let result = self
             .ctx
             .handle
             .authenticate_publickey_with(self.ctx.username, key.clone(), hash, agent)
             .await;
-        match result {
-            Ok(result) => self.settle(result),
-            // The agent failed to sign: not a server refusal, try the next method.
-            Err(_) => Ok(false),
+        self.signed(result)
+    }
+
+    /// Signs `cert` with agent `index`. With `plain_key` the agent is asked to sign as that
+    /// key, which is what an agent holding only the key needs; without it, as the certificate,
+    /// which the agent must have listed itself.
+    ///
+    /// The hash is the one the server announced: the certificate is offered as
+    /// `rsa-sha2-*-cert-v01`, never as `ssh-rsa-cert-v01` unless the server knows only that.
+    async fn certificate_with_agent(
+        &mut self,
+        index: usize,
+        cert: &Certificate,
+        plain_key: Option<&PublicKey>,
+    ) -> Result<Signed, ConnectError> {
+        let hash = self.hash_for_algorithm(&cert.algorithm());
+        let Some(agent) = self.agents.get_mut(index) else {
+            return Ok(Signed::Failed);
+        };
+        note(&mut self.tried, AuthMethod::Agent);
+        let result = match plain_key {
+            Some(key) => {
+                let mut signer = AgentKeySigner::new(agent, key.clone());
+                self.ctx
+                    .handle
+                    .authenticate_certificate_with(
+                        self.ctx.username,
+                        cert.clone(),
+                        hash,
+                        &mut signer,
+                    )
+                    .await
+            }
+            None => {
+                self.ctx
+                    .handle
+                    .authenticate_certificate_with(self.ctx.username, cert.clone(), hash, agent)
+                    .await
+            }
+        };
+        self.signed(result)
+    }
+
+    /// Signs `cert` with `key`, decrypted here.
+    async fn certificate_with_key(
+        &mut self,
+        cert: &Certificate,
+        key: Arc<PrivateKey>,
+    ) -> Result<Signed, ConnectError> {
+        let hash = self.hash_for_algorithm(&cert.algorithm());
+        let mut signer = LocalSigner::new(key);
+        note(&mut self.tried, AuthMethod::KeyFile);
+        match self
+            .ctx
+            .handle
+            .authenticate_certificate_with(self.ctx.username, cert.clone(), hash, &mut signer)
+            .await
+        {
+            Ok(result) => self.settled(result),
+            Err(LocalSignError::Send(_)) => Err(request_failed(&self.ctx, russh::Error::SendError)),
+            Err(LocalSignError::Sign(_)) => Ok(Signed::Failed),
         }
+    }
+
+    /// What an attempt signed by an agent came to.
+    fn signed<E>(
+        &mut self,
+        result: Result<russh::client::AuthResult, E>,
+    ) -> Result<Signed, ConnectError> {
+        match result {
+            Ok(result) => self.settled(result),
+            // The agent failed to sign: not a server refusal, try the next method.
+            Err(_) => Ok(Signed::Failed),
+        }
+    }
+
+    fn settled(&mut self, result: russh::client::AuthResult) -> Result<Signed, ConnectError> {
+        Ok(if self.settle(result)? {
+            Signed::Accepted
+        } else {
+            Signed::Refused
+        })
     }
 
     async fn key_file(&mut self, path: &Path) -> Result<bool, ConnectError> {
         let file = KeyFile::read(path)?;
-        if let Some(public) = file.public_key().cloned()
-            && self.agent_keys.iter().any(|(_, held)| *held == public)
-            && self.with_agent(&public).await?
-        {
-            return Ok(true);
+        let mut local: Option<Arc<PrivateKey>> = None;
+        let mut public = file.public_key().cloned();
+        let sibling = certificate::load(&certificate::sibling(path));
+        if public.is_none() && sibling.is_some() {
+            // The certificate can only be matched to a key once it is known.
+            let key = Arc::new(self.decrypt(&file).await?);
+            public = Some(key.public_key().clone());
+            local = Some(key);
+        }
+        if let Some(public) = &public {
+            match self
+                .profile_certificate(&file, public, sibling, &mut local)
+                .await?
+            {
+                Some(Signed::Accepted) => return Ok(true),
+                // Accepted as one factor: the key is not offered for it too.
+                Some(_) if self.partial => return Ok(false),
+                _ => {}
+            }
+            if !self.allows(MethodKind::PublicKey) {
+                return Ok(false);
+            }
+            if let Some(index) = self.agent_holding(public) {
+                match self.with_agent(index, public).await? {
+                    Signed::Accepted => return Ok(true),
+                    // The server saw the agent's signature and refused it.
+                    Signed::Refused => return Ok(false),
+                    Signed::Failed => {}
+                }
+            }
         }
         if !self.allows(MethodKind::PublicKey) {
             return Ok(false);
         }
-        let key = self.decrypt(&file).await?;
+        let key = self.local_key(&file, &mut local).await?;
         let hash = self.hash_for(key.public_key());
-        self.tried.push(AuthMethod::KeyFile);
+        note(&mut self.tried, AuthMethod::KeyFile);
         let result = self
             .ctx
             .handle
-            .authenticate_publickey(
-                self.ctx.username,
-                PrivateKeyWithHashAlg::new(Arc::new(key), hash),
-            )
+            .authenticate_publickey(self.ctx.username, PrivateKeyWithHashAlg::new(key, hash))
             .await
             .map_err(|error| request_failed(&self.ctx, error))?;
         self.settle(result)
+    }
+
+    /// The certificate of the profile's key, offered once: `None` when there is none worth
+    /// offering. It is signed by the agent that holds the key, or the certificate, and by the
+    /// key itself when no agent can.
+    async fn profile_certificate(
+        &mut self,
+        file: &KeyFile,
+        public: &PublicKey,
+        sibling: Option<Certificate>,
+        local: &mut Option<Arc<PrivateKey>>,
+    ) -> Result<Option<Signed>, ConnectError> {
+        let user = self.ctx.username;
+        let now = certificate::unix_now();
+        let sibling =
+            sibling.filter(|cert| certificate::assess(cert, public, user, now).is_offerable());
+        let listed = self.agent_certificate_for(public);
+        // The agent signs as the certificate only when it listed that very certificate;
+        // otherwise as the plain key it holds.
+        let (cert, signing_agent, plain_key) = match (sibling, listed) {
+            (Some(cert), Some((index, listed))) if certificate::same(&listed, &cert) => {
+                (cert, Some(index), None)
+            }
+            (Some(cert), _) => (cert, self.agent_holding(public), Some(public)),
+            (None, Some((index, listed))) => (listed, Some(index), None),
+            (None, None) => return Ok(None),
+        };
+        if !self.allows(MethodKind::PublicKey) {
+            return Ok(None);
+        }
+        if let Some(index) = signing_agent {
+            match self.certificate_with_agent(index, &cert, plain_key).await? {
+                Signed::Failed => {}
+                signed => return Ok(Some(signed)),
+            }
+        }
+        let key = self.local_key(file, local).await?;
+        Ok(Some(self.certificate_with_key(&cert, key).await?))
+    }
+
+    /// The profile's private key, decrypted the first time it is asked for.
+    async fn local_key(
+        &mut self,
+        file: &KeyFile,
+        local: &mut Option<Arc<PrivateKey>>,
+    ) -> Result<Arc<PrivateKey>, ConnectError> {
+        if let Some(key) = local {
+            return Ok(key.clone());
+        }
+        let key = Arc::new(self.decrypt(file).await?);
+        *local = Some(key.clone());
+        Ok(key)
     }
 
     async fn decrypt(&mut self, file: &KeyFile) -> Result<russh::keys::PrivateKey, ConnectError> {
@@ -395,17 +617,21 @@ impl<P: Prompter> Attempts<'_, P> {
     }
 
     async fn other_agent_keys(&mut self) -> Result<bool, ConnectError> {
-        let keys: Vec<PublicKey> = self
-            .agent_keys
+        let identities: Vec<(usize, Held)> = self
+            .agent_identities
             .iter()
             .take(MAX_OTHER_AGENT_KEYS)
-            .map(|(_, key)| key.clone())
+            .cloned()
             .collect();
-        for key in keys {
+        for (index, held) in identities {
             if !self.allows(MethodKind::PublicKey) {
                 break;
             }
-            if self.with_agent(&key).await? {
+            let signed = match held {
+                Held::Key(key) => self.with_agent(index, &key).await?,
+                Held::Certificate(cert) => self.certificate_with_agent(index, &cert, None).await?,
+            };
+            if signed == Signed::Accepted {
                 return Ok(true);
             }
             if self.partial {
