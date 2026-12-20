@@ -116,6 +116,22 @@ type Stream = Box<dyn Io>;
 /// When no port can be bound, or the certificate and key cannot be read: the test fails
 /// there rather than in a task.
 pub async fn serve(root: &Path, ftps: Option<(PathBuf, PathBuf)>) -> u16 {
+    serve_logged(root, ftps, None).await
+}
+
+/// The commands a server was sent, as `VERB argument`, in the order they came.
+pub type CommandLog = Arc<std::sync::Mutex<Vec<String>>>;
+
+/// As [`serve`], keeping every command a client sends in `log` when given.
+///
+/// # Panics
+///
+/// As [`serve`].
+pub async fn serve_logged(
+    root: &Path,
+    ftps: Option<(PathBuf, PathBuf)>,
+    log: Option<CommandLog>,
+) -> u16 {
     let acceptor = ftps.map(|(cert, key)| acceptor(&cert, &key));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
@@ -126,7 +142,8 @@ pub async fn serve(root: &Path, ftps: Option<(PathBuf, PathBuf)>) -> u16 {
         loop {
             // A connection that fails before it is accepted is the client's affair.
             if let Ok((stream, _)) = listener.accept().await {
-                let session = Session::new(root.clone(), acceptor.clone(), stream);
+                let mut session = Session::new(root.clone(), acceptor.clone(), stream);
+                session.log.clone_from(&log);
                 tokio::spawn(async move {
                     // A client that goes away ends its session, whatever it was doing.
                     let _ = session.run().await;
@@ -173,6 +190,8 @@ struct Session {
     restart: u64,
     /// The path `RNFR` named, waiting for `RNTO`.
     rename_from: Option<PathBuf>,
+    /// Where every command received is kept, when a test asks.
+    log: Option<CommandLog>,
 }
 
 impl Session {
@@ -190,6 +209,7 @@ impl Session {
             passive: None,
             restart: 0,
             rename_from: None,
+            log: None,
         }
     }
 
@@ -205,6 +225,9 @@ impl Session {
             let line = String::from_utf8_lossy(&line);
             let line = line.trim_end_matches(['\r', '\n']);
             let (verb, argument) = line.split_once(' ').unwrap_or((line, ""));
+            if let Some(Ok(mut kept)) = self.log.as_ref().map(|log| log.lock()) {
+                kept.push(format!("{} {argument}", verb.to_ascii_uppercase()));
+            }
             if !self.command(&verb.to_ascii_uppercase(), argument).await? {
                 return Ok(());
             }
