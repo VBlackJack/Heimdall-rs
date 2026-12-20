@@ -50,6 +50,41 @@ ces réglages ; le résumé d'import les liste par profil, et vous les réactive
 L'**Import des connexions** automatique des données C# de cet ordinateur sous Windows les
 conserve.
 
+### Réimporter un fichier MobaXterm
+
+Comme dans le Heimdall C#, une session MobaXterm est désignée par son dossier et son nom : le
+même fichier relu donne les mêmes sessions, donc un second import fusionne dans le premier au
+lieu d'ajouter chaque session une fois de plus. Une session retrouvée ne prend du fichier que ce
+qui lui appartient (son nom, son hôte, son port, son compte et sa route par une passerelle ; en
+SSH aussi l'indicateur SFTP, en RDP aussi la passerelle RD) et garde tout ce que vous avez réglé
+depuis : son dossier, son fichier de clé, la compression, le transfert d'agent, le marquage en
+favori, les étiquettes et l'ordre. Ses commandes après connexion restent telles qu'enregistrées,
+et leur approbation tient tant que le fichier n'apporte pas une autre commande, qui redemande
+alors l'accord. Une session absente du fichier n'est jamais supprimée, et le récapitulatif
+compte ce qui a été ajouté, mis à jour et laissé tel quel.
+
+Quand un réimport déplace une session vers un autre hôte, port, compte ou route, le mot de passe
+enregistré pour elle est oublié, puisqu'il avait été saisi pour l'ancienne destination. Si le
+coffre est verrouillé et que le mot de passe ne peut pas être vérifié, le récapitulatif le dit
+et vous l'effacez vous-même.
+
+Certains cas ajoutent encore une session :
+
+- Une session renommée ou déplacée dans un autre dossier dans MobaXterm est une nouvelle
+  session ici (l'identifiant vient du dossier et du nom).
+- Les sessions importées de MobaXterm par les versions précédentes de Heimdall-rs ont des
+  identifiants aléatoires : le premier réimport les ajoute une fois de plus, et vous pouvez
+  supprimer les anciennes.
+- Deux sessions de même dossier et de même nom dans un fichier n'entrent qu'une fois : la
+  première est gardée et le récapitulatif nomme l'autre.
+- Un fichier UTF-8 sans marque d'ordre des octets que le Heimdall C# a importé : le C# l'a lu
+  en Windows-1252, Heimdall-rs le lit en UTF-8. Une session dont le dossier ou le nom contient
+  des lettres accentuées reçoit donc un autre identifiant ici et entre une fois de plus.
+
+Les fichiers mRemoteNG et RDCMan sont différents : chaque import donne un nouvel identifiant à
+chaque session, comme le C#, donc importer deux fois le même fichier ajoute ses sessions deux
+fois.
+
 ### Ce qui n'est pas importé
 
 - **Mots de passe, phrases secrètes, code PIN et autres secrets.** Le C# les protège avec

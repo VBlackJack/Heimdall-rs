@@ -18,8 +18,11 @@
 //! session written as the C# `ServerProfileDto`, then converted by the C# document import, so
 //! that ports, hosts and what is not supported are checked in one place.
 //!
-//! The C# gives each imported session a new identifier; so does the caller, through
-//! [`Parsed::report`]: the identifiers written here only tell the sessions apart until then.
+//! The C# gives each imported `mRemoteNG` or `RDCMan` session a new identifier; so does the
+//! caller, through [`Parsed::report`]: the identifiers written here only tell the sessions apart
+//! until then. A `MobaXterm` session is the exception, as in the C#: its identifier comes from
+//! its folder and name ([`super::mobaxterm::stable_id`]), kept by [`Parsed::report`], so that
+//! reading the same file again names the same sessions and the import can merge into them.
 
 use std::collections::HashMap;
 
@@ -121,6 +124,21 @@ pub enum FileWarning {
         /// The jump host, as written.
         host: String,
     },
+    /// A `MobaXterm` file holds a second session with the same folder and name as an earlier one:
+    /// not imported, the first is kept, since both would be the same session once imported.
+    DuplicateSession {
+        /// The session, as named in the file.
+        session: String,
+        /// The folder it is filed in.
+        folder: String,
+    },
+    /// A saved password could not be cleared when a re-import moved a session to another host,
+    /// account or route: it was typed for the old destination and would be offered to the new
+    /// one. Said so the user clears it themselves.
+    PasswordNotCleared {
+        /// The session's name.
+        profile: String,
+    },
     /// An `mRemoteNG` file holds more folders than are kept: only the first `limit`, in the
     /// file's order, are created; the sessions are all imported.
     TooManyFolders {
@@ -182,16 +200,31 @@ pub struct Parsed {
     /// The folders the file holds, each path once, parents before their children, in the
     /// file's order, those without a session included: the C# `ImportResult.Containers`.
     pub containers: Vec<String>,
+    /// The sessions carry identifiers of their own, to be kept by [`Parsed::report`] instead of
+    /// being replaced: set by the `MobaXterm` reader only, never by a caller.
+    pub(super) keeps_ids: bool,
 }
 
 impl Parsed {
     /// Adds a session: its C# fields, a placeholder identifier, and a direct connection unless
     /// it names a gateway, as every C# importer of these files sets it.
-    pub(super) fn push(&mut self, mut fields: Map<String, Value>) {
-        fields.insert(
-            "id".to_owned(),
-            Value::String(format!("{PLACEHOLDER_ID}{}", self.servers.len())),
+    pub(super) fn push(&mut self, fields: Map<String, Value>) {
+        let id = format!("{PLACEHOLDER_ID}{}", self.servers.len());
+        self.add(id, fields);
+    }
+
+    /// Adds a session as [`Self::push`] does, under the identifier `id` it keeps: it must not
+    /// be a placeholder, which another file's sessions would share.
+    pub(super) fn push_with_id(&mut self, id: String, fields: Map<String, Value>) {
+        debug_assert!(
+            !id.starts_with(PLACEHOLDER_ID),
+            "a kept id is never a placeholder"
         );
+        self.add(id, fields);
+    }
+
+    fn add(&mut self, id: String, mut fields: Map<String, Value>) {
+        fields.insert("id".to_owned(), Value::String(id));
         let direct = !fields.contains_key(GATEWAY_ID_KEY);
         fields.insert("useDirectConnection".to_owned(), Value::Bool(direct));
         self.servers.push(Value::Object(fields));
@@ -222,7 +255,16 @@ impl Parsed {
             .iter_mut()
             .for_each(|p| rewire(&mut p.gateway));
         report.rdp.iter_mut().for_each(|p| rewire(&mut p.gateway));
+        // A reader that gives its sessions identifiers of their own keeps them.
+        let keeps_ids = self.keeps_ids;
         let mut fresh = |id: &mut ProfileId| {
+            if keeps_ids {
+                debug_assert!(
+                    !id.as_str().starts_with(PLACEHOLDER_ID),
+                    "a kept id is never a placeholder"
+                );
+                return;
+            }
             let new = ProfileId::new(new_id());
             renamed.insert(std::mem::replace(id, new.clone()), new);
         };

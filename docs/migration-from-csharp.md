@@ -46,6 +46,37 @@ export therefore resets these switches; the import summary lists them per profil
 turn them back on in the profile. The automatic **Import Connections** of this computer's
 own C# data on Windows keeps them.
 
+### Importing a MobaXterm file again
+
+As in the C# Heimdall, a MobaXterm session is named by its folder and its name: the same file
+read again is the same sessions, so a second import merges into the first instead of adding
+every session once more. A session found again takes from the file only what the file owns
+(its name, host, port, account and route through a gateway; for SSH also the SFTP flag, for
+RDP also the RD Gateway) and keeps everything you set since: its folder, key file,
+compression, agent forwarding, favorite mark, tags and order. Its post-connect commands stay
+as saved, and their approval holds unless the file brings a different command, which then
+asks again. A session that is not in the file is never removed, and the summary counts what
+was added, updated and left as it was.
+
+When a re-import moves a session to another host, port, account or route, the password saved
+for it is forgotten, since it was typed for the old destination. If the vault is locked and the
+password cannot be checked, the summary says so and you clear it yourself.
+
+Some cases still add a session:
+
+- A session renamed or moved to another folder in MobaXterm is a new session here (the
+  identifier comes from the folder and the name).
+- Sessions imported from MobaXterm by earlier builds of Heimdall-rs have random identifiers:
+  they are added once more by the first re-import, and you can delete the old ones.
+- Two sessions with the same folder and name in one file come in once: the first is kept and
+  the summary names the other.
+- A UTF-8 file without a byte order mark that the C# Heimdall imported: the C# read it as
+  Windows-1252, Heimdall-rs reads it as UTF-8. A session whose folder or name has accented
+  letters therefore gets another identifier here and comes in once more.
+
+mRemoteNG and RDCMan files are different: each import gives every session a new identifier,
+as the C# does, so importing the same file twice adds its sessions twice.
+
 ### What is not imported
 
 - **Passwords, passphrases, the PIN and other secrets.** The C# protects them with
