@@ -34,6 +34,7 @@ fn ssh(id: &str, group: Option<&str>) -> SshProfile {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -107,6 +108,24 @@ fn group(store: &ProfileStore, id: &str) -> Option<String> {
         .into_iter()
         .find(|(found, _)| found == id)
         .and_then(|(_, group)| group)
+}
+
+#[test]
+fn many_folders_are_added_at_once_each_new_one_counted_whatever_its_case() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut store = store(dir.path());
+    let kept = store.add_folders(&[
+        "prod".to_owned(),
+        "Prod/Web".to_owned(),
+        "New".to_owned(),
+        "NEW".to_owned(),
+        "New/Deep/Er".to_owned(),
+        "New/deep".to_owned(),
+        String::new(),
+    ]);
+    // `prod` and `Prod/Web` are there already; `NEW` and `New/deep` repeat what the file made.
+    assert_eq!(kept, 2);
+    assert!(store.folder_paths().contains(&"New/Deep/Er".to_owned()));
 }
 
 #[test]
@@ -302,4 +321,69 @@ fn a_folder_s_colour_is_inherited_follows_it_and_goes_with_it() {
     let store = ProfileStore::open(&path).expect("read");
     assert_eq!(store.own_folder_color("A"), None);
     assert_eq!(store.own_folder_color("B"), Some(FolderColor::Purple));
+}
+
+#[test]
+fn a_folder_s_name_on_the_tabs_is_its_own_follows_it_and_goes_with_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    let mut store = ProfileStore::open(&path).expect("store");
+    store.merge([ssh("a", Some("Acme/VDM/Web")), ssh("g", Some("Globo/VDM"))]);
+    assert_eq!(
+        store.set_folder_tab_name("Nowhere", Some("x")),
+        Err(FolderError::Missing)
+    );
+    store
+        .set_folder_tab_name("Acme/VDM", Some("  Acme remote desktop "))
+        .expect("set");
+    assert_eq!(
+        store.folder_tab_name("Acme/VDM"),
+        Some("Acme remote desktop")
+    );
+    assert_eq!(
+        store.folder_tab_name(" acme / vdm "),
+        Some("Acme remote desktop"),
+        "folders compare without case, as the tree's"
+    );
+    assert_eq!(
+        store.folder_tab_name("Acme/VDM/Web"),
+        None,
+        "not inherited by the folders inside"
+    );
+    assert_eq!(store.folder_tab_name("Globo/VDM"), None);
+    store.save().expect("save");
+    let text = std::fs::read_to_string(&path).expect("read");
+    assert!(text.contains("[folder_tab_name]"), "{text}");
+    let mut store = ProfileStore::open(&path).expect("read back");
+    assert_eq!(
+        store.folder_tab_name("Acme/VDM"),
+        Some("Acme remote desktop")
+    );
+
+    // Renamed then moved: the name follows.
+    store.rename_folder("Acme/VDM", "Desk").expect("rename");
+    assert_eq!(
+        store.folder_tab_name("Acme/Desk"),
+        Some("Acme remote desktop")
+    );
+    assert_eq!(store.folder_tab_name("Acme/VDM"), None);
+    store.move_folder("Acme/Desk", "").expect("move");
+    assert_eq!(store.folder_tab_name("Desk"), Some("Acme remote desktop"));
+
+    // Taken away, and clearing a name never given writes nothing.
+    store
+        .set_folder_tab_name("Desk", Some("  "))
+        .expect("clear");
+    assert_eq!(store.folder_tab_name("Desk"), None);
+    store.set_folder_tab_name("Globo/VDM", None).expect("clear");
+    store.save().expect("save");
+    let text = std::fs::read_to_string(&path).expect("read");
+    assert!(!text.contains("folder_tab_name"), "{text}");
+
+    // Deleted with the folder.
+    store
+        .set_folder_tab_name("Globo/VDM", Some("Globo"))
+        .expect("set");
+    store.delete_folder("Globo");
+    assert_eq!(store.folder_tab_name("Globo/VDM"), None);
 }

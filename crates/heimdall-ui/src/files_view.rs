@@ -941,8 +941,8 @@ fn pane_rule<'a>() -> Element<'a, Message> {
 /// entries of another (`pending`); on the server's, its toggles, "sudo" over SSH
 /// and "cwd" over SFTP, and its bookmarks behind a star; on this computer's in the local
 /// file browser, its own "cwd". Renaming and deleting are in the entries' menu, on F2 and
-/// Delete, as the C#'s. The filter and the hidden-files toggle on the right. The tools
-/// wrap: a narrow pane keeps every one whole.
+/// Delete, as the C#'s. The filter and the hidden-files toggle close the line. The tools
+/// wrap, the filter group with them: a narrow pane keeps every one whole.
 fn pane_toolbar<'a>(
     (tab, side): (TabId, Side),
     (moves, pending): (Moves, bool),
@@ -1022,13 +1022,14 @@ fn pane_toolbar<'a>(
             Some(Message::OpenTreeMenu(TreeMenu::FilesBookmarks(tab))),
         ));
     }
-    row![
-        container(tools.wrap().vertical_spacing(spacing::XS)).width(Length::Fill),
-        pane_narrowing(tab, side, filter, show_hidden),
-    ]
-    .spacing(spacing::SM)
-    .align_y(Alignment::Center)
-    .into()
+    // The filter group is one more tool of the same wrapping line, not a sibling beside it:
+    // beside it, a narrow pane gave the tools no width and the two drew over each other.
+    tools
+        .push(tool_separator())
+        .push(pane_narrowing(tab, side, filter, show_hidden))
+        .wrap()
+        .vertical_spacing(spacing::XS)
+        .into()
 }
 
 /// The C# "cwd" toggle of an SFTP server pane, lit while the pane follows the working
@@ -1075,13 +1076,18 @@ fn sudo_toggle<'a>(tab: TabId, on: bool) -> Element<'a, Message> {
 pub fn sudo_delete_question<'a>(names: &[String], more: usize) -> Element<'a, Message> {
     let mut listed = Column::new().spacing(2.0);
     for name in names {
-        listed = listed.push(text(name.clone()).size(font_size::CAPTION));
+        // A long name wraps at a glyph when it has no word break, never out of the dialog.
+        listed = listed.push(
+            text(name.clone())
+                .size(font_size::CAPTION)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        );
     }
     if more > 0 {
         listed = listed
             .push(text(fl!("ui-dialog-sudo-delete-more", count = more)).size(font_size::CAPTION));
     }
-    crate::dialog_parts::choice(
+    crate::dialog_parts::choice_defaulting(
         crate::dialog_parts::Severity::Danger,
         fl!("ui-dialog-sudo-delete-title"),
         column![
@@ -1091,6 +1097,7 @@ pub fn sudo_delete_question<'a>(names: &[String], more: usize) -> Element<'a, Me
         .spacing(spacing::SM),
         fl!("ui-dialog-cancel-button"),
         fl!("ui-dialog-sudo-delete-confirm"),
+        true,
     )
 }
 

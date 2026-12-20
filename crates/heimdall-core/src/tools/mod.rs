@@ -22,6 +22,7 @@
 #![allow(clippy::all, clippy::pedantic)]
 
 pub mod arp_monitor;
+pub mod authorized_keys;
 pub mod banner_grab;
 pub mod base64_codec;
 pub mod cert_inspector;
@@ -87,6 +88,7 @@ pub mod snmp_walker;
 pub mod ssh_config;
 pub mod ssh_key_audit;
 pub mod ssh_key_generator;
+pub mod ssh_server_audit;
 pub mod subnet_calculator;
 pub mod system_listing;
 pub mod system_program;

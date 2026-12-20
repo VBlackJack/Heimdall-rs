@@ -20,9 +20,11 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use heimdall_app::files::FilesError;
 use heimdall_app::integrated_edit::{EditorNotice, IntegratedEdit, Opened};
+use heimdall_app::recovered_edit::SEAL_MAX_DELAY;
 use heimdall_app::text_codec::TextEncoding;
 use heimdall_app::{App, Effect, FilesMessage, Message as AppMessage};
 use heimdall_app::{EditorId, TabId};
@@ -48,6 +50,8 @@ pub enum EditorKey {
     Save,
     /// Save over the server's file, which changed since it was opened.
     Overwrite,
+    /// Drop the text and read the server's file again, which changed since it was opened.
+    Reload,
     /// Close.
     Close,
     /// Take the last edit back.
@@ -95,6 +99,15 @@ pub enum EditorMessage {
         /// The server's file as saved, or why not.
         result: Result<heimdall_files::Fingerprint, FilesError>,
     },
+    /// The wait since an edit is over: the text is kept sealed if it was left alone.
+    SealDue {
+        /// Tab.
+        tab: TabId,
+        /// The editor.
+        id: EditorId,
+        /// The version of the text the wait started from.
+        version: u64,
+    },
 }
 
 // The file's text is never written to a log.
@@ -111,6 +124,9 @@ impl std::fmt::Debug for EditorMessage {
             Self::Saved { tab, result, .. } => {
                 write!(f, "Saved({}, {})", tab.value(), result.is_ok())
             }
+            Self::SealDue { tab, version, .. } => {
+                write!(f, "SealDue({}, {version})", tab.value())
+            }
         }
     }
 }
@@ -123,12 +139,50 @@ pub struct EditorBuffer {
     saving: Option<u64>,
     /// How the file is coloured, and the name of its language.
     syntax: crate::editor_syntax::Syntax,
+    /// Since when a wait to seal the text is running, while one is.
+    sealing_since: Option<Instant>,
+}
+
+/// What a wait to seal the text comes to once over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SealStep {
+    /// The text was left alone, or has been changing for too long: seal it.
+    Seal,
+    /// It changed meanwhile: wait again.
+    Wait,
+    /// It no longer differs from the file's: nothing to keep.
+    Stop,
+}
+
+/// What the end of a wait to seal the text does: sealed once the text was left alone since
+/// the wait started (`due` is still its version), or after `waited` past
+/// [`SEAL_MAX_DELAY`]; waited for again while it keeps changing; dropped once saved.
+fn seal_step(dirty: bool, due: u64, now: u64, waited: Duration) -> SealStep {
+    if !dirty {
+        SealStep::Stop
+    } else if due == now || waited >= SEAL_MAX_DELAY {
+        SealStep::Seal
+    } else {
+        SealStep::Wait
+    }
+}
+
+/// Starts a wait to seal the text, unless one is running or the text is the file's.
+fn arm(due: &mut Vec<(TabId, EditorId, u64)>, buffer: &mut EditorBuffer, tab: TabId, id: EditorId) {
+    if !buffer.history.is_dirty() {
+        buffer.sealing_since = None;
+    } else if buffer.sealing_since.is_none() {
+        buffer.sealing_since = Some(Instant::now());
+        due.push((tab, id, buffer.history.version()));
+    }
 }
 
 /// The texts of the integrated editors open, by editor.
 #[derive(Default)]
 pub struct Editors {
     buffers: HashMap<EditorId, EditorBuffer>,
+    /// The waits to seal a text that started: tab, editor and version of the text.
+    due: Vec<(TabId, EditorId, u64)>,
 }
 
 impl Editors {
@@ -136,6 +190,22 @@ impl Editors {
     #[must_use]
     pub fn get(&self, id: EditorId) -> Option<&EditorBuffer> {
         self.buffers.get(&id)
+    }
+
+    /// The waits to seal that started since last asked: each runs [`SEAL_DEBOUNCE`], then
+    /// says [`EditorMessage::SealDue`].
+    pub fn take_due(&mut self) -> Vec<(TabId, EditorId, u64)> {
+        std::mem::take(&mut self.due)
+    }
+
+    /// The texts of the editors whose text is not saved, to be handed to the core before a
+    /// lock that seals them.
+    #[must_use]
+    pub fn dirty_texts(&self, app: &App) -> Vec<(TabId, EditorId, String)> {
+        app.dirty_editors()
+            .into_iter()
+            .filter_map(|(tab, id)| Some((tab, id, self.buffers.get(&id)?.content.text())))
+            .collect()
     }
 
     /// Lets go of the texts of editors no longer open.
@@ -161,19 +231,36 @@ impl Editors {
                     .filter(|edit| edit.id == id)
                     .map(|edit| edit.name.clone())
                     .unwrap_or_default();
+                // A copy kept sealed, put back: its text is shown in place of the file's.
+                let restored = if result.is_ok() {
+                    app.take_restored_text(id)
+                } else {
+                    None
+                };
                 let result = result.map(|opened| {
                     self.buffers.insert(
                         id,
                         EditorBuffer {
-                            content: Content::with_text(&opened.text),
+                            content: Content::with_text(
+                                restored.as_deref().unwrap_or(&opened.text),
+                            ),
                             history: crate::editor_history::History::default(),
                             saving: None,
                             syntax: crate::editor_syntax::of(&name),
+                            sealing_since: None,
                         },
                     );
                     (opened.encoding, opened.fingerprint)
                 });
-                app.update(files(FilesMessage::EditorOpened { tab, id, result }))
+                let mut effects = app.update(files(FilesMessage::EditorOpened { tab, id, result }));
+                if restored.is_some()
+                    && let Some(buffer) = self.buffers.get_mut(&id)
+                {
+                    buffer.history.mark_unsaved();
+                    effects.extend(app.update(files(FilesMessage::EditorRecovered { tab, id })));
+                    arm(&mut self.due, buffer, tab, id);
+                }
+                effects
             }
             EditorMessage::Action { tab, id, action } => {
                 // Under a question, the text is not the user's to change.
@@ -202,8 +289,10 @@ impl Editors {
                 let was = buffer.history.is_dirty();
                 let edit = file_ending(&buffer.content, edit);
                 buffer.history.edit(&mut buffer.content, edit);
+                arm(&mut self.due, buffer, tab, id);
                 changed(app, tab, id, was, buffer.history.is_dirty())
             }
+            EditorMessage::SealDue { tab, id, version } => self.seal_due(app, tab, id, version),
             EditorMessage::Key { tab, id, key } => {
                 if app.dialog.is_some() {
                     return Vec::new();
@@ -227,6 +316,35 @@ impl Editors {
                 }))
             }
         }
+    }
+
+    /// The wait since an edit is over: the text is sealed if it was left alone, waited for
+    /// again if it kept changing, and dropped if it no longer differs from the file's.
+    fn seal_due(&mut self, app: &mut App, tab: TabId, id: EditorId, version: u64) -> Vec<Effect> {
+        let Some(buffer) = self.buffers.get_mut(&id) else {
+            return Vec::new();
+        };
+        let waited = buffer
+            .sealing_since
+            .map_or(Duration::ZERO, |since| since.elapsed());
+        match seal_step(
+            buffer.history.is_dirty(),
+            version,
+            buffer.history.version(),
+            waited,
+        ) {
+            SealStep::Stop => buffer.sealing_since = None,
+            SealStep::Wait => self.due.push((tab, id, buffer.history.version())),
+            SealStep::Seal => {
+                buffer.sealing_since = None;
+                return app.update(files(FilesMessage::EditorSealDue {
+                    tab,
+                    id,
+                    text: buffer.content.text(),
+                }));
+            }
+        }
+        Vec::new()
     }
 
     fn key(&mut self, app: &mut App, tab: TabId, id: EditorId, key: EditorKey) -> Vec<Effect> {
@@ -265,6 +383,7 @@ impl Editors {
                 }
                 effects
             }
+            EditorKey::Reload => app.update(files(FilesMessage::EditorReload { tab, id })),
             EditorKey::Close => app.update(files(FilesMessage::EditorClose { tab, id })),
             EditorKey::Undo | EditorKey::Redo => {
                 let was = buffer.history.is_dirty();
@@ -273,6 +392,7 @@ impl Editors {
                 } else {
                     buffer.history.redo(&mut buffer.content);
                 }
+                arm(&mut self.due, buffer, tab, id);
                 changed(app, tab, id, was, buffer.history.is_dirty())
             }
         }
@@ -425,18 +545,32 @@ pub fn view<'a>(
     let mut page = column![header].spacing(spacing::SM);
     if let Some(note) = notice(edit, connected) {
         let mut line = row![
+            // Fill the row so the sentence wraps in a narrow pane and the
+            // buttons stay visible at the right instead of being pushed out.
             text(note)
+                .width(Length::Fill)
                 .size(font_size::CAPTION)
                 .style(styles::warning_text)
         ]
         .spacing(spacing::SM)
         .align_y(iced::Alignment::Center);
-        if edit.notice == Some(EditorNotice::ChangedOnServer) && can_save {
+        if matches!(
+            edit.notice,
+            Some(EditorNotice::ChangedOnServer | EditorNotice::ReloadFailed(_))
+        ) && can_save
+        {
             line = line.push(
                 button(text(fl!("ui-editor-overwrite")).size(font_size::CAPTION))
                     .padding(crate::tokens::BUTTON_COMPACT_PADDING)
                     .style(styles::danger)
                     .on_press(key(EditorKey::Overwrite)),
+            );
+            // The C# conflict question's second answer: take the server's version.
+            line = line.push(
+                button(text(fl!("ui-editor-reload")).size(font_size::CAPTION))
+                    .padding(crate::tokens::BUTTON_COMPACT_PADDING)
+                    .style(styles::danger)
+                    .on_press(key(EditorKey::Reload)),
             );
         }
         page = page.push(line);
@@ -475,6 +609,11 @@ fn notice(edit: &IntegratedEdit, connected: bool) -> Option<String> {
         EditorNotice::Latin1 => fl!("ui-editor-notice-latin1"),
         EditorNotice::Saved => fl!("ui-editor-notice-saved"),
         EditorNotice::ChangedOnServer => fl!("ui-editor-notice-changed"),
+        EditorNotice::Reloaded => fl!("ui-editor-notice-reloaded", name = edit.name.as_str()),
+        EditorNotice::ReloadFailed(error) => fl!(
+            "ui-editor-notice-reload-failed",
+            reason = crate::texts::files_error(error)
+        ),
         EditorNotice::Unencodable(at) => fl!(
             "ui-editor-notice-unencodable",
             line = at.line,
@@ -482,6 +621,9 @@ fn notice(edit: &IntegratedEdit, connected: bool) -> Option<String> {
         ),
         EditorNotice::SaveRunning => fl!("ui-editor-notice-save-running"),
         EditorNotice::SessionEnded => fl!("ui-editor-notice-session-ended"),
+        EditorNotice::NoRecoveryCopy => fl!("ui-editor-notice-no-recovery-copy"),
+        EditorNotice::Recovered => fl!("ui-editor-notice-recovered"),
+        EditorNotice::RecoveredChanged => fl!("ui-editor-notice-recovered-changed"),
         EditorNotice::Failed(error) => fl!(
             "ui-editor-notice-failed",
             reason = crate::texts::files_error(error)
@@ -554,7 +696,7 @@ mod tests {
 
     use iced::widget::text_editor::Binding;
 
-    use super::{EditorKey, binding, editor_key, file_ending};
+    use super::{EditorKey, SEAL_MAX_DELAY, SealStep, binding, editor_key, file_ending, seal_step};
 
     fn press(letter: &str, modifiers: Modifiers) -> KeyPress {
         let key = Key::Character(letter.into());
@@ -566,6 +708,36 @@ mod tests {
             text: None,
             status: Status::Focused { is_hovered: false },
         }
+    }
+
+    #[test]
+    fn a_text_left_alone_is_sealed_once_and_one_still_changing_waits() {
+        let quick = std::time::Duration::from_secs(1);
+        // Left alone since the wait started: sealed.
+        assert_eq!(seal_step(true, 7, 7, quick), SealStep::Seal);
+        // Edited meanwhile: waited for again, not sealed.
+        assert_eq!(seal_step(true, 7, 9, quick), SealStep::Wait);
+        // The wait that follows, the text left alone: sealed, and only then.
+        assert_eq!(seal_step(true, 9, 9, quick), SealStep::Seal);
+        // Saved or undone to the saved text meanwhile: nothing to keep.
+        assert_eq!(seal_step(false, 7, 9, quick), SealStep::Stop);
+        assert_eq!(seal_step(false, 7, 7, quick), SealStep::Stop);
+    }
+
+    #[test]
+    fn typing_without_a_pause_is_sealed_all_the_same_after_the_longest_wait() {
+        assert_eq!(
+            seal_step(
+                true,
+                7,
+                9,
+                SEAL_MAX_DELAY
+                    .checked_sub(std::time::Duration::from_millis(1))
+                    .expect("longer than a millisecond")
+            ),
+            SealStep::Wait
+        );
+        assert_eq!(seal_step(true, 7, 9, SEAL_MAX_DELAY), SealStep::Seal);
     }
 
     #[test]

@@ -257,6 +257,8 @@ impl App {
                 .settings
                 .require_credential_guard
                 .then(|| std::sync::Arc::clone(&self.credential_guard.detector)),
+            // Whatever opened this attempt, the forward opens only if it is allowed.
+            remote_forward_approved: self.approved_remote_forward(&profile.id, profile.forwards),
         })
     }
 
@@ -293,12 +295,16 @@ impl App {
     /// to, or names an RD Gateway.
     pub(super) fn open_rdp_profile(&mut self, profile: RdpProfile) -> Vec<Effect> {
         // With the application's options when the profile follows them, as they are now.
-        let profile = profile.effective(&self.settings.rdp_defaults);
+        let mut profile = profile.effective(&self.settings.rdp_defaults);
         // Remote Desktop Connection's window, not a tab: no session counted.
         if let Some(effects) = self.open_rdp_external(&profile) {
             return effects;
         }
         self.note_new_connection();
+        // A desktop never asks about a remote forward, as the C# asks for SSH alone: one
+        // the user did not allow stays closed, on the profile the tab keeps as well, so its
+        // reconnections keep it closed.
+        let declined = self.without_unapproved_rdp_forward(&mut profile);
         let tab_id = TabId::fresh();
         let attempt = AttemptId::fresh();
         let cancel = CancellationToken::new();
@@ -338,6 +344,9 @@ impl App {
         };
         self.tabs.push(tab);
         self.active = Some(tab_id);
+        if let Some(name) = declined {
+            self.tell(super::Notice::RemoteForwardDeclined(name));
+        }
         effects
     }
 

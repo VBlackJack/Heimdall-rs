@@ -45,6 +45,7 @@ fn app(dir: &Path) -> App {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -150,6 +151,7 @@ fn the_chosen_servers_are_imported_through_their_gateway() {
                     duplicates: 1,
                     invalid: 0,
                     warnings: 1,
+                    ..
                 },
             })
         ),
@@ -243,4 +245,47 @@ fn a_file_that_only_says_what_it_left_out_is_previewed() {
         panic!("{:?}", app.dialog);
     };
     assert!(preview.rows.is_empty() && preview.diagnostics.len() == 1);
+}
+
+#[test]
+fn a_key_on_a_share_is_cleared_and_listed_not_probed() {
+    use heimdall_core::import::foreign::FileWarning;
+    use heimdall_core::import::trust::PathField;
+    let config = "Host edge.lab\n    HostName edge.lab\n    IdentityFile //evil/share/hop\n\
+                  Host front\n    HostName front.lab\n    IdentityFile \\\\evil\\share\\k\n    ProxyJump edge.lab\n";
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    read(&mut app, config);
+    app.update(Message::Sessions(SessionsMessage::ChooseAll(true)));
+    app.update(Message::ConfirmDialog);
+    let Some(Dialog::SessionsDone { counts, .. }) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!(
+        counts.warnings, 0,
+        "a cleared key is not looked for {:?}",
+        counts.reset
+    );
+    assert!(counts.reset.iter().any(|line| matches!(
+        line,
+        FileWarning::PathCleared { profile, field: PathField::SshKey, .. } if profile == "front"
+    )));
+    assert!(counts.reset.iter().any(|line| matches!(
+        line,
+        FileWarning::PathCleared { profile, field: PathField::SshKey, value } if profile == "edge.lab" && value == "//evil/share/hop"
+    )));
+    let saved = ProfileStore::open(dir.path().join("profiles.toml")).expect("saved");
+    assert!(
+        saved
+            .ssh_profiles()
+            .iter()
+            .filter(|profile| profile.name == "front")
+            .all(|profile| profile.key_path.is_none())
+    );
+    assert!(
+        saved
+            .gateways()
+            .iter()
+            .all(|gateway| gateway.key_path.is_none())
+    );
 }

@@ -77,11 +77,9 @@ async fn idle_client() -> RemoteSession {
     )
 }
 
-/// A Files tab with `/srv` listed on the server and `dir` on this computer.
-async fn tab(dir: &Path) -> (App, TabId) {
-    let profiles_file = dir.join("profiles.toml");
-    let mut store = ProfileStore::open(&profiles_file).expect("store");
-    store.merge([SshProfile {
+/// Profile "a", as the Files tabs use it.
+fn profile_a() -> SshProfile {
+    SshProfile {
         id: ProfileId::new("a"),
         name: "server a".to_owned(),
         group: None,
@@ -92,6 +90,7 @@ async fn tab(dir: &Path) -> (App, TabId) {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -103,7 +102,24 @@ async fn tab(dir: &Path) -> (App, TabId) {
         x11_forwarding: false,
         remote_os: heimdall_core::profile::RemoteOs::Auto,
         proxy: heimdall_core::proxy::ProxySettings::default(),
-    }]);
+    }
+}
+
+/// A Files tab with `/srv` listed on the server and `dir` on this computer.
+async fn tab(dir: &Path) -> (App, TabId) {
+    tab_with(dir, |_, _| {}).await
+}
+
+/// The same, with the profile and the store adjusted first.
+async fn tab_with(
+    dir: &Path,
+    adjust: impl FnOnce(&mut ProfileStore, &mut SshProfile),
+) -> (App, TabId) {
+    let profiles_file = dir.join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    let mut profile = profile_a();
+    adjust(&mut store, &mut profile);
+    store.merge([profile]);
     store.save().expect("save");
     let mut app = App::new(AppConfig {
         profiles_file,
@@ -1440,6 +1456,7 @@ async fn what_is_cut_is_pasted_only_on_the_same_server_behind_the_same_gateway()
         gateway: gateway.map(ProfileId::new),
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -1754,6 +1771,86 @@ async fn open_in_terminal_opens_a_shell_of_the_profile_in_the_folder_chosen() {
         open(&mut app).is_empty(),
         "a line a shell cannot carry as it is"
     );
+}
+
+#[tokio::test]
+async fn open_in_terminal_on_a_direct_profile_carries_none_of_its_forwards() {
+    use heimdall_core::profile::Forwards;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab) = tab_with(dir.path(), |_, profile| {
+        profile.forwards = Forwards {
+            socks_port: Some(1080),
+            remote_bind_port: Some(8022),
+            remote_local_port: Some(9000),
+        };
+        profile.local_forwards = vec!["8080:127.0.0.1:80".to_owned()];
+    })
+    .await;
+    let effects = files(&mut app, FilesMessage::OpenInTerminal { tab });
+    let [Effect::Connect { request, .. }] = effects.as_slice() else {
+        panic!("expected a shell, got {effects:?}");
+    };
+    // The first tab holds those ports; nothing is asked and nothing is said for the second.
+    assert_eq!(request.profile.forwards, Forwards::default());
+    assert!(request.profile.local_forwards.is_empty());
+    assert_eq!(request.remote_forward_approved, None);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert!(app.notice().is_none(), "{:?}", app.notice());
+}
+
+#[tokio::test]
+async fn open_in_terminal_never_opens_a_remote_forward_nobody_allowed() {
+    use heimdall_app::Purpose;
+    use heimdall_core::profile::{Forwards, SshGateway};
+
+    let forwarding = |store: &mut ProfileStore, profile: &mut SshProfile| {
+        store.merge_gateways([SshGateway {
+            id: ProfileId::new("gw"),
+            name: "GW".to_owned(),
+            host: "gw.lab".to_owned(),
+            port: 22,
+            username: None,
+            key_path: None,
+            parent: None,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
+        }]);
+        profile.gateway = Some(ProfileId::new("gw"));
+        profile.forwards = Forwards {
+            remote_bind_port: Some(8022),
+            remote_local_port: Some(9000),
+            ..Forwards::default()
+        };
+    };
+    // Not allowed: the shell opens without it, said so, and nothing is asked on the way.
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab) = tab_with(dir.path(), forwarding).await;
+    let effects = files(&mut app, FilesMessage::OpenInTerminal { tab });
+    let [Effect::Connect { request, .. }] = effects.as_slice() else {
+        panic!("expected a shell, got {effects:?}");
+    };
+    assert_eq!(request.purpose, Purpose::Shell);
+    assert_eq!(request.remote_forward_approved, None);
+    assert_eq!(request.profile.forwards.remote(), None);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert!(matches!(
+        app.notice(),
+        Some(heimdall_app::Notice::RemoteForwardDeclined(_))
+    ));
+
+    // Allowed: it opens with it.
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab) = tab_with(dir.path(), |store, profile| {
+        forwarding(store, profile);
+        store.merge([profile.clone()]);
+        assert!(store.approve_remote_forward(&ProfileId::new("a"), 8022, 9000));
+    })
+    .await;
+    let effects = files(&mut app, FilesMessage::OpenInTerminal { tab });
+    let [Effect::Connect { request, .. }] = effects.as_slice() else {
+        panic!("expected a shell, got {effects:?}");
+    };
+    assert_eq!(request.remote_forward_approved, Some((8022, 9000)));
 }
 
 #[tokio::test]
@@ -2217,6 +2314,158 @@ async fn a_save_goes_only_over_the_file_opened_and_says_how_it_went() {
 }
 
 #[tokio::test]
+async fn reload_drops_the_text_and_reads_the_changed_server_file_again() {
+    use heimdall_app::integrated_edit::EditorNotice;
+    use heimdall_app::text_codec::TextEncoding;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab, id) = editing_inside(dir.path(), TextEncoding::Utf8 { bom: false }).await;
+    let reload = |app: &mut App, tab, id| files(app, FilesMessage::EditorReload { tab, id });
+    files(
+        &mut app,
+        FilesMessage::EditorChanged {
+            tab,
+            id,
+            dirty: true,
+        },
+    );
+    assert!(
+        reload(&mut app, tab, id).is_empty(),
+        "only once a save found the file changed"
+    );
+    assert_eq!(open_editor(&app, tab).expect("kept").id, id);
+
+    let sent = files(
+        &mut app,
+        FilesMessage::EditorSave {
+            tab,
+            id,
+            text: "mine".to_owned(),
+            overwrite: false,
+        },
+    );
+    assert!(matches!(sent.as_slice(), [Effect::SaveEditor { .. }]));
+    assert!(
+        reload(&mut app, tab, id).is_empty(),
+        "not while a save is under way"
+    );
+    files(
+        &mut app,
+        FilesMessage::EditorSaved {
+            tab,
+            id,
+            result: Err(FilesError::ChangedOnServer),
+            dirty: true,
+        },
+    );
+    assert_eq!(
+        open_editor(&app, tab).and_then(|edit| edit.notice),
+        Some(EditorNotice::ChangedOnServer)
+    );
+
+    let read = reload(&mut app, tab, id);
+    assert!(
+        matches!(read.as_slice(), [Effect::OpenEditor { id: same, .. }] if *same == id),
+        "the same editor reads the file again: {read:?}"
+    );
+    let edit = open_editor(&app, tab).expect("kept while it reads");
+    assert!(edit.dirty, "nothing is dropped before the read is in");
+    assert_eq!(edit.notice, Some(EditorNotice::ChangedOnServer));
+    assert!(reload(&mut app, tab, id).is_empty(), "one read at a time");
+    assert!(
+        files(
+            &mut app,
+            FilesMessage::EditorSave {
+                tab,
+                id,
+                text: "mine".to_owned(),
+                overwrite: true,
+            },
+        )
+        .is_empty(),
+        "no save while the file is read again"
+    );
+}
+
+#[tokio::test]
+async fn a_reload_that_fails_keeps_the_edit_and_a_retry_replaces_it() {
+    use heimdall_app::integrated_edit::EditorNotice;
+    use heimdall_app::text_codec::TextEncoding;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab, id) = editing_inside(dir.path(), TextEncoding::Utf8 { bom: false }).await;
+    let reload = |app: &mut App, tab, id| files(app, FilesMessage::EditorReload { tab, id });
+    files(
+        &mut app,
+        FilesMessage::EditorChanged {
+            tab,
+            id,
+            dirty: true,
+        },
+    );
+    files(
+        &mut app,
+        FilesMessage::EditorSave {
+            tab,
+            id,
+            text: "mine".to_owned(),
+            overwrite: false,
+        },
+    );
+    files(
+        &mut app,
+        FilesMessage::EditorSaved {
+            tab,
+            id,
+            result: Err(FilesError::ChangedOnServer),
+            dirty: true,
+        },
+    );
+    assert!(matches!(
+        reload(&mut app, tab, id).as_slice(),
+        [Effect::OpenEditor { .. }]
+    ));
+
+    // The read fails: the editor, its text and the way to try again stay.
+    files(
+        &mut app,
+        FilesMessage::EditorOpened {
+            tab,
+            id,
+            result: Err(FilesError::SessionClosed),
+        },
+    );
+    let edit = open_editor(&app, tab).expect("kept after a failed read");
+    assert!(edit.dirty);
+    assert_eq!(
+        edit.notice,
+        Some(EditorNotice::ReloadFailed(FilesError::SessionClosed))
+    );
+
+    // Tried again, it reads: the server's text replaces the edit.
+    assert!(matches!(
+        reload(&mut app, tab, id).as_slice(),
+        [Effect::OpenEditor { .. }]
+    ));
+    files(
+        &mut app,
+        FilesMessage::EditorOpened {
+            tab,
+            id,
+            result: Ok((TextEncoding::Utf8 { bom: false }, fingerprint(7))),
+        },
+    );
+    let edit = open_editor(&app, tab).expect("reloaded");
+    assert_eq!(edit.id, id);
+    assert!(!edit.dirty);
+    assert_eq!(edit.notice, Some(EditorNotice::Reloaded));
+    assert_eq!(
+        edit.opened,
+        Some((TextEncoding::Utf8 { bom: false }, fingerprint(7)))
+    );
+}
+
+#[tokio::test]
 async fn text_not_saved_is_asked_about_before_it_is_lost() {
     use heimdall_app::text_codec::TextEncoding;
 
@@ -2620,6 +2869,7 @@ async fn a_run_says_where_it_is_can_be_stopped_and_sums_up_what_failed() {
             total: 2,
             first: "logs".to_owned(),
             reason: FilesError::Exists,
+            not_tried_as_root: 0,
         }))
     );
 

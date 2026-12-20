@@ -41,6 +41,10 @@ const PADDING: [f32; 2] = [STATUS_PILL_MARGIN, spacing::SM];
 /// Space between a button's glyph and its words, as the C#'s.
 const GLYPH_GAP: f32 = 3.0;
 
+/// Between the forwards of a profile that could not be opened, in the one notice that says
+/// them, as the C# joins them.
+const PROFILE_FORWARD_SEPARATOR: &str = ", ";
+
 /// The name of broadcast input's `scope`, `targets` the tabs marked.
 #[must_use]
 pub fn scope_label(scope: BroadcastScope, targets: usize) -> String {
@@ -62,9 +66,10 @@ fn batch_outcome(outcome: &heimdall_app::files::BatchOutcome) -> String {
             total,
             first,
             reason,
+            not_tried_as_root,
         } => {
             let reason = crate::texts::files_error(reason);
-            match (kind, *total) {
+            let summary = match (kind, *total) {
                 (BatchKind::Delete, 1) => fl!(
                     "ui-status-files-delete-failed",
                     name = first.as_str(),
@@ -89,6 +94,15 @@ fn batch_outcome(outcome: &heimdall_app::files::BatchOutcome) -> String {
                     name = first.as_str(),
                     reason = reason
                 ),
+            };
+            if *not_tried_as_root == 0 {
+                summary
+            } else {
+                fl!(
+                    "ui-status-files-sudo-batch-stopped",
+                    summary = summary,
+                    count = (*not_tried_as_root)
+                )
             }
         }
         BatchOutcome::Stopped { kind, done, total } => match kind {
@@ -156,7 +170,30 @@ fn files_notice(notice: &Notice) -> String {
                 None => fl!("ui-status-reordered", count = (*count), folder = folder),
             }
         }
+        Notice::FolderSorted(folder) => fl!(
+            "ui-status-folder-sorted",
+            folder = folder
+                .as_deref()
+                .map_or_else(|| fl!("ui-sidebar-group-none"), server_text)
+        ),
+        Notice::PropertiesEditDiscarded(name) => {
+            fl!("ui-properties-edit-discarded", name = server_text(name))
+        }
+        Notice::PropertiesEditProtocolChanged(name) => {
+            fl!(
+                "ui-properties-edit-protocol-changed",
+                name = server_text(name)
+            )
+        }
+        Notice::PropertiesEditDiscardedInvalid(name) => {
+            fl!(
+                "ui-properties-edit-discarded-invalid",
+                name = server_text(name)
+            )
+        }
+        Notice::PropertiesEditSessionGone => fl!("ui-properties-edit-session-gone"),
         Notice::MoveUndone => fl!("ui-status-move-undone"),
+        Notice::SortUndone => fl!("ui-status-sort-undone"),
         Notice::ListingCancelled => fl!("ui-status-listing-cancelled"),
         Notice::ListingInProgress => fl!("ui-status-listing-in-progress"),
         Notice::SftpAutoOpenFailed(error) => fl!(
@@ -400,7 +437,13 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::DroppedFolder(_)
             | Notice::DropRefused
             | Notice::Reordered { .. }
+            | Notice::FolderSorted(_)
+            | Notice::PropertiesEditDiscarded(_)
+            | Notice::PropertiesEditProtocolChanged(_)
+            | Notice::PropertiesEditDiscardedInvalid(_)
+            | Notice::PropertiesEditSessionGone
             | Notice::MoveUndone
+            | Notice::SortUndone
             | Notice::ListingCancelled
             | Notice::ListingInProgress
             | Notice::SftpAutoOpenFailed(_)
@@ -415,6 +458,30 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::MacroDeleted(_)
             | Notice::MacroEnded { .. }) => crate::macros_view::notice(notice),
             Notice::NoteOpened(name) => fl!("ui-status-note-opened", name = server_text(name)),
+            Notice::RemoteForwardDeclined(name) => {
+                fl!(
+                    "ui-status-remote-forward-declined",
+                    name = server_text(name)
+                )
+            }
+            Notice::ProfileForwardFailed(failures) => fl!(
+                "ui-status-profile-forward-failed",
+                items = failures
+                    .iter()
+                    .map(|failure| {
+                        fl!(
+                            "ui-status-profile-forward-item",
+                            item = failure.item.as_str(),
+                            reason = crate::texts::error(&failure.reason)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(PROFILE_FORWARD_SEPARATOR)
+            ),
+            Notice::ReconnectNeedsRemoteForward(name) => fl!(
+                "ui-status-reconnect-needs-remote-forward",
+                name = server_text(name)
+            ),
             Notice::LegacyMigrationReoffered => fl!("ui-status-legacy-migration-reoffered"),
             Notice::LegacyMigrationReofferFailed => {
                 fl!("ui-status-legacy-migration-reoffer-failed")
@@ -440,6 +507,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             Notice::TranscriptStarted(path) => {
                 fl!("ui-status-transcript-started", path = path.as_str())
             }
+            Notice::Cast(notice) => crate::cast_export::notice_text(notice),
             Notice::TranscriptStopped => fl!("ui-status-transcript-stopped"),
             Notice::TranscriptFailed(reason) => {
                 fl!("ui-status-transcript-failed", reason = reason.as_str())
@@ -477,6 +545,12 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::TunnelFailed(_)
             | Notice::TunnelClosed { .. }
             | Notice::AllTunnelsClosed
+            | Notice::TunnelReconnected(_)
+            | Notice::TunnelReconnectStopped { .. }
+            | Notice::SessionForwardOpened(_)
+            | Notice::SessionForwardClosed(_)
+            | Notice::SessionForwardSaved(_)
+            | Notice::SessionForwardSaveUnavailable
             | Notice::PortCopied(_)) => {
                 crate::tunnels_view::notice_text(notice).unwrap_or_default()
             }
@@ -827,6 +901,7 @@ mod tests {
             total,
             first: "logs".to_owned(),
             reason: FilesError::Exists,
+            not_tried_as_root: 0,
         };
         let one = said(failed(BatchKind::Delete, 1, 1));
         assert!(one.starts_with("Could not delete \"logs\": "), "{one}");
@@ -839,6 +914,30 @@ mod tests {
         assert!(
             single.starts_with("Permissions could not be changed on 1 item out of 3."),
             "{single}"
+        );
+        let stopped = said(BatchOutcome::Failed {
+            kind: BatchKind::Delete,
+            failed: 4,
+            total: 4,
+            first: "logs".to_owned(),
+            reason: FilesError::SudoPasswordRejected,
+            not_tried_as_root: 3,
+        });
+        assert!(
+            stopped.ends_with("Root was not tried again for the 3 remaining items that needed it."),
+            "{stopped}"
+        );
+        let one_left = said(BatchOutcome::Failed {
+            kind: BatchKind::Delete,
+            failed: 2,
+            total: 2,
+            first: "logs".to_owned(),
+            reason: FilesError::SudoPasswordRejected,
+            not_tried_as_root: 1,
+        });
+        assert!(
+            one_left.ends_with("Root was not tried again for the 1 remaining item that needed it."),
+            "{one_left}"
         );
         assert_eq!(
             said(BatchOutcome::Stopped {
@@ -906,6 +1005,7 @@ mod tests {
             RefusalKind::WinRmPasswordNotStored,
             RefusalKind::X11Forwarding,
             RefusalKind::StepsNotApproved,
+            RefusalKind::RemoteForwardNotApproved,
             RefusalKind::FilesBrowserOff,
         ] {
             let text = said(ScheduledNotice::Refused {

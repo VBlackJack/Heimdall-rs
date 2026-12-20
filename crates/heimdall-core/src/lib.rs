@@ -21,6 +21,8 @@
 #[cfg(all(feature = "test-data-dir", not(debug_assertions)))]
 compile_error!("the test-data-dir feature is for test builds only, never a release build");
 
+pub mod cast;
+mod cast_redact;
 pub mod code_page;
 pub mod connection_history;
 pub mod credential_provider;
@@ -36,6 +38,7 @@ pub mod import;
 pub mod instance;
 pub mod invisible;
 pub mod last_good_copy;
+pub mod local_forward;
 pub mod lockout;
 pub mod log_scrub;
 pub mod macros;
@@ -54,6 +57,7 @@ pub mod shared_passwords;
 pub mod shared_sessions;
 pub mod split_layouts;
 pub mod store;
+pub mod terminal_highlight;
 pub mod tool_packs;
 pub mod tools;
 pub mod utc;

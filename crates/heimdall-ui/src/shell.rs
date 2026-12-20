@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 
+use heimdall_app::CitrixConfirmation;
 use heimdall_app::files::{EntryKind, FilesError, FilesKey, Side, list_local, list_remote};
 use heimdall_app::ftp_driver::ftp_events;
 use heimdall_app::gateway_draft::{GATEWAY_FIELDS, GatewayDraft};
@@ -61,8 +62,8 @@ use heimdall_app::{
     master_password_problem, open_vault, server_text,
 };
 use heimdall_app::{
-    BroadcastConfirmation, LegacyMigrationMessage, QuickRow, SendConfirmation, ToolsMessage,
-    VaultHelloMessage, VaultTicket, vault_hello, windows_hello,
+    BroadcastConfirmation, LegacyMigrationMessage, QuickRow, RemoteForwardConfirmation,
+    SendConfirmation, ToolsMessage, VaultHelloMessage, VaultTicket, vault_hello, windows_hello,
 };
 use heimdall_core::folder::FolderError;
 use heimdall_core::folder_defaults::InheritedField;
@@ -92,6 +93,8 @@ mod drag_out;
 mod files_input;
 mod floating_files;
 mod floating_find;
+#[cfg(test)]
+mod recovered_hand_over;
 mod settings_page;
 mod tab_strip;
 
@@ -125,13 +128,34 @@ use crate::terminal_view::keys::{
 use crate::texts;
 use crate::tokens::{font_size, radius, spacing};
 use crate::tree_view::{
-    self, CursorSpot, CursorTracker, FolderEntries, SplitEntries, TabMenuState, TranscriptEntry,
-    TreeMenu,
+    self, CastEntry, CursorSpot, CursorTracker, FolderEntries, SplitEntries, TabMenuState,
+    TranscriptEntry, TreeMenu,
 };
 use crate::trusted_keys_view::{HostKeyColumn, HostKeySort, TrustedList};
 use heimdall_app::split::{Axis, Layout as SplitLayout, MAX_PANES, Placement, SplitMessage};
+use heimdall_app::tab_group_labels::{MAX_TAB_NAME_UNITS, TabNameError};
 
 /// Grid of a tab before its first layout.
+/// How soon after a tool opened a press on the same tool is taken for the second click of a
+/// double click and ignored, so that a double click opens one tab.
+const REPEAT_OPEN_WINDOW: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Whether opening `tool` at `now` repeats the open of `last` within [`REPEAT_OPEN_WINDOW`];
+/// when it does not, `last` becomes this open.
+fn repeats_open(
+    last: &mut Option<(heimdall_app::tools::ToolId, std::time::Instant)>,
+    tool: heimdall_app::tools::ToolId,
+    now: std::time::Instant,
+) -> bool {
+    let repeat = last.is_some_and(|(before, at)| {
+        before == tool && now.saturating_duration_since(at) < REPEAT_OPEN_WINDOW
+    });
+    if !repeat {
+        *last = Some((tool, now));
+    }
+    repeat
+}
+
 const INITIAL_GRID: GridSize = GridSize { cols: 80, rows: 24 };
 
 /// Width of the profile list at a first start, in logical pixels: the width the C# window
@@ -159,6 +183,12 @@ const WIDE_CARD_WIDTH: f32 = 1000.0;
 
 /// Size of the profile form, as the C# server dialog's window: 650 by 750.
 const FORM_SIZE: iced::Size = iced::Size::new(650.0, 750.0);
+
+/// Height the gateway dialog's title, buttons and the spacing between them take.
+const GATEWAY_DIALOG_CHROME_HEIGHT: f32 = 120.0;
+
+/// Least height the gateway form keeps, however low the window is.
+const GATEWAY_BODY_MIN_HEIGHT: f32 = 120.0;
 
 /// Height of the sidebar's heading, as the C# `SidebarTabStyle`'s, its underline in.
 const SIDEBAR_TAB_HEIGHT: f32 = 32.0;
@@ -1008,6 +1038,10 @@ pub enum Message {
     TreeClick(ProfileId),
     /// A click in the session shown: the keyboard goes back to it from the tree.
     ContentFocus,
+    /// A press in a tab's port forwards panel: its fields have the keyboard, not the terminal.
+    ForwardsFocus(TabId),
+    /// A press in a terminal while a forwards field has the keyboard: the terminal has it back.
+    TerminalFocus,
     /// Ctrl+E or Ctrl+N uncaptured by any widget, or the Quick Connect button.
     TreeShortcut(TreeShortcut),
     /// The gateway picked, in the Gateways tab, for the references to a missing one.
@@ -1159,12 +1193,16 @@ pub enum Message {
     FileDropped(std::path::PathBuf),
     /// The files dropped on a window together all came: sent on as one drop.
     DropGathered(crate::drop_batch::DropPlace),
+    /// An action in the profile form's box of local forwards.
+    LocalForwardsEdited(iced::widget::text_editor::Action),
     /// An action in the Settings page's box of resolution presets.
     PresetsEdited(iced::widget::text_editor::Action),
     /// A change in the Settings page's external tools.
     ExternalToolsEdit(crate::external_tools_view::ToolsEdit),
     /// A change in the Settings page's `MobaXterm` import variables.
     MobaxtermVariablesEdit(crate::mobaxterm_variables_view::VariablesEdit),
+    /// A change in the Settings page's terminal highlight rules.
+    TerminalHighlightsEdit(crate::terminal_highlight_view::HighlightsEdit),
     /// A change in the Settings page's shared session sources.
     SharedSourcesEdit(crate::shared_sources_view::SourcesEdit),
     /// Close the import report of a shared source.
@@ -1365,6 +1403,8 @@ impl fmt::Debug for Message {
             Self::Modifiers(modifiers) => write!(f, "Modifiers({modifiers:?})"),
             Self::TreeClick(id) => write!(f, "TreeClick({id})"),
             Self::ContentFocus => f.write_str("ContentFocus"),
+            Self::ForwardsFocus(_) => f.write_str("ForwardsFocus"),
+            Self::TerminalFocus => f.write_str("TerminalFocus"),
             Self::TreeShortcut(shortcut) => write!(f, "TreeShortcut({shortcut:?})"),
             Self::GatewayReassignPicked { missing, to } => {
                 write!(f, "GatewayReassignPicked({missing}, {to})")
@@ -1426,9 +1466,11 @@ impl fmt::Debug for Message {
             Self::FinderClose(tab) => write!(f, "FinderClose({tab:?})"),
             Self::LogDirectoryEdited(_) => f.write_str("LogDirectoryEdited(..)"),
             Self::EditorEdited(_) => f.write_str("EditorEdited(..)"),
+            Self::LocalForwardsEdited(_) => f.write_str("LocalForwardsEdited(..)"),
             Self::PresetsEdited(_) => f.write_str("PresetsEdited(..)"),
             Self::ExternalToolsEdit(_) => f.write_str("ExternalToolsEdit(..)"),
             Self::MobaxtermVariablesEdit(_) => f.write_str("MobaxtermVariablesEdit(..)"),
+            Self::TerminalHighlightsEdit(_) => f.write_str("TerminalHighlightsEdit(..)"),
             Self::SharedSourcesEdit(_) => f.write_str("SharedSourcesEdit(..)"),
             Self::SharedReportClose => f.write_str("SharedReportClose"),
             Self::SharedReportCopy => f.write_str("SharedReportCopy"),
@@ -1748,6 +1790,9 @@ pub struct Shell {
     modifiers: keyboard::Modifiers,
     /// The tree has the keyboard: a click in it took it from the session shown.
     tree_focused: bool,
+    /// The tab whose port forwards panel has the keyboard: a press in the panel took it from
+    /// the terminal beside it, which a press in the terminal gives back.
+    forwards_focused: Option<TabId>,
     /// The moving end of a Shift+arrow range in the tree; where it started is the profile
     /// selected.
     tree_focus: Option<ProfileId>,
@@ -1833,6 +1878,9 @@ pub struct Shell {
     split_drag: Option<(TabId, usize, f32)>,
     /// The letters typed in the tree so far, and when the last one was.
     type_ahead: (String, Option<std::time::Instant>),
+    /// The tool last opened from the sidebar or a card, and when: a second press on it within
+    /// [`REPEAT_OPEN_WINDOW`] is the second click of a double click, not a second tab.
+    last_tool_open: Option<(heimdall_app::tools::ToolId, std::time::Instant)>,
     /// Quick Connect, while open.
     palette: Option<Palette>,
     /// The terminal's search bar, while open.
@@ -1849,10 +1897,14 @@ pub struct Shell {
     tool_paths_refused: [bool; ToolPath::COUNT],
     /// The Settings page's box of resolution presets.
     presets: crate::presets_editor::PresetsEditor,
+    /// The profile form's box of local forwards, over the draft's text.
+    local_forwards: crate::local_forwards_editor::LocalForwardsEditor,
     /// The Settings page's external tools, as edited.
     external_tools: crate::external_tools_view::ExternalToolsEditor,
     /// The Settings page's `MobaXterm` import variables, as edited.
     mobaxterm_variables: crate::mobaxterm_variables_view::MobaxtermVariablesEditor,
+    /// The Settings page's terminal highlight rules, as edited, and compiled.
+    terminal_highlights: crate::terminal_highlight_view::HighlightsEditor,
     /// The Settings page's shared session sources, as edited.
     shared_sources: crate::shared_sources_view::SharedSourcesEditor,
     /// The shared source whose import report is open.
@@ -2123,6 +2175,9 @@ impl Shell {
         let mobaxterm_variables = crate::mobaxterm_variables_view::MobaxtermVariablesEditor::new(
             &app.settings().mobaxterm_variables,
         );
+        let terminal_highlights = crate::terminal_highlight_view::HighlightsEditor::new(
+            &app.settings().terminal_highlight_rules,
+        );
         let shared_sources =
             crate::shared_sources_view::SharedSourcesEditor::new(&app.settings().shared_sources);
         let language_shown = app.settings().language;
@@ -2157,6 +2212,7 @@ impl Shell {
             density: 1.0,
             modifiers: keyboard::Modifiers::empty(),
             tree_focused: false,
+            forwards_focused: None,
             tree_focus: None,
             language_shown,
             gateway_reassign: std::collections::BTreeMap::new(),
@@ -2202,8 +2258,10 @@ impl Shell {
             tool_paths_typed: Default::default(),
             tool_paths_refused: Default::default(),
             presets,
+            local_forwards: crate::local_forwards_editor::LocalForwardsEditor::new(),
             external_tools,
             mobaxterm_variables,
+            terminal_highlights,
             shared_sources,
             shared_report: None,
             shared_report_status: None,
@@ -2223,6 +2281,7 @@ impl Shell {
             ftps_certificate_search: String::new(),
             vnc_certificate_search: String::new(),
             last_input: std::time::Instant::now(),
+            last_tool_open: None,
             files_hovered: 0,
             drops: crate::drop_batch::DropBatches::default(),
             desktop_fit: HashMap::new(),
@@ -2646,6 +2705,7 @@ impl Shell {
         }
         if locked_out
             || self.app.tabs.iter().any(|tab| tab.retry.is_some())
+            || self.tunnels_need_tick()
             || self.app.undo_offer().is_some()
             || self.letterbox_shown(std::time::Instant::now())
         {
@@ -3219,9 +3279,15 @@ impl Shell {
                 self.files_key(FilesKey::SwitchPane)
             }
             Message::LockKey => self.closing_menu(AppMessage::LockVault),
-            Message::IdleTick => self
-                .app
-                .update(AppMessage::Idle(crate::idle::idle_time(self.last_input))),
+            Message::IdleTick => {
+                // The lock this tick may bring seals the text of the editors first: handed
+                // over only when this tick locks.
+                let idle = crate::idle::idle_time(self.last_input);
+                if self.app.idle_would_lock(idle) {
+                    self.hand_over_editor_texts();
+                }
+                self.app.update(AppMessage::Idle(idle))
+            }
             Message::SystemHighContrast(on) => {
                 self.forced_theme = on.then_some(AppTheme::HighContrast);
                 Vec::new()
@@ -3324,6 +3390,7 @@ impl Shell {
             Message::Browse(target) => return self.browse(target),
             Message::ExternalToolsEdit(edit) => self.external_tools_edit(edit),
             Message::MobaxtermVariablesEdit(edit) => self.mobaxterm_variables_edit(edit),
+            Message::TerminalHighlightsEdit(edit) => self.terminal_highlights_edit(edit),
             Message::SharedSourcesEdit(edit) => self.shared_sources_edit(edit),
             Message::SharedReportClose => {
                 self.shared_report = None;
@@ -3370,6 +3437,8 @@ impl Shell {
             }
             message @ (Message::TreeClick(_)
             | Message::ContentFocus
+            | Message::ForwardsFocus(_)
+            | Message::TerminalFocus
             | Message::ContentRelease
             | Message::TreeShortcut(_)
             | Message::TreeHover(_)
@@ -3421,6 +3490,7 @@ impl Shell {
             message @ (Message::LogDirectoryEdited(_)
             | Message::LogDirectoryApply
             | Message::EditorEdited(_)
+            | Message::LocalForwardsEdited(_)
             | Message::PresetsEdited(_)
             | Message::EditorApply
             | Message::FontSizeEdited(_)
@@ -3457,6 +3527,9 @@ impl Shell {
                 Vec::new()
             }
             Message::OpenTool(tool) => {
+                if repeats_open(&mut self.last_tool_open, tool, std::time::Instant::now()) {
+                    return Task::none();
+                }
                 // As the C# launch from a card or the sidebar: the Sessions page shown first,
                 // a network tool on the selected session's host, named after it.
                 self.menu = None;
@@ -3495,6 +3568,24 @@ impl Shell {
         };
         let mut tasks: Vec<Task<Message>> =
             effects.into_iter().map(|effect| self.run(effect)).collect();
+        // The text of an editor left alone for a few seconds is kept sealed.
+        tasks.extend(
+            self.editors
+                .take_due()
+                .into_iter()
+                .map(|(tab, id, version)| {
+                    Task::perform(
+                        tokio::time::sleep(heimdall_app::recovered_edit::SEAL_DEBOUNCE),
+                        move |()| {
+                            Message::Editor(crate::integrated_editor::EditorMessage::SealDue {
+                                tab,
+                                id,
+                                version,
+                            })
+                        },
+                    )
+                }),
+        );
         // sudo's question gone, answered or not: what was typed for it goes too.
         if !matches!(self.app.dialog, Some(Dialog::SudoPassword { .. }))
             && !self.sudo_password.is_empty()
@@ -3526,6 +3617,8 @@ impl Shell {
             // and the master password already given.
             self.app.offer_legacy_migration();
             self.app.offer_restore();
+            // The unsaved text a lock or an abnormal end left sealed.
+            self.app.offer_recovered_edits();
             // The welcome tour of a first start, once nothing else is asked.
             if self.tour_pending && self.app.dialog.is_none() {
                 self.tour_pending = false;
@@ -3563,6 +3656,11 @@ impl Shell {
             }
             self.language_shown = language;
         }
+        // The profile form's box of local forwards follows the form shown.
+        self.local_forwards.sync(match &self.app.dialog {
+            Some(Dialog::EditProfile { draft, .. }) => Some(draft.local_forwards.as_str()),
+            _ => None,
+        });
         // A reset, or presets that could not be saved, shown again in their box.
         self.presets
             .sync(&self.app.settings().rdp_resolution_presets);
@@ -3572,6 +3670,9 @@ impl Shell {
         // And the `MobaXterm` variables.
         self.mobaxterm_variables
             .sync(&self.app.settings().mobaxterm_variables);
+        // And the terminal highlight rules.
+        self.terminal_highlights
+            .sync(&self.app.settings().terminal_highlight_rules);
         // And the shared session sources.
         self.shared_sources
             .sync(&self.app.settings().shared_sources);
@@ -3853,7 +3954,21 @@ impl Shell {
             self.tools.save_before_closing();
             self.tools.report_unsaved(&mut self.app);
         }
+        if matches!(message, AppMessage::LockVault) {
+            self.hand_over_editor_texts();
+        }
         self.app.update(message)
+    }
+
+    /// Hands the core the text of every integrated editor not saved: a lock seals it before
+    /// the vault that holds the key closes, and the core has no text of its own.
+    fn hand_over_editor_texts(&mut self) {
+        let texts = self.editors.dirty_texts(&self.app);
+        if !texts.is_empty() {
+            let _ = self
+                .app
+                .update(AppMessage::Files(FilesMessage::EditorTexts { texts }));
+        }
     }
 
     /// Closes the open menu, then hands `message` to the core.
@@ -3867,6 +3982,7 @@ impl Shell {
         ) {
             self.search.clear();
             self.tree_focused = true;
+            self.forwards_focused = None;
         }
         self.update_app(message)
     }
@@ -3942,6 +4058,7 @@ impl Shell {
             presets_open: self.presets_open,
             profile_refused: self.profile_refused,
             scheduled: self.scheduled_dialog(),
+            local_forwards: &self.local_forwards,
         }
     }
 
@@ -4449,6 +4566,8 @@ impl Shell {
             && self.app.dialog.is_none()
             && self.palette.is_none()
             && (!self.tree_focused || self.app.is_floating(tab.id))
+            // A field of the port forwards panel beside the terminal has what is typed.
+            && !(tab.forwards.shown && self.forwards_focused == Some(tab.id))
     }
 
     /// The search bar over the terminal of `tab`, when open there: its own window's when the
@@ -4466,17 +4585,35 @@ impl Shell {
 
     /// `tab`'s terminal, with its search bar over it when open. Under the bar the terminal
     /// takes no keys: Escape and what is typed are the bar's.
-    /// A shell tab's page: its terminal, and its server health panel beside it when shown.
+    /// A shell tab's page: its terminal, and its server health panel and its port forwards
+    /// panel beside it when shown, a slim bar under them offering the forwards while the
+    /// session is open.
     fn shell_page<'a>(&'a self, tab: &'a Tab, focused: bool) -> Element<'a, Message> {
-        let terminal = self.searchable_terminal(tab, self.takes_keys(tab, focused));
-        if tab.health.shown {
-            row![
-                container(terminal).width(Length::Fill),
-                crate::health_view::view(&tab.health)
+        let mut terminal = self.searchable_terminal(tab, self.takes_keys(tab, focused));
+        if tab.forwards.shown && self.forwards_focused == Some(tab.id) {
+            // The terminal takes no keys now: a press in it takes the keyboard back.
+            terminal = mouse_area(terminal).on_press(Message::TerminalFocus).into();
+        }
+        let body: Element<'a, Message> = if tab.health.shown || tab.forwards.shown {
+            let mut panels = row![container(terminal).width(Length::Fill)];
+            if tab.health.shown {
+                panels = panels.push(crate::health_view::view(&tab.health));
+            }
+            if tab.forwards.shown {
+                panels = panels.push(crate::forwards_view::view(tab.id, &tab.forwards));
+            }
+            panels.into()
+        } else {
+            terminal
+        };
+        if tab.forwards.shown || tab.forwards.available() {
+            column![
+                container(body).height(Length::Fill),
+                crate::forwards_view::bar(tab.id, &tab.forwards)
             ]
             .into()
         } else {
-            terminal
+            body
         }
     }
 
@@ -4501,6 +4638,7 @@ impl Shell {
     #[must_use]
     pub fn terminal_view<'a>(&self, tab: &'a Tab, interactive: bool) -> TerminalView<'a, Message> {
         let view = TerminalView::new(&tab.terminal, tab.id, Message::App)
+            .highlighting(self.terminal_highlighting())
             .ctrl_v(self.app.settings().ctrl_v_paste)
             .ctrl_k(self.app.settings().ctrl_k_terminal)
             .interactive(interactive)
@@ -4515,6 +4653,20 @@ impl Shell {
         } else {
             view
         }
+    }
+
+    /// The highlight rules the terminals draw with, in the colours of the scheme; none while
+    /// the setting is off or no rule applies.
+    fn terminal_highlighting(&self) -> Option<crate::terminal_view::highlight::Highlighting> {
+        if !self.app.settings().terminal_highlights
+            || self.terminal_highlights.compiled().is_empty()
+        {
+            return None;
+        }
+        Some(crate::terminal_view::highlight::Highlighting::new(
+            std::sync::Arc::clone(self.terminal_highlights.compiled()),
+            &self.app.terminal_palette(),
+        ))
     }
 
     /// The font every terminal is drawn in, those open included: the family the settings
@@ -4819,6 +4971,17 @@ impl Shell {
                 self.submit_bulk_password()
             }
             (true, true) => self.app.update(AppMessage::ConfirmDialog),
+            // A destructive question: Enter is its safe answer, as its default button, so it
+            // closes and nothing is changed.
+            (true, false)
+                if self
+                    .app
+                    .dialog
+                    .as_ref()
+                    .is_some_and(Dialog::declines_on_enter) =>
+            {
+                self.app.update(AppMessage::DismissDialog)
+            }
             // Only a click agrees to this one.
             (true, false) => Vec::new(),
             (false, _) => self.app.update(AppMessage::DismissDialog),
@@ -5037,6 +5200,7 @@ impl Shell {
                 | Dialog::CustomResolution { .. }
                 | Dialog::AddTool(_)
                 | Dialog::FolderName { .. }
+                | Dialog::FolderTabName { .. }
                 | Dialog::RenameProfile { .. }
                 | Dialog::BulkEdit { .. },
             ) => (Some(DialogFocus::Name), name_field_id()),
@@ -5285,6 +5449,22 @@ impl Shell {
                     Message::App(AppMessage::Tunnel(TunnelMessage::Event { id, event }))
                 })
             }
+            Effect::OpenSessionForward { tab, id, start } => {
+                // Started once the task runs, on the runtime; its end is the forward's own:
+                // closing it drops the stream.
+                let events =
+                    stream::once(
+                        async move { heimdall_app::session_forward::forward_events(*start) },
+                    )
+                    .flatten();
+                Task::stream(events).map(move |event| {
+                    Message::App(AppMessage::Forward(heimdall_app::ForwardMessage::Event {
+                        tab,
+                        id,
+                        event,
+                    }))
+                })
+            }
             Effect::Answer { question, answer } => {
                 if !self.registry.answer(question, answer) {
                     log::debug!("question {} was no longer waiting", question.value());
@@ -5325,6 +5505,7 @@ impl Shell {
                     })
                 },
             ),
+            Effect::Cast(effect) => crate::cast_export::run(effect, self.main_window),
             Effect::WriteClipboard(content) => iced::clipboard::write(content),
             Effect::WriteSensitiveClipboard { content, copied } => {
                 crate::tools::sensitive_clipboard_write(content, move |written| {
@@ -5630,6 +5811,14 @@ impl Shell {
                 tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)),
                 move |()| Message::App(AppMessage::AutoReconnect { tab, attempt }),
             ),
+            Effect::TunnelRetryAt {
+                id,
+                attempt,
+                deadline,
+            } => Task::perform(
+                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)),
+                move |()| Message::App(AppMessage::Tunnel(TunnelMessage::RetryDue { id, attempt })),
+            ),
             Effect::WakeAt {
                 tab,
                 generation,
@@ -5784,7 +5973,7 @@ impl Shell {
         // Built for the window's height: the profile form scrolls above its buttons.
         Some(opaque(
             container(responsive(move |size| {
-                let content = dialog_view(dialog, &self.forms());
+                let content = dialog_view(dialog, &self.forms(), size.height);
                 // The OpenSSH preview is a table: wider than a form, as the C# one.
                 let card = if matches!(
                     dialog,
@@ -6139,7 +6328,11 @@ impl Shell {
             tree_view::tool_menu_entries(tool, self.app.is_favorite_tool(tool))
         } else if let TreeMenu::Tunnel(id) = *menu {
             // Only while the tunnel is listed.
-            tree_view::tunnel_menu_entries(id, self.app.tunnel(id)?.interrupted)
+            tree_view::tunnel_menu_entries(
+                id,
+                self.app.tunnel(id)?.status(std::time::Instant::now())
+                    == heimdall_app::tunnel::TunnelStatus::Interrupted,
+            )
         } else if let TreeMenu::Macros(tab) = *menu {
             self.macros_menu(tab)?
         } else if let TreeMenu::Capture(tab) = *menu {
@@ -6225,11 +6418,18 @@ impl Shell {
                 },
             )
         } else if let TreeMenu::Folder(path) = menu {
-            tree_view::folder_menu_entries(path, self.app.folder_connectable(path))
+            tree_view::folder_menu_entries(
+                path,
+                self.app.folder_connectable(path),
+                self.app.can_sort_folder(path),
+                self.app.groups_tabs_by_folder(),
+            )
         } else if let TreeMenu::MoveFolder(path) = menu {
             tree_view::move_folder_entries(path, &self.app.folder_targets(path))
         } else if let TreeMenu::FolderColor(path) = menu {
             tree_view::folder_color_entries(path, self.app.own_folder_color(path))
+        } else if let TreeMenu::TabGroupNaming = menu {
+            tree_view::tab_group_naming_entries(self.app.tab_group_naming())
         } else if let TreeMenu::MoveProfile(id) = menu {
             tree_view::move_profile_entries(id, &self.app.profile_move_targets(id))
         } else if let TreeMenu::Filter = menu {
@@ -6321,6 +6521,7 @@ impl Shell {
                 | TreeMenu::Folder(_)
                 | TreeMenu::MoveFolder(_)
                 | TreeMenu::FolderColor(_)
+                | TreeMenu::TabGroupNaming
                 | TreeMenu::MoveProfile(_)
                 | TreeMenu::Selection
                 | TreeMenu::MoveSelection
@@ -6432,6 +6633,26 @@ impl Shell {
         )
     }
 
+    /// Whether the tunnels' figures change while drawn: a reconnection counts down, or live
+    /// tunnels' client counts show on the Tunnels page or in the panel under the sessions.
+    /// Nothing ticks for tunnels nobody can see, or none.
+    fn tunnels_need_tick(&self) -> bool {
+        if self
+            .app
+            .tunnels
+            .iter()
+            .any(|tunnel| tunnel.reconnect.is_some())
+        {
+            return true;
+        }
+        let shown = match self.page {
+            Page::Tunnels => true,
+            Page::Tab => self.app.tunnels_panel(),
+            _ => false,
+        };
+        shown && self.app.live_tunnels() > 0
+    }
+
     /// The page of the window's navigation shown.
     fn shown_page(&self) -> Element<'_, Message> {
         // The Sessions page, the C#'s: the tree beside the sessions; the others the
@@ -6452,6 +6673,7 @@ impl Shell {
             Page::Tunnels => crate::tunnels_view::page(
                 &self.app.tunnels,
                 &self.app.session_routes(),
+                &self.app.session_forward_rows(),
                 self.app.selected_tunnel(),
             ),
             Page::Tools => crate::tools::catalog::page(&self.app, &self.tools_search),
@@ -6942,6 +7164,11 @@ impl Shell {
                     gateway_badge: app.shows_gateway_badge(),
                     state: app.profile_state(&id),
                     editable: app.can_edit(&id),
+                    edit: app
+                        .properties_edit()
+                        .filter(|edit| edit.id == id)
+                        .cloned()
+                        .map(Box::new),
                 },
                 None => Shown::Nothing,
             },
@@ -6985,6 +7212,7 @@ impl Shell {
             heimdall_app::OrganizationChange::FolderRename => {
                 fl!("ui-tree-changed-folder-rename")
             }
+            heimdall_app::OrganizationChange::FolderSort => fl!("ui-tree-changed-folder-sort"),
         };
         Some(
             row![
@@ -7537,6 +7765,13 @@ impl Shell {
                 self.editor_typed = Some(typed);
                 Vec::new()
             }
+            Message::LocalForwardsEdited(action) => match self.local_forwards.perform(action) {
+                Some(typed) => self.app.update(AppMessage::ProfileField {
+                    field: ProfileField::LocalForwards,
+                    value: typed,
+                }),
+                None => Vec::new(),
+            },
             Message::PresetsEdited(action) => {
                 match self.presets.perform(action) {
                     Some(presets) => self.app.update(AppMessage::Settings(
@@ -7642,6 +7877,7 @@ impl Shell {
             {
                 self.page = Page::Tab;
                 self.tree_focused = false;
+                self.forwards_focused = None;
             }
             // A tab's menu is the tab bar's, an entry's the Files tab's: the keyboard stays
             // where it was.
@@ -7658,10 +7894,24 @@ impl Shell {
             | Message::OpenTreeMenuBelow(..)
             | Message::TreeClick(_)
             // The desktop takes no more keys: the tree has them, as after a click in it.
-            | Message::ContentRelease => self.tree_focused = true,
+            | Message::ContentRelease => {
+                self.tree_focused = true;
+                self.forwards_focused = None;
+            }
             // A press in a pane of the split shown gives the keyboard back from the tree too.
+            // The forwards panel keeps what it has: a press in it reaches the window as this
+            // too when the tree had the keyboard, and the panel's own message came first.
             Message::ContentFocus | Message::App(AppMessage::Split(SplitMessage::Focus(_))) => {
                 self.tree_focused = false;
+            }
+            // The panel's fields have the keyboard, from the tree as from the terminal.
+            Message::ForwardsFocus(tab) => {
+                self.tree_focused = false;
+                self.forwards_focused = Some(*tab);
+            }
+            Message::TerminalFocus => {
+                self.tree_focused = false;
+                self.forwards_focused = None;
             }
             _ => {}
         }
@@ -8533,6 +8783,7 @@ impl Shell {
             }
             (Message::SearchDown, [first, ..]) => {
                 self.tree_focused = true;
+                self.forwards_focused = None;
                 let effects = self.app.update(AppMessage::SelectProfile(first.clone()));
                 let tasks: Vec<Task<Message>> =
                     effects.into_iter().map(|effect| self.run(effect)).collect();
@@ -8745,6 +8996,14 @@ impl Shell {
                 Some(host) => SplitEntries::Split(host),
                 None => SplitEntries::Merge(!self.app.merge_candidates(id).is_empty()),
             },
+            cast: if tab.cast.is_some() {
+                CastEntry::Stop(heimdall_app::App::cast_capped(tab))
+            } else if shows_terminal(tab) {
+                CastEntry::Start(self.app.can_record_cast(tab))
+            } else {
+                CastEntry::Absent
+            },
+            cast_kept: self.app.has_kept_cast(),
             transcript: if tab.transcript.is_some() {
                 TranscriptEntry::Stop
             } else if shows_terminal(tab) {
@@ -10917,6 +11176,7 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
             let (title, lines) = crate::rdp_view::report_lines(other)
                 .map(|lines| (fl!("ui-rdp-title"), lines))
                 .or_else(|| crate::sessions_view::report_lines(other))
+                .map(|report| crate::file_import_view::with_sessions_reset(report, other))
                 .or_else(|| crate::hostkeys_view::report_lines(other))
                 .or_else(|| crate::citrix_import_view::report_lines(other))
                 .unwrap_or_default();
@@ -11313,6 +11573,8 @@ struct Forms<'a> {
     rdp_resize_delay: u32,
     /// What the scheduled connection's dialog shows, while it is open.
     scheduled: Option<ScheduledDialogInputs>,
+    /// The box of the profile form's local forwards.
+    local_forwards: &'a crate::local_forwards_editor::LocalForwardsEditor,
 }
 
 /// What the scheduled connection's dialog shows beside its fields.
@@ -11533,6 +11795,15 @@ fn form_field(draft: &ProfileDraft, field: ProfileField) -> Element<'_, Message>
     labelled_field(draft, field, None)
 }
 
+/// The label of a forward port of the profile form.
+fn forward_port_label(field: ProfileField) -> String {
+    match field {
+        ProfileField::RemoteBindPort => fl!("ui-profile-remote-bind-port"),
+        ProfileField::RemoteLocalPort => fl!("ui-profile-remote-local-port"),
+        _ => fl!("ui-profile-socks-port"),
+    }
+}
+
 /// A text field of the form, with `shown` in its empty box in place of its own placeholder
 /// when given.
 fn labelled_field(
@@ -11593,11 +11864,10 @@ fn labelled_field(
             fl!("ui-profile-field-vault-entry"),
             fl!("ui-profile-vault-entry-placeholder"),
         ),
-        ProfileField::SocksPort => (fl!("ui-profile-socks-port"), PORT_OFF.to_string()),
-        ProfileField::RemoteBindPort => (fl!("ui-profile-remote-bind-port"), PORT_OFF.to_string()),
-        ProfileField::RemoteLocalPort => {
-            (fl!("ui-profile-remote-local-port"), PORT_OFF.to_string())
+        ProfileField::SocksPort | ProfileField::RemoteBindPort | ProfileField::RemoteLocalPort => {
+            (forward_port_label(field), PORT_OFF.to_string())
         }
+        ProfileField::LocalForwards => (fl!("ui-profile-local-forwards-title"), String::new()),
         ProfileField::LocalTunnelPort => (fl!("ui-profile-tunnel-port-manual"), String::new()),
         ProfileField::RdGateway => (
             fl!("ui-profile-field-rd-gateway"),
@@ -12095,6 +12365,7 @@ fn gateway_dialog<'a>(
     draft: &'a GatewayDraft,
     error: Option<DraftError>,
     forms: &Forms<'a>,
+    room: f32,
 ) -> Element<'a, Message> {
     let title = if draft.editing.is_some() {
         fl!("ui-gateway-edit-title")
@@ -12159,6 +12430,12 @@ fn gateway_dialog<'a>(
         draft.route_test,
         heimdall_app::gateway_draft::RouteTest::Running(_)
     );
+    // Scrolled when the window is lower than the form, its title and buttons kept in view.
+    let form = container(styles::scroll(container(form).padding(iced::Padding {
+        right: styles::SCROLLBAR_WIDTH,
+        ..iced::Padding::ZERO
+    })))
+    .max_height(gateway_body_height(room));
     dialog_parts::form(
         dialog_parts::title(title),
         form,
@@ -12170,6 +12447,12 @@ fn gateway_dialog<'a>(
             ),
         ]),
     )
+}
+
+/// The height the gateway form may take in a window `room` high: what the window leaves once
+/// the card's margins and padding, the title and the buttons are kept.
+fn gateway_body_height(room: f32) -> f32 {
+    (room - 4.0 * spacing::LG - GATEWAY_DIALOG_CHROME_HEIGHT).max(GATEWAY_BODY_MIN_HEIGHT)
 }
 
 /// The gateway's password, as the session form's: an empty field, "Password saved" and
@@ -12486,6 +12769,7 @@ fn options_section<'a>(
     monitors: &[crate::rdp_options::Monitor],
     resize_delay: u32,
     sub_tab: RdpSubTab,
+    local_forwards: &'a crate::local_forwards_editor::LocalForwardsEditor,
 ) -> Column<'a, Message> {
     let mut tab = Column::new().spacing(CARD_GAP);
     if draft.shows_session_logging() {
@@ -12499,6 +12783,12 @@ fn options_section<'a>(
         tab = tab.push(dialog_parts::card(crate::post_connect_form::view(
             &draft.post_connect,
         )));
+    }
+    // The C# "Direct SSH local port forwards" box, a shell's own.
+    if draft.shows(ProfileField::LocalForwards) {
+        tab = tab.push(dialog_parts::card(
+            local_forwards.view(draft.first_invalid_local_forward()),
+        ));
     }
     tab
 }
@@ -12710,6 +13000,7 @@ fn profile_form<'a>(
             forms.monitors,
             forms.rdp_resize_delay,
             forms.rdp_sub_tab,
+            forms.local_forwards,
         )
         .into(),
         ProfileTab::Network => crate::proxy_form::with_proxy(
@@ -13176,6 +13467,30 @@ fn rename_profile_dialog(value: &str) -> Element<'_, Message> {
     )
 }
 
+/// The dialog asking the name a folder carries on the session tab strip.
+fn folder_tab_name_dialog(value: &str, error: Option<TabNameError>) -> Element<'_, Message> {
+    let mut content = column![
+        dialog_parts::prompt(fl!("ui-folder-tab-name-prompt")),
+        styles::field(&fl!("ui-folder-tab-name-placeholder"), value)
+            .style(styles::text_input)
+            .id(name_field_id())
+            .on_input(|value| Message::App(AppMessage::Folder(FolderMessage::TabNameEdited(value))))
+            .on_submit(Message::App(AppMessage::ConfirmDialog)),
+    ]
+    .spacing(spacing::SM);
+    if let Some(error) = error {
+        content = content.push(dialog_parts::error(match error {
+            TabNameError::Invalid => fl!("ui-folder-tab-name-invalid"),
+            TabNameError::TooLong => fl!("ui-folder-tab-name-too-long", max = MAX_TAB_NAME_UNITS),
+        }));
+    }
+    dialog_parts::form(
+        dialog_parts::title(fl!("ui-folder-tab-name-title")),
+        content,
+        confirm_buttons(fl!("ui-dialog-rename-confirm")),
+    )
+}
+
 /// The dialogs about the tree: a folder's name, its deletion, connecting all it holds, a
 /// profile's name.
 fn folder_dialog(dialog: &Dialog) -> Element<'_, Message> {
@@ -13218,6 +13533,7 @@ fn folder_dialog(dialog: &Dialog) -> Element<'_, Message> {
                 confirm_buttons(action),
             );
         }
+        Dialog::FolderTabName { value, error, .. } => return folder_tab_name_dialog(value, *error),
         Dialog::ConfirmDeleteFolder { name, count, .. } => (
             Severity::Danger,
             fl!("ui-folder-delete"),
@@ -13240,7 +13556,11 @@ fn folder_dialog(dialog: &Dialog) -> Element<'_, Message> {
             Severity::Danger,
             fl!("ui-dialog-delete-selection-title"),
             std::iter::once(fl!("ui-dialog-delete-selection-body", count = ids.len()))
-                .chain(names.iter().map(|name| format!("- {name}")))
+                .chain(
+                    names
+                        .iter()
+                        .map(|name| format!("- {}", heimdall_app::visible_text(name))),
+                )
                 .collect::<Vec<_>>()
                 .join("\n"),
             fl!("ui-dialog-delete-profile-confirm"),
@@ -13253,7 +13573,7 @@ fn folder_dialog(dialog: &Dialog) -> Element<'_, Message> {
         ),
         _ => return column![].into(),
     };
-    dialog_parts::question(severity, title, body, action)
+    dialog_parts::question_defaulting(severity, title, body, action, dialog.declines_on_enter())
 }
 
 /// Whether `message` asks to close tabs or the window, each way the window has: a tab's
@@ -13284,6 +13604,29 @@ fn close_tool_dialog(name: &str) -> Element<'_, Message> {
             dialog_parts::action(fl!("ui-editor-save"), styles::primary).on_press(Message::App(
                 AppMessage::Tools(ToolsMessage::SaveBeforeClose),
             )),
+        ]),
+    )
+}
+
+/// "Save changes to X?" when the selection leaves the properties panel's typed changes, as the
+/// C# `PropertiesEditUnsavedMessage`: Discard, then Save. Enter and Escape answer Save, the
+/// answer that loses nothing, so Save is the main button and there is no Cancel.
+fn properties_unsaved_dialog(name: &str) -> Element<'_, Message> {
+    dialog_parts::message(
+        Severity::Warning,
+        fl!("ui-properties-edit-unsaved-title"),
+        dialog_parts::body(fl!(
+            "ui-properties-edit-unsaved-message",
+            name = server_text(name)
+        )),
+        dialog_parts::buttons([
+            dialog_parts::action(fl!("ui-dialog-close-tool-discard"), styles::danger).on_press(
+                Message::App(AppMessage::PropertiesEdit(
+                    heimdall_app::PropertiesEditMessage::DiscardDetached,
+                )),
+            ),
+            dialog_parts::action(fl!("ui-editor-save"), styles::primary)
+                .on_press(Message::App(AppMessage::ConfirmDialog)),
         ]),
     )
 }
@@ -13375,7 +13718,7 @@ fn tab_dialog(dialog: &Dialog) -> Element<'_, Message> {
             fl!("ui-dialog-close-tab-confirm"),
         ),
     };
-    dialog_parts::question(severity, title, body, action)
+    dialog_parts::question_defaulting(severity, title, body, action, dialog.declines_on_enter())
 }
 
 /// Pasting several lines into a shell that would run them, or a command that can destroy
@@ -13649,6 +13992,39 @@ fn local_command_dialog(confirmation: &LocalConfirmation) -> Element<'_, Message
     )
 }
 
+/// The ICA file a Citrix profile would hand to Citrix Workspace, shown whole before it does.
+fn citrix_ica_dialog(confirmation: &CitrixConfirmation) -> Element<'_, Message> {
+    let body = column![
+        dialog_parts::body(fl!(
+            "ui-dialog-citrix-ica-body",
+            name = confirmation.name.as_str()
+        )),
+        container(
+            styles::scroll(
+                text(confirmation.ica_file.as_str())
+                    .font(iced::Font::MONOSPACE)
+                    .wrapping(text::Wrapping::Glyph)
+            )
+            .height(Length::Shrink)
+        )
+        .max_height(LOCAL_COMMAND_HEIGHT)
+        .padding(spacing::MD)
+        .style(container::rounded_box),
+    ]
+    .spacing(spacing::SM);
+    dialog_parts::message(
+        Severity::Warning,
+        fl!("ui-dialog-citrix-ica-title"),
+        body,
+        dialog_parts::buttons([
+            dialog_parts::action(fl!("ui-dialog-citrix-ica-decline"), styles::secondary)
+                .on_press(Message::App(AppMessage::DismissDialog)),
+            dialog_parts::action(fl!("ui-dialog-citrix-ica-confirm"), styles::danger)
+                .on_press(Message::App(AppMessage::ConfirmDialog)),
+        ]),
+    )
+}
+
 /// The command a script of the local file browser would run, its interpreter's, shown whole
 /// as a local profile's is before it runs; asked each time.
 fn run_script_dialog(confirmation: &ScriptConfirmation) -> Element<'_, Message> {
@@ -13697,13 +14073,14 @@ fn send_command_dialog(confirmation: &SendConfirmation) -> Element<'_, Message> 
         fl!("ui-dialog-send-command-title"),
         body,
         dialog_parts::buttons([
-            dialog_parts::cancel(),
+            dialog_parts::safe_cancel(),
             dialog_parts::action(
                 fl!("ui-dialog-send-command-confirm"),
                 if confirmation.dangerous {
                     styles::danger
                 } else {
-                    styles::primary
+                    // Enter declines it: the accent is on Cancel.
+                    styles::secondary
                 },
             )
             .on_press(Message::App(AppMessage::ConfirmDialog)),
@@ -13750,13 +14127,14 @@ fn broadcast_command_dialog(confirmation: &BroadcastConfirmation) -> Element<'_,
         fl!("ui-dialog-broadcast-command-title"),
         body,
         dialog_parts::buttons([
-            dialog_parts::cancel(),
+            dialog_parts::safe_cancel(),
             dialog_parts::action(
                 fl!("ui-dialog-broadcast-command-confirm"),
                 if confirmation.dangerous {
                     styles::danger
                 } else {
-                    styles::primary
+                    // Enter declines it: the accent is on Cancel.
+                    styles::secondary
                 },
             )
             .on_press(Message::App(AppMessage::ConfirmDialog)),
@@ -13829,7 +14207,7 @@ fn post_connect_dialog(confirmation: &PostConnectConfirmation) -> Element<'_, Me
             count = count
         )
     };
-    let body = column![
+    let mut body = column![
         dialog_parts::body(question),
         container(
             styles::scroll(
@@ -13844,6 +14222,23 @@ fn post_connect_dialog(confirmation: &PostConnectConfirmation) -> Element<'_, Me
         .style(container::rounded_box),
     ]
     .spacing(spacing::SM);
+    // A remote forward the profile also asks for is one more row of the same question: the
+    // one answer allows everything shown, as the C# lists it among the gated values.
+    if let Some((bind, local)) = confirmation.remote_forward {
+        body = body
+            .push(
+                container(text(fl!(
+                    "ui-dialog-post-connect-remote-forward",
+                    bind = bind,
+                    local = local
+                )))
+                .padding(spacing::MD)
+                .style(container::rounded_box),
+            )
+            .push(dialog_parts::body(fl!(
+                "ui-dialog-post-connect-remote-forward-note"
+            )));
+    }
     // As the C# `ShowConfirm` of the warning's severity.
     dialog_parts::message(
         Severity::Warning,
@@ -13853,6 +14248,32 @@ fn post_connect_dialog(confirmation: &PostConnectConfirmation) -> Element<'_, Me
             dialog_parts::action(fl!("ui-dialog-post-connect-skip"), styles::secondary)
                 .on_press(Message::App(AppMessage::SkipPostConnect)),
             dialog_parts::action(fl!("ui-dialog-post-connect-run"), styles::danger)
+                .on_press(Message::App(AppMessage::ConfirmDialog)),
+        ]),
+    )
+}
+
+/// The C# question about a profile's remote forward, with the ports shown: Yes allows it and
+/// remembers the choice, No opens the shell without it.
+fn remote_forward_dialog(confirmation: &RemoteForwardConfirmation) -> Element<'_, Message> {
+    let body = column![
+        dialog_parts::body(fl!(
+            "ui-dialog-remote-forward-body",
+            name = confirmation.name.as_str(),
+            bind = confirmation.bind,
+            local = confirmation.local
+        )),
+        dialog_parts::body(fl!("ui-dialog-remote-forward-caution")),
+    ]
+    .spacing(spacing::SM);
+    dialog_parts::message(
+        Severity::Warning,
+        fl!("ui-dialog-remote-forward-title"),
+        body,
+        dialog_parts::buttons([
+            dialog_parts::action(fl!("ui-dialog-remote-forward-decline"), styles::secondary)
+                .on_press(Message::App(AppMessage::SkipRemoteForward)),
+            dialog_parts::action(fl!("ui-dialog-remote-forward-allow"), styles::danger)
                 .on_press(Message::App(AppMessage::ConfirmDialog)),
         ]),
     )
@@ -15141,7 +15562,13 @@ fn plain_question(dialog: &Dialog) -> (String, String, String) {
 /// its text, Cancel and its action.
 fn plain_question_view<'a>(dialog: &Dialog) -> Element<'a, Message> {
     let (title, body, action) = plain_question(dialog);
-    dialog_parts::question(plain_severity(dialog), title, body, action)
+    dialog_parts::question_defaulting(
+        plain_severity(dialog),
+        title,
+        body,
+        action,
+        dialog.declines_on_enter(),
+    )
 }
 
 /// How serious a plain question is: a deletion destroys; leaving with sessions live,
@@ -15163,9 +15590,10 @@ fn ok_button<'a>() -> iced::widget::Button<'a, Message> {
 }
 
 #[expect(clippy::too_many_lines, reason = "one arm per dialog")]
-fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>) -> Element<'a, Message> {
+fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<'a, Message> {
     match dialog {
         Dialog::AddTool(form) => crate::tool_picker::dialog(form),
+        Dialog::ConfirmSavePropertiesEdit { name, .. } => properties_unsaved_dialog(name),
         Dialog::SudoPassword { name, .. } => sudo_password_dialog(name, forms.sudo_password),
         Dialog::ConfirmSudoDelete { names, more, .. } => {
             files_view::sudo_delete_question(names, *more)
@@ -15186,6 +15614,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>) -> Element<'a, Message
         | Dialog::CustomResolution { .. }
         | Dialog::ConfirmPaste { .. } => tab_dialog(dialog),
         Dialog::FolderName { .. }
+        | Dialog::FolderTabName { .. }
         | Dialog::ConfirmDeleteFolder { .. }
         | Dialog::ConfirmConnectFolder { .. }
         | Dialog::RenameProfile { .. }
@@ -15229,16 +15658,19 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>) -> Element<'a, Message
         } => crate::tunnels_view::host_key(host, *port, fingerprint, algorithm),
         Dialog::ShareFolder(form) => crate::share_view::dialog(form),
         Dialog::MaskedCopy(state) => crate::masked_copy_view::dialog(state),
+        Dialog::CastExport(state) => crate::cast_export::dialog(state),
         Dialog::ShareStarted => forms
             .share
             .map_or_else(|| iced::widget::space().into(), crate::share_view::started),
         Dialog::AskName { action, value, .. } => name_dialog(*action, value),
         Dialog::EditProfile { draft, error } => profile_form(draft, *error, forms),
         Dialog::ConfirmLocalCommand(confirmation) => local_command_dialog(confirmation),
+        Dialog::ConfirmCitrixIca(confirmation) => citrix_ica_dialog(confirmation),
         Dialog::ConfirmRunScript(confirmation) => run_script_dialog(confirmation),
         Dialog::ConfirmSendCommand(confirmation) => send_command_dialog(confirmation),
         Dialog::ConfirmBroadcastCommand(confirmation) => broadcast_command_dialog(confirmation),
         Dialog::ConfirmPostConnect(confirmation) => post_connect_dialog(confirmation),
+        Dialog::ConfirmRemoteForward(confirmation) => remote_forward_dialog(confirmation),
         Dialog::ForgetTrustedKey(key) => crate::trusted_keys_view::forget_question(key),
         Dialog::TrustedHostKeyDetails(entry) => crate::trusted_keys_view::details(entry),
         Dialog::ForgetTrustedServer { key, count } => {
@@ -15261,6 +15693,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>) -> Element<'a, Message
         }
         Dialog::LegacyMigrationDone(done) => legacy_migration_done(done, ok_button()),
         Dialog::RestoreSessions(dialog) => crate::restore_view::view(dialog),
+        Dialog::RecoveredEdits(dialog) => crate::recovered_view::view(dialog),
         Dialog::Shortcuts => crate::shortcuts_view::view(ok_button()),
         Dialog::FileProperties(properties) => {
             crate::files_view::properties(properties, ok_button())
@@ -15303,7 +15736,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>) -> Element<'a, Message
             refused,
         } => bulk_password_dialog(ids.len(), *skipped, *refused, forms.bulk_password),
         Dialog::Pin(pin) => pin_dialog(pin, forms.vault),
-        Dialog::EditGateway { draft, error, .. } => gateway_dialog(draft, *error, forms),
+        Dialog::EditGateway { draft, error, .. } => gateway_dialog(draft, *error, forms, room),
     }
 }
 
@@ -15313,6 +15746,20 @@ mod tests {
     use iced::keyboard::{Key, Location, Modifiers};
 
     use super::*;
+
+    #[test]
+    fn the_second_press_of_a_double_click_on_a_tool_does_not_open_a_second_tab() {
+        use heimdall_app::tools::ToolId;
+        let start = std::time::Instant::now();
+        let mut last = None;
+        assert!(!repeats_open(&mut last, ToolId::Uuid, start));
+        let soon = start + REPEAT_OPEN_WINDOW / 2;
+        assert!(repeats_open(&mut last, ToolId::Uuid, soon));
+        // Another tool, or the same one later on, opens.
+        assert!(!repeats_open(&mut last, ToolId::Ping, soon));
+        let later = soon + REPEAT_OPEN_WINDOW;
+        assert!(!repeats_open(&mut last, ToolId::Ping, later));
+    }
 
     #[test]
     fn a_saved_sidebar_width_is_kept_only_when_a_drag_chose_it() {
@@ -16365,5 +16812,12 @@ mod tests {
             !exit_button_shown(&shell, start, 5_000),
             "a still pointer far from the top edge hides the button"
         );
+    }
+
+    #[test]
+    fn the_gateway_form_scrolls_in_the_room_a_low_window_leaves() {
+        assert!(gateway_body_height(900.0) > gateway_body_height(500.0));
+        assert!(gateway_body_height(500.0) < 500.0);
+        assert!((gateway_body_height(0.0) - GATEWAY_BODY_MIN_HEIGHT).abs() < f32::EPSILON);
     }
 }

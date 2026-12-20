@@ -32,7 +32,9 @@ use std::path::PathBuf;
 
 use zeroize::Zeroizing;
 
-use super::password_presets::{self, PasswordGeneratorStore, PasswordPreset};
+use super::password_presets::{
+    self, PasswordGeneratorStore, PasswordPreset, PresetsLoad, PresetsSeal,
+};
 use super::password_rules::{
     self as rules, CASE_BLOCK_TOKENS, CaseMode, CrackTime, DEFAULT_CASE_BLOCKS,
     DEFAULT_SYMBOL_CHARS, DIGIT_CHARS, LEET_SUBSTITUTIONS, MAXIMUM_CASE_BLOCKS,
@@ -579,6 +581,12 @@ pub struct PasswordGenerator {
     suspended: bool,
     store_path: Option<PathBuf>,
     store: Option<PasswordGeneratorStore>,
+    /// The presets file is there and could not be read: it is never written over.
+    presets_unreadable: bool,
+    /// How the presets file is kept now: plain, or sealed with the vault's key.
+    seal: PresetsSeal,
+    /// A save was refused because the vault is closed: written once it opens.
+    pending_save: bool,
     random: SecureRandom,
     password: Zeroizing<String>,
     phonetic: Zeroizing<String>,
@@ -641,12 +649,22 @@ impl PasswordGenerator {
     /// they are, then the first password. Without a path nothing is read nor written.
     #[must_use]
     pub fn new(store_path: Option<PathBuf>, locale: &str) -> Self {
+        Self::with_seal(store_path, locale, PresetsSeal::Plain)
+    }
+
+    /// [`Self::new`] with the presets file kept as `seal` says: sealed with the vault's key
+    /// while a master password is set.
+    #[must_use]
+    pub fn with_seal(store_path: Option<PathBuf>, locale: &str, seal: PresetsSeal) -> Self {
         let mut generator = Self {
             settings: Settings::default(),
             initialized: false,
             suspended: false,
             store_path,
             store: None,
+            presets_unreadable: false,
+            seal,
+            pending_save: false,
             random: SecureRandom::new(),
             password: Zeroizing::default(),
             phonetic: Zeroizing::default(),
@@ -679,16 +697,41 @@ impl PasswordGenerator {
         generator.set(Setting::PassphraseLanguage(
             password_wordlists::language_index_for(locale),
         ));
-        let store = generator.load_store().clone();
-        if store.remember_settings {
-            generator.settings.remember_settings = true;
-            if let Some(remembered) = &store.settings {
-                generator.apply_preset(remembered);
-            }
-        }
+        generator.restore_remembered();
         generator.initialized = true;
         generator.generate();
         generator
+    }
+
+    /// Where the tool was left, put back when the store says to remember it.
+    fn restore_remembered(&mut self) {
+        let store = self.load_store().clone();
+        if store.remember_settings {
+            self.settings.remember_settings = true;
+            if let Some(remembered) = &store.settings {
+                self.apply_preset(remembered);
+            }
+        }
+    }
+
+    /// The presets file is now kept as `seal` says (the vault was locked, unlocked, created
+    /// or removed). A file that could not be read, because the vault was closed, is read
+    /// again once it can be: its remembered settings are put back and nothing the user
+    /// changed since is lost, as nothing was written over it.
+    pub fn set_seal(&mut self, seal: PresetsSeal) {
+        let changed = !self.seal.same_kind(&seal);
+        self.seal = seal;
+        if self.pending_save && !matches!(self.seal, PresetsSeal::Locked) {
+            self.save_store();
+        }
+        if changed && self.presets_unreadable {
+            self.store = None;
+            self.presets_unreadable = false;
+            if self.initialized {
+                self.restore_remembered();
+                self.generate();
+            }
+        }
     }
 
     // -- What the view reads --------------------------------------------------------------
@@ -1612,23 +1655,47 @@ impl PasswordGenerator {
         self.resume();
     }
 
-    /// The store, read once.
+    /// The store, read once. A file that cannot be read gives an empty store and marks the
+    /// presets unreadable, so that nothing is written over the file.
     fn load_store(&mut self) -> &mut PasswordGeneratorStore {
-        let path = self.store_path.clone();
-        self.store.get_or_insert_with(|| {
-            path.map_or_else(PasswordGeneratorStore::default, |path| {
-                password_presets::load(&path)
-            })
-        })
+        if self.store.is_none() {
+            let loaded = self
+                .store_path
+                .as_deref()
+                .map_or(PresetsLoad::Missing, |path| {
+                    password_presets::load_with(path, &self.seal)
+                });
+            self.presets_unreadable = loaded == PresetsLoad::Unreadable;
+            self.store = Some(loaded.into_store());
+        }
+        self.store
+            .get_or_insert_with(PasswordGeneratorStore::default)
     }
 
-    /// The store written, when there is a file; a failure is let go, as the C# logs it.
+    /// The store written, when there is a file and it was readable; a failure is let go, as
+    /// the C# logs it. An unreadable file is left untouched, as the C# `Save` does.
     fn save_store(&mut self) {
         let Some(path) = self.store_path.clone() else {
             return;
         };
         let store = self.load_store().clone();
-        let _ = password_presets::save(&path, &store);
+        if self.presets_unreadable {
+            return;
+        }
+        if matches!(self.seal, PresetsSeal::Locked) {
+            // Not lost: the store stays in memory and is written when the vault opens.
+            self.pending_save = true;
+            return;
+        }
+        self.pending_save = false;
+        let _ = password_presets::save_with(&path, &store, &self.seal);
+    }
+
+    /// Whether the presets file exists and could not be read: it is left untouched, and
+    /// presets and remembered settings are not saved, as the C# `PresetsUnreadableNotice`.
+    #[must_use]
+    pub fn presets_unreadable(&self) -> bool {
+        self.presets_unreadable
     }
 
     /// The presets saved for the mode shown, as the C# `GetCustomPresetsForCurrentMode`.

@@ -26,13 +26,14 @@ use heimdall_app::files::{Direction, Side};
 use heimdall_app::reachability::{DownReason, Unchecked, Verdict};
 use heimdall_app::split::{Axis, Placement, SplitMessage};
 use heimdall_app::{
-    ConnectAs, FilesMessage, FilterMessage, FloatMessage, FolderMessage, GatewayBadge,
+    CastMessage, ConnectAs, FilesMessage, FilterMessage, FloatMessage, FolderMessage, GatewayBadge,
     HostKeysMessage, MaskedCopyMessage, Message as AppMessage, NO_FOLDER, ProfileCopy, ProfileKind,
     ProfileMenuMessage, ProfileSummary, RdpMessage, ResolutionChoice, SelectionMessage,
     SessionState, SessionsMessage, SpecialKeys, TabGroup, TabId, TabMenuMessage, TreeFilter,
 };
 use heimdall_core::folder::FolderColor;
 use heimdall_core::profile::{ProfileId, RdpMode, Resolution, fixed_desktop};
+use heimdall_core::settings::TabGroupNaming;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, Widget};
 use iced::advanced::{Clipboard, Shell, mouse, overlay, renderer};
@@ -109,6 +110,9 @@ pub enum TreeMenu {
     MoveFolder(String),
     /// Which colour a folder takes.
     FolderColor(String),
+    /// What a folder without a name of its own shows on the tab strip, as the C# "Name shown
+    /// for a folder" submenu of a tab's menu.
+    TabGroupNaming,
     /// Which folder a profile can move to.
     MoveProfile(ProfileId),
     /// The tree's filters, as the C# filter button's menu.
@@ -169,6 +173,7 @@ impl TreeMenu {
                 | Self::ExternalTools(_)
                 | Self::MoveFolder(_)
                 | Self::FolderColor(_)
+                | Self::TabGroupNaming
                 | Self::MoveProfile(_)
                 | Self::MoveSelection
                 | Self::EditSelection
@@ -564,6 +569,26 @@ pub fn folder_color_entries<'a>(path: &str, current: Option<FolderColor>) -> Ele
         )
         .push(separator())
         .push(item(fl!("ui-folder-color-none"), current.is_none(), None));
+    menu_card(entries).into()
+}
+
+/// The choices of a tab's "Name shown for a folder" menu, the one in force ticked, as the C#
+/// `CreateTabGroupNamingMenu`.
+#[must_use]
+pub fn tab_group_naming_entries<'a>(current: TabGroupNaming) -> Element<'a, Message> {
+    let entries = MenuColumn::new().extend(TabGroupNaming::ALL.into_iter().map(|naming| {
+        checked_entry(
+            match naming {
+                TabGroupNaming::FolderName => fl!("ui-tab-group-naming-folder-name"),
+                TabGroupNaming::ParentsWhenAmbiguous => {
+                    fl!("ui-tab-group-naming-parents-when-ambiguous")
+                }
+                TabGroupNaming::FullPath => fl!("ui-tab-group-naming-full-path"),
+            },
+            current == naming,
+            AppMessage::TabMenu(TabMenuMessage::GroupNaming(naming)),
+        )
+    }));
     menu_card(entries).into()
 }
 
@@ -1517,6 +1542,18 @@ pub enum TranscriptEntry {
     Stop,
 }
 
+/// The `.cast` recording entry of a tab's menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastEntry {
+    /// None: the tab shows no session of text.
+    Absent,
+    /// Record session, offered when it can start now.
+    Start(bool),
+    /// Stop the recording and export it; true when it already stopped taking events at its
+    /// size limit.
+    Stop(bool),
+}
+
 /// What the menu of a Files entry needs to know of its tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
@@ -1804,6 +1841,10 @@ pub struct TabMenuState {
     pub all: bool,
     /// Its transcript entry.
     pub transcript: TranscriptEntry,
+    /// Its `.cast` recording entry.
+    pub cast: CastEntry,
+    /// A recording is kept for "Export the last recording".
+    pub cast_kept: bool,
     /// It shows a remote desktop whose size can be chosen: an RDP one.
     pub resolution: bool,
     /// Its server health panel, for an SSH shell: shown or not.
@@ -2239,6 +2280,13 @@ fn own_tab_entries<'a>(state: &TabMenuState) -> Vec<Element<'a, Message>> {
         state.grouped,
         AppMessage::TabMenu(TabMenuMessage::ToggleGroupByFolder),
     ));
+    // Beside it, as the C# menu: greyed while the tabs are not gathered by folder, because the
+    // choice has no effect then.
+    own.push(if state.grouped {
+        submenu(fl!("ui-tab-menu-group-naming"), TreeMenu::TabGroupNaming)
+    } else {
+        entry(fl!("ui-tab-menu-group-naming"), None)
+    });
     if let Some(folder) = state.folder {
         own.push(entry(
             if folder.folded {
@@ -2459,6 +2507,27 @@ fn terminal_entries<'a>(state: &TabMenuState) -> Vec<Element<'a, Message>> {
             Some(AppMessage::TabMenu(TabMenuMessage::StopTranscript(tab))),
         )),
     }
+    match state.cast {
+        CastEntry::Absent => {}
+        CastEntry::Start(can) => entries.push(entry(
+            fl!("ui-tab-menu-start-cast"),
+            can.then(|| AppMessage::Cast(CastMessage::Start(tab))),
+        )),
+        CastEntry::Stop(capped) => entries.push(entry(
+            if capped {
+                fl!("ui-tab-menu-stop-cast-capped")
+            } else {
+                fl!("ui-tab-menu-stop-cast")
+            },
+            Some(AppMessage::Cast(CastMessage::Stop(tab))),
+        )),
+    }
+    if state.cast_kept {
+        entries.push(entry(
+            fl!("ui-tab-menu-export-cast"),
+            Some(AppMessage::Cast(CastMessage::ExportLast)),
+        ));
+    }
     if state.macros {
         entries.push(submenu(fl!("ui-macros-menu"), TreeMenu::Macros(tab)));
     }
@@ -2629,8 +2698,14 @@ pub fn tool_menu_entries<'a>(
 }
 
 /// A folder's menu, in the C# order: Connect all, Add Session and New folder in it, then,
-/// for a folder of its own, Rename, Move to and Delete folder.
-pub fn folder_menu_entries<'a>(path: &str, connectable: usize) -> Element<'a, Message> {
+/// for a folder of its own, Rename, Move to and Delete folder. "Sort A to Z" follows New
+/// folder, only when `sortable`: a session of that level was placed by hand.
+pub fn folder_menu_entries<'a>(
+    path: &str,
+    connectable: usize,
+    sortable: bool,
+    tab_name: bool,
+) -> Element<'a, Message> {
     let folder = |message| Some(AppMessage::Folder(message));
     let mut entries = MenuColumn::new()
         .push(entry(
@@ -2649,6 +2724,12 @@ pub fn folder_menu_entries<'a>(path: &str, connectable: usize) -> Element<'a, Me
                 folder: (path != NO_FOLDER).then(|| path.to_owned()),
             })),
         ));
+    let sort = || {
+        entry(
+            fl!("ui-folder-sort"),
+            folder(FolderMessage::SortAlphabetically(path.to_owned())),
+        )
+    };
     if path == NO_FOLDER {
         entries = entries.push(entry(
             fl!("ui-folder-new"),
@@ -2656,14 +2737,20 @@ pub fn folder_menu_entries<'a>(path: &str, connectable: usize) -> Element<'a, Me
                 parent: String::new(),
             }),
         ));
+        if sortable {
+            entries = entries.push(sort());
+        }
     } else {
+        entries = entries.push(entry(
+            fl!("ui-folder-new"),
+            folder(FolderMessage::New {
+                parent: path.to_owned(),
+            }),
+        ));
+        if sortable {
+            entries = entries.push(sort());
+        }
         entries = entries
-            .push(entry(
-                fl!("ui-folder-new"),
-                folder(FolderMessage::New {
-                    parent: path.to_owned(),
-                }),
-            ))
             .push(separator())
             .push(keyed_entry(
                 fl!("ui-folder-rename"),
@@ -2682,16 +2769,24 @@ pub fn folder_menu_entries<'a>(path: &str, connectable: usize) -> Element<'a, Me
                         path.to_owned(),
                     )))
                     .opens_menu(),
-            )
-            .push(
-                button(text(fl!("ui-folder-delete")).size(font_size::BODY_LARGE))
-                    .width(Length::Fill)
-                    .style(danger_style)
-                    .on_press(Message::MenuChoice(AppMessage::Folder(
-                        FolderMessage::RequestDelete(path.to_owned()),
-                    )))
-                    .menu_item(),
             );
+        // The name only matters on the tab strip, and only while the tabs are gathered by
+        // folder, as the C# offers it.
+        if tab_name {
+            entries = entries.push(entry(
+                fl!("ui-folder-tab-name"),
+                folder(FolderMessage::TabName(path.to_owned())),
+            ));
+        }
+        entries = entries.push(
+            button(text(fl!("ui-folder-delete")).size(font_size::BODY_LARGE))
+                .width(Length::Fill)
+                .style(danger_style)
+                .on_press(Message::MenuChoice(AppMessage::Folder(
+                    FolderMessage::RequestDelete(path.to_owned()),
+                )))
+                .menu_item(),
+        );
     }
     menu_card(entries).into()
 }

@@ -154,6 +154,10 @@ pub struct SourceState {
     pub skipped_entries: usize,
     /// The file held more than a source may, and the rest was not read.
     pub truncated: bool,
+    /// Every `[NAME]` variable the sessions of the file name, resolved or not, as the C#
+    /// `ReferencedVariables`: what the `MobaXterm` variables card checks the rows against. Empty
+    /// for an offline copy, which does not keep them.
+    pub referenced_variables: Vec<String>,
     /// Why what is held is not what the file holds now: the last change could not be taken
     /// and the previous sessions are kept.
     pub kept_previous: Option<SourceProblem>,
@@ -490,6 +494,7 @@ fn read_source(
         sessions,
         refused,
         ignored_passwords,
+        referenced_variables: Vec::new(),
         kept_previous: None,
         offline: None,
     };
@@ -535,6 +540,7 @@ fn read_source(
                 state: SourceState {
                     skipped_entries: parsed.skipped_entries,
                     truncated: parsed.truncated,
+                    referenced_variables: parsed.referenced_variables,
                     ..state(
                         SourceStatus::Loaded,
                         parsed.sessions.len(),
@@ -762,6 +768,7 @@ struct ParsedSource {
     skipped_entries: usize,
     truncated: bool,
     report: ImportReport,
+    referenced_variables: Vec<String>,
 }
 
 /// The sessions of a file's `bytes`, sanitized as the C# `SharedProfileSanitizer`.
@@ -854,6 +861,7 @@ fn parse(
         skipped_entries: left_out.entries,
         truncated: left_out.truncated,
         report,
+        referenced_variables: parsed.referenced_variables,
     })
 }
 
@@ -1245,6 +1253,7 @@ fn ssh_profile(
         gateway,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: Forwards::default(),
         post_connect: PostConnect {
             // From a file other people write: each step waits for its own Run.

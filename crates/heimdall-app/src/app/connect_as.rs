@@ -114,7 +114,7 @@ impl App {
             return Vec::new();
         };
         let effects = self.open_transient(transient.clone(), purpose);
-        self.reopened_by(Reopen::Transient(Box::new(transient), purpose));
+        self.reopened_by(Reopen::Transient(Box::new(transient), purpose, None));
         effects
     }
 
@@ -154,6 +154,7 @@ fn transient(profile: &ProfileSummary, protocol: ConnectAs) -> Option<(TabProfil
                 gateway: None,
                 local_tunnel_port: None,
                 vault_entry: None,
+                local_forwards: Vec::new(),
                 forwards: heimdall_core::profile::Forwards::default(),
                 post_connect: heimdall_core::post_connect::PostConnect::default(),
                 forward_agent: false,

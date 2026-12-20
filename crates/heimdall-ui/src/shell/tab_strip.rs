@@ -41,7 +41,8 @@ use crate::styles;
 use crate::texts;
 use crate::tokens::{font_size, radius, spacing};
 use crate::tree_view::{self, TabListItem, TreeMenu};
-use heimdall_app::{TabMenuMessage, folder_label};
+use heimdall_app::tab_group_labels::group_key;
+use heimdall_app::{TabFolderLabel, TabMenuMessage, folder_label};
 
 /// Room around the tab strip, as the C#'s: none below, where the tabs meet the session.
 const TAB_STRIP_PADDING: iced::Padding = iced::Padding {
@@ -187,6 +188,15 @@ fn tooltip_lines(
         lines.push(fl!("ui-tab-tooltip-state", state = state));
     }
     lines
+}
+
+/// The folder as a tooltip reads it: its path, preceded by the name the folder was given for
+/// the tabs when it has one, as the C# `ConnectionViewModel.FolderTextOf`.
+fn folder_text(path: &str, label: Option<&TabFolderLabel>) -> String {
+    match label.and_then(|label| label.own_name.as_deref()) {
+        Some(name) => fl!("ui-tab-folder-named", name = name, path = path),
+        None => path.to_owned(),
+    }
 }
 
 /// What a tab's close button says: the tab it closes, as the C# `A11yCloseSessionTabNamed`
@@ -394,6 +404,7 @@ impl Shell {
     /// tabs are gathered by folder, the tab shown ticked. `None` with no tab to list.
     pub(super) fn tab_list_menu(&self) -> Option<Element<'_, Message>> {
         let shown = self.shown_tab_id();
+        let labels = self.app.tab_folder_labels();
         let items: Vec<TabListItem> = self
             .app
             .strip()
@@ -406,10 +417,13 @@ impl Shell {
                         Some(state) => fl!("ui-tab-list-entry", name = name, state = state),
                         None => name,
                     },
-                    folder: self
-                        .app
-                        .tab_folder(tab)
-                        .map(|folder| folder_label(&folder).to_owned()),
+                    // As the C# list: what the chip shows, parents included.
+                    folder: self.app.tab_folder(tab).map(|folder| {
+                        labels.get(&group_key(&folder)).map_or_else(
+                            || folder_label(&folder).to_owned(),
+                            |label| label.label.text(),
+                        )
+                    }),
                     active: shown == Some(tab.id),
                 }
             })
@@ -421,16 +435,25 @@ impl Shell {
     /// chip carrying the folder's name and a chevron: a click folds the tabs of the folder
     /// into the chip alone, or unfolds them. Its tooltip names the folder by its full path and
     /// the state, because two folders of one name in different branches would read the same.
-    fn folder_chip(&self, head: &Tab, folder: &str) -> Element<'static, Message> {
+    fn folder_chip(
+        &self,
+        head: &Tab,
+        folder: &str,
+        label: Option<&TabFolderLabel>,
+    ) -> Element<'static, Message> {
         let shut = self.app.folder_folded(head);
+        // The folder as the tooltip reads it: its path, a name of its own first when it has
+        // one, as the C# `FolderTextOf`.
+        let named = folder_text(folder, label);
         let words = if shut {
-            fl!("ui-tab-folder-chip-folded", folder = folder)
+            fl!("ui-tab-folder-chip-folded", folder = named.as_str())
         } else if self.app.can_fold_folder(head.id) {
-            fl!("ui-tab-folder-chip-open", folder = folder)
+            fl!("ui-tab-folder-chip-open", folder = named.as_str())
         } else {
             // A click leaves it open: say why, as the C# chip does.
-            fl!("ui-tab-folder-chip-lone", folder = folder)
+            fl!("ui-tab-folder-chip-lone", folder = named.as_str())
         };
+        let shown = label.map_or_else(|| folder_label(folder).to_owned(), |l| l.label.text());
         let chip = container(
             row![
                 icons::icon(
@@ -442,9 +465,7 @@ impl Shell {
                     Tint::Text,
                     font_size::SMALL_CAPTION,
                 ),
-                text(folder_label(folder).to_owned())
-                    .size(font_size::CAPTION)
-                    .font(styles::SEMIBOLD),
+                text(shown).size(font_size::CAPTION).font(styles::SEMIBOLD),
             ]
             .spacing(FOLDER_CHIP_GAP)
             .align_y(iced::Alignment::Center),
@@ -560,6 +581,7 @@ impl Shell {
         }
         let shown = self.shown_tab_id();
         let mut folder: Option<String> = None;
+        let labels = self.app.tab_folder_labels();
         for tab in self.app.strip() {
             let active = shown == Some(tab.id);
             // A chip before the first tab of each folder, once the tabs are gathered.
@@ -568,7 +590,7 @@ impl Shell {
             if key != folder
                 && let Some(name) = &tab_folder
             {
-                tabs = tabs.push(self.folder_chip(tab, name));
+                tabs = tabs.push(self.folder_chip(tab, name, labels.get(&group_key(name))));
             }
             folder = key;
             // The tabs of a folded folder leave the strip, the chip standing for them.

@@ -280,6 +280,57 @@ async fn a_file_goes_up_and_down_whole_and_an_upload_never_replaces_unasked() {
     assert!(!local.path().join("back.bin.heimdall-part").exists());
 }
 
+/// C# e570a398: a downloaded file takes the time the server lists; an unknown or future time
+/// leaves the time of the download.
+#[tokio::test]
+async fn a_download_keeps_the_listed_time_unless_it_is_unknown_or_in_the_future() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    let root = tempfile::tempdir().expect("root");
+    let local = tempfile::tempdir().expect("local");
+    let session = session(root.path()).await;
+    let top = session
+        .canonical(&RemotePath::from("."))
+        .await
+        .expect("top");
+    let now = SystemTime::now();
+    let past = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for (name, listed, kept) in [
+        ("past", past, true),
+        ("future", now + Duration::from_hours(720), false),
+        ("epoch", UNIX_EPOCH, false),
+    ] {
+        let served = root.path().join(name);
+        std::fs::write(&served, b"data").expect("served");
+        std::fs::File::options()
+            .write(true)
+            .open(&served)
+            .and_then(|file| file.set_modified(listed))
+            .expect("dated");
+        let target = local.path().join(name);
+        session
+            .download(
+                &top.join(name.as_bytes()),
+                &target,
+                &CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .expect("downloaded");
+        let got = std::fs::metadata(&target)
+            .and_then(|meta| meta.modified())
+            .expect("time");
+        if kept {
+            assert_eq!(got, listed, "{name}");
+        } else {
+            assert!(
+                got > now - Duration::from_hours(1) && got <= SystemTime::now(),
+                "{name}: {got:?}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_file_put_there_by_someone_else_during_an_upload_is_never_replaced() {
     let root = tempfile::tempdir().expect("root");

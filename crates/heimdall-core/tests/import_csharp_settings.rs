@@ -191,6 +191,30 @@ fn a_preference_changed_here_is_kept_and_said() {
 }
 
 #[test]
+fn the_sftp_companion_width_is_taken_within_the_csharp_range_only() {
+    let taken = read(&settings_json(r#""sftpCompanionWidthPercent": 50"#));
+    assert_eq!(taken.settings.sftp_browser.companion_width_percent, 50);
+    assert_eq!(
+        outcome(&taken, "SftpCompanionWidthPercent"),
+        Some(PreferenceOutcome::Taken)
+    );
+    let default = read(&settings_json(r#""sftpCompanionWidthPercent": 33"#));
+    assert_eq!(default.settings, Settings::default(), "the C# default");
+    assert_eq!(outcome(&default, "SftpCompanionWidthPercent"), None);
+    for typed in ["24", "81", "-5", r#""50""#, "50.5"] {
+        let refused = read(&settings_json(&format!(
+            r#""sftpCompanionWidthPercent": {typed}"#
+        )));
+        assert_eq!(refused.settings, Settings::default(), "{typed}");
+        assert_eq!(
+            outcome(&refused, "SftpCompanionWidthPercent"),
+            Some(PreferenceOutcome::Invalid),
+            "{typed}"
+        );
+    }
+}
+
+#[test]
 fn a_value_heimdall_rs_does_not_read_is_invalid_and_changes_nothing() {
     let read = read(&settings_json(
         r#""defaultTheme": "Neon", "terminalFontSize": 200, "rdpDefaultColorDepth": 8,
@@ -463,6 +487,7 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
     ("SftpBrowserEnabled", "false"),
     ("SftpAutoOpenOnSsh", "false"),
     ("SftpFollowSshDirectory", "true"),
+    ("SftpCompanionWidthPercent", "50"),
     ("ExternalEditorPath", r#""C:\\Tools\\edit.exe""#),
     ("MobaXtermUserVariables", r#"{"DAS": "jbombled"}"#),
     ("PreventSleepDuringSession", "false"),
@@ -473,6 +498,7 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
     ("CollapseTunnelsPanelByDefault", "false"),
     ("ShowGatewayBadge", "false"),
     ("GroupSessionTabsByFolder", "true"),
+    ("SessionTabGroupNaming", r#""FullPath""#),
     ("UseExternalCredentialProvider", "true"),
     ("CredentialProviderType", "1"),
     ("CredentialProviderCommand", r#""pass show {Title}""#),
@@ -789,4 +815,23 @@ fn the_mobaxterm_variables_are_carried_unless_the_csharp_default_or_unusable() {
     let none = read(&export_file(&format!(r#""{key}": {{}}"#)));
     assert_eq!(outcome(&none, key), Some(PreferenceOutcome::Taken));
     assert!(none.settings.mobaxterm_variables.is_empty());
+}
+
+#[test]
+fn the_x11_auto_start_and_the_execution_policy_are_shown_first_whichever_way_they_change() {
+    // C# `SettingsImportPreview.SensitiveKeys`: both are listed, so a change that tightens
+    // them is shown first too.
+    let taken = read(&settings_json(
+        r#""x11AutoStart": false, "powerShellExecutionPolicy": "AllSigned""#,
+    ));
+    let review = Settings::default().csharp_import(&taken);
+    let flagged: Vec<&str> = review
+        .flagged(heimdall_core::settings::Sensitivity::RunsOnThisComputer)
+        .map(|change| change.key.as_str())
+        .collect();
+    assert!(flagged.contains(&"ssh.x11_auto_start"), "{review:?}");
+    assert!(
+        flagged.contains(&"terminal.powershell_execution_policy"),
+        "{review:?}"
+    );
 }

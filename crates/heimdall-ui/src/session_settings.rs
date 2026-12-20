@@ -36,6 +36,7 @@ use heimdall_core::settings::{
 use heimdall_core::settings::{
     RDP_DEFAULT_RESOLUTION_MAX, RDP_DEFAULT_RESOLUTION_MIN, RDP_KEEP_ALIVE_INTERVAL_MAX_MS,
     RDP_KEEP_ALIVE_INTERVAL_MIN_MS, RDP_RESIZE_ENABLE_DELAY_MAX_MS, RDP_RESIZE_ENABLE_DELAY_MIN_MS,
+    SFTP_COMPANION_WIDTH_MAX, SFTP_COMPANION_WIDTH_MIN,
 };
 
 use crate::i18n::fl;
@@ -80,6 +81,8 @@ pub enum SessionField {
     RdpDefaultWidth,
     /// Pixels of the height Remote Desktop Connection opens at for the default resolution.
     RdpDefaultHeight,
+    /// Percent of the session area the SFTP pane docked beside an SSH shell takes.
+    SftpCompanionWidth,
 }
 
 impl SessionField {
@@ -97,7 +100,7 @@ impl SessionField {
     pub const TRANSCRIPTS: [Self; 1] = [Self::TranscriptRetention];
 
     /// How many there are.
-    pub(crate) const COUNT: usize = 18;
+    pub(crate) const COUNT: usize = 19;
 
     /// Its place among them all.
     pub(crate) fn index(self) -> usize {
@@ -120,6 +123,7 @@ impl SessionField {
             Self::SshReconnectSubsequentDelay => 15,
             Self::RdpDefaultWidth => 16,
             Self::RdpDefaultHeight => 17,
+            Self::SftpCompanionWidth => 18,
         }
     }
 
@@ -146,6 +150,7 @@ impl SessionField {
             }
             Self::RdpDefaultWidth => fl!("ui-settings-rdp-default-width"),
             Self::RdpDefaultHeight => fl!("ui-settings-rdp-default-height"),
+            Self::SftpCompanionWidth => fl!("ui-settings-sftp-companion-width"),
         }
     }
 
@@ -163,6 +168,7 @@ impl SessionField {
                 Some(fl!("ui-settings-milliseconds-unit"))
             }
             Self::RdpDefaultWidth | Self::RdpDefaultHeight => Some(fl!("ui-settings-pixels-unit")),
+            Self::SftpCompanionWidth => Some(fl!("ui-settings-percent-unit")),
             Self::TranscriptRetention | Self::VaultHelloMaxDays => {
                 Some(fl!("ui-settings-days-unit"))
             }
@@ -176,6 +182,7 @@ impl SessionField {
     pub(crate) fn hint(self) -> Option<String> {
         match self {
             Self::KeepAlive => Some(fl!("ui-settings-ssh-keep-alive-hint")),
+            Self::SftpCompanionWidth => Some(fl!("ui-settings-sftp-companion-width-hint")),
             Self::TranscriptRetention => Some(fl!("ui-settings-session-log-retention-hint")),
             Self::AutoLock => Some(fl!("ui-settings-auto-lock-hint")),
             Self::VaultHelloMaxDays => Some(fl!("ui-settings-vault-hello-max-days-hint")),
@@ -204,6 +211,7 @@ impl SessionField {
             Self::SshReconnectSubsequentDelay => settings.ssh_auto_reconnect_subsequent_delay,
             Self::RdpDefaultWidth => settings.rdp_default_width,
             Self::RdpDefaultHeight => settings.rdp_default_height,
+            Self::SftpCompanionWidth => u32::from(settings.sftp_browser.companion_width()),
         }
     }
 
@@ -229,6 +237,7 @@ impl SessionField {
             Self::RdpDefaultWidth | Self::RdpDefaultHeight => {
                 settings::rdp_default_resolution_accepted(value)
             }
+            Self::SftpCompanionWidth => settings::sftp_companion_width_accepted(value),
         }
     }
 
@@ -255,6 +264,7 @@ impl SessionField {
             }
             Self::RdpDefaultWidth => SettingsMessage::RdpDefaultWidth(value),
             Self::RdpDefaultHeight => SettingsMessage::RdpDefaultHeight(value),
+            Self::SftpCompanionWidth => SettingsMessage::SftpCompanionWidth(value),
         }
     }
 
@@ -337,6 +347,11 @@ impl SessionField {
                 "ui-settings-rdp-default-resolution-refused",
                 min = RDP_DEFAULT_RESOLUTION_MIN,
                 max = RDP_DEFAULT_RESOLUTION_MAX
+            ),
+            Self::SftpCompanionWidth => fl!(
+                "ui-settings-sftp-companion-width-refused",
+                min = SFTP_COMPANION_WIDTH_MIN,
+                max = SFTP_COMPANION_WIDTH_MAX
             ),
         }
     }

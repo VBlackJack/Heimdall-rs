@@ -205,6 +205,7 @@ fn the_tools_tab_lists_favorites_first_filters_by_name_or_alias_and_opens_a_tool
             (
                 ToolGroup::Category(ToolCategory::Security),
                 vec![
+                    ToolId::AuthorizedKeys,
                     ToolId::CertGen,
                     ToolId::CveLookup,
                     ToolId::DefaultCreds,
@@ -218,6 +219,7 @@ fn the_tools_tab_lists_favorites_first_filters_by_name_or_alias_and_opens_a_tool
                     ToolId::Smb,
                     ToolId::SshAudit,
                     ToolId::SshKey,
+                    ToolId::SshServerAudit,
                     ToolId::TlsAudit,
                     ToolId::Totp,
                 ],
@@ -1215,6 +1217,7 @@ fn a_tool_opens_on_the_selected_host_or_the_palette_argument_named_after_it() {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -1257,4 +1260,19 @@ fn a_tool_opens_on_the_selected_host_or_the_palette_argument_named_after_it() {
         tabs[2].tool_context(),
         &ToolContext::with_argument("10.0.0.1")
     );
+}
+
+#[test]
+fn the_authorized_keys_tool_says_so_when_no_ssh_session_is_open() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = Shell::with_app(app(dir.path()));
+    let _ = shell.update(tools(ToolsMessage::Open {
+        tool: ToolId::AuthorizedKeys,
+        title: "AUTHKEYS".to_owned(),
+        context: heimdall_app::tools::ToolContext::default(),
+    }));
+    let mut ui = simulator(&shell);
+    ui.find("Remote authorized_keys").expect("title");
+    ui.find("Open an SSH session to manage the authorized keys of its account.")
+        .expect("empty state");
 }

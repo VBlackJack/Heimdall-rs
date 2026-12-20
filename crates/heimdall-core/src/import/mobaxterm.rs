@@ -235,8 +235,8 @@ pub fn parse_limited(
             if key.eq_ignore_ascii_case(FOLDER_KEY) || key.eq_ignore_ascii_case(ICON_KEY) {
                 continue;
             }
-            let mut unresolved = Vec::new();
-            let outcome = session(key, value, &folder, resolve, &mut gateways, &mut unresolved);
+            let mut seen = SeenVariables::default();
+            let outcome = session(key, value, &folder, resolve, &mut gateways, &mut seen);
             if let Err(Refusal::GatewayHost(host)) = &outcome {
                 // Never imported as a direct connection: that would reach the host around
                 // the bastion the file asked for (`MobaXtermImporter.cs:221-229`).
@@ -299,8 +299,17 @@ pub fn parse_limited(
                 // Once per session, whichever fields carry the token: the user has one
                 // value to define (`MobaXtermImporter.cs:527`).
                 let mut reported = HashSet::new();
+                for variable in seen.referenced {
+                    if !parsed
+                        .referenced_variables
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(&variable))
+                    {
+                        parsed.referenced_variables.push(variable);
+                    }
+                }
                 parsed.warnings.extend(
-                    unresolved
+                    seen.unresolved
                         .into_iter()
                         .filter(|variable| reported.insert(variable.to_uppercase()))
                         .map(|variable| FileWarning::UnresolvedVariable {
@@ -552,7 +561,7 @@ fn session(
     folder: &str,
     resolve: VariableResolver<'_>,
     gateways: &mut GatewayBook,
-    unresolved: &mut Vec<String>,
+    unresolved: &mut SeenVariables,
 ) -> Result<Map<String, Value>, Refusal> {
     let value = value.trim();
     let (type_text, fields_text) = split_session(value).ok_or(Refusal::NotASession)?;
@@ -625,8 +634,14 @@ fn session(
             set_text(&mut dto, "rdpGateway", &route.server);
         }
     }
-    // A port that is not a positive number is the protocol's default, as the C#.
-    let port = field(1).trim().parse::<i64>().ok().filter(|port| *port > 0);
+    // A port that is not a number from 1 to 65535 is the protocol's default, as the C#: one
+    // above 65535 used to be carried and refuse the whole session.
+    let port = field(1)
+        .trim()
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port > 0)
+        .map(i64::from);
     let user = replace_variables(field(2), resolve, unresolved);
     let user = user.as_str();
     match *connection_type {
@@ -686,13 +701,22 @@ fn set_port(dto: &mut Map<String, Value>, key: &str, port: Option<i64>) {
     }
 }
 
+/// The variables a session's fields name: every one, and those among them with no value.
+#[derive(Default)]
+struct SeenVariables {
+    /// Every `[NAME]` token met, resolved or not.
+    referenced: Vec<String>,
+    /// The tokens left as written.
+    unresolved: Vec<String>,
+}
+
 /// `value` with each `[NAME]` replaced through `resolve`, as the C# `ResolveVariables`: a name
 /// it gives nothing for (or an empty value) stays as written and is added to `unresolved`.
 /// The result is not scanned again, so a value naming another variable cannot loop.
 fn replace_variables(
     value: &str,
     resolve: VariableResolver<'_>,
-    unresolved: &mut Vec<String>,
+    unresolved: &mut SeenVariables,
 ) -> String {
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
@@ -709,10 +733,11 @@ fn replace_variables(
             rest = after;
             continue;
         };
+        unresolved.referenced.push(name.to_owned());
         if let Some(resolved) = resolve(name).filter(|resolved| !resolved.is_empty()) {
             out.push_str(&resolved);
         } else {
-            unresolved.push(name.to_owned());
+            unresolved.unresolved.push(name.to_owned());
             out.push(TOKEN_OPEN);
             out.push_str(name);
             out.push(TOKEN_CLOSE);
@@ -983,6 +1008,18 @@ mod tests {
         assert_eq!(parsed.warnings.len(), 1);
         // With no resolver at all, as the C# default options.
         assert_eq!(parse(&file("[DAS]")).warnings.len(), 1);
+    }
+
+    #[test]
+    fn every_variable_a_taken_session_names_is_referenced_resolved_or_not() {
+        let text = "[Bookmarks]\nSubRep=\nImgNum=42\n\
+            a= #109#0%a.lab%22%[DAS]%\n\
+            b= #109#0%b.lab%22%[das]-[GHOST]%\n\
+            c= #109#0%c.lab%22%plain\n";
+        let resolve = variable_resolver(&variables(&[("DAS", "jdoe")]));
+        let parsed = parse_with(text, &resolve);
+        assert_eq!(parsed.referenced_variables, ["DAS", "GHOST"]);
+        assert_eq!(parsed.warnings.len(), 1, "only GHOST has no value");
     }
 
     #[test]

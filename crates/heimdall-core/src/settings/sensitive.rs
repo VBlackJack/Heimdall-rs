@@ -20,8 +20,6 @@
 //! shared between people, and these are the lines an author with bad intent would hide among
 //! harmless ones.
 
-use super::ExecutionPolicy;
-
 /// Why an imported change is shown first, before the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sensitivity {
@@ -56,8 +54,6 @@ pub(super) enum Strictness {
     LargerIsLooser,
     /// A number, the larger the looser, and 0 turns the check off, the loosest of all.
     ZeroIsOffLargerIsLooser,
-    /// A `PowerShell` execution policy, by name.
-    ExecutionPolicy,
 }
 
 impl Strictness {
@@ -71,9 +67,6 @@ impl Strictness {
                 Self::LargerIsLooser | Self::ZeroIsOffLargerIsLooser,
                 toml::Value::Integer(number),
             ) => Some(-*number),
-            (Self::ExecutionPolicy, toml::Value::String(name)) => {
-                Some(policy_rank(ExecutionPolicy::named(name)))
-            }
             _ => None,
         }
     }
@@ -91,18 +84,6 @@ impl Strictness {
     }
 }
 
-/// How strict an execution policy is: every script signed, then the downloaded ones,
-/// then `PowerShell`'s own, then every script with a warning, then none checked.
-fn policy_rank(policy: ExecutionPolicy) -> i64 {
-    match policy {
-        ExecutionPolicy::AllSigned => 4,
-        ExecutionPolicy::RemoteSigned => 3,
-        ExecutionPolicy::Default => 2,
-        ExecutionPolicy::Unrestricted => 1,
-        ExecutionPolicy::Bypass => 0,
-    }
-}
-
 /// Shorthands for the table below.
 const PLAIN: Review = Review::Plain;
 const RUNS: Review = Review::RunsHere;
@@ -117,14 +98,14 @@ pub(super) const CLASSIFIED: &[(&str, Review)] = &[
     ("terminal.broadcast_scope", PLAIN),
     ("terminal.font_size", PLAIN),
     ("terminal.font_family", PLAIN),
-    // Scripts run with fewer signature checks.
-    (
-        "terminal.powershell_execution_policy",
-        Review::Weakens(Strictness::ExecutionPolicy),
-    ),
+    // C# `PowerShellExecutionPolicy`, a `SensitiveKeys` entry: which scripts the shells run,
+    // flagged whichever way it changes.
+    ("terminal.powershell_execution_policy", RUNS),
     ("terminal.ctrl_v_paste", PLAIN),
     ("terminal.ctrl_k", PLAIN),
     ("terminal.minimum_contrast", PLAIN),
+    ("terminal.highlights", PLAIN),
+    ("terminal.highlight_rules", PLAIN),
     // Every session's transcript written to disk, what was typed and shown included.
     ("session_log.enabled", OFF_STRICT),
     ("session_log.directory", PLAIN),
@@ -140,6 +121,7 @@ pub(super) const CLASSIFIED: &[(&str, Review)] = &[
     ("general.show_gateway_badge", PLAIN),
     ("general.show_properties_panel", PLAIN),
     ("general.group_tabs_by_folder", PLAIN),
+    ("general.session_tab_group_naming", PLAIN),
     // The workspace locks later, or never.
     (
         "vault.auto_lock_idle_minutes",
@@ -178,8 +160,9 @@ pub(super) const CLASSIFIED: &[(&str, Review)] = &[
     ("ssh.default_mode", PLAIN),
     // C# `X11ServerPath`.
     ("ssh.x11_server_path", RUNS),
-    // An X server started, which remote programs can draw on and read input from.
-    ("ssh.x11_auto_start", OFF_STRICT),
+    // C# `X11AutoStart`, a `SensitiveKeys` entry: an X server started, which remote programs
+    // can draw on and read input from, flagged whichever way it changes.
+    ("ssh.x11_auto_start", RUNS),
     // The program Citrix cache launches go through: a path to run.
     ("citrix.self_service_path", RUNS),
     // Folders and file names the Citrix cache is read from: nothing is run from them.
@@ -230,6 +213,7 @@ pub(super) const CLASSIFIED: &[(&str, Review)] = &[
     ("files.follow_ssh_directory", PLAIN),
     ("files.dock_local_browser", PLAIN),
     ("files.follow_local_directory", PLAIN),
+    ("files.sftp_companion_width_percent", PLAIN),
     // C# `ExternalTools`, a `SensitiveKeys` entry: programs started from the menus.
     ("external_tools.tools", RUNS),
     // C# `SharedSessionSources`: files other people write, whose sessions this computer then
@@ -384,16 +368,15 @@ mod tests {
     }
 
     #[test]
-    fn an_execution_policy_is_flagged_when_fewer_scripts_are_checked() {
+    fn the_execution_policy_and_the_x11_auto_start_are_flagged_whichever_way_they_change() {
+        let runs = Some(Sensitivity::RunsOnThisComputer);
         let policy = |name: &str| toml::Value::String(name.to_owned());
         let name = "terminal.powershell_execution_policy";
-        assert_eq!(of(name, &policy("Default"), &policy("Bypass")), WEAKENS);
-        assert_eq!(
-            of(name, &policy("AllSigned"), &policy("RemoteSigned")),
-            WEAKENS
-        );
-        assert_eq!(of(name, &policy("Unrestricted"), &policy("Default")), None);
-        assert_eq!(of(name, &policy("Default"), &policy("AllSigned")), None);
+        assert_eq!(of(name, &policy("Default"), &policy("Bypass")), runs);
+        assert_eq!(of(name, &policy("Bypass"), &policy("AllSigned")), runs);
+        let (on, off) = (toml::Value::Boolean(true), toml::Value::Boolean(false));
+        assert_eq!(of("ssh.x11_auto_start", &off, &on), runs);
+        assert_eq!(of("ssh.x11_auto_start", &on, &off), runs);
     }
 
     #[test]

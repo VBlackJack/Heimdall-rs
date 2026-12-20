@@ -63,6 +63,7 @@ fn app(dir: &Path) -> App {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -224,6 +225,7 @@ fn each_choice_for_a_name_taken_is_honoured() {
             renamed: 2,
             skipped: 1,
             passwords: 1,
+            ..RdpOutcome::default()
         })),
     );
     let store = ProfileStore::open(dir.path().join("profiles.toml")).expect("saved");

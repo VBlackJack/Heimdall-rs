@@ -30,11 +30,14 @@
 //! The C# Heimdall's own files on this machine, read by the home page's "Import Connections",
 //! keep theirs: that decision was made here.
 
+use std::collections::HashSet;
 use std::fmt;
 
+use heimdall_core::folder;
 use heimdall_core::import::csharp::{self, Dropped, ImportReport};
 use heimdall_core::import::foreign::{FileWarning, Parsed};
 use heimdall_core::import::gateways;
+use heimdall_core::import::trust::TrustReset;
 use heimdall_core::import::{mobaxterm, mremoteng, rdcman};
 use heimdall_core::metadata::{ProfileMetadata, ProfileOrigin};
 use heimdall_core::profile::ProfileId;
@@ -127,6 +130,9 @@ pub struct PendingImport {
     pub warnings: Vec<FileWarning>,
     /// Passwords the file stores, never read.
     pub stored_credentials: usize,
+    /// The folders of the file the store does not have yet, in the file's order; created with
+    /// the sessions, or alone when the file holds no session, as the C# #825.
+    pub folders: Vec<String>,
 }
 
 impl PendingImport {
@@ -134,6 +140,12 @@ impl PendingImport {
     #[must_use]
     pub fn count(&self) -> usize {
         report_count(&self.report)
+    }
+
+    /// Whether the import has nothing but empty folders to create.
+    #[must_use]
+    pub fn folders_only(&self) -> bool {
+        self.count() == 0 && !self.folders.is_empty()
     }
 }
 
@@ -183,7 +195,7 @@ impl App {
             FileKind::RdcMan => self.pending(kind, &rdcman::parse(&file.text)),
         };
         distrust(&mut pending.report);
-        self.dialog = Some(if pending.count() == 0 {
+        self.dialog = Some(if pending.count() == 0 && pending.folders.is_empty() {
             nothing(pending.report, pending.warnings)
         } else {
             Dialog::ConfirmImportFile(Box::new(pending))
@@ -210,7 +222,27 @@ impl App {
             report,
             warnings: parsed.warnings.clone(),
             stored_credentials: parsed.stored_credentials,
+            folders: self.folders_to_create(&parsed.containers),
         }
+    }
+
+    /// The folders among `containers` the store has not got, in order, each once.
+    fn folders_to_create(&self, containers: &[String]) -> Vec<String> {
+        // One set of lowercase paths, not a scan per container: a file may hold thousands.
+        let mut known: HashSet<String> = self
+            .store
+            .folder_paths()
+            .iter()
+            .map(|path| path.to_lowercase())
+            .collect();
+        let mut missing: Vec<String> = Vec::new();
+        for container in containers {
+            let path = folder::normal(container);
+            if known.insert(path.to_lowercase()) {
+                missing.push(path);
+            }
+        }
+        missing
     }
 
     /// An import's preview or question confirmed: what it chose imported.
@@ -230,10 +262,27 @@ impl App {
         let stored_credentials =
             (pending.kind == FileKind::MobaXterm).then_some(pending.stored_credentials);
         let warnings = pending.warnings.clone();
-        if let Some(mut summary) = self.merge_import(pending.report) {
+        let folders_only = pending.folders_only();
+        if let Some(mut summary) = self.merge_import_in(pending.report, &pending.folders, &[]) {
+            // What the file said, then what the import took from its profiles and the count of
+            // folders made.
+            let from_merge = std::mem::take(&mut summary.warnings);
             summary.warnings = warnings;
+            summary.warnings.extend(from_merge);
             summary.stored_credentials = stored_credentials;
-            self.dialog = Some(Dialog::ImportDone(summary));
+            let none_created = !summary
+                .warnings
+                .iter()
+                .any(|warning| matches!(warning, FileWarning::EmptyFoldersCreated { .. }));
+            // Only folders were asked for and none was made: nothing found, as the C#.
+            self.dialog = Some(if folders_only && none_created {
+                Dialog::ImportNothing {
+                    skipped: Vec::new(),
+                    warnings: summary.warnings,
+                }
+            } else {
+                Dialog::ImportDone(summary)
+            });
         }
     }
 
@@ -249,9 +298,21 @@ impl App {
     /// is all it keeps, as the C# replace writes the file's profile in its place.
     pub(super) fn merge_import_replacing(
         &mut self,
-        mut report: ImportReport,
+        report: ImportReport,
         replacing: &[(ProfileId, bool)],
     ) -> Option<ImportSummary> {
+        self.merge_import_in(report, &[], replacing)
+    }
+
+    /// As [`Self::merge_import_replacing`], the empty `folders` of the file kept too: a folder
+    /// the sessions have made already is left as it is.
+    fn merge_import_in(
+        &mut self,
+        mut report: ImportReport,
+        folders: &[String],
+        replacing: &[(ProfileId, bool)],
+    ) -> Option<ImportSummary> {
+        let reset = trust_warnings(std::mem::take(&mut report.trust_reset));
         let reconciled =
             gateways::reconcile(&mut report, self.store.gateways(), &mut || self.fresh_id());
         let merged = self.store.apply(|store| {
@@ -263,8 +324,8 @@ impl App {
                     store.set_metadata(id, ProfileMetadata::default());
                 }
             }
-            let ssh = store.merge(report.profiles);
-            let rdp = store.merge_rdp(report.rdp);
+            let ssh = store.merge_imported(report.profiles);
+            let rdp = store.merge_rdp_imported(report.rdp);
             let telnet = store.merge_telnet(report.telnet);
             let vnc = store.merge_vnc(report.vnc);
             let local = store.merge_local(report.local);
@@ -275,6 +336,9 @@ impl App {
             let tools = store.merge_tools(report.tools);
             // Counted on their own line, as the C# summary counts them.
             store.merge_gateways(report.gateways);
+            // C# #825: a folder of the file with no session is kept, once; one that is there
+            // already (a session's, or an earlier import's) stays as it is.
+            let created_folders = store.add_folders(folders);
             for id in &report.favorites {
                 store.set_favorite(id, true);
             }
@@ -289,23 +353,32 @@ impl App {
             for (path, defaults) in &report.folder_defaults {
                 let _ = store.set_folder_defaults(path, defaults.clone());
             }
-            [ssh, rdp, telnet, vnc, local, winrm, ftp, citrix, web, tools]
+            let merged = [ssh, rdp, telnet, vnc, local, winrm, ftp, citrix, web, tools]
                 .into_iter()
                 .fold(MergeReport::default(), |total, one| MergeReport {
                     added: total.added + one.added,
                     updated: total.updated + one.updated,
                     unchanged: total.unchanged + one.unchanged,
-                })
+                });
+            (merged, created_folders)
         });
         match merged {
-            Ok(merged) => Some(ImportSummary {
+            Ok((merged, created_folders)) => Some(ImportSummary {
                 merged,
                 skipped: report
                     .skipped
                     .into_iter()
                     .map(|skipped| (server_text(&skipped.name), skipped.reason))
                     .collect(),
-                warnings: Vec::new(),
+                warnings: {
+                    let mut warnings = reset;
+                    if created_folders > 0 {
+                        warnings.push(FileWarning::EmptyFoldersCreated {
+                            count: created_folders,
+                        });
+                    }
+                    warnings
+                },
                 stored_credentials: None,
                 dropped: report
                     .dropped
@@ -354,9 +427,40 @@ fn nothing(report: ImportReport, warnings: Vec<FileWarning>) -> Dialog {
     }
 }
 
+/// What an import took from the profiles, as the lines of its summary: per profile, the paths
+/// cleared and then the switches turned off.
+pub(super) fn trust_warnings(reset: Vec<TrustReset>) -> Vec<FileWarning> {
+    let mut warnings = Vec::new();
+    for item in reset {
+        let profile = server_text(&item.name);
+        for cleared in item.cleared {
+            warnings.push(FileWarning::PathCleared {
+                profile: profile.clone(),
+                field: cleared.field,
+                // Shown as it is, every invisible character written out: the value is a
+                // path the user may enter again, and a name that hides part of itself is
+                // how a look-alike path passes.
+                value: crate::text::visible_text(&cleared.value),
+            });
+        }
+        if !item.switches.is_empty() {
+            warnings.push(FileWarning::TrustSwitchesTurnedOff {
+                profile,
+                switches: item.switches,
+            });
+        }
+    }
+    warnings
+}
+
 /// `report` without the trust decisions made on the machine that wrote its file: skipping the
-/// check of a `WinRM` host's certificate is decided here, by whoever imports.
-fn distrust(report: &mut ImportReport) {
+/// check of a `WinRM` host's certificate is decided here, by whoever imports, and so are the
+/// switches that give a remote host a reach into this computer (agent and X11 forwarding,
+/// drives, USB, webcam, serial ports, turned off) and a key or ICA path on a share or a device
+/// (cleared), listed in the summary. This is the reset of every picked file, a `servers.json`
+/// or the C# export included: re-importing your own export resets them.
+pub(super) fn distrust(report: &mut ImportReport) {
+    report.reset_trust();
     // Servers trusted elsewhere are not trusted here: only this computer's own C# store
     // carries its trust over.
     report.host_keys.clear();

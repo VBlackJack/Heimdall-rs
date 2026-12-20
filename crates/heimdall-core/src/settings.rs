@@ -34,6 +34,10 @@ use crate::profile::{
 };
 use crate::shared_sessions::SharedSource;
 use crate::store::StoreError;
+use crate::terminal_highlight::{
+    MAX_RULE_COUNT as MAX_HIGHLIGHT_RULES, TerminalHighlightRule,
+    default_rules as default_highlight_rules,
+};
 
 mod sensitive;
 
@@ -137,6 +141,45 @@ impl BroadcastScope {
 
 /// The C#'s name for the tabs marked, read as [`BroadcastScope::SelectedTabs`].
 const SELECTED_PANES: &str = "SelectedPanes";
+
+/// What a folder shows on the session tab strip when the tabs are gathered by folder and the
+/// folder has no name of its own for the tabs, as the C# `SessionTabGroupNaming`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabGroupNaming {
+    /// The name of the last folder of the path, as before: two folders can look alike.
+    #[default]
+    FolderName,
+    /// The name of the last folder, with as many parent folders in front as it takes to tell
+    /// the folders on the strip apart.
+    ParentsWhenAmbiguous,
+    /// The whole path of the folder, parents first.
+    FullPath,
+}
+
+impl TabGroupNaming {
+    /// Every choice, in the order of the tab menu.
+    pub const ALL: [Self; 3] = [Self::FolderName, Self::ParentsWhenAmbiguous, Self::FullPath];
+
+    /// The name the file holds, the C#'s.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::FolderName => "FolderName",
+            Self::ParentsWhenAmbiguous => "ParentsWhenAmbiguous",
+            Self::FullPath => "FullPath",
+        }
+    }
+
+    /// The choice named `name`, whatever its case; for a name not known, the folder name, which
+    /// keeps today's display, as the C# tolerant reader.
+    #[must_use]
+    pub fn named(name: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|naming| naming.name().eq_ignore_ascii_case(name.trim()))
+            .unwrap_or_default()
+    }
+}
 
 /// The window's theme, as the C# `DefaultTheme` names the `ThemeForge` palettes. Apart
 /// from the terminals' colour scheme, as in the C#.
@@ -751,6 +794,12 @@ pub struct Settings {
     pub ctrl_k_terminal: CtrlKTerminal,
     /// How much contrast terminal text keeps against its background.
     pub terminal_minimum_contrast: TerminalMinimumContrast,
+    /// Terminal text matching a highlight rule is drawn in the rule's colour, as the C#
+    /// `TerminalHighlightsEnabled`: off unless chosen.
+    pub terminal_highlights: bool,
+    /// The highlight rules, in priority order, as the C# `TerminalHighlightRules`: the
+    /// built-in ones unless edited. An empty list is the user's choice of none.
+    pub terminal_highlight_rules: Vec<TerminalHighlightRule>,
     /// The tunnels panel starts collapsed, as the C# `CollapseTunnelsPanelByDefault`: on.
     pub collapse_tunnels_panel: bool,
     /// The computer kept from sleeping while a session is open, as the C#
@@ -781,6 +830,10 @@ pub struct Settings {
     /// `GroupSessionTabsByFolder` (`AppSettings.cs:369`): off. Chosen from a tab's menu, kept
     /// across runs.
     pub group_tabs_by_folder: bool,
+    /// What a folder without a name of its own shows on the tab strip while the tabs are
+    /// gathered by folder, as the C# `SessionTabGroupNaming`: the folder name. Chosen from a
+    /// tab's menu, kept across runs.
+    pub session_tab_group_naming: TabGroupNaming,
     /// Whether, and how often, a newer release is looked for.
     pub updates: Updates,
     /// The last look for a newer release and the release skipped, kept across runs on
@@ -880,6 +933,24 @@ pub struct ToolsSettings {
     pub collapsed_categories: Vec<String>,
 }
 
+/// The SFTP companion pane's width by default, in percent of the session area, as the C#
+/// `DefaultSftpCompanionWidthPercent`.
+pub const SFTP_COMPANION_WIDTH_DEFAULT: u8 = 33;
+/// The narrowest share of the session area the SFTP companion pane takes, as the C# setting's
+/// range.
+pub const SFTP_COMPANION_WIDTH_MIN: u8 = 25;
+/// The widest share of the session area the SFTP companion pane takes, as the C# setting's
+/// range.
+pub const SFTP_COMPANION_WIDTH_MAX: u8 = 80;
+/// The whole session area, in percent: the terminal takes what the companion leaves.
+const SFTP_COMPANION_TOTAL_PERCENT: f32 = 100.0;
+
+/// Whether `percent` is a companion width the settings accept, within the C# range.
+#[must_use]
+pub fn sftp_companion_width_accepted(percent: u32) -> bool {
+    (u32::from(SFTP_COMPANION_WIDTH_MIN)..=u32::from(SFTP_COMPANION_WIDTH_MAX)).contains(&percent)
+}
+
 /// The SFTP browser's settings, as the C# `SftpBrowserEnabled`, `SftpAutoOpenOnSsh` and
 /// `SftpFollowSshDirectory`: the last two only apply while the first is on. With them, the
 /// file browser docked beside a local shell, which the C# always docks, and whether it
@@ -910,9 +981,30 @@ pub struct SftpBrowser {
     /// shell that never reports moves nothing. It seeds each local browser's "cwd" toggle
     /// when the browser docks.
     pub follow_local_directory: bool,
+    /// The share of the session area, in percent, the SFTP pane docked beside an SSH shell
+    /// takes, as the C# `SftpCompanionWidthPercent`: [`SFTP_COMPANION_WIDTH_DEFAULT`]. Read
+    /// through [`SftpBrowser::companion_width`], which holds it in range; it applies to the
+    /// panes docked after the change.
+    pub companion_width_percent: u8,
 }
 
 impl SftpBrowser {
+    /// The companion's width in percent, held within [`SFTP_COMPANION_WIDTH_MIN`] and
+    /// [`SFTP_COMPANION_WIDTH_MAX`], as the C# clamps the stored value when it reads it.
+    #[must_use]
+    pub fn companion_width(self) -> u8 {
+        self.companion_width_percent
+            .clamp(SFTP_COMPANION_WIDTH_MIN, SFTP_COMPANION_WIDTH_MAX)
+    }
+
+    /// The share of a split the shell takes when the companion is docked beside it: what the
+    /// companion's width leaves, as the C# stores the complement of the clamped setting.
+    #[must_use]
+    pub fn shell_share(self) -> f32 {
+        (SFTP_COMPANION_TOTAL_PERCENT - f32::from(self.companion_width()))
+            / SFTP_COMPANION_TOTAL_PERCENT
+    }
+
     /// Whether an SSH shell connected opens its files beside it: the browser on, and the
     /// auto-open on.
     #[must_use]
@@ -929,6 +1021,7 @@ impl Default for SftpBrowser {
             follow_ssh_directory: false,
             dock_local_browser: true,
             follow_local_directory: true,
+            companion_width_percent: SFTP_COMPANION_WIDTH_DEFAULT,
         }
     }
 }
@@ -1506,6 +1599,8 @@ impl Default for Settings {
             ctrl_v_paste: CtrlVPaste::default(),
             ctrl_k_terminal: CtrlKTerminal::default(),
             terminal_minimum_contrast: TerminalMinimumContrast::default(),
+            terminal_highlights: false,
+            terminal_highlight_rules: default_highlight_rules(),
             collapse_tunnels_panel: true,
             prevent_sleep: true,
             max_sessions: MAX_SESSIONS_DEFAULT,
@@ -1516,6 +1611,7 @@ impl Default for Settings {
             show_gateway_badge: true,
             show_properties_panel: false,
             group_tabs_by_folder: false,
+            session_tab_group_naming: TabGroupNaming::default(),
             updates: Updates::default(),
             update_check: UpdateCheck::default(),
             windows_hello: WindowsHello::default(),
@@ -1661,6 +1757,21 @@ struct FileShareSection {
     port: Option<u32>,
     #[serde(default)]
     minutes: Option<u32>,
+}
+
+impl FilesSection {
+    /// The section `settings` write.
+    fn of(settings: &Settings) -> Self {
+        Self {
+            external_editor: settings.external_editor.clone(),
+            browser_enabled: Some(settings.sftp_browser.enabled),
+            auto_open_on_ssh: Some(settings.sftp_browser.auto_open_on_ssh),
+            follow_ssh_directory: Some(settings.sftp_browser.follow_ssh_directory),
+            dock_local_browser: Some(settings.sftp_browser.dock_local_browser),
+            follow_local_directory: Some(settings.sftp_browser.follow_local_directory),
+            sftp_companion_width_percent: Some(u32::from(settings.sftp_browser.companion_width())),
+        }
+    }
 }
 
 impl FileShareSection {
@@ -1949,6 +2060,9 @@ struct FilesSection {
     dock_local_browser: Option<bool>,
     #[serde(default)]
     follow_local_directory: Option<bool>,
+    /// Absent from a file written before the setting existed: the default.
+    #[serde(default)]
+    sftp_companion_width_percent: Option<u32>,
 }
 
 impl FilesSection {
@@ -1967,6 +2081,19 @@ impl FilesSection {
             follow_local_directory: self
                 .follow_local_directory
                 .unwrap_or(defaults.follow_local_directory),
+            // Held within the range rather than reset to the default as the file's other
+            // numbers are: the C# clamps the stored value when it reads it. Read as a wider
+            // number so a hand-edited 300 cannot fail the whole file.
+            companion_width_percent: self.sftp_companion_width_percent.map_or(
+                defaults.companion_width_percent,
+                |percent| {
+                    u8::try_from(percent.clamp(
+                        u32::from(SFTP_COMPANION_WIDTH_MIN),
+                        u32::from(SFTP_COMPANION_WIDTH_MAX),
+                    ))
+                    .unwrap_or(SFTP_COMPANION_WIDTH_MAX)
+                },
+            ),
         }
     }
 }
@@ -2164,6 +2291,9 @@ struct GeneralSection {
     /// Absent, from a file written before it, is the C# default: off.
     #[serde(default)]
     group_tabs_by_folder: Option<bool>,
+    /// Absent, from a file written before it, is the C# default: the folder name.
+    #[serde(default)]
+    session_tab_group_naming: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -2200,6 +2330,33 @@ struct TerminalSection {
     /// Absent, from a file written before it, is off.
     #[serde(default)]
     minimum_contrast: Option<String>,
+    /// Absent, from a file written before it, is off.
+    #[serde(default)]
+    highlights: Option<bool>,
+    /// Absent, from a file written before it, is the built-in rules; present and empty, none.
+    /// Last: a list of tables is written after the plain values.
+    #[serde(default)]
+    highlight_rules: Option<Vec<TerminalHighlightRule>>,
+}
+
+impl TerminalSection {
+    /// The section `settings` write.
+    fn of(settings: &Settings) -> Self {
+        Self {
+            color_scheme: Some(settings.color_scheme.name().to_owned()),
+            broadcast_scope: Some(settings.broadcast_scope.name().to_owned()),
+            font_size: Some(settings.terminal_font_size),
+            font_family: Some(settings.terminal_font_family.clone()),
+            powershell_execution_policy: Some(
+                settings.powershell_execution_policy.name().to_owned(),
+            ),
+            ctrl_v_paste: Some(settings.ctrl_v_paste.name().to_owned()),
+            ctrl_k: Some(settings.ctrl_k_terminal.name().to_owned()),
+            minimum_contrast: Some(settings.terminal_minimum_contrast.name().to_owned()),
+            highlights: Some(settings.terminal_highlights),
+            highlight_rules: Some(settings.terminal_highlight_rules.clone()),
+        }
+    }
 }
 
 /// The instant `seconds` after 1970, UTC; `None` past what this system's clock can say,
@@ -2299,6 +2456,7 @@ impl Settings {
             show_gateway_badge: self.show_gateway_badge,
             show_properties_panel: self.show_properties_panel,
             group_tabs_by_folder: self.group_tabs_by_folder,
+            session_tab_group_naming: self.session_tab_group_naming,
             update_check: std::mem::take(&mut self.update_check),
             last_used_gateway: self.last_used_gateway.take(),
             tools: std::mem::take(&mut self.tools),
@@ -2553,6 +2711,16 @@ impl Settings {
                 .as_deref()
                 .map(TerminalMinimumContrast::named)
                 .unwrap_or_default(),
+            terminal_highlights: file.terminal.highlights.unwrap_or_default(),
+            // Bounded as it is read: a file edited by hand cannot make every frame match
+            // more rules than the page lets anyone add.
+            terminal_highlight_rules: file.terminal.highlight_rules.map_or_else(
+                default_highlight_rules,
+                |mut rules| {
+                    rules.truncate(MAX_HIGHLIGHT_RULES);
+                    rules
+                },
+            ),
             rdp_defaults: file.rdp,
             rdp_default_mode: file
                 .rdp_session
@@ -2602,6 +2770,12 @@ impl Settings {
             show_gateway_badge: file.general.show_gateway_badge.unwrap_or(true),
             show_properties_panel: file.general.show_properties_panel.unwrap_or(false),
             group_tabs_by_folder: file.general.group_tabs_by_folder.unwrap_or(false),
+            session_tab_group_naming: file
+                .general
+                .session_tab_group_naming
+                .as_deref()
+                .map(TabGroupNaming::named)
+                .unwrap_or_default(),
             updates: Updates {
                 enabled: file.updates.enabled.unwrap_or(true),
                 interval_hours: within(
@@ -2724,18 +2898,7 @@ impl Settings {
     fn file(&self) -> SettingsFile {
         SettingsFile {
             version: SETTINGS_FILE_VERSION,
-            terminal: TerminalSection {
-                color_scheme: Some(self.color_scheme.name().to_owned()),
-                broadcast_scope: Some(self.broadcast_scope.name().to_owned()),
-                font_size: Some(self.terminal_font_size),
-                font_family: Some(self.terminal_font_family.clone()),
-                powershell_execution_policy: Some(
-                    self.powershell_execution_policy.name().to_owned(),
-                ),
-                ctrl_v_paste: Some(self.ctrl_v_paste.name().to_owned()),
-                ctrl_k: Some(self.ctrl_k_terminal.name().to_owned()),
-                minimum_contrast: Some(self.terminal_minimum_contrast.name().to_owned()),
-            },
+            terminal: TerminalSection::of(self),
             session_log: SessionLogSection {
                 enabled: self.session_logging,
                 directory: Some(self.session_log_directory.clone()),
@@ -2753,6 +2916,7 @@ impl Settings {
                 show_gateway_badge: Some(self.show_gateway_badge),
                 show_properties_panel: Some(self.show_properties_panel),
                 group_tabs_by_folder: Some(self.group_tabs_by_folder),
+                session_tab_group_naming: Some(self.session_tab_group_naming.name().to_owned()),
             },
             vault_unlock: VaultUnlockSection {
                 failures: self.vault_unlock.failures(),
@@ -2773,14 +2937,7 @@ impl Settings {
             ssh: SshSection::of(self),
             rdp: self.rdp_defaults,
             rdp_session: RdpSessionSection::of(self),
-            files: FilesSection {
-                external_editor: self.external_editor.clone(),
-                browser_enabled: Some(self.sftp_browser.enabled),
-                auto_open_on_ssh: Some(self.sftp_browser.auto_open_on_ssh),
-                follow_ssh_directory: Some(self.sftp_browser.follow_ssh_directory),
-                dock_local_browser: Some(self.sftp_browser.dock_local_browser),
-                follow_local_directory: Some(self.sftp_browser.follow_local_directory),
-            },
+            files: FilesSection::of(self),
             external_tools: ExternalToolsSection {
                 tools: self.external_tools.clone(),
             },

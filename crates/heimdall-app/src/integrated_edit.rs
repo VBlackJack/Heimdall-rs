@@ -65,6 +65,11 @@ pub enum EditorNotice {
     Saved,
     /// The server's file changed since it was opened: not written over, unless asked.
     ChangedOnServer,
+    /// The server's file was read again after a save found it changed: the unsaved text was
+    /// replaced by the server's.
+    Reloaded,
+    /// The server's file could not be read again by a Reload: the text is kept as it was.
+    ReloadFailed(FilesError),
     /// A character the file's encoding cannot store: nothing was saved.
     Unencodable(Unencodable),
     /// A save is still under way.
@@ -73,6 +78,16 @@ pub enum EditorNotice {
     SessionEnded,
     /// The save failed.
     Failed(FilesError),
+    /// Nothing can keep a copy of the unsaved text, were this application to end: no
+    /// credential store, no master password. Said once.
+    NoRecoveryCopy,
+    /// The text was put back from a copy kept sealed; the server's file is the one it was
+    /// made from.
+    Recovered,
+    /// The text was put back from a copy kept sealed, and the server's file is no longer the
+    /// one it was made from: a save is refused as a change on the server, and overwrites it
+    /// only when asked to.
+    RecoveredChanged,
 }
 
 /// A server's file read for the editor.

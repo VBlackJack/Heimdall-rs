@@ -889,3 +889,87 @@ fn closed_syllables_are_worth_a_bit_per_coin_actually_tossed() {
         }
     }
 }
+
+#[test]
+fn an_unreadable_presets_file_is_left_untouched_and_the_tool_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(password_presets::PRESETS_FILE_NAME);
+    let sealed = "AQAAANCMnd8BFdERjHoAwE";
+    std::fs::write(&path, sealed).expect("written");
+    let mut generator = PasswordGenerator::new(Some(path.clone()), "en");
+    assert!(generator.presets_unreadable());
+    generator.save_preset("Mine");
+    generator.set(Setting::RememberSettings(true));
+    generator.persist_settings_if_remembering();
+    generator.delete_preset("Mine");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        sealed,
+        "not one byte written over it"
+    );
+    // A missing file is not unreadable, and is written.
+    let fresh = dir.path().join("fresh.json");
+    let mut generator = PasswordGenerator::new(Some(fresh.clone()), "en");
+    assert!(!generator.presets_unreadable());
+    generator.save_preset("Mine");
+    assert!(fresh.exists());
+}
+
+#[test]
+fn a_preset_saved_while_the_vault_is_closed_is_written_when_it_opens() {
+    use password_presets::{PresetsLoad, PresetsSeal};
+    let key = [3_u8; 32];
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(password_presets::PRESETS_FILE_NAME);
+    let mut generator =
+        PasswordGenerator::with_seal(Some(path.clone()), "en", PresetsSeal::from_data_key(&key));
+    generator.save_preset("Before");
+    generator.set_seal(PresetsSeal::Locked);
+    generator.save_preset("While closed");
+    assert_eq!(generator.preset_count(), 2, "kept in memory");
+    let on_disk = std::fs::read(&path).expect("read");
+    generator.set_seal(PresetsSeal::from_data_key(&key));
+    assert_ne!(
+        std::fs::read(&path).expect("read"),
+        on_disk,
+        "written at last"
+    );
+    let loaded = password_presets::load_with(&path, &PresetsSeal::from_data_key(&key));
+    let PresetsLoad::Loaded(store) = loaded else {
+        panic!("{loaded:?}");
+    };
+    assert_eq!(store.presets.len(), 2);
+}
+
+#[test]
+fn a_presets_file_first_met_with_the_vault_closed_is_read_once_it_opens() {
+    use password_presets::{PasswordGeneratorStore, PasswordPreset, PresetsSeal};
+    let key = [4_u8; 32];
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(password_presets::PRESETS_FILE_NAME);
+    let store = PasswordGeneratorStore {
+        presets: vec![PasswordPreset {
+            name: "Kept".to_owned(),
+            ..PasswordPreset::default()
+        }],
+        ..PasswordGeneratorStore::default()
+    };
+    password_presets::save_with(&path, &store, &PresetsSeal::from_data_key(&key)).expect("saved");
+    let mut generator = PasswordGenerator::with_seal(Some(path.clone()), "en", PresetsSeal::Locked);
+    assert!(generator.presets_unreadable());
+    assert_eq!(generator.preset_count(), 0);
+    let closed = std::fs::read(&path).expect("read");
+    generator.save_preset("Lost?");
+    assert_eq!(
+        std::fs::read(&path).expect("read"),
+        closed,
+        "never written over"
+    );
+    generator.set_seal(PresetsSeal::from_data_key(&key));
+    assert!(!generator.presets_unreadable());
+    assert_eq!(
+        generator.preset_count(),
+        1,
+        "read again, as the file has it"
+    );
+}
