@@ -468,8 +468,9 @@ impl Processor {
         // Heimdall-rs patch: a compressed Data PDU is cut at its `compressedLength`, as FreeRDP
         // cuts it, and refused when that length is out of the PDU: the published `ironrdp-pdu`
         // decompresses every byte that is left.
+        let bounded = bound_compressed_length(data_ctx.user_data)?;
         let data_ctx = SendDataIndicationCtx {
-            user_data: bound_compressed_length(data_ctx.user_data)?,
+            user_data: &bounded,
             ..data_ctx
         };
         let io_channel = ironrdp_pdu::rdp::headers::decode_io_channel(data_ctx).map_err(SessionError::decode)?;
@@ -828,27 +829,30 @@ const COMPRESSED_LENGTH_OFFSET: usize = SHARE_CONTROL_HEADER_LEN + 6;
 /// The compression flags of `compressedType`, above its four bits of compression type: the same
 /// bits `ironrdp-pdu` reads a Data PDU's `CompressionFlags` from.
 const COMPRESSION_FLAGS_MASK: u8 = 0xF0;
+/// Bytes of the `totalLength` field that opens a Share Control Header.
+const TOTAL_LENGTH_LEN: usize = 2;
 
 /// The IO channel `user_data` cut at the `compressedLength` of a bulk-compressed Data PDU: the
 /// published `ironrdp-pdu` decompresses every byte past the headers, where FreeRDP's
 /// `rdp_recv_data_pdu` reads `compressedLength` of them and drops the rest. A `compressedLength`
 /// out of the bytes received (below the two headers, or past the PDU) is an error, typed
 /// [`crate::BulkDataRefused`]. Anything else, a PDU with no compression flags included, is
-/// returned as it came: the decoder reports what is malformed. Heimdall-rs patch, see
-/// `vendor/PATCHES.md`.
-fn bound_compressed_length(user_data: &[u8]) -> SessionResult<&[u8]> {
+/// returned as it came: the decoder reports what is malformed. A PDU that is cut has its
+/// `totalLength` set to the bytes that are left, as the decoder checks it against them.
+/// Heimdall-rs patch, see `vendor/PATCHES.md`.
+fn bound_compressed_length(user_data: &[u8]) -> SessionResult<std::borrow::Cow<'_, [u8]>> {
     let (Some(pdu_type), Some(&compressed_type), Some(compressed_length)) = (
         user_data.get(PDU_TYPE_OFFSET..PDU_TYPE_OFFSET + 2),
         user_data.get(COMPRESSED_TYPE_OFFSET),
         user_data.get(COMPRESSED_LENGTH_OFFSET..COMPRESSED_LENGTH_OFFSET + 2),
     ) else {
-        return Ok(user_data);
+        return Ok(user_data.into());
     };
     if user_data.len() < SHARE_HEADERS_LEN
         || u16::from_le_bytes([pdu_type[0], pdu_type[1]]) & PDU_TYPE_MASK != PDU_TYPE_DATA
         || compressed_type & COMPRESSION_FLAGS_MASK == 0
     {
-        return Ok(user_data);
+        return Ok(user_data.into());
     }
     let compressed_length = usize::from(u16::from_le_bytes([compressed_length[0], compressed_length[1]]));
     if !(SHARE_HEADERS_LEN..=user_data.len()).contains(&compressed_length) {
@@ -859,7 +863,14 @@ fn bound_compressed_length(user_data: &[u8]) -> SessionResult<&[u8]> {
         )
         .with_source(crate::BulkDataRefused));
     }
-    Ok(&user_data[..compressed_length])
+    if compressed_length == user_data.len() {
+        return Ok(user_data.into());
+    }
+    let mut bounded = user_data[..compressed_length].to_vec();
+    // The Share Control Header opens with `totalLength`, which now is `compressedLength`.
+    let compressed_length_bytes = [user_data[COMPRESSED_LENGTH_OFFSET], user_data[COMPRESSED_LENGTH_OFFSET + 1]];
+    bounded[..TOTAL_LENGTH_LEN].copy_from_slice(&compressed_length_bytes);
+    Ok(bounded.into())
 }
 
 fn is_logon_complete(session_info: &SaveSessionInfoPdu) -> bool {
