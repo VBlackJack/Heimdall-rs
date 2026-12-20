@@ -233,6 +233,13 @@ pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {
                 session = session.as_str(),
                 host = host.as_str()
             ),
+            FileWarning::DuplicateSession { session, .. } => {
+                fl!("ui-import-mobaxterm-duplicate", session = session.as_str())
+            }
+            FileWarning::PasswordNotCleared { profile } => fl!(
+                "ui-import-mobaxterm-password-kept",
+                profile = profile.as_str()
+            ),
             FileWarning::TrustSwitchesTurnedOff { profile, switches } => fl!(
                 "ui-import-trust-switches-off",
                 profile = profile.as_str(),

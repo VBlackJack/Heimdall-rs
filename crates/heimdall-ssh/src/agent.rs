@@ -27,9 +27,9 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use russh::keys::PublicKey;
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
+use russh::keys::{Certificate, PublicKey};
 
 use heimdall_core::settings::AgentPreference;
 
@@ -285,6 +285,32 @@ pub(crate) async fn identities(agent: &mut Agent) -> Vec<PublicKey> {
         .filter_map(|identity| match identity {
             AgentIdentity::PublicKey { key, .. } => Some(key),
             AgentIdentity::Certificate { .. } => None,
+        })
+        .collect()
+}
+
+/// What an agent holds: a plain key, or a certificate with the key it certifies.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Held {
+    /// A public key.
+    Key(PublicKey),
+    /// An OpenSSH certificate.
+    Certificate(Box<Certificate>),
+}
+
+/// Every key and certificate the agent holds, in the order it lists them. [`identities`]
+/// leaves the certificates out, for what only counts keys.
+pub(crate) async fn held_identities(agent: &mut Agent) -> Vec<Held> {
+    agent
+        .request_identities()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|identity| match identity {
+            AgentIdentity::PublicKey { key, .. } => Held::Key(key),
+            AgentIdentity::Certificate { certificate, .. } => {
+                Held::Certificate(Box::new(certificate))
+            }
         })
         .collect()
 }

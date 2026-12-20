@@ -83,6 +83,13 @@ work can be followed. It is not usable yet and no official release is published.
 - Default theme: Magellan, an intentional divergence from the C# default (Drakul). It applies
   when no theme is set or the name is unknown; a theme already chosen is kept, and an imported
   C# theme is kept as it is. Reset to defaults on the theme goes back to Magellan.
+- MobaXterm re-import (C# v2026.121401): a session is named by its folder and name (a hash, as
+  the C# `BuildId`), so importing the same file again merges into the saved sessions instead
+  of adding them again. A session found again takes only the name, host, port, account and
+  route from the file and keeps what the user set; its post-connect approval holds unless the
+  file brings another command; the saved password is forgotten when the destination changes.
+  A session missing from the file is not removed. mRemoteNG and RDCMan still give every
+  import new identifiers.
 - No official release is published until the build artifacts are signed (issue #454).
   Unsigned pre-release builds exist for personal testing only.
 - Not in place: signed release artifacts and a first official release (#454, #514); Citrix
