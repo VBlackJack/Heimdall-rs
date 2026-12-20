@@ -70,9 +70,9 @@ Some cases still add a session:
   they are added once more by the first re-import, and you can delete the old ones.
 - Two sessions with the same folder and name in one file come in once: the first is kept and
   the summary names the other.
-- A folder or session name with accented letters may be read differently from one import to
-  the next when the file has no byte order mark and is not in UTF-8 (it is then read as
-  Windows-1252), which gives it another identifier and adds it once more.
+- A UTF-8 file without a byte order mark that the C# Heimdall imported: the C# read it as
+  Windows-1252, Heimdall-rs reads it as UTF-8. A session whose folder or name has accented
+  letters therefore gets another identifier here and comes in once more.
 
 mRemoteNG and RDCMan files are different: each import gives every session a new identifier,
 as the C# does, so importing the same file twice adds its sessions twice.

@@ -77,10 +77,9 @@ Certains cas ajoutent encore une session :
   supprimer les anciennes.
 - Deux sessions de même dossier et de même nom dans un fichier n'entrent qu'une fois : la
   première est gardée et le récapitulatif nomme l'autre.
-- Un nom de dossier ou de session avec des lettres accentuées peut être lu différemment d'un
-  import à l'autre quand le fichier n'a pas de marque d'ordre des octets et n'est pas en UTF-8
-  (il est alors lu en Windows-1252), ce qui lui donne un autre identifiant et l'ajoute une fois
-  de plus.
+- Un fichier UTF-8 sans marque d'ordre des octets que le Heimdall C# a importé : le C# l'a lu
+  en Windows-1252, Heimdall-rs le lit en UTF-8. Une session dont le dossier ou le nom contient
+  des lettres accentuées reçoit donc un autre identifiant ici et entre une fois de plus.
 
 Les fichiers mRemoteNG et RDCMan sont différents : chaque import donne un nouvel identifiant à
 chaque session, comme le C#, donc importer deux fois le même fichier ajoute ses sessions deux
