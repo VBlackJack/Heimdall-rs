@@ -159,11 +159,10 @@ fn listen(_dir: &Path, state: Arc<State>) -> AgentSource {
             if server.connect().await.is_err() {
                 return;
             }
-            let connected = server;
-            server = match ServerOptions::new().create(&pipe) {
-                Ok(next) => next,
-                Err(_) => return,
+            let Ok(next) = ServerOptions::new().create(&pipe) else {
+                return;
             };
+            let connected = std::mem::replace(&mut server, next);
             tokio::spawn(serve(connected, state.clone()));
         }
     });
