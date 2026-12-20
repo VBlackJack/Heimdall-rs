@@ -8,7 +8,8 @@ use ironrdp_pdu::rdp::{finalization_messages, server_error_info};
 use tracing::{debug, warn};
 
 use crate::{
-    ConnectorError, ConnectorErrorExt as _, ConnectorResult, Sequence, State, Written, general_err, reason_err,
+    ConnectorError, ConnectorErrorExt as _, ConnectorResult, MonotonicInstant, Sequence, State, Written, general_err,
+    reason_err,
 };
 
 #[derive(Default, Debug, Copy, Clone)]
@@ -49,12 +50,13 @@ impl State for ConnectionFinalizationState {
     }
 }
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Clone)]
 pub struct ConnectionFinalizationSequence {
     pub state: ConnectionFinalizationState,
     pub io_channel_id: u16,
     pub user_channel_id: u16,
     pub share_id: u32,
+    pub monitor_layout: Option<finalization_messages::MonitorLayoutPdu>,
 }
 
 impl ConnectionFinalizationSequence {
@@ -64,6 +66,7 @@ impl ConnectionFinalizationSequence {
             io_channel_id,
             user_channel_id,
             share_id,
+            monitor_layout: None,
         }
     }
 }
@@ -85,7 +88,12 @@ impl Sequence for ConnectionFinalizationSequence {
         &self.state
     }
 
-    fn step(&mut self, input: &[u8], output: &mut WriteBuf) -> ConnectorResult<Written> {
+    fn step(
+        &mut self,
+        input: &[u8],
+        _received_at: Option<MonotonicInstant>,
+        output: &mut WriteBuf,
+    ) -> ConnectorResult<Written> {
         let (written, next_state) = match mem::take(&mut self.state) {
             ConnectionFinalizationState::Consumed => {
                 return Err(general_err!(
@@ -182,9 +190,6 @@ impl Sequence for ConnectionFinalizationSequence {
 
             ConnectionFinalizationState::WaitForResponse => {
                 let ctx = ironrdp_pdu::mcs::decode_send_data_indication(input).map_err(ConnectorError::decode)?;
-                // Heimdall-rs patch: a bulk-compressed PDU here is refused, never decoded as
-                // plain data nor skipped (it would leave the session's history out of step).
-                ensure_uncompressed(ctx.user_data)?;
                 let ctx = ironrdp_pdu::rdp::headers::decode_share_data(ctx).map_err(ConnectorError::decode)?;
 
                 debug!(message = ?ctx.pdu, "Received");
@@ -248,6 +253,14 @@ impl Sequence for ConnectionFinalizationSequence {
                             }
                         }
                     }
+                    ShareDataPdu::MonitorLayout(monitor_layout) => {
+                        self.monitor_layout = Some(monitor_layout);
+                        ConnectionFinalizationState::WaitForResponse
+                    }
+                    ShareDataPdu::StatusInfoPdu(data) => {
+                        log_server_status(&data);
+                        ConnectionFinalizationState::WaitForResponse
+                    }
                     ShareDataPdu::FontMap(_) => {
                         // https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/023f1e69-cfe8-4ee6-9ee0-7e759fb4e4ee
                         //
@@ -257,6 +270,14 @@ impl Sequence for ConnectionFinalizationSequence {
                         // output to the client.
 
                         ConnectionFinalizationState::Finished
+                    }
+                    // Heimdall-rs patch: a bulk-compressed PDU here is refused, never decoded as plain
+                    // data nor skipped (it would leave the session's history out of step).
+                    ShareDataPdu::Compressed { .. } => {
+                        return Err(general_err!(
+                            "bulk-compressed PDU during the connection finalization"
+                        )
+                        .with_source(CompressedFinalizationPdu));
                     }
                     _ => return Err(general_err!("unexpected server message")),
                 };
@@ -273,43 +294,30 @@ impl Sequence for ConnectionFinalizationSequence {
     }
 }
 
-/// Offsets in a Share Control PDU's bytes ([MS-RDPBCGR] 2.2.8.1.1.1.1 and 2.2.8.1.1.1.2):
-/// `pduType`, then the Share Data Header's `compressedType`, past the 10 bytes of the Share
-/// Control Header and the 5 of `pad1`, `streamId`, `uncompressedLength` and `pduType2`.
-const PDU_TYPE_OFFSET: usize = 2;
-const COMPRESSED_TYPE_OFFSET: usize = 15;
-/// `pduType` of a Data PDU, in its low four bits.
-const PDU_TYPE_DATA: u16 = 0x7;
-const PDU_TYPE_MASK: u16 = 0xF;
-/// `PACKET_COMPRESSED`, `PACKET_AT_FRONT` and `PACKET_FLUSHED`.
-const BULK_FLAGS_MASK: u8 = 0xE0;
-
-/// Fails on a Data PDU carrying bulk compression flags. The finalization PDUs (Synchronize,
-/// Control, Font Map, Set Error Info) are small and sent uncompressed by the servers met so
-/// far; one compressed would need the session's decompressor, which does not exist yet at
-/// this point. Heimdall-rs patch, see `vendor/PATCHES.md`.
-fn ensure_uncompressed(user_data: &[u8]) -> ConnectorResult<()> {
-    let (Some(pdu_type), Some(compressed_type)) = (
-        user_data.get(PDU_TYPE_OFFSET..PDU_TYPE_OFFSET + 2),
-        user_data.get(COMPRESSED_TYPE_OFFSET),
-    ) else {
-        // Too short for a Data PDU: the decoder reports it.
-        return Ok(());
-    };
-    let pdu_type = u16::from_le_bytes([pdu_type[0], pdu_type[1]]);
-    if pdu_type & PDU_TYPE_MASK == PDU_TYPE_DATA && compressed_type & BULK_FLAGS_MASK != 0 {
-        return Err(reason_err!(
-            "ConnectionFinalization",
-            "bulk-compressed PDU (compressedType {compressed_type:#04x}) during the connection finalization"
-        )
-        .with_source(CompressedFinalizationPdu));
+/// Logs a [2.2.5.2] Server Status Info PDU received before the session is active.
+///
+/// The client announces support for this PDU in its early capability flags, and accepts it after licensing: before
+/// the Demand Active PDU, for example while a broker starts the virtual machine that will host the session, and
+/// during the connection finalization.
+/// Like FreeRDP's `rdp_client_connect_license`, the licensing exchange accepts only licensing PDUs.
+/// It only informs the client, so a malformed one is logged and skipped, as the session does once it is active.
+/// A server can report several statuses in a row, so they are logged at debug level.
+///
+/// [2.2.5.2]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/21cda270-0923-4302-898a-1b89f4c4904d
+pub(crate) fn log_server_status(data: &[u8]) {
+    match ironrdp_core::decode::<ironrdp_pdu::rdp::server_notifications::StatusInfoPdu>(data) {
+        Ok(pdu) => debug!(
+            status_code = format_args!("{:#010x}", pdu.status_code.0),
+            description = pdu.status_code.description().unwrap_or("unknown status"),
+            "Server status"
+        ),
+        Err(error) => warn!(%error, "Ignored malformed Server Status Info PDU"),
     }
-    Ok(())
 }
 
-/// The source of the error [`ensure_uncompressed`] fails with, so that a caller can tell this
-/// refusal from any other failure by its type and connect again without compression.
-/// Heimdall-rs patch, see `vendor/PATCHES.md`.
+/// The source of the error a bulk-compressed PDU of the connection finalization fails with, so
+/// that a caller can tell this refusal from any other failure by its type and connect again
+/// without compression. Heimdall-rs patch, see `vendor/PATCHES.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CompressedFinalizationPdu;
 

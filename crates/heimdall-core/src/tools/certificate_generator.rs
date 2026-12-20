@@ -584,7 +584,7 @@ mod tests {
             fingerprint_sha256(&certificate.to_der().expect("der"))
         );
         // The key is the certificate's.
-        let key = rsa::RsaPrivateKey::from_pkcs8_der(&made.leaf.key_pkcs8).expect("key");
+        let key = rsa::PrivateKey::from_pkcs8_der(&made.leaf.key_pkcs8).expect("key");
         assert_eq!(key.size() * 8, 2048);
         let public = tbs.subject_public_key_info().subject_public_key.raw_bytes();
         let ours =
@@ -658,7 +658,7 @@ mod tests {
         assert_eq!(made.fingerprint, fingerprint_sha256(&made.leaf.cert_der));
         assert_ne!(made.fingerprint, fingerprint_sha256(&made.ca.cert_der));
         // The leaf's signature is the CA key's.
-        let ca_key = rsa::RsaPrivateKey::from_pkcs8_der(&made.ca.key_pkcs8).expect("key");
+        let ca_key = rsa::PrivateKey::from_pkcs8_der(&made.ca.key_pkcs8).expect("key");
         let verifying = rsa::pkcs1v15::VerifyingKey::<Sha256>::new(ca_key.to_public_key());
         let signature =
             rsa::pkcs1v15::Signature::try_from(leaf.signature().raw_bytes()).expect("signature");
@@ -680,7 +680,7 @@ mod tests {
             FIXED_NOW,
         )
         .expect("made");
-        let key = rsa::RsaPrivateKey::from_pkcs8_der(&made.leaf.key_pkcs8).expect("key");
+        let key = rsa::PrivateKey::from_pkcs8_der(&made.leaf.key_pkcs8).expect("key");
         assert_eq!(key.size() * 8, 4096);
     }
 
