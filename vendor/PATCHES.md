@@ -1,7 +1,7 @@
 # Vendored crates
 
 Crates copied from crates.io and patched, used through `[patch.crates-io]` in the
-workspace `Cargo.toml`. Each entry says what changed, why, and when to remove it. Both
+workspace `Cargo.toml`. Each entry says what changed, why, and when to remove it. The
 crates are kept out of the workspace (`exclude`), so their own tests do not run
 (`[lib] test = false`): the behaviour is checked from `crates/heimdall-rdp/tests`.
 
@@ -63,6 +63,41 @@ Remove when: a published `ironrdp-connector` leaves `scard` to the user (or Heim
 offers smart-card logon), takes sspi without its `aws-lc-rs` default, names the client in
 `NegotiateConfig` by `KerberosConfig::hostname`, and refuses or decompresses compressed
 finalization PDUs. Then delete this directory and the `[patch.crates-io]` entry.
+
+## ironrdp-pdu 0.12.0
+
+Source: `https://static.crates.io/crates/ironrdp-pdu/ironrdp-pdu-0.12.0.crate`, MIT or
+Apache-2.0 (its `LICENSE-MIT` and `LICENSE-APACHE` are kept here). `Cargo.lock` and
+`.cargo-ok` of the package removed.
+
+`git diff --no-index --stat` against the extracted package: 2 files changed besides the
+removed files (`Cargo.toml` 1 insertion, `src/crypto/rsa.rs` 19 lines changed).
+
+Changed (P1), the guard on the server's licensing key (`src/crypto/rsa.rs`, `encrypt_le`):
+the published crate refuses a modulus of fewer than 512 bits (`MIN_MODULUS_BITS`, new in
+0.12, absent from 0.9). The guard is replaced by what it is for: the modulus must be larger
+than the message (`n.bits() > message.len() * 8`, 384 bits for the 48-byte premaster
+secret), which also refuses a zero modulus, the `modpow` panic the guard exists to avoid.
+The error says the modulus is not larger than the message. `Cargo.toml` only gains
+`test = false` on the library, as for the other vendored crates.
+
+Why: xrdp 0.9.21.1 (the lab container, measured on 2026-12-21, TLS, `security_layer=negotiate`)
+sends a licence request whose proprietary certificate key is declared as 512 bits (key
+length 72, bit length 512, exponent 65537) but whose modulus has 511 significant bits (its
+most significant byte is 0x70). The same key came on two connections, so it is fixed, not
+the 2048-bit `rsakeys.ini` key. With the published guard every connection to xrdp ended
+at the licensing stage with "RSA public key modulus is shorter than 512 bits". The guard's
+own comment states the real requirement (a modulus larger than the 48-byte premaster
+secret it encrypts); 512 was a stand-in for it. Under TLS and CredSSP the licensing
+premaster secret does not protect the session.
+
+Tests that guard it: `crates/heimdall-rdp/tests/licence_key.rs` (a synthetic modulus of
+the xrdp shape, 64 bytes ending in 0x70, is accepted; a 385-bit one is accepted; one as
+large as the message, a smaller one and a zero one are refused). Restoring the 512-bit
+guard makes the xrdp-shape and the 385-bit tests fail.
+
+Remove when: a published `ironrdp-pdu` accepts a modulus larger than the message (an
+upstream change was prepared, not filed here).
 
 ## ironrdp-session 0.15.0
 

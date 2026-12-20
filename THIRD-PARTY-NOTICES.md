@@ -35,6 +35,16 @@ A copy of the crate, patched, is built into the binaries in place of the publish
 - The changes and the reason for them are stated in
   [`vendor/PATCHES.md`](vendor/PATCHES.md).
 
+## ironrdp-pdu 0.12.0, modified
+
+A copy of the crate, patched, is built into the binaries in place of the published one:
+[`vendor/ironrdp-pdu`](vendor/ironrdp-pdu).
+
+- Copyright Devolutions Inc. and the IronRDP contributors.
+- Licensed under the MIT license or the Apache License, Version 2.0, at your option; both
+  texts are in that directory.
+- The change and its reason are stated in [`vendor/PATCHES.md`](vendor/PATCHES.md).
+
 ## ironrdp-session 0.15.0, modified
 
 A copy of the crate, patched, is built into the binaries in place of the published one:

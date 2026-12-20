@@ -5,7 +5,7 @@
 resolver = "3"
 members = ["crates/*", "xtask"]
 # Patched third-party crates, see vendor/PATCHES.md: not ours to lint or format.
-exclude = ["vendor/ironrdp-connector", "vendor/ironrdp-session"]
+exclude = ["vendor/ironrdp-connector", "vendor/ironrdp-pdu", "vendor/ironrdp-session"]
 
 [workspace.package]
 # The version follows the C# Heimdall's calendar scheme, the one of the GitHub release tags:
@@ -224,4 +224,5 @@ strip = true
 # See vendor/PATCHES.md for what each patch changes and when it goes.
 [patch.crates-io]
 ironrdp-connector = { path = "vendor/ironrdp-connector" }
+ironrdp-pdu = { path = "vendor/ironrdp-pdu" }
 ironrdp-session = { path = "vendor/ironrdp-session" }

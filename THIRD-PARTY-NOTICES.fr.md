@@ -35,6 +35,17 @@ publiée : [`vendor/ironrdp-connector`](vendor/ironrdp-connector).
 - Les modifications et leur raison sont décrites dans
   [`vendor/PATCHES.md`](vendor/PATCHES.md) (en anglais).
 
+## ironrdp-pdu 0.12.0, modifié
+
+Une copie modifiée de la crate est compilée dans les exécutables à la place de celle
+publiée : [`vendor/ironrdp-pdu`](vendor/ironrdp-pdu).
+
+- Copyright Devolutions Inc. et les contributeurs d'IronRDP.
+- Sous licence MIT ou Apache, version 2.0, au choix ; les deux textes sont dans ce
+  répertoire.
+- La modification et sa raison sont décrites dans
+  [`vendor/PATCHES.md`](vendor/PATCHES.md) (en anglais).
+
 ## ironrdp-session 0.15.0, modifié
 
 Une copie modifiée de la crate est compilée dans les exécutables à la place de celle
