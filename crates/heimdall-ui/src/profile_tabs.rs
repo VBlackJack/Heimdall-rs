@@ -57,6 +57,7 @@ impl ProfileTab {
             | ProfileField::FixedHeight
             | ProfileField::ResizeDelay
             | ProfileField::IcaFile
+            | ProfileField::LocalForwards
             | ProfileField::WorkingDirectory => Self::Options,
             ProfileField::SocksPort
             | ProfileField::RemoteBindPort
@@ -260,6 +261,11 @@ mod tests {
         assert_eq!(
             ProfileTab::holding(ProfileField::SocksPort),
             ProfileTab::Network
+        );
+        assert_eq!(
+            ProfileTab::holding(ProfileField::LocalForwards),
+            ProfileTab::Options,
+            "as the C# counts its error on the Options tab"
         );
         assert_eq!(
             ProfileTab::holding(ProfileField::MacAddress),

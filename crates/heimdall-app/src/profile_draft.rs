@@ -17,6 +17,7 @@
 //! A profile as typed into its form, and the checks that turn it into a saved profile.
 
 use heimdall_core::folder_defaults::{InheritedField, ResolvedDefaults};
+use heimdall_core::local_forward::LocalForward;
 use heimdall_core::metadata::{Environment, MacAddress, ProfileMetadata};
 use std::hash::{BuildHasher as _, RandomState};
 use std::path::PathBuf;
@@ -42,6 +43,9 @@ use crate::steps_draft::StepsDraft;
 
 /// The port of a local shell, which has none.
 const NO_PORT: u16 = 0;
+
+/// Between the rules of the local forwards in the form: one per line, as the C# dialog.
+const LOCAL_FORWARDS_SEPARATOR: &str = "\n";
 
 /// Port when the field is left empty.
 pub const DEFAULT_SSH_PORT: u16 = 22;
@@ -97,6 +101,9 @@ pub enum ProfileField {
     RemoteBindPort,
     /// The local port of the remote forward.
     RemoteLocalPort,
+    /// SSH: the local forwards (`-L`) the shell opens, one rule per line, as the C# "Direct SSH
+    /// local port forwards".
+    LocalForwards,
     /// The port of this computer a program started here is pointed at through the gateway,
     /// as the C# "Manual local port"; disabled while the port is chosen automatically.
     LocalTunnelPort,
@@ -125,7 +132,7 @@ pub enum ProfileField {
 
 impl ProfileField {
     /// Every field, in form order.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Name,
         Self::Group,
         Self::Host,
@@ -144,6 +151,7 @@ impl ProfileField {
         Self::SocksPort,
         Self::RemoteBindPort,
         Self::RemoteLocalPort,
+        Self::LocalForwards,
         Self::LocalTunnelPort,
         Self::RdGateway,
         Self::LocalProgram,
@@ -257,6 +265,8 @@ impl DraftProtocol {
             | ProfileField::RemoteLocalPort => {
                 self.routes_through_gateway() && !matches!(self, Self::WinRm | Self::Web)
             }
+            // The list of the local forwards is SSH's alone: an SFTP profile opens no shell.
+            ProfileField::LocalForwards => self == Self::Ssh,
             // The C# shows it for every protocol a gateway carries; a web console's tunnel
             // takes a port the system picks, the C# SOCKS proxy having none to choose either.
             ProfileField::LocalTunnelPort => self.routes_through_gateway() && self != Self::Web,
@@ -585,6 +595,12 @@ pub struct ProfileDraft {
     pub remote_bind_port: String,
     /// The remote forward's local port, as typed; empty or 0 is the same port.
     pub remote_local_port: String,
+    /// SSH: the local forwards (`-L`), one rule per line, as typed.
+    pub local_forwards: String,
+    /// SSH: the rules the profile had when the form was filled, as written: kept as they are
+    /// while the text is left as it was, so saving a profile never rewrites a list nobody
+    /// edited.
+    pub local_forwards_kept: Vec<String>,
     /// SSH: the post-connect steps and the one selected.
     pub post_connect: StepsDraft,
     /// Local: the program, as typed.
@@ -731,6 +747,9 @@ pub enum DraftError {
     RemoteBindPortInvalid,
     /// The remote forward's local port is not a number from 0 to 65535.
     RemoteLocalPortInvalid,
+    /// A line of the local forwards is not a rule; [`ProfileDraft::first_invalid_local_forward`]
+    /// names it.
+    LocalForwardInvalid,
     /// A local shell's arguments leave a quote open.
     ArgumentsInvalid,
     /// The MAC address typed is not twelve hexadecimal digits.
@@ -769,6 +788,7 @@ impl DraftError {
             Self::SocksPortInvalid => ProfileField::SocksPort,
             Self::RemoteBindPortInvalid => ProfileField::RemoteBindPort,
             Self::RemoteLocalPortInvalid => ProfileField::RemoteLocalPort,
+            Self::LocalForwardInvalid => ProfileField::LocalForwards,
             Self::ArgumentsInvalid => ProfileField::LocalArguments,
             Self::MacAddressInvalid => ProfileField::MacAddress,
             Self::RdGatewayInvalid => ProfileField::RdGateway,
@@ -799,6 +819,8 @@ impl ProfileDraft {
             socks_port: port_text(profile.forwards.socks_port),
             remote_bind_port: port_text(profile.forwards.remote_bind_port),
             remote_local_port: port_text(profile.forwards.remote_local_port),
+            local_forwards: profile.local_forwards.join(LOCAL_FORWARDS_SEPARATOR),
+            local_forwards_kept: profile.local_forwards.clone(),
             post_connect: StepsDraft::of(&profile.post_connect.steps),
             toggles: [
                 (profile.compression, ProfileToggle::Compression),
@@ -1497,7 +1519,10 @@ impl ProfileDraft {
                 && field == ProfileField::Username
                 && !self.is_on(ProfileToggle::StoredCredential))
             && !(fixed_size && self.rdp_options.resolution != Resolution::Fixed)
-            && !((Self::FORWARD_FIELDS.contains(&field) || field == ProfileField::LocalTunnelPort)
+            // The SOCKS and remote forwards of an SSH shell open without a gateway too, over the
+            // server's own connection; an SFTP or RDP profile has them through one only.
+            && !(((Self::FORWARD_FIELDS.contains(&field) && self.protocol != DraftProtocol::Ssh)
+                || field == ProfileField::LocalTunnelPort)
                 && self.routed_gateway().is_none())
     }
 
@@ -1510,7 +1535,8 @@ impl ProfileDraft {
                 || self.is_on(ProfileToggle::StoredCredential))
     }
 
-    /// The fields of the ports opened through the gateway, shown only through one.
+    /// The fields of the ports opened through the gateway, shown only through one (an SSH shell
+    /// shows them whatever the route).
     const FORWARD_FIELDS: [ProfileField; 3] = [
         ProfileField::SocksPort,
         ProfileField::RemoteBindPort,
@@ -1530,6 +1556,49 @@ impl ProfileDraft {
             remote_bind_port: self.forward_port(ProfileField::RemoteBindPort)?,
             remote_local_port: self.forward_port(ProfileField::RemoteLocalPort)?,
         })
+    }
+
+    /// The local forwards saved. A list left as the form was filled with it stays as written,
+    /// an unreadable rule included; a list the user edited is read line by line and saved in
+    /// the compact form, as the C# dialog saves it.
+    ///
+    /// # Errors
+    ///
+    /// [`DraftError::LocalForwardInvalid`] for a line that is not a rule, where the list is
+    /// shown.
+    fn saved_local_forwards(&self) -> Result<Vec<String>, DraftError> {
+        if !self.shows(ProfileField::LocalForwards)
+            || self.local_forwards == self.local_forwards_kept.join(LOCAL_FORWARDS_SEPARATOR)
+        {
+            return Ok(self.local_forwards_kept.clone());
+        }
+        let mut rules = Vec::new();
+        for line in self.local_forward_lines() {
+            match LocalForward::parse(line) {
+                Ok(forward) => rules.push(forward.canonical()),
+                Err(_) => return Err(DraftError::LocalForwardInvalid),
+            }
+        }
+        Ok(rules)
+    }
+
+    /// The lines of the local forwards typed, trimmed, the empty ones left out.
+    fn local_forward_lines(&self) -> impl Iterator<Item = &str> {
+        self.local_forwards
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+    }
+
+    /// The first line of the local forwards typed that is not a rule, as the C# names it in
+    /// `ValidationSshLocalForwardInvalid`; `None` when the list is fine, or not shown.
+    #[must_use]
+    pub fn first_invalid_local_forward(&self) -> Option<&str> {
+        if !self.shows(ProfileField::LocalForwards) {
+            return None;
+        }
+        self.local_forward_lines()
+            .find(|line| LocalForward::parse(line).is_err())
     }
 
     /// The port typed in `field`, one of [`Self::FORWARD_FIELDS`]; 0 or empty is none.
@@ -1585,6 +1654,7 @@ impl ProfileDraft {
         match self.protocol {
             DraftProtocol::Ssh | DraftProtocol::Sftp => {
                 errors.extend(forwards);
+                errors.extend(self.saved_local_forwards().err());
                 errors.extend(tunnel_port);
             }
             DraftProtocol::Rdp => {
@@ -1888,7 +1958,7 @@ impl ProfileDraft {
                 gateway: self.routed_gateway(),
                 local_tunnel_port: self.saved_local_tunnel_port()?,
                 vault_entry: optional(vault_entry),
-                local_forwards: Vec::new(),
+                local_forwards: self.saved_local_forwards()?,
                 forwards: self.saved_forwards()?,
                 post_connect: self.saved_post_connect(),
                 forward_agent: self.protocol == DraftProtocol::Ssh
@@ -2031,6 +2101,7 @@ impl ProfileDraft {
             ProfileField::SocksPort => &self.socks_port,
             ProfileField::RemoteBindPort => &self.remote_bind_port,
             ProfileField::RemoteLocalPort => &self.remote_local_port,
+            ProfileField::LocalForwards => &self.local_forwards,
             ProfileField::LocalTunnelPort => &self.local_tunnel_port,
             ProfileField::RdGateway => &self.rd_gateway,
             ProfileField::LocalProgram => &self.local_program,
@@ -2166,6 +2237,7 @@ impl ProfileDraft {
             ProfileField::SocksPort => &mut self.socks_port,
             ProfileField::RemoteBindPort => &mut self.remote_bind_port,
             ProfileField::RemoteLocalPort => &mut self.remote_local_port,
+            ProfileField::LocalForwards => &mut self.local_forwards,
             ProfileField::LocalTunnelPort => &mut self.local_tunnel_port,
             ProfileField::RdGateway => &mut self.rd_gateway,
             ProfileField::LocalProgram => &mut self.local_program,
@@ -2225,7 +2297,7 @@ impl ProfileDraft {
             gateway: self.gateway.clone(),
             local_tunnel_port: self.saved_local_tunnel_port()?,
             vault_entry: optional(self.vault_entry.trim()),
-            local_forwards: Vec::new(),
+            local_forwards: self.saved_local_forwards()?,
             forwards: self.saved_forwards()?,
             post_connect: self.saved_post_connect(),
             forward_agent: self.is_on(ProfileToggle::ForwardAgent),
@@ -2503,7 +2575,7 @@ mod tests {
     }
 
     #[test]
-    fn a_socks_port_is_shown_and_checked_only_through_a_gateway() {
+    fn a_socks_port_is_shown_for_ssh_whatever_the_route_and_for_rdp_only_through_a_gateway() {
         let socks = |draft: &ProfileDraft, typed: &str| {
             let mut draft = draft.clone();
             draft.set(ProfileField::SocksPort, typed.to_owned());
@@ -2516,10 +2588,14 @@ mod tests {
         let mut draft = ProfileDraft::new_for(DraftProtocol::Ssh);
         draft.set(ProfileField::Name, "web".to_owned());
         draft.set(ProfileField::Host, "web.lab".to_owned());
-        assert!(!draft.shows(ProfileField::SocksPort), "no gateway");
-        // Hidden, a port that reads is kept, as the C# keeps it; one that does not is dropped.
+        // A direct SSH profile opens it over the server's own connection, as the C# does.
+        assert!(draft.shows(ProfileField::SocksPort), "no gateway");
         assert_eq!(socks(&draft, "1080"), Ok(Some(1080)));
-        assert_eq!(socks(&draft, "proxy"), Ok(None));
+        assert_eq!(
+            socks(&draft, "proxy"),
+            Err(DraftError::SocksPortInvalid),
+            "checked with no gateway too"
+        );
 
         draft.gateway = Some(ProfileId::new("gw"));
         assert!(draft.shows(ProfileField::SocksPort));
@@ -2540,9 +2616,10 @@ mod tests {
         );
 
         draft.toggle(ProfileToggle::DirectConnection, true);
-        assert!(!draft.shows(ProfileField::SocksPort), "connecting directly");
+        assert!(draft.shows(ProfileField::SocksPort), "connecting directly");
 
         let mut rdp = ProfileDraft::new_for(DraftProtocol::Rdp);
+        assert!(!rdp.shows(ProfileField::SocksPort), "RDP needs a gateway");
         rdp.gateway = Some(ProfileId::new("gw"));
         assert!(rdp.shows(ProfileField::SocksPort));
         let mut telnet = ProfileDraft::new_for(DraftProtocol::Telnet);
@@ -2551,6 +2628,95 @@ mod tests {
             !telnet.shows(ProfileField::SocksPort),
             "never through a gateway"
         );
+    }
+
+    /// An SSH form with a name and a host, its local forwards read from `rules`.
+    fn forwards_form(rules: &[&str]) -> ProfileDraft {
+        let mut profile = match ProfileDraft::new_for(DraftProtocol::Ssh).to_saved(id()) {
+            Err(_) => {
+                let mut draft = ProfileDraft::new_for(DraftProtocol::Ssh);
+                draft.set(ProfileField::Name, "web".to_owned());
+                draft.set(ProfileField::Host, "web.lab".to_owned());
+                match draft.to_saved(id()) {
+                    Ok(DraftProfile::Ssh(profile)) => profile,
+                    other => panic!("{other:?}"),
+                }
+            }
+            other => panic!("{other:?}"),
+        };
+        profile.local_forwards = rules.iter().map(|rule| (*rule).to_owned()).collect();
+        ProfileDraft::from_profile(&profile)
+    }
+
+    fn saved_rules(draft: &ProfileDraft) -> Vec<String> {
+        match draft.to_saved(id()) {
+            Ok(DraftProfile::Ssh(profile)) => profile.local_forwards,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn local_forwards_are_kept_as_written_until_the_box_is_edited() {
+        // Written otherwise than the form writes them: a rename keeps them byte for byte.
+        let written = [
+            "localhost:8080:DB.lab:80",
+            "  9090:127.0.0.1:90  ",
+            "not a rule",
+        ];
+        let mut draft = forwards_form(&written);
+        assert!(draft.shows(ProfileField::LocalForwards));
+        draft.set(ProfileField::Name, "renamed".to_owned());
+        assert_eq!(saved_rules(&draft), written);
+        assert_eq!(
+            draft.errors(),
+            Vec::new(),
+            "an entry kept as it was is not judged"
+        );
+    }
+
+    #[test]
+    fn edited_local_forwards_are_checked_and_saved_in_their_compact_form() {
+        let mut draft = forwards_form(&["8080:127.0.0.1:80"]);
+        draft.set(
+            ProfileField::LocalForwards,
+            "localhost:8080:127.0.0.1:80\n\n  [::1]:8443:db.lab:5432 ".to_owned(),
+        );
+        assert_eq!(
+            saved_rules(&draft),
+            ["8080:127.0.0.1:80", "[::1]:8443:db.lab:5432"]
+        );
+
+        draft.set(
+            ProfileField::LocalForwards,
+            "8080:127.0.0.1:80\n70000:x:80".to_owned(),
+        );
+        assert_eq!(draft.first_invalid_local_forward(), Some("70000:x:80"));
+        assert_eq!(
+            draft.to_saved(id()).map(|_| ()),
+            Err(DraftError::LocalForwardInvalid)
+        );
+        assert!(draft.errors().contains(&DraftError::LocalForwardInvalid));
+        assert_eq!(
+            DraftError::LocalForwardInvalid.field(),
+            ProfileField::LocalForwards
+        );
+
+        // Cleared: none is kept.
+        draft.set(ProfileField::LocalForwards, String::new());
+        assert!(saved_rules(&draft).is_empty());
+    }
+
+    #[test]
+    fn only_an_ssh_form_has_a_box_of_local_forwards() {
+        for protocol in [
+            DraftProtocol::Rdp,
+            DraftProtocol::Telnet,
+            DraftProtocol::Sftp,
+        ] {
+            let mut form = ProfileDraft::new_for(protocol);
+            form.gateway = Some(ProfileId::new("gw"));
+            assert!(!form.shows(ProfileField::LocalForwards), "{protocol:?}");
+        }
     }
 
     #[test]
@@ -3010,7 +3176,7 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_forward_is_read_as_the_csharp_one_and_checked_only_through_a_gateway() {
+    fn a_remote_forward_is_read_as_the_csharp_one_and_checked_whatever_the_route() {
         let remote = |draft: &ProfileDraft, bind: &str, local: &str| {
             let mut draft = draft.clone();
             draft.set(ProfileField::RemoteBindPort, bind.to_owned());
@@ -3024,9 +3190,12 @@ mod tests {
         draft.set(ProfileField::Name, "web".to_owned());
         draft.set(ProfileField::Host, "web.lab".to_owned());
         for field in [ProfileField::RemoteBindPort, ProfileField::RemoteLocalPort] {
-            assert!(!draft.shows(field), "no gateway");
+            assert!(draft.shows(field), "no gateway");
         }
-        assert_eq!(remote(&draft, "8080", "x"), Ok(Some((8080, 8080))));
+        assert_eq!(
+            remote(&draft, "8080", "x"),
+            Err(DraftError::RemoteLocalPortInvalid)
+        );
 
         draft.gateway = Some(ProfileId::new("gw"));
         for field in [ProfileField::RemoteBindPort, ProfileField::RemoteLocalPort] {

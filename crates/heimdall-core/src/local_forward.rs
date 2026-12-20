@@ -101,7 +101,8 @@ impl LocalForward {
             [local, remote] => ((*local).to_owned(), (*remote).to_owned()),
             [_] => {
                 // Compact form, bracketed IPv6 literals respected.
-                let parts = split_colon_outside_brackets(trimmed).ok_or(LocalForwardError::Shape)?;
+                let parts =
+                    split_colon_outside_brackets(trimmed).ok_or(LocalForwardError::Shape)?;
                 match parts.as_slice() {
                     [a, b, c] => ((*a).to_owned(), format!("{b}:{c}")),
                     [a, b, c, d] => (format!("{a}:{b}"), format!("{c}:{d}")),
@@ -254,9 +255,9 @@ fn is_valid_domain(host: &str) -> bool {
     if ["..", ".-", "-."].iter().any(|bad| value.contains(bad)) {
         return false;
     }
-    value
-        .split('.')
-        .all(|label| label.len() <= MAX_LABEL_LEN && !label.starts_with('-') && !label.ends_with('-'))
+    value.split('.').all(|label| {
+        label.len() <= MAX_LABEL_LEN && !label.starts_with('-') && !label.ends_with('-')
+    })
 }
 
 /// Four decimal octets of up to three digits, none above 255, as the C# `Address` pattern.
@@ -275,13 +276,23 @@ fn is_strict_ipv4(value: &str) -> bool {
 fn is_hostname(value: &str) -> bool {
     let mut labels = value.split('.');
     let first_ok = labels.next().is_some_and(|label| {
-        label.bytes().next().is_some_and(|byte| byte.is_ascii_alphabetic())
-            && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        label
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic())
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     });
     first_ok
         && labels.all(|label| {
-            label.bytes().next().is_some_and(|byte| byte.is_ascii_alphanumeric())
-                && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            label
+                .bytes()
+                .next()
+                .is_some_and(|byte| byte.is_ascii_alphanumeric())
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
         })
 }
 
@@ -326,13 +337,14 @@ fn dotnet_number(part: &str) -> Option<u64> {
     if part.is_empty() {
         return None;
     }
-    let (digits, radix) = if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
-        (hex, 16)
-    } else if part.len() > 1 && part.starts_with('0') {
-        (&part[1..], 8)
-    } else {
-        (part, 10)
-    };
+    let (digits, radix) =
+        if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+            (hex, 16)
+        } else if part.len() > 1 && part.starts_with('0') {
+            (&part[1..], 8)
+        } else {
+            (part, 10)
+        };
     if digits.is_empty() || !digits.chars().all(|ch| ch.is_digit(radix)) {
         return None;
     }

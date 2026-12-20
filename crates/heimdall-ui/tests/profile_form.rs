@@ -555,16 +555,24 @@ fn a_form_taller_than_the_window_scrolls_above_buttons_that_stay_in_view() {
 }
 
 #[test]
-fn the_socks_card_shows_only_through_a_gateway_and_says_where_it_listens() {
+fn the_socks_card_shows_for_an_ssh_form_with_or_without_a_gateway_and_says_where_it_listens() {
     let dir = tempfile::tempdir().expect("dir");
     let mut shell = shell(dir.path());
     let _ = shell.update(app(AppMessage::NewProfile));
     let _ = shell.update(app(AppMessage::ChooseProtocol(DraftProtocol::Ssh)));
     show(&mut shell, ProfileTab::Network);
+    // A direct SSH profile opens it over the server's own connection, as the C# does.
     assert!(
-        tall_simulator(&shell).find("SOCKS5 Proxy").is_err(),
+        tall_simulator(&shell).find("SOCKS5 Proxy").is_ok(),
         "no gateway"
     );
+    show(&mut shell, ProfileTab::Options);
+    {
+        let mut ui = tall_simulator(&shell);
+        ui.find("Direct SSH local port forwards (-L)")
+            .expect("the box of local forwards");
+    }
+    show(&mut shell, ProfileTab::Network);
     let _ = shell.update(app(AppMessage::NewGateway));
     for (field, value) in [
         (ProfileField::Name, "bastion"),

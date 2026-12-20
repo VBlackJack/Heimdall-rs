@@ -181,6 +181,7 @@ impl GatewayDraft {
             | ProfileField::SocksPort
             | ProfileField::RemoteBindPort
             | ProfileField::RemoteLocalPort
+            | ProfileField::LocalForwards
             | ProfileField::LocalTunnelPort
             | ProfileField::RdGateway
             | ProfileField::LocalProgram
@@ -218,6 +219,7 @@ impl GatewayDraft {
             | ProfileField::SocksPort
             | ProfileField::RemoteBindPort
             | ProfileField::RemoteLocalPort
+            | ProfileField::LocalForwards
             | ProfileField::LocalTunnelPort
             | ProfileField::RdGateway
             | ProfileField::LocalProgram

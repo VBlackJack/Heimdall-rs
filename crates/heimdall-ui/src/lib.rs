@@ -67,6 +67,7 @@ pub mod keysym;
 pub mod launchpad;
 pub mod legacy_migration_view;
 pub mod local_form;
+pub mod local_forwards_editor;
 mod logging;
 mod macros_view;
 pub mod masked_copy_view;

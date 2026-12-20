@@ -16,16 +16,32 @@
 
 //! A shell tab's port forwards, as the C# "Add session port forward": the panel shown on the
 //! user's word, a forward added over the session's own connection, each removed on its own,
-//! all closed with the session.
+//! all closed with the session. The forwards the saved profile carries open the same way when
+//! the connection arrives, as the C# opens a direct session's `-D`, `-R` and `-L`.
 
+use std::net::{IpAddr, Ipv4Addr};
+
+use heimdall_core::local_forward::LocalForward;
 use heimdall_core::profile::SshProfile;
 
 use super::{App, Dialog, Effect, Notice, TabProfile};
+use crate::driver::Purpose;
 use crate::ids::TabId;
 use crate::session_forward::{
-    ForwardEvent, ForwardFailure, ForwardField, ForwardId, ForwardMode, ForwardProblem,
-    ForwardSpec, ForwardState, SessionForwardRow,
+    ForwardEvent, ForwardFailure, ForwardField, ForwardId, ForwardMode, ForwardOrigin,
+    ForwardProblem, ForwardSpec, ForwardState, SessionForwardRow,
 };
+
+/// The address the SOCKS proxy of a profile listens on, as the C# failure line names it.
+const SOCKS_LISTEN_HOST: &str = "127.0.0.1";
+
+/// A forward the profile asks for, ready to open.
+struct Planned {
+    spec: ForwardSpec,
+    bind: IpAddr,
+    /// How the failure line names it.
+    item: String,
+}
 
 /// What the user does with the forwards of a tab, and what a forward reports.
 #[derive(Debug, Clone)]
@@ -104,6 +120,7 @@ impl App {
             ForwardMessage::Add(tab) => self.add_forward(tab),
             ForwardMessage::Remove { tab, id } => {
                 self.close_forward(tab, id);
+                self.tell_profile_failures(tab);
                 Vec::new()
             }
             ForwardMessage::SaveToProfile { tab, id } => {
@@ -116,13 +133,19 @@ impl App {
                     ForwardEvent::Listening(_) | ForwardEvent::ServerListening
                 );
                 let port = self.forward_port(tab, id);
+                let from_profile = self
+                    .tab(tab)
+                    .is_some_and(|found| found.forwards.is_from_profile(id));
                 let still_listed = self
                     .tab_mut(tab)
                     .is_some_and(|found| found.forwards.apply(id, event));
-                // As the C# `HotForwardStatusAdded`, once the forward holds its port.
-                if let (true, true, Some(port)) = (opened, still_listed, port) {
+                // As the C# `HotForwardStatusAdded`, once the forward holds its port; a
+                // forward of the profile opens without a word, as the C# says only failures.
+                if let (true, true, false, Some(port)) = (opened, still_listed, from_profile, port)
+                {
                     self.tell(Notice::SessionForwardOpened(port));
                 }
+                self.tell_profile_failures(tab);
                 Vec::new()
             }
         }
@@ -138,10 +161,20 @@ impl App {
             .map(|entry| entry.spec.status_port())
     }
 
+    /// Says, once, the forwards of the profile that could not be opened for `tab`, when the
+    /// last of the batch has answered: the C# one warning of a connection.
+    fn tell_profile_failures(&mut self, tab: TabId) {
+        let failures = self
+            .tab_mut(tab)
+            .and_then(|found| found.forwards.take_profile_failures());
+        if let Some(failures) = failures {
+            self.tell(Notice::ProfileForwardFailed(failures));
+        }
+    }
+
     /// Writes forward `id` of `tab` onto the saved profile the tab was opened from, as the C#
     /// `SaveSessionForwardToProfileAsync`: through the store, as the editor saves. A tab not
-    /// opened from a saved profile has nowhere to keep it, and so does a forward the profile
-    /// has no field for.
+    /// opened from a saved profile has nowhere to keep it.
     fn save_forward_to_profile(&mut self, tab: TabId, id: ForwardId) {
         let Some(found) = self.tab(tab) else {
             return;
@@ -200,9 +233,8 @@ impl App {
         }
     }
 
-    /// The saved profile `tab` was opened from, when it can keep a forward: its forward
-    /// fields only apply on the gateway route here, and the editor hides them without one, so
-    /// a direct profile would say saved and never use them.
+    /// The saved profile `tab` was opened from, when it can keep a forward: whatever its
+    /// route, as the C# keeps a session forward on a direct profile too.
     fn saved_profile_for_forwards(&self, tab: TabId) -> Option<SshProfile> {
         let TabProfile::Ssh(opened) = &self.tab(tab)?.profile else {
             return None;
@@ -210,7 +242,7 @@ impl App {
         self.store
             .ssh_profiles()
             .iter()
-            .find(|saved| saved.id == opened.id && saved.gateway.is_some())
+            .find(|saved| saved.id == opened.id)
             .cloned()
     }
 
@@ -231,7 +263,9 @@ impl App {
                         id: entry.id,
                         spec: entry.spec.clone(),
                         label: entry.label.clone(),
-                        savable: entry.spec.keeps_in_profile()
+                        // One the profile opened is already its own.
+                        savable: entry.origin == ForwardOrigin::User
+                            && entry.spec.keeps_in_profile()
                             && self.saved_profile_for_forwards(tab.id).is_some(),
                     })
             })
@@ -261,23 +295,105 @@ impl App {
     }
 
     /// An SSH shell's connection: the forwards the session before had are closed with it, and
-    /// new ones go over this one.
+    /// new ones go over this one, the profile's own opened again, as the C# opens them for each
+    /// session.
     pub(super) fn forwards_connection(
         &mut self,
         tab: TabId,
         connection: heimdall_ssh::WeakConnection,
-    ) {
-        if let Some(found) = self.tab_mut(tab) {
-            found.forwards.clear();
-            found.forwards.connection = Some(connection);
+    ) -> Vec<Effect> {
+        let Some(found) = self.tab_mut(tab) else {
+            return Vec::new();
+        };
+        found.forwards.clear();
+        found.forwards.connection = Some(connection);
+        let mut effects = Vec::new();
+        for planned in self.profile_forward_plan(tab) {
+            let Some(found) = self.tab_mut(tab) else {
+                break;
+            };
+            match found
+                .forwards
+                .seed(planned.spec, planned.bind, planned.item)
+            {
+                Ok((id, start)) => effects.push(Effect::OpenSessionForward {
+                    tab,
+                    id,
+                    start: Box::new(start),
+                }),
+                Err(problem) => {
+                    log::warn!("a forward of the profile was not opened: {problem:?}");
+                    break;
+                }
+            }
         }
+        effects
+    }
+
+    /// The forwards the profile of shell `tab` opens over the server's own connection, in the
+    /// C# order (`-D`, `-R`, then each `-L`): the `-L` rules on every route, the `-D` and `-R`
+    /// only without a gateway, as through one the connection's own forwards open them at the
+    /// gateway; the `-R` only when the user allowed that pair. Nothing for a tab that is not a
+    /// shell of an SSH profile (its files open none).
+    fn profile_forward_plan(&self, tab: TabId) -> Vec<Planned> {
+        let Some(found) = self.tab(tab) else {
+            return Vec::new();
+        };
+        let TabProfile::Ssh(profile) = &found.profile else {
+            return Vec::new();
+        };
+        if found.purpose != Purpose::Shell || profile.sftp {
+            return Vec::new();
+        }
+        let mut plan = Vec::new();
+        if profile.gateway.is_none() {
+            if let Some(port) = profile.forwards.socks_port {
+                plan.push(Planned {
+                    spec: ForwardSpec::Socks { local_port: port },
+                    bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    item: format!("-D {SOCKS_LISTEN_HOST}:{port}"),
+                });
+            }
+            if let Some((remote, local)) =
+                self.approved_remote_forward(&profile.id, profile.forwards)
+            {
+                plan.push(Planned {
+                    spec: ForwardSpec::Remote {
+                        remote_port: remote,
+                        local_port: local,
+                    },
+                    bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    item: format!("-R {remote}->{local}"),
+                });
+            }
+        }
+        for rule in &profile.local_forwards {
+            // A rule this build cannot read is skipped when a session would open it, as the C#
+            // does; only its kind is logged, never the text.
+            match LocalForward::parse(rule) {
+                Ok(forward) => plan.push(Planned {
+                    bind: forward.bind.address(),
+                    item: format!("-L {}", forward.canonical()),
+                    spec: ForwardSpec::Local {
+                        local_port: forward.local_port,
+                        remote_host: forward.remote_host,
+                        remote_port: forward.remote_port,
+                    },
+                }),
+                Err(kind) => {
+                    log::warn!("a local forward rule of the profile was skipped: {kind:?}");
+                }
+            }
+        }
+        plan
     }
 }
 
 /// Sets `spec` on `profile` as the C# `ApplyTunnelToServerProfile`: `-D` sets the SOCKS port,
-/// `-R` the port the server listens on and the one it comes to; nothing else of the profile
-/// changes, execution-trust fields included. `false` for a forward the profile has no field
-/// for: the C# keeps `-L` in a list of local forwards that a profile here does not have.
+/// `-R` the port the server listens on and the one it comes to, `-L` appends its rule to the
+/// list of local forwards unless it is there already (compared without case, as written or
+/// read); nothing else of the profile changes, execution-trust fields included. `false` for a
+/// forward the profile has no field for, which no kind is.
 fn keep_forward(profile: &mut SshProfile, spec: &ForwardSpec) -> bool {
     match spec {
         ForwardSpec::Socks { local_port } => {
@@ -292,6 +408,28 @@ fn keep_forward(profile: &mut SshProfile, spec: &ForwardSpec) -> bool {
             profile.forwards.remote_local_port = Some(*local_port);
             true
         }
-        ForwardSpec::Local { .. } => false,
+        ForwardSpec::Local {
+            local_port,
+            remote_host,
+            remote_port,
+        } => {
+            // A forward the user adds by hand listens on 127.0.0.1.
+            let rule = LocalForward {
+                bind: heimdall_core::local_forward::LoopbackBind::V4,
+                local_port: *local_port,
+                remote_host: remote_host.clone(),
+                remote_port: *remote_port,
+            }
+            .canonical();
+            let present = profile.local_forwards.iter().any(|existing| {
+                existing.trim().eq_ignore_ascii_case(&rule)
+                    || LocalForward::parse(existing)
+                        .is_ok_and(|parsed| parsed.canonical().eq_ignore_ascii_case(&rule))
+            });
+            if !present {
+                profile.local_forwards.push(rule);
+            }
+            true
+        }
     }
 }

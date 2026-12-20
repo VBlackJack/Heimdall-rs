@@ -23,6 +23,7 @@
 //! after the profile's approved ones. Steps the user has not approved are never typed.
 
 use heimdall_core::post_connect::{PostConnect, PostConnectStep};
+use heimdall_core::profile::Forwards;
 
 use super::{App, Effect, TabProfile};
 use crate::driver::Purpose;
@@ -58,6 +59,14 @@ impl App {
         let mut profile = profile.clone();
         // A shell, whatever the profile opens by default.
         profile.sftp = false;
+        // A second shell on the profile's server: the ports its forwards listen on may be
+        // held by the first one. Through a gateway the profile's own forwards stay as they
+        // were (the route opens them, a remote one asking as before); a direct shell has no
+        // route to open them, so it carries none, and no question is asked for it.
+        profile.local_forwards.clear();
+        if profile.gateway.is_none() {
+            profile.forwards = Forwards::default();
+        }
         let mut steps = profile.post_connect.to_run();
         steps.push(PostConnectStep::new(command));
         profile.post_connect = PostConnect::approved_as(steps);

@@ -4918,8 +4918,10 @@ impl App {
             }
             ConnectionEvent::RemoteImage(image) => vec![Effect::WriteClipboardImage(image)],
             ConnectionEvent::SshConnection(connection) => {
-                self.forwards_connection(tab_id, connection.clone());
-                self.shell_connection(tab_id, connection)
+                // The profile's own forwards open over this connection, as the C# does.
+                let mut effects = self.forwards_connection(tab_id, connection.clone());
+                effects.extend(self.shell_connection(tab_id, connection));
+                effects
             }
             ConnectionEvent::X11ServerNotFound => {
                 self.tell(Notice::X11ServerNotFound);

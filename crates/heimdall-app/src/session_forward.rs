@@ -25,12 +25,17 @@
 //! hot forward (`SshLocalForwardSpec.NormalizeLoopbackBindAddress`): the C# dialog offers no
 //! other bind address.
 //!
+//! A forward can also come from the saved profile the shell opened from, as the C# opens a
+//! profile's `-D`, `-R` and `-L` on a direct session: it is listed and closed like the others,
+//! says nothing when it opens, and when it cannot be opened the failures of the batch are said
+//! once, the shell staying up.
+//!
 //! A third kind, a remote forward (`ssh -R`), asks the server to listen on a port and sends
 //! what it takes to a port of this computer. A user-typed live `-R` has no consent step, as in
 //! the C# dialog: the consent there applies to a `-R` carried by a profile, not to one the
 //! user asks for in the open session.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use heimdall_core::shared_sessions::is_valid_host;
@@ -118,11 +123,14 @@ impl ForwardSpec {
     }
 
     /// Whether a profile has a field to keep the forward in, as the C# "Save as preset /
-    /// profile": the SOCKS port for `-D`, the remote bind and target ports for `-R`. A
-    /// profile here has no list of local forwards to keep a `-L` in.
+    /// profile": the SOCKS port for `-D`, the remote bind and target ports for `-R`, the list
+    /// of local forwards for `-L`. Every kind has one.
     #[must_use]
     pub fn keeps_in_profile(&self) -> bool {
-        matches!(self, Self::Socks { .. } | Self::Remote { .. })
+        matches!(
+            self,
+            Self::Local { .. } | Self::Socks { .. } | Self::Remote { .. }
+        )
     }
 
     /// The port the status line names, as the C# `HotForwardStatusAdded`: the server's for a
@@ -273,6 +281,25 @@ fn port(text: &str) -> Option<u16> {
     text.parse::<u16>().ok().filter(|port| *port >= PORT_MIN)
 }
 
+/// Where a forward of a session came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForwardOrigin {
+    /// The user added it in the panel.
+    User,
+    /// The saved profile the shell opened from carries it; the text says it as the C# does in
+    /// its failure line (`-D 127.0.0.1:1080`, `-R 18091->18091`, `-L 8080:db:5432`).
+    Profile(String),
+}
+
+/// A forward of a profile that could not be opened: what it was, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileForwardFailure {
+    /// The forward, as the C# names it in its failure line.
+    pub item: String,
+    /// Why.
+    pub reason: UiError,
+}
+
 /// A forward of a session, from its adding to its end; never given to another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ForwardId(u64);
@@ -313,6 +340,8 @@ pub struct SessionForward {
     pub label: Option<String>,
     /// Where it is.
     pub state: ForwardState,
+    /// Who asked for it.
+    pub origin: ForwardOrigin,
     /// Closes the forward when it is dropped: removed from the list, or its tab closed.
     _stop: DropGuard,
     /// The fields as typed when it was added, put back in the form if it cannot be opened,
@@ -334,8 +363,9 @@ pub struct SessionForwardRow {
     pub spec: ForwardSpec,
     /// The name the user gave it.
     pub label: Option<String>,
-    /// It can be kept as its profile's own: the tab was opened from a saved profile that goes
-    /// through a gateway, and the profile has a field for this kind.
+    /// It can be kept as its profile's own: the user added it, the tab was opened from a saved
+    /// profile, and the profile has a field for this kind. A forward the profile opened is
+    /// already its own.
     pub savable: bool,
 }
 
@@ -374,6 +404,9 @@ pub struct ForwardStart {
     pub connection: WeakConnection,
     /// What to open.
     pub spec: ForwardSpec,
+    /// The loopback address a local forward listens on: `127.0.0.1` unless a profile's rule
+    /// names `::1`.
+    pub bind: IpAddr,
     /// Stops the forward.
     pub cancel: CancellationToken,
 }
@@ -392,7 +425,17 @@ pub struct SessionForwards {
     pub problem: Option<ForwardFailure>,
     /// The forwards, in the order they were added.
     pub entries: Vec<SessionForward>,
+    /// The forwards the profile asked for that have not answered yet, and what failed among
+    /// the ones that have, said once when the last has answered.
+    profile_batch: ProfileBatch,
     next: u64,
+}
+
+/// The forwards a profile opened for one connection, as they answer.
+#[derive(Debug, Default)]
+struct ProfileBatch {
+    waiting: Vec<ForwardId>,
+    failures: Vec<ProfileForwardFailure>,
 }
 
 /// Why a forward was not added.
@@ -442,6 +485,7 @@ impl SessionForwards {
             spec: request.spec.clone(),
             label: request.label,
             state: ForwardState::Opening,
+            origin: ForwardOrigin::User,
             _stop: cancel.clone().drop_guard(),
             typed: TypedFields {
                 local_port: std::mem::take(&mut self.form.local_port),
@@ -456,9 +500,69 @@ impl SessionForwards {
             ForwardStart {
                 connection,
                 spec: request.spec,
+                bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
                 cancel,
             },
         ))
+    }
+
+    /// Adds a forward the saved profile carries, `item` naming it as the C# does in its failure
+    /// line: its row, opening, and what opens it. The form is not touched, and a failure will
+    /// not say itself there.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardProblem::NotConnected`] when the session is closed or gone.
+    pub fn seed(
+        &mut self,
+        spec: ForwardSpec,
+        bind: IpAddr,
+        item: String,
+    ) -> Result<(ForwardId, ForwardStart), ForwardProblem> {
+        let connection = self
+            .connection
+            .clone()
+            .filter(|connection| connection.upgrade().is_some())
+            .ok_or(ForwardProblem::NotConnected)?;
+        self.next += 1;
+        let id = ForwardId(self.next);
+        let cancel = CancellationToken::new();
+        self.entries.push(SessionForward {
+            id,
+            spec: spec.clone(),
+            label: None,
+            state: ForwardState::Opening,
+            origin: ForwardOrigin::Profile(item),
+            _stop: cancel.clone().drop_guard(),
+            typed: TypedFields::default(),
+        });
+        self.profile_batch.waiting.push(id);
+        Ok((
+            id,
+            ForwardStart {
+                connection,
+                spec,
+                bind,
+                cancel,
+            },
+        ))
+    }
+
+    /// Whether forward `id` is one the profile asked for.
+    #[must_use]
+    pub fn is_from_profile(&self, id: ForwardId) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.id == id && matches!(entry.origin, ForwardOrigin::Profile(_)))
+    }
+
+    /// The forwards of the profile that failed, once every one of the batch has answered: one
+    /// notice for the connection, as the C# one warning. `None` while one is still opening or
+    /// when none failed.
+    pub fn take_profile_failures(&mut self) -> Option<Vec<ProfileForwardFailure>> {
+        let batch = &mut self.profile_batch;
+        (batch.waiting.is_empty() && !batch.failures.is_empty())
+            .then(|| std::mem::take(&mut batch.failures))
     }
 
     /// Applies what forward `id` reported. `true` when it still is in the list.
@@ -466,6 +570,29 @@ impl SessionForwards {
         let Some(at) = self.entries.iter().position(|entry| entry.id == id) else {
             return false;
         };
+        if let ForwardOrigin::Profile(item) = self.entries[at].origin.clone() {
+            // Said once for the batch, never in the form and its problem line: the user typed
+            // nothing, and the connection stays up.
+            self.profile_batch.waiting.retain(|waiting| *waiting != id);
+            match event {
+                ForwardEvent::Listening(address) => {
+                    self.entries[at].state = ForwardState::Listening(address);
+                }
+                ForwardEvent::ServerListening => {
+                    self.entries[at].state = ForwardState::ServerListening;
+                }
+                ForwardEvent::Failed(reason) => {
+                    self.entries.remove(at);
+                    self.profile_batch
+                        .failures
+                        .push(ProfileForwardFailure { item, reason });
+                }
+                ForwardEvent::Ended => {
+                    self.entries.remove(at);
+                }
+            }
+            return true;
+        }
         match event {
             ForwardEvent::Listening(address) => {
                 self.entries[at].state = ForwardState::Listening(address);
@@ -498,6 +625,7 @@ impl SessionForwards {
 
     /// Closes forward `id`, the others and the shell staying. `false` when it is not there.
     pub fn remove(&mut self, id: ForwardId) -> bool {
+        self.profile_batch.waiting.retain(|waiting| *waiting != id);
         let before = self.entries.len();
         self.entries.retain(|entry| entry.id != id);
         self.entries.len() != before
@@ -507,6 +635,7 @@ impl SessionForwards {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.problem = None;
+        self.profile_batch = ProfileBatch::default();
     }
 }
 
@@ -576,6 +705,7 @@ async fn run(start: ForwardStart, events: mpsc::Sender<ForwardEvent>) {
     let ForwardStart {
         connection,
         spec,
+        bind,
         cancel,
     } = start;
     let Some(strong) = connection.upgrade() else {
@@ -609,10 +739,16 @@ async fn run(start: ForwardStart, events: mpsc::Sender<ForwardEvent>) {
         } => {
             drop(strong);
             let opener = Arc::new(SessionOpener(connection));
-            local_forward::start_on(opener, remote_host, remote_port, Some(local_port))
-                .await
-                .map(Held::Local)
-                .map_err(|error| not_listening(&error, local_port))
+            local_forward::start_on_address(
+                opener,
+                remote_host,
+                remote_port,
+                bind,
+                Some(local_port),
+            )
+            .await
+            .map(Held::Local)
+            .map_err(|error| not_listening(&error, local_port))
         }
         ForwardSpec::Socks { local_port } => {
             drop(strong);
@@ -849,10 +985,10 @@ mod tests {
     }
 
     #[test]
-    fn only_a_forward_with_a_field_in_the_profile_can_be_kept_there() {
+    fn every_kind_of_forward_has_a_field_in_the_profile_to_be_kept_in() {
         assert!(ForwardSpec::Socks { local_port: 1080 }.keeps_in_profile());
         assert!(
-            !ForwardSpec::Local {
+            ForwardSpec::Local {
                 local_port: 1,
                 remote_host: "db".to_owned(),
                 remote_port: 2,

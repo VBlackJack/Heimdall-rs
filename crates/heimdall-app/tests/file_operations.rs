@@ -1774,6 +1774,32 @@ async fn open_in_terminal_opens_a_shell_of_the_profile_in_the_folder_chosen() {
 }
 
 #[tokio::test]
+async fn open_in_terminal_on_a_direct_profile_carries_none_of_its_forwards() {
+    use heimdall_core::profile::Forwards;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab) = tab_with(dir.path(), |_, profile| {
+        profile.forwards = Forwards {
+            socks_port: Some(1080),
+            remote_bind_port: Some(8022),
+            remote_local_port: Some(9000),
+        };
+        profile.local_forwards = vec!["8080:127.0.0.1:80".to_owned()];
+    })
+    .await;
+    let effects = files(&mut app, FilesMessage::OpenInTerminal { tab });
+    let [Effect::Connect { request, .. }] = effects.as_slice() else {
+        panic!("expected a shell, got {effects:?}");
+    };
+    // The first tab holds those ports; nothing is asked and nothing is said for the second.
+    assert_eq!(request.profile.forwards, Forwards::default());
+    assert!(request.profile.local_forwards.is_empty());
+    assert_eq!(request.remote_forward_approved, None);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert!(app.notice().is_none(), "{:?}", app.notice());
+}
+
+#[tokio::test]
 async fn open_in_terminal_never_opens_a_remote_forward_nobody_allowed() {
     use heimdall_app::Purpose;
     use heimdall_core::profile::{Forwards, SshGateway};

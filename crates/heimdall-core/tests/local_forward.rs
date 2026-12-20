@@ -108,10 +108,7 @@ fn the_reason_names_the_kind_of_fault() {
         LocalForward::parse("8080:db"),
         Err(LocalForwardError::Shape)
     );
-    assert_eq!(
-        LocalForward::parse("a b c"),
-        Err(LocalForwardError::Shape)
-    );
+    assert_eq!(LocalForward::parse("a b c"), Err(LocalForwardError::Shape));
     assert_eq!(
         LocalForward::parse("8080 db:70000"),
         Err(LocalForwardError::Port)
@@ -235,7 +232,10 @@ fn a_host_is_valid_as_the_csharp_validator_reads_it() {
     ] {
         assert!(!is_valid_ssh_host(refused), "{refused:?}");
     }
-    assert!(!is_valid_ssh_host(&format!("a{}", ".b".repeat(130))), "over 255");
+    assert!(
+        !is_valid_ssh_host(&format!("a{}", ".b".repeat(130))),
+        "over 255"
+    );
     assert!(!is_valid_ssh_host(&"a".repeat(64)), "a label over 63");
     assert!(is_valid_ssh_host(&"a".repeat(63)));
 }

@@ -71,14 +71,14 @@ impl App {
     }
 
     /// The remote forward the shell `profile` would open on this connection that the user
-    /// did not allow. It opens only through a gateway, and only for a shell: a profile's
-    /// files open none.
+    /// did not allow, through a gateway or over the server's own connection, as the C# asks
+    /// whatever the route. Only for a shell: a profile's files open none.
     pub(super) fn unapproved_remote_forward(
         &self,
         profile: &SshProfile,
         purpose: Purpose,
     ) -> Option<(u16, u16)> {
-        if purpose != Purpose::Shell || profile.gateway.is_none() {
+        if purpose != Purpose::Shell {
             return None;
         }
         let pair = profile.forwards.remote()?;

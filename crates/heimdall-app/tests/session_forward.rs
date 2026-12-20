@@ -849,7 +849,7 @@ async fn a_remote_forward_is_kept_as_both_ports_of_the_profile_and_saving_twice_
 }
 
 #[tokio::test]
-async fn a_local_forward_has_no_field_in_the_profile_and_says_so() {
+async fn a_local_forward_is_kept_as_a_rule_of_the_profile_and_saving_twice_changes_nothing() {
     let server = server().await;
     let keys = tempfile::tempdir().expect("keys");
     let connection = connection(&server, keys.path()).await;
@@ -869,12 +869,20 @@ async fn a_local_forward_has_no_field_in_the_profile_and_says_so() {
     );
     let id = open_forward(&mut app, tab).await;
     let before = saved(dir.path());
+    assert!(app.session_forward_rows()[0].savable);
     app.update(Message::Forward(ForwardMessage::SaveToProfile { tab, id }));
     assert_eq!(
         app.notice(),
-        Some(&heimdall_app::Notice::SessionForwardSaveUnavailable)
+        Some(&heimdall_app::Notice::SessionForwardSaved("web".to_owned()))
     );
-    assert_eq!(saved(dir.path()), before);
+    // The compact rule, as the C# `ToCanonicalString` writes it; nothing else moved.
+    let once = saved(dir.path());
+    assert_eq!(once.local_forwards, [format!("{local}:127.0.0.1:{remote}")]);
+    let mut expected = before;
+    expected.local_forwards.clone_from(&once.local_forwards);
+    assert_eq!(once, expected);
+    app.update(Message::Forward(ForwardMessage::SaveToProfile { tab, id }));
+    assert_eq!(saved(dir.path()), once, "the same rule is not added twice");
 }
 
 #[tokio::test]
@@ -923,7 +931,7 @@ async fn a_session_opened_from_no_saved_profile_has_nowhere_to_keep_a_forward() 
 }
 
 #[tokio::test]
-async fn a_profile_with_no_gateway_keeps_no_forward_since_its_fields_apply_only_through_one() {
+async fn a_profile_with_no_gateway_keeps_a_forward_too_as_the_csharp_does() {
     let server = server().await;
     let keys = tempfile::tempdir().expect("keys");
     let connection = connection(&server, keys.path()).await;
@@ -938,12 +946,11 @@ async fn a_profile_with_no_gateway_keeps_no_forward_since_its_fields_apply_only_
         &[(ForwardField::LocalPort, &local.to_string())],
     );
     let id = open_forward(&mut app, tab).await;
-    assert!(!app.session_forward_rows()[0].savable);
-    let before = saved(dir.path());
+    assert!(app.session_forward_rows()[0].savable);
     app.update(Message::Forward(ForwardMessage::SaveToProfile { tab, id }));
     assert_eq!(
         app.notice(),
-        Some(&heimdall_app::Notice::SessionForwardSaveUnavailable)
+        Some(&heimdall_app::Notice::SessionForwardSaved("web".to_owned()))
     );
-    assert_eq!(saved(dir.path()), before);
+    assert_eq!(saved(dir.path()).forwards.socks_port, Some(local));
 }
