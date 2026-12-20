@@ -1504,7 +1504,7 @@ impl Running {
                 bytes,
             );
             if !kept.is_empty()
-                && let Err(error) = stage.composite_rgba32(
+                && let Err(refused) = stage.composite_rgba32(
                     &mut grown,
                     [(
                         ExclusiveRectangle {
@@ -1520,7 +1520,7 @@ impl Running {
                 log::warn!(
                     target: LOG_TARGET,
                     "the old picture could not be kept in the new framebuffer: {}",
-                    error.kind()
+                    refused.kind()
                 );
             }
             // Damage the copy recorded is not an update of the server's.
