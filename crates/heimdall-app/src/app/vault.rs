@@ -1530,6 +1530,31 @@ impl App {
         }
     }
 
+    /// As [`Self::drop_password`], but telling a vault that could not be read (locked, a
+    /// failing store) from a profile that has no password: `false` when the password may still
+    /// be there, for the caller to say so.
+    pub(super) fn drop_password_checked(&mut self, profile: &ProfileId) -> bool {
+        let entry = password_entry(profile);
+        match self.vault.read_checked(&entry) {
+            Ok(None) => true,
+            Ok(Some(_)) => match self.vault.write(&entry, None) {
+                Ok(()) => {
+                    self.vault.refused.remove(profile);
+                    true
+                }
+                Err(error) => {
+                    // Said in the import's summary, which the dialog would only hide.
+                    log::warn!("a saved password could not be forgotten: {error}");
+                    false
+                }
+            },
+            Err(error) => {
+                log::warn!("a saved password could not be checked: {error}");
+                false
+            }
+        }
+    }
+
     /// Saves `password` for each of `profiles`, at the server and account each one names
     /// now, as its editor would; a profile whose password is not saved is passed over. In
     /// the vault, all are saved at once or none; in the system's store, each on its own.

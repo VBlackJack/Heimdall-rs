@@ -123,7 +123,12 @@ fn mobaxterm_ssh_sessions_are_read_with_their_folders_and_safe_key_paths() {
         Some("Paris/Prod/DMZ"),
         "a lower-case section too"
     );
-    assert_eq!(report.profiles[0].id.as_str(), "id-0");
+    // A `MobaXterm` session is named by its folder and name, as the C# `BuildId`: the caller's
+    // new identifiers go to the gateways and to the other formats' sessions only.
+    assert_eq!(
+        report.profiles[0].id.as_str(),
+        "mobaxterm-cfc5481992cbdff0e24e116e35a2c397"
+    );
 }
 
 #[test]

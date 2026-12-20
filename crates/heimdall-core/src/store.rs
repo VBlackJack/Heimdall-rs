@@ -37,6 +37,8 @@ use crate::profile::{
     WebProfile, WinRmProfile,
 };
 
+mod mobaxterm_merge;
+
 /// Format version written into the profile file.
 ///
 /// 2 added RDP profiles, 3 Telnet profiles, 4 VNC profiles, 5 local profiles, 6 SSH
