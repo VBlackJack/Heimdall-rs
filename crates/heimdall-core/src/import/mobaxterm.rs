@@ -27,6 +27,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
+use sealvault::hash::sha256;
+
 use super::foreign::{FileWarning, GATEWAY_ID_KEY, Parsed, set_text};
 use crate::profile::DEFAULT_SSH_PORT;
 use crate::shared_sessions::is_valid_host;
@@ -154,6 +156,31 @@ fn refuse_unsupported_routes(connection_type: &str, fields: &[&str]) -> Result<(
     Ok(())
 }
 
+/// Prefix of the identifier a session carries, as the C# `MobaXtermImporter.BuildId`.
+const STABLE_ID_PREFIX: &str = "mobaxterm-";
+
+/// Kind written first in what an identifier is hashed from, as the C# `BuildId`.
+const STABLE_ID_KIND: &str = "session";
+
+/// Separates the kind, the folder and the name in what an identifier is hashed from.
+const STABLE_ID_SEPARATOR: char = '\n';
+
+/// How many bytes of the digest an identifier keeps (written as 32 hexadecimal digits).
+const STABLE_ID_BYTES: usize = 16;
+
+/// The identifier of the session `name` in `group`, as the C# `BuildId`: the same folder and
+/// name always give the same one, so that reading a file again names the sessions already
+/// imported. `group` is the sanitized folder (empty for none), `name` the session's name
+/// trimmed.
+#[must_use]
+pub fn stable_id(group: &str, name: &str) -> String {
+    let separator = STABLE_ID_SEPARATOR;
+    let text = format!("{STABLE_ID_KIND}{separator}{group}{separator}{name}");
+    let digest = sha256(text.as_bytes());
+    let hex = data_encoding::HEXLOWER.encode(&digest[..STABLE_ID_BYTES]);
+    format!("{STABLE_ID_PREFIX}{hex}")
+}
+
 /// Prefix of the identifier a gateway carries until the caller gives it its own.
 const GATEWAY_PLACEHOLDER_ID: &str = "foreign-gateway-";
 
@@ -221,6 +248,9 @@ pub fn parse_limited(
     let mut parsed = Parsed::default();
     let mut skipped = Skipped::default();
     let mut gateways = GatewayBook::default();
+    // Each session names itself by its folder and name: the identifiers are kept.
+    parsed.keeps_ids = true;
+    let mut taken: HashSet<String> = HashSet::new();
     let sections = sections(text, limits, &mut parsed.stored_credentials, &mut skipped);
     for (name, entries) in &sections {
         if !starts_with_ignore_case(name, BOOKMARKS_PREFIX) {
@@ -235,67 +265,27 @@ pub fn parse_limited(
             if key.eq_ignore_ascii_case(FOLDER_KEY) || key.eq_ignore_ascii_case(ICON_KEY) {
                 continue;
             }
+            let id = stable_id(&folder, key.trim());
+            if taken.contains(&id) {
+                // Before the session is read, so that no gateway is left of one not imported:
+                // the first of two sessions with the same folder and name is the one kept.
+                parsed.warnings.push(FileWarning::DuplicateSession {
+                    session: key.clone(),
+                    folder: folder.clone(),
+                });
+                skipped.entries += 1;
+                continue;
+            }
             let mut seen = SeenVariables::default();
             let outcome = session(key, value, &folder, resolve, &mut gateways, &mut seen);
-            if let Err(Refusal::GatewayHost(host)) = &outcome {
-                // Never imported as a direct connection: that would reach the host around
-                // the bastion the file asked for (`MobaXtermImporter.cs:221-229`).
-                parsed.warnings.push(FileWarning::InvalidGatewayHost {
-                    session: key.clone(),
-                    folder: folder.clone(),
-                    host: host.clone(),
-                });
-            }
-            match &outcome {
-                Err(Refusal::Wsl) => parsed.warnings.push(FileWarning::WslNotSupported {
-                    session: key.clone(),
-                    folder: folder.clone(),
-                }),
-                Err(Refusal::Ftp) => parsed.warnings.push(FileWarning::FtpNotSupported {
-                    session: key.clone(),
-                    folder: folder.clone(),
-                }),
-                Err(Refusal::UnsupportedType(type_code)) => {
-                    parsed.warnings.push(FileWarning::UnsupportedSessionType {
-                        session: key.clone(),
-                        folder: folder.clone(),
-                        type_code: type_code.clone(),
-                    });
-                }
-                Err(Refusal::JumpHost(host)) => {
-                    parsed.warnings.push(FileWarning::JumpHostNotSupported {
-                        session: key.clone(),
-                        folder: folder.clone(),
-                        host: host.clone(),
-                    });
-                }
-                Err(Refusal::Proxy(host)) => {
-                    parsed.warnings.push(FileWarning::ProxyNotSupported {
-                        session: key.clone(),
-                        folder: folder.clone(),
-                        host: host.clone(),
-                    });
-                }
-                Err(Refusal::RdGatewayHost(host)) => {
-                    parsed.warnings.push(FileWarning::InvalidRdGatewayHost {
-                        session: key.clone(),
-                        folder: folder.clone(),
-                        host: host.clone(),
-                    });
-                }
-                Err(Refusal::RdGatewayRoute(host)) => {
-                    // Never imported as a direct connection: that would go around the RD
-                    // Gateway the file asked for (`MobaXtermImporter.cs:330-335`).
-                    parsed.warnings.push(FileWarning::RdGatewayNotSupported {
-                        session: key.clone(),
-                        folder: folder.clone(),
-                        host: host.clone(),
-                    });
-                }
-                _ => {}
+            if let Err(refusal) = &outcome {
+                parsed
+                    .warnings
+                    .extend(refusal_warning(refusal, key, &folder));
             }
             if let Ok(fields) = outcome {
-                parsed.push(fields);
+                taken.insert(id.clone());
+                parsed.push_with_id(id, fields);
                 // Once per session, whichever fields carry the token: the user has one
                 // value to define (`MobaXtermImporter.cs:527`).
                 let mut reported = HashSet::new();
@@ -324,6 +314,50 @@ pub fn parse_limited(
     }
     parsed.gateways = gateways.list;
     (parsed, skipped)
+}
+
+/// What a file says of a session `refusal` left out, as the C# importer's warning for it.
+fn refusal_warning(refusal: &Refusal, session: &str, folder: &str) -> Option<FileWarning> {
+    let (session, folder) = (session.to_owned(), folder.to_owned());
+    Some(match refusal {
+        // Never imported as a direct connection: that would reach the host around the bastion
+        // the file asked for (`MobaXtermImporter.cs:221-229`).
+        Refusal::GatewayHost(host) => FileWarning::InvalidGatewayHost {
+            session,
+            folder,
+            host: host.clone(),
+        },
+        Refusal::Wsl => FileWarning::WslNotSupported { session, folder },
+        Refusal::Ftp => FileWarning::FtpNotSupported { session, folder },
+        Refusal::UnsupportedType(type_code) => FileWarning::UnsupportedSessionType {
+            session,
+            folder,
+            type_code: type_code.clone(),
+        },
+        Refusal::JumpHost(host) => FileWarning::JumpHostNotSupported {
+            session,
+            folder,
+            host: host.clone(),
+        },
+        Refusal::Proxy(host) => FileWarning::ProxyNotSupported {
+            session,
+            folder,
+            host: host.clone(),
+        },
+        Refusal::RdGatewayHost(host) => FileWarning::InvalidRdGatewayHost {
+            session,
+            folder,
+            host: host.clone(),
+        },
+        // Never imported as a direct connection: that would go around the RD Gateway the file
+        // asked for (`MobaXtermImporter.cs:330-335`).
+        Refusal::RdGatewayRoute(host) => FileWarning::RdGatewayNotSupported {
+            session,
+            folder,
+            host: host.clone(),
+        },
+        Refusal::NotASession => return None,
+    })
 }
 
 /// The RD Gateway an RDP session goes through, as the C# `ReadRdGateway`

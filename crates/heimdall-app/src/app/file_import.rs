@@ -21,6 +21,12 @@
 //! then they are merged, with what was left out and, for `MobaXterm`, that passwords must be
 //! entered again.
 //!
+//! A `MobaXterm` file names its sessions by folder and name, so reading it again merges into the
+//! sessions already imported, as the C# `MobaXtermImportMerger`: only what the file owns (name,
+//! host, port, account, route) is taken, what the user set since is kept, and a saved password
+//! is forgotten when its session now points elsewhere. `mRemoteNG` and `RDCMan` files give each
+//! session a new identifier, so importing one again adds its sessions again.
+//!
 //! Its SSH gateways are reconciled with those saved, as the C# `GatewayImportReconciler`: one
 //! logging in to the same host, port and user as a saved one is that one, and the profiles
 //! going through it are rewired to it.
@@ -40,8 +46,8 @@ use heimdall_core::import::gateways;
 use heimdall_core::import::trust::TrustReset;
 use heimdall_core::import::{mobaxterm, mremoteng, rdcman};
 use heimdall_core::metadata::{ProfileMetadata, ProfileOrigin};
-use heimdall_core::profile::ProfileId;
-use heimdall_core::store::MergeReport;
+use heimdall_core::profile::{ProfileId, RdpProfile, SshProfile, TelnetProfile, VncProfile};
+use heimdall_core::store::{MergeReport, ProfileStore};
 
 use super::{App, Dialog, Effect, ImportSummary, server_text};
 
@@ -226,6 +232,62 @@ impl App {
         }
     }
 
+    /// The identifiers of the SSH, RDP, Telnet and VNC sessions saved.
+    fn saved_session_ids(&self) -> HashSet<ProfileId> {
+        let ssh = self.store.ssh_profiles().iter().map(|p| &p.id);
+        let rdp = self.store.rdp_profiles().iter().map(|p| &p.id);
+        let telnet = self.store.telnet_profiles().iter().map(|p| &p.id);
+        let vnc = self.store.vnc_profiles().iter().map(|p| &p.id);
+        ssh.chain(rdp).chain(telnet).chain(vnc).cloned().collect()
+    }
+
+    /// Forgets the password saved for each session of `moved`, which now points to another
+    /// host, account or route than the one it was typed for. A session whose password could not
+    /// be checked or cleared (a locked vault) is said, for the user to clear it.
+    fn forget_moved_passwords(&mut self, moved: &[ProfileId]) -> Vec<FileWarning> {
+        let mut warnings = Vec::new();
+        for id in moved {
+            if !self.drop_password_checked(id) {
+                warnings.push(FileWarning::PasswordNotCleared {
+                    profile: server_text(&self.session_name(id)),
+                });
+            }
+        }
+        warnings
+    }
+
+    /// The name of the saved session `id`; the identifier when none is saved.
+    fn session_name(&self, id: &ProfileId) -> String {
+        let found = self
+            .store
+            .ssh_profiles()
+            .iter()
+            .find(|p| p.id == *id)
+            .map(|p| &p.name)
+            .or_else(|| {
+                self.store
+                    .rdp_profiles()
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .map(|p| &p.name)
+            })
+            .or_else(|| {
+                self.store
+                    .telnet_profiles()
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .map(|p| &p.name)
+            })
+            .or_else(|| {
+                self.store
+                    .vnc_profiles()
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .map(|p| &p.name)
+            });
+        found.map_or_else(|| id.as_str().to_owned(), Clone::clone)
+    }
+
     /// The folders among `containers` the store has not got, in order, each once.
     fn folders_to_create(&self, containers: &[String]) -> Vec<String> {
         // One set of lowercase paths, not a scan per container: a file may hold thousands.
@@ -263,7 +325,10 @@ impl App {
             (pending.kind == FileKind::MobaXterm).then_some(pending.stored_credentials);
         let warnings = pending.warnings.clone();
         let folders_only = pending.folders_only();
-        if let Some(mut summary) = self.merge_import_in(pending.report, &pending.folders, &[]) {
+        let mobaxterm = pending.kind == FileKind::MobaXterm;
+        if let Some(mut summary) =
+            self.merge_import_in(pending.report, &pending.folders, &[], mobaxterm)
+        {
             // What the file said, then what the import took from its profiles and the count of
             // folders made.
             let from_merge = std::mem::take(&mut summary.warnings);
@@ -301,20 +366,28 @@ impl App {
         report: ImportReport,
         replacing: &[(ProfileId, bool)],
     ) -> Option<ImportSummary> {
-        self.merge_import_in(report, &[], replacing)
+        self.merge_import_in(report, &[], replacing, false)
     }
 
     /// As [`Self::merge_import_replacing`], the empty `folders` of the file kept too: a folder
-    /// the sessions have made already is left as it is.
+    /// the sessions have made already is left as it is. With `mobaxterm`, the file's sessions
+    /// are merged into the saved ones that carry their identifiers instead of replacing them.
     fn merge_import_in(
         &mut self,
         mut report: ImportReport,
         folders: &[String],
         replacing: &[(ProfileId, bool)],
+        mobaxterm: bool,
     ) -> Option<ImportSummary> {
         let reset = trust_warnings(std::mem::take(&mut report.trust_reset));
         let reconciled =
             gateways::reconcile(&mut report, self.store.gateways(), &mut || self.fresh_id());
+        // What the store held before, to tell a session added from one found again.
+        let known: HashSet<ProfileId> = if mobaxterm {
+            self.saved_session_ids()
+        } else {
+            HashSet::new()
+        };
         let merged = self.store.apply(|store| {
             for (id, elsewhere) in replacing {
                 if *elsewhere {
@@ -324,10 +397,11 @@ impl App {
                     store.set_metadata(id, ProfileMetadata::default());
                 }
             }
-            let ssh = store.merge_imported(report.profiles);
-            let rdp = store.merge_rdp_imported(report.rdp);
-            let telnet = store.merge_telnet(report.telnet);
-            let vnc = store.merge_vnc(report.vnc);
+            let (sessions, moved) = merge_sessions(
+                store,
+                mobaxterm,
+                (report.profiles, report.rdp, report.telnet, report.vnc),
+            );
             let local = store.merge_local(report.local);
             let winrm = store.merge_winrm(report.winrm);
             let ftp = store.merge_ftp(report.ftp);
@@ -339,10 +413,11 @@ impl App {
             // C# #825: a folder of the file with no session is kept, once; one that is there
             // already (a session's, or an earlier import's) stays as it is.
             let created_folders = store.add_folders(folders);
-            for id in &report.favorites {
+            // A session found again keeps the favorite mark and the description the user gave it.
+            for id in report.favorites.iter().filter(|id| !known.contains(id)) {
                 store.set_favorite(id, true);
             }
-            for (id, metadata) in &report.metadata {
+            for (id, metadata) in report.metadata.iter().filter(|(id, _)| !known.contains(id)) {
                 store.set_metadata(id, metadata.clone());
             }
             // A folder no profile came into is not there to colour: left out.
@@ -353,17 +428,17 @@ impl App {
             for (path, defaults) in &report.folder_defaults {
                 let _ = store.set_folder_defaults(path, defaults.clone());
             }
-            let merged = [ssh, rdp, telnet, vnc, local, winrm, ftp, citrix, web, tools]
+            let merged = [sessions, local, winrm, ftp, citrix, web, tools]
                 .into_iter()
                 .fold(MergeReport::default(), |total, one| MergeReport {
                     added: total.added + one.added,
                     updated: total.updated + one.updated,
                     unchanged: total.unchanged + one.unchanged,
                 });
-            (merged, created_folders)
+            (merged, created_folders, moved)
         });
         match merged {
-            Ok((merged, created_folders)) => Some(ImportSummary {
+            Ok((merged, created_folders, moved)) => Some(ImportSummary {
                 merged,
                 skipped: report
                     .skipped
@@ -372,6 +447,7 @@ impl App {
                     .collect(),
                 warnings: {
                     let mut warnings = reset;
+                    warnings.extend(self.forget_moved_passwords(&moved));
                     if created_folders > 0 {
                         warnings.push(FileWarning::EmptyFoldersCreated {
                             count: created_folders,
@@ -399,6 +475,37 @@ impl App {
             }
         }
     }
+}
+
+/// The SSH, RDP, Telnet and VNC sessions of `report` merged into `store`, what was done in all,
+/// and the sessions whose destination changed. A `MobaXterm` file is merged into the sessions
+/// saved under the same identifiers; any other file replaces by identifier.
+fn merge_sessions(
+    store: &mut ProfileStore,
+    mobaxterm: bool,
+    (ssh, rdp, telnet, vnc): (
+        Vec<SshProfile>,
+        Vec<RdpProfile>,
+        Vec<TelnetProfile>,
+        Vec<VncProfile>,
+    ),
+) -> (MergeReport, Vec<ProfileId>) {
+    if mobaxterm {
+        return store.merge_mobaxterm(ssh, rdp, telnet, vnc);
+    }
+    let merged = [
+        store.merge_imported(ssh),
+        store.merge_rdp_imported(rdp),
+        store.merge_telnet(telnet),
+        store.merge_vnc(vnc),
+    ]
+    .into_iter()
+    .fold(MergeReport::default(), |total, one| MergeReport {
+        added: total.added + one.added,
+        updated: total.updated + one.updated,
+        unchanged: total.unchanged + one.unchanged,
+    });
+    (merged, Vec::new())
 }
 
 /// How many sessions `report` would add or update.
