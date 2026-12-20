@@ -672,6 +672,112 @@ async fn a_folder_goes_up_and_comes_back_whole_and_a_second_upload_asks_first() 
     );
 }
 
+/// Serves `root` over FTP, keeping every command the client sends.
+async fn session_logged(root: &Path) -> (RemoteSession, heimdall_test_ftp::CommandLog) {
+    let log = heimdall_test_ftp::CommandLog::default();
+    let port = heimdall_test_ftp::serve_logged(root, None, Some(log.clone())).await;
+    let client = FtpClient::connect(&FtpTarget {
+        host: "127.0.0.1".to_owned(),
+        port,
+        username: None,
+        password: String::new(),
+        passive: true,
+        security: FtpSecurity::Plain,
+        timeout: STEP,
+    })
+    .await
+    .expect("connected");
+    (RemoteSession::Ftp(client), log)
+}
+
+/// How many folders the server was asked to list.
+fn listings(log: &heimdall_test_ftp::CommandLog) -> usize {
+    log.lock()
+        .expect("log")
+        .iter()
+        .filter(|line| line.starts_with("MLSD"))
+        .count()
+}
+
+#[tokio::test]
+async fn an_upload_plan_lists_only_the_destination_and_the_folders_known_to_exist() {
+    let root = tempfile::tempdir().expect("root");
+    let local = tempfile::tempdir().expect("local");
+    let source = local.path().join("site");
+    std::fs::create_dir_all(source.join("css/deep")).expect("folders");
+    std::fs::write(source.join("index.html"), b"<html>").expect("file");
+    std::fs::write(source.join("css/deep/a.css"), b"a").expect("file");
+    let (session, log) = session_logged(root.path()).await;
+    let top = session
+        .canonical(&RemotePath::from("."))
+        .await
+        .expect("top");
+    let up = [Root {
+        remote: top.join(b"site"),
+        local: source,
+        kind: Kind::Folder,
+        stamp: heimdall_files::Stamp::default(),
+    }];
+    let plan = session
+        .plan_upload(&up, &CancellationToken::new())
+        .await
+        .expect("planned");
+    assert!(!plan.has_conflicts());
+    assert_eq!(
+        listings(&log),
+        1,
+        "only the destination: the folders the upload creates are not asked for"
+    );
+
+    // Once the folders exist, each is listed: they are known from the listing above it.
+    std::fs::create_dir_all(root.path().join("site/css/deep")).expect("remote folders");
+    std::fs::write(root.path().join("site/index.html"), b"old").expect("remote file");
+    let before = listings(&log);
+    let again = session
+        .plan_upload(&up, &CancellationToken::new())
+        .await
+        .expect("planned");
+    assert!(
+        again.has_conflicts(),
+        "the file that is there is asked about"
+    );
+    assert_eq!(
+        listings(&log) - before,
+        4,
+        "the destination, site, site/css and site/css/deep"
+    );
+}
+
+#[tokio::test]
+async fn a_folder_planned_where_a_remote_file_has_its_name_is_a_conflict_not_a_failure() {
+    let root = tempfile::tempdir().expect("root");
+    let local = tempfile::tempdir().expect("local");
+    let source = local.path().join("site");
+    std::fs::create_dir_all(&source).expect("folder");
+    std::fs::write(source.join("index.html"), b"<html>").expect("file");
+    std::fs::write(root.path().join("site"), b"not a folder").expect("remote file");
+    let (session, log) = session_logged(root.path()).await;
+    let top = session
+        .canonical(&RemotePath::from("."))
+        .await
+        .expect("top");
+    let up = [Root {
+        remote: top.join(b"site"),
+        local: source,
+        kind: Kind::Folder,
+        stamp: heimdall_files::Stamp::default(),
+    }];
+    let plan = session
+        .plan_upload(&up, &CancellationToken::new())
+        .await
+        .expect("planned, not failed");
+    let conflicts: Vec<_> = plan.conflicts().collect();
+    assert!(!conflicts.is_empty(), "the file in the way is asked about");
+    assert_eq!(conflicts[0].0, 0, "the folder itself");
+    assert_eq!(conflicts[0].2.in_the_way, Some(Kind::File));
+    assert_eq!(listings(&log), 1, "the file is never listed as a folder");
+}
+
 #[tokio::test]
 async fn a_stopped_download_resumes_where_it_stopped_while_the_file_is_unchanged() {
     let root = tempfile::tempdir().expect("root");

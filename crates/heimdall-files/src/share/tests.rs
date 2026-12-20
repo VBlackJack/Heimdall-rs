@@ -447,6 +447,97 @@ async fn a_client_too_slow_to_send_its_head_is_dropped() {
     assert!(String::from_utf8_lossy(&bytes).starts_with("HTTP/1.1 408"));
 }
 
+/// More silent connections than the share has slots.
+const SILENT_CONNECTIONS: usize = MAX_CONNECTIONS + 4;
+
+/// Longest the tests wait for a socket to be closed or a body to arrive.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// Size of the file a download is held over, larger than the buffers of a loopback socket.
+const BIG_FILE_BYTES: u64 = 48 * 1024 * 1024;
+
+/// `count` connections that are opened and then left as they are, `sent` written on each.
+async fn silent_connections(addr: SocketAddr, count: usize, sent: &[u8]) -> Vec<TcpStream> {
+    let mut streams = Vec::with_capacity(count);
+    for _ in 0..count {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        if !sent.is_empty() {
+            stream.write_all(sent).await.unwrap();
+        }
+        streams.push(stream);
+    }
+    streams
+}
+
+/// A request for `hello.txt` made while the share is full of silent connections.
+async fn hello_while_full(share: &Running) -> Response {
+    let request = get("/hello.txt", Some(&share.token));
+    tokio::time::timeout(WAIT, send(share.addr, &request))
+        .await
+        .expect("answered without waiting for the head timeout")
+}
+
+#[tokio::test]
+async fn a_full_share_gives_the_slot_of_the_oldest_silent_connection_to_a_newcomer() {
+    let share = start().await;
+    let mut silent = silent_connections(share.addr, SILENT_CONNECTIONS, b"").await;
+    let response = hello_while_full(&share).await;
+    assert_eq!(
+        (response.status, response.text()),
+        (200, "hello world".to_owned())
+    );
+    // The oldest was stopped without a word: nothing is answered to a client that never asked.
+    let mut bytes = Vec::new();
+    let read = tokio::time::timeout(WAIT, silent[0].read_to_end(&mut bytes)).await;
+    assert!(read.is_ok(), "the oldest connection is closed");
+    assert!(bytes.is_empty(), "with no reply: {bytes:?}");
+}
+
+#[tokio::test]
+async fn a_connection_that_sent_a_byte_still_waits_for_its_head_and_gives_its_slot_up() {
+    let share = start().await;
+    let _silent = silent_connections(share.addr, SILENT_CONNECTIONS, b"G").await;
+    let response = hello_while_full(&share).await;
+    assert_eq!(response.status, 200);
+}
+
+#[tokio::test]
+async fn a_download_in_progress_survives_a_flood_of_silent_connections() {
+    let share = start().await;
+    let file = std::fs::File::create(share.root.join("big.bin")).unwrap();
+    file.set_len(BIG_FILE_BYTES).unwrap();
+    drop(file);
+    let mut download = TcpStream::connect(share.addr).await.unwrap();
+    download
+        .write_all(&get("/big.bin", Some(&share.token)))
+        .await
+        .unwrap();
+    // The first bytes only: the server is left writing the rest, its head long read.
+    let mut first = [0_u8; READ_BYTES];
+    tokio::time::timeout(WAIT, download.read_exact(&mut first))
+        .await
+        .expect("the answer starts")
+        .unwrap();
+    let _silent = silent_connections(share.addr, SILENT_CONNECTIONS * 2, b"").await;
+    let response = hello_while_full(&share).await;
+    assert_eq!(response.status, 200);
+    let mut rest = Vec::new();
+    tokio::time::timeout(WAIT * 3, download.read_to_end(&mut rest))
+        .await
+        .expect("the download goes on")
+        .unwrap();
+    let head_end = first
+        .windows(HEAD_END.len())
+        .position(|w| w == HEAD_END)
+        .expect("a head in the first bytes")
+        + HEAD_END.len();
+    assert_eq!(
+        (first.len() - head_end) as u64 + rest.len() as u64,
+        BIG_FILE_BYTES,
+        "the whole file, none of it cut by the flood"
+    );
+}
+
 #[tokio::test]
 async fn requests_are_reported_without_the_token() {
     let mut share = start().await;

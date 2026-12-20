@@ -39,10 +39,11 @@ pub mod listing;
 pub mod paths;
 pub mod request;
 
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -60,7 +61,9 @@ use self::request::{
 /// Bytes of a share's access token.
 pub const TOKEN_BYTES: usize = 32;
 
-/// Connections served at once: another is closed as soon as it is accepted.
+/// Connections served at once. A newcomer finding them all taken stops the one that has
+/// waited longest for its request head and takes its slot; when every one is being answered,
+/// the newcomer is closed as soon as it is accepted.
 pub const MAX_CONNECTIONS: usize = 16;
 
 /// Time a client has to send its whole head: a slower one is dropped (slowloris).
@@ -77,6 +80,9 @@ const READ_BYTES: usize = 1024;
 
 /// Pause after a failed `accept`, so a persistent failure does not spin.
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
+/// Longest wait for the slot of a connection stopped to make room for a newcomer.
+const EVICTION_WAIT: Duration = Duration::from_secs(1);
 
 /// Events queued for the owner of a share: when it is full, request reports are dropped and
 /// counted, so a flood of requests (refused ones too) cannot grow memory.
@@ -230,8 +236,19 @@ fn presented_token(request: &Request, query: Option<&str>) -> Option<String> {
     bearer.or_else(|| query.and_then(paths::query_token))
 }
 
+/// The connections still waiting for their request head, oldest first: what a newcomer
+/// takes a slot from when every slot is taken. A connection leaves it once its head is read,
+/// and one being answered is never in it.
+#[derive(Default)]
+struct Waiting {
+    next: u64,
+    heads: BTreeMap<u64, CancellationToken>,
+}
+
 /// What a running share needs to answer.
 struct Context {
+    /// The connections whose head is not read yet.
+    waiting: Mutex<Waiting>,
     root: PathBuf,
     token: String,
     labels: ListingLabels,
@@ -321,6 +338,7 @@ impl Share {
             head_timeout: self.head_timeout,
             events: events.clone(),
             dropped: AtomicU64::new(0),
+            waiting: Mutex::new(Waiting::default()),
         });
         let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         let deadline = tokio::time::sleep(self.lifetime);
@@ -331,18 +349,27 @@ impl Share {
                 () = &mut deadline => break StopReason::Expired,
                 accepted = self.listener.accept() => match accepted {
                     Ok((stream, peer)) => {
-                        let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+                        let permit = match Arc::clone(&permits).try_acquire_owned() {
+                            Ok(permit) => Some(permit),
+                            // Full: the connection that has waited longest for its head
+                            // gives its slot up, as one that sends nothing never frees it.
+                            Err(_) => take_a_waiting_slot(&context, &permits).await,
+                        };
+                        let Some(permit) = permit else {
                             let client = crate::log_id::client(peer.ip());
                             log::warn!("share: {client} refused, too many connections");
                             continue;
                         };
                         let context = Arc::clone(&context);
                         let stop = stop.clone();
+                        let own = stop.child_token();
+                        let id = context.register(own.clone());
                         tokio::spawn(async move {
                             tokio::select! {
                                 () = stop.cancelled() => {}
-                                () = serve(stream, peer, &context) => {}
+                                () = serve(stream, peer, &context, (id, &own)) => {}
                             }
+                            context.forget(id);
                             drop(permit);
                         });
                     }
@@ -365,6 +392,50 @@ impl Share {
         .await;
         reason
     }
+}
+
+impl Context {
+    /// Notes a connection that waits for its head, stopped by `token`; its number.
+    fn register(&self, token: CancellationToken) -> u64 {
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let id = waiting.next;
+        waiting.next += 1;
+        waiting.heads.insert(id, token);
+        id
+    }
+
+    /// The connection `id` no longer waits for its head: it is read, or it is over.
+    fn forget(&self, id: u64) {
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        waiting.heads.remove(&id);
+    }
+
+    /// Stops the connection that has waited longest for its head; false when none waits.
+    fn evict_oldest(&self) -> bool {
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        waiting
+            .heads
+            .pop_first()
+            .map(|(_, token)| token.cancel())
+            .is_some()
+    }
+}
+
+/// A slot freed by stopping the connection that has waited longest for its head; `None`
+/// when no connection waits for one, or the slot did not come back in time.
+async fn take_a_waiting_slot(
+    context: &Context,
+    permits: &Arc<Semaphore>,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    if !context.evict_oldest() {
+        return None;
+    }
+    log::info!("share: the oldest connection waiting for its request gave its slot up");
+    // The stopped connection gives its slot back as soon as it is dropped.
+    tokio::time::timeout(EVICTION_WAIT, Arc::clone(permits).acquire_owned())
+        .await
+        .ok()?
+        .ok()
 }
 
 /// `bytes` as lowercase hexadecimal.
@@ -515,8 +586,23 @@ async fn read_head(stream: &mut TcpStream, timeout: Duration) -> Result<Vec<u8>,
 }
 
 /// Answers one connection: one request, then it closes.
-async fn serve(mut stream: TcpStream, peer: SocketAddr, context: &Context) {
-    let (method, path, reply) = match read_head(&mut stream, context.head_timeout).await {
+///
+/// `waiting` is the connection's number and the token a newcomer stops it with: only while
+/// its head is awaited. Once the head is read, a late stop is ignored.
+async fn serve(
+    mut stream: TcpStream,
+    peer: SocketAddr,
+    context: &Context,
+    waiting: (u64, &CancellationToken),
+) {
+    let (id, evicted) = waiting;
+    let head = tokio::select! {
+        () = evicted.cancelled() => return,
+        head = read_head(&mut stream, context.head_timeout) => head,
+    };
+    // Read or not, the connection is no longer one a newcomer may take the slot of.
+    context.forget(id);
+    let (method, path, reply) = match head {
         Err(HeadFailure::Closed) => return,
         Err(HeadFailure::Timeout) => ("-".to_owned(), "-".to_owned(), Reply::status(408)),
         Err(HeadFailure::Refused(error)) => (
