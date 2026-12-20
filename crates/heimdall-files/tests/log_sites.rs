@@ -76,7 +76,7 @@ const MIN_SUBDIRECTORIES: usize = 1;
 
 /// The exact number of log sites under `src/`. A new site changes it on purpose: the author
 /// then reads the rules above.
-const EXPECTED_SITES: usize = 8;
+const EXPECTED_SITES: usize = 9;
 
 /// What a character of a source file is.
 #[derive(Clone, Copy, PartialEq, Eq)]
