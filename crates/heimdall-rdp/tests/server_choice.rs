@@ -129,7 +129,7 @@ async fn a_server_selecting_standard_rdp_security_is_refused_whichever_security_
         let outcome = attempt(security).await;
         let error = outcome.expect_err("refused: the connection opened");
         assert!(
-            format!("{error:?}").contains("selected"),
+            matches!(error, RdpError::Protocol(_)),
             "{security:?}: {error:?}"
         );
     }

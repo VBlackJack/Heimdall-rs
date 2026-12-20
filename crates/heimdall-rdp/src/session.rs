@@ -209,6 +209,17 @@ const LOG_TARGET: &str = "heimdall::fullscreen";
 /// Ultimatum.
 const ULTIMATUM_LINE: &str = "the server sent an MCS Disconnect Provider Ultimatum";
 
+/// The largest message of a static virtual channel the session reassembles: the largest
+/// clipboard image ([`crate::MAX_IMAGE_BYTES`]) with room for its headers, which also covers a
+/// drive read (8 MiB) and the sound and device messages.
+const MAX_STATIC_CHANNEL_MESSAGE: usize = crate::MAX_IMAGE_BYTES + 1024 * 1024;
+
+/// The number of pixels from `low` to `high`, both included; the whole range of `u16` does
+/// not overflow.
+fn extent(low: u16, high: u16) -> u16 {
+    high.saturating_sub(low).saturating_add(1)
+}
+
 /// What the log says when the server redirects the session to another server.
 const REDIRECTION_LINE: &str =
     "the server redirected the session to another server, which is refused";
@@ -912,8 +923,12 @@ fn noted(refused: &mut bool, error: &ironrdp::session::SessionError) -> String {
 /// The active stage of the connection `result` settled, with the activation factory and
 /// the user channel the reactivations and the keep-alives need.
 fn active_stage(result: ConnectionResult) -> (ActiveStage, ConnectionActivationFactory, u16) {
+    // The session decompresses static channel chunks, and reassembles a message from them:
+    // without a limit, a server could make one message as large as it likes.
+    let mut static_channels = result.static_channels;
+    static_channels.set_max_message_size(MAX_STATIC_CHANNEL_MESSAGE);
     let stage = ActiveStageBuilder {
-        static_channels: result.static_channels,
+        static_channels,
         user_channel_id: result.user_channel_id,
         io_channel_id: result.io_channel_id,
         message_channel_id: result.message_channel_id,
@@ -1144,8 +1159,8 @@ impl Running {
                             .send(RdpEvent::Updated {
                                 x: region.left,
                                 y: region.top,
-                                width: region.right.saturating_sub(region.left) + 1,
-                                height: region.bottom.saturating_sub(region.top) + 1,
+                                width: extent(region.left, region.right),
+                                height: extent(region.top, region.bottom),
                             })
                             .await;
                     }
@@ -2102,6 +2117,21 @@ mod resize_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_extent_of_the_whole_range_does_not_overflow() {
+        assert_eq!(super::extent(0, u16::MAX), u16::MAX);
+        assert_eq!(super::extent(5, 5), 1);
+        assert_eq!(super::extent(2, 9), 8);
+        // A reversed rectangle is one pixel, never a wrap.
+        assert_eq!(super::extent(9, 2), 1);
+    }
+
+    #[test]
+    fn a_static_channel_message_may_hold_the_largest_clipboard_image() {
+        assert!(super::MAX_STATIC_CHANNEL_MESSAGE > crate::MAX_IMAGE_BYTES);
+        assert!(super::MAX_STATIC_CHANNEL_MESSAGE > 8 * 1024 * 1024);
+    }
+
     use ironrdp::cliprdr::backend::CliprdrBackend as _;
 
     use super::*;

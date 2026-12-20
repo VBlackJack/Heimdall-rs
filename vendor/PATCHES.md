@@ -96,8 +96,8 @@ counted where each PDU is decompressed or found not to need it. Each processor k
 tally and `ActiveStage::process` drains it into its own before it returns, also on an
 error. `ActiveStage::bulk_tally` and `take_first_seen_bulk_types` read it, and
 `reactivate` keeps it. Counts and types only, never a PDU's contents. Static virtual channel
-chunks are not counted: they are neither decompressed here nor part of the bulk history the
-tally describes.
+chunks are decompressed with the shared history, but deliberately not counted: the tally
+describes the I/O channel PDUs and fast-path updates only.
 
 S7, a bitmap rectangle beyond the image (`src/fast_path.rs`, `process_bitmap_update`): a
 well-formed destination (left at most right, top at most bottom) that the image cannot take
@@ -115,8 +115,9 @@ FreeRDP does; otherwise the PDU is cut at `compressedLength` before the crate de
 as the pdu crate's `ShareDataHeader::decode` ignores that field and takes every remaining
 byte; the cut PDU has its `totalLength` set to the bytes left, as the decoder checks that field
 against them. The existing test `a_compressed_length_out_of_the_pdu_ends_the_session`
-(`crates/heimdall-rdp/tests/bulk_compression.rs`) passes unchanged. Known limit: the VRDP
-pointer shortcut branch of `process_io_channel_data_indication` is not bounded.
+(`crates/heimdall-rdp/tests/bulk_compression.rs`) passes unchanged. The VRDP pointer
+shortcut branch of `process_io_channel_data_indication` needs no bound: a compressed PDU
+cannot reach it, as pdu 0.12 decodes those as `ShareDataPdu::Compressed`.
 
 Dropped, no longer needed: the cropping of decoded rows to the rectangle (the published
 code does it), `PaintStats` and `take_paint_stats`, `touched_cells` and `data_mut` (the
@@ -134,7 +135,10 @@ compression tests.
 The 0.7.0 patches (a drive request the crate cannot decode answered instead of ending the
 session; the drive's name in `PreferredDosName` for xrdp) are in the published 0.10.0:
 unknown major functions are completed `STATUS_UNSUCCESSFUL`, and flush, query-security and
-set-security requests are decoded, which `DriveBackend::answer` answers. The directory, its
+set-security requests are decoded, which `DriveBackend::answer` answers. A known major
+function whose body cannot be decoded (a truncated Read, say) is now fail-closed: the
+channel returns an error and the session ends, where the 0.7.0 patch answered it. The test
+pins it. The directory, its
 `[patch.crates-io]` line and its `exclude` entry are removed.
 
 Tests that guard it, in `crates/heimdall-rdp/src/drives/mod.rs`:

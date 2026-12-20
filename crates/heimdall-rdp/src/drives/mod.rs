@@ -1941,6 +1941,14 @@ mod tests {
             device_io_request(DEVICE, COMPLETION, MajorFunction::QuerySecurity);
         query_security.extend_from_slice(&SecurityInformation::empty().bits().to_le_bytes());
         assert_eq!(status_of_answer(&query_security), NtStatus::NOT_SUPPORTED);
+
+        // A known major function whose body cannot be decoded is not answered: the crate
+        // fails closed and ends the session.
+        let truncated_read = device_io_request(DEVICE, COMPLETION, MajorFunction::Read);
+        assert!(
+            rdpdr.process(&truncated_read).is_err(),
+            "a truncated Read ends the channel"
+        );
     }
 
     /// A Server Announce Request, as a server opens the channel with.

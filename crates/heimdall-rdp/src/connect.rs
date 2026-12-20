@@ -1048,11 +1048,12 @@ fn adopt(
 /// `vendor/PATCHES.md`).
 pub const BULK_COMPRESSION: CompressionType = CompressionType::Rdp61;
 
-// `enable_audio_playback` is deprecated in favour of `audio_playback_mode`, but a server that
-// predates the mode reads the older flag: both are set, from the same choice.
+// `enable_audio_playback` is deprecated in favour of `audio_playback_mode`, which wins when
+// set. The deprecated flag is still filled in, from the same choice, because the `Config`
+// literal names every field.
 #[expect(
     deprecated,
-    reason = "the older flag is set next to the mode that replaces it"
+    reason = "the deprecated flag is filled in next to the mode that replaces it"
 )]
 fn connector_config(config: &RdpConfig) -> connector::Config {
     let (width, height) = config.desktop;
@@ -1112,7 +1113,7 @@ fn connector_config(config: &RdpConfig) -> connector::Config {
         alternate_shell: String::new(),
         work_dir: String::new(),
         // Standard RDP Security (RC4) is never offered: a server that selects it anyway is
-        // refused, see `refuse_standard_security`.
+        // refused by the connector ("client advertised ..., but server selected ...").
         enable_standard_rdp_security: false,
         connection_type: ConnectionType::Lan,
         rdp_version: RdpVersion::V5_PLUS,
@@ -1792,7 +1793,10 @@ mod tests {
 
     #[test]
     fn sound_kept_on_the_server_or_off_opens_no_sound_channel_and_asks_none_here() {
-        for audio in [AudioPlayback::OnServer, AudioPlayback::Off] {
+        for (audio, mode) in [
+            (AudioPlayback::OnServer, AudioPlaybackMode::Server),
+            (AudioPlayback::Off, AudioPlaybackMode::Disabled),
+        ] {
             assert!(speakers(audio).is_none(), "{audio:?}");
             assert!(
                 sound_and_devices(speakers(audio), &[]).is_none(),
@@ -1805,8 +1809,9 @@ mod tests {
                 },
                 ..pinned_by(std::path::Path::new("known_rdp_hosts"))
             };
-            assert!(
-                connector_config(&config).audio_playback_mode != Some(AudioPlaybackMode::Client),
+            assert_eq!(
+                connector_config(&config).audio_playback_mode(),
+                mode,
                 "{audio:?}"
             );
         }
@@ -1827,13 +1832,9 @@ mod tests {
             },
             ..pinned_by(std::path::Path::new("known_rdp_hosts"))
         };
-        assert_ne!(
-            connector_config(&config).audio_playback_mode,
-            Some(AudioPlaybackMode::Client)
-        );
-        assert_ne!(
-            connector_config(&config).audio_playback_mode,
-            Some(AudioPlaybackMode::Server)
+        assert_eq!(
+            connector_config(&config).audio_playback_mode(),
+            AudioPlaybackMode::Disabled
         );
     }
 
