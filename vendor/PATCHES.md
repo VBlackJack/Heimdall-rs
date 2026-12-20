@@ -71,8 +71,8 @@ MIT or Apache-2.0 (its `LICENSE-MIT` and `LICENSE-APACHE` are kept here). `Cargo
 the package removed; nothing else added.
 
 `git diff --no-index --stat` against the extracted package: 4 files changed besides the
-removed `Cargo.lock`, 339 insertions, 17 deletions (`src/active_stage.rs` 30,
-`src/fast_path.rs` 64, `src/lib.rs` 146, `src/x224/mod.rs` 116).
+removed `Cargo.lock`, 350 insertions, 17 deletions (`src/active_stage.rs` 30,
+`src/fast_path.rs` 64, `src/lib.rs` 146, `src/x224/mod.rs` 127).
 
 The published crate now holds a shared bulk decompressor in `ActiveStage`, with its history
 kept across `reactivate`, and decompresses fast-path updates and slow-path Data PDUs with
@@ -113,7 +113,8 @@ the I/O channel whose compression flags are set, `compressedLength` must lie bet
 headers and the bytes present, else the session ends with a `BulkDataRefused` error, as
 FreeRDP does; otherwise the PDU is cut at `compressedLength` before the crate decodes it,
 as the pdu crate's `ShareDataHeader::decode` ignores that field and takes every remaining
-byte. The existing test `a_compressed_length_out_of_the_pdu_ends_the_session`
+byte; the cut PDU has its `totalLength` set to the bytes left, as the decoder checks that field
+against them. The existing test `a_compressed_length_out_of_the_pdu_ends_the_session`
 (`crates/heimdall-rdp/tests/bulk_compression.rs`) passes unchanged. Known limit: the VRDP
 pointer shortcut branch of `process_io_channel_data_indication` is not bounded.
 
