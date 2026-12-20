@@ -24,6 +24,7 @@
 
 mod agent;
 mod auth;
+mod certificate;
 mod client;
 mod connection;
 mod diagnose;
@@ -51,6 +52,7 @@ mod x11;
 mod xauthority;
 
 pub use agent::{AgentSurvey, survey as survey_agents};
+pub use certificate::{Status, assess};
 pub use client::{
     Routed, at_gateway, connect, establish, establish_via, establish_via_keeping_gateway,
     trusted_host_key, trusted_host_key_via,
