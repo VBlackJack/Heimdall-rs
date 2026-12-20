@@ -147,7 +147,7 @@ pub(crate) fn rsa_hash(
 /// The keys of every agent, each with its agent's place in `held`: the first of each agent,
 /// then the second of each, and so on; a key a previous agent holds is kept at its first place.
 /// Keys and certificates alike: an identity is the same as another when every byte is.
-pub(crate) fn interleave<T: PartialEq>(held: Vec<Vec<T>>) -> Vec<(usize, T)> {
+pub(crate) fn interleave_all<T: PartialEq>(held: Vec<Vec<T>>) -> Vec<(usize, T)> {
     let mut queues: Vec<std::vec::IntoIter<T>> = held.into_iter().map(Vec::into_iter).collect();
     let mut keys: Vec<(usize, T)> = Vec::new();
     loop {
@@ -164,6 +164,12 @@ pub(crate) fn interleave<T: PartialEq>(held: Vec<Vec<T>>) -> Vec<(usize, T)> {
             return keys;
         }
     }
+}
+
+/// [`interleave_all`] for plain keys.
+#[cfg(test)]
+pub(crate) fn interleave(held: Vec<Vec<PublicKey>>) -> Vec<(usize, PublicKey)> {
+    interleave_all(held)
 }
 
 /// Notes that `method` was tried, once however many attempts it made.
@@ -313,7 +319,7 @@ impl<P: Prompter> Attempts<'_, P> {
             });
             held.push(identities);
         }
-        self.agent_identities = interleave(held);
+        self.agent_identities = interleave_all(held);
     }
 
     /// The agent holding `key` as a plain key.
@@ -332,7 +338,7 @@ impl<P: Prompter> Attempts<'_, P> {
             .iter()
             .find_map(|(index, held)| match held {
                 Held::Certificate(cert) if cert.public_key() == key.key_data() => {
-                    Some((*index, cert.clone()))
+                    Some((*index, Certificate::clone(cert)))
                 }
                 _ => None,
             })

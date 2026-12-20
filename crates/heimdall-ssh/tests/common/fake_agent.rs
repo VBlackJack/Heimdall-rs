@@ -45,31 +45,39 @@ pub const FLAG_RSA_SHA2_256: u32 = 2;
 /// `SSH_AGENT_RSA_SHA2_512`.
 pub const FLAG_RSA_SHA2_512: u32 = 4;
 
-/// What the agent holds.
-pub enum Entry {
-    /// A key, listed as a plain public key.
-    Key(PrivateKey),
-    /// A certificate, listed as such and signed for with the key it certifies.
-    Certified {
-        certificate: Certificate,
-        key: PrivateKey,
-    },
+/// What the agent holds: a key listed as a plain public key, or a key listed through its
+/// certificate (signed for with the key the certificate certifies).
+pub struct Entry {
+    key: Box<PrivateKey>,
+    certificate: Option<Box<Certificate>>,
 }
 
 impl Entry {
-    fn blob(&self) -> Vec<u8> {
-        match self {
-            Self::Key(key) => key.public_key().to_bytes().expect("key blob"),
-            Self::Certified { certificate, .. } => {
-                certificate.to_bytes().expect("certificate blob")
-            }
+    /// A key, listed as a plain public key.
+    pub fn key(key: PrivateKey) -> Self {
+        Self {
+            key: Box::new(key),
+            certificate: None,
         }
     }
 
-    fn key(&self) -> &PrivateKey {
-        match self {
-            Self::Key(key) | Self::Certified { key, .. } => key,
+    /// A certificate, listed as such, signed for with `key`.
+    pub fn certified(certificate: Certificate, key: PrivateKey) -> Self {
+        Self {
+            key: Box::new(key),
+            certificate: Some(Box::new(certificate)),
         }
+    }
+
+    fn blob(&self) -> Vec<u8> {
+        match &self.certificate {
+            Some(certificate) => certificate.to_bytes().expect("certificate blob"),
+            None => self.key.public_key().to_bytes().expect("key blob"),
+        }
+    }
+
+    fn key_ref(&self) -> &PrivateKey {
+        &self.key
     }
 }
 
@@ -102,7 +110,7 @@ impl FakeAgent {
 }
 
 /// Starts an agent in `dir` listing `entries` in this order.
-pub async fn start(dir: &Path, entries: Vec<Entry>) -> FakeAgent {
+pub fn start(dir: &Path, entries: Vec<Entry>) -> FakeAgent {
     let state = Arc::new(State {
         entries,
         requests: Mutex::new(Vec::new()),
@@ -221,9 +229,9 @@ impl State {
             FLAG_RSA_SHA2_512 => Some(HashAlg::Sha512),
             _ => None,
         };
-        let signature = match entry.key().key_data() {
+        let signature = match entry.key_ref().key_data() {
             KeypairData::Rsa(pair) => (pair, hash).try_sign(&data).ok()?,
-            _ => entry.key().try_sign(&data).ok()?,
+            _ => entry.key_ref().try_sign(&data).ok()?,
         };
         let mut encoded = Vec::new();
         signature.encode(&mut encoded).ok()?;

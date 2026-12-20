@@ -26,8 +26,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use common::fake_agent::{self, Entry, FLAG_RSA_SHA2_256};
 use common::{
-    Attempt, FIXTURE_PASSPHRASE, PASSWORD, STEP_TIMEOUT, ScriptedPrompter, Spec, client_key_path,
-    client_public_key, host_private_key, host_public_key, options_trusting, profile, start,
+    Attempt, CertificateMode, FIXTURE_PASSPHRASE, PASSWORD, STEP_TIMEOUT, ScriptedPrompter, Spec,
+    client_key_path, client_public_key, host_private_key, host_public_key, options_trusting,
+    profile, start,
 };
 use heimdall_ssh::{AgentSource, AuthMethod, ConnectError, KeyFile, Secret, connect};
 use russh::MethodKind;
@@ -289,9 +290,8 @@ async fn an_agent_holding_the_profile_key_is_not_asked_again_locally_once_the_se
     let key = install_key(dir.path(), "ed25519-openssh");
     let agent = fake_agent::start(
         dir.path(),
-        vec![Entry::Key(fixture_private_key("ed25519-openssh"))],
-    )
-    .await;
+        vec![Entry::key(fixture_private_key("ed25519-openssh"))],
+    );
     let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD]));
 
     let result = login(
@@ -513,16 +513,9 @@ async fn without_a_profile_key_an_agent_certificate_signs_in_through_the_agent()
     let private = fixture_private_key("ed25519-openssh");
     let public = private.public_key().clone();
     let cert = valid(&public);
-    let server = start(trusting_ca(&[])).await;
+    let server = start(trusting_ca(std::slice::from_ref(&public))).await;
     let dir = tempfile::tempdir().expect("dir");
-    let agent = fake_agent::start(
-        dir.path(),
-        vec![Entry::Certified {
-            certificate: cert.clone(),
-            key: private,
-        }],
-    )
-    .await;
+    let agent = fake_agent::start(dir.path(), vec![Entry::certified(cert.clone(), private)]);
 
     let result = login(
         server.port,
@@ -554,18 +547,11 @@ async fn an_rsa_agent_certificate_is_signed_with_the_hash_the_server_announced()
                 hash: Some(HashAlg::Sha256),
             },
         ]),
-        ..trusting_ca(&[])
+        ..trusting_ca(std::slice::from_ref(private.public_key()))
     })
     .await;
     let dir = tempfile::tempdir().expect("dir");
-    let agent = fake_agent::start(
-        dir.path(),
-        vec![Entry::Certified {
-            certificate: cert,
-            key: private,
-        }],
-    )
-    .await;
+    let agent = fake_agent::start(dir.path(), vec![Entry::certified(cert, private)]);
 
     let result = login(
         server.port,
@@ -602,16 +588,12 @@ async fn agent_identities_are_offered_in_the_agents_order_three_at_most_certific
     let agent = fake_agent::start(
         dir.path(),
         vec![
-            Entry::Key(a.clone()),
-            Entry::Certified {
-                certificate: cert_of_a,
-                key: a.clone(),
-            },
-            Entry::Key(b.clone()),
-            Entry::Key(c),
+            Entry::key(a.clone()),
+            Entry::certified(cert_of_a, a.clone()),
+            Entry::key(b.clone()),
+            Entry::key(c),
         ],
-    )
-    .await;
+    );
     let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD]));
 
     let result = login(
@@ -662,16 +644,12 @@ async fn an_agent_certificate_outside_its_window_does_not_use_one_of_the_three_p
     let agent = fake_agent::start(
         dir.path(),
         vec![
-            Entry::Certified {
-                certificate: expired,
-                key: a.clone(),
-            },
-            Entry::Key(a.clone()),
-            Entry::Key(b.clone()),
-            Entry::Key(c.clone()),
+            Entry::certified(expired, a.clone()),
+            Entry::key(a.clone()),
+            Entry::key(b.clone()),
+            Entry::key(c.clone()),
         ],
-    )
-    .await;
+    );
 
     let result = login(
         server.port,
@@ -699,7 +677,7 @@ async fn a_certificate_accepted_as_one_factor_is_not_followed_by_the_key() {
     // After the certificate the server still lists the key and the password.
     let server = start(Spec {
         methods: vec![MethodKind::PublicKey, MethodKind::Password],
-        certificate_partial: true,
+        certificates: CertificateMode::FirstFactor,
         ..trusting_ca(std::slice::from_ref(&public))
     })
     .await;
@@ -725,15 +703,8 @@ async fn an_agent_holding_the_key_and_its_certificate_signs_the_certificate_with
     install_certificate(&key, &cert);
     let agent = fake_agent::start(
         dir.path(),
-        vec![
-            Entry::Key(private.clone()),
-            Entry::Certified {
-                certificate: cert,
-                key: private,
-            },
-        ],
-    )
-    .await;
+        vec![Entry::key(private.clone()), Entry::certified(cert, private)],
+    );
     let prompter = Arc::new(ScriptedPrompter::default());
 
     let result = login(
@@ -764,7 +735,7 @@ async fn an_agent_that_cannot_sign_the_certificate_leaves_it_to_the_key_asked_on
     let key = install_key(dir.path(), "ed25519-openssh-encrypted");
     install_certificate(&key, &valid(&public));
     // It holds the key but not the certificate: it refuses to sign for the certificate.
-    let agent = fake_agent::start(dir.path(), vec![Entry::Key(private)]).await;
+    let agent = fake_agent::start(dir.path(), vec![Entry::key(private)]);
     let prompter = Arc::new(ScriptedPrompter::passphrases(&[FIXTURE_PASSPHRASE]));
 
     let result = login(
@@ -789,15 +760,11 @@ async fn the_agent_survey_counts_keys_and_not_certificates() {
     let agent = fake_agent::start(
         dir.path(),
         vec![
-            Entry::Key(a.clone()),
-            Entry::Certified {
-                certificate: valid(a.public_key()),
-                key: a,
-            },
-            Entry::Key(b),
+            Entry::key(a.clone()),
+            Entry::certified(valid(a.public_key()), a),
+            Entry::key(b),
         ],
-    )
-    .await;
+    );
     let found = heimdall_ssh::survey_agents(&agent.source).await;
     let counts: Vec<usize> = found.iter().map(|agent| agent.keys).collect();
     assert_eq!(counts, [2]);

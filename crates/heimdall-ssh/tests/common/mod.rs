@@ -157,8 +157,8 @@ pub struct Spec {
     /// certificate names the certified key, which a server trusting only a CA does not list.
     /// What follows is told apart by [`Observed::attempts`].
     pub certified: Vec<PublicKey>,
-    /// A valid certificate is accepted as the first factor only: the password comes next.
-    pub certificate_partial: bool,
+    /// What a valid certificate is worth.
+    pub certificates: CertificateMode,
 }
 
 impl Default for Spec {
@@ -184,9 +184,18 @@ impl Default for Spec {
             x11_on_close: false,
             trusted_user_ca: None,
             certified: Vec::new(),
-            certificate_partial: false,
+            certificates: CertificateMode::Login,
         }
     }
+}
+
+/// What a valid user certificate from the trusted authority is worth to the test server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CertificateMode {
+    /// A login.
+    Login,
+    /// The first factor only: the other methods come next.
+    FirstFactor,
 }
 
 /// A public key authentication that reached the signature check, in the order they came.
@@ -561,7 +570,7 @@ impl Connection {
         if user != USER || !trusted || cert.cert_type() != CertType::User || !named {
             return reject();
         }
-        if self.spec.certificate_partial {
+        if self.spec.certificates == CertificateMode::FirstFactor {
             return Auth::Reject {
                 proceed_with_methods: Some(MethodSet::from(self.spec.methods.as_slice())),
                 partial_success: true,

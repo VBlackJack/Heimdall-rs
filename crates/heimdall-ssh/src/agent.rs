@@ -295,7 +295,7 @@ pub(crate) enum Held {
     /// A public key.
     Key(PublicKey),
     /// An OpenSSH certificate.
-    Certificate(Certificate),
+    Certificate(Box<Certificate>),
 }
 
 /// Every key and certificate the agent holds, in the order it lists them. [`identities`]
@@ -308,7 +308,9 @@ pub(crate) async fn held_identities(agent: &mut Agent) -> Vec<Held> {
         .into_iter()
         .map(|identity| match identity {
             AgentIdentity::PublicKey { key, .. } => Held::Key(key),
-            AgentIdentity::Certificate { certificate, .. } => Held::Certificate(certificate),
+            AgentIdentity::Certificate { certificate, .. } => {
+                Held::Certificate(Box::new(certificate))
+            }
         })
         .collect()
 }
