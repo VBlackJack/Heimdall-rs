@@ -360,7 +360,7 @@ impl App {
         }
         let saved = self.store.apply(|store| {
             let ids: Vec<ProfileId> = written.iter().map(|profile| profile.id.clone()).collect();
-            store.merge_rdp(written);
+            store.merge_rdp_imported(written);
             // As the C# marks a profile a file wrote, replaced ones included.
             for id in &ids {
                 store.set_origin(id, ProfileOrigin::RdpFile);

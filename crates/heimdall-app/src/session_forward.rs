@@ -25,15 +25,17 @@
 //! hot forward (`SshLocalForwardSpec.NormalizeLoopbackBindAddress`): the C# dialog offers no
 //! other bind address.
 //!
-//! The type of a forward is open to a third kind: a remote forward (`ssh -R`) will be a new
-//! [`ForwardMode`] and [`ForwardSpec`], with its own consent, and no change to the rest.
+//! A third kind, a remote forward (`ssh -R`), asks the server to listen on a port and sends
+//! what it takes to a port of this computer. A user-typed live `-R` has no consent step, as in
+//! the C# dialog: the consent there applies to a `-R` carried by a profile, not to one the
+//! user asks for in the open session.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use heimdall_core::shared_sessions::is_valid_host;
 use heimdall_ssh::socks::{self, Opener};
-use heimdall_ssh::{ConnectError, Tunnel, WeakConnection, local_forward};
+use heimdall_ssh::{ConnectError, RemoteForward, Tunnel, WeakConnection, local_forward};
 use tokio::sync::mpsc;
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
@@ -60,6 +62,9 @@ pub enum ForwardMode {
     Local,
     /// `-D`: each says where it goes, as a SOCKS5 client does.
     Socks,
+    /// `-R`: the server listens, and each connection it takes comes to a port of this
+    /// computer.
+    Remote,
 }
 
 /// A forward the user asked for, checked.
@@ -80,13 +85,52 @@ pub enum ForwardSpec {
         /// The port of the loopback address to listen on.
         local_port: u16,
     },
+    /// A port the server listens on, on its own loopback address, whose connections come to
+    /// `local_port` of this computer: the C# remote bind port and local target port.
+    Remote {
+        /// The port the server listens on.
+        remote_port: u16,
+        /// The port of this computer's loopback address the connections go to.
+        local_port: u16,
+    },
 }
 
 impl ForwardSpec {
-    /// The port of this computer the forward listens on.
+    /// The port of this computer the forward names: the one it listens on for `-L` and
+    /// `-D`, the one its connections go to for `-R`.
     #[must_use]
     pub fn local_port(&self) -> u16 {
         match self {
+            Self::Local { local_port, .. }
+            | Self::Socks { local_port }
+            | Self::Remote { local_port, .. } => *local_port,
+        }
+    }
+
+    /// The port of this computer the forward holds, when it holds one: a remote forward
+    /// listens on the server alone.
+    #[must_use]
+    pub fn listening_port(&self) -> Option<u16> {
+        match self {
+            Self::Local { local_port, .. } | Self::Socks { local_port } => Some(*local_port),
+            Self::Remote { .. } => None,
+        }
+    }
+
+    /// Whether a profile has a field to keep the forward in, as the C# "Save as preset /
+    /// profile": the SOCKS port for `-D`, the remote bind and target ports for `-R`. A
+    /// profile here has no list of local forwards to keep a `-L` in.
+    #[must_use]
+    pub fn keeps_in_profile(&self) -> bool {
+        matches!(self, Self::Socks { .. } | Self::Remote { .. })
+    }
+
+    /// The port the status line names, as the C# `HotForwardStatusAdded`: the server's for a
+    /// remote forward, this computer's otherwise.
+    #[must_use]
+    pub fn status_port(&self) -> u16 {
+        match self {
+            Self::Remote { remote_port, .. } => *remote_port,
             Self::Local { local_port, .. } | Self::Socks { local_port } => *local_port,
         }
     }
@@ -97,6 +141,7 @@ impl ForwardSpec {
         match self {
             Self::Local { .. } => ForwardMode::Local,
             Self::Socks { .. } => ForwardMode::Socks,
+            Self::Remote { .. } => ForwardMode::Remote,
         }
     }
 }
@@ -104,11 +149,12 @@ impl ForwardSpec {
 /// A field of the form the user types in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForwardField {
-    /// The port of this computer.
+    /// The port of this computer: the listener of `-L` and `-D`, the target of `-R`.
     LocalPort,
     /// The host the connections go to, for a local forward.
     RemoteHost,
-    /// The port the connections go to, for a local forward.
+    /// The port the connections go to for a local forward, the one the server listens on for
+    /// a remote forward.
     RemotePort,
     /// A name for the forward, optional.
     Label,
@@ -187,6 +233,11 @@ impl ForwardForm {
         let local_port = port(&self.local_port).ok_or(ForwardProblem::Port)?;
         let spec = match self.mode {
             ForwardMode::Socks => ForwardSpec::Socks { local_port },
+            // Both ports are asked for, as the C# dialog: no default target.
+            ForwardMode::Remote => ForwardSpec::Remote {
+                remote_port: port(&self.remote_port).ok_or(ForwardProblem::Port)?,
+                local_port,
+            },
             ForwardMode::Local => {
                 let remote_port = port(&self.remote_port).ok_or(ForwardProblem::Port)?;
                 let remote_host = self.remote_host.trim();
@@ -200,7 +251,8 @@ impl ForwardForm {
                 }
             }
         };
-        if taken.contains(&local_port) {
+        // A remote forward holds no port here: only a listener can clash.
+        if spec.listening_port().is_some() && taken.contains(&local_port) {
             return Err(ForwardProblem::LocalPortInUse(local_port));
         }
         let label = self.label.trim();
@@ -246,6 +298,8 @@ pub enum ForwardState {
     Opening,
     /// Listening at this address.
     Listening(SocketAddr),
+    /// The server listens for it: a remote forward holds no address here.
+    ServerListening,
 }
 
 /// A forward of the list: one row of the panel.
@@ -280,6 +334,9 @@ pub struct SessionForwardRow {
     pub spec: ForwardSpec,
     /// The name the user gave it.
     pub label: Option<String>,
+    /// It can be kept as its profile's own: the tab was opened from a saved profile that goes
+    /// through a gateway, and the profile has a field for this kind.
+    pub savable: bool,
 }
 
 /// The fields of the form that adding a forward empties.
@@ -302,6 +359,8 @@ impl TypedFields {
 pub enum ForwardEvent {
     /// It listens at this address.
     Listening(SocketAddr),
+    /// The server listens for it (`-R`).
+    ServerListening,
     /// It could not be opened, for this reason.
     Failed(UiError),
     /// The connection it ran over ended: it is closed.
@@ -359,7 +418,7 @@ impl SessionForwards {
     pub fn ports(&self) -> Vec<u16> {
         self.entries
             .iter()
-            .map(|entry| entry.spec.local_port())
+            .filter_map(|entry| entry.spec.listening_port())
             .collect()
     }
 
@@ -410,6 +469,9 @@ impl SessionForwards {
         match event {
             ForwardEvent::Listening(address) => {
                 self.entries[at].state = ForwardState::Listening(address);
+            }
+            ForwardEvent::ServerListening => {
+                self.entries[at].state = ForwardState::ServerListening;
             }
             ForwardEvent::Failed(error) => {
                 let failed = self.entries.remove(at);
@@ -470,24 +532,44 @@ impl Opener for SessionOpener {
 enum Held {
     Local(local_forward::LocalForward),
     Socks(socks::Proxy),
+    /// Dropped to tell the server to stop listening.
+    Remote {
+        _forward: RemoteForward,
+    },
 }
 
 impl Held {
-    fn address(&self) -> SocketAddr {
+    /// The address this computer listens at; none for a remote forward.
+    fn address(&self) -> Option<SocketAddr> {
         match self {
-            Self::Local(forward) => forward.address(),
-            Self::Socks(proxy) => proxy.address(),
+            Self::Local(forward) => Some(forward.address()),
+            Self::Socks(proxy) => Some(proxy.address()),
+            Self::Remote { .. } => None,
         }
     }
 }
 
-/// Opens the forward `start` asks for: [`ForwardEvent::Listening`], then
+/// Opens the forward `start` asks for: [`ForwardEvent::Listening`] (or
+/// [`ForwardEvent::ServerListening`] for a remote one), then
 /// [`ForwardEvent::Ended`] should the connection go; or [`ForwardEvent::Failed`]. It ends
 /// when the stream is dropped or `start.cancel` is.
 pub fn forward_events(start: ForwardStart) -> impl Stream<Item = ForwardEvent> + Send + 'static {
     let (events, receiver) = mpsc::channel(EVENT_BUFFER);
     tokio::spawn(run(start, events));
     ReceiverStream::new(receiver)
+}
+
+/// Why this computer could not listen on `port`, said as the C# does.
+fn not_listening(error: &std::io::Error, port: u16) -> UiError {
+    log::warn!(
+        "a session forward could not listen on port {port}: {:?}",
+        error.kind()
+    );
+    if local_forward::port_unavailable(error) {
+        UiError::LocalPortUnavailable { port }
+    } else {
+        UiError::network(error)
+    }
 }
 
 async fn run(start: ForwardStart, events: mpsc::Sender<ForwardEvent>) {
@@ -503,47 +585,65 @@ async fn run(start: ForwardStart, events: mpsc::Sender<ForwardEvent>) {
         return;
     };
     let ended = strong.closed();
-    drop(strong);
-    let local_port = spec.local_port();
-    let opener = Arc::new(SessionOpener(connection));
+    let port = spec.status_port();
     let held = match spec {
+        ForwardSpec::Remote {
+            remote_port,
+            local_port,
+        } => {
+            // The request goes over this connection; the guard it returns keeps the server
+            // listening until it is dropped.
+            let asked = strong.forward_remote(remote_port, local_port).await;
+            drop(strong);
+            asked
+                .map(|forward| Held::Remote { _forward: forward })
+                .map_err(|error| {
+                    log::warn!("the server would not listen for a session forward on port {port}");
+                    UiError::from(error)
+                })
+        }
         ForwardSpec::Local {
             remote_host,
             remote_port,
-            ..
-        } => local_forward::start_on(opener, remote_host, remote_port, Some(local_port))
-            .await
-            .map(Held::Local),
-        ForwardSpec::Socks { .. } => socks::start(local_port, opener).await.map(Held::Socks),
+            local_port,
+        } => {
+            drop(strong);
+            let opener = Arc::new(SessionOpener(connection));
+            local_forward::start_on(opener, remote_host, remote_port, Some(local_port))
+                .await
+                .map(Held::Local)
+                .map_err(|error| not_listening(&error, local_port))
+        }
+        ForwardSpec::Socks { local_port } => {
+            drop(strong);
+            let opener = Arc::new(SessionOpener(connection));
+            socks::start(local_port, opener)
+                .await
+                .map(Held::Socks)
+                .map_err(|error| not_listening(&error, local_port))
+        }
     };
     let held = match held {
         Ok(held) => held,
-        Err(error) => {
-            log::warn!(
-                "a session forward could not listen on port {local_port}: {:?}",
-                error.kind()
-            );
-            let failed = if local_forward::port_unavailable(&error) {
-                UiError::LocalPortUnavailable { port: local_port }
-            } else {
-                UiError::network(&error)
-            };
+        Err(failed) => {
             let _ = events.send(ForwardEvent::Failed(failed)).await;
             return;
         }
     };
-    log::info!("session forward listening at {}", held.address());
-    if events
-        .send(ForwardEvent::Listening(held.address()))
-        .await
-        .is_err()
-    {
+    let opened = if let Some(address) = held.address() {
+        log::info!("session forward listening at {address}");
+        ForwardEvent::Listening(address)
+    } else {
+        log::info!("session forward on the server's port {port} in place");
+        ForwardEvent::ServerListening
+    };
+    if events.send(opened).await.is_err() {
         return;
     }
     tokio::select! {
-        () = cancel.cancelled() => log::info!("session forward on port {local_port} closed"),
+        () = cancel.cancelled() => log::info!("session forward on port {port} closed"),
         () = ended => {
-            log::info!("session forward on port {local_port} closed: its connection ended");
+            log::info!("session forward on port {port} closed: its connection ended");
             let _ = events.send(ForwardEvent::Ended).await;
         }
         () = events.closed() => {}
@@ -701,5 +801,63 @@ mod tests {
         assert!(matches!(forwards.add(), Err(ForwardProblem::NotConnected)));
         assert!(forwards.entries.is_empty());
         assert!(!forwards.available());
+    }
+
+    #[test]
+    fn a_remote_forward_needs_both_ports_the_target_here_first() {
+        let remote = form(ForwardMode::Remote, "8080", "ignored host", "9000")
+            .request(&[])
+            .expect("valid");
+        assert_eq!(
+            remote.spec,
+            ForwardSpec::Remote {
+                remote_port: 9000,
+                local_port: 8080,
+            }
+        );
+        assert_eq!(remote.spec.mode(), ForwardMode::Remote);
+        assert_eq!(remote.spec.local_port(), 8080);
+        // The status line names the server's port, as the C#.
+        assert_eq!(remote.spec.status_port(), 9000);
+        for (local, remote) in [("", "9000"), ("8080", ""), ("0", "9000"), ("8080", "65536")] {
+            assert_eq!(
+                form(ForwardMode::Remote, local, "", remote).request(&[]),
+                Err(ForwardProblem::Port),
+                "{local:?} {remote:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_remote_forward_clashes_with_no_listener_of_the_session() {
+        // Its local port is a target, not a port it holds.
+        assert!(
+            form(ForwardMode::Remote, "1080", "", "9000")
+                .request(&[1080])
+                .is_ok()
+        );
+        let spec = ForwardSpec::Remote {
+            remote_port: 9000,
+            local_port: 1080,
+        };
+        assert_eq!(spec.listening_port(), None);
+        assert!(spec.keeps_in_profile());
+        assert_eq!(
+            ForwardSpec::Socks { local_port: 1080 }.listening_port(),
+            Some(1080)
+        );
+    }
+
+    #[test]
+    fn only_a_forward_with_a_field_in_the_profile_can_be_kept_there() {
+        assert!(ForwardSpec::Socks { local_port: 1080 }.keeps_in_profile());
+        assert!(
+            !ForwardSpec::Local {
+                local_port: 1,
+                remote_host: "db".to_owned(),
+                remote_port: 2,
+            }
+            .keeps_in_profile()
+        );
     }
 }

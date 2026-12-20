@@ -822,6 +822,38 @@ impl ProfileStore {
         report
     }
 
+    /// As [`Self::merge`], for SSH profiles that came from a file: whatever remote forward
+    /// approval the store held for an identifier the file reuses is forgotten, as the C#
+    /// import marks every profile it brings unconfirmed (`ImportedProfileSanitizer`).
+    pub fn merge_imported(
+        &mut self,
+        incoming: impl IntoIterator<Item = SshProfile>,
+    ) -> MergeReport {
+        let incoming: Vec<SshProfile> = incoming.into_iter().collect();
+        for profile in &incoming {
+            self.forget_remote_forward_approval(&profile.id);
+        }
+        self.merge(incoming)
+    }
+
+    /// As [`Self::merge_rdp`], for RDP profiles that came from a file; see
+    /// [`Self::merge_imported`].
+    pub fn merge_rdp_imported(
+        &mut self,
+        incoming: impl IntoIterator<Item = RdpProfile>,
+    ) -> MergeReport {
+        let incoming: Vec<RdpProfile> = incoming.into_iter().collect();
+        for profile in &incoming {
+            self.forget_remote_forward_approval(&profile.id);
+        }
+        self.merge_rdp(incoming)
+    }
+
+    /// Forgets the remote forward approval of profile `id`, if it had one.
+    pub fn forget_remote_forward_approval(&mut self, id: &ProfileId) {
+        self.remote_forward_approved.remove(id);
+    }
+
     /// Forgets the remote forward approvals of profiles that no longer carry the pair
     /// approved: a port changed asks again, even when it is changed back.
     fn forget_stale_remote_forward_approvals(&mut self) {

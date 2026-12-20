@@ -1869,15 +1869,19 @@ ui-tunnels-collapse-button = ▼
 
 ## Port forwards added to a live SSH session, as the C# "Add session port forward" says them.
 ui-forward-title = Redirections de ports de la session
-ui-forward-description = Ajoute une redirection -L ou -D directement à cette session SSH active, sans reconnexion.
+ui-forward-description = Ajoute une redirection -L, -D ou -R directement à cette session SSH active, sans reconnexion.
 ui-forward-toggle = Redirections de ports ({ $count })
 ui-forward-toggle-tooltip = Afficher ou masquer les redirections de ports de cette session
 ui-forward-mode-local = Redirection locale (-L)
 ui-forward-mode-socks = Proxy SOCKS5 dynamique (-D)
+ui-forward-mode-remote = Distante / Inverse (-R)
 ui-forward-local-port-label = Port local
 ui-forward-socks-port-label = Port SOCKS5
 ui-forward-remote-host-label = Hôte distant
 ui-forward-remote-port-label = Port distant
+ui-forward-remote-target-port-label = Port cible local
+ui-forward-remote-bind-port-label = Port d'écoute distant
+ui-forward-gateway-ports-hint = Heimdall demande au serveur d'écouter uniquement sur 127.0.0.1. Avec GatewayPorts yes, le serveur écoute sur toutes les interfaces ; clientspecified respecte la demande d'écoute sur l'adresse de bouclage.
 ui-forward-label-label = Libellé (facultatif)
 ui-forward-loopback-note = Par sécurité, les écoutes locales sont limitées à la boucle locale (127.0.0.1).
 ui-forward-add-button = Ajouter la redirection
@@ -1886,6 +1890,7 @@ ui-forward-empty = Aucune redirection de port sur cette session.
 ui-forward-opening = Ouverture...
 ui-forward-row-local = { $bind }:{ $port } → { $host }:{ $remote }
 ui-forward-row-socks = Proxy SOCKS5 sur { $bind }:{ $port }
+ui-forward-row-remote = Port du serveur { $remote } → { $bind }:{ $port }
 ui-forward-lifetime = Les redirections se ferment quand cette session se ferme ou se reconnecte.
 ui-forward-session-closed = Cette session est fermée : ses redirections de ports sont fermées.
 ui-forward-problem-port = Le port doit être un nombre entre { $min } et { $max }.
@@ -1896,8 +1901,12 @@ ui-forward-failed = Échec de la redirection de port : { $reason }
 ui-forward-tunnels-title = Redirections de port de session ({ $count })
 ui-forward-kind-local = -L
 ui-forward-kind-socks = -D
+ui-forward-kind-remote = -R
 ui-forward-status-opened = Redirection de port active sur le port { $port }
 ui-forward-status-closed = Redirection de port fermée (port { $port })
+ui-forward-save-to-profile = Enregistrer en préréglage / profil
+ui-forward-status-saved = Redirection enregistrée dans le profil serveur '{ $name }'.
+ui-forward-status-save-unavailable = Ce tunnel ne peut pas être enregistré en préréglage ni dans un profil local.
 
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = Fichier de clé SSH introuvable : { $path }

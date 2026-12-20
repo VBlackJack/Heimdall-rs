@@ -478,6 +478,7 @@ fn forward_rows(shell: &mut Shell) -> Vec<heimdall_app::session_forward::Session
                 remote_port: 5432,
             },
             label: None,
+            savable: false,
         },
         SessionForwardRow {
             tab,
@@ -485,6 +486,7 @@ fn forward_rows(shell: &mut Shell) -> Vec<heimdall_app::session_forward::Session
             id: ForwardId::new(2),
             spec: ForwardSpec::Socks { local_port: 1080 },
             label: None,
+            savable: false,
         },
     ]
 }
@@ -560,6 +562,96 @@ fn the_tunnels_page_lists_the_forwards_of_sessions_with_their_tab_and_a_close_bu
             message,
             Message::App(AppMessage::Forward(ForwardMessage::Remove { tab, id }))
                 if *tab == rows[0].tab && *id == rows[0].id
+        )),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn a_remote_forward_row_names_its_kind_and_ports_and_only_a_savable_one_offers_to_be_saved() {
+    use heimdall_app::ForwardMessage;
+    use heimdall_app::session_forward::{ForwardId, ForwardSpec, SessionForwardRow};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let profiles_file = dir.path().join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge([heimdall_core::profile::SshProfile {
+        id: ProfileId::new("inner"),
+        name: "Inner".to_owned(),
+        group: None,
+        host: "inner.lab".to_owned(),
+        port: 22,
+        username: Some("admin".to_owned()),
+        key_path: None,
+        gateway: None,
+        local_tunnel_port: None,
+        vault_entry: None,
+        forwards: heimdall_core::profile::Forwards::default(),
+        post_connect: heimdall_core::post_connect::PostConnect::default(),
+        forward_agent: false,
+        compression: false,
+        sftp: false,
+        legacy_algorithms: false,
+        session_logging: None,
+        ssh_mode: heimdall_core::profile::SshMode::Embedded,
+        x11_forwarding: false,
+        remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
+    store.save().expect("save");
+    let mut shell = shell(dir.path(), Vec::new());
+    let local = forward_rows(&mut shell);
+    let tab = local[0].tab;
+    let remote = SessionForwardRow {
+        tab,
+        title: local[0].title.clone(),
+        id: ForwardId::new(3),
+        spec: ForwardSpec::Remote {
+            remote_port: 9000,
+            local_port: 8080,
+        },
+        label: None,
+        savable: true,
+    };
+    let page = |rows: &[SessionForwardRow]| {
+        let settings = Settings {
+            fonts: FONTS.iter().map(|face| (*face).into()).collect(),
+            ..Settings::default()
+        };
+        common::simulator(
+            settings,
+            WINDOW,
+            heimdall_ui::tunnels_view::page(&[], &[], rows, None),
+        )
+    };
+
+    // A -L alone has no field in the profile: nothing to save.
+    let mut ui = page(&local[..1]);
+    ui.find("-L").expect("the local kind");
+    assert!(ui.find("Save as preset / profile").is_err());
+
+    // A -R whose profile goes through no gateway cannot be kept: no save action.
+    let direct = SessionForwardRow {
+        savable: false,
+        ..remote.clone()
+    };
+    let mut ui = page(std::slice::from_ref(&direct));
+    ui.find("-R").expect("the remote kind");
+    assert!(ui.find("Save as preset / profile").is_err());
+
+    // A -R: its kind, its target here and the server's port, and the save action.
+    let rows = [local[0].clone(), remote.clone()];
+    let mut ui = page(&rows);
+    ui.find("-R").expect("the remote kind");
+    ui.find("9000").expect("the server's port");
+    ui.click("Save as preset / profile")
+        .expect("the save action");
+    let messages: Vec<Message> = ui.into_messages().collect();
+    assert!(
+        messages.iter().any(|message| matches!(
+            message,
+            Message::App(AppMessage::Forward(ForwardMessage::SaveToProfile { tab: t, id }))
+                if *t == tab && *id == remote.id
         )),
         "{messages:?}"
     );

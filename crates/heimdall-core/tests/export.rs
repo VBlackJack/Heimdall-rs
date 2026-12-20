@@ -466,12 +466,14 @@ fn an_approved_remote_forward_comes_back_from_an_export_unapproved() {
     elsewhere.merge(report.profiles.clone());
     assert!(!elsewhere.remote_forward_approved(&web, (9000, 8000)));
 
-    // Imported again over the profile, the same ports keep the approval, other ports lose it.
+    // Imported again over the profile, whatever the ports: as the C# marks every imported
+    // profile unconfirmed, the approval goes, and a file reusing an id inherits nothing.
     let mut again = imported.clone();
-    store.merge([again.clone()]);
-    assert!(store.remote_forward_approved(&web, (9000, 8000)));
+    store.merge_imported([again.clone()]);
+    assert!(!store.remote_forward_approved(&web, (9000, 8000)));
+    assert!(store.approve_remote_forward(&web, 9000, 8000));
     again.forwards.remote_bind_port = Some(9001);
-    store.merge([again]);
+    store.merge_imported([again]);
     assert!(!store.remote_forward_approved(&web, (9001, 8000)));
     assert!(!store.remote_forward_approved(&web, (9000, 8000)));
 }

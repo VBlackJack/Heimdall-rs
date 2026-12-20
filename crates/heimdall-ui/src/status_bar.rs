@@ -531,6 +531,8 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::TunnelReconnectStopped { .. }
             | Notice::SessionForwardOpened(_)
             | Notice::SessionForwardClosed(_)
+            | Notice::SessionForwardSaved(_)
+            | Notice::SessionForwardSaveUnavailable
             | Notice::PortCopied(_)) => {
                 crate::tunnels_view::notice_text(notice).unwrap_or_default()
             }

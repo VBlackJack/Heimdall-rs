@@ -324,8 +324,8 @@ impl App {
                     store.set_metadata(id, ProfileMetadata::default());
                 }
             }
-            let ssh = store.merge(report.profiles);
-            let rdp = store.merge_rdp(report.rdp);
+            let ssh = store.merge_imported(report.profiles);
+            let rdp = store.merge_rdp_imported(report.rdp);
             let telnet = store.merge_telnet(report.telnet);
             let vnc = store.merge_vnc(report.vnc);
             let local = store.merge_local(report.local);

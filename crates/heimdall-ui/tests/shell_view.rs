@@ -1740,6 +1740,61 @@ fn a_forwards_field_takes_the_keyboard_from_the_terminal_until_a_click_gives_it_
 }
 
 #[test]
+fn the_forwards_panel_asks_a_remote_forward_for_the_server_port_and_the_target_here() {
+    use heimdall_app::session_forward::ForwardMode;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    let (tab, attempt) = open(&mut core, "a");
+    core.update(AppMessage::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::Connected {
+            input: Arc::new(NullSink),
+        },
+    });
+    let forwards = &mut core
+        .tabs
+        .iter_mut()
+        .find(|found| found.id == tab)
+        .expect("tab")
+        .forwards;
+    forwards.shown = true;
+    let shell = Shell::with_app(core);
+    {
+        // A local forward: its host and port, no server port, the loopback note.
+        let mut ui = simulator(&shell);
+        ui.find("Remote host").expect("the local forward's host");
+        assert!(ui.find("Remote bind port").is_err());
+        assert!(ui.find("Local target port").is_err());
+        ui.find("Local listeners are restricted to loopback (127.0.0.1) for security.")
+            .expect("the loopback note");
+    }
+    let mut core = shell.into_app();
+    core.tabs
+        .iter_mut()
+        .find(|found| found.id == tab)
+        .expect("tab")
+        .forwards
+        .form
+        .mode = ForwardMode::Remote;
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    ui.find("Local target port").expect("the port here");
+    ui.find("Remote bind port").expect("the server's port");
+    ui.find(
+        "Heimdall asks the server to listen on 127.0.0.1 only. With GatewayPorts yes the server \
+         listens on every interface instead; clientspecified honours the loopback request.",
+    )
+    .expect("the GatewayPorts hint");
+    assert!(ui.find("Remote host").is_err(), "no host to reach");
+    assert!(
+        ui.find("Local listeners are restricted to loopback (127.0.0.1) for security.")
+            .is_err()
+    );
+}
+
+#[test]
 fn the_tree_keys_move_connect_rename_delete_and_edit_as_the_csharp_ones() {
     use heimdall_app::Dialog;
     use heimdall_app::files::FilesKey;

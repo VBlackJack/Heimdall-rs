@@ -66,7 +66,8 @@ pub fn failure_text(failure: &ForwardFailure) -> String {
     }
 }
 
-/// What a row says of its forward: "127.0.0.1:8080 → db:5432", or the SOCKS5 proxy's port.
+/// What a row says of its forward: "127.0.0.1:8080 → db:5432", the SOCKS5 proxy's port, or
+/// the server's port and where its connections come to.
 fn summary(spec: &ForwardSpec) -> String {
     match spec {
         ForwardSpec::Local {
@@ -86,6 +87,18 @@ fn summary(spec: &ForwardSpec) -> String {
         ForwardSpec::Socks { local_port } => {
             let port = *local_port;
             fl!("ui-forward-row-socks", bind = LOOPBACK, port = port)
+        }
+        ForwardSpec::Remote {
+            remote_port,
+            local_port,
+        } => {
+            let (remote, port) = (*remote_port, *local_port);
+            fl!(
+                "ui-forward-row-remote",
+                remote = remote,
+                bind = LOOPBACK,
+                port = port
+            )
         }
         // A kind this panel does not know cannot be listed: none is made.
         _ => String::new(),
@@ -140,10 +153,79 @@ fn field(tab: TabId, label: String, value: &str, which: ForwardField) -> Element
     .into()
 }
 
+/// The form that adds a forward: its kind, the fields that kind asks for, and the note on
+/// where it listens.
+fn form_fields(tab: TabId, forwards: &SessionForwards) -> Column<'_, Message> {
+    let mode = forwards.form.mode;
+    let choose = |which: ForwardMode, label: String| {
+        radio(label, which, Some(mode), move |mode| {
+            forward(ForwardMessage::Mode { tab, mode })
+        })
+        .style(styles::radio)
+        .size(font_size::BODY)
+    };
+    let local_label = match mode {
+        ForwardMode::Socks => fl!("ui-forward-socks-port-label"),
+        ForwardMode::Remote => fl!("ui-forward-remote-target-port-label"),
+        _ => fl!("ui-forward-local-port-label"),
+    };
+    let mut form = column![
+        column![
+            choose(ForwardMode::Local, fl!("ui-forward-mode-local")),
+            choose(ForwardMode::Socks, fl!("ui-forward-mode-socks")),
+            choose(ForwardMode::Remote, fl!("ui-forward-mode-remote")),
+        ]
+        .spacing(spacing::XS),
+        field(
+            tab,
+            local_label,
+            &forwards.form.local_port,
+            ForwardField::LocalPort,
+        ),
+    ]
+    .spacing(spacing::SM);
+    if mode == ForwardMode::Local {
+        form = form
+            .push(field(
+                tab,
+                fl!("ui-forward-remote-host-label"),
+                &forwards.form.remote_host,
+                ForwardField::RemoteHost,
+            ))
+            .push(field(
+                tab,
+                fl!("ui-forward-remote-port-label"),
+                &forwards.form.remote_port,
+                ForwardField::RemotePort,
+            ));
+    }
+    if mode == ForwardMode::Remote {
+        // The server's port is typed after the one here, as the C# dialog.
+        form = form.push(field(
+            tab,
+            fl!("ui-forward-remote-bind-port-label"),
+            &forwards.form.remote_port,
+            ForwardField::RemotePort,
+        ));
+    }
+    form.push(field(
+        tab,
+        fl!("ui-forward-label-label"),
+        &forwards.form.label,
+        ForwardField::Label,
+    ))
+    // A remote forward listens on the server: the loopback note of the local listeners does
+    // not apply to it, the server's own setting does.
+    .push(crate::dialog_parts::hint(if mode == ForwardMode::Remote {
+        fl!("ui-forward-gateway-ports-hint")
+    } else {
+        fl!("ui-forward-loopback-note")
+    }))
+}
+
 /// The panel of `tab`'s forwards: what the session has open, then the form that adds one.
 pub fn view(tab: TabId, forwards: &SessionForwards) -> Element<'_, Message> {
     let open = forwards.available();
-    let mode = forwards.form.mode;
     let mut list = Column::new().spacing(spacing::XS);
     if forwards.entries.is_empty() {
         list = list.push(
@@ -166,55 +248,7 @@ pub fn view(tab: TabId, forwards: &SessionForwards) -> Element<'_, Message> {
     if !open {
         panel = panel.push(text(fl!("ui-forward-session-closed")).style(styles::warning_text));
     }
-    let choose = |which: ForwardMode, label: String| {
-        radio(label, which, Some(mode), move |mode| {
-            forward(ForwardMessage::Mode { tab, mode })
-        })
-        .style(styles::radio)
-        .size(font_size::BODY)
-    };
-    let local_label = if mode == ForwardMode::Socks {
-        fl!("ui-forward-socks-port-label")
-    } else {
-        fl!("ui-forward-local-port-label")
-    };
-    panel = panel
-        .push(
-            column![
-                choose(ForwardMode::Local, fl!("ui-forward-mode-local")),
-                choose(ForwardMode::Socks, fl!("ui-forward-mode-socks")),
-            ]
-            .spacing(spacing::XS),
-        )
-        .push(field(
-            tab,
-            local_label,
-            &forwards.form.local_port,
-            ForwardField::LocalPort,
-        ));
-    if mode == ForwardMode::Local {
-        panel = panel
-            .push(field(
-                tab,
-                fl!("ui-forward-remote-host-label"),
-                &forwards.form.remote_host,
-                ForwardField::RemoteHost,
-            ))
-            .push(field(
-                tab,
-                fl!("ui-forward-remote-port-label"),
-                &forwards.form.remote_port,
-                ForwardField::RemotePort,
-            ));
-    }
-    panel = panel
-        .push(field(
-            tab,
-            fl!("ui-forward-label-label"),
-            &forwards.form.label,
-            ForwardField::Label,
-        ))
-        .push(crate::dialog_parts::hint(fl!("ui-forward-loopback-note")));
+    panel = panel.push(form_fields(tab, forwards));
     if let Some(problem) = &forwards.problem {
         panel = panel.push(crate::dialog_parts::error(failure_text(problem)));
     }

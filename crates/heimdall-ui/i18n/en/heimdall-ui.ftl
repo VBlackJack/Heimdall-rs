@@ -2044,15 +2044,19 @@ ui-tunnels-collapse-button = ▼
 
 ## Port forwards added to a live SSH session, as the C# "Add session port forward" says them.
 ui-forward-title = Session port forwards
-ui-forward-description = Attach a new -L or -D forward directly to this active SSH session without reconnecting.
+ui-forward-description = Attach a new -L, -D or -R forward directly to this active SSH session without reconnecting.
 ui-forward-toggle = Port forwards ({ $count })
 ui-forward-toggle-tooltip = Show or hide the port forwards of this session
 ui-forward-mode-local = Local forward (-L)
 ui-forward-mode-socks = Dynamic SOCKS5 proxy (-D)
+ui-forward-mode-remote = Remote / Reverse (-R)
 ui-forward-local-port-label = Local port
 ui-forward-socks-port-label = SOCKS5 port
 ui-forward-remote-host-label = Remote host
 ui-forward-remote-port-label = Remote port
+ui-forward-remote-target-port-label = Local target port
+ui-forward-remote-bind-port-label = Remote bind port
+ui-forward-gateway-ports-hint = Heimdall asks the server to listen on 127.0.0.1 only. With GatewayPorts yes the server listens on every interface instead; clientspecified honours the loopback request.
 ui-forward-label-label = Label (optional)
 ui-forward-loopback-note = Local listeners are restricted to loopback (127.0.0.1) for security.
 ui-forward-add-button = Add forward
@@ -2061,6 +2065,7 @@ ui-forward-empty = No port forward on this session.
 ui-forward-opening = Opening...
 ui-forward-row-local = { $bind }:{ $port } → { $host }:{ $remote }
 ui-forward-row-socks = SOCKS5 proxy on { $bind }:{ $port }
+ui-forward-row-remote = Server port { $remote } → { $bind }:{ $port }
 ui-forward-lifetime = Forwards close when this session closes or reconnects.
 ui-forward-session-closed = This session is closed: its port forwards are closed.
 ui-forward-problem-port = Port must be a number between { $min } and { $max }.
@@ -2071,8 +2076,12 @@ ui-forward-failed = Port forward failed: { $reason }
 ui-forward-tunnels-title = Session port forwards ({ $count })
 ui-forward-kind-local = -L
 ui-forward-kind-socks = -D
+ui-forward-kind-remote = -R
 ui-forward-status-opened = Session port forward active on port { $port }
 ui-forward-status-closed = Session port forward closed (port { $port })
+ui-forward-save-to-profile = Save as preset / profile
+ui-forward-status-saved = Port forward saved to server profile '{ $name }'.
+ui-forward-status-save-unavailable = This tunnel cannot be saved as a preset or local profile forward.
 
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = SSH key file not found: { $path }
