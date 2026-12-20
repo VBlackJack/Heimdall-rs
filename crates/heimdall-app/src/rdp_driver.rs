@@ -212,6 +212,10 @@ fn connection_event(event: RdpEvent, target: &str) -> ConnectionEvent {
             log::warn!("RDP session to {target} failed: {detail:?}");
             ConnectionEvent::Failed(UiError::RdpProtocol { detail })
         }
+        RdpEvent::Closed(CloseReason::Redirected) => {
+            log::warn!("RDP session to {target} ended: the server redirected it elsewhere");
+            ConnectionEvent::Failed(UiError::RdpRedirected)
+        }
         RdpEvent::Closed(CloseReason::Disconnected(reason)) => {
             log::info!("RDP session to {target} ended: {reason:?}");
             ConnectionEvent::Ended {
@@ -596,6 +600,7 @@ fn ui_error(error: RdpError) -> UiError {
         },
         RdpError::Authentication { refusal, status } => UiError::RdpRefused { refusal, status },
         RdpError::ServerNotAuthenticated => UiError::RdpServerNotAuthenticated,
+        RdpError::Redirected => UiError::RdpRedirected,
         RdpError::Ended { ending, code } => UiError::RdpEnded {
             ending: safe(ending),
             code,

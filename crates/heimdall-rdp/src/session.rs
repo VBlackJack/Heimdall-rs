@@ -28,10 +28,9 @@ use ironrdp::displaycontrol::pdu::MonitorLayoutEntry;
 use ironrdp::graphics::image_processing::PixelFormat;
 use ironrdp::input::Database;
 use ironrdp::pdu::Action;
-use ironrdp::pdu::geometry::InclusiveRectangle;
+use ironrdp::pdu::geometry::{ExclusiveRectangle, InclusiveRectangle};
 use ironrdp::pdu::rdp::headers::ShareDataPdu;
 use ironrdp::pdu::rdp::refresh_rectangle::RefreshRectanglePdu;
-use ironrdp::session::fast_path::ProcessorBuilder;
 use ironrdp::session::image::DecodedImage;
 use ironrdp::session::{
     ActiveStage, ActiveStageBuilder, ActiveStageOutput, BulkTally, BulkType,
@@ -150,6 +149,9 @@ pub enum CloseReason {
     /// reactivation's finalization; a description. A connection again without compression
     /// may get through.
     CompressionRefused(String),
+    /// The server redirected the session to another server (a Server Redirection PDU), which
+    /// this client does not follow.
+    Redirected,
 }
 
 /// A session running in its own task.
@@ -207,11 +209,18 @@ const LOG_TARGET: &str = "heimdall::fullscreen";
 /// Ultimatum.
 const ULTIMATUM_LINE: &str = "the server sent an MCS Disconnect Provider Ultimatum";
 
+/// What the log says when the server redirects the session to another server.
+const REDIRECTION_LINE: &str =
+    "the server redirected the session to another server, which is refused";
+
 /// What the log says when this side stops the session.
 const CANCELLED_LINE: &str = "stopped from this side";
 
 /// When the new area of a framebuffer made larger is looked at, the old size and the new.
 type NewAreaWatch = (Instant, (u16, u16), (u16, u16));
+
+/// The side of the square cells the new area of a framebuffer is counted in, in pixels.
+const CELL: u32 = 64;
 
 /// How long after a framebuffer was made again the cells of its new area are counted.
 const NEW_AREA_SETTLE: Duration = Duration::from_secs(3);
@@ -283,11 +292,13 @@ pub fn start(connection: RdpConnection, cancel: CancellationToken) -> RdpSession
         updates_since: None,
         reallocated: None,
         account_at: None,
+        touched: Vec::new(),
         desktop_scale,
         keep_alive: KeepAlive::new(keep_alive),
         reader: FrameReader::new(read_half, leftover),
         writer: write_half,
         compression_refused: false,
+        redirected: false,
     };
     let offers = shared.is_some().then_some(offers);
     tokio::spawn(running.run(result, shared, cancel));
@@ -900,13 +911,7 @@ fn noted(refused: &mut bool, error: &ironrdp::session::SessionError) -> String {
 
 /// The active stage of the connection `result` settled, with the activation factory and
 /// the user channel the reactivations and the keep-alives need.
-fn active_stage(
-    result: ConnectionResult,
-) -> (
-    ironrdp::session::SessionResult<ActiveStage>,
-    ConnectionActivationFactory,
-    u16,
-) {
+fn active_stage(result: ConnectionResult) -> (ActiveStage, ConnectionActivationFactory, u16) {
     let stage = ActiveStageBuilder {
         static_channels: result.static_channels,
         user_channel_id: result.user_channel_id,
@@ -981,6 +986,10 @@ struct Running {
     reallocated: Option<(Instant, u32, u32)>,
     /// When the new area of a framebuffer made larger is looked at, and the old and new sizes.
     account_at: Option<NewAreaWatch>,
+    /// Since the framebuffer was made larger: which 64 px cells (row by row, as
+    /// [`new_area_accounting`] reads them) the updates of the server touched, by the regions
+    /// they damaged. Empty while no new area is watched.
+    touched: Vec<bool>,
     /// When the next keep-alive is due: every frame sent puts it back.
     keep_alive: KeepAlive,
     reader: FrameReader<ReadHalf<Upgraded>>,
@@ -988,6 +997,9 @@ struct Running {
     /// Set when the session ends because what the server bulk-compressed could not be read:
     /// it then closes with [`CloseReason::CompressionRefused`].
     compression_refused: bool,
+    /// Set when the session ends because the server redirected it elsewhere: it then closes
+    /// with [`CloseReason::Redirected`].
+    redirected: bool,
 }
 
 impl Running {
@@ -1005,7 +1017,11 @@ impl Running {
                 // The text of the failure can carry an address: its id and its class only.
                 let failure = failure_for_log(&description);
                 log::warn!("RDP session failed: {failure}");
-                failure_reason(self.compression_refused, description)
+                if self.redirected {
+                    CloseReason::Redirected
+                } else {
+                    failure_reason(self.compression_refused, description)
+                }
             }
         };
         let _ = self.events.send(RdpEvent::Closed(reason)).await;
@@ -1019,10 +1035,7 @@ impl Running {
     ) -> Result<CloseReason, String> {
         let offered = result.compression_type.is_some();
         log::info!("{}", opening_line(offered));
-        let (stage, activation, user_channel_id) = active_stage(result);
-        // Compression offered and its decompressor not built: the session ends here rather
-        // than read what the server compresses.
-        let mut stage = stage.map_err(|error| noted(&mut self.compression_refused, &error))?;
+        let (mut stage, activation, user_channel_id) = active_stage(result);
         let outcome = self
             .serve_stage(&mut stage, &activation, user_channel_id, shared, cancel)
             .await;
@@ -1065,8 +1078,10 @@ impl Running {
                     }
                     let mut image = self.framebuffer.0.lock().unwrap_or_else(PoisonError::into_inner);
                     let outputs = stage
-                        .process(&mut image, action, &frame)
+                        .process(&mut image, action, &frame, self.reader.last_read_at())
                         .map_err(|error| noted(&mut self.compression_refused, &error))?;
+                    drop(image);
+                    self.mark_touched(&stage.take_damage_regions());
                     for line in first_seen_lines(&stage.take_first_seen_bulk_types()) {
                         log::info!("{line}");
                     }
@@ -1116,7 +1131,7 @@ impl Running {
                     ActiveStageOutput::ResponseFrame(frame) => self.send(&frame).await?,
                     ActiveStageOutput::GraphicsUpdate(region) => {
                         self.note_update(&region);
-                        if let Some((width, height)) = self.adopt_asked_size(&region).await {
+                        if let Some((width, height)) = self.adopt_asked_size(stage, &region).await {
                             let frame = full_refresh_frame(stage, width, height)?;
                             log::debug!(
                                 target: LOG_TARGET,
@@ -1146,6 +1161,11 @@ impl Running {
                     }
                     ActiveStageOutput::DeactivateAll => {
                         self.reactivated(activation, stage).await?;
+                    }
+                    // A redirection would carry the logon to a server the user never named.
+                    ActiveStageOutput::ServerRedirection(_) => {
+                        log::warn!("RDP session ended: {REDIRECTION_LINE}");
+                        return Ok(CloseReason::Redirected);
                     }
                     _ => {}
                 }
@@ -1443,7 +1463,11 @@ impl Running {
     /// size the session connected with (measured in the lab, 3440x1440 asked, 1280x800
     /// kept). The framebuffer takes the size asked, empty, and the server's next update
     /// fills it.
-    async fn adopt_asked_size(&mut self, region: &InclusiveRectangle) -> Option<(u16, u16)> {
+    async fn adopt_asked_size(
+        &mut self,
+        stage: &mut ActiveStage,
+        region: &InclusiveRectangle,
+    ) -> Option<(u16, u16)> {
         let current = self.framebuffer.read(|width, height, _| (width, height));
         let asked = self.asked.and_then(|(width, height)| {
             Some((u16::try_from(width).ok()?, u16::try_from(height).ok()?))
@@ -1464,14 +1488,43 @@ impl Running {
             let mut grown = DecodedImage::new(PixelFormat::RgbA32, width, height);
             // The old picture stays where it was: the server's record of what the client
             // has is by position, and it sends only the tiles that differ from it.
+            let (kept_width, kept_height) = (current.0.min(width), current.1.min(height));
             let bytes = usize::from(PixelFormat::RgbA32.bytes_per_pixel());
+            let mut kept = vec![
+                0;
+                usize::from(kept_width)
+                    .saturating_mul(usize::from(kept_height))
+                    .saturating_mul(bytes)
+            ];
             copy_overlap(
                 image.data(),
                 (usize::from(image.width()), usize::from(image.height())),
-                grown.data_mut(),
-                (usize::from(width), usize::from(height)),
+                &mut kept,
+                (usize::from(kept_width), usize::from(kept_height)),
                 bytes,
             );
+            if !kept.is_empty()
+                && let Err(error) = stage.composite_rgba32(
+                    &mut grown,
+                    [(
+                        ExclusiveRectangle {
+                            left: 0,
+                            top: 0,
+                            right: kept_width,
+                            bottom: kept_height,
+                        },
+                        kept,
+                    )],
+                )
+            {
+                log::warn!(
+                    target: LOG_TARGET,
+                    "the old picture could not be kept in the new framebuffer: {}",
+                    error.kind()
+                );
+            }
+            // Damage the copy recorded is not an update of the server's.
+            stage.take_damage_regions();
             *image = grown;
         }
         log::debug!(
@@ -1485,9 +1538,42 @@ impl Running {
             region.top
         );
         self.reallocated = Some((Instant::now(), 0, 0));
+        self.touched =
+            vec![
+                false;
+                usize::try_from(u32::from(width).div_ceil(CELL) * u32::from(height).div_ceil(CELL))
+                    .unwrap_or(0)
+            ];
         self.account_at = Some((Instant::now() + NEW_AREA_SETTLE, current, (width, height)));
         let _ = self.events.send(RdpEvent::Resized { width, height }).await;
         Some((width, height))
+    }
+
+    /// Notes the cells the `damage` the server's last update caused touched, while the new area
+    /// of a framebuffer made larger is watched. A region marks every cell it overlaps, so a
+    /// cell a region only grazes counts as painted.
+    fn mark_touched(&mut self, damage: &[InclusiveRectangle]) {
+        if self.account_at.is_none() {
+            return;
+        }
+        let (width, height) = self.framebuffer.read(|width, height, _| (width, height));
+        let columns = u32::from(width).div_ceil(CELL);
+        let rows = u32::from(height).div_ceil(CELL);
+        for region in damage {
+            if region.left > region.right || region.top > region.bottom {
+                continue;
+            }
+            let last_column = (u32::from(region.right) / CELL).min(columns.saturating_sub(1));
+            let last_row = (u32::from(region.bottom) / CELL).min(rows.saturating_sub(1));
+            for row in (u32::from(region.top) / CELL)..=last_row {
+                for column in (u32::from(region.left) / CELL)..=last_column {
+                    let index = usize::try_from(row * columns + column).unwrap_or(usize::MAX);
+                    if let Some(cell) = self.touched.get_mut(index) {
+                        *cell = true;
+                    }
+                }
+            }
+        }
     }
 
     /// Says how many cells of the area the framebuffer gained, outside the old picture kept,
@@ -1496,13 +1582,7 @@ impl Running {
         let Some((_, old, new)) = self.account_at.take() else {
             return;
         };
-        let touched = self
-            .framebuffer
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .touched_cells()
-            .to_vec();
+        let touched = core::mem::take(&mut self.touched);
         let accounting = new_area_accounting(&touched, old, new);
         log::debug!(
             target: LOG_TARGET,
@@ -1537,12 +1617,6 @@ impl Running {
         if outside {
             self.outside += 1;
         }
-        let painted = self
-            .framebuffer
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take_paint_stats();
         if let Some((since, count, outside_count)) = self.reallocated.as_mut() {
             *count += 1;
             *outside_count += u32::from(outside);
@@ -1552,12 +1626,7 @@ impl Running {
                     * (u64::from(region.bottom) - u64::from(region.top) + 1);
                 log::debug!(
                     target: LOG_TARGET,
-                    "update {count} {elapsed:?} after the reallocation: carries {} tiles ({} skipped) painting {} px of its bounding box of {bounding} px; 64 px cells touched since the reallocation: {} of {}; rectangle ({}, {}) to ({}, {}) in a {width}x{height} buffer: {} (codec not known at this layer); {outside_count} outside so far",
-                    painted.tiles,
-                    painted.skipped,
-                    painted.area,
-                    painted.cells_touched,
-                    painted.cells_total,
+                    "update {count} {elapsed:?} after the reallocation: bounding box of {bounding} px; rectangle ({}, {}) to ({}, {}) in a {width}x{height} buffer: {} (codec not known at this layer); {outside_count} outside so far",
                     region.left,
                     region.top,
                     region.right,
@@ -1645,7 +1714,7 @@ impl Running {
                     .read()
                     .await
                     .map_err(|error| error.to_string())?;
-                sequence.step(&frame, &mut buffer)
+                sequence.step(&frame, self.reader.last_read_at(), &mut buffer)
             } else {
                 sequence.step_no_input(&mut buffer)
             }
@@ -1666,10 +1735,21 @@ impl Running {
         let ConnectionActivationState::Finalized {
             desktop_size,
             share_id,
+            static_channel_chunk_size,
             enable_server_pointer,
             pointer_software_rendering,
+            ..
         } = sequence.connection_activation_state()
         else {
+            // A server that redirects the session from here on is refused as well.
+            if matches!(
+                sequence.connection_activation_state(),
+                ConnectionActivationState::Redirected { .. }
+            ) {
+                log::warn!("RDP session ended: {REDIRECTION_LINE}");
+                self.redirected = true;
+                return Err(REDIRECTION_LINE.to_owned());
+            }
             return Err("the reactivation did not finish".to_owned());
         };
         if desktop_size.width > MAX_DESKTOP_SIDE || desktop_size.height > MAX_DESKTOP_SIDE {
@@ -1678,21 +1758,18 @@ impl Running {
                 desktop_size.width, desktop_size.height
             ));
         }
-        stage.set_share_id(share_id);
-        stage.set_enable_server_pointer(enable_server_pointer);
-        // The server's compression history goes on across the reactivation.
-        let bulk_decompressor = stage.take_bulk_decompressor();
-        stage.set_fastpath_processor(
-            ProcessorBuilder {
-                io_channel_id: activation.io_channel_id(),
-                user_channel_id: activation.user_channel_id(),
-                share_id,
-                enable_server_pointer,
-                pointer_software_rendering,
-                bulk_decompressor,
-            }
-            .build(),
-        );
+        // The server's compression history goes on across the reactivation: the stage keeps
+        // its decompressor.
+        if !stage.reactivate(
+            activation.io_channel_id(),
+            activation.user_channel_id(),
+            share_id,
+            enable_server_pointer,
+            pointer_software_rendering,
+            static_channel_chunk_size,
+        ) {
+            return Err("the reactivation named an invalid channel chunk size".to_owned());
+        }
         *self
             .framebuffer
             .0
@@ -1754,7 +1831,6 @@ struct NewAreaAccounting {
 /// outside the old picture when it starts beyond it, so the cells that straddle its edge
 /// count as old ones; a smaller picture gains no area.
 fn new_area_accounting(touched: &[bool], old: (u16, u16), new: (u16, u16)) -> NewAreaAccounting {
-    const CELL: u32 = 64;
     let columns = u32::from(new.0).div_ceil(CELL);
     let rows = u32::from(new.1).div_ceil(CELL);
     let mut accounting = NewAreaAccounting {

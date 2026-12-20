@@ -185,9 +185,13 @@ const ERROR_INFO_MARK: &str = "server returned error info: ";
 
 /// The description `IronRDP` gives Set Error Info code `code`, when it knows the code.
 fn description(code: u32) -> Option<String> {
+    // `IronRDP` decodes every code now, a code it does not name as `Unknown`: that one stands
+    // for no description, as when the decoding failed.
     ironrdp_core::decode::<ServerSetErrorInfoPdu>(&code.to_le_bytes())
         .ok()
-        .map(|ServerSetErrorInfoPdu(info): ServerSetErrorInfoPdu| ErrorInfo::description(info))
+        .map(|ServerSetErrorInfoPdu(info): ServerSetErrorInfoPdu| info)
+        .filter(|info| !matches!(info, ErrorInfo::Unknown(_)))
+        .map(ErrorInfo::description)
 }
 
 /// What `IronRDP` says of Set Error Info code `code`, in its own words; `None` for a code it

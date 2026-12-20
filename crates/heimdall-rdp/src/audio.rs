@@ -96,9 +96,9 @@ impl<S: AudioSink> RdpsndClientHandler for SoundBackend<S> {
         &self.formats
     }
 
-    fn wave(&mut self, format_no: usize, _ts: u32, data: Cow<'_, [u8]>) {
-        // Only the one format offered is played; another number is a server's mistake.
-        if format_no != 0 {
+    fn wave(&mut self, format: &AudioFormat, _ts: u32, data: Cow<'_, [u8]>) {
+        // Only the one format offered is played; another is a server's mistake.
+        if *format != self.formats[0] {
             return;
         }
         let samples: Vec<i16> = data
@@ -311,8 +311,16 @@ mod tests {
     #[test]
     fn a_wave_is_played_as_little_endian_samples_and_another_format_not_at_all() {
         let mut backend = SoundBackend::new(Record::default());
-        backend.wave(0, 0, Cow::Borrowed(&[0x01, 0x00, 0xFF, 0x7F, 0x00, 0x80]));
-        backend.wave(1, 0, Cow::Borrowed(&[0x05, 0x00]));
+        let other = AudioFormat {
+            n_channels: 1,
+            ..offered_format()
+        };
+        backend.wave(
+            &offered_format(),
+            0,
+            Cow::Borrowed(&[0x01, 0x00, 0xFF, 0x7F, 0x00, 0x80]),
+        );
+        backend.wave(&other, 0, Cow::Borrowed(&[0x05, 0x00]));
         assert_eq!(backend.sink.played, [1, i16::MAX, i16::MIN]);
     }
 

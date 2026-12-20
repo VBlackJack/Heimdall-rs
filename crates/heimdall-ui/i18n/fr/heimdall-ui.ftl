@@ -4240,6 +4240,7 @@ ui-settings-rdp-connect-timeout-seconds = { $seconds } s
 ui-shortcuts-release-desktop = Rendre le clavier depuis un bureau distant
 ui-profile-toggle-strict-server-auth = Exiger la validation de l'identité serveur
 ui-error-rdp-server-not-authenticated = L'identité du serveur n'a pas pu être validée : les autorités de certification de cet ordinateur ne garantissent pas son certificat. L'authentification stricte du serveur le refuse, même s'il a été approuvé auparavant.
+ui-error-rdp-redirected = Le serveur a demandé de poursuivre cette session sur un autre serveur. Heimdall ne se connecte qu'au serveur que vous avez nommé : la connexion a été arrêtée.
 ui-certificate-subject = Sujet : { $subject }
 ui-certificate-issuer = Émetteur : { $issuer }
 ui-certificate-validity = Valide du / au : { $from } - { $until }{ $period ->
