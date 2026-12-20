@@ -812,15 +812,22 @@ pub fn comparable(path: &Path) -> PathBuf {
                 .map(|canonical| append_lexically(canonical, &components[split..]))
         })
         .unwrap_or_else(|| append_lexically(PathBuf::new(), &components));
-    let text = resolved.to_string_lossy();
-    let plain = if let Some(rest) = text.strip_prefix(VERBATIM_UNC_PREFIX) {
-        format!("{UNC_PREFIX}{rest}")
+    PathBuf::from(plain(&resolved).to_string_lossy().to_lowercase())
+}
+
+/// `path` without Windows' verbatim prefix: `\\?\C:\a` as `C:\a`, `\\?\UNC\srv\share` as
+/// `\\srv\share`. Nothing else changes, case included; a path that has no such prefix
+/// comes back as it is.
+#[must_use]
+pub fn plain(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(VERBATIM_UNC_PREFIX) {
+        PathBuf::from(format!("{UNC_PREFIX}{rest}"))
     } else if let Some(rest) = text.strip_prefix(VERBATIM_PREFIX) {
-        rest.to_owned()
+        PathBuf::from(rest)
     } else {
-        text.into_owned()
-    };
-    PathBuf::from(plain.to_lowercase())
+        path.to_path_buf()
+    }
 }
 
 /// `base` followed by `rest`, a `..` taking the last part away and a `.` nothing.

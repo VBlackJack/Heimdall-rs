@@ -205,7 +205,8 @@ pub struct ShareRequest {
 /// shown only by the URL and the command, and not by `Debug`.
 #[derive(Clone)]
 pub struct ShareInfo {
-    /// The folder shared, as the server canonicalised it.
+    /// The folder shared, as the server canonicalised it, without Windows' verbatim prefix:
+    /// the path the user reads. The server itself keeps the canonical form.
     pub folder: PathBuf,
     /// The address it listens on.
     pub addr: SocketAddr,
@@ -311,7 +312,7 @@ pub fn share_events(
             }
         };
         let info = ShareInfo {
-            folder: share.root().to_path_buf(),
+            folder: heimdall_core::paths::plain(share.root()),
             addr: share.local_addr(),
             lifetime: request.lifetime,
             token: share.token().to_owned(),

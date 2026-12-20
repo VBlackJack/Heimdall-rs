@@ -146,6 +146,25 @@ pub fn buttons<'a>(buttons: impl IntoIterator<Item = Button<'a, Message>>) -> Ro
         .align_y(Alignment::Center)
 }
 
+/// [`buttons`] for a dialog whose labels may not fit on one line: they stay at the bottom
+/// right and, when the dialog is too narrow, the first ones go to a line above instead of
+/// running out of it.
+pub fn wrapping_buttons<'a>(
+    buttons: impl IntoIterator<Item = Button<'a, Message>>,
+) -> Element<'a, Message> {
+    let wrapped = buttons
+        .into_iter()
+        .fold(Row::new(), Row::push)
+        .spacing(spacing::SM)
+        .wrap()
+        .vertical_spacing(spacing::SM)
+        .align_x(Alignment::End);
+    container(wrapped)
+        .width(Length::Fill)
+        .align_x(Alignment::End)
+        .into()
+}
+
 /// A message, as the C# `MessageDialog`: the icon of `severity` beside `title`, `body`
 /// under them, then `buttons`.
 pub fn message<'a>(
@@ -177,9 +196,9 @@ pub fn header(severity: Severity, title: Text<'_>) -> Row<'_, Message> {
 pub fn form<'a>(
     heading: impl Into<Element<'a, Message>>,
     body: impl Into<Element<'a, Message>>,
-    buttons: Row<'a, Message>,
+    buttons: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    column![heading.into(), body.into(), buttons]
+    column![heading.into(), body.into(), buttons.into()]
         .spacing(spacing::MD)
         .into()
 }

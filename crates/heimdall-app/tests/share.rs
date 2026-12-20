@@ -222,6 +222,11 @@ async fn a_share_runs_is_copied_and_is_stopped_by_the_toggle() {
         panic!("{started:?}");
     };
     assert!(info.addr.ip().is_loopback());
+    assert!(
+        !info.folder.to_string_lossy().starts_with(r"\\?\"),
+        "the folder is shown as a plain path: {:?}",
+        info.folder
+    );
     share(
         &mut app,
         ShareMessage::Update {
