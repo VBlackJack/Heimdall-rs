@@ -974,6 +974,15 @@ impl ProfileDraft {
                 != before.is_on(ProfileToggle::RunAsAdministrator)
     }
 
+    /// Whether the form's remote forward ports differ, as typed, from those of the saved
+    /// profile whose forwards are `original`. Decided on the text, so a form left as it was,
+    /// a rename or a folder change included, never counts as a forward written.
+    #[must_use]
+    pub fn remote_forward_edited(&self, original: Forwards) -> bool {
+        self.remote_bind_port != port_text(original.remote_bind_port)
+            || self.remote_local_port != port_text(original.remote_local_port)
+    }
+
     /// Whether the form's ICA file path differs, as typed, from the one the form `original`
     /// fills.
     #[must_use]

@@ -81,6 +81,7 @@ async fn a_server_without_nla_is_refused_before_any_password_question() {
             ssh: heimdall_ssh::ConnectOptions::new(dir.path().join("known_hosts")),
             cancel: CancellationToken::new(),
             credential_guard: None,
+            remote_forward_approved: None,
         },
         registry.clone(),
     );

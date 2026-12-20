@@ -75,6 +75,7 @@ fn request(port: u16, known_hosts: std::path::PathBuf) -> ConnectRequest {
         options,
         x11: None,
         cancel: CancellationToken::new(),
+        remote_forward_approved: None,
     }
 }
 

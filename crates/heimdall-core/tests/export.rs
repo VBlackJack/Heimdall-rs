@@ -442,6 +442,42 @@ fn every_profile_comes_back_the_same_through_the_import() {
     assert_eq!(export::session_count(&store), 14);
 }
 
+#[test]
+fn an_approved_remote_forward_comes_back_from_an_export_unapproved() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut store = store(dir.path());
+    let web = ProfileId::new("web");
+    assert!(store.approve_remote_forward(&web, 9000, 8000));
+    let report = import(
+        &export::csharp(&store, &line, &RdpDefaults::default()),
+        None,
+    )
+    .expect("the importer reads the export");
+    let imported = report
+        .profiles
+        .iter()
+        .find(|profile| profile.id == web)
+        .expect("the profile");
+    assert_eq!(imported.forwards.remote(), Some((9000, 8000)));
+
+    // Into a store of its own, the forward arrives as one nobody allowed.
+    let other = tempfile::tempdir().expect("dir");
+    let mut elsewhere = ProfileStore::open(other.path().join("profiles.toml")).expect("store");
+    elsewhere.merge(report.profiles.clone());
+    assert!(!elsewhere.remote_forward_approved(&web, (9000, 8000)));
+
+    // Imported again over the profile, whatever the ports: as the C# marks every imported
+    // profile unconfirmed, the approval goes, and a file reusing an id inherits nothing.
+    let mut again = imported.clone();
+    store.merge_imported([again.clone()]);
+    assert!(!store.remote_forward_approved(&web, (9000, 8000)));
+    assert!(store.approve_remote_forward(&web, 9000, 8000));
+    again.forwards.remote_bind_port = Some(9001);
+    store.merge_imported([again]);
+    assert!(!store.remote_forward_approved(&web, (9001, 8000)));
+    assert!(!store.remote_forward_approved(&web, (9000, 8000)));
+}
+
 /// A Windows line as written; a list, which this test does not quote, marked.
 fn line(arguments: &LocalArguments) -> String {
     match arguments {

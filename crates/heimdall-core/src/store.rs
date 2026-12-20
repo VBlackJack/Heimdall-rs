@@ -32,9 +32,9 @@ use crate::last_good_copy::{self, Document};
 use crate::metadata::{Environment, MacAddress, ProfileMetadata, ProfileOrigin};
 use crate::post_connect::PostConnectStep;
 use crate::profile::{
-    CitrixProfile, FtpProfile, LocalApproval, LocalProfile, ProfileId, RdpMode, RdpProfile,
-    RemoteOs, SshGateway, SshMode, SshProfile, TelnetProfile, ToolProfile, VncProfile, WebProfile,
-    WinRmProfile,
+    CitrixProfile, Forwards, FtpProfile, LocalApproval, LocalProfile, ProfileId, RdpMode,
+    RdpProfile, RemoteOs, SshGateway, SshMode, SshProfile, TelnetProfile, ToolProfile, VncProfile,
+    WebProfile, WinRmProfile,
 };
 
 /// Format version written into the profile file.
@@ -100,6 +100,26 @@ struct ProfileFile {
     /// the C# reads a profile serialized before `ExecutionConfirmed` existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     citrix_ica_approved: Option<BTreeMap<String, String>>,
+    /// The remote forward the user allowed for each SSH or RDP profile, by identifier. A file
+    /// without it approves nothing.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    remote_forward_approved: BTreeMap<String, ForwardApproval>,
+}
+
+/// The remote forward approvals a file holds, as the store keeps them.
+fn forward_approvals(held: BTreeMap<String, ForwardApproval>) -> BTreeMap<ProfileId, (u16, u16)> {
+    held.into_iter()
+        .map(|(id, approval)| (ProfileId::new(id), (approval.bind, approval.local)))
+        .collect()
+}
+
+/// The remote forward the user allowed for a profile, as the file keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct ForwardApproval {
+    /// The port the far end listens on.
+    bind: u16,
+    /// The port on this computer the connections go to.
+    local: u16,
 }
 
 /// A profile's metadata as the file keeps it: words, read leniently.
@@ -264,6 +284,12 @@ pub struct ProfileStore {
     /// while the profile still names the same file. Kept here, not on the profile, so that
     /// nothing a file brings can carry one.
     citrix_ica_approved: BTreeMap<ProfileId, String>,
+    /// The remote forward (`-R`: far end port, local port) the user allowed for each SSH or
+    /// RDP profile, as the C# `ExecutionConfirmed` for a profile that carries one: an
+    /// approval names what it approved, so it holds only while the profile still carries
+    /// the same pair. Kept here, not on the profile, so that nothing a file brings, an
+    /// import or a shared session included, can carry one.
+    remote_forward_approved: BTreeMap<ProfileId, (u16, u16)>,
     /// What the file held when last read or written here, for a change made outside to be
     /// kept rather than overwritten.
     on_disk: OnDisk,
@@ -324,6 +350,7 @@ impl ProfileStore {
             folder_tab_names: BTreeMap::new(),
             folder_defaults: BTreeMap::new(),
             citrix_ica_approved: BTreeMap::new(),
+            remote_forward_approved: BTreeMap::new(),
             on_disk: OnDisk::Unknown,
             recovered: false,
         }
@@ -430,6 +457,7 @@ impl ProfileStore {
             },
             recovered,
             citrix_ica_approved: BTreeMap::new(),
+            remote_forward_approved: forward_approvals(file.remote_forward_approved),
         };
         // A file without the table approves nothing: the profiles ask once.
         store.citrix_ica_approved = approved_ica
@@ -468,6 +496,45 @@ impl ProfileStore {
             .any(|profile| profile.id == *id && profile.ica_file.as_deref() == Some(file));
         if holds {
             self.citrix_ica_approved.insert(id.clone(), file.to_owned());
+        }
+        holds
+    }
+
+    /// The remote forward (far end port, local port) the stored SSH or RDP profile `id`
+    /// carries.
+    fn stored_remote_forward(&self, id: &ProfileId) -> Option<(u16, u16)> {
+        self.ssh
+            .iter()
+            .find(|profile| profile.id == *id)
+            .map(|profile| profile.forwards)
+            .or_else(|| {
+                self.rdp
+                    .iter()
+                    .find(|profile| profile.id == *id)
+                    .map(|profile| profile.forwards)
+            })
+            .and_then(Forwards::remote)
+    }
+
+    /// Whether the user allowed profile `id` to open the remote forward `pair` (far end
+    /// port, local port): it was approved for exactly that pair, and the stored profile
+    /// still carries it. A profile that came from a file is never approved by arriving, and
+    /// a port changed asks again.
+    #[must_use]
+    pub fn remote_forward_approved(&self, id: &ProfileId, pair: (u16, u16)) -> bool {
+        self.remote_forward_approved.get(id) == Some(&pair)
+            && self.stored_remote_forward(id) == Some(pair)
+    }
+
+    /// Records that the user allowed the remote forward `bind` to `local` for the stored
+    /// SSH or RDP profile `id`, only if the stored profile still carries that exact pair;
+    /// whether it was recorded. A profile edited while the question was open is not
+    /// approved by the answer.
+    pub fn approve_remote_forward(&mut self, id: &ProfileId, bind: u16, local: u16) -> bool {
+        let holds = self.stored_remote_forward(id) == Some((bind, local));
+        if holds {
+            self.remote_forward_approved
+                .insert(id.clone(), (bind, local));
         }
         holds
     }
@@ -702,7 +769,9 @@ impl ProfileStore {
                 profile
             })
             .collect();
-        merge_into(&mut self.ssh, incoming, |profile| &profile.id)
+        let report = merge_into(&mut self.ssh, incoming, |profile| &profile.id);
+        self.forget_stale_remote_forward_approvals();
+        report
     }
 
     /// Records that the user approved `steps` as the post-connect steps of the SSH profile
@@ -748,7 +817,55 @@ impl ProfileStore {
 
     /// Adds or replaces RDP profiles by identifier; the order of existing profiles is kept.
     pub fn merge_rdp(&mut self, incoming: impl IntoIterator<Item = RdpProfile>) -> MergeReport {
-        merge_into(&mut self.rdp, incoming, |profile| &profile.id)
+        let report = merge_into(&mut self.rdp, incoming, |profile| &profile.id);
+        self.forget_stale_remote_forward_approvals();
+        report
+    }
+
+    /// As [`Self::merge`], for SSH profiles that came from a file: whatever remote forward
+    /// approval the store held for an identifier the file reuses is forgotten, as the C#
+    /// import marks every profile it brings unconfirmed (`ImportedProfileSanitizer`).
+    pub fn merge_imported(
+        &mut self,
+        incoming: impl IntoIterator<Item = SshProfile>,
+    ) -> MergeReport {
+        let incoming: Vec<SshProfile> = incoming.into_iter().collect();
+        for profile in &incoming {
+            self.forget_remote_forward_approval(&profile.id);
+        }
+        self.merge(incoming)
+    }
+
+    /// As [`Self::merge_rdp`], for RDP profiles that came from a file; see
+    /// [`Self::merge_imported`].
+    pub fn merge_rdp_imported(
+        &mut self,
+        incoming: impl IntoIterator<Item = RdpProfile>,
+    ) -> MergeReport {
+        let incoming: Vec<RdpProfile> = incoming.into_iter().collect();
+        for profile in &incoming {
+            self.forget_remote_forward_approval(&profile.id);
+        }
+        self.merge_rdp(incoming)
+    }
+
+    /// Forgets the remote forward approval of profile `id`, if it had one.
+    pub fn forget_remote_forward_approval(&mut self, id: &ProfileId) {
+        self.remote_forward_approved.remove(id);
+    }
+
+    /// Forgets the remote forward approvals of profiles that no longer carry the pair
+    /// approved: a port changed asks again, even when it is changed back.
+    fn forget_stale_remote_forward_approvals(&mut self) {
+        let held: Vec<ProfileId> = self
+            .remote_forward_approved
+            .iter()
+            .filter(|(id, pair)| self.stored_remote_forward(id) != Some(**pair))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in held {
+            self.remote_forward_approved.remove(&id);
+        }
     }
 
     /// Adds or replaces Telnet profiles by identifier; the order of existing profiles is
@@ -923,6 +1040,7 @@ impl ProfileStore {
         self.set_favorite(id, false);
         self.metadata.remove(id);
         self.citrix_ica_approved.remove(id);
+        self.remote_forward_approved.remove(id);
         let before = self.len();
         self.ssh.retain(|profile| profile.id != *id);
         self.rdp.retain(|profile| profile.id != *id);
@@ -1716,6 +1834,21 @@ impl ProfileStore {
                     .map(|(id, file)| (id.as_str().to_owned(), file.clone()))
                     .collect(),
             ),
+            remote_forward_approved: self
+                .remote_forward_approved
+                .iter()
+                // Only what a profile still carries, as the Citrix approvals.
+                .filter(|(id, pair)| self.stored_remote_forward(id) == Some(**pair))
+                .map(|(id, (bind, local))| {
+                    (
+                        id.as_str().to_owned(),
+                        ForwardApproval {
+                            bind: *bind,
+                            local: *local,
+                        },
+                    )
+                })
+                .collect(),
         })?;
         last_good_copy::write_keeping_copy(&self.path, &text)?;
         Ok(text)

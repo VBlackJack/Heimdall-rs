@@ -454,6 +454,16 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::MacroDeleted(_)
             | Notice::MacroEnded { .. }) => crate::macros_view::notice(notice),
             Notice::NoteOpened(name) => fl!("ui-status-note-opened", name = server_text(name)),
+            Notice::RemoteForwardDeclined(name) => {
+                fl!(
+                    "ui-status-remote-forward-declined",
+                    name = server_text(name)
+                )
+            }
+            Notice::ReconnectNeedsRemoteForward(name) => fl!(
+                "ui-status-reconnect-needs-remote-forward",
+                name = server_text(name)
+            ),
             Notice::LegacyMigrationReoffered => fl!("ui-status-legacy-migration-reoffered"),
             Notice::LegacyMigrationReofferFailed => {
                 fl!("ui-status-legacy-migration-reoffer-failed")
@@ -977,6 +987,7 @@ mod tests {
             RefusalKind::WinRmPasswordNotStored,
             RefusalKind::X11Forwarding,
             RefusalKind::StepsNotApproved,
+            RefusalKind::RemoteForwardNotApproved,
             RefusalKind::FilesBrowserOff,
         ] {
             let text = said(ScheduledNotice::Refused {

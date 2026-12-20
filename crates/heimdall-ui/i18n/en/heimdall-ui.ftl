@@ -256,6 +256,7 @@ ui-scheduled-refusal-winrm-no-account = it logs in as the Windows account runnin
 ui-scheduled-refusal-winrm-password = its password is not stored
 ui-scheduled-refusal-x11 = it forwards X11, which would start the local X server
 ui-scheduled-refusal-steps = its post-connect steps are not approved
+ui-scheduled-refusal-remote-forward = its remote forward (-R) is not allowed yet
 ui-scheduled-refusal-files-browser = the file browser is turned off
 ui-status-scheduled-deferred = The scheduled connection to { $name } waits for the workspace to be unlocked
 ui-scheduled-failure-not-found = Server "{ $name }" not found
@@ -1380,6 +1381,13 @@ ui-dialog-post-connect-shared-body = { $count ->
     [one] "{ $name }" comes from a shared file that other people can edit. It will automatically run { $count } command in this session. Only continue if you trust that file: you are asked again whenever the file changes it. Run it and remember this choice?
    *[other] "{ $name }" comes from a shared file that other people can edit. It will automatically run { $count } commands in this session. Only continue if you trust that file: you are asked again whenever the file changes them. Run them and remember this choice?
 }
+ui-dialog-remote-forward-title = Open remote forward?
+ui-dialog-remote-forward-body = The profile "{ $name }" is not trusted yet, for example because it comes from a file. It asks the server to open port { $bind } and send every connection made to it to port { $local } on this computer. If you allow it, it does so now and at every later connection, without asking again.
+ui-dialog-remote-forward-caution = Only allow it if you trust the server and this profile.
+ui-dialog-remote-forward-allow = Allow and open
+ui-dialog-remote-forward-decline = Connect without it
+ui-dialog-post-connect-remote-forward = Remote forward: server port { $bind } to local port { $local }
+ui-dialog-post-connect-remote-forward-note = It also asks the server to open that port and send every connection made to it to this computer. Allowing it opens the forward now and at every later connection.
 ui-profile-toggle-forward-agent = Forward SSH agent
 ui-profile-ssh-mode = SSH mode
 ui-profile-ssh-mode-embedded = Embedded (integrated)
@@ -2916,6 +2924,8 @@ ui-status-listing-cancelled = Loading cancelled.
 ui-status-listing-in-progress = Listing in progress: wait for the folder to load, then try again.
 ui-status-sftp-auto-open-failed = SFTP auto-open failed: { $reason }
 ui-status-sftp-browser-disabled = The integrated SFTP browser is disabled in settings.
+ui-status-remote-forward-declined = The remote forward of { $name } was not opened: it was not allowed.
+ui-status-reconnect-needs-remote-forward = Auto-reconnect of { $name } stopped: its remote forward needs your confirmation. Use Reconnect to be asked.
 ui-status-nothing-to-undo = Nothing to undo.
 ui-shortcuts-undo-move = Undo the last move made by dragging in the tree
 ui-vnc-scaling-tooltip = Scaling mode

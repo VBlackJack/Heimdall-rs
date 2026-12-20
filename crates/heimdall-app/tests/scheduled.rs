@@ -590,6 +590,61 @@ fn a_profile_that_would_start_a_program_or_ask_is_refused_before_anything_opens(
     }
 }
 
+/// A profile that opens a remote forward through a gateway.
+fn forwarding() -> SshProfile {
+    let mut profile = ssh("a", "server a");
+    profile.gateway = Some(ProfileId::new("gw"));
+    profile.forwards = heimdall_core::profile::Forwards {
+        remote_bind_port: Some(8022),
+        remote_local_port: Some(9000),
+        ..heimdall_core::profile::Forwards::default()
+    };
+    profile
+}
+
+#[test]
+fn a_remote_forward_nobody_allowed_is_refused_before_anything_opens() {
+    let dir = tempfile::tempdir().expect("dir");
+    let due = tomorrow();
+    let mut app = with_a(dir.path(), forwarding(), due);
+    let effects = app.scheduled_tick_at(due, &UTC);
+    assert!(
+        effects.is_empty(),
+        "nothing probed nor started: {effects:?}"
+    );
+    assert!(app.tabs.is_empty());
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert_eq!(
+        find(&app, "t").last_outcome,
+        Some(Outcome::Refused(RefusalKind::RemoteForwardNotApproved))
+    );
+}
+
+#[test]
+fn a_remote_forward_the_user_allowed_is_not_refused() {
+    let dir = tempfile::tempdir().expect("dir");
+    let due = tomorrow();
+    drop(app(dir.path(), vec![task("t", Some("a"), "server a", due)]));
+    let profiles_file = dir.path().join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge([forwarding()]);
+    assert!(store.approve_remote_forward(&ProfileId::new("a"), 8022, 9000));
+    store.save().expect("save");
+    let app = App::new(AppConfig {
+        profiles_file,
+        known_hosts: dir.path().join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.path().to_owned(),
+        system_credentials: SystemCredentials::memory(),
+    });
+    assert_eq!(
+        app.scheduled_refusal(&ProfileId::new("a"), heimdall_app::ProfileKind::Ssh),
+        None
+    );
+}
+
 #[test]
 fn a_scheduled_tab_opens_behind_the_tab_shown() {
     let dir = tempfile::tempdir().expect("dir");

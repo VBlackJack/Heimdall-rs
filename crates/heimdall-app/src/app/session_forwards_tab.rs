@@ -170,8 +170,20 @@ impl App {
         } else {
             profile.name.clone()
         };
-        match self.store.apply(|store| store.merge([profile])) {
-            Ok(_) => self.tell(Notice::SessionForwardSaved(name)),
+        let saved = profile.id.clone();
+        // A remote forward the user just typed and opened is allowed by them: the next
+        // connection does not ask about the pair they saved. A SOCKS forward allows nothing.
+        let remote = matches!(spec, ForwardSpec::Remote { .. })
+            .then(|| profile.forwards.remote())
+            .flatten();
+        let stored = self.store.apply(|store| {
+            store.merge([profile]);
+            if let Some((bind, local)) = remote {
+                store.approve_remote_forward(&saved, bind, local);
+            }
+        });
+        match stored {
+            Ok(()) => self.tell(Notice::SessionForwardSaved(name)),
             Err(error) => self.dialog = Some(Dialog::save_failed(&error)),
         }
     }

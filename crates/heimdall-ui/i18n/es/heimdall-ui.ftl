@@ -251,6 +251,7 @@ ui-scheduled-refusal-winrm-no-account = inicia sesión con la cuenta de Windows 
 ui-scheduled-refusal-winrm-password = su contraseña no está guardada
 ui-scheduled-refusal-x11 = reenvía X11, lo que iniciaría el servidor X local
 ui-scheduled-refusal-steps = sus pasos posteriores a la conexión no están aprobados
+ui-scheduled-refusal-remote-forward = su reenvío remoto (-R) aún no está permitido
 ui-scheduled-refusal-files-browser = el explorador de archivos está desactivado
 ui-status-scheduled-deferred = La conexión programada a { $name } espera a que se desbloquee el espacio de trabajo
 ui-scheduled-failure-not-found = Servidor "{ $name }" no encontrado
@@ -1253,6 +1254,13 @@ ui-dialog-post-connect-shared-body = { $count ->
     [one] "{ $name }" procede de un archivo compartido que otras personas pueden modificar. Ejecutará automáticamente { $count } comando en esta sesión. Continúa solo si confías en ese archivo: se vuelve a preguntar cada vez que el archivo lo cambia. ¿Ejecutarlo y recordar esta elección?
    *[other] "{ $name }" procede de un archivo compartido que otras personas pueden modificar. Ejecutará automáticamente { $count } comandos en esta sesión. Continúa solo si confías en ese archivo: se vuelve a preguntar cada vez que el archivo los cambia. ¿Ejecutarlos y recordar esta elección?
 }
+ui-dialog-remote-forward-title = ¿Abrir el reenvío remoto?
+ui-dialog-remote-forward-body = El perfil "{ $name }" aún no es de confianza, por ejemplo porque proviene de un archivo. Pide al servidor que abra el puerto { $bind } y envíe cada conexión recibida al puerto { $local } de este equipo. Si lo permites, lo hace ahora y en cada conexión posterior, sin volver a preguntar.
+ui-dialog-remote-forward-caution = Permítelo solo si confías en el servidor y en este perfil.
+ui-dialog-remote-forward-allow = Permitir y abrir
+ui-dialog-remote-forward-decline = Conectar sin él
+ui-dialog-post-connect-remote-forward = Reenvío remoto: puerto del servidor { $bind } al puerto local { $local }
+ui-dialog-post-connect-remote-forward-note = También pide al servidor que abra ese puerto y envíe cada conexión recibida a este equipo. Permitirlo abre el reenvío ahora y en cada conexión posterior.
 ui-profile-toggle-forward-agent = Reenviar agente SSH
 ui-profile-ssh-mode = Modo SSH
 ui-profile-ssh-mode-embedded = Incrustado (integrado)
@@ -2738,6 +2746,8 @@ ui-status-listing-cancelled = Carga cancelada.
 ui-status-listing-in-progress = Listado en curso: espera a que se cargue la carpeta y vuelve a intentarlo.
 ui-status-sftp-auto-open-failed = Falló la apertura automática de SFTP: { $reason }
 ui-status-sftp-browser-disabled = El explorador SFTP integrado está desactivado en los ajustes.
+ui-status-remote-forward-declined = El reenvío remoto de { $name } no se abrió: no se permitió.
+ui-status-reconnect-needs-remote-forward = Reconexión automática de { $name } detenida: su reenvío remoto necesita su confirmación. Use Reconectar para que se le pregunte.
 ui-status-nothing-to-undo = Nada que deshacer.
 ui-shortcuts-undo-move = Deshacer el último movimiento hecho arrastrando en el árbol
 ui-vnc-scaling-tooltip = Modo de escalado

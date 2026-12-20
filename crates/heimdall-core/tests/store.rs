@@ -1861,3 +1861,131 @@ fn a_store_from_before_ica_approvals_approves_nothing_and_an_approval_names_its_
     let reopened = ProfileStore::open(&path).expect("reopens");
     assert!(!reopened.citrix_ica_approved(&again));
 }
+
+fn forwarding(id: &str, bind: u16, local: u16) -> SshProfile {
+    let mut forwarding = profile(id, "fwd.lab");
+    forwarding.forwards = Forwards {
+        remote_bind_port: Some(bind),
+        remote_local_port: Some(local),
+        ..Forwards::default()
+    };
+    forwarding
+}
+
+#[test]
+fn a_remote_forward_is_approved_only_for_the_pair_the_profile_still_carries() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    let mut store = ProfileStore::open(&path).expect("opens");
+    let id = ProfileId::new("fwd");
+    store.merge([forwarding("fwd", 8022, 9000)]);
+    assert!(
+        !store.remote_forward_approved(&id, (8022, 9000)),
+        "arriving approves nothing"
+    );
+    // Only for what the stored profile carries.
+    assert!(!store.approve_remote_forward(&id, 8022, 9001));
+    assert!(!store.approve_remote_forward(&ProfileId::new("gone"), 8022, 9000));
+    assert!(store.approve_remote_forward(&id, 8022, 9000));
+    assert!(store.remote_forward_approved(&id, (8022, 9000)));
+    assert!(!store.remote_forward_approved(&id, (8022, 9001)));
+
+    // Kept on disk, and read back.
+    store.save().expect("saves");
+    let reopened = ProfileStore::open(&path).expect("reopens");
+    assert!(reopened.remote_forward_approved(&id, (8022, 9000)));
+
+    // A port changed asks again, in memory and on disk, even when it is changed back.
+    let mut store = reopened;
+    store.merge([forwarding("fwd", 8023, 9000)]);
+    assert!(!store.remote_forward_approved(&id, (8023, 9000)));
+    assert!(!store.remote_forward_approved(&id, (8022, 9000)));
+    store.save().expect("saves");
+    store.merge([forwarding("fwd", 8022, 9000)]);
+    assert!(
+        !store.remote_forward_approved(&id, (8022, 9000)),
+        "an approval is not kept for a profile that carried another pair at a save"
+    );
+    let reopened = ProfileStore::open(&path).expect("reopens");
+    assert!(!reopened.remote_forward_approved(&id, (8022, 9000)));
+}
+
+#[test]
+fn a_store_file_without_the_remote_forward_map_approves_nothing() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    let mut store = ProfileStore::open(&path).expect("opens");
+    store.merge([forwarding("fwd", 8022, 9000)]);
+    store.save().expect("saves");
+    let text = fs::read_to_string(&path).expect("reads");
+    assert!(
+        !text.contains("remote_forward_approved"),
+        "nothing approved, nothing written: {text}"
+    );
+    let reopened = ProfileStore::open(&path).expect("opens a file without the map");
+    assert!(!reopened.remote_forward_approved(&ProfileId::new("fwd"), (8022, 9000)));
+
+    // Approved, the map is written, and a file that lost it approves nothing again.
+    let mut store = reopened;
+    assert!(store.approve_remote_forward(&ProfileId::new("fwd"), 8022, 9000));
+    store.save().expect("saves");
+    let text = fs::read_to_string(&path).expect("reads");
+    assert!(text.contains("remote_forward_approved"), "{text}");
+    let without: String = text
+        .lines()
+        .filter(|line| {
+            !line.contains("remote_forward_approved")
+                && !line.starts_with("bind =")
+                && !line.starts_with("local =")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&path, without).expect("writes");
+    let legacy = ProfileStore::open(&path).expect("opens the older file");
+    assert!(!legacy.remote_forward_approved(&ProfileId::new("fwd"), (8022, 9000)));
+}
+
+#[test]
+fn removing_a_profile_drops_its_remote_forward_approval() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    let mut store = ProfileStore::open(&path).expect("opens");
+    let id = ProfileId::new("fwd");
+    store.merge([forwarding("fwd", 8022, 9000)]);
+    assert!(store.approve_remote_forward(&id, 8022, 9000));
+    assert!(store.remove(&id));
+    // Added again with the same pair: not approved, in memory or on disk.
+    store.merge([forwarding("fwd", 8022, 9000)]);
+    assert!(!store.remote_forward_approved(&id, (8022, 9000)));
+    store.save().expect("saves");
+    let reopened = ProfileStore::open(&path).expect("reopens");
+    assert!(!reopened.remote_forward_approved(&id, (8022, 9000)));
+}
+
+#[test]
+fn an_import_forgets_the_remote_forward_approval_of_every_id_it_brings() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProfileStore::open(dir.path().join(PROFILES_FILE_NAME)).expect("opens");
+    let (ssh, desk_id) = (ProfileId::new("fwd"), ProfileId::new("desk"));
+    let mut desk = rdp("desk");
+    desk.forwards = forwarding("desk", 8022, 9000).forwards;
+    for _ in 0..2 {
+        store.merge([
+            forwarding("fwd", 8022, 9000),
+            forwarding("other", 8022, 9000),
+        ]);
+        store.merge_rdp([desk.clone()]);
+        assert!(store.approve_remote_forward(&ssh, 8022, 9000));
+        assert!(store.approve_remote_forward(&ProfileId::new("other"), 8022, 9000));
+        assert!(store.approve_remote_forward(&desk_id, 8022, 9000));
+        // The same ports, the same id: the file's profile is not the approved one.
+        store.merge_imported([forwarding("fwd", 8022, 9000)]);
+        store.merge_rdp_imported([desk.clone()]);
+        assert!(!store.remote_forward_approved(&ssh, (8022, 9000)));
+        assert!(!store.remote_forward_approved(&desk_id, (8022, 9000)));
+        assert!(
+            store.remote_forward_approved(&ProfileId::new("other"), (8022, 9000)),
+            "a profile the file does not bring keeps its approval"
+        );
+    }
+}

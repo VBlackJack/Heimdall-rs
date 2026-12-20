@@ -107,6 +107,33 @@ fn nothing_the_file_could_run_or_trust_comes_with_a_session() {
 }
 
 #[test]
+fn a_remote_forward_a_file_names_is_never_carried_by_a_session() {
+    // A remote forward lets the far end reach this computer: nothing a file says opens one,
+    // and a shared session has no store to hold an approval in.
+    let dir = tempfile::tempdir().expect("dir");
+    let text = TEAM.replace(
+        "[Bookmarks]\r\n",
+        "[Bookmarks]\r\nRemoteBindPort=9000\r\nRemoteLocalPort=9001\r\n",
+    );
+    let (shared, _) = loaded(dir.path(), &text);
+    let sessions = shared.sessions_of("team");
+    assert!(!sessions.is_empty());
+    for session in sessions {
+        if let SharedTarget::Ssh(profile) | SharedTarget::Sftp(profile) = &session.target {
+            assert_eq!(
+                profile.forwards.remote(),
+                None,
+                "{}: no remote forward",
+                profile.name
+            );
+        }
+        if let SharedTarget::Rdp(profile) = &session.target {
+            assert_eq!(profile.forwards.remote(), None, "{}", profile.name);
+        }
+    }
+}
+
+#[test]
 fn the_file_is_only_read_and_a_session_handed_out_is_a_copy() {
     let dir = tempfile::tempdir().expect("dir");
     let (mut shared, sources) = loaded(dir.path(), TEAM);

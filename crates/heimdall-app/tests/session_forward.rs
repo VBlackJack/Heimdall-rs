@@ -767,6 +767,12 @@ fn saved(dir: &Path) -> SshProfile {
         .clone()
 }
 
+fn remote_approved(dir: &Path, pair: (u16, u16)) -> bool {
+    ProfileStore::open(dir.join("profiles.toml"))
+        .expect("store")
+        .remote_forward_approved(&ProfileId::new("web"), pair)
+}
+
 #[tokio::test]
 async fn a_socks_forward_is_kept_as_the_socks_port_of_the_profile_that_opened_the_tab() {
     let server = server().await;
@@ -799,6 +805,10 @@ async fn a_socks_forward_is_kept_as_the_socks_port_of_the_profile_that_opened_th
     let mut expected = before;
     expected.forwards.socks_port = Some(local);
     assert_eq!(after, expected);
+    assert!(
+        !remote_approved(dir.path(), (local, local)),
+        "a SOCKS forward approves no remote forward"
+    );
     // The forward goes on: saving is not closing.
     assert_eq!(app.session_forward_rows().len(), 1);
 }
@@ -829,6 +839,10 @@ async fn a_remote_forward_is_kept_as_both_ports_of_the_profile_and_saving_twice_
     assert_eq!(once.forwards.remote_bind_port, Some(REMOTE_PORT));
     assert_eq!(once.forwards.remote_local_port, Some(local));
     assert_eq!(once.forwards.socks_port, None);
+    assert!(
+        remote_approved(dir.path(), (REMOTE_PORT, local)),
+        "the user typed these ports and opened the forward: saving it allows the pair"
+    );
     app.update(Message::Forward(ForwardMessage::SaveToProfile { tab, id }));
     assert_eq!(saved(dir.path()), once, "the same forward saved again");
 }

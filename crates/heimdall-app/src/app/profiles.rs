@@ -352,14 +352,40 @@ impl App {
                 DraftProfile::Ssh(profile) => {
                     let steps = profile.post_connect.steps.clone();
                     let saved = profile.id.clone();
+                    let forward = profile.forwards.remote();
+                    // A remote forward written in the form is allowed by the one who wrote
+                    // it; one left as it was keeps what it had, or the lack of one, so that
+                    // opening an imported profile to rename it never allows it.
+                    let forward_written = store
+                        .ssh_profiles()
+                        .iter()
+                        .find(|existing| existing.id == saved)
+                        .is_none_or(|existing| draft.remote_forward_edited(existing.forwards));
                     let report = store.merge([profile]);
+                    if let Some((bind, local)) = forward.filter(|_| forward_written) {
+                        store.approve_remote_forward(&saved, bind, local);
+                    }
                     // A step that came from outside and whose text the user did not write or
                     // change keeps its mark: the sequence is approved, but that step still
                     // waits for an explicit Run (see `PostConnect::needs_approval`).
                     store.approve_post_connect(&saved, &steps);
                     report
                 }
-                DraftProfile::Rdp(profile) => store.merge_rdp([profile]),
+                DraftProfile::Rdp(profile) => {
+                    let saved = profile.id.clone();
+                    let forward = profile.forwards.remote();
+                    // As an SSH profile's: allowed by the one who wrote or changed it.
+                    let forward_written = store
+                        .rdp_profiles()
+                        .iter()
+                        .find(|existing| existing.id == saved)
+                        .is_none_or(|existing| draft.remote_forward_edited(existing.forwards));
+                    let report = store.merge_rdp([profile]);
+                    if let Some((bind, local)) = forward.filter(|_| forward_written) {
+                        store.approve_remote_forward(&saved, bind, local);
+                    }
+                    report
+                }
                 DraftProfile::Vnc(profile) => store.merge_vnc([profile]),
                 DraftProfile::WinRm(profile) => store.merge_winrm([profile]),
                 DraftProfile::Telnet(profile) => store.merge_telnet([profile]),
