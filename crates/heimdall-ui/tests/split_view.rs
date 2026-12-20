@@ -1156,3 +1156,258 @@ fn ctrl_enter_in_quick_connect_opens_the_session_as_a_split_of_the_tab_shown() {
     assert_eq!(shell.app().tabs.len(), 4);
     assert_eq!(shell.app().strip().len(), 3, "on the strip");
 }
+
+/// The window of the tests below: two panes of about the same width side by side.
+const CLIP_WINDOW: Size = Size::new(400.0, 100.0);
+
+/// Wide enough to run from the left pane well into the right one.
+const OVERFLOWING_WIDTH: f32 = 600.0;
+
+/// The colour the blocks below are filled with.
+const BLOCK: iced::Color = iced::Color::from_rgb(1.0, 0.0, 0.0);
+
+/// A filled block that takes the size it wants whatever room it is given, as a header too
+/// narrow for its buttons does. It publishes `pressed()` when pressed and `hovered()` when
+/// the pointer moves over it, and asks for the pointing hand over it.
+struct Overflowing;
+
+/// What the block publishes when it is pressed.
+fn pressed() -> Message {
+    Message::ShowSettings
+}
+
+/// What the block publishes when the pointer moves over it.
+fn hovered() -> Message {
+    Message::PaletteSubmit
+}
+
+/// The share of the window's width where a pointer is in the left pane.
+const LEFT_SHARE: f32 = 0.25;
+
+/// The share of the window's width where a pointer is in the right pane, under what the
+/// left pane's block overflows to.
+const RIGHT_SHARE: f32 = 0.75;
+
+/// A pointer in the left pane, near its start.
+const IN_LEFT: Point = Point::new(CLIP_WINDOW.width * LEFT_SHARE, ROW);
+
+/// A pointer in the right pane.
+const IN_RIGHT: Point = Point::new(CLIP_WINDOW.width * RIGHT_SHARE, ROW);
+
+/// A height inside the panes.
+const ROW: f32 = 20.0;
+
+impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Overflowing {
+    fn size(&self) -> Size<iced::Length> {
+        Size::new(iced::Length::Shrink, iced::Length::Shrink)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut iced::advanced::widget::Tree,
+        _renderer: &iced::Renderer,
+        _limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::Node::new(Size::new(OVERFLOWING_WIDTH, CLIP_WINDOW.height))
+    }
+
+    fn draw(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        renderer.fill_quad(
+            iced::advanced::renderer::Quad {
+                bounds: layout.bounds(),
+                ..iced::advanced::renderer::Quad::default()
+            },
+            BLOCK,
+        );
+    }
+
+    fn update(
+        &mut self,
+        _tree: &mut iced::advanced::widget::Tree,
+        event: &iced::Event,
+        layout: iced::advanced::Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        if !cursor.is_over(layout.bounds()) {
+            return;
+        }
+        match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(Button::Left)) => {
+                shell.publish(pressed());
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => shell.publish(hovered()),
+            _ => {}
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        if cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::None
+        }
+    }
+}
+
+impl From<Overflowing> for iced::Element<'_, Message> {
+    fn from(block: Overflowing) -> Self {
+        iced::Element::new(block)
+    }
+}
+
+/// Two panes side by side, the left holding `left`, the right nothing.
+fn two_panes(left: iced::Element<'_, Message>) -> iced::Element<'_, Message> {
+    let shape = split_view::Shape::Split {
+        axis: Axis::SideBySide,
+        ratio: DEFAULT_RATIO,
+        first: Box::new(split_view::Shape::Pane(0)),
+        second: Box::new(split_view::Shape::Pane(1)),
+    };
+    split_view::SplitView::new(shape, vec![left, iced::widget::space().into()]).into()
+}
+
+fn plain_settings() -> Settings {
+    Settings {
+        fonts: FONTS.iter().map(|face| (*face).into()).collect(),
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn a_pane_is_clipped_to_its_bounds_and_never_drawn_over_its_neighbour() {
+    let dir = tempfile::tempdir().expect("dir");
+    let theme = iced::Theme::Dark;
+    let picture = dir.path().join("pane.png");
+    // The reference: a block that fills its pane and no more. Written.
+    {
+        let fitting = iced::widget::container(iced::widget::space())
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .style(|_| iced::widget::container::Style::default().background(BLOCK));
+        let mut ui = common::simulator(plain_settings(), CLIP_WINDOW, two_panes(fitting.into()));
+        assert!(
+            ui.snapshot(&theme)
+                .expect("drawn")
+                .matches_image(&picture)
+                .expect("written"),
+            "the reference is written"
+        );
+    }
+    // A block wide enough to run into the right pane: drawn the same.
+    let mut ui = common::simulator(plain_settings(), CLIP_WINDOW, two_panes(Overflowing.into()));
+    assert!(
+        ui.snapshot(&theme)
+            .expect("drawn")
+            .matches_image(&picture)
+            .expect("compared"),
+        "what a pane cannot hold is cut at its edge"
+    );
+}
+
+/// The messages the left pane's block publishes when `events` happen with the pointer at
+/// `at` first. A view is spent by drawing it: each run has its own.
+fn block_messages(at: Point, events: impl IntoIterator<Item = iced::Event>) -> Vec<Message> {
+    let mut ui = common::simulator(plain_settings(), CLIP_WINDOW, two_panes(Overflowing.into()));
+    ui.point_at(at);
+    ui.simulate(events);
+    ui.into_messages().collect()
+}
+
+fn moved(to: Point) -> iced::Event {
+    iced::Event::Mouse(mouse::Event::CursorMoved { position: to })
+}
+
+fn has(messages: &[Message], expected: &Message) -> bool {
+    messages.iter().any(|m| same(m, expected))
+}
+
+#[test]
+fn a_press_in_the_right_pane_never_reaches_a_block_overflowing_from_the_left_one() {
+    let press = |at: Point| {
+        block_messages(
+            at,
+            [
+                moved(at),
+                iced::Event::Mouse(mouse::Event::ButtonPressed(Button::Left)),
+                iced::Event::Mouse(mouse::Event::ButtonReleased(Button::Left)),
+            ],
+        )
+    };
+    let inside = press(IN_LEFT);
+    assert!(
+        has(&inside, &pressed()),
+        "a press on the part inside its own pane is taken: {inside:?}"
+    );
+    let beside = press(IN_RIGHT);
+    assert!(
+        !has(&beside, &pressed()),
+        "a press in the pane beside is not the block's: {beside:?}"
+    );
+}
+
+#[test]
+fn the_pointer_over_the_pane_beside_never_hovers_a_block_overflowing_from_the_left_one() {
+    let inside = block_messages(IN_LEFT, [moved(IN_LEFT)]);
+    assert!(
+        has(&inside, &hovered()),
+        "the pointer over its own pane reaches it: {inside:?}"
+    );
+    let beside = block_messages(IN_RIGHT, [moved(IN_RIGHT)]);
+    assert!(
+        !has(&beside, &hovered()),
+        "the pointer in the pane beside does not: {beside:?}"
+    );
+}
+
+#[test]
+fn a_drag_begun_in_a_pane_goes_on_reaching_it_outside_its_region_until_let_go() {
+    let dragged = block_messages(
+        IN_LEFT,
+        [
+            moved(IN_LEFT),
+            iced::Event::Mouse(mouse::Event::ButtonPressed(Button::Left)),
+            moved(IN_RIGHT),
+        ],
+    );
+    // The block is under the pointer there, as drawn past the pane: it sees the drag.
+    assert_eq!(
+        dragged.iter().filter(|m| same(m, &hovered())).count(),
+        2,
+        "the move out of the pane is delivered: {dragged:?}"
+    );
+    let after = block_messages(
+        IN_LEFT,
+        [
+            moved(IN_LEFT),
+            iced::Event::Mouse(mouse::Event::ButtonPressed(Button::Left)),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(Button::Left)),
+            moved(IN_RIGHT),
+        ],
+    );
+    assert_eq!(
+        after.iter().filter(|m| same(m, &hovered())).count(),
+        1,
+        "once let go, the pane beside is the pane beside again: {after:?}"
+    );
+}
