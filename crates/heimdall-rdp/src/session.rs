@@ -214,6 +214,10 @@ const ULTIMATUM_LINE: &str = "the server sent an MCS Disconnect Provider Ultimat
 /// drive read (8 MiB) and the sound and device messages.
 const MAX_STATIC_CHANNEL_MESSAGE: usize = crate::MAX_IMAGE_BYTES + 1024 * 1024;
 
+// The limit holds the largest clipboard image and an 8 MiB drive read.
+const _: () = assert!(MAX_STATIC_CHANNEL_MESSAGE > crate::MAX_IMAGE_BYTES);
+const _: () = assert!(MAX_STATIC_CHANNEL_MESSAGE > 8 * 1024 * 1024);
+
 /// The number of pixels from `low` to `high`, both included; the whole range of `u16` does
 /// not overflow.
 fn extent(low: u16, high: u16) -> u16 {
@@ -2124,12 +2128,6 @@ mod tests {
         assert_eq!(super::extent(2, 9), 8);
         // A reversed rectangle is one pixel, never a wrap.
         assert_eq!(super::extent(9, 2), 1);
-    }
-
-    #[test]
-    fn a_static_channel_message_may_hold_the_largest_clipboard_image() {
-        assert!(super::MAX_STATIC_CHANNEL_MESSAGE > crate::MAX_IMAGE_BYTES);
-        assert!(super::MAX_STATIC_CHANNEL_MESSAGE > 8 * 1024 * 1024);
     }
 
     use ironrdp::cliprdr::backend::CliprdrBackend as _;

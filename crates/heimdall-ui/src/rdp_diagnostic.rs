@@ -94,14 +94,13 @@ pub fn of(error: &UiError, dropped: bool) -> Option<Details> {
             (reaching, None, Some(server_text(detail)))
         }
         UiError::Timeout => (reaching, None, None),
-        UiError::ConnectionLost => (Stage::Disconnect, None, None),
+        UiError::ConnectionLost | UiError::RdpRedirected => (Stage::Disconnect, None, None),
         UiError::SecurityRefused { detail, code } => {
             (Stage::Negotiation, code.map(hex), Some(server_text(detail)))
         }
         UiError::HostKeyChanged { target: None, .. }
         | UiError::PinnedCertificateInvalid { .. }
         | UiError::RdpServerNotAuthenticated => (Stage::Certificate, None, None),
-        UiError::RdpRedirected => (Stage::Disconnect, None, None),
         UiError::KnownHosts { detail } => (Stage::Certificate, None, Some(server_text(detail))),
         UiError::RdpRefused { status, .. } => (Stage::Authentication, status.map(hex), None),
         UiError::RdpEnded { ending, code } => (
