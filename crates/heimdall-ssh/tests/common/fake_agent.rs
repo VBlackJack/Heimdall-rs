@@ -30,6 +30,9 @@ use russh::keys::ssh_key::private::KeypairData;
 use russh::keys::{Certificate, HashAlg, PrivateKey};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
+/// Longest message the agent reads: a client asking for more is hanging up on it.
+const MAX_MESSAGE_BYTES: usize = 256 * 1024;
+
 /// `SSH_AGENT_FAILURE`.
 const FAILURE: u8 = 5;
 /// `SSH_AGENTC_REQUEST_IDENTITIES`.
@@ -92,6 +95,8 @@ pub struct SignRequest {
 
 struct State {
     entries: Vec<Entry>,
+    /// Answers every sign request with a failure, as an agent that cannot sign does.
+    refuse: bool,
     requests: Mutex<Vec<SignRequest>>,
 }
 
@@ -111,8 +116,18 @@ impl FakeAgent {
 
 /// Starts an agent in `dir` listing `entries` in this order.
 pub fn start(dir: &Path, entries: Vec<Entry>) -> FakeAgent {
+    start_with(dir, entries, false)
+}
+
+/// Starts an agent that lists `entries` and refuses to sign anything.
+pub fn start_refusing(dir: &Path, entries: Vec<Entry>) -> FakeAgent {
+    start_with(dir, entries, true)
+}
+
+fn start_with(dir: &Path, entries: Vec<Entry>, refuse: bool) -> FakeAgent {
     let state = Arc::new(State {
         entries,
+        refuse,
         requests: Mutex::new(Vec::new()),
     });
     let source = listen(dir, state.clone());
@@ -175,7 +190,13 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, state: Arc<Stat
         if stream.read_exact(&mut length).await.is_err() {
             return;
         }
-        let mut body = vec![0; usize::try_from(u32::from_be_bytes(length)).expect("length")];
+        let Ok(size) = usize::try_from(u32::from_be_bytes(length)) else {
+            return;
+        };
+        if size > MAX_MESSAGE_BYTES {
+            return;
+        }
+        let mut body = vec![0; size];
         if stream.read_exact(&mut body).await.is_err() {
             return;
         }
@@ -222,6 +243,9 @@ impl State {
             blob: blob.clone(),
             flags,
         });
+        if self.refuse {
+            return None;
+        }
         let entry = self.entries.iter().find(|entry| entry.blob() == blob)?;
         let hash = match flags {
             FLAG_RSA_SHA2_256 => Some(HashAlg::Sha256),

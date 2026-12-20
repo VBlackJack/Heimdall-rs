@@ -58,7 +58,7 @@ use russh::{Disconnect, MethodKind, MethodSet};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::{self, Agent, Held};
-use crate::certificate::{self, LocalSignError, LocalSigner};
+use crate::certificate::{self, AgentKeySigner, LocalSignError, LocalSigner};
 use crate::client::{ClientHandler, ServerMessage, ask};
 use crate::error::{AuthMethod, ConnectError};
 use crate::key_file::{KeyFile, KeyFileError};
@@ -409,7 +409,9 @@ impl<P: Prompter> Attempts<'_, P> {
         self.signed(result)
     }
 
-    /// Signs `cert` with agent `index`, which holds it or the key it certifies.
+    /// Signs `cert` with agent `index`. With `plain_key` the agent is asked to sign as that
+    /// key, which is what an agent holding only the key needs; without it, as the certificate,
+    /// which the agent must have listed itself.
     ///
     /// The hash is the one the server announced: the certificate is offered as
     /// `rsa-sha2-*-cert-v01`, never as `ssh-rsa-cert-v01` unless the server knows only that.
@@ -417,17 +419,33 @@ impl<P: Prompter> Attempts<'_, P> {
         &mut self,
         index: usize,
         cert: &Certificate,
+        plain_key: Option<&PublicKey>,
     ) -> Result<Signed, ConnectError> {
         let hash = self.hash_for_algorithm(&cert.algorithm());
         let Some(agent) = self.agents.get_mut(index) else {
             return Ok(Signed::Failed);
         };
         note(&mut self.tried, AuthMethod::Agent);
-        let result = self
-            .ctx
-            .handle
-            .authenticate_certificate_with(self.ctx.username, cert.clone(), hash, agent)
-            .await;
+        let result = match plain_key {
+            Some(key) => {
+                let mut signer = AgentKeySigner::new(agent, key.clone());
+                self.ctx
+                    .handle
+                    .authenticate_certificate_with(
+                        self.ctx.username,
+                        cert.clone(),
+                        hash,
+                        &mut signer,
+                    )
+                    .await
+            }
+            None => {
+                self.ctx
+                    .handle
+                    .authenticate_certificate_with(self.ctx.username, cert.clone(), hash, agent)
+                    .await
+            }
+        };
         self.signed(result)
     }
 
@@ -534,18 +552,22 @@ impl<P: Prompter> Attempts<'_, P> {
         let now = certificate::unix_now();
         let sibling =
             sibling.filter(|cert| certificate::assess(cert, public, user, now).is_offerable());
-        let (cert, signing_agent) = match sibling {
-            Some(cert) => (cert, self.agent_holding(public)),
-            None => match self.agent_certificate_for(public) {
-                Some((index, cert)) => (cert, Some(index)),
-                None => return Ok(None),
-            },
+        let listed = self.agent_certificate_for(public);
+        // The agent signs as the certificate only when it listed that very certificate;
+        // otherwise as the plain key it holds.
+        let (cert, signing_agent, plain_key) = match (sibling, listed) {
+            (Some(cert), Some((index, listed))) if certificate::same(&listed, &cert) => {
+                (cert, Some(index), None)
+            }
+            (Some(cert), _) => (cert, self.agent_holding(public), Some(public)),
+            (None, Some((index, listed))) => (listed, Some(index), None),
+            (None, None) => return Ok(None),
         };
         if !self.allows(MethodKind::PublicKey) {
             return Ok(None);
         }
         if let Some(index) = signing_agent {
-            match self.certificate_with_agent(index, &cert).await? {
+            match self.certificate_with_agent(index, &cert, plain_key).await? {
                 Signed::Failed => {}
                 signed => return Ok(Some(signed)),
             }
@@ -607,7 +629,7 @@ impl<P: Prompter> Attempts<'_, P> {
             }
             let signed = match held {
                 Held::Key(key) => self.with_agent(index, &key).await?,
-                Held::Certificate(cert) => self.certificate_with_agent(index, &cert).await?,
+                Held::Certificate(cert) => self.certificate_with_agent(index, &cert, None).await?,
             };
             if signed == Signed::Accepted {
                 return Ok(true);

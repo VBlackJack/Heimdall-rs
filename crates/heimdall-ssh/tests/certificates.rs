@@ -223,7 +223,7 @@ async fn an_rsa_certificate_is_offered_with_the_hash_the_server_announced() {
         key_algorithms: Some(vec![
             Algorithm::Ed25519,
             Algorithm::Rsa {
-                hash: Some(HashAlg::Sha256),
+                hash: Some(HashAlg::Sha512),
             },
         ]),
         ..trusting_ca(std::slice::from_ref(&public))
@@ -246,15 +246,15 @@ async fn an_rsa_certificate_is_offered_with_the_hash_the_server_announced() {
     assert_eq!(
         server.observed.lock().expect("observed").offered_algorithms,
         vec![Algorithm::Rsa {
-            hash: Some(HashAlg::Sha256)
+            hash: Some(HashAlg::Sha512)
         }],
-        "rsa-sha2-256-cert-v01, never ssh-rsa-cert-v01"
+        "rsa-sha2-512-cert-v01, never ssh-rsa-cert-v01"
     );
 }
 
 #[tokio::test]
 async fn the_certificate_is_offered_first_and_the_plain_key_after_it() {
-    let public = client_public_key("ed25519-openssh");
+    let public = client_public_key("ed25519-openssh-encrypted");
     // The server knows the key and no authority: the certificate is refused.
     let server = start(Spec {
         methods: vec![MethodKind::PublicKey],
@@ -263,22 +263,22 @@ async fn the_certificate_is_offered_first_and_the_plain_key_after_it() {
     })
     .await;
     let dir = tempfile::tempdir().expect("dir");
-    let key = install_key(dir.path(), "ed25519-openssh");
+    let key = install_key(dir.path(), "ed25519-openssh-encrypted");
     install_certificate(&key, &valid(&public));
 
-    let result = login(
-        server.port,
-        dir.path(),
-        Some(&key),
-        None,
-        &Arc::new(ScriptedPrompter::default()),
-    )
-    .await;
+    let prompter = Arc::new(ScriptedPrompter::passphrases(&[FIXTURE_PASSPHRASE]));
+
+    let result = login(server.port, dir.path(), Some(&key), None, &prompter).await;
     assert!(result.is_ok(), "{:?}", result.err());
     assert_eq!(
         attempts(&server),
         vec![cert_attempt(), key_attempt(&public)],
         "one certificate, one key: the key costs no more than two attempts"
+    );
+    assert_eq!(
+        prompter.asked(),
+        vec!["passphrase"],
+        "decrypted once for the certificate and the key"
     );
 }
 
@@ -703,7 +703,10 @@ async fn an_agent_holding_the_key_and_its_certificate_signs_the_certificate_with
     install_certificate(&key, &cert);
     let agent = fake_agent::start(
         dir.path(),
-        vec![Entry::key(private.clone()), Entry::certified(cert, private)],
+        vec![
+            Entry::key(private.clone()),
+            Entry::certified(cert.clone(), private),
+        ],
     );
     let prompter = Arc::new(ScriptedPrompter::default());
 
@@ -718,24 +721,54 @@ async fn an_agent_holding_the_key_and_its_certificate_signs_the_certificate_with
     assert!(result.is_ok(), "{:?}", result.err());
     assert_eq!(attempts(&server), vec![cert_attempt()]);
     assert!(prompter.asked().is_empty(), "asked {:?}", prompter.asked());
+    assert_eq!(
+        agent.sign_requests()[0].blob,
+        cert.to_bytes().expect("blob"),
+        "the agent listed this certificate: it signs as the certificate"
+    );
 }
 
 #[tokio::test]
-async fn an_agent_that_cannot_sign_the_certificate_leaves_it_to_the_key_asked_once() {
+async fn an_agent_holding_only_the_key_signs_the_sibling_certificate_as_that_key() {
     let private = fixture_private_key("ed25519-openssh-encrypted");
     let public = private.public_key().clone();
-    let server = start(Spec {
-        methods: vec![MethodKind::PublicKey],
-        authorized: vec![public.clone()],
-        trusted_user_ca: Some(ca_public()),
-        ..Spec::default()
-    })
-    .await;
+    let server = start(trusting_ca(std::slice::from_ref(&public))).await;
     let dir = tempfile::tempdir().expect("dir");
     let key = install_key(dir.path(), "ed25519-openssh-encrypted");
     install_certificate(&key, &valid(&public));
-    // It holds the key but not the certificate: it refuses to sign for the certificate.
+    // It holds the key and not the certificate: it would refuse to sign for the certificate.
     let agent = fake_agent::start(dir.path(), vec![Entry::key(private)]);
+    let prompter = Arc::new(ScriptedPrompter::default());
+
+    let result = login(
+        server.port,
+        dir.path(),
+        Some(&key),
+        Some(agent.source.clone()),
+        &prompter,
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(attempts(&server), vec![cert_attempt()]);
+    let requests = agent.sign_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].blob,
+        public.to_bytes().expect("blob"),
+        "the agent is asked to sign as the plain key"
+    );
+    assert!(prompter.asked().is_empty(), "asked {:?}", prompter.asked());
+}
+
+#[tokio::test]
+async fn an_agent_that_refuses_to_sign_leaves_the_certificate_to_the_key_asked_once() {
+    let private = fixture_private_key("ed25519-openssh-encrypted");
+    let public = private.public_key().clone();
+    let server = start(trusting_ca(std::slice::from_ref(&public))).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = install_key(dir.path(), "ed25519-openssh-encrypted");
+    install_certificate(&key, &valid(&public));
+    let agent = fake_agent::start_refusing(dir.path(), vec![Entry::key(private)]);
     let prompter = Arc::new(ScriptedPrompter::passphrases(&[FIXTURE_PASSPHRASE]));
 
     let result = login(
@@ -749,6 +782,62 @@ async fn an_agent_that_cannot_sign_the_certificate_leaves_it_to_the_key_asked_on
     assert!(result.is_ok(), "{:?}", result.err());
     assert_eq!(attempts(&server), vec![cert_attempt()]);
     assert_eq!(agent.sign_requests().len(), 1);
+    assert_eq!(prompter.asked(), vec!["passphrase"]);
+}
+
+#[tokio::test]
+async fn an_unencrypted_key_with_a_comment_held_by_the_agent_is_signed_by_it_without_a_prompt() {
+    let private = fixture_private_key("ed25519-openssh");
+    let public = client_public_key("ed25519-openssh");
+    let server = start(Spec {
+        methods: vec![MethodKind::PublicKey],
+        authorized: vec![public.clone()],
+        ..Spec::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = install_key(dir.path(), "ed25519-openssh");
+    let agent = fake_agent::start(dir.path(), vec![Entry::key(private)]);
+    let prompter = Arc::new(ScriptedPrompter::default());
+
+    let result = login(
+        server.port,
+        dir.path(),
+        Some(&key),
+        Some(agent.source.clone()),
+        &prompter,
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(agent.sign_requests().len(), 1);
+    assert!(prompter.asked().is_empty(), "asked {:?}", prompter.asked());
+}
+
+/// Rounds of the key derivation of the PEM key the test writes: few, the test is not about
+/// the cost.
+const PEM_ROUNDS: u32 = 1000;
+
+#[tokio::test]
+async fn a_pem_key_without_a_public_half_still_uses_its_sibling_certificate() {
+    let private = fixture_private_key("ed25519-openssh-encrypted");
+    let public = private.public_key().clone();
+    let server = start(trusting_ca(std::slice::from_ref(&public))).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = dir.path().join("id");
+    let file = std::fs::File::create(&key).expect("create");
+    russh::keys::encode_pkcs8_pem_encrypted(
+        &private,
+        FIXTURE_PASSPHRASE.as_bytes(),
+        PEM_ROUNDS,
+        file,
+    )
+    .expect("pem");
+    install_certificate(&key, &valid(&public));
+    let prompter = Arc::new(ScriptedPrompter::passphrases(&[FIXTURE_PASSPHRASE]));
+
+    let result = login(server.port, dir.path(), Some(&key), None, &prompter).await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(attempts(&server), vec![cert_attempt()]);
     assert_eq!(prompter.asked(), vec!["passphrase"]);
 }
 

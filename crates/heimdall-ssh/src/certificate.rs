@@ -33,14 +33,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use russh::Signer;
 use russh::keys::agent::AgentIdentity;
 use russh::keys::signature::Signer as _;
 use russh::keys::ssh_encoding::Encode as _;
 use russh::keys::ssh_key::certificate::CertType;
 use russh::keys::ssh_key::private::KeypairData;
 use russh::keys::{Certificate, HashAlg, PrivateKey, PublicKey};
+use russh::{AgentAuthError, Signer};
 use thiserror::Error;
+
+use crate::agent::Agent;
 
 /// Most bytes read from a certificate file: a certificate with a long list of principals and
 /// extensions stays well under it, and a file that is not one is not read to its end.
@@ -71,20 +73,34 @@ pub enum Status {
     KeyMismatch,
     /// It is a host certificate: no server accepts it to log a user in.
     NotUserCert,
-    /// Usable, but none of its principals is the user: the server decides, and a CA often
-    /// issues certificates whose principals differ from the account's name, so this is a hint
-    /// and never a reason not to offer it.
-    PrincipalHint,
 }
 
 impl Status {
     /// Whether a server could accept the certificate: worth offering.
     #[must_use]
     pub fn is_offerable(self) -> bool {
-        matches!(
-            self,
-            Self::Valid | Self::ExpiringSoon(_) | Self::PrincipalHint
-        )
+        matches!(self, Self::Valid | Self::ExpiringSoon(_))
+    }
+}
+
+/// What [`assess`] found: the certificate's standing, and whether the user is among its
+/// principals. The two are independent, so a certificate that is about to expire and does not
+/// name the user shows both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Assessment {
+    /// The certificate's standing.
+    pub status: Status,
+    /// None of its principals is the user: only a hint, since the server decides and a CA
+    /// often issues certificates whose principals differ from the account's name. It is
+    /// never a reason not to offer the certificate.
+    pub principal_hint: bool,
+}
+
+impl Assessment {
+    /// Whether a server could accept the certificate: worth offering.
+    #[must_use]
+    pub fn is_offerable(self) -> bool {
+        self.status.is_offerable()
     }
 }
 
@@ -96,7 +112,19 @@ impl Status {
 /// check, as are the principals: an empty list is a certificate no server accepts, an
 /// absent user only a hint.
 #[must_use]
-pub fn assess(cert: &Certificate, key: &PublicKey, user: &str, now: u64) -> Status {
+pub fn assess(cert: &Certificate, key: &PublicKey, user: &str, now: u64) -> Assessment {
+    let principal_hint = !cert
+        .valid_principals()
+        .iter()
+        .any(|principal| principal == user);
+    let status = standing(cert, key, now);
+    Assessment {
+        status,
+        principal_hint,
+    }
+}
+
+fn standing(cert: &Certificate, key: &PublicKey, now: u64) -> Status {
     if cert.cert_type() != CertType::User {
         return Status::NotUserCert;
     }
@@ -108,13 +136,6 @@ pub fn assess(cert: &Certificate, key: &PublicKey, user: &str, now: u64) -> Stat
     }
     if now >= cert.valid_before() {
         return Status::Expired;
-    }
-    if !cert
-        .valid_principals()
-        .iter()
-        .any(|principal| principal == user)
-    {
-        return Status::PrincipalHint;
     }
     let days_left = (cert.valid_before() - now).div_ceil(SECONDS_PER_DAY);
     if days_left <= EXPIRING_SOON_DAYS {
@@ -138,6 +159,11 @@ pub(crate) fn offerable_from_agent(cert: &Certificate, user: &str, now: u64) -> 
     assess(cert, &subject, user, now).is_offerable()
 }
 
+/// Whether two certificates are the same on the wire: the comment of a file is not.
+pub(crate) fn same(left: &Certificate, right: &Certificate) -> bool {
+    matches!((left.to_bytes(), right.to_bytes()), (Ok(left), Ok(right)) if left == right)
+}
+
 /// The place OpenSSH looks for the certificate of `key_path`: `<key>-cert.pub`.
 pub(crate) fn sibling(key_path: &Path) -> PathBuf {
     let mut name: OsString = key_path.as_os_str().to_owned();
@@ -149,6 +175,10 @@ pub(crate) fn sibling(key_path: &Path) -> PathBuf {
 /// [`MAX_CERTIFICATE_BYTES`] or it is not a certificate: a file beside a key is a convenience
 /// and never stops a connection.
 pub(crate) fn load(path: &Path) -> Option<Certificate> {
+    // A named pipe or a device would block the read: only a regular file is one.
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
     let mut text = String::new();
     let limit = u64::try_from(MAX_CERTIFICATE_BYTES).ok()?.checked_add(1)?;
     File::open(path)
@@ -214,6 +244,42 @@ impl Signer for LocalSigner {
     }
 }
 
+/// Signs a certificate authentication with the plain key an agent holds.
+///
+/// russh hands the signer the certificate as the identity, and an agent that holds only the
+/// key (OpenSSH's, `KeePassXC`, `1Password`, Pageant) refuses to sign for it. OpenSSH's client
+/// signs with the key's own identity, whatever it offers, and so does this.
+pub(crate) struct AgentKeySigner<'a> {
+    agent: &'a mut Agent,
+    key: PublicKey,
+}
+
+impl<'a> AgentKeySigner<'a> {
+    pub(crate) fn new(agent: &'a mut Agent, key: PublicKey) -> Self {
+        Self { agent, key }
+    }
+}
+
+impl Signer for AgentKeySigner<'_> {
+    type Error = AgentAuthError;
+
+    async fn auth_sign(
+        &mut self,
+        _identity: &AgentIdentity,
+        hash_alg: Option<HashAlg>,
+        to_sign: Vec<u8>,
+    ) -> Result<Vec<u8>, Self::Error> {
+        let identity = AgentIdentity::PublicKey {
+            key: self.key.clone(),
+            comment: String::new(),
+        };
+        Ok(self
+            .agent
+            .sign_request(&identity, hash_alg, to_sign)
+            .await?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -225,6 +291,10 @@ mod tests {
     use super::{
         EXPIRING_SOON_DAYS, MAX_CERTIFICATE_BYTES, SECONDS_PER_DAY, Status, assess, load, sibling,
     };
+
+    fn status_of(cert: &Certificate, key: &PublicKey, user: &str, now: u64) -> Status {
+        assess(cert, key, user, now).status
+    }
 
     const USER: &str = "alice";
     const NOW: u64 = 1_800_000_000;
@@ -262,16 +332,16 @@ mod tests {
     #[test]
     fn a_certificate_is_valid_from_its_first_second_and_expired_from_its_last() {
         let (cert, key) = user_cert(NOW, NOW + 100 * SECONDS_PER_DAY);
-        assert_eq!(assess(&cert, &key, USER, NOW), Status::Valid);
-        assert_eq!(assess(&cert, &key, USER, NOW - 1), Status::NotYetValid);
+        assert_eq!(status_of(&cert, &key, USER, NOW), Status::Valid);
+        assert_eq!(status_of(&cert, &key, USER, NOW - 1), Status::NotYetValid);
         let (cert, key) = user_cert(NOW - 100, NOW);
         assert_eq!(
-            assess(&cert, &key, USER, NOW),
+            status_of(&cert, &key, USER, NOW),
             Status::Expired,
             "valid_before is excluded"
         );
         assert_eq!(
-            assess(&cert, &key, USER, NOW - 1),
+            status_of(&cert, &key, USER, NOW - 1),
             Status::ExpiringSoon(1),
             "a started day counts"
         );
@@ -280,7 +350,7 @@ mod tests {
     #[test]
     fn a_certificate_without_an_end_never_expires() {
         let (cert, key) = user_cert(0, u64::MAX);
-        assert_eq!(assess(&cert, &key, USER, NOW), Status::Valid);
+        assert_eq!(status_of(&cert, &key, USER, NOW), Status::Valid);
     }
 
     #[test]
@@ -288,34 +358,38 @@ mod tests {
         let left = |days: u64| user_cert(0, NOW + days * SECONDS_PER_DAY);
         let (cert, key) = left(EXPIRING_SOON_DAYS);
         assert_eq!(
-            assess(&cert, &key, USER, NOW),
+            status_of(&cert, &key, USER, NOW),
             Status::ExpiringSoon(EXPIRING_SOON_DAYS)
         );
         let (cert, key) = left(EXPIRING_SOON_DAYS + 1);
-        assert_eq!(assess(&cert, &key, USER, NOW), Status::Valid);
+        assert_eq!(status_of(&cert, &key, USER, NOW), Status::Valid);
     }
 
     #[test]
     fn a_certificate_for_another_key_is_a_mismatch() {
         let (cert, _) = user_cert(0, u64::MAX);
         let other = private(2).public_key().clone();
-        assert_eq!(assess(&cert, &other, USER, NOW), Status::KeyMismatch);
+        assert_eq!(status_of(&cert, &other, USER, NOW), Status::KeyMismatch);
     }
 
     #[test]
     fn a_host_certificate_is_not_a_user_certificate() {
         let subject = private(1).public_key().clone();
         let cert = mint(&subject, CertType::Host, &["host.example"], 0, u64::MAX);
-        assert_eq!(assess(&cert, &subject, USER, NOW), Status::NotUserCert);
+        assert_eq!(status_of(&cert, &subject, USER, NOW), Status::NotUserCert);
     }
 
     #[test]
-    fn a_principal_other_than_the_user_is_a_hint_that_is_still_offered() {
+    fn a_principal_other_than_the_user_is_a_hint_that_does_not_hide_the_standing() {
         let subject = private(1).public_key().clone();
-        let cert = mint(&subject, CertType::User, &["bob"], 0, u64::MAX);
-        let status = assess(&cert, &subject, USER, NOW);
-        assert_eq!(status, Status::PrincipalHint);
-        assert!(status.is_offerable());
+        let soon = NOW + SECONDS_PER_DAY;
+        let cert = mint(&subject, CertType::User, &["bob"], 0, soon);
+        let found = assess(&cert, &subject, USER, NOW);
+        assert_eq!(found.status, Status::ExpiringSoon(1));
+        assert!(found.principal_hint);
+        assert!(found.is_offerable());
+        let named = assess(&user_cert(0, soon).0, &subject, USER, NOW);
+        assert!(!named.principal_hint);
         assert!(!Status::Expired.is_offerable());
         assert!(!Status::NotYetValid.is_offerable());
         assert!(!Status::KeyMismatch.is_offerable());
