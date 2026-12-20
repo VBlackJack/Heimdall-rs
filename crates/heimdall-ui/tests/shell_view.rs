@@ -28,7 +28,7 @@ use std::sync::Arc;
 use heimdall_app::tools::SidebarTab;
 use heimdall_app::{
     App, AppConfig, AttemptId, ConnectionEvent, Dialog, Message as AppMessage,
-    PostConnectConfirmation, QuestionId, QuestionKind, TabId, UiError,
+    PostConnectConfirmation, QuestionId, QuestionKind, RemoteForwardConfirmation, TabId, UiError,
 };
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
@@ -84,6 +84,7 @@ fn profile(id: &str, group: Option<&str>) -> SshProfile {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -1656,6 +1657,145 @@ fn the_tree_takes_the_keyboard_from_a_terminal_until_a_click_gives_it_back() {
 }
 
 #[test]
+fn a_forwards_field_takes_the_keyboard_from_the_terminal_until_a_click_gives_it_back() {
+    use heimdall_app::ForwardMessage;
+    use heimdall_app::session_forward::ForwardField;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    let (tab, attempt) = open(&mut core, "a");
+    core.update(AppMessage::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::Connected {
+            input: Arc::new(NullSink),
+        },
+    });
+    // The panel shown without a live connection: its fields are drawn all the same.
+    core.tabs
+        .iter_mut()
+        .find(|found| found.id == tab)
+        .expect("tab")
+        .forwards
+        .shown = true;
+    let mut shell = Shell::with_app(core);
+    let typed = |shell: &Shell| {
+        let mut ui = simulator(shell);
+        ui.typewrite("x");
+        ui.into_messages()
+            .filter(|message| matches!(message, Message::App(AppMessage::Key { tab: t, .. }) if *t == tab))
+            .count()
+    };
+    assert_eq!(typed(&shell), 1, "the terminal has it beside the panel");
+    // A press on a field of the panel, which takes the press itself, still says so.
+    {
+        let mut ui = simulator(&shell);
+        ui.click("Local port").expect("the panel");
+        let pressed = ui
+            .into_messages()
+            .any(|message| matches!(message, Message::ForwardsFocus(t) if t == tab));
+        assert!(pressed, "a press in the panel");
+    }
+    let _ = shell.update(Message::ForwardsFocus(tab));
+    assert_eq!(typed(&shell), 0, "the panel's field has it");
+    // What is typed in a field changes nothing of that.
+    let _ = shell.update(Message::App(AppMessage::Forward(ForwardMessage::Field {
+        tab,
+        field: ForwardField::LocalPort,
+        value: "18080".to_owned(),
+    })));
+    assert_eq!(typed(&shell), 0, "still the field's");
+    // A press in the terminal gives it back.
+    {
+        let mut ui = simulator(&shell);
+        ui.point_at(iced::Point::new(400.0, 300.0));
+        ui.simulate([
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)),
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                iced::mouse::Button::Left,
+            )),
+        ]);
+        assert!(
+            ui.into_messages()
+                .any(|message| matches!(message, Message::TerminalFocus)),
+            "a press in the terminal"
+        );
+    }
+    let _ = shell.update(Message::TerminalFocus);
+    assert_eq!(typed(&shell), 1, "given back");
+    // The tree and the panel take it from one another, and a panel press wins over the
+    // window's own press in the session when the tree had it.
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    assert_eq!(typed(&shell), 0, "the tree took it");
+    let _ = shell.update(Message::ForwardsFocus(tab));
+    let _ = shell.update(Message::ContentFocus);
+    assert_eq!(typed(&shell), 0, "the panel kept it");
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    let _ = shell.update(Message::ContentFocus);
+    assert_eq!(typed(&shell), 1, "the tree's click released the panel");
+    // Choosing the tab again gives it back as well.
+    let _ = shell.update(Message::ForwardsFocus(tab));
+    assert_eq!(typed(&shell), 0);
+    let _ = shell.update(Message::App(AppMessage::SelectTab(tab)));
+    assert_eq!(typed(&shell), 1, "the tab chosen again");
+}
+
+#[test]
+fn the_forwards_panel_asks_a_remote_forward_for_the_server_port_and_the_target_here() {
+    use heimdall_app::session_forward::ForwardMode;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    let (tab, attempt) = open(&mut core, "a");
+    core.update(AppMessage::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::Connected {
+            input: Arc::new(NullSink),
+        },
+    });
+    let forwards = &mut core
+        .tabs
+        .iter_mut()
+        .find(|found| found.id == tab)
+        .expect("tab")
+        .forwards;
+    forwards.shown = true;
+    let shell = Shell::with_app(core);
+    {
+        // A local forward: its host and port, no server port, the loopback note.
+        let mut ui = simulator(&shell);
+        ui.find("Remote host").expect("the local forward's host");
+        assert!(ui.find("Remote bind port").is_err());
+        assert!(ui.find("Local target port").is_err());
+        ui.find("Local listeners are restricted to loopback (127.0.0.1) for security.")
+            .expect("the loopback note");
+    }
+    let mut core = shell.into_app();
+    core.tabs
+        .iter_mut()
+        .find(|found| found.id == tab)
+        .expect("tab")
+        .forwards
+        .form
+        .mode = ForwardMode::Remote;
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    ui.find("Local target port").expect("the port here");
+    ui.find("Remote bind port").expect("the server's port");
+    ui.find(
+        "Heimdall asks the server to listen on 127.0.0.1 only. With GatewayPorts yes the server \
+         listens on every interface instead; clientspecified honours the loopback request.",
+    )
+    .expect("the GatewayPorts hint");
+    assert!(ui.find("Remote host").is_err(), "no host to reach");
+    assert!(
+        ui.find("Local listeners are restricted to loopback (127.0.0.1) for security.")
+            .is_err()
+    );
+}
+
+#[test]
 fn the_tree_keys_move_connect_rename_delete_and_edit_as_the_csharp_ones() {
     use heimdall_app::Dialog;
     use heimdall_app::files::FilesKey;
@@ -1733,6 +1873,77 @@ fn the_tree_keys_move_connect_rename_delete_and_edit_as_the_csharp_ones() {
     let _ = shell.update(Message::DialogKey { confirm: true });
     assert_eq!(shell.app().tabs.len(), 1);
     assert_eq!(shell.app().tabs[0].title, "server b");
+}
+
+#[test]
+fn enter_declines_a_profile_deletion_and_a_click_on_its_named_button_agrees() {
+    use heimdall_app::Dialog;
+    use heimdall_app::files::FilesKey;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = Shell::with_app(app(dir.path()));
+    let profiles = shell.app().profiles().len();
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    let _ = shell.update(Message::FilesKey(FilesKey::Delete));
+    assert!(matches!(
+        shell.app().dialog,
+        Some(Dialog::ConfirmDeleteProfile { .. })
+    ));
+    // The dialog names its act, and its default is the safe button.
+    simulator(&shell).find("Delete").expect("named button");
+    simulator(&shell).find("Cancel").expect("safe button");
+
+    let _ = shell.update(Message::DialogKey { confirm: true });
+    assert!(shell.app().dialog.is_none(), "Enter closed the question");
+    assert_eq!(
+        shell.app().profiles().len(),
+        profiles,
+        "and deleted nothing"
+    );
+
+    let _ = shell.update(Message::FilesKey(FilesKey::Delete));
+    let _ = shell.update(Message::App(AppMessage::ConfirmDialog));
+    assert_eq!(
+        shell.app().profiles().len(),
+        profiles - 1,
+        "the click agrees"
+    );
+}
+
+#[test]
+fn enter_declines_the_destructive_questions_and_leaves_the_others_as_they_were() {
+    use heimdall_app::Dialog;
+
+    let declining = [
+        Dialog::ConfirmDeleteMacro("m".to_owned()),
+        Dialog::ConfirmResetAllSettings,
+        Dialog::ConfirmResetRdpDefaults,
+        Dialog::ConfirmDeleteFolder {
+            path: "f".to_owned(),
+            name: "f".to_owned(),
+            count: 2,
+        },
+    ];
+    for dialog in declining {
+        assert!(dialog.declines_on_enter(), "{dialog:?}");
+        assert!(!dialog.confirms_on_enter(), "{dialog:?}");
+        let dir = tempfile::tempdir().expect("dir");
+        let mut core = app(dir.path());
+        core.dialog = Some(dialog);
+        let mut shell = Shell::with_app(core);
+        let _ = shell.update(Message::DialogKey { confirm: true });
+        assert!(shell.app().dialog.is_none(), "Enter closed it");
+    }
+    // Unchanged: leaving the window and the Hello enrolment keep their old Enter.
+    for dialog in [
+        Dialog::ConfirmExit {
+            live: 1,
+            unsaved: 0,
+        },
+        Dialog::ConfirmVaultHelloEnrolAgain,
+    ] {
+        assert!(!dialog.declines_on_enter(), "{dialog:?}");
+    }
 }
 
 #[test]
@@ -4012,6 +4223,7 @@ fn one_post_connect_command_is_said_in_the_singular() {
             name: "server a".to_owned(),
             commands: vec!["uptime".to_owned()],
             shared: false,
+            remote_forward: None,
         },
     )));
     let shell = Shell::with_app(core);
@@ -4021,6 +4233,55 @@ fn one_post_connect_command_is_said_in_the_singular() {
          continue if you trust this profile. Run it and remember this choice?",
     )
     .expect("the singular, chosen by the number");
+}
+
+#[test]
+fn a_remote_forward_is_asked_about_with_its_ports_and_answered_either_way() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    core.dialog = Some(Dialog::ConfirmRemoteForward(Box::new(
+        RemoteForwardConfirmation {
+            profile: profile("a", None),
+            name: "server a".to_owned(),
+            bind: 8022,
+            local: 9000,
+        },
+    )));
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    ui.find("Open remote forward?").expect("title");
+    ui.find(
+        "The profile \"server a\" is not trusted yet, for example because it comes from a file. \
+         It asks the server to open port 8022 and send every connection made to it to port 9000 \
+         on this computer. If you allow it, it does so now and at every later connection, \
+         without asking again.",
+    )
+    .expect("the ports");
+    ui.find("Allow and open").expect("yes");
+    ui.click("Connect without it").expect("no");
+    assert!(
+        ui.into_messages()
+            .any(|message| matches!(message, Message::App(AppMessage::SkipRemoteForward)))
+    );
+}
+
+#[test]
+fn the_remote_forward_is_one_more_row_of_the_post_connect_question() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    core.dialog = Some(Dialog::ConfirmPostConnect(Box::new(
+        PostConnectConfirmation {
+            profile: profile("a", None),
+            name: "server a".to_owned(),
+            commands: vec!["uptime".to_owned()],
+            shared: false,
+            remote_forward: Some((8022, 9000)),
+        },
+    )));
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    ui.find("Remote forward: server port 8022 to local port 9000")
+        .expect("the forward among the rows");
 }
 
 #[test]

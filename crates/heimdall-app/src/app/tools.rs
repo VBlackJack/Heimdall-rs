@@ -229,6 +229,24 @@ impl App {
         .filter(ToolContext::has_session)
     }
 
+    /// The SSH shells a tool can run commands on: tabs of a session of text, connected,
+    /// asking nothing, whose SSH connection is still open, in the order of the strip.
+    #[must_use]
+    pub fn ssh_shells(&self) -> Vec<crate::tools::SshShell> {
+        self.tabs
+            .iter()
+            .filter(|tab| super::broadcast::takes_input(tab))
+            .filter_map(|tab| {
+                let connection = tab.health.connection.as_ref()?.upgrade()?;
+                Some(crate::tools::SshShell {
+                    tab: tab.id,
+                    name: crate::text::server_text(&tab.title),
+                    connection,
+                })
+            })
+            .collect()
+    }
+
     /// The gateways a network tool can be routed through, as the C# "Route via" lists them.
     #[must_use]
     pub fn tool_gateways(&self) -> Vec<GatewayChoice> {

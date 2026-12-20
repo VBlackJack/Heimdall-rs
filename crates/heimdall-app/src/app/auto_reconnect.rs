@@ -211,6 +211,12 @@ impl App {
         {
             return self.reconnect_rdp(tab_id, None);
         }
+        // It never asks: a forward the user did not allow stops the attempts, and the
+        // Reconnect by hand asks.
+        if let Some(name) = self.reconnect_needs_remote_forward(tab_id) {
+            self.stop_for_remote_forward(tab_id, name);
+            return Vec::new();
+        }
         // A shell opens again in a new tab in the same place; the chain goes with it, and a
         // tab in the background stays there.
         let retry = self.tab(tab_id).and_then(|tab| tab.retry);

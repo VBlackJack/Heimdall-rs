@@ -26,12 +26,12 @@
 
 use heimdall_app::reachability::Verdict;
 use heimdall_app::{
-    GatewayBadge, Message as AppMessage, NO_FOLDER, ProfileKind, ProfileSummary, SavedCredentials,
-    SessionState, server_text,
+    GatewayBadge, Message as AppMessage, NO_FOLDER, ProfileKind, ProfileSummary, PropertiesEdit,
+    PropertiesEditMessage, PropertiesField, SavedCredentials, SessionState, server_text,
 };
 use heimdall_core::profile::{ProfileId, display_address};
 use iced::widget::{
-    Column, button, column, container, mouse_area, row, space, table, text, tooltip,
+    Column, button, column, container, mouse_area, row, space, table, text, text_input, tooltip,
 };
 use iced::{Alignment, Element, Length, Padding, Theme};
 
@@ -49,6 +49,10 @@ pub const MIN_HEIGHT: f32 = 120.0;
 /// The highest a kept height is taken, as the C# `MaxHeight`; the sidebar's height limits
 /// it further when it is laid out.
 pub const MAX_HEIGHT: f32 = 2000.0;
+/// Room between two fields of the short form.
+const FIELD_GAP: f32 = 8.0;
+/// Room between a field's label and its box.
+const FIELD_LABEL_GAP: f32 = 2.0;
 /// What the tree keeps of the sidebar whatever the panel asks for, as the C#
 /// `TreeMinHeight`.
 pub const TREE_MIN_HEIGHT: f32 = 120.0;
@@ -550,6 +554,8 @@ pub enum Shown {
         state: Option<SessionState>,
         /// It can be edited.
         editable: bool,
+        /// The short form open in the panel, as the C# "Edit here".
+        edit: Option<Box<PropertiesEdit>>,
     },
     /// A folder's or a selection's summary.
     Summary(Summary),
@@ -614,6 +620,7 @@ pub fn view<'a>(shown: Shown, height: f32) -> Element<'a, Message> {
             gateway_badge,
             state,
             editable,
+            edit,
         } => session(
             Facts {
                 profile: &profile,
@@ -624,6 +631,7 @@ pub fn view<'a>(shown: Shown, height: f32) -> Element<'a, Message> {
             },
             state,
             editable,
+            edit.as_deref(),
         ),
         Shown::Summary(summary) => summary_view(summary),
         Shown::Nothing => text(fl!("ui-properties-empty"))
@@ -652,8 +660,14 @@ fn session<'a>(
     facts: Facts<'_>,
     state: Option<SessionState>,
     editable: bool,
+    edit: Option<&PropertiesEdit>,
 ) -> Element<'a, Message> {
     let profile = facts.profile;
+    // The form takes the place of everything under the name, the summary included, as the C#
+    // hides the read-only summary while the form is open.
+    if let Some(edit) = edit {
+        return edit_form(&server_text(&profile.name), edit, state.is_some());
+    }
     let name = server_text(&profile.name);
     let id = profile.id.clone();
     let mut panel = Column::new()
@@ -678,10 +692,30 @@ fn session<'a>(
                     .style(styles::primary)
                     .padding(ACTION_PADDING)
                     .on_press(Message::App(AppMessage::ConnectProfile(id.clone()))),
-                button(text(fl!("ui-detail-edit")).size(font_size::CAPTION))
-                    .style(styles::secondary)
-                    .padding(ACTION_PADDING)
-                    .on_press_maybe(editable.then(|| Message::App(AppMessage::EditProfile(id)))),
+                styles::tip(
+                    button(text(fl!("ui-detail-edit")).size(font_size::CAPTION))
+                        .style(styles::secondary)
+                        .padding(ACTION_PADDING)
+                        .on_press_maybe(
+                            editable.then(|| Message::App(AppMessage::EditProfile(id.clone())))
+                        ),
+                    text(fl!("ui-properties-edit-full-tooltip")).size(font_size::CAPTION),
+                    tooltip::Position::Top,
+                )
+                .padding(styles::TOOLTIP_PADDING)
+                .style(styles::tooltip),
+                styles::tip(
+                    button(text(fl!("ui-properties-edit-here")).size(font_size::CAPTION))
+                        .style(styles::secondary)
+                        .padding(ACTION_PADDING)
+                        .on_press_maybe(editable.then(|| Message::App(
+                            AppMessage::PropertiesEdit(PropertiesEditMessage::Begin(id))
+                        ))),
+                    text(fl!("ui-properties-edit-here-tooltip")).size(font_size::CAPTION),
+                    tooltip::Position::Top,
+                )
+                .padding(styles::TOOLTIP_PADDING)
+                .style(styles::tooltip),
             ]
             .spacing(spacing::SM)
             .wrap(),
@@ -705,6 +739,135 @@ fn session<'a>(
         panel = panel.push(space().height(CARD_GAP)).push(card(&lines));
     }
     panel.width(Length::Fill).into()
+}
+
+/// The label of the port field, named for the protocol as the profile form names it.
+fn port_label(kind: ProfileKind) -> String {
+    match kind {
+        ProfileKind::Rdp => fl!("ui-profile-port-rdp"),
+        ProfileKind::Ssh | ProfileKind::Sftp => fl!("ui-profile-port-ssh"),
+        ProfileKind::WinRm => fl!("ui-profile-port-winrm"),
+        ProfileKind::Vnc => fl!("ui-profile-port-vnc"),
+        ProfileKind::Ftp => fl!("ui-profile-port-ftp"),
+        ProfileKind::Web => fl!("ui-profile-port-web"),
+        ProfileKind::Telnet | ProfileKind::Local | ProfileKind::Citrix | ProfileKind::Tool => {
+            fl!("ui-profile-port-telnet")
+        }
+    }
+}
+
+/// The short form of "Edit here": the name of the session, then its fields, each with its
+/// error under it, as the profile form words them; Save once something changed and every
+/// field passes, and Cancel. A session with an open tab says the change waits for the next
+/// connection.
+fn edit_form<'a>(name: &str, edit: &PropertiesEdit, open: bool) -> Element<'a, Message> {
+    let capabilities = edit.capabilities();
+    let field = |which: PropertiesField, label: String, placeholder: String| {
+        let input = text_input(&placeholder, edit.typed.get(which))
+            .size(font_size::BODY)
+            .on_input(move |value| {
+                Message::App(AppMessage::PropertiesEdit(PropertiesEditMessage::Field {
+                    field: which,
+                    value,
+                }))
+            })
+            // Always a submit: Enter belongs to the form even when it cannot save (the save
+            // message refuses on its own), so it never falls through to the window and
+            // connects the selection.
+            .on_submit(save_message());
+        let mut one = Column::new()
+            .push(text(label).size(font_size::CAPTION).style(text::secondary))
+            .push(input)
+            .spacing(FIELD_LABEL_GAP);
+        if edit.error_field() == Some(which)
+            && let Some(error) = edit.error
+        {
+            one = one.push(
+                text(crate::texts::draft_error(error))
+                    .size(font_size::CAPTION)
+                    .style(styles::error_text),
+            );
+        }
+        one
+    };
+    let mut form = Column::new()
+        .push(
+            crate::ellipsis::text(name.to_owned())
+                .size(font_size::BODY_LARGE)
+                .font(styles::SEMIBOLD)
+                .width(Length::Fill),
+        )
+        .spacing(FIELD_GAP)
+        .width(Length::Fill);
+    if open {
+        form = form.push(
+            text(fl!("ui-properties-edit-connected-note"))
+                .size(font_size::CAPTION)
+                .style(text::secondary),
+        );
+    }
+    form = form.push(field(
+        PropertiesField::Name,
+        fl!("ui-profile-field-name"),
+        String::new(),
+    ));
+    if capabilities.host {
+        form = form.push(field(
+            PropertiesField::Host,
+            fl!("ui-profile-field-host"),
+            fl!("ui-profile-host-placeholder"),
+        ));
+    }
+    if capabilities.port {
+        form = form.push(field(
+            PropertiesField::Port,
+            port_label(edit.kind),
+            String::new(),
+        ));
+    }
+    if capabilities.username {
+        form = form.push(field(
+            PropertiesField::Username,
+            fl!("ui-profile-field-username"),
+            fl!("ui-profile-optional"),
+        ));
+    }
+    form = form.push(field(
+        PropertiesField::Folder,
+        fl!("ui-profile-field-group"),
+        fl!("ui-profile-folder-placeholder"),
+    ));
+    // An error of a field this form does not carry (a gateway loop, a control character in
+    // a hidden text) is still said, or Save would stay off with no reason.
+    if let Some(error) = edit.error.filter(|_| edit.error_field().is_none()) {
+        form = form.push(
+            text(crate::texts::draft_error(error))
+                .size(font_size::CAPTION)
+                .style(styles::error_text),
+        );
+    }
+    form.push(
+        row![
+            button(text(fl!("ui-profile-save-button")).size(font_size::CAPTION))
+                .style(styles::primary)
+                .padding(ACTION_PADDING)
+                .on_press_maybe(edit.can_save().then(save_message)),
+            button(text(fl!("ui-dialog-cancel-button")).size(font_size::CAPTION))
+                .style(styles::secondary)
+                .padding(ACTION_PADDING)
+                .on_press(Message::App(AppMessage::PropertiesEdit(
+                    PropertiesEditMessage::Cancel
+                ))),
+        ]
+        .spacing(spacing::SM)
+        .wrap(),
+    )
+    .into()
+}
+
+/// What Save sends.
+fn save_message() -> Message {
+    Message::App(AppMessage::PropertiesEdit(PropertiesEditMessage::Save))
 }
 
 /// The address a session connects to, a value that copies itself at a click, as the C#

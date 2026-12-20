@@ -624,3 +624,42 @@ fn the_gateways_are_not_rows_and_are_reconciled_only_when_a_profile_is_written()
         "kept naming it, as since #321"
     );
 }
+
+#[test]
+fn a_file_that_reuses_an_id_inherits_no_remote_forward_approval() {
+    let dir = tempfile::tempdir().expect("dir");
+    let forwards = r#","remoteBindPort":8022,"remoteLocalPort":9000"#;
+    let ssh = format!(
+        r#"{{"id":"a1","displayName":"Web","remoteServer":"web.lab","connectionType":"SSH"{forwards}}}"#
+    );
+    let rdp = format!(
+        r#"{{"id":"b1","displayName":"Desk","remoteServer":"desk.lab","connectionType":"RDP"{forwards}}}"#
+    );
+    seed(dir.path(), &[ssh.clone(), rdp.clone()], |store| {
+        assert!(store.approve_remote_forward(&ProfileId::new("a1"), 8022, 9000));
+        assert!(store.approve_remote_forward(&ProfileId::new("b1"), 8022, 9000));
+    });
+    let mut app = app(dir.path());
+    read(&mut app, &document(&[ssh, rdp]));
+    for row in 0..2 {
+        message(
+            &mut app,
+            ProfileImportMessage::Conflict(row, Conflict::Replace),
+        );
+    }
+    app.update(Message::ConfirmDialog);
+    assert_eq!(done(&app).actions.map(|actions| actions.replaced), Some(2));
+    let store = saved(dir.path());
+    for id in ["a1", "b1"] {
+        let id = ProfileId::new(id);
+        assert!(
+            !store.remote_forward_approved(&id, (8022, 9000)),
+            "{id}: the file's profile arrives unapproved"
+        );
+    }
+    assert_eq!(
+        store.ssh_profiles()[0].forwards.remote(),
+        Some((8022, 9000)),
+        "the forward itself is imported"
+    );
+}

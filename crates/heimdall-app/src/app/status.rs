@@ -143,6 +143,36 @@ pub enum Notice {
     },
     /// Every tunnel was closed.
     AllTunnelsClosed,
+    /// The tunnel on this local port is open again after its gateway connection dropped.
+    TunnelReconnected(u16),
+    /// The tunnel on this local port will not open again by itself: the reason, or none
+    /// when every attempt failed.
+    TunnelReconnectStopped {
+        /// Local port.
+        port: u16,
+        /// Why.
+        reason: crate::tunnel::ReconnectStop,
+    },
+    /// A forward of a session listens on this local port, as the C# `HotForwardStatusAdded`.
+    SessionForwardOpened(u16),
+    /// A forward of a session on this local port was closed, as the C# `HotForwardStatusRemoved`.
+    SessionForwardClosed(u16),
+    /// The remote forward of the profile of this name was not opened: the user did not allow
+    /// it, as the C# `StatusRemoteForwardDeclined`.
+    RemoteForwardDeclined(String),
+    /// The auto-reconnect of the profile of this name stopped: its remote forward needs the
+    /// user's confirmation, which only a Reconnect by hand asks for, as the C#
+    /// `StatusSessionReconnectNeedsRemoteForwardConfirm`.
+    ReconnectNeedsRemoteForward(String),
+    /// Forwards the profile carries could not be opened over a connection, one notice for all
+    /// of them, as the C# `StatusSshPortForwardFailed`; the connection stays up.
+    ProfileForwardFailed(Vec<crate::session_forward::ProfileForwardFailure>),
+    /// A forward of a session was kept as the saved profile's own, as the C#
+    /// `StatusHotForwardSavedToProfile`: the profile's name, or its host.
+    SessionForwardSaved(String),
+    /// The forward cannot be kept in a profile, as the C# `StatusTunnelPromoteUnsupported`:
+    /// the session was not opened from a saved profile, or the profile has no field for it.
+    SessionForwardSaveUnavailable,
     /// A size typed in "Custom resolution" was not one.
     ResolutionInvalid,
     /// The session's size was kept as its profile's own.
@@ -334,8 +364,25 @@ pub enum Notice {
         /// The folder.
         folder: Option<String>,
     },
+    /// The sessions of a folder were put back in alphabetical order, none for no folder, as
+    /// the C# `StatusFolderSortedAlphabetically`.
+    FolderSorted(Option<String>),
+    /// The properties panel's form was dropped with changes typed in it, because the
+    /// selection moved off its session; the session's name.
+    PropertiesEditDiscarded(String),
+    /// The properties panel's form was not saved: its session's protocol changed since the
+    /// edit began; the session's name, as the C# `PropertiesEditProtocolChanged`.
+    PropertiesEditProtocolChanged(String),
+    /// The form's typed changes were dropped because they were not valid when the selection
+    /// moved off its session; the session's name, as the C# `PropertiesEditDiscardedInvalid`.
+    PropertiesEditDiscardedInvalid(String),
+    /// The form's typed changes were dropped because their session is gone or is not one the
+    /// form edits, as the C# `ErrorServerNotFound` says.
+    PropertiesEditSessionGone,
     /// The last change of the tree's organization was undone.
     MoveUndone,
+    /// The last "Sort A to Z" of a folder was undone.
+    SortUndone,
     /// The last change could not be undone: what it changed has changed since.
     UndoConflict,
     /// No move made by a drop is there to undo.
@@ -405,6 +452,8 @@ pub enum Notice {
     TranscriptStopped,
     /// A transcript could not be written, for this reason, and stopped.
     TranscriptFailed(String),
+    /// Something about a `.cast` recording.
+    Cast(super::CastNotice),
     /// The server's folder at this path was bookmarked.
     Bookmarked(String),
     /// This folder of the server was taken off the bookmarks.

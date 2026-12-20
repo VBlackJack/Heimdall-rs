@@ -29,6 +29,7 @@
 #![allow(clippy::all, clippy::pedantic)]
 
 mod arp_monitor_tool;
+mod authorized_keys_tool;
 mod banner_tool;
 mod base64_tool;
 pub mod catalog;
@@ -85,11 +86,13 @@ mod snmp_walker_tool;
 mod ssh_config_tool;
 mod sshaudit_tool;
 mod sshkey_tool;
+mod sshserveraudit_tool;
 mod subnet_tool;
 mod system_tables;
 mod tcp_ping_tool;
 mod tcp_traceroute_tool;
 mod text_case_tool;
+mod tls_probe;
 mod tlsaudit_tool;
 mod totp_tool;
 mod ulid_tool;
@@ -106,12 +109,14 @@ use heimdall_app::tool_route::RouteSupport;
 use heimdall_app::tools::{ToolCategory, ToolGroup, ToolId};
 use heimdall_app::{App, TabId};
 use heimdall_core::tools::hash_computer::HashAlgorithm;
+use heimdall_core::tools::password_presets::PresetsSeal;
 use iced::advanced::text::highlighter::PlainText;
 use iced::widget::text_editor::{self, Action, Content};
 use iced::widget::{Column, button, column, container, row, scrollable, text, tooltip};
 use iced::{Color, Element, Length, Subscription, Task, Theme, window};
 
 pub use arp_monitor_tool::ArpMonitorMessage;
+pub use authorized_keys_tool::AuthorizedKeysMessage;
 pub use banner_tool::BannerMessage;
 pub use base64_tool::Base64Message;
 pub use cert_inspector_tool::CertInspectorMessage;
@@ -163,6 +168,7 @@ pub use sshaudit_tool::{
     LoadedFile as SshAuditLoadedFile, Outcome as SshAuditOutcome, SshAuditMessage,
 };
 pub use sshkey_tool::{AlgorithmChoice, SshCopy, SshKeyMessage, SshSave};
+pub use sshserveraudit_tool::{ProbeFailure as SshServerAuditFailure, SshServerAuditMessage};
 pub use subnet_tool::{SubnetField, SubnetMessage};
 pub use tcp_ping_tool::TcpPingMessage;
 pub use tcp_traceroute_tool::TcpTracerouteMessage;
@@ -185,6 +191,11 @@ use crate::tokens::{font_size, spacing};
 /// How long a copy button shows its check mark, as the C# `CopyFeedbackHelper`'s
 /// `FeedbackDuration`.
 const COPY_FEEDBACK: Duration = Duration::from_secs(1);
+
+/// How long a secret copied by a tool's button stays on the clipboard, as the C# private key
+/// copies (`SecretClipboardGuard`, v2026.111101): cleared then, when the tool closes and when
+/// the application exits, only while the clipboard still holds it.
+const SECRET_CLEAR_AFTER: Duration = Duration::from_secs(30);
 
 /// What a copy button shows meanwhile, as the C# check mark.
 const CHECK_MARK: &str = "\u{2713}";
@@ -284,6 +295,8 @@ pub fn label(tool: ToolId) -> String {
         ToolId::Crontab => fl!("ui-tool-crontab-name"),
         ToolId::SshConfig => fl!("ui-tool-sshconfig-name"),
         ToolId::SshAudit => fl!("ui-tool-sshaudit-name"),
+        ToolId::AuthorizedKeys => fl!("ui-tool-authkeys-name"),
+        ToolId::SshServerAudit => fl!("ui-tool-sshserveraudit-name"),
         ToolId::TlsAudit => fl!("ui-tool-tlsaudit-name"),
         ToolId::DnsSec => fl!("ui-tool-dnssec-name"),
         ToolId::DefaultCreds => fl!("ui-tool-defaultcreds-name"),
@@ -348,6 +361,8 @@ pub fn description(tool: ToolId) -> String {
         ToolId::Crontab => fl!("ui-tool-crontab-description"),
         ToolId::SshConfig => fl!("ui-tool-sshconfig-description"),
         ToolId::SshAudit => fl!("ui-tool-sshaudit-description"),
+        ToolId::AuthorizedKeys => fl!("ui-tool-authkeys-description"),
+        ToolId::SshServerAudit => fl!("ui-tool-sshserveraudit-description"),
         ToolId::TlsAudit => fl!("ui-tool-tlsaudit-description"),
         ToolId::DnsSec => fl!("ui-tool-dnssec-description"),
         ToolId::DefaultCreds => fl!("ui-tool-defaultcreds-description"),
@@ -412,6 +427,8 @@ pub const fn icon(tool: ToolId) -> Icon {
         ToolId::Crontab => Icon::ToolCrontab,
         ToolId::SshConfig => Icon::ToolSshConfig,
         ToolId::SshAudit => Icon::ToolSshAudit,
+        ToolId::AuthorizedKeys => Icon::ToolSshKeyGenerator,
+        ToolId::SshServerAudit => Icon::ToolSshAudit,
         ToolId::TlsAudit => Icon::ToolTlsAudit,
         ToolId::DnsSec => Icon::ToolDnsSec,
         ToolId::DefaultCreds => Icon::ToolDefaultCreds,
@@ -478,7 +495,19 @@ pub fn sidebar_matches(tool: ToolId, filter: &str) -> bool {
         return true;
     }
     let searchable = format!("{} {}", label(tool), tool.prefixes().join(" ")).to_lowercase();
-    searchable.contains(&filter)
+    text_finds(&searchable, &filter)
+}
+
+/// Whether the lower-cased `filter` finds the lower-cased `searchable` text: it is held as
+/// typed, or each typed word starts a word of the text, so that "mot de passe" finds "Mots de
+/// passe" (a plural or a longer form must not hide the tool).
+fn text_finds(searchable: &str, filter: &str) -> bool {
+    searchable.contains(filter)
+        || filter.split_whitespace().all(|typed| {
+            searchable
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|word| word.starts_with(typed))
+        })
 }
 
 /// Whether the Tools page's search `search` finds `tool`, as the C#
@@ -497,7 +526,7 @@ pub fn page_matches(tool: ToolId, search: &str) -> bool {
         description(tool)
     )
     .to_lowercase();
-    searchable.contains(&search)
+    text_finds(&searchable, &search)
 }
 
 /// A copy button of a tool, by what it copies.
@@ -583,6 +612,14 @@ pub enum CopySlot {
     SshConfigOutput,
     /// The SSH key auditor's fingerprint.
     SshAuditFingerprint,
+    /// The SSH server audit's report text.
+    SshServerAuditReport,
+    /// The SSH server audit's `sshd_config` drop-in.
+    SshServerAuditDropIn,
+    /// The SSH server audit's HTML report.
+    SshServerAuditHtml,
+    /// The SSH server audit's CSV report.
+    SshServerAuditCsv,
     /// The TLS auditor's report text.
     TlsAuditReport,
     /// The DNS security checker's report text.
@@ -717,6 +754,8 @@ pub enum ToolMessage {
     /// The write number `.1` of the secret of the button of `.0` ended: on the clipboard
     /// (`.2`) or not.
     SecretCopied(CopySlot, u64, bool),
+    /// The secret of write number `.0` has been on the clipboard for [`SECRET_CLEAR_AFTER`].
+    SecretClear(u64),
     /// The hash generator's.
     Hash(HashMessage),
     /// The HMAC generator's.
@@ -765,6 +804,10 @@ pub enum ToolMessage {
     SshConfig(SshConfigMessage),
     /// The SSH key auditor's.
     SshAudit(SshAuditMessage),
+    /// The remote authorized_keys manager's.
+    AuthorizedKeys(AuthorizedKeysMessage),
+    /// The SSH server audit's.
+    SshServerAudit(SshServerAuditMessage),
     /// The TLS auditor's.
     TlsAudit(TlsAuditMessage),
     /// The DNS security checker's.
@@ -892,6 +935,8 @@ enum Pane {
     Crontab(crontab_tool::CrontabPane),
     SshConfig(ssh_config_tool::SshConfigPane),
     SshAudit(Box<sshaudit_tool::SshAuditPane>),
+    AuthorizedKeys(Box<authorized_keys_tool::AuthorizedKeysPane>),
+    SshServerAudit(Box<sshserveraudit_tool::SshServerAuditPane>),
     TlsAudit(Box<tlsaudit_tool::TlsAuditPane>),
     DnsSec(Box<dnssec_tool::DnsSecPane>),
     Cve(Box<cve_tool::CvePane>),
@@ -945,16 +990,28 @@ pub struct ToolPane {
     secret_seq: u64,
     /// The password of that write, when its clipboard countdown is to start once written.
     secret_pending: Option<zeroize::Zeroizing<String>>,
+    /// The secret of a tool's button, waiting for its write's answer to start its clear.
+    timed_pending: Option<zeroize::Zeroizing<String>>,
+    /// The secret on the clipboard owed a clear, with the number of the write that put it.
+    timed_held: Option<(u64, zeroize::Zeroizing<String>)>,
 }
 
 impl ToolPane {
     /// A new tab's state for `tool`, as the C# view's `Initialize`; what a tool keeps lives
     /// beside the profiles file `profiles_file`.
+    #[cfg(test)]
     fn new(tool: ToolId, profiles_file: Option<&std::path::Path>) -> Self {
+        Self::with_seal(tool, profiles_file, PresetsSeal::Plain)
+    }
+
+    /// [`Self::new`], the Password Generator's presets kept as `seal` says: sealed with the
+    /// vault's key while a master password is set.
+    fn with_seal(tool: ToolId, profiles_file: Option<&std::path::Path>, seal: PresetsSeal) -> Self {
         let pane = match tool {
-            ToolId::Password => {
-                Pane::Password(Box::new(password_tool::PasswordPane::new(profiles_file)))
-            }
+            ToolId::Password => Pane::Password(Box::new(password_tool::PasswordPane::with_seal(
+                profiles_file,
+                seal,
+            ))),
             ToolId::SshKey => Pane::SshKey(Box::new(sshkey_tool::SshKeyPane::new())),
             ToolId::CertGen => Pane::CertGen(Box::default()),
             ToolId::PwdAudit => Pane::PwdAudit(pwdaudit_tool::PwdAuditPane::default()),
@@ -980,6 +1037,8 @@ impl ToolPane {
             ToolId::Crontab => Pane::Crontab(crontab_tool::CrontabPane::new()),
             ToolId::SshConfig => Pane::SshConfig(ssh_config_tool::SshConfigPane::default()),
             ToolId::SshAudit => Pane::SshAudit(Box::default()),
+            ToolId::AuthorizedKeys => Pane::AuthorizedKeys(Box::default()),
+            ToolId::SshServerAudit => Pane::SshServerAudit(Box::default()),
             ToolId::TlsAudit => Pane::TlsAudit(Box::default()),
             ToolId::DnsSec => Pane::DnsSec(Box::default()),
             ToolId::DefaultCreds => Pane::DefaultCreds(Box::default()),
@@ -1029,6 +1088,8 @@ impl ToolPane {
             copy_failed: false,
             secret_seq: 0,
             secret_pending: None,
+            timed_pending: None,
+            timed_held: None,
         }
     }
 
@@ -1060,7 +1121,10 @@ impl ToolPane {
             return Task::none();
         }
         if slot.is_secret() {
-            return self.copy_secret(tab, slot, content, false);
+            let owed = zeroize::Zeroizing::new(content.clone());
+            let task = self.copy_secret(tab, slot, content, false);
+            self.timed_pending = Some(owed);
+            return task;
         }
         Task::batch([iced::clipboard::write(content), self.check_mark(tab, slot)])
     }
@@ -1083,6 +1147,7 @@ impl ToolPane {
             return Task::none();
         }
         self.copy_failed = false;
+        self.timed_pending = None;
         self.secret_seq += 1;
         let seq = self.secret_seq;
         self.secret_pending = auto_clear.then(|| zeroize::Zeroizing::new(content.clone()));
@@ -1105,9 +1170,17 @@ impl ToolPane {
             return (Task::none(), None);
         }
         let pending = self.secret_pending.take();
+        let timed = self.timed_pending.take();
         self.copy_failed = !written;
         if written {
-            (self.check_mark(tab, slot), pending)
+            let mut tasks = vec![self.check_mark(tab, slot)];
+            if let Some(secret) = timed {
+                self.timed_held = Some((seq, secret));
+                tasks.push(Task::perform(wait(SECRET_CLEAR_AFTER), move |()| {
+                    Message::Tool(tab, ToolMessage::SecretClear(seq))
+                }));
+            }
+            (Task::batch(tasks), pending)
         } else {
             if self.copied.is_some_and(|(shown, _)| shown == slot) {
                 self.copied = None;
@@ -1177,6 +1250,9 @@ pub struct ToolPanes {
     /// What the tool tabs just made were told of their context left to run, and what the
     /// tabs just closed left to finish.
     prefilled: Vec<Task<Message>>,
+    /// Where the vault stood when the panes were last told how their presets are kept: the
+    /// key is derived again only when it moves.
+    vault_seen: Option<heimdall_app::VaultStatus>,
 }
 
 impl ToolPanes {
@@ -1198,6 +1274,10 @@ impl ToolPanes {
                     Pane::Notes(pane) => pane.closing(),
                     _ => {}
                 }
+                if let Some((_, secret)) = state.timed_held.take() {
+                    self.prefilled
+                        .push(password_tool::clear_if_still_held(secret));
+                }
             }
             open
         });
@@ -1208,8 +1288,10 @@ impl ToolPanes {
             if self.panes.contains_key(&tab.id) {
                 continue;
             }
-            self.panes
-                .insert(tab.id, ToolPane::new(tool, Some(app.profiles_file())));
+            self.panes.insert(
+                tab.id,
+                ToolPane::with_seal(tool, Some(app.profiles_file()), app.presets_seal()),
+            );
             self.opening.push(tab.id);
             // What it opened on, as the C# view's `Initialize` reads its `ToolContext`: told
             // as typed, so it is checked as typed.
@@ -1218,11 +1300,34 @@ impl ToolPanes {
                 self.prefilled.push(task);
             }
         }
+        // The vault locked, unlocked, created or removed since: the presets file is kept as
+        // it says now. Only then is the key derived again.
+        let vault = app.vault_status();
+        if self.vault_seen.replace(vault) != Some(vault) {
+            for state in self.panes.values_mut() {
+                if let Pane::Password(pane) = &mut state.pane {
+                    pane.set_seal(app.presets_seal());
+                }
+            }
+        }
         // The gateways a network tool can be routed through, as the core lists them now.
         let gateways = app.tool_gateways();
         for state in self.panes.values_mut() {
             if state.tool.route_support() != RouteSupport::NotOffered {
                 state.route.set_gateways(gateways.clone());
+            }
+        }
+        // The SSH sessions the authorized_keys manager can work on, as the core offers them
+        // now; the first time, the session the tool was opened from is chosen and read.
+        let shells = app.ssh_shells();
+        for (tab, state) in &mut self.panes {
+            if let Pane::AuthorizedKeys(pane) = &mut state.pane {
+                let preferred = app
+                    .tab(*tab)
+                    .and_then(|found| found.tool_context().session_tab);
+                if let Some(task) = pane.set_shells(*tab, shells.clone(), preferred) {
+                    self.prefilled.push(task);
+                }
             }
         }
         // Whether the TLS Auditor may be opened from a legacy certificate's warning.
@@ -1314,10 +1419,15 @@ impl ToolPanes {
     fn secrets_owed(&mut self) -> Vec<zeroize::Zeroizing<String>> {
         self.panes
             .values_mut()
-            .filter_map(|state| match &mut state.pane {
-                Pane::Password(pane) => pane.closing(),
-                _ => None,
+            .flat_map(|state| {
+                let password = match &mut state.pane {
+                    Pane::Password(pane) => pane.closing(),
+                    _ => None,
+                };
+                let copied = state.timed_held.take().map(|(_, secret)| secret);
+                [password, copied]
             })
+            .flatten()
             .collect()
     }
 
@@ -1469,6 +1579,12 @@ impl ToolPanes {
                     _ => shown,
                 };
             }
+            (ToolMessage::SecretClear(seq), _) => {
+                // A newer copy owns the clipboard now: its own timer clears it.
+                if let Some((_, secret)) = state.timed_held.take_if(|(held, _)| *held == seq) {
+                    return password_tool::clear_if_still_held(secret);
+                }
+            }
             (ToolMessage::CopyShown(copy), _) => {
                 if state.copied.is_some_and(|(_, shown)| shown == copy) {
                     state.copied = None;
@@ -1579,6 +1695,16 @@ impl ToolPanes {
                     sshaudit_tool::Outcome::Copy(slot, content) => state.copy(tab, slot, content),
                     sshaudit_tool::Outcome::Task(task) => task,
                     sshaudit_tool::Outcome::None => Task::none(),
+                };
+            }
+            (ToolMessage::SshServerAudit(message), Pane::SshServerAudit(pane)) => {
+                return match pane.update(message, tab) {
+                    sshserveraudit_tool::Outcome::Copy(slot, content) => {
+                        state.copy(tab, slot, content)
+                    }
+                    sshserveraudit_tool::Outcome::Task(task) => task,
+                    sshserveraudit_tool::Outcome::Save(export) => state.export(tab, export, main),
+                    sshserveraudit_tool::Outcome::None => Task::none(),
                 };
             }
             (ToolMessage::TlsAudit(message), Pane::TlsAudit(pane)) => {
@@ -1786,6 +1912,9 @@ impl ToolPanes {
                     hosts_editor_tool::Outcome::None => Task::none(),
                 };
             }
+            (ToolMessage::AuthorizedKeys(message), Pane::AuthorizedKeys(pane)) => {
+                return pane.update(tab, message);
+            }
             (ToolMessage::Services(message), Pane::Services(pane)) => {
                 return match pane.update(tab, message) {
                     service_status_tool::Outcome::Copy(slot, content) => {
@@ -1980,6 +2109,11 @@ pub fn view<'a>(
             fl!("ui-tool-sshconfig-help"),
         ),
         ToolId::SshAudit => (fl!("ui-tool-sshaudit-title"), fl!("ui-tool-sshaudit-help")),
+        ToolId::AuthorizedKeys => (fl!("ui-tool-authkeys-title"), fl!("ui-tool-authkeys-help")),
+        ToolId::SshServerAudit => (
+            fl!("ui-tool-sshserveraudit-title"),
+            fl!("ui-tool-sshserveraudit-help"),
+        ),
         ToolId::TlsAudit => (fl!("ui-tool-tlsaudit-title"), fl!("ui-tool-tlsaudit-help")),
         ToolId::DnsSec => (fl!("ui-tool-dnssec-title"), fl!("ui-tool-dnssec-help")),
         ToolId::DefaultCreds => (
@@ -2063,6 +2197,8 @@ pub fn view<'a>(
         Pane::Crontab(pane) => (pane.view(tab, state), None),
         Pane::SshConfig(pane) => (pane.view(tab, state), None),
         Pane::SshAudit(pane) => (pane.view(tab, state, theme), None),
+        Pane::AuthorizedKeys(pane) => (pane.view(tab), None),
+        Pane::SshServerAudit(pane) => (pane.view(tab, state, theme), None),
         Pane::TlsAudit(pane) => (pane.view(tab, state, theme), None),
         Pane::DnsSec(pane) => (pane.view(tab, state, theme), None),
         Pane::DefaultCreds(pane) => (pane.view(tab, state), None),
@@ -2480,7 +2616,88 @@ fn results_card<'a>(rows: impl IntoIterator<Item = Element<'a, Message>>) -> Ele
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_typed_word_finds_a_longer_form_of_it_in_the_label() {
+        assert!(text_finds("generateur de mots de passe", "mot de passe"));
+        assert!(text_finds("generateur de mots de passe", "mots"));
+        assert!(!text_finds("generateur de mots de passe", "mot de pass x"));
+    }
+
     use super::*;
+
+    /// A tab id the core made for a tool, the app returned to keep its folder alive.
+    fn a_tab() -> (TabId, heimdall_app::App, tempfile::TempDir) {
+        use heimdall_app::{App, AppConfig, Message as AppMessage, ToolsMessage};
+        let held = tempfile::tempdir().expect("dir");
+        let dir = held.path().to_owned();
+        let mut app = App::new(AppConfig {
+            profiles_file: dir.join("profiles.toml"),
+            known_hosts: dir.join("known_hosts"),
+            legacy_dir: None,
+            agent: heimdall_ssh::AgentSource::Disabled,
+            initial_grid: heimdall_term::GridSize { cols: 80, rows: 24 },
+            files_start: dir,
+            system_credentials: heimdall_app::SystemCredentials::memory(),
+        });
+        let _ = app.update(AppMessage::Tools(ToolsMessage::Open {
+            tool: ToolId::Totp,
+            title: String::new(),
+            context: heimdall_app::tools::ToolContext::default(),
+        }));
+        (app.tabs.last().expect("its tab").id, app, held)
+    }
+
+    #[test]
+    fn a_secret_copied_by_a_tool_is_owed_a_clear_once_it_is_on_the_clipboard() {
+        let (tab, _app, _dir) = a_tab();
+        let mut pane = ToolPane::new(ToolId::Totp, None);
+        let _ = pane.copy(tab, CopySlot::TotpCode, "123456".to_owned());
+        assert!(pane.timed_held.is_none(), "not before the write's answer");
+        let _ = pane.secret_copied(tab, CopySlot::TotpCode, 1, true);
+        let held = pane.timed_held.as_ref().expect("owed a clear");
+        assert_eq!((held.0, held.1.as_str()), (1, "123456"));
+        // A failed write is owed nothing.
+        let _ = pane.copy(tab, CopySlot::TotpCode, "654321".to_owned());
+        let _ = pane.secret_copied(tab, CopySlot::TotpCode, 2, false);
+        assert_eq!(pane.timed_held.as_ref().map(|held| held.0), Some(1));
+        // A public copy never is.
+        let mut other = ToolPane::new(ToolId::Base64, None);
+        let _ = other.copy(tab, CopySlot::Base64Output, "abc".to_owned());
+        assert!(other.timed_pending.is_none() && other.timed_held.is_none());
+    }
+
+    #[test]
+    fn the_secrets_copied_by_tools_are_handed_over_once_when_the_window_closes() {
+        let mut panes = ToolPanes::default();
+        let (tab, _app, _dir) = a_tab();
+        let mut pane = ToolPane::new(ToolId::Totp, None);
+        let _ = pane.copy(tab, CopySlot::TotpCode, "123456".to_owned());
+        let _ = pane.secret_copied(tab, CopySlot::TotpCode, 1, true);
+        panes.panes.insert(tab, pane);
+        let owed = panes.secrets_owed();
+        assert_eq!(
+            owed.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+            ["123456"]
+        );
+        assert!(panes.secrets_owed().is_empty(), "handed over once");
+    }
+
+    #[test]
+    fn the_clear_of_an_older_write_leaves_the_newer_secret_and_the_current_one_takes_it() {
+        use heimdall_app::tools::ToolId;
+        let (tab, app, _dir) = a_tab();
+        let mut panes = ToolPanes::default();
+        panes.sync(&app);
+        let state = panes.panes.get_mut(&tab).expect("its pane");
+        assert_eq!(state.tool, ToolId::Totp);
+        state.timed_held = Some((2, zeroize::Zeroizing::new("654321".to_owned())));
+        let _ = panes.update(tab, ToolMessage::SecretClear(1), None, &app);
+        let state = panes.panes.get(&tab).expect("its pane");
+        assert_eq!(state.timed_held.as_ref().map(|held| held.0), Some(2));
+        let _ = panes.update(tab, ToolMessage::SecretClear(2), None, &app);
+        let state = panes.panes.get(&tab).expect("its pane");
+        assert!(state.timed_held.is_none(), "handed over to the clear");
+    }
 
     #[test]
     fn the_buttons_of_secrets_are_routed_to_the_sensitive_clipboard() {

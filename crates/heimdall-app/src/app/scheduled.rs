@@ -251,7 +251,18 @@ impl App {
             ProfileKind::Tool => Target::Tool,
             ProfileKind::Local => Target::Local,
         };
-        scheduled::refusal(target, self.settings.sftp_browser.enabled)
+        scheduled::refusal(target, self.settings.sftp_browser.enabled).or_else(|| {
+            // Opened unattended, a shell never asks: one whose remote forward the user did
+            // not allow is refused up front, as the C# background connection stops on it. A
+            // desktop opens with the forward closed instead.
+            let profile = self.profiles().iter().find(|profile| &profile.id == id)?;
+            (kind == ProfileKind::Ssh
+                && !profile.sftp
+                && self
+                    .unapproved_remote_forward(profile, Purpose::Shell)
+                    .is_some())
+            .then_some(RefusalKind::RemoteForwardNotApproved)
+        })
     }
 
     /// The tasks whose time came while Heimdall was closed, at the start: skipped, never

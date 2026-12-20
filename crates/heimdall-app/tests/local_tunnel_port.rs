@@ -40,6 +40,12 @@ use tokio::sync::oneshot;
 use tokio_stream::{Stream, StreamExt as _};
 use tokio_util::sync::CancellationToken;
 
+/// Held for the whole of a test: `free_port` lets go of the port it found before the route
+/// binds it, so a test starting servers meanwhile (they bind port 0) could be given it, and
+/// the launch would fall back to another port (seen in CI on `putty_is_pointed_at_the_profile_s_port`).
+/// The tests of this file take turns instead.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The address line the `.rdp` file opens with.
 const FULL_ADDRESS: &str = "full address:s:";
 
@@ -103,6 +109,7 @@ fn answered(event: &ConnectionEvent, registry: &AnswerRegistry) -> bool {
 
 #[tokio::test]
 async fn putty_is_pointed_at_the_profile_s_port() {
+    let _serial = SERIAL.lock().await;
     let lab = lab().await;
     let dir = tempfile::tempdir().expect("dir");
     let registry = AnswerRegistry::default();
@@ -229,6 +236,7 @@ async fn mstsc_port(lab: &Lab, dir: &Path, profile: RdpProfile) -> (u16, Launch)
 
 #[tokio::test]
 async fn mstsc_is_pointed_at_the_profile_s_port_and_another_when_it_is_taken() {
+    let _serial = SERIAL.lock().await;
     let lab = lab().await;
     let dir = tempfile::tempdir().expect("dir");
     let chosen = free_port();
@@ -303,6 +311,7 @@ async fn winrm_command(lab: &Lab, dir: &Path, port: Option<u16>) -> String {
 #[cfg(unix)]
 #[tokio::test]
 async fn powershell_enters_through_the_profile_s_port() {
+    let _serial = SERIAL.lock().await;
     let lab = lab().await;
     let dir = tempfile::tempdir().expect("dir");
     let chosen = free_port();
@@ -318,6 +327,7 @@ async fn powershell_enters_through_the_profile_s_port() {
 
 #[tokio::test]
 async fn a_shell_in_a_tab_opens_nothing_on_the_profile_s_port() {
+    let _serial = SERIAL.lock().await;
     let lab = lab().await;
     let dir = tempfile::tempdir().expect("dir");
     let registry = AnswerRegistry::default();
@@ -332,6 +342,7 @@ async fn a_shell_in_a_tab_opens_nothing_on_the_profile_s_port() {
         options: options(dir.path(), &lab),
         x11: None,
         cancel: CancellationToken::new(),
+        remote_forward_approved: None,
     };
     let mut events: std::pin::Pin<Box<dyn Stream<Item = ConnectionEvent> + Send>> =
         Box::pin(connection_events(request, registry.clone()));

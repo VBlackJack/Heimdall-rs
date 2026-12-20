@@ -54,6 +54,7 @@ fn hop(host: &str, port: u16, user: &str, key: PathBuf) -> SshProfile {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -78,7 +79,14 @@ fn request(keys: &Path, known_hosts: &Path, purpose: Purpose) -> ConnectRequest 
         options,
         x11: None,
         cancel: CancellationToken::new(),
+        remote_forward_approved: None,
     }
+}
+
+/// `request` with the remote forward its profile asks for allowed, as the user would have.
+fn allowed(mut request: ConnectRequest) -> ConnectRequest {
+    request.remote_forward_approved = request.profile.forwards.remote();
+    request
 }
 
 /// Runs attempts until one gets past its host keys, learning each as it is reported, and
@@ -240,7 +248,7 @@ async fn the_forwards_of_a_profile_run_through_the_lab_gateway_while_the_shell_r
         remote_bind_port: Some(PRIVILEGED_PORT),
         ..Forwards::default()
     };
-    let mut events = connection_events(privileged, AnswerRegistry::default());
+    let mut events = connection_events(allowed(privileged), AnswerRegistry::default());
     let event = tokio::time::timeout(STEP_TIMEOUT, events.next())
         .await
         .expect("in time")
@@ -267,7 +275,7 @@ async fn the_forwards_of_a_profile_run_through_the_lab_gateway_while_the_shell_r
         remote_bind_port: Some(REMOTE_PORT),
         remote_local_port: Some(local_port),
     };
-    let mut events = connection_events(with_proxy, AnswerRegistry::default());
+    let mut events = connection_events(allowed(with_proxy), AnswerRegistry::default());
     let event = tokio::time::timeout(STEP_TIMEOUT, events.next())
         .await
         .expect("in time")

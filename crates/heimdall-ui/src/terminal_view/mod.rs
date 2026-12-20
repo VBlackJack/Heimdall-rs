@@ -23,6 +23,7 @@
 
 pub mod blink;
 pub mod font;
+pub mod highlight;
 pub mod keys;
 pub mod metrics;
 pub mod runs;
@@ -101,6 +102,8 @@ struct State {
     modifiers: keyboard::Modifiers,
     preedit: Option<String>,
     screen: RefCell<Option<Screen>>,
+    /// The rows' text matched by the highlight rules last frame.
+    highlight_memo: RefCell<highlight::HighlightMemo>,
     /// The window lost the focus: the cursor is drawn hollow, and steady, as xterm.js draws
     /// it in a terminal without the focus.
     window_unfocused: bool,
@@ -123,6 +126,8 @@ pub struct TerminalView<'a, M> {
     ctrl_k: heimdall_core::settings::CtrlKTerminal,
     /// Windows asks for reduced motion: the cursor does not blink.
     reduced_motion: bool,
+    /// The highlight rules matched against the rows drawn; none when off.
+    highlighting: Option<highlight::Highlighting>,
 }
 
 impl<'a, M> TerminalView<'a, M> {
@@ -141,7 +146,15 @@ impl<'a, M> TerminalView<'a, M> {
             ctrl_v: heimdall_core::settings::CtrlVPaste::default(),
             ctrl_k: heimdall_core::settings::CtrlKTerminal::default(),
             reduced_motion: false,
+            highlighting: None,
         }
+    }
+
+    /// Draws the text `highlighting` matches in its colours, without changing the screen.
+    #[must_use]
+    pub fn highlighting(mut self, highlighting: Option<highlight::Highlighting>) -> Self {
+        self.highlighting = highlighting;
+        self
     }
 
     /// What Ctrl+V does: paste, or ^V for the session.
@@ -563,8 +576,14 @@ impl<M> Widget<M, Theme, iced::Renderer> for TerminalView<'_, M> {
             None => slot.insert(self.terminal.snapshot()),
         };
         fill(renderer, bounds, screen.background);
+        let alternate = self.terminal.input_mode().alternate_screen;
+        let mut memo = state.highlight_memo.borrow_mut();
         for row in 0..screen.rows {
             let cells = &screen.cells[row * screen.cols..(row + 1) * screen.cols];
+            let highlighted = self.highlighting.as_ref().and_then(|highlighting| {
+                memo.row(highlighting, row, cells, screen.background, alternate)
+            });
+            let cells = highlighted.as_deref().unwrap_or(cells);
             for run in runs::backgrounds(cells, screen.background, screen.selection) {
                 fill(
                     renderer,

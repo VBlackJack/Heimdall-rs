@@ -52,6 +52,7 @@ fn web(gateway: Option<&str>) -> SshProfile {
         gateway: gateway.map(ProfileId::new),
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -241,6 +242,18 @@ fn migrating_the_csharp_store_carries_its_trusted_servers_over_once() {
     let Some(Dialog::ImportDone(summary)) = &app.dialog else {
         panic!("{:?}", app.dialog);
     };
+    if !cfg!(windows) {
+        // A copy made by hand elsewhere is read as a picked file: no server is trusted by it.
+        assert_eq!(
+            summary.host_keys,
+            Some(Ok(Carried {
+                keys: 0,
+                pins: 0,
+                left: 0
+            }))
+        );
+        return;
+    }
     assert_eq!(
         summary.host_keys,
         Some(Ok(Carried {

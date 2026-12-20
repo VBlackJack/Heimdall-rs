@@ -94,6 +94,9 @@ pub struct RdpRequest {
     /// already; asked here too, a reconnection and an auto-reconnection are held to it
     /// whatever opened them.
     pub credential_guard: Option<Arc<crate::credential_guard::Detector>>,
+    /// The remote forward (`-R`: gateway port, local port) the user allowed for this
+    /// profile; the forward the profile carries opens only when it is exactly this pair.
+    pub remote_forward_approved: Option<(u16, u16)>,
 }
 
 /// Address this side reports to the server through a tunnel: it has none of its own there.
@@ -120,6 +123,7 @@ fn tunnel(
 ) -> Openings {
     let route = request.route.clone();
     let forwards = request.profile.forwards;
+    let approved_remote = request.remote_forward_approved;
     let options = request.ssh.clone();
     let cancel = request.cancel.clone();
     let host = request.profile.host.clone();
@@ -139,15 +143,17 @@ fn tunnel(
             let opened = match route.split_last() {
                 Some((last, before)) => {
                     match establish_via(before, last, &options, prompter, cancel).await {
-                        Ok(gateway) => match open_forwards(forwards, Some(&gateway)).await {
-                            Ok(forwards) => {
-                                if let Ok(mut slot) = opened.lock() {
-                                    *slot = Some(forwards);
+                        Ok(gateway) => {
+                            match open_forwards(forwards, approved_remote, Some(&gateway)).await {
+                                Ok(forwards) => {
+                                    if let Ok(mut slot) = opened.lock() {
+                                        *slot = Some(forwards);
+                                    }
+                                    gateway.open_tunnel(&host, port).await
                                 }
-                                gateway.open_tunnel(&host, port).await
+                                Err(error) => Err(error),
                             }
-                            Err(error) => Err(error),
-                        },
+                        }
                         Err(error) => Err(error),
                     }
                 }
@@ -623,6 +629,7 @@ mod tests {
             ssh: ConnectOptions::new(PathBuf::from("known_hosts")),
             cancel: CancellationToken::new(),
             credential_guard: None,
+            remote_forward_approved: None,
         }
     }
 

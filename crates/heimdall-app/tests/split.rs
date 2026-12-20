@@ -70,6 +70,7 @@ fn profile(id: &str) -> SshProfile {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -297,6 +298,60 @@ fn a_merge_is_refused_onto_itself_from_a_split_and_beyond_the_most_panes() {
     assert!(app.merge_candidates(a).is_empty(), "split: offers none");
 }
 
+/// How close two shares must be to be the same one.
+const SHARE_TOLERANCE: f32 = 1e-5;
+
+fn assert_ratio(app: &App, host: TabId, expected: f32) {
+    let ratio = layout(app, host).ratio().expect("a split");
+    assert!(
+        (ratio - expected).abs() < SHARE_TOLERANCE,
+        "the first side takes {ratio}, expected {expected}"
+    );
+}
+
+#[test]
+fn a_swap_mirrors_the_share_and_a_reset_goes_back_to_the_mirrored_home() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let ((a, _), (b, _)) = merged(&mut app);
+    split(
+        &mut app,
+        SplitMessage::Resize {
+            host: a,
+            divider: 0,
+            ratio: 0.3,
+        },
+    );
+    // Each pane keeps its size: the one that took 0.3 now takes 0.7 of the other side.
+    split(&mut app, SplitMessage::Swap(a));
+    assert_eq!(layout(&app, a).leaves(), [b, a]);
+    assert_ratio(&app, a, 0.7);
+    split(&mut app, SplitMessage::Swap(a));
+    assert_eq!(layout(&app, a).leaves(), [a, b]);
+    assert_ratio(&app, a, 0.3);
+    // A user split goes back to half each, swapped or not.
+    split(&mut app, SplitMessage::Swap(a));
+    split(
+        &mut app,
+        SplitMessage::ResetRatio {
+            host: a,
+            divider: 0,
+        },
+    );
+    assert_ratio(&app, a, DEFAULT_RATIO);
+    // A share at the clamp stays within it when mirrored.
+    split(
+        &mut app,
+        SplitMessage::Resize {
+            host: a,
+            divider: 0,
+            ratio: 0.0,
+        },
+    );
+    split(&mut app, SplitMessage::Swap(a));
+    assert_ratio(&app, a, MAX_RATIO);
+}
+
 #[test]
 fn unsplit_swap_toggle_and_the_ratio() {
     let dir = tempfile::tempdir().expect("dir");
@@ -308,6 +363,11 @@ fn unsplit_swap_toggle_and_the_ratio() {
     split(&mut app, SplitMessage::Swap(a));
     assert_eq!(layout(&app, a).leaves(), [b, a]);
     assert_eq!(layout(&app, a).secondary(), Some(a));
+    assert_eq!(
+        layout(&app, a).ratio(),
+        Some(DEFAULT_RATIO),
+        "half stays half"
+    );
     split(&mut app, SplitMessage::ToggleAxis(a));
     assert_eq!(layout(&app, a).axis(), Some(Axis::Stacked));
     split(&mut app, SplitMessage::ToggleAxis(a));

@@ -72,6 +72,13 @@ fn ssh() -> Vec<SshProfile> {
         gateway: Some(ProfileId::new("inner")),
         local_tunnel_port: Some(40022),
         vault_entry: Some("Web/Ops".to_owned()),
+        // Kept as written, a rule this build cannot read included: the C# skips it only when
+        // a session opens it.
+        local_forwards: vec![
+            "8080:db.internal:5432".to_owned(),
+            "[::1]:8443:app.local:443".to_owned(),
+            "not a rule".to_owned(),
+        ],
         forwards: Forwards {
             socks_port: Some(1080),
             remote_bind_port: Some(9000),
@@ -119,6 +126,7 @@ fn ssh() -> Vec<SshProfile> {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: Forwards::default(),
         post_connect: PostConnect::default(),
         forward_agent: false,
@@ -442,6 +450,42 @@ fn every_profile_comes_back_the_same_through_the_import() {
     assert_eq!(export::session_count(&store), 14);
 }
 
+#[test]
+fn an_approved_remote_forward_comes_back_from_an_export_unapproved() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut store = store(dir.path());
+    let web = ProfileId::new("web");
+    assert!(store.approve_remote_forward(&web, 9000, 8000));
+    let report = import(
+        &export::csharp(&store, &line, &RdpDefaults::default()),
+        None,
+    )
+    .expect("the importer reads the export");
+    let imported = report
+        .profiles
+        .iter()
+        .find(|profile| profile.id == web)
+        .expect("the profile");
+    assert_eq!(imported.forwards.remote(), Some((9000, 8000)));
+
+    // Into a store of its own, the forward arrives as one nobody allowed.
+    let other = tempfile::tempdir().expect("dir");
+    let mut elsewhere = ProfileStore::open(other.path().join("profiles.toml")).expect("store");
+    elsewhere.merge(report.profiles.clone());
+    assert!(!elsewhere.remote_forward_approved(&web, (9000, 8000)));
+
+    // Imported again over the profile, whatever the ports: as the C# marks every imported
+    // profile unconfirmed, the approval goes, and a file reusing an id inherits nothing.
+    let mut again = imported.clone();
+    store.merge_imported([again.clone()]);
+    assert!(!store.remote_forward_approved(&web, (9000, 8000)));
+    assert!(store.approve_remote_forward(&web, 9000, 8000));
+    again.forwards.remote_bind_port = Some(9001);
+    store.merge_imported([again]);
+    assert!(!store.remote_forward_approved(&web, (9001, 8000)));
+    assert!(!store.remote_forward_approved(&web, (9000, 8000)));
+}
+
 /// A Windows line as written; a list, which this test does not quote, marked.
 fn line(arguments: &LocalArguments) -> String {
     match arguments {
@@ -562,6 +606,12 @@ fn the_document_has_the_csharp_shape_and_no_secret() {
     assert_eq!(console["webPath"], "/login.html");
     assert_eq!(console["webUsername"], "admin");
     assert_eq!(console["sshGatewayId"], "edge");
+    assert_eq!(by_id("web")["sshLocalForwards"][0], "8080:db.internal:5432");
+    assert_eq!(by_id("web")["sshLocalForwards"][2], "not a rule");
+    assert!(
+        by_id("dc").get("sshLocalForwards").is_none(),
+        "written only when there are some"
+    );
     assert_eq!(by_id("web")["sshMode"], "External");
     assert_eq!(by_id("web")["sshX11Forwarding"], true);
     assert!(

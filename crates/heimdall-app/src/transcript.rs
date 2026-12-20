@@ -57,6 +57,10 @@ const NOT_IN_NAMES: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
 /// that does not open with it was not written here, whatever its name.
 pub const HEADER_MARKER: &str = "=====";
 
+/// How much unwritten text is kept, as a multiple of the size cap, while the disk refuses it
+/// (`PendingBufferFactor`, `SessionLogService.cs`).
+const PENDING_BUFFER_FACTOR: u64 = 4;
+
 /// The byte order mark a file written by another tool may open with, before its text.
 const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 
@@ -87,6 +91,9 @@ pub struct TranscriptLines {
     pub header: Arc<dyn Fn(&TranscriptContext) -> String + Send + Sync>,
     /// The footer, from when it ended and how long it lasted.
     pub footer: Arc<dyn Fn(SystemTime, Duration) -> String + Send + Sync>,
+    /// The line saying how many characters of output were left out while the disk refused
+    /// them (`SessionLogOutputDropped`); `None` says nothing.
+    pub dropped: Option<Arc<dyn Fn(u64) -> String + Send + Sync>>,
 }
 
 impl fmt::Debug for TranscriptLines {
@@ -113,6 +120,12 @@ pub struct Transcript {
     lines: Option<TranscriptLines>,
     /// Its footer is written: nothing more goes in.
     finished: bool,
+    /// Text a failed write left, tried again with the next.
+    pending: String,
+    /// Characters left out because `pending` was full, said once writing resumes.
+    dropped: u64,
+    /// A failure was logged: the next ones are not.
+    failed: bool,
 }
 
 impl Transcript {
@@ -142,6 +155,9 @@ impl Transcript {
             max_bytes,
             lines: lines.cloned(),
             finished: false,
+            pending: String::new(),
+            dropped: 0,
+            failed: false,
         };
         if let Some(lines) = lines {
             transcript.put(&format!("{}{NEWLINE}", (lines.header)(context)))?;
@@ -155,14 +171,25 @@ impl Transcript {
         &self.first
     }
 
-    /// Adds the text of `bytes`, a chunk of the session's output.
+    /// Adds the text of `bytes`, a chunk of the session's output. A file that cannot be
+    /// written does not stop the transcript: the text waits for the next call, said once in
+    /// the diagnostics log, as the C# `FlushLocked` keeps what it could not write.
     ///
     /// # Errors
     ///
-    /// Returns the error of the file that could not be written.
+    /// Never, today: the failure of a write is kept and tried again. The result stays so
+    /// that a caller does not change if a failure is one day worth stopping for.
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         let text = self.text.feed(bytes);
-        self.put(&text)
+        if let Err(error) = self.put(&text)
+            && !std::mem::replace(&mut self.failed, true)
+        {
+            log::warn!(
+                "a transcript could not be written, its text is kept: {:?}",
+                error.kind()
+            );
+        }
+        Ok(())
     }
 
     /// Ends the transcript at `now`: what the output left unfinished, then the footer when
@@ -176,30 +203,87 @@ impl Transcript {
             return Ok(());
         }
         let rest = self.text.finish();
+        // What a failure kept is tried once more, footer or none.
         self.put(&rest)?;
+        // Nothing came after what was left out: its line goes before the footer.
+        self.queue_dropped_marker();
         if let Some(lines) = self.lines.clone() {
             let lasted = now.duration_since(self.started).unwrap_or_default();
             let footer = format!("{NEWLINE}{}{NEWLINE}", (lines.footer)(now, lasted));
-            self.put(&footer)?;
+            // Not session output: left out without being counted when the buffer is full.
+            self.put_counted(&footer, false)?;
+        } else {
+            self.write_pending()?;
         }
         self.file.flush()
     }
 
     /// Writes `text`, continuing in a new file first when it would pass the cap; a chunk
-    /// larger than the cap fills a file of its own.
+    /// larger than the cap fills a file of its own. A failed write keeps the text, with what
+    /// was waiting before it, for the next call (`cf3ba49d`, `SessionLogService.cs`).
     fn put(&mut self, text: &str) -> io::Result<()> {
-        if text.is_empty() {
+        self.put_counted(text, true)
+    }
+
+    /// As [`Self::put`]; `output` says the text is the session's, so that what is left out
+    /// is counted: the footer is not output.
+    fn put_counted(&mut self, text: &str, output: bool) -> io::Result<()> {
+        // Past the bound the new text is left out and counted, as the C# `Enqueue` drops it;
+        // a chunk written with nothing waiting is kept whole, however large.
+        let bound = usize::try_from(self.max_bytes.saturating_mul(PENDING_BUFFER_FACTOR))
+            .unwrap_or(usize::MAX);
+        if !text.is_empty()
+            && !self.pending.is_empty()
+            && self.pending.len().saturating_add(text.len()) > bound
+        {
+            if output {
+                self.dropped = self
+                    .dropped
+                    .saturating_add(u64::try_from(text.chars().count()).unwrap_or(u64::MAX));
+            }
+        } else if !text.is_empty() {
+            // The line saying what was left out goes in before the next text that is kept.
+            self.queue_dropped_marker();
+            self.pending.push_str(text);
+        }
+        self.write_pending()
+    }
+
+    /// Queues the line saying how many characters were left out, once, when some were.
+    fn queue_dropped_marker(&mut self) {
+        let count = std::mem::take(&mut self.dropped);
+        if let (
+            Some(TranscriptLines {
+                dropped: Some(say), ..
+            }),
+            true,
+        ) = (&self.lines, count > 0)
+        {
+            self.pending.push_str(NEWLINE);
+            self.pending.push_str(&say(count));
+            self.pending.push_str(NEWLINE);
+        }
+    }
+
+    /// Writes what is waiting; it stays waiting until the file has taken it.
+    fn write_pending(&mut self) -> io::Result<()> {
+        if self.pending.is_empty() {
             return Ok(());
         }
-        let size = u64::try_from(text.len()).unwrap_or(u64::MAX);
+        let size = u64::try_from(self.pending.len()).unwrap_or(u64::MAX);
         if self.written > 0 && self.written.saturating_add(size) > self.max_bytes {
-            self.part += 1;
-            let path = PathBuf::from(format!("{}.{}.{EXTENSION}", self.stem.display(), self.part));
-            self.file = open(&path, false)?;
-            self.written = self.file.metadata()?.len();
+            let part = self.part + 1;
+            let path = PathBuf::from(format!("{}.{part}.{EXTENSION}", self.stem.display()));
+            // The continuation counts only once it is open: a retry opens it again.
+            let file = open(&path, false)?;
+            self.written = file.metadata()?.len();
+            self.file = file;
+            self.part = part;
         }
-        self.file.write_all(text.as_bytes())?;
+        self.file.write_all(self.pending.as_bytes())?;
         self.written += size;
+        self.pending.clear();
+        self.failed = false;
         Ok(())
     }
 }

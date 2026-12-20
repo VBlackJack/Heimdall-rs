@@ -94,6 +94,10 @@ pub fn done(done: &LegacyMigrationDone) -> (String, Vec<String>, bool) {
             )
         }));
     }
+    // What the import took from the profiles of a copy made elsewhere (off Windows).
+    lines.extend(crate::file_import_view::warning_lines(
+        &done.summary.warnings,
+    ));
     if done.projects > 0 {
         lines.push(fl!("ui-legacy-migration-projects", count = done.projects));
     }

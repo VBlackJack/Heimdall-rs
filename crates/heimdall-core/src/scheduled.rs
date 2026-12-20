@@ -272,6 +272,9 @@ pub enum RefusalKind {
     /// An SSH profile whose post-connect steps are not approved as they are: approving
     /// them asks the user.
     StepsNotApproved,
+    /// An SSH profile whose remote forward (`-R`) the user did not allow: allowing it asks
+    /// the user, as the C# background connection stops on it.
+    RemoteForwardNotApproved,
     /// An SFTP profile while the file browser is turned off.
     FilesBrowserOff,
 }

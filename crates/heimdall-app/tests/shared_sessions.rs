@@ -107,6 +107,33 @@ fn nothing_the_file_could_run_or_trust_comes_with_a_session() {
 }
 
 #[test]
+fn a_remote_forward_a_file_names_is_never_carried_by_a_session() {
+    // A remote forward lets the far end reach this computer: nothing a file says opens one,
+    // and a shared session has no store to hold an approval in.
+    let dir = tempfile::tempdir().expect("dir");
+    let text = TEAM.replace(
+        "[Bookmarks]\r\n",
+        "[Bookmarks]\r\nRemoteBindPort=9000\r\nRemoteLocalPort=9001\r\n",
+    );
+    let (shared, _) = loaded(dir.path(), &text);
+    let sessions = shared.sessions_of("team");
+    assert!(!sessions.is_empty());
+    for session in sessions {
+        if let SharedTarget::Ssh(profile) | SharedTarget::Sftp(profile) = &session.target {
+            assert_eq!(
+                profile.forwards.remote(),
+                None,
+                "{}: no remote forward",
+                profile.name
+            );
+        }
+        if let SharedTarget::Rdp(profile) = &session.target {
+            assert_eq!(profile.forwards.remote(), None, "{}", profile.name);
+        }
+    }
+}
+
+#[test]
 fn the_file_is_only_read_and_a_session_handed_out_is_a_copy() {
     let dir = tempfile::tempdir().expect("dir");
     let (mut shared, sources) = loaded(dir.path(), TEAM);
@@ -1937,4 +1964,81 @@ fn the_offline_copy_keeps_the_rd_gateway_of_a_session() {
         [None, None, Some("rdg.example.com".to_owned())],
         "the copy goes through the gateway too"
     );
+}
+
+#[test]
+fn the_tab_of_a_shared_session_is_offered_again_at_the_next_start_like_the_others() {
+    use heimdall_app::Effect;
+    use heimdall_core::session_snapshot::{load, snapshot_path};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with_source(dir.path());
+    let id = app
+        .shared_sessions()
+        .sessions()
+        .next()
+        .expect("one")
+        .id
+        .clone();
+    app.update(Message::ConnectShared(id.clone()));
+    let effects = app.update(Message::WindowCloseRequested);
+    assert!(matches!(effects.as_slice(), [Effect::Exit]), "{effects:?}");
+    drop(app);
+    // Kept by its shared identifier, which no run changes.
+    let path = snapshot_path(&dir.path().join("profiles.toml"));
+    let kept = load(&path).expect("kept");
+    assert_eq!(kept.sessions.len(), 1);
+    assert_eq!(kept.sessions[0].profile, id);
+
+    let mut restarted = app_with_source(dir.path());
+    restarted.offer_restore();
+    let Some(heimdall_app::Dialog::RestoreSessions(dialog)) = &restarted.dialog else {
+        panic!("{:?}", restarted.dialog);
+    };
+    assert_eq!(dialog.rows.len(), 1);
+    assert!(dialog.rows[0].found.is_some() && dialog.rows[0].chosen);
+    let effects = restarted.update(Message::ConfirmDialog);
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Connect { .. })),
+        "{effects:?}"
+    );
+    assert_eq!(restarted.tabs.len(), 1);
+    assert!(restarted.profiles().is_empty(), "nothing was saved");
+}
+
+#[test]
+fn a_shared_tab_closed_and_reopened_is_still_a_shared_session_and_is_kept_for_the_next_start() {
+    use heimdall_app::Effect;
+    use heimdall_core::session_snapshot::{load, snapshot_path};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with_source(dir.path());
+    let id = app
+        .shared_sessions()
+        .sessions()
+        .next()
+        .expect("one")
+        .id
+        .clone();
+    app.update(Message::ConnectShared(id.clone()));
+    let tab = app.tabs.last().expect("its tab").id;
+    app.update(Message::RequestCloseTab(tab));
+    if app.dialog.is_some() {
+        app.update(Message::ConfirmDialog);
+    }
+    assert!(app.tabs.is_empty());
+    let effects = app.update(Message::ReopenClosedTab);
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Connect { .. })),
+        "{effects:?}"
+    );
+    assert_eq!(app.tabs.len(), 1);
+    let effects = app.update(Message::WindowCloseRequested);
+    assert!(matches!(effects.as_slice(), [Effect::Exit]), "{effects:?}");
+    let kept = load(&snapshot_path(&dir.path().join("profiles.toml"))).expect("kept");
+    assert_eq!(kept.sessions[0].profile, id);
 }

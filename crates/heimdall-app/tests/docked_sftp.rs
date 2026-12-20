@@ -30,7 +30,9 @@ use heimdall_app::{
     Phase, Purpose, QuickResult, SessionLoadNotice, SettingsMessage, TabId, UiError,
 };
 use heimdall_core::profile::{ProfileId, SshGateway, SshProfile};
-use heimdall_core::settings::SftpBrowser;
+use heimdall_core::settings::{
+    SFTP_COMPANION_WIDTH_DEFAULT, SFTP_COMPANION_WIDTH_MAX, SFTP_COMPANION_WIDTH_MIN, SftpBrowser,
+};
 use heimdall_core::store::ProfileStore;
 use heimdall_files::RemoteSession;
 use heimdall_sftp::protocol::{Request, Response, SFTP_VERSION};
@@ -67,6 +69,7 @@ fn profile(id: &str) -> SshProfile {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -166,6 +169,25 @@ fn settings(app: &mut App, sftp: SftpBrowser) {
     assert_eq!(app.settings().sftp_browser, sftp);
 }
 
+/// How close two shares must be to be the same one: they are `f32`s of a percent.
+const SHARE_TOLERANCE: f32 = 1e-5;
+
+/// The share of the shell, the first side, is `expected`.
+fn assert_share(layout: &heimdall_app::split::Layout, expected: f32) {
+    let share = layout.ratio().expect("a split");
+    assert!(
+        (share - expected).abs() < SHARE_TOLERANCE,
+        "the shell's share is {share}, expected {expected}"
+    );
+}
+
+/// The layout of the tab `host`.
+fn layout_of(app: &App, host: TabId) -> heimdall_app::split::Layout {
+    app.tab(host)
+        .and_then(|tab| tab.layout.clone())
+        .expect("split")
+}
+
 fn strip(app: &App) -> Vec<TabId> {
     app.strip().iter().map(|tab| tab.id).collect()
 }
@@ -189,7 +211,10 @@ fn an_ssh_shell_connected_docks_its_files_beside_it_the_keyboard_on_the_shell() 
         .expect("split");
     assert_eq!(layout.leaves(), [shell.0, pane], "second, as the C# pane");
     assert_eq!(layout.axis(), Some(Axis::SideBySide), "the C# Vertical");
-    assert_eq!(layout.ratio(), Some(DEFAULT_RATIO));
+    assert_share(
+        &layout,
+        1.0 - f32::from(SFTP_COMPANION_WIDTH_DEFAULT) / 100.0,
+    );
     assert_eq!(layout.focus, shell.0);
     assert_eq!(app.active, Some(shell.0), "the keyboard stays on the shell");
     assert_eq!(strip(&app), [shell.0]);
@@ -473,4 +498,185 @@ fn a_saved_session_opened_from_quick_connect_or_through_a_gateway_gets_its_pane(
         "the same gateway, as the C# companion profile"
     );
     assert_eq!(request.profile.id, ProfileId::new("inner"));
+}
+
+#[test]
+fn the_companion_width_setting_gives_the_pane_its_share_clamped_to_the_csharp_range() {
+    for (percent, shell_share) in [
+        (50, 0.5),
+        (25, 0.75),
+        (80, 0.2),
+        // Out of the C# range, as a settings file may carry: held within it.
+        (5, 1.0 - f32::from(SFTP_COMPANION_WIDTH_MIN) / 100.0),
+        (200, 1.0 - f32::from(SFTP_COMPANION_WIDTH_MAX) / 100.0),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut app = app(dir.path());
+        settings(
+            &mut app,
+            SftpBrowser {
+                companion_width_percent: percent,
+                ..SftpBrowser::default()
+            },
+        );
+        let shell = open(&mut app, "a");
+        docked_connect(&connect(&mut app, shell));
+        assert_share(&layout_of(&app, shell.0), shell_share);
+    }
+}
+
+#[test]
+fn the_companion_width_message_applies_within_the_range_and_is_refused_outside_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    for (percent, kept) in [(50, 50), (10, 50), (81, 50), (80, 80), (25, 25)] {
+        app.update(Message::Settings(SettingsMessage::SftpCompanionWidth(
+            percent,
+        )));
+        assert_eq!(
+            app.settings().sftp_browser.companion_width_percent,
+            kept,
+            "{percent}"
+        );
+    }
+}
+
+#[test]
+fn a_share_dragged_for_the_pair_before_does_not_override_the_setting() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let shell = open(&mut app, "a");
+    let (pane, _) = docked_connect(&connect(&mut app, shell));
+    // The shell and its pane are the same profile: the drag is remembered for the pair.
+    app.update(Message::Split(SplitMessage::Resize {
+        host: shell.0,
+        divider: 0,
+        ratio: 0.2,
+    }));
+    assert_share(&layout_of(&app, shell.0), 0.2);
+    app.update(Message::Split(SplitMessage::ClosePane(pane)));
+    let again = open_as(&mut app, Message::ReconnectTab(shell.0));
+    docked_connect(&connect(&mut app, again));
+    assert_share(&layout_of(&app, again.0), 0.67);
+}
+
+#[test]
+fn docking_the_pane_remembers_nothing_for_the_pair() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let shell = open(&mut app, "a");
+    let (pane, _) = docked_connect(&connect(&mut app, shell));
+    assert_share(&layout_of(&app, shell.0), 0.67);
+    app.update(Message::Split(SplitMessage::ClosePane(pane)));
+    // A split of two tabs of the same profile made by hand starts at an even share, not at
+    // the one the docked pane had.
+    let other = open(&mut app, "a");
+    app.update(Message::Split(SplitMessage::Merge {
+        host: shell.0,
+        tab: other.0,
+        axis: Axis::SideBySide,
+        placement: Placement::Second,
+    }));
+    assert_share(&layout_of(&app, shell.0), DEFAULT_RATIO);
+}
+
+#[test]
+fn a_reset_gives_the_docked_pane_the_setting_back_after_a_drag_and_a_swap() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let shell = open(&mut app, "a");
+    docked_connect(&connect(&mut app, shell));
+    let drag = |app: &mut App, ratio: f32| {
+        app.update(Message::Split(SplitMessage::Resize {
+            host: shell.0,
+            divider: 0,
+            ratio,
+        }));
+    };
+    let reset = |app: &mut App| {
+        app.update(Message::Split(SplitMessage::ResetRatio {
+            host: shell.0,
+            divider: 0,
+        }));
+    };
+    drag(&mut app, 0.4);
+    reset(&mut app);
+    assert_share(&layout_of(&app, shell.0), 0.67);
+    // Swapped, the pane keeps its size and the reset gives it back, mirrored.
+    app.update(Message::Split(SplitMessage::Swap(shell.0)));
+    assert_share(&layout_of(&app, shell.0), 0.33);
+    drag(&mut app, 0.6);
+    reset(&mut app);
+    assert_share(&layout_of(&app, shell.0), 0.33);
+}
+
+#[test]
+fn a_reset_on_a_nested_divider_gives_half_and_closing_the_user_pane_brings_the_docked_split_back() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let shell = open(&mut app, "a");
+    docked_connect(&connect(&mut app, shell));
+    // A pane of the user's, beside the shell: nested in the docked split.
+    let (extra, _) = open(&mut app, "b");
+    app.update(Message::Split(SplitMessage::Merge {
+        host: shell.0,
+        tab: extra,
+        axis: Axis::SideBySide,
+        placement: Placement::Second,
+    }));
+    let shares = |app: &App| -> (f32, f32) {
+        let heimdall_app::split::Node::Split { ratio, first, .. } = layout_of(app, shell.0).root
+        else {
+            panic!("a split");
+        };
+        let heimdall_app::split::Node::Split { ratio: inner, .. } = *first else {
+            panic!("the user's pane nested in the first side");
+        };
+        (ratio, inner)
+    };
+    let (outer, inner) = shares(&app);
+    assert!((outer - 0.67).abs() < SHARE_TOLERANCE, "{outer}");
+    assert!((inner - DEFAULT_RATIO).abs() < SHARE_TOLERANCE, "{inner}");
+    for (divider, dragged) in [(0, 0.3), (1, 0.8)] {
+        app.update(Message::Split(SplitMessage::Resize {
+            host: shell.0,
+            divider,
+            ratio: dragged,
+        }));
+    }
+    app.update(Message::Split(SplitMessage::ResetRatio {
+        host: shell.0,
+        divider: 1,
+    }));
+    let (outer, inner) = shares(&app);
+    assert!(
+        (outer - 0.3).abs() < SHARE_TOLERANCE,
+        "the other divider is left"
+    );
+    assert!(
+        (inner - DEFAULT_RATIO).abs() < SHARE_TOLERANCE,
+        "half: {inner}"
+    );
+    app.update(Message::Split(SplitMessage::ResetRatio {
+        host: shell.0,
+        divider: 0,
+    }));
+    assert!(
+        (shares(&app).0 - 0.67).abs() < SHARE_TOLERANCE,
+        "the docked home"
+    );
+    // The user's pane closed, the docked split is back, keeping its home.
+    app.update(Message::Split(SplitMessage::Resize {
+        host: shell.0,
+        divider: 0,
+        ratio: 0.4,
+    }));
+    app.update(Message::Split(SplitMessage::ClosePane(extra)));
+    assert!(app.tab(extra).is_none());
+    assert_eq!(leaves(&app, shell.0).len(), 2, "the shell and its pane");
+    app.update(Message::Split(SplitMessage::ResetRatio {
+        host: shell.0,
+        divider: 0,
+    }));
+    assert_share(&layout_of(&app, shell.0), 0.67);
 }

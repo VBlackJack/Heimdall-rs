@@ -153,6 +153,9 @@ struct Entry {
     remote_os: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     socks_proxy_port: Option<u16>,
+    /// The local forwards (`-L`) of an SSH profile, as written; absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ssh_local_forwards: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_bind_port: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -440,6 +443,7 @@ fn ssh(profile: &SshProfile) -> Entry {
         ssh_x11_forwarding: profile.x11_forwarding,
         remote_os: remote_os_name(profile.remote_os),
         session_logging_override: profile.session_logging,
+        ssh_local_forwards: profile.local_forwards.clone(),
         post_connect_steps: profile.post_connect.steps.iter().map(step).collect(),
         ssh_proxy_type: proxy_number(&profile.proxy),
         ssh_proxy_host: proxy_on(&profile.proxy).then(|| profile.proxy.host.clone()),

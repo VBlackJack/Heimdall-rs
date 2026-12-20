@@ -51,6 +51,7 @@ use heimdall_core::credentials::{
 use heimdall_core::lockout::{Lockout, minutes_left};
 use heimdall_core::profile::ProfileId;
 use heimdall_core::proxy::proxy_password_entry;
+use heimdall_core::tools::password_presets::{self, Converted, PresetsSeal};
 use heimdall_keyring::SystemKeyring;
 use heimdall_ssh::Secret;
 use sealvault::{Vault, VaultError};
@@ -563,6 +564,92 @@ impl VaultState {
         self.system.remove(&vault_hello::entry_name(&self.path))
     }
 
+    /// Whether nothing keeps a secret: no master password, and no credential store.
+    pub(super) fn keeps_nothing(&self) -> bool {
+        !self.exists() && !self.system.available()
+    }
+
+    /// The key the copies of the integrated editor's unsaved text are sealed under, in the
+    /// vault when a master password is set and in the system's store otherwise; made on
+    /// first use when `create`.
+    pub(super) fn draft_key(&mut self, create: bool) -> super::recovered_edits::DraftKey {
+        use super::recovered_edits::DraftKey;
+        use crate::recovered_edit::KEY_ENTRY;
+        if self.keeps_nothing() {
+            return DraftKey::NoStore;
+        }
+        match self.read_checked(KEY_ENTRY) {
+            Err(error) => {
+                log::warn!("the key of the recovered edits could not be read: {error}");
+                DraftKey::Failed
+            }
+            Ok(Some(bytes)) => match sealvault::aead::Key::from_slice(&bytes) {
+                Ok(key) => DraftKey::Ready(key),
+                Err(_) => DraftKey::Failed,
+            },
+            Ok(None) if !create => DraftKey::Missing,
+            Ok(None) => {
+                let Ok(key) = sealvault::random::secret_key::<{ sealvault::aead::KEY_LEN }>()
+                else {
+                    return DraftKey::Failed;
+                };
+                match self.write(KEY_ENTRY, Some(key.as_bytes())) {
+                    Ok(()) => DraftKey::Ready(key),
+                    Err(error) => {
+                        log::warn!("the key of the recovered edits could not be kept: {error}");
+                        DraftKey::Failed
+                    }
+                }
+            }
+        }
+    }
+
+    /// How the Password Generator's presets file is kept now: sealed with the open vault's
+    /// key, left closed with a closed vault, plain JSON with no master password.
+    pub(super) fn presets_seal(&self) -> PresetsSeal {
+        match (&self.open, self.exists()) {
+            (Some(vault), _) => PresetsSeal::from_data_key(&vault.data_key()[..]),
+            (None, true) => PresetsSeal::Locked,
+            (None, false) => PresetsSeal::Plain,
+        }
+    }
+
+    /// The presets file written back as plain JSON before the vault is removed; whether it
+    /// was rewritten. A file the vault's key does not open is moved aside, to
+    /// `password-presets.json.unreadable`, and logged: nothing can read it, and left in place
+    /// it would block the presets for good. An error of the rewrite is returned.
+    fn unseal_presets(&self, vault: &Vault) -> Result<bool, VaultProblem> {
+        let presets = password_presets::presets_path(&self.path);
+        match password_presets::unseal_existing(&presets, &vault.data_key()[..]) {
+            Ok(Converted::Done) => Ok(true),
+            Ok(Converted::Unchanged) => Ok(false),
+            Ok(Converted::Unreadable) => {
+                match password_presets::move_aside_unreadable(&presets) {
+                    Ok(aside) => log::warn!(
+                        "the saved password presets could not be opened: moved to {}",
+                        aside.display()
+                    ),
+                    Err(error) => log::warn!(
+                        "the saved password presets could not be opened, nor moved aside: {error}"
+                    ),
+                }
+                Ok(false)
+            }
+            Err(error) => Err(VaultProblem::System {
+                detail: error.to_string(),
+            }),
+        }
+    }
+
+    /// The presets file sealed once a vault is made, so it is not left in the clear until
+    /// the tool is next opened. Logged, not fatal: the tool seals it when it reads it.
+    fn seal_presets(&self, vault: &Vault) {
+        let presets = password_presets::presets_path(&self.path);
+        if let Err(error) = password_presets::seal_existing(&presets, &vault.data_key()[..]) {
+            log::warn!("the saved password presets could not be sealed: {error}");
+        }
+    }
+
     /// Whether passwords can be read and saved now.
     pub(super) fn usable(&self) -> bool {
         if self.exists() {
@@ -762,9 +849,20 @@ impl VaultState {
                 .remove(name)
                 .map_err(|detail| VaultProblem::System { detail })?;
         }
-        std::fs::remove_file(&self.path).map_err(|error| VaultProblem::System {
-            detail: error.to_string(),
-        })?;
+        // The Password Generator's presets go back to plain JSON while the key still opens
+        // them, as the C# store's reverse pass: a file left sealed would be unreadable once
+        // the vault is gone. As late as possible, so that a step before it failing never
+        // leaves plain text beside a vault; a write error here aborts the removal.
+        let presets_unsealed = self.unseal_presets(vault)?;
+        if let Err(error) = std::fs::remove_file(&self.path) {
+            // The vault stays: so does the seal.
+            if presets_unsealed {
+                self.seal_presets(vault);
+            }
+            return Err(VaultProblem::System {
+                detail: error.to_string(),
+            });
+        }
         self.remove_files();
         self.open = None;
         Ok(())
@@ -925,6 +1023,12 @@ impl App {
         } else {
             VaultStatus::Missing
         }
+    }
+
+    /// How the Password Generator's presets file is kept now, for the tool.
+    #[must_use]
+    pub fn presets_seal(&self) -> PresetsSeal {
+        self.vault.presets_seal()
     }
 
     /// Whether passwords can be saved now: in the open vault, or in the system's store while
@@ -1120,6 +1224,12 @@ impl App {
                 VaultMode::Disable => self.vault.move_out(&vault),
             }
         });
+        if mode == VaultMode::Create
+            && done.is_ok()
+            && let Some(vault) = self.vault.open.as_ref()
+        {
+            self.vault.seal_presets(vault);
+        }
         let done = self.count_unlock(mode, done);
         log_vault_outcome(mode, &done);
         match done {
@@ -1225,6 +1335,9 @@ impl App {
             )
             .collect();
         names.extend(self.shared_password_entries());
+        // The key of the recovered edits moves with the passwords, into the vault being
+        // made and back out of it.
+        names.push(crate::recovered_edit::KEY_ENTRY.to_owned());
         names
     }
 
@@ -1234,11 +1347,18 @@ impl App {
     /// settings ask. Without an open vault, nothing happens.
     pub(super) fn lock_vault(&mut self) {
         if self.vault_status() != VaultStatus::Open {
+            self.release_held_texts();
             return;
         }
+        // The text not saved is sealed first: the vault holds the key, and the sessions hold
+        // the editors.
+        self.seal_dirty_editors();
         self.vault.open = None;
+        self.release_held_texts();
+        self.forget_vault_key();
         if self.settings.disconnect_on_lock {
             self.close_all_for_lock();
+            self.keep_closed_drafts();
         }
         // Whoever unlocks it finds nothing of what was closed before, as nothing of the
         // sessions shown is drawn behind the lock screen.

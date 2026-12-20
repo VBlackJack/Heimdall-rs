@@ -1216,6 +1216,37 @@ fn the_vault_entry_name_is_kept_for_the_credential_provider() {
 }
 
 #[test]
+fn ssh_local_forwards_are_imported_as_written_and_a_null_one_is_dropped() {
+    let json = servers(
+        r#"{"id": "l", "remoteServer": "web.lab", "connectionType": "SSH",
+            "sshLocalForwards": ["8080:db.internal:5432", "garbage", null, "8080:db.internal:5432"]},
+           {"id": "none", "remoteServer": "none.lab", "connectionType": "SSH", "sshLocalForwards": null},
+           {"id": "absent", "remoteServer": "absent.lab", "connectionType": "SSH"}"#,
+    );
+    let report = import(&json, None).expect("valid JSON");
+    let forwards: Vec<_> = report
+        .profiles
+        .iter()
+        .map(|profile| (profile.id.as_str(), profile.local_forwards.clone()))
+        .collect();
+    assert_eq!(
+        forwards,
+        [
+            (
+                "l",
+                vec![
+                    "8080:db.internal:5432".to_owned(),
+                    "garbage".to_owned(),
+                    "8080:db.internal:5432".to_owned()
+                ]
+            ),
+            ("none", Vec::new()),
+            ("absent", Vec::new()),
+        ]
+    );
+}
+
+#[test]
 fn the_socks_proxy_port_is_imported_and_zero_opens_none() {
     let json = servers(
         r#"{"id": "s", "remoteServer": "web.lab", "connectionType": "SSH", "socksProxyPort": 1080},

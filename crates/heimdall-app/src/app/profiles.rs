@@ -173,28 +173,15 @@ impl App {
 
     /// Opens the form of a saved profile, in its own protocol.
     pub(super) fn edit_profile(&mut self, id: &ProfileId) {
-        let draft = if let Some(profile) = self.profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_profile(profile)
-        } else if let Some(profile) = self.rdp_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_rdp(profile)
-        } else if let Some(profile) = self.vnc_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_vnc(profile)
-        } else if let Some(profile) = self.winrm_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_winrm(profile)
-        } else if let Some(profile) = self.telnet_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_telnet(profile)
-        } else if let Some(profile) = self.local_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_local(profile)
-        } else if let Some(profile) = self.store.ftp_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_ftp(profile)
-        } else if let Some(profile) = self.store.citrix_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_citrix(profile)
-        } else if let Some(profile) = self.store.web_profiles().iter().find(|p| p.id == *id) {
-            ProfileDraft::from_web(profile)
-        } else {
+        let Some(draft) = self.draft_for(id) else {
             return;
         };
-        let mut draft = Box::new(draft);
+        self.dialog = Some(Dialog::EditProfile { draft, error: None });
+    }
+
+    /// The form of saved profile `id` as the editor opens it, what is kept for it read too.
+    pub(super) fn draft_for(&self, id: &ProfileId) -> Option<Box<ProfileDraft>> {
+        let mut draft = self.base_draft_for(id)?;
         draft.password_saved = draft.protocol.saves_password() && self.password_saved(id);
         draft.passphrase =
             SavedSecret::from_saved(draft.protocol.has_key_file() && self.passphrase_saved(id));
@@ -202,13 +189,57 @@ impl App {
             draft.proxy.saved =
                 SavedSecret::from_saved(self.proxy_password_saved(id, &profile.proxy));
         }
+        Some(draft)
+    }
+
+    /// The form of saved profile `id` without the lookups of what is kept for it, which
+    /// ask the credential store: enough to judge its fields.
+    pub(super) fn base_draft_for(&self, id: &ProfileId) -> Option<Box<ProfileDraft>> {
+        let draft = self
+            .profiles()
+            .iter()
+            .find(|p| p.id == *id)
+            .map(ProfileDraft::from_profile)
+            .or_else(|| {
+                let found = self.rdp_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_rdp(found))
+            })
+            .or_else(|| {
+                let found = self.vnc_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_vnc(found))
+            })
+            .or_else(|| {
+                let found = self.winrm_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_winrm(found))
+            })
+            .or_else(|| {
+                let found = self.telnet_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_telnet(found))
+            })
+            .or_else(|| {
+                let found = self.local_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_local(found))
+            })
+            .or_else(|| {
+                let found = self.store.ftp_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_ftp(found))
+            })
+            .or_else(|| {
+                let found = self.store.citrix_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_citrix(found))
+            })
+            .or_else(|| {
+                let found = self.store.web_profiles().iter().find(|p| p.id == *id)?;
+                Some(ProfileDraft::from_web(found))
+            })?;
+        let mut draft = Box::new(draft);
         if self.store.is_favorite(id) {
             draft.toggle(ProfileToggle::Favorite, true);
         }
         if let Some(metadata) = self.store.metadata(id) {
             draft.show_metadata(metadata);
         }
-        self.dialog = Some(Dialog::EditProfile { draft, error: None });
+        Some(draft)
     }
 
     /// A field of the open form changed.
@@ -321,26 +352,97 @@ impl App {
                 DraftProfile::Ssh(profile) => {
                     let steps = profile.post_connect.steps.clone();
                     let saved = profile.id.clone();
+                    let forward = profile.forwards.remote();
+                    // A remote forward written in the form is allowed by the one who wrote
+                    // it; one left as it was keeps what it had, or the lack of one, so that
+                    // opening an imported profile to rename it never allows it.
+                    let forward_written = store
+                        .ssh_profiles()
+                        .iter()
+                        .find(|existing| existing.id == saved)
+                        .is_none_or(|existing| draft.remote_forward_edited(existing.forwards));
                     let report = store.merge([profile]);
+                    if let Some((bind, local)) = forward.filter(|_| forward_written) {
+                        store.approve_remote_forward(&saved, bind, local);
+                    }
                     // A step that came from outside and whose text the user did not write or
                     // change keeps its mark: the sequence is approved, but that step still
                     // waits for an explicit Run (see `PostConnect::needs_approval`).
                     store.approve_post_connect(&saved, &steps);
                     report
                 }
-                DraftProfile::Rdp(profile) => store.merge_rdp([profile]),
+                DraftProfile::Rdp(profile) => {
+                    let saved = profile.id.clone();
+                    let forward = profile.forwards.remote();
+                    // As an SSH profile's: allowed by the one who wrote or changed it.
+                    let forward_written = store
+                        .rdp_profiles()
+                        .iter()
+                        .find(|existing| existing.id == saved)
+                        .is_none_or(|existing| draft.remote_forward_edited(existing.forwards));
+                    let report = store.merge_rdp([profile]);
+                    if let Some((bind, local)) = forward.filter(|_| forward_written) {
+                        store.approve_remote_forward(&saved, bind, local);
+                    }
+                    report
+                }
                 DraftProfile::Vnc(profile) => store.merge_vnc([profile]),
                 DraftProfile::WinRm(profile) => store.merge_winrm([profile]),
                 DraftProfile::Telnet(profile) => store.merge_telnet([profile]),
                 DraftProfile::Ftp(profile) => store.merge_ftp([profile]),
-                DraftProfile::Citrix(profile) => store.merge_citrix([profile]),
+                // An ICA file written or changed in the form is approved by the one who
+                // wrote it; one left as it was keeps what it had (see the local profile).
+                DraftProfile::Citrix(mut profile) => {
+                    let existing = store
+                        .citrix_profiles()
+                        .iter()
+                        .find(|existing| existing.id == profile.id)
+                        .cloned();
+                    // Decided on what was typed: the saved path is trimmed, so comparing it
+                    // would take a rename for a change.
+                    let file_changed = existing
+                        .as_ref()
+                        .is_none_or(|existing| draft.ica_file_edited(existing));
+                    if let Some(existing) = existing.filter(|_| !file_changed) {
+                        profile.ica_file = existing.ica_file;
+                    }
+                    let file = profile
+                        .ica_file
+                        .clone()
+                        .filter(|file| !file.trim().is_empty());
+                    let saved = profile.id.clone();
+                    let report = store.merge_citrix([profile]);
+                    if let Some(file) = file.filter(|_| file_changed) {
+                        store.approve_citrix_ica(&saved, &file);
+                    }
+                    report
+                }
                 DraftProfile::Web(profile) => store.merge_web([profile]),
                 // Written in the form: approved by the one who wrote it, the program as it is
                 // found now, as the C# dialog confirms it when it saves. A program found
                 // nowhere is saved unapproved; opening it says why it cannot run.
-                DraftProfile::Local(profile) => {
-                    let approval = local::program_path(profile.command.program.as_deref())
-                        .ok()
+                //
+                // Only a command the user wrote or changed counts as written: a saved
+                // profile whose command is unchanged (a rename, a folder, any other field)
+                // keeps the approval it has, or the lack of one, so that opening an imported
+                // profile to rename it never approves what it runs.
+                DraftProfile::Local(mut profile) => {
+                    let existing = store
+                        .local_profiles()
+                        .iter()
+                        .find(|existing| existing.id == profile.id)
+                        .cloned();
+                    // Decided on what was typed, before the form normalises it: a form left
+                    // as it was keeps the command as stored.
+                    let command_changed = existing
+                        .as_ref()
+                        .is_none_or(|existing| draft.local_command_edited(existing));
+                    if let Some(existing) = existing.filter(|_| !command_changed) {
+                        profile.command = existing.command;
+                    }
+                    let approval = command_changed
+                        .then(|| local::program_path(profile.command.program.as_deref()).ok())
+                        .flatten()
                         .map(|program_path| LocalApproval {
                             command: profile.command.clone(),
                             program_path,

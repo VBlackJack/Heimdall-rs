@@ -39,7 +39,7 @@ use heimdall_sftp::{ClientConfig, RemotePath, SftpClient};
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
 use heimdall_ui::drop_batch::DropPlace;
-use heimdall_ui::floating_view::{PaneTool, tool_id};
+use heimdall_ui::floating_view::{PaneField, PaneTool, field_id, tool_id};
 use heimdall_ui::shell::{Message, Shell};
 use heimdall_ui::terminal_view::FONTS;
 use iced::{Settings, Size};
@@ -87,6 +87,7 @@ fn app(dir: &Path) -> App {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -1327,7 +1328,24 @@ async fn a_narrow_window_wraps_the_servers_tools_instead_of_cutting_them() {
         star.x + star.width <= WINDOW.width,
         "whole in the window: {star:?}"
     );
-    assert!(star.y > back.y, "on the next line: {back:?} then {star:?}");
+    // The filter wraps with the tools, wherever it lands: whole in the window, and never over
+    // the star or the first tool, as the hand test saw in a narrow pane.
+    let filter = ui
+        .find(field_id(tab, Side::Remote, PaneField::Filter))
+        .expect("shown")
+        .bounds();
+    assert!(
+        filter.x + filter.width <= WINDOW.width,
+        "whole in the window: {filter:?}"
+    );
+    let apart = |a: iced::Rectangle, b: iced::Rectangle| {
+        a.x + a.width <= b.x
+            || b.x + b.width <= a.x
+            || a.y + a.height <= b.y
+            || b.y + b.height <= a.y
+    };
+    assert!(apart(filter, star), "{filter:?} over {star:?}");
+    assert!(apart(filter, back), "{filter:?} over {back:?}");
 }
 
 #[tokio::test]

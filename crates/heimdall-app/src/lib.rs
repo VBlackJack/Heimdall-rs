@@ -64,11 +64,13 @@ pub mod rdp_driver;
 pub mod rdp_external;
 pub mod rdpmanager;
 pub mod reachability;
+pub mod recovered_edit;
 pub mod reduced_motion;
 pub mod route_test;
 pub mod scheduled_form;
 pub mod script_shell;
 pub mod server_health;
+pub mod session_forward;
 pub mod session_log;
 pub mod share;
 pub mod shared_cache;
@@ -104,32 +106,39 @@ pub use app::SavedCredentials;
 pub use app::SessionLoadNotice;
 pub use app::SettingsTransferMessage;
 pub use app::split;
+pub use app::tab_group_labels;
 pub use app::{ANNOUNCEMENTS_KEPT, Announced, Announcement};
 pub use app::{
     AgentChip, App, AppConfig, BroadcastConfirmation, BroadcastMessage, BulkField,
-    BulkPasswordRefusal, BulkPasswordSkips, BulkRefusal, CertificateContext, CitrixImportOutcome,
-    ClosedTab, ConflictRow, ConnectAs, Delivery, Dialog, DropTarget, Effect, ElevatedPane,
-    ElevatedState, ExportOutcome, FileKind, FilesMessage, FilterMessage, FloatMessage, Floating,
-    FolderMessage, FolderNaming, GatewayBadge, HostKeyRow, HostKeysMessage, HostKeysOutcome,
-    HostKeysPreview, IDLE_POLL, ImportFile, ImportSummary, KeyInput, LONG_MASTER_PASSWORD_CHARS,
-    LocalConfirmation, MIN_MASTER_PASSWORD_CHARS, MIN_MASTER_PASSWORD_CLASSES, Message, NO_FOLDER,
-    NameAction, Notice, OpenedVault, OrganizationChange, PendingImport, Phase, PinDialog,
-    PinFailure, PinMessage, PinMode, PointerInput, PostConnectConfirmation, ProfileCopy,
-    ProfileKind, ProfileMenuMessage, ProfileSummary, Prompt, ProviderAnswer, ProviderMessage,
-    ProviderRequest, QuickGroup, QuickResult, QuickRow, RDP_EXTENSION, RECENTLY_CLOSED_CAPACITY,
-    RdpMessage, RdpNames, RdpOutcome, RdpPreview, RdpRow, RecentlyClosed, ResolutionChoice,
-    RestoreDialog, RestoreRow, Retry, ScriptConfirmation, SelectionMessage, SendConfirmation,
-    SendTarget, SentCommand, SessionState, SessionStatus, SessionsCounts, SessionsMessage,
-    SessionsPreview, SessionsRow, SessionsSource, SettingsMessage, ShareMessage, ShareStatus,
-    SudoAction, SystemCredentials, Tab, TabGroup, TabMenuMessage, TabProfile, ToolWords,
-    TreeFilter, TreeRow, TrustedKey, TrustedKeys, TrustedKeysMessage, TunnelMessage,
-    UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus, VAULT_FILE_NAME, VaultDialog, VaultHelloCard,
-    VaultHelloMessage, VaultHelloStatus, VaultJob, VaultMode, VaultProblem, VaultStatus,
-    VaultTicket, WHEEL_LINES, bulk_password_refusal, folder_label, local_date_time,
-    master_password_problem, open_vault, search_folded, should_auto_lock,
+    BulkPasswordRefusal, BulkPasswordSkips, BulkRefusal, CertificateContext, CitrixConfirmation,
+    CitrixImportOutcome, ClosedTab, ConflictRow, ConnectAs, Delivery, Dialog, DropTarget, Effect,
+    ElevatedPane, ElevatedState, ExportOutcome, FileKind, FilesMessage, FilterMessage,
+    FloatMessage, Floating, FolderMessage, FolderNaming, ForwardMessage, GatewayBadge, HostKeyRow,
+    HostKeysMessage, HostKeysOutcome, HostKeysPreview, IDLE_POLL, ImportFile, ImportSummary,
+    KeyInput, LONG_MASTER_PASSWORD_CHARS, LocalConfirmation, MIN_MASTER_PASSWORD_CHARS,
+    MIN_MASTER_PASSWORD_CLASSES, Message, NO_FOLDER, NameAction, Notice, OpenedVault,
+    OrganizationChange, PendingImport, Phase, PinDialog, PinFailure, PinMessage, PinMode,
+    PointerInput, PostConnectConfirmation, ProfileCopy, ProfileKind, ProfileMenuMessage,
+    ProfileSummary, Prompt, PropertiesCapabilities, PropertiesEdit, PropertiesEditMessage,
+    PropertiesField, PropertiesValues, ProviderAnswer, ProviderMessage, ProviderRequest,
+    QuickGroup, QuickResult, QuickRow, RDP_EXTENSION, RECENTLY_CLOSED_CAPACITY, RdpMessage,
+    RdpNames, RdpOutcome, RdpPreview, RdpRow, RecentlyClosed, RecoveredBlock, RecoveredDialog,
+    RecoveredRow, RemoteForwardConfirmation, ResolutionChoice, RestoreDialog, RestoreRow, Retry,
+    ScriptConfirmation, SelectionMessage, SendConfirmation, SendTarget, SentCommand, SessionState,
+    SessionStatus, SessionsCounts, SessionsMessage, SessionsPreview, SessionsRow, SessionsSource,
+    SettingsMessage, ShareMessage, ShareStatus, SudoAction, SystemCredentials, Tab, TabFolderLabel,
+    TabGroup, TabMenuMessage, TabProfile, ToolWords, TreeFilter, TreeRow, TrustedKey, TrustedKeys,
+    TrustedKeysMessage, TunnelMessage, UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus,
+    VAULT_FILE_NAME, VaultDialog, VaultHelloCard, VaultHelloMessage, VaultHelloStatus, VaultJob,
+    VaultMode, VaultProblem, VaultStatus, VaultTicket, WHEEL_LINES, bulk_password_refusal,
+    folder_label, local_date_time, master_password_problem, open_vault, search_folded,
+    should_auto_lock,
 };
 pub use app::{CapturedCommand, capture_platform, clean_selection, to_command_line};
 pub use app::{CarriedCertificates, ImportedPreferences};
+pub use app::{
+    CastChoice, CastDocument, CastEffect, CastExport, CastMessage, CastNotice, CastSaved, CastStage,
+};
 pub use app::{EntryDraft, EntryField, EntryProblem, MacroDraft, MacroEdit, MacroProblem};
 pub use app::{GatewayEntry, GatewayOverview, GatewaysMessage, MissingGateway, RoutedSession};
 pub use app::{ImportActions, ProfileImportMessage, ProfileImportPreview, ProfileImportRow};

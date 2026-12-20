@@ -26,8 +26,8 @@ use std::path::Path;
 
 use heimdall_app::tools::SidebarTab;
 use heimdall_app::{
-    App, AppConfig, FilterMessage, Message as AppMessage, SelectionMessage, SystemCredentials,
-    ToolsMessage,
+    App, AppConfig, FilterMessage, Message as AppMessage, PropertiesEditMessage, PropertiesField,
+    SelectionMessage, SystemCredentials, ToolsMessage,
 };
 use heimdall_core::credentials::{
     CredentialProtocol, Endpoint, SavedPassword, encode, password_entry,
@@ -61,6 +61,7 @@ fn profile(id: &str, group: Option<&str>) -> SshProfile {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -280,4 +281,77 @@ fn in_a_short_window_the_tree_keeps_its_room_above_the_panel() {
         title.y + title.height <= SHORT_WINDOW.height,
         "the panel within the window"
     );
+}
+
+#[test]
+fn leaving_typed_changes_asks_to_save_and_enter_and_escape_both_save() {
+    for confirm in [true, false] {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut shell = Shell::with_app(app(dir.path()));
+        select(&mut shell, "a");
+        let _ = shell.update(Message::App(AppMessage::PropertiesEdit(
+            PropertiesEditMessage::Begin(ProfileId::new("a")),
+        )));
+        let _ = shell.update(Message::App(AppMessage::PropertiesEdit(
+            PropertiesEditMessage::Field {
+                field: PropertiesField::Name,
+                value: "Alpha".to_owned(),
+            },
+        )));
+        select(&mut shell, "b");
+        {
+            let mut ui = simulator(&shell, WINDOW);
+            ui.find("Unsaved changes").expect("the title");
+            ui.find("Save changes to server a?").expect("the question");
+            ui.find("Discard").expect("Discard");
+            ui.find("Save").expect("Save");
+        }
+        let _ = shell.update(Message::DialogKey { confirm });
+        assert!(shell.app().dialog.is_none(), "confirm: {confirm}");
+        let saved = shell
+            .app()
+            .profiles()
+            .iter()
+            .find(|profile| profile.id.as_str() == "a")
+            .map(|profile| profile.name.clone());
+        assert_eq!(saved.as_deref(), Some("Alpha"), "confirm: {confirm}");
+    }
+}
+
+#[test]
+fn the_discard_button_drops_the_typed_changes() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = Shell::with_app(app(dir.path()));
+    select(&mut shell, "a");
+    let _ = shell.update(Message::App(AppMessage::PropertiesEdit(
+        PropertiesEditMessage::Begin(ProfileId::new("a")),
+    )));
+    let _ = shell.update(Message::App(AppMessage::PropertiesEdit(
+        PropertiesEditMessage::Field {
+            field: PropertiesField::Name,
+            value: "Alpha".to_owned(),
+        },
+    )));
+    select(&mut shell, "b");
+    {
+        let mut ui = simulator(&shell, WINDOW);
+        ui.click("Discard").expect("Discard");
+        assert!(ui.into_messages().any(|message| matches!(
+            message,
+            Message::App(AppMessage::PropertiesEdit(
+                PropertiesEditMessage::DiscardDetached
+            ))
+        )));
+    }
+    let _ = shell.update(Message::App(AppMessage::PropertiesEdit(
+        PropertiesEditMessage::DiscardDetached,
+    )));
+    assert!(shell.app().dialog.is_none());
+    let name = shell
+        .app()
+        .profiles()
+        .iter()
+        .find(|profile| profile.id.as_str() == "a")
+        .map(|profile| profile.name.clone());
+    assert_eq!(name.as_deref(), Some("server a"));
 }

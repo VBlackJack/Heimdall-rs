@@ -27,6 +27,7 @@ use super::reconnect::Reopen;
 use super::tree::ProfileKind;
 use super::{App, Dialog, Effect};
 use crate::driver::Purpose;
+use crate::shared_sessions::SharedTarget;
 
 /// A session the restore dialog offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +72,12 @@ impl App {
                     profile: id.clone(),
                     files: tab.purpose == Purpose::Files,
                 }),
+                // A session of a shared source is kept by its shared identifier, as the C#
+                // snapshot keeps its server id: it reopens if the source still lists it.
+                Reopen::Transient(_, purpose, Some(shared)) => Some(SnapshotEntry {
+                    profile: shared.clone(),
+                    files: *purpose == Purpose::Files,
+                }),
                 // A script run from the local file browser among them: it runs again only
                 // once asked, never by itself at the next start.
                 Reopen::Shell(_)
@@ -103,7 +110,8 @@ impl App {
                 let found = summaries
                     .iter()
                     .find(|profile| profile.id == entry.profile)
-                    .map(|profile| (profile.name.clone(), profile.kind));
+                    .map(|profile| (profile.name.clone(), profile.kind))
+                    .or_else(|| self.shared_row(&entry.profile));
                 RestoreRow {
                     profile: entry.profile.clone(),
                     files: entry.files,
@@ -144,9 +152,29 @@ impl App {
             } else {
                 Purpose::Shell
             };
-            effects.extend(self.open_saved(&row.profile, purpose));
+            // Saved profiles first; the shared namespace never collides with theirs.
+            if self.profile_summary(&row.profile).is_none()
+                && self.shared.find(&row.profile).is_some()
+            {
+                effects.extend(self.connect_shared(&row.profile));
+            } else {
+                effects.extend(self.open_saved(&row.profile, purpose));
+            }
         }
         effects
+    }
+
+    /// The name and protocol of the shared session `id`, when a source still lists it.
+    fn shared_row(&self, id: &ProfileId) -> Option<(String, ProfileKind)> {
+        let session = self.shared.find(id)?;
+        let kind = match session.target {
+            SharedTarget::Ssh(_) => ProfileKind::Ssh,
+            SharedTarget::Sftp(_) => ProfileKind::Sftp,
+            SharedTarget::Rdp(_) => ProfileKind::Rdp,
+            SharedTarget::Telnet(_) => ProfileKind::Telnet,
+            SharedTarget::Vnc(_) => ProfileKind::Vnc,
+        };
+        Some((session.name().to_owned(), kind))
     }
 
     /// The snapshot answered: gone, so it is not offered again.

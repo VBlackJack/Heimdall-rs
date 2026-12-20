@@ -32,9 +32,9 @@ use crate::last_good_copy::{self, Document};
 use crate::metadata::{Environment, MacAddress, ProfileMetadata, ProfileOrigin};
 use crate::post_connect::PostConnectStep;
 use crate::profile::{
-    CitrixProfile, FtpProfile, LocalApproval, LocalProfile, ProfileId, RdpMode, RdpProfile,
-    RemoteOs, SshGateway, SshMode, SshProfile, TelnetProfile, ToolProfile, VncProfile, WebProfile,
-    WinRmProfile,
+    CitrixProfile, Forwards, FtpProfile, LocalApproval, LocalProfile, ProfileId, RdpMode,
+    RdpProfile, RemoteOs, SshGateway, SshMode, SshProfile, TelnetProfile, ToolProfile, VncProfile,
+    WebProfile, WinRmProfile,
 };
 
 /// Format version written into the profile file.
@@ -44,10 +44,10 @@ use crate::profile::{
 /// included, 9 the favorites, 10 the folders' colours and a profile's own session logging,
 /// 11 the profiles' metadata, 12 Citrix profiles, 13 web consoles, 14 tool entries, 15 the
 /// defaults a folder gives its sessions, 16 the operating system an SSH or Telnet profile
-/// declares for its far end. A build that knows an
+/// declares for its far end, 17 the local forwards an SSH profile carries. A build that knows an
 /// older version refuses a newer file rather than reading it, dropping what it does not
 /// know, and saving it back.
-pub const PROFILE_FILE_VERSION: u32 = 16;
+pub const PROFILE_FILE_VERSION: u32 = 17;
 
 /// Oldest format version still read; its files hold SSH profiles only.
 const OLDEST_READ_VERSION: u32 = 1;
@@ -85,12 +85,41 @@ struct ProfileFile {
     /// A folder's colour by its path, the colour by name; one not known is left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     folder_color: BTreeMap<String, String>,
+    /// The name a folder carries on the session tab strip, by its path, as the C#
+    /// `GroupDefaultsDto.TabGroupName`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    folder_tab_name: BTreeMap<String, String>,
     /// What a folder gives the sessions put in it, by its path.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     folder_default: BTreeMap<String, DefaultsEntry>,
     /// What each profile says of its server, by identifier.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     metadata: BTreeMap<String, MetadataEntry>,
+    /// The ICA file the user approved for each Citrix profile, by identifier. Always written,
+    /// even empty, so its presence marks the format; a file without it approves nothing, as
+    /// the C# reads a profile serialized before `ExecutionConfirmed` existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    citrix_ica_approved: Option<BTreeMap<String, String>>,
+    /// The remote forward the user allowed for each SSH or RDP profile, by identifier. A file
+    /// without it approves nothing.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    remote_forward_approved: BTreeMap<String, ForwardApproval>,
+}
+
+/// The remote forward approvals a file holds, as the store keeps them.
+fn forward_approvals(held: BTreeMap<String, ForwardApproval>) -> BTreeMap<ProfileId, (u16, u16)> {
+    held.into_iter()
+        .map(|(id, approval)| (ProfileId::new(id), (approval.bind, approval.local)))
+        .collect()
+}
+
+/// The remote forward the user allowed for a profile, as the file keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct ForwardApproval {
+    /// The port the far end listens on.
+    bind: u16,
+    /// The port on this computer the connections go to.
+    local: u16,
 }
 
 /// A profile's metadata as the file keeps it: words, read leniently.
@@ -244,9 +273,23 @@ pub struct ProfileStore {
     metadata: BTreeMap<ProfileId, ProfileMetadata>,
     /// The colours given to folders, by normalised path, as the C# group colour.
     folder_colors: BTreeMap<String, FolderColor>,
+    /// The names given to folders for the session tab strip, by normalised path, kept as
+    /// stored: a label only, never inherited by the folders inside.
+    folder_tab_names: BTreeMap<String, String>,
     /// What folders give the sessions put in them, by normalised path, as the C#
     /// `GroupDefaultsDto`; none empty.
     folder_defaults: BTreeMap<String, FolderDefaults>,
+    /// The ICA file the user approved for each Citrix profile, as the C# `ExecutionConfirmed`
+    /// for a profile that runs one: an approval names what it approved, so it holds only
+    /// while the profile still names the same file. Kept here, not on the profile, so that
+    /// nothing a file brings can carry one.
+    citrix_ica_approved: BTreeMap<ProfileId, String>,
+    /// The remote forward (`-R`: far end port, local port) the user allowed for each SSH or
+    /// RDP profile, as the C# `ExecutionConfirmed` for a profile that carries one: an
+    /// approval names what it approved, so it holds only while the profile still carries
+    /// the same pair. Kept here, not on the profile, so that nothing a file brings, an
+    /// import or a shared session included, can carry one.
+    remote_forward_approved: BTreeMap<ProfileId, (u16, u16)>,
     /// What the file held when last read or written here, for a change made outside to be
     /// kept rather than overwritten.
     on_disk: OnDisk,
@@ -304,7 +347,10 @@ impl ProfileStore {
             favorites: Vec::new(),
             metadata: BTreeMap::new(),
             folder_colors: BTreeMap::new(),
+            folder_tab_names: BTreeMap::new(),
             folder_defaults: BTreeMap::new(),
+            citrix_ica_approved: BTreeMap::new(),
+            remote_forward_approved: BTreeMap::new(),
             on_disk: OnDisk::Unknown,
             recovered: false,
         }
@@ -343,7 +389,8 @@ impl ProfileStore {
                 expected: PROFILE_FILE_VERSION,
             });
         }
-        Ok(Self {
+        let approved_ica = file.citrix_ica_approved;
+        let mut store = Self {
             path,
             ssh: file.ssh,
             rdp: file.rdp,
@@ -384,6 +431,15 @@ impl ProfileStore {
                     (!path.is_empty()).then_some((path, color))
                 })
                 .collect(),
+            folder_tab_names: file
+                .folder_tab_name
+                .iter()
+                .filter_map(|(path, name)| {
+                    let path = folder::normal(path);
+                    let name = name.trim();
+                    (!path.is_empty() && !name.is_empty()).then(|| (path, name.to_owned()))
+                })
+                .collect(),
             folder_defaults: file
                 .folder_default
                 .iter()
@@ -400,7 +456,87 @@ impl ProfileStore {
                 OnDisk::Text(text)
             },
             recovered,
-        })
+            citrix_ica_approved: BTreeMap::new(),
+            remote_forward_approved: forward_approvals(file.remote_forward_approved),
+        };
+        // A file without the table approves nothing: the profiles ask once.
+        store.citrix_ica_approved = approved_ica
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, file)| (ProfileId::new(id), file))
+            .collect();
+        Ok(store)
+    }
+
+    /// Whether Citrix profile `profile` may launch without asking: it runs no ICA file, or
+    /// the user approved this very file for it. A profile that came from a file is never
+    /// approved by arriving.
+    #[must_use]
+    pub fn citrix_ica_approved(&self, profile: &CitrixProfile) -> bool {
+        match profile
+            .ica_file
+            .as_deref()
+            .filter(|file| !file.trim().is_empty())
+        {
+            None => true,
+            Some(file) => self
+                .citrix_ica_approved
+                .get(&profile.id)
+                .is_some_and(|approved| approved == file),
+        }
+    }
+
+    /// Records that the user approved ICA file `file` for the Citrix profile `id`, only if
+    /// the stored profile still names that file; whether it was recorded. A profile edited
+    /// while the question was open is not approved by the answer.
+    pub fn approve_citrix_ica(&mut self, id: &ProfileId, file: &str) -> bool {
+        let holds = self
+            .citrix
+            .iter()
+            .any(|profile| profile.id == *id && profile.ica_file.as_deref() == Some(file));
+        if holds {
+            self.citrix_ica_approved.insert(id.clone(), file.to_owned());
+        }
+        holds
+    }
+
+    /// The remote forward (far end port, local port) the stored SSH or RDP profile `id`
+    /// carries.
+    fn stored_remote_forward(&self, id: &ProfileId) -> Option<(u16, u16)> {
+        self.ssh
+            .iter()
+            .find(|profile| profile.id == *id)
+            .map(|profile| profile.forwards)
+            .or_else(|| {
+                self.rdp
+                    .iter()
+                    .find(|profile| profile.id == *id)
+                    .map(|profile| profile.forwards)
+            })
+            .and_then(Forwards::remote)
+    }
+
+    /// Whether the user allowed profile `id` to open the remote forward `pair` (far end
+    /// port, local port): it was approved for exactly that pair, and the stored profile
+    /// still carries it. A profile that came from a file is never approved by arriving, and
+    /// a port changed asks again.
+    #[must_use]
+    pub fn remote_forward_approved(&self, id: &ProfileId, pair: (u16, u16)) -> bool {
+        self.remote_forward_approved.get(id) == Some(&pair)
+            && self.stored_remote_forward(id) == Some(pair)
+    }
+
+    /// Records that the user allowed the remote forward `bind` to `local` for the stored
+    /// SSH or RDP profile `id`, only if the stored profile still carries that exact pair;
+    /// whether it was recorded. A profile edited while the question was open is not
+    /// approved by the answer.
+    pub fn approve_remote_forward(&mut self, id: &ProfileId, bind: u16, local: u16) -> bool {
+        let holds = self.stored_remote_forward(id) == Some((bind, local));
+        if holds {
+            self.remote_forward_approved
+                .insert(id.clone(), (bind, local));
+        }
+        holds
     }
 
     /// Whether the file was unreadable when opened and its last good copy was read instead,
@@ -633,7 +769,9 @@ impl ProfileStore {
                 profile
             })
             .collect();
-        merge_into(&mut self.ssh, incoming, |profile| &profile.id)
+        let report = merge_into(&mut self.ssh, incoming, |profile| &profile.id);
+        self.forget_stale_remote_forward_approvals();
+        report
     }
 
     /// Records that the user approved `steps` as the post-connect steps of the SSH profile
@@ -661,8 +799,13 @@ impl ProfileStore {
 
     /// Records the user's yes to the steps `steps` of profile `id`, shown to them as they
     /// are: approved, and none of them waits for a Run any more.
+    ///
+    /// Recorded only when the stored profile still holds exactly the steps that were shown, as
+    /// the C# checks before it saves the approval: when they changed while the question was
+    /// open, nothing is written and the next connect asks again. Whether it was recorded.
     pub fn trust_post_connect(&mut self, id: &ProfileId, steps: &[PostConnectStep]) -> bool {
         match self.ssh.iter_mut().find(|profile| profile.id == *id) {
+            Some(profile) if profile.post_connect.steps != steps => false,
             Some(profile) => {
                 profile.post_connect =
                     crate::post_connect::PostConnect::approved_as(steps.to_vec());
@@ -674,7 +817,55 @@ impl ProfileStore {
 
     /// Adds or replaces RDP profiles by identifier; the order of existing profiles is kept.
     pub fn merge_rdp(&mut self, incoming: impl IntoIterator<Item = RdpProfile>) -> MergeReport {
-        merge_into(&mut self.rdp, incoming, |profile| &profile.id)
+        let report = merge_into(&mut self.rdp, incoming, |profile| &profile.id);
+        self.forget_stale_remote_forward_approvals();
+        report
+    }
+
+    /// As [`Self::merge`], for SSH profiles that came from a file: whatever remote forward
+    /// approval the store held for an identifier the file reuses is forgotten, as the C#
+    /// import marks every profile it brings unconfirmed (`ImportedProfileSanitizer`).
+    pub fn merge_imported(
+        &mut self,
+        incoming: impl IntoIterator<Item = SshProfile>,
+    ) -> MergeReport {
+        let incoming: Vec<SshProfile> = incoming.into_iter().collect();
+        for profile in &incoming {
+            self.forget_remote_forward_approval(&profile.id);
+        }
+        self.merge(incoming)
+    }
+
+    /// As [`Self::merge_rdp`], for RDP profiles that came from a file; see
+    /// [`Self::merge_imported`].
+    pub fn merge_rdp_imported(
+        &mut self,
+        incoming: impl IntoIterator<Item = RdpProfile>,
+    ) -> MergeReport {
+        let incoming: Vec<RdpProfile> = incoming.into_iter().collect();
+        for profile in &incoming {
+            self.forget_remote_forward_approval(&profile.id);
+        }
+        self.merge_rdp(incoming)
+    }
+
+    /// Forgets the remote forward approval of profile `id`, if it had one.
+    pub fn forget_remote_forward_approval(&mut self, id: &ProfileId) {
+        self.remote_forward_approved.remove(id);
+    }
+
+    /// Forgets the remote forward approvals of profiles that no longer carry the pair
+    /// approved: a port changed asks again, even when it is changed back.
+    fn forget_stale_remote_forward_approvals(&mut self) {
+        let held: Vec<ProfileId> = self
+            .remote_forward_approved
+            .iter()
+            .filter(|(id, pair)| self.stored_remote_forward(id) != Some(**pair))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in held {
+            self.remote_forward_approved.remove(&id);
+        }
     }
 
     /// Adds or replaces Telnet profiles by identifier; the order of existing profiles is
@@ -848,6 +1039,8 @@ impl ProfileStore {
     pub fn remove(&mut self, id: &ProfileId) -> bool {
         self.set_favorite(id, false);
         self.metadata.remove(id);
+        self.citrix_ica_approved.remove(id);
+        self.remote_forward_approved.remove(id);
         let before = self.len();
         self.ssh.retain(|profile| profile.id != *id);
         self.rdp.retain(|profile| profile.id != *id);
@@ -943,6 +1136,31 @@ impl ProfileStore {
         Ok(path)
     }
 
+    /// Keeps every folder of `paths` for itself, the ones the tree has not got yet, in order:
+    /// the tree's folders are worked out once, not once per folder. The number kept.
+    pub fn add_folders(&mut self, paths: &[String]) -> usize {
+        let mut known: std::collections::HashSet<String> = self
+            .folder_paths()
+            .iter()
+            .map(|path| path.to_lowercase())
+            .collect();
+        let mut kept = 0;
+        for path in paths {
+            let path = folder::normal(path);
+            if path.is_empty() || !known.insert(path.to_lowercase()) {
+                continue;
+            }
+            // Its way there is the tree's from now on, as `folder_paths` lists it.
+            let parts = folder::parts(&path);
+            for end in 1..parts.len() {
+                known.insert(parts[..end].join("/").to_lowercase());
+            }
+            self.folders.push(path);
+            kept += 1;
+        }
+        kept
+    }
+
     /// Renames folder `path` to `name`, at the same level: its profiles and its folders
     /// follow. Its new path.
     ///
@@ -1007,6 +1225,18 @@ impl ProfileStore {
                     (folder::relabel(&colored, &path, to), color)
                 } else {
                     (colored, color)
+                }
+            })
+            .collect();
+        // And the names they carry on the tabs.
+        let names = std::mem::take(&mut self.folder_tab_names);
+        self.folder_tab_names = names
+            .into_iter()
+            .map(|(named, name)| {
+                if folder::is_within(&named, &path) {
+                    (folder::relabel(&named, &path, to), name)
+                } else {
+                    (named, name)
                 }
             })
             .collect();
@@ -1275,6 +1505,8 @@ impl ProfileStore {
         self.folders.retain(|kept| !folder::is_within(kept, path));
         self.folder_colors
             .retain(|colored, _| !folder::is_within(colored, path));
+        self.folder_tab_names
+            .retain(|named, _| !folder::is_within(named, path));
         // And their defaults, as `FolderDeletionService` removes the group defaults.
         self.folder_defaults
             .retain(|named, _| !folder::is_within(named, path));
@@ -1320,6 +1552,46 @@ impl ProfileStore {
             Some(color) => self.folder_colors.insert(path, color),
             None => self.folder_colors.remove(&path),
         };
+        Ok(())
+    }
+
+    /// The name folder `path` carries on the session tab strip, as stored; `None` when it has
+    /// none. Its own only: the folders inside it do not inherit it. Paths compare without case,
+    /// as the tree's do.
+    #[must_use]
+    pub fn folder_tab_name(&self, path: &str) -> Option<&str> {
+        self.folder_tab_names
+            .iter()
+            .find(|(named, _)| folder::same_folder(named, path))
+            .map(|(_, name)| name.as_str())
+    }
+
+    /// Gives folder `path` the name `name` on the session tab strip, or takes it away for
+    /// `None`. The name is stored as given: the caller checks what may be typed. Taking away a
+    /// name the folder never had writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`FolderError::Missing`] for no such folder.
+    pub fn set_folder_tab_name(
+        &mut self,
+        path: &str,
+        name: Option<&str>,
+    ) -> Result<(), FolderError> {
+        let path = folder::normal(path);
+        let Some(held) = self
+            .folder_paths()
+            .into_iter()
+            .find(|held| folder::same_folder(held, &path))
+        else {
+            return Err(FolderError::Missing);
+        };
+        // Whatever case an older spelling of the path was filed under goes with it.
+        self.folder_tab_names
+            .retain(|named, _| !folder::same_folder(named, &held));
+        if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+            self.folder_tab_names.insert(held, name.to_owned());
+        }
         Ok(())
     }
 
@@ -1543,10 +1815,39 @@ impl ProfileStore {
                 .iter()
                 .map(|(path, color)| (path.clone(), color.name().to_owned()))
                 .collect(),
+            folder_tab_name: self.folder_tab_names.clone(),
             folder_default: self
                 .folder_defaults
                 .iter()
                 .map(|(path, defaults)| (path.clone(), DefaultsEntry::of(defaults)))
+                .collect(),
+            citrix_ica_approved: Some(
+                self.citrix_ica_approved
+                    .iter()
+                    // Only what a profile still names: an approval of a profile deleted and
+                    // added again with the same file is not one.
+                    .filter(|(id, file)| {
+                        self.citrix.iter().any(|profile| {
+                            profile.id == **id && profile.ica_file.as_ref() == Some(*file)
+                        })
+                    })
+                    .map(|(id, file)| (id.as_str().to_owned(), file.clone()))
+                    .collect(),
+            ),
+            remote_forward_approved: self
+                .remote_forward_approved
+                .iter()
+                // Only what a profile still carries, as the Citrix approvals.
+                .filter(|(id, pair)| self.stored_remote_forward(id) == Some(**pair))
+                .map(|(id, (bind, local))| {
+                    (
+                        id.as_str().to_owned(),
+                        ForwardApproval {
+                            bind: *bind,
+                            local: *local,
+                        },
+                    )
+                })
                 .collect(),
         })?;
         last_good_copy::write_keeping_copy(&self.path, &text)?;
