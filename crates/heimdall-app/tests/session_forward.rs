@@ -31,8 +31,8 @@ use heimdall_app::session_forward::{
     forward_events,
 };
 use heimdall_app::{
-    App, AppConfig, AttemptId, ConnectionEvent, Effect, ForwardMessage, InputSink, Message, TabId,
-    UiError,
+    App, AppConfig, AttemptId, ConnectionEvent, Effect, ForwardMessage, InputSink, Message,
+    QuickResult, TabId, UiError,
 };
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
@@ -75,8 +75,27 @@ async fn connection(server: &ssh::TestServer, dir: &Path) -> Connection {
 }
 
 fn app(dir: &Path) -> App {
+    app_with(dir, false)
+}
+
+/// "web" reached through a gateway, as the forward fields of a profile apply.
+fn app_via_gateway(dir: &Path) -> App {
+    app_with(dir, true)
+}
+
+fn app_with(dir: &Path, through_gateway: bool) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge_gateways([heimdall_core::profile::SshGateway {
+        id: ProfileId::new("bastion"),
+        name: "Bastion".to_owned(),
+        host: "bastion.lab".to_owned(),
+        port: 22,
+        username: None,
+        key_path: None,
+        parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
     store.merge([SshProfile {
         id: ProfileId::new("web"),
         name: "web".to_owned(),
@@ -85,7 +104,7 @@ fn app(dir: &Path) -> App {
         port: 22,
         username: Some("admin".to_owned()),
         key_path: None,
-        gateway: None,
+        gateway: through_gateway.then(|| ProfileId::new("bastion")),
         local_tunnel_port: None,
         vault_entry: None,
         forwards: heimdall_core::profile::Forwards::default(),
@@ -577,4 +596,339 @@ async fn the_forwards_of_a_tab_go_from_the_tunnels_page_with_the_tab() {
     app.update(Message::ConfirmDialog);
     assert!(app.tab(tab).is_none());
     assert!(app.session_forward_rows().is_empty());
+}
+
+/// The port the test server is asked to listen on: it listens nowhere, and sends what it
+/// takes back to the client.
+const REMOTE_PORT: u16 = 9000;
+
+/// Waits until `check` holds on what the server observed.
+async fn observed_until(server: &ssh::TestServer, check: impl Fn(&ssh::Observed) -> bool) -> bool {
+    let deadline = tokio::time::Instant::now() + STEP;
+    while tokio::time::Instant::now() < deadline {
+        if check(&server.observed.lock().expect("observed")) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    false
+}
+
+/// The forward the form of `tab` asks for, opened and reported to the app.
+async fn open_forward(app: &mut App, tab: TabId) -> heimdall_app::session_forward::ForwardId {
+    let (id, mut events) = add(app, tab);
+    let event = next(&mut events).await;
+    app.update(Message::Forward(ForwardMessage::Event { tab, id, event }));
+    // The forward ends when nobody reads its events: read them until the row goes.
+    tokio::spawn(async move { while events.next().await.is_some() {} });
+    id
+}
+
+#[tokio::test]
+async fn a_remote_forward_added_to_a_live_shell_brings_the_servers_connections_here() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    let target = TcpListener::bind(("127.0.0.1", 0)).await.expect("target");
+    let local = target.local_addr().expect("address").port();
+
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Remote,
+        &[
+            (ForwardField::LocalPort, &local.to_string()),
+            (ForwardField::RemotePort, &REMOTE_PORT.to_string()),
+        ],
+    );
+    let (id, mut events) = add(&mut app, tab);
+    assert_eq!(next(&mut events).await, ForwardEvent::ServerListening);
+    app.update(Message::Forward(ForwardMessage::Event {
+        tab,
+        id,
+        event: ForwardEvent::ServerListening,
+    }));
+    // Said with the server's port, as the C# `HotForwardStatusAdded`.
+    assert_eq!(
+        app.notice(),
+        Some(&heimdall_app::Notice::SessionForwardOpened(REMOTE_PORT))
+    );
+    let rows = app.session_forward_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].spec.mode(), ForwardMode::Remote);
+    // It holds no port here: the same local port can still be used by a listener.
+    assert!(app.tab(tab).expect("tab").forwards.ports().is_empty());
+
+    // What the server takes comes to the local port, and the answer goes back.
+    let (mut taken, _) = tokio::time::timeout(STEP, target.accept())
+        .await
+        .expect("in time")
+        .expect("a connection came");
+    let mut greeting = vec![0; ssh::FORWARDED_GREETING.len()];
+    taken.read_exact(&mut greeting).await.expect("read");
+    assert_eq!(greeting, ssh::FORWARDED_GREETING);
+    taken.write_all(b"from-here").await.expect("answer");
+    drop(taken);
+    assert!(
+        observed_until(&server, |o| o.forwarded_reply == b"from-here").await,
+        "the answer went back"
+    );
+
+    // Closed on its own: the server stops listening, the shell stays.
+    app.update(Message::Forward(ForwardMessage::Remove { tab, id }));
+    assert_eq!(
+        app.notice(),
+        Some(&heimdall_app::Notice::SessionForwardClosed(REMOTE_PORT))
+    );
+    assert!(
+        observed_until(&server, |o| o.cancelled == [u32::from(REMOTE_PORT)]).await,
+        "the server stops listening with the forward"
+    );
+    assert!(app.tab(tab).expect("tab").forwards.available());
+}
+
+#[tokio::test]
+async fn a_server_that_will_not_listen_refuses_the_remote_forward_in_the_panel() {
+    // `AllowTcpForwarding no`: the test server refuses every request.
+    let server = ssh::start(ssh::Spec::default()).await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Remote,
+        &[
+            (ForwardField::LocalPort, "8080"),
+            (ForwardField::RemotePort, &REMOTE_PORT.to_string()),
+        ],
+    );
+    let (id, mut events) = add(&mut app, tab);
+    let event = next(&mut events).await;
+    let refused = UiError::RemoteForwardRefused { port: REMOTE_PORT };
+    assert_eq!(event, ForwardEvent::Failed(refused.clone()));
+    app.update(Message::Forward(ForwardMessage::Event { tab, id, event }));
+    let forwards = &app.tab(tab).expect("tab").forwards;
+    assert!(forwards.entries.is_empty());
+    assert_eq!(problem(&app, tab), Some(ForwardFailure::Opening(refused)));
+    // Kept as typed, so one value can be fixed.
+    assert_eq!(
+        (
+            forwards.form.local_port.as_str(),
+            forwards.form.remote_port.as_str()
+        ),
+        ("8080", "9000")
+    );
+}
+
+#[tokio::test]
+async fn a_remote_forward_needs_both_ports_and_holds_no_local_port() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    for (local, remote) in [("", "9000"), ("8080", ""), ("0", "9000"), ("8080", "65536")] {
+        fill(
+            &mut app,
+            tab,
+            ForwardMode::Remote,
+            &[
+                (ForwardField::LocalPort, local),
+                (ForwardField::RemotePort, remote),
+            ],
+        );
+        assert!(
+            app.update(Message::Forward(ForwardMessage::Add(tab)))
+                .is_empty()
+        );
+        assert_eq!(
+            problem(&app, tab),
+            Some(ForwardFailure::Form(ForwardProblem::Port)),
+            "{local:?} {remote:?}"
+        );
+    }
+}
+
+/// The profile "web" as the file holds it.
+fn saved(dir: &Path) -> SshProfile {
+    ProfileStore::open(dir.join("profiles.toml"))
+        .expect("store")
+        .ssh_profiles()
+        .iter()
+        .find(|profile| profile.id == ProfileId::new("web"))
+        .expect("web")
+        .clone()
+}
+
+#[tokio::test]
+async fn a_socks_forward_is_kept_as_the_socks_port_of_the_profile_that_opened_the_tab() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_via_gateway(dir.path());
+    let tab = connected(&mut app, &connection);
+    let local = free_port().await;
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, &local.to_string())],
+    );
+    let id = open_forward(&mut app, tab).await;
+    let before = saved(dir.path());
+    assert!(app.session_forward_rows()[0].savable);
+
+    app.update(Message::Forward(ForwardMessage::SaveToProfile { tab, id }));
+    // The profile is named, as the C# `StatusHotForwardSavedToProfile`.
+    assert_eq!(
+        app.notice(),
+        Some(&heimdall_app::Notice::SessionForwardSaved("web".to_owned()))
+    );
+    let after = saved(dir.path());
+    assert_eq!(after.forwards.socks_port, Some(local));
+    assert_eq!(after.forwards.remote_bind_port, None);
+    // Nothing else of the profile moved, the execution-trust fields included.
+    let mut expected = before;
+    expected.forwards.socks_port = Some(local);
+    assert_eq!(after, expected);
+    // The forward goes on: saving is not closing.
+    assert_eq!(app.session_forward_rows().len(), 1);
+}
+
+#[tokio::test]
+async fn a_remote_forward_is_kept_as_both_ports_of_the_profile_and_saving_twice_changes_nothing() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_via_gateway(dir.path());
+    let tab = connected(&mut app, &connection);
+    let target = TcpListener::bind(("127.0.0.1", 0)).await.expect("target");
+    let local = target.local_addr().expect("address").port();
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Remote,
+        &[
+            (ForwardField::LocalPort, &local.to_string()),
+            (ForwardField::RemotePort, &REMOTE_PORT.to_string()),
+        ],
+    );
+    let id = open_forward(&mut app, tab).await;
+
+    app.update(Message::Forward(ForwardMessage::SaveToProfile { tab, id }));
+    let once = saved(dir.path());
+    assert_eq!(once.forwards.remote_bind_port, Some(REMOTE_PORT));
+    assert_eq!(once.forwards.remote_local_port, Some(local));
+    assert_eq!(once.forwards.socks_port, None);
+    app.update(Message::Forward(ForwardMessage::SaveToProfile { tab, id }));
+    assert_eq!(saved(dir.path()), once, "the same forward saved again");
+}
+
+#[tokio::test]
+async fn a_local_forward_has_no_field_in_the_profile_and_says_so() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_via_gateway(dir.path());
+    let tab = connected(&mut app, &connection);
+    let local = free_port().await;
+    let remote = echo().await;
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Local,
+        &[
+            (ForwardField::LocalPort, &local.to_string()),
+            (ForwardField::RemotePort, &remote.to_string()),
+        ],
+    );
+    let id = open_forward(&mut app, tab).await;
+    let before = saved(dir.path());
+    app.update(Message::Forward(ForwardMessage::SaveToProfile { tab, id }));
+    assert_eq!(
+        app.notice(),
+        Some(&heimdall_app::Notice::SessionForwardSaveUnavailable)
+    );
+    assert_eq!(saved(dir.path()), before);
+}
+
+#[tokio::test]
+async fn a_session_opened_from_no_saved_profile_has_nowhere_to_keep_a_forward() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let effects = app.update(Message::QuickConnect(QuickResult::Ssh {
+        username: Some("root".to_owned()),
+        host: "jump.lab".to_owned(),
+        port: 22,
+    }));
+    let [Effect::Connect { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let (tab, attempt): (TabId, AttemptId) = (*tab, *attempt);
+    for event in [
+        ConnectionEvent::Connected {
+            input: Arc::new(Quiet) as Arc<dyn InputSink>,
+        },
+        ConnectionEvent::SshConnection(connection.downgrade()),
+    ] {
+        app.update(Message::Connection {
+            tab,
+            attempt,
+            event,
+        });
+    }
+    let local = free_port().await;
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, &local.to_string())],
+    );
+    let id = open_forward(&mut app, tab).await;
+    let before = saved(dir.path());
+    app.update(Message::Forward(ForwardMessage::SaveToProfile { tab, id }));
+    assert_eq!(
+        app.notice(),
+        Some(&heimdall_app::Notice::SessionForwardSaveUnavailable)
+    );
+    assert_eq!(saved(dir.path()), before);
+}
+
+#[tokio::test]
+async fn a_profile_with_no_gateway_keeps_no_forward_since_its_fields_apply_only_through_one() {
+    let server = server().await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    let local = free_port().await;
+    fill(
+        &mut app,
+        tab,
+        ForwardMode::Socks,
+        &[(ForwardField::LocalPort, &local.to_string())],
+    );
+    let id = open_forward(&mut app, tab).await;
+    assert!(!app.session_forward_rows()[0].savable);
+    let before = saved(dir.path());
+    app.update(Message::Forward(ForwardMessage::SaveToProfile { tab, id }));
+    assert_eq!(
+        app.notice(),
+        Some(&heimdall_app::Notice::SessionForwardSaveUnavailable)
+    );
+    assert_eq!(saved(dir.path()), before);
 }

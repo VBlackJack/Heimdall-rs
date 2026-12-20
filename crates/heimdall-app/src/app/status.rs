@@ -157,6 +157,12 @@ pub enum Notice {
     SessionForwardOpened(u16),
     /// A forward of a session on this local port was closed, as the C# `HotForwardStatusRemoved`.
     SessionForwardClosed(u16),
+    /// A forward of a session was kept as the saved profile's own, as the C#
+    /// `StatusHotForwardSavedToProfile`: the profile's name, or its host.
+    SessionForwardSaved(String),
+    /// The forward cannot be kept in a profile, as the C# `StatusTunnelPromoteUnsupported`:
+    /// the session was not opened from a saved profile, or the profile has no field for it.
+    SessionForwardSaveUnavailable,
     /// A size typed in "Custom resolution" was not one.
     ResolutionInvalid,
     /// The session's size was kept as its profile's own.
