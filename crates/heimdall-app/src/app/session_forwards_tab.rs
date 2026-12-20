@@ -183,7 +183,7 @@ impl App {
             }
         });
         match stored {
-            Ok(_) => self.tell(Notice::SessionForwardSaved(name)),
+            Ok(()) => self.tell(Notice::SessionForwardSaved(name)),
             Err(error) => self.dialog = Some(Dialog::save_failed(&error)),
         }
     }

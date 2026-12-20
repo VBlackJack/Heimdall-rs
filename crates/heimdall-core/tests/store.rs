@@ -1966,20 +1966,23 @@ fn removing_a_profile_drops_its_remote_forward_approval() {
 fn an_import_forgets_the_remote_forward_approval_of_every_id_it_brings() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut store = ProfileStore::open(dir.path().join(PROFILES_FILE_NAME)).expect("opens");
-    let (ssh, rdp) = (ProfileId::new("fwd"), ProfileId::new("desk"));
+    let (ssh, desk_id) = (ProfileId::new("fwd"), ProfileId::new("desk"));
     let mut desk = rdp("desk");
     desk.forwards = forwarding("desk", 8022, 9000).forwards;
     for _ in 0..2 {
-        store.merge([forwarding("fwd", 8022, 9000), forwarding("other", 8022, 9000)]);
+        store.merge([
+            forwarding("fwd", 8022, 9000),
+            forwarding("other", 8022, 9000),
+        ]);
         store.merge_rdp([desk.clone()]);
         assert!(store.approve_remote_forward(&ssh, 8022, 9000));
         assert!(store.approve_remote_forward(&ProfileId::new("other"), 8022, 9000));
-        assert!(store.approve_remote_forward(&rdp, 8022, 9000));
+        assert!(store.approve_remote_forward(&desk_id, 8022, 9000));
         // The same ports, the same id: the file's profile is not the approved one.
         store.merge_imported([forwarding("fwd", 8022, 9000)]);
         store.merge_rdp_imported([desk.clone()]);
         assert!(!store.remote_forward_approved(&ssh, (8022, 9000)));
-        assert!(!store.remote_forward_approved(&rdp, (8022, 9000)));
+        assert!(!store.remote_forward_approved(&desk_id, (8022, 9000)));
         assert!(
             store.remote_forward_approved(&ProfileId::new("other"), (8022, 9000)),
             "a profile the file does not bring keeps its approval"
