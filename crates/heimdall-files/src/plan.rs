@@ -33,7 +33,7 @@ use heimdall_sftp::tree::{MAX_DEPTH, MAX_ENTRIES};
 use tokio_util::sync::CancellationToken;
 
 use crate::conflict::{self, Checked, Choice, Kind, Outcome, PlanError, Planned, Policy, Target};
-use crate::{FolderReport, ItemKind, RemoteError, RemotePath, RemoteSession};
+use crate::{FolderReport, ItemKind, Refusal, RemoteError, RemotePath, RemoteSession};
 
 /// How many entries a download's walk finds between two reports of how far it got, as the
 /// C# `ScanReportEveryEntries`.
@@ -435,18 +435,27 @@ impl RemoteSession {
     }
 
     /// The entries in every remote folder the steps write into.
+    ///
+    /// Only the destination folder and the folders an earlier listing showed are listed: any
+    /// other folder the plan writes into is one the transfer creates, holding nothing yet,
+    /// and is not asked for (a folder's step always precedes what is inside it).
     async fn remote_names(
         &self,
         steps: &[Step],
     ) -> Result<HashMap<Target, (Kind, Stamp)>, RemoteError> {
         let mut taken = HashMap::new();
         let mut looked = HashSet::new();
+        // The folders listings showed, their names without case, as the C# compares them.
+        let mut known: HashSet<Target> = HashSet::new();
         for step in steps {
             let folder = step.remote.parent();
             if !looked.insert(folder.clone()) {
                 continue;
             }
             let parent = &step.target[..step.target.len().saturating_sub(1)];
+            if !parent.is_empty() && !known.contains(&folded(parent, name_fold)) {
+                continue;
+            }
             match self.list(&folder).await {
                 Ok(items) => {
                     for item in items {
@@ -458,6 +467,9 @@ impl RemoteSession {
                         } else {
                             Kind::File
                         };
+                        if kind == Kind::Folder {
+                            known.insert(folded(&name, name_fold));
+                        }
                         let stamp = Stamp {
                             size: item.size,
                             modified: item.modified,
@@ -465,13 +477,29 @@ impl RemoteSession {
                         taken.insert(name, (kind, stamp));
                     }
                 }
-                // A folder the transfer creates holds nothing yet.
-                Err(RemoteError::Refused { .. }) => {}
+                // A folder removed since it was listed holds nothing now.
+                Err(error) if absent(&error) => {}
                 Err(error) => return Err(error),
             }
         }
         Ok(taken)
     }
+}
+
+/// Whether a failed listing says the folder is not there.
+fn absent(error: &RemoteError) -> bool {
+    matches!(
+        error,
+        RemoteError::Refused {
+            refusal: Refusal::NoSuchFile,
+            ..
+        }
+    )
+}
+
+/// Names without case, for telling which folders a listing showed.
+fn name_fold(name: &[u8]) -> Vec<u8> {
+    String::from_utf8_lossy(name).to_lowercase().into_bytes()
 }
 
 /// What a walk has gathered so far.
@@ -711,7 +739,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::{Duration, UNIX_EPOCH};
 
-    use super::{Kind, RemotePath, Stamp, Walk};
+    use super::{Kind, Refusal, RemoteError, RemotePath, Stamp, Walk};
     use crate::conflict::Choice;
 
     fn at(millis: u64) -> Stamp {
@@ -766,5 +794,18 @@ mod tests {
             ready[1].is_empty() && ready[2].is_empty() && ready[3].is_empty(),
             "kept as it is: left out"
         );
+    }
+
+    #[test]
+    fn only_a_refusal_for_a_missing_path_says_a_folder_is_absent() {
+        let refused = |refusal| RemoteError::Refused {
+            refusal,
+            message: Vec::new(),
+        };
+        assert!(super::absent(&refused(Refusal::NoSuchFile)));
+        assert!(!super::absent(&refused(Refusal::PermissionDenied)));
+        assert!(!super::absent(&refused(Refusal::Unsupported)));
+        assert!(!super::absent(&refused(Refusal::Failure)));
+        assert!(!super::absent(&RemoteError::SessionClosed));
     }
 }
