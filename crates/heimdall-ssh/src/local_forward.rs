@@ -28,7 +28,7 @@
 //! program of this computer goes the gateway's way.
 
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -94,11 +94,35 @@ pub async fn start_on<O: Opener>(
     listen(
         opener,
         (host, port),
-        Ipv4Addr::LOCALHOST,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
         local,
         MAX_CLIENTS,
     )
     .await
+}
+
+/// Starts a forward as [`start_on`] does, on loopback address `address`: `127.0.0.1` or `::1`,
+/// as a profile's local forward names it (the C# `SshLocalForwardSpec` keeps only those two).
+///
+/// # Errors
+///
+/// `address` is not a loopback address ([`io::ErrorKind::InvalidInput`]), or the port could
+/// not be taken there: see [`port_unavailable`]. A system with no IPv6 loopback answers
+/// [`io::ErrorKind::AddrNotAvailable`].
+pub async fn start_on_address<O: Opener>(
+    opener: Arc<O>,
+    host: String,
+    port: u16,
+    address: IpAddr,
+    local: Option<u16>,
+) -> io::Result<LocalForward> {
+    if !address.is_loopback() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a forward listens on the loopback address only",
+        ));
+    }
+    listen(opener, (host, port), address, local, MAX_CLIENTS).await
 }
 
 /// Starts a forward as [`start_on`] does, on `address`, an address of the loopback network
@@ -123,7 +147,14 @@ pub async fn start_at<O: Opener>(
             "a forward listens on the loopback address only",
         ));
     }
-    listen(opener, (host, port), address, local, MAX_CLIENTS).await
+    listen(
+        opener,
+        (host, port),
+        IpAddr::V4(address),
+        local,
+        MAX_CLIENTS,
+    )
+    .await
 }
 
 /// Starts a forward as [`start`] does, carrying at most `limit` clients at once: a forward
@@ -138,7 +169,14 @@ pub async fn start_limited<O: Opener>(
     port: u16,
     limit: usize,
 ) -> io::Result<LocalForward> {
-    listen(opener, (host, port), Ipv4Addr::LOCALHOST, None, limit).await
+    listen(
+        opener,
+        (host, port),
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        None,
+        limit,
+    )
+    .await
 }
 
 /// Starts a forward as [`start_limited`] does, on port `preferred` of the loopback address
@@ -161,7 +199,7 @@ pub async fn start_preferred<O: Opener>(
         match listen(
             Arc::clone(&opener),
             destination.clone(),
-            Ipv4Addr::LOCALHOST,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
             Some(preferred),
             limit,
         )
@@ -179,7 +217,14 @@ pub async fn start_preferred<O: Opener>(
             ),
         }
     }
-    listen(opener, destination, Ipv4Addr::LOCALHOST, None, limit).await
+    listen(
+        opener,
+        destination,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        None,
+        limit,
+    )
+    .await
 }
 
 /// Listens on port `local` of loopback address `address`, or on one the system picks,
@@ -187,7 +232,7 @@ pub async fn start_preferred<O: Opener>(
 async fn listen<O: Opener>(
     opener: Arc<O>,
     destination: (String, u16),
-    address: Ipv4Addr,
+    address: IpAddr,
     local: Option<u16>,
     limit: usize,
 ) -> io::Result<LocalForward> {
@@ -369,6 +414,60 @@ mod tests {
         .await
         .expect("start");
         assert_eq!(forward.address().ip(), Ipv4Addr::LOCALHOST);
+    }
+
+    #[tokio::test]
+    async fn a_forward_on_a_loopback_address_listens_there_and_never_beyond() {
+        for address in [
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
+        ] {
+            let refused = start_on_address(
+                Arc::new(FakeGateway::default()),
+                "db.lab".to_owned(),
+                5432,
+                address,
+                None,
+            )
+            .await
+            .expect_err("refused");
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{address}");
+        }
+        let v4 = start_on_address(
+            Arc::new(FakeGateway::default()),
+            "db.lab".to_owned(),
+            5432,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            None,
+        )
+        .await
+        .expect("start");
+        assert_eq!(v4.address().ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+        // A machine with no IPv6 loopback has nothing to listen on: the rule is proven above.
+        if TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let gateway = Arc::new(FakeGateway::default());
+        let v6 = start_on_address(
+            Arc::clone(&gateway),
+            "db.lab".to_owned(),
+            5432,
+            IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+            None,
+        )
+        .await
+        .expect("start on ::1");
+        assert_eq!(v6.address().ip(), IpAddr::V6(std::net::Ipv6Addr::LOCALHOST));
+        let mut client = TcpStream::connect(v6.address()).await.expect("connects");
+        client.write_all(b"ping").await.expect("write");
+        let mut far_end = far(&gateway).await;
+        let mut read = [0; 4];
+        far_end.read_exact(&mut read).await.expect("read");
+        assert_eq!(&read, b"ping");
     }
 
     #[tokio::test]

@@ -53,6 +53,7 @@ fn ssh(id: &str, name: &str, host: &str, username: &str) -> SshProfile {
         gateway: Some(ProfileId::new("jump")),
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,

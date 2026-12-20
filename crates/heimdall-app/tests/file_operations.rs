@@ -90,6 +90,7 @@ fn profile_a() -> SshProfile {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -1455,6 +1456,7 @@ async fn what_is_cut_is_pasted_only_on_the_same_server_behind_the_same_gateway()
         gateway: gateway.map(ProfileId::new),
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -1769,6 +1771,32 @@ async fn open_in_terminal_opens_a_shell_of_the_profile_in_the_folder_chosen() {
         open(&mut app).is_empty(),
         "a line a shell cannot carry as it is"
     );
+}
+
+#[tokio::test]
+async fn open_in_terminal_on_a_direct_profile_carries_none_of_its_forwards() {
+    use heimdall_core::profile::Forwards;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab) = tab_with(dir.path(), |_, profile| {
+        profile.forwards = Forwards {
+            socks_port: Some(1080),
+            remote_bind_port: Some(8022),
+            remote_local_port: Some(9000),
+        };
+        profile.local_forwards = vec!["8080:127.0.0.1:80".to_owned()];
+    })
+    .await;
+    let effects = files(&mut app, FilesMessage::OpenInTerminal { tab });
+    let [Effect::Connect { request, .. }] = effects.as_slice() else {
+        panic!("expected a shell, got {effects:?}");
+    };
+    // The first tab holds those ports; nothing is asked and nothing is said for the second.
+    assert_eq!(request.profile.forwards, Forwards::default());
+    assert!(request.profile.local_forwards.is_empty());
+    assert_eq!(request.remote_forward_approved, None);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert!(app.notice().is_none(), "{:?}", app.notice());
 }
 
 #[tokio::test]

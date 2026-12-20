@@ -64,6 +64,7 @@ fn ssh(name: &str, gateway: Option<&str>, forwards: Forwards) -> SshProfile {
         gateway: gateway.map(id),
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards,
         post_connect: PostConnect::default(),
         forward_agent: false,
@@ -278,18 +279,47 @@ fn an_allowed_forward_and_a_profile_without_one_open_without_asking() {
 }
 
 #[test]
-fn a_profile_without_a_gateway_is_not_asked_in_this_lot() {
+fn a_profile_without_a_gateway_is_asked_too_as_the_csharp_asks_whatever_the_route() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
     let effects = app.update(Message::OpenProfile(id("direct")));
+    assert!(effects.is_empty(), "nothing opens yet: {effects:?}");
+    let Some(Dialog::ConfirmRemoteForward(asked)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!((asked.bind, asked.local), (BIND, LOCAL));
+    assert!(app.tabs.is_empty());
+
+    // Yes allows the pair and opens the shell, over the server's own connection.
+    let effects = app.update(Message::ConfirmDialog);
     let request = connect(&effects);
-    assert!(
-        request.route.is_empty(),
-        "the forward has no gateway to open on"
+    assert!(request.route.is_empty(), "straight to its server");
+    assert_eq!(request.remote_forward_approved, Some((BIND, LOCAL)));
+    assert!(reopened(dir.path()).remote_forward_approved(&id("direct"), (BIND, LOCAL)));
+
+    // Remembered: the next shell opens without asking.
+    let effects = app.update(Message::OpenProfile(id("direct")));
+    assert_eq!(
+        connect(&effects).remote_forward_approved,
+        Some((BIND, LOCAL))
     );
-    assert_eq!(request.remote_forward_approved, None);
     assert!(app.dialog.is_none());
-    assert!(app.notice().is_none(), "{:?}", app.notice());
+}
+
+#[test]
+fn declining_on_a_direct_profile_opens_the_shell_without_the_forward_and_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    app.update(Message::OpenProfile(id("direct")));
+    let effects = app.update(Message::SkipRemoteForward);
+    let request = connect(&effects);
+    assert_eq!(request.remote_forward_approved, None);
+    assert_eq!(request.profile.forwards.remote(), None, "cleared");
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::RemoteForwardDeclined("server direct".to_owned()))
+    );
+    assert!(!reopened(dir.path()).remote_forward_approved(&id("direct"), (BIND, LOCAL)));
 }
 
 #[test]
@@ -565,6 +595,39 @@ fn an_ssh_auto_reconnect_stops_instead_of_asking_and_the_reconnect_by_hand_asks(
         app.notice(),
         Some(&Notice::ReconnectNeedsRemoteForward(
             "server fwd".to_owned()
+        ))
+    );
+
+    // The Reconnect by hand asks.
+    let effects = app.update(Message::ReconnectTab(tab));
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(asked_remote_forward(&app));
+}
+
+#[test]
+fn a_direct_ssh_auto_reconnect_stops_instead_of_asking_too() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    app.update(Message::Settings(SettingsMessage::SshAutoReconnect(true)));
+    app.update(Message::Settings(
+        SettingsMessage::SshAutoReconnectAttempts(3),
+    ));
+    let (tab, attempt) = live_shell(&mut app, "direct");
+    app.update(Message::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::Failed(UiError::ConnectionLost),
+    });
+    assert!(app.tab(tab).expect("tab").retry.is_some(), "waiting");
+
+    let effects = app.update(Message::AutoReconnect { tab, attempt });
+    assert!(effects.is_empty(), "it never asks: {effects:?}");
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert_eq!(app.tab(tab).expect("tab stays").retry, None, "stopped");
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::ReconnectNeedsRemoteForward(
+            "server direct".to_owned()
         ))
     );
 

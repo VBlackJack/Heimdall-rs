@@ -38,6 +38,7 @@ pub mod import;
 pub mod instance;
 pub mod invisible;
 pub mod last_good_copy;
+pub mod local_forward;
 pub mod lockout;
 pub mod log_scrub;
 pub mod macros;

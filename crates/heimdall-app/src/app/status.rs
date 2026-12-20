@@ -164,6 +164,9 @@ pub enum Notice {
     /// user's confirmation, which only a Reconnect by hand asks for, as the C#
     /// `StatusSessionReconnectNeedsRemoteForwardConfirm`.
     ReconnectNeedsRemoteForward(String),
+    /// Forwards the profile carries could not be opened over a connection, one notice for all
+    /// of them, as the C# `StatusSshPortForwardFailed`; the connection stays up.
+    ProfileForwardFailed(Vec<crate::session_forward::ProfileForwardFailure>),
     /// A forward of a session was kept as the saved profile's own, as the C#
     /// `StatusHotForwardSavedToProfile`: the profile's name, or its host.
     SessionForwardSaved(String),

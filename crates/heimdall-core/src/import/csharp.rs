@@ -630,6 +630,9 @@ struct LegacyServer {
     citrix_launch_command_line: Option<String>,
     /// The SOCKS5 proxy's local port; 0 opens none.
     socks_proxy_port: Option<i64>,
+    /// The local forwards (`-L`) of an SSH profile, as written; a null entry is dropped. A rule
+    /// that does not parse is kept, as the C# keeps it and skips it only when a session opens it.
+    ssh_local_forwards: Option<Vec<Option<String>>>,
     /// The port of this computer a program is pointed at through the gateway; zero or
     /// less, or the suggested port of the profile's type, lets the system choose.
     local_port: Option<i64>,
@@ -1649,6 +1652,13 @@ fn convert(server: &LegacyServer, suggested_tunnel_port: u16) -> Result<SshProfi
         local_tunnel_port: local_tunnel_port_of(server, suggested_tunnel_port)?,
         vault_entry: non_empty(server.vault_entry_name.as_ref()),
         forwards: forwards_of(server)?,
+        local_forwards: server
+            .ssh_local_forwards
+            .iter()
+            .flatten()
+            .flatten()
+            .cloned()
+            .collect(),
         post_connect: PostConnect {
             steps: post_connect_of(server),
             approved: None,

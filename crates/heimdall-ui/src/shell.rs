@@ -1193,6 +1193,8 @@ pub enum Message {
     FileDropped(std::path::PathBuf),
     /// The files dropped on a window together all came: sent on as one drop.
     DropGathered(crate::drop_batch::DropPlace),
+    /// An action in the profile form's box of local forwards.
+    LocalForwardsEdited(iced::widget::text_editor::Action),
     /// An action in the Settings page's box of resolution presets.
     PresetsEdited(iced::widget::text_editor::Action),
     /// A change in the Settings page's external tools.
@@ -1464,6 +1466,7 @@ impl fmt::Debug for Message {
             Self::FinderClose(tab) => write!(f, "FinderClose({tab:?})"),
             Self::LogDirectoryEdited(_) => f.write_str("LogDirectoryEdited(..)"),
             Self::EditorEdited(_) => f.write_str("EditorEdited(..)"),
+            Self::LocalForwardsEdited(_) => f.write_str("LocalForwardsEdited(..)"),
             Self::PresetsEdited(_) => f.write_str("PresetsEdited(..)"),
             Self::ExternalToolsEdit(_) => f.write_str("ExternalToolsEdit(..)"),
             Self::MobaxtermVariablesEdit(_) => f.write_str("MobaxtermVariablesEdit(..)"),
@@ -1894,6 +1897,8 @@ pub struct Shell {
     tool_paths_refused: [bool; ToolPath::COUNT],
     /// The Settings page's box of resolution presets.
     presets: crate::presets_editor::PresetsEditor,
+    /// The profile form's box of local forwards, over the draft's text.
+    local_forwards: crate::local_forwards_editor::LocalForwardsEditor,
     /// The Settings page's external tools, as edited.
     external_tools: crate::external_tools_view::ExternalToolsEditor,
     /// The Settings page's `MobaXterm` import variables, as edited.
@@ -2253,6 +2258,7 @@ impl Shell {
             tool_paths_typed: Default::default(),
             tool_paths_refused: Default::default(),
             presets,
+            local_forwards: crate::local_forwards_editor::LocalForwardsEditor::new(),
             external_tools,
             mobaxterm_variables,
             terminal_highlights,
@@ -3484,6 +3490,7 @@ impl Shell {
             message @ (Message::LogDirectoryEdited(_)
             | Message::LogDirectoryApply
             | Message::EditorEdited(_)
+            | Message::LocalForwardsEdited(_)
             | Message::PresetsEdited(_)
             | Message::EditorApply
             | Message::FontSizeEdited(_)
@@ -3649,6 +3656,11 @@ impl Shell {
             }
             self.language_shown = language;
         }
+        // The profile form's box of local forwards follows the form shown.
+        self.local_forwards.sync(match &self.app.dialog {
+            Some(Dialog::EditProfile { draft, .. }) => Some(draft.local_forwards.as_str()),
+            _ => None,
+        });
         // A reset, or presets that could not be saved, shown again in their box.
         self.presets
             .sync(&self.app.settings().rdp_resolution_presets);
@@ -4046,6 +4058,7 @@ impl Shell {
             presets_open: self.presets_open,
             profile_refused: self.profile_refused,
             scheduled: self.scheduled_dialog(),
+            local_forwards: &self.local_forwards,
         }
     }
 
@@ -7752,6 +7765,13 @@ impl Shell {
                 self.editor_typed = Some(typed);
                 Vec::new()
             }
+            Message::LocalForwardsEdited(action) => match self.local_forwards.perform(action) {
+                Some(typed) => self.app.update(AppMessage::ProfileField {
+                    field: ProfileField::LocalForwards,
+                    value: typed,
+                }),
+                None => Vec::new(),
+            },
             Message::PresetsEdited(action) => {
                 match self.presets.perform(action) {
                     Some(presets) => self.app.update(AppMessage::Settings(
@@ -11553,6 +11573,8 @@ struct Forms<'a> {
     rdp_resize_delay: u32,
     /// What the scheduled connection's dialog shows, while it is open.
     scheduled: Option<ScheduledDialogInputs>,
+    /// The box of the profile form's local forwards.
+    local_forwards: &'a crate::local_forwards_editor::LocalForwardsEditor,
 }
 
 /// What the scheduled connection's dialog shows beside its fields.
@@ -11773,6 +11795,15 @@ fn form_field(draft: &ProfileDraft, field: ProfileField) -> Element<'_, Message>
     labelled_field(draft, field, None)
 }
 
+/// The label of a forward port of the profile form.
+fn forward_port_label(field: ProfileField) -> String {
+    match field {
+        ProfileField::RemoteBindPort => fl!("ui-profile-remote-bind-port"),
+        ProfileField::RemoteLocalPort => fl!("ui-profile-remote-local-port"),
+        _ => fl!("ui-profile-socks-port"),
+    }
+}
+
 /// A text field of the form, with `shown` in its empty box in place of its own placeholder
 /// when given.
 fn labelled_field(
@@ -11833,11 +11864,10 @@ fn labelled_field(
             fl!("ui-profile-field-vault-entry"),
             fl!("ui-profile-vault-entry-placeholder"),
         ),
-        ProfileField::SocksPort => (fl!("ui-profile-socks-port"), PORT_OFF.to_string()),
-        ProfileField::RemoteBindPort => (fl!("ui-profile-remote-bind-port"), PORT_OFF.to_string()),
-        ProfileField::RemoteLocalPort => {
-            (fl!("ui-profile-remote-local-port"), PORT_OFF.to_string())
+        ProfileField::SocksPort | ProfileField::RemoteBindPort | ProfileField::RemoteLocalPort => {
+            (forward_port_label(field), PORT_OFF.to_string())
         }
+        ProfileField::LocalForwards => (fl!("ui-profile-local-forwards-title"), String::new()),
         ProfileField::LocalTunnelPort => (fl!("ui-profile-tunnel-port-manual"), String::new()),
         ProfileField::RdGateway => (
             fl!("ui-profile-field-rd-gateway"),
@@ -12739,6 +12769,7 @@ fn options_section<'a>(
     monitors: &[crate::rdp_options::Monitor],
     resize_delay: u32,
     sub_tab: RdpSubTab,
+    local_forwards: &'a crate::local_forwards_editor::LocalForwardsEditor,
 ) -> Column<'a, Message> {
     let mut tab = Column::new().spacing(CARD_GAP);
     if draft.shows_session_logging() {
@@ -12752,6 +12783,12 @@ fn options_section<'a>(
         tab = tab.push(dialog_parts::card(crate::post_connect_form::view(
             &draft.post_connect,
         )));
+    }
+    // The C# "Direct SSH local port forwards" box, a shell's own.
+    if draft.shows(ProfileField::LocalForwards) {
+        tab = tab.push(dialog_parts::card(
+            local_forwards.view(draft.first_invalid_local_forward()),
+        ));
     }
     tab
 }
@@ -12963,6 +13000,7 @@ fn profile_form<'a>(
             forms.monitors,
             forms.rdp_resize_delay,
             forms.rdp_sub_tab,
+            forms.local_forwards,
         )
         .into(),
         ProfileTab::Network => crate::proxy_form::with_proxy(

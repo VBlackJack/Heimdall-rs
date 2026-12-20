@@ -85,6 +85,7 @@ fn ssh(id: &str, name: &str) -> SshProfile {
         gateway: None,
         local_tunnel_port: None,
         vault_entry: None,
+        local_forwards: Vec::new(),
         forwards: heimdall_core::profile::Forwards::default(),
         post_connect: heimdall_core::post_connect::PostConnect::default(),
         forward_agent: false,
@@ -607,6 +608,26 @@ fn a_remote_forward_nobody_allowed_is_refused_before_anything_opens() {
     let dir = tempfile::tempdir().expect("dir");
     let due = tomorrow();
     let mut app = with_a(dir.path(), forwarding(), due);
+    let effects = app.scheduled_tick_at(due, &UTC);
+    assert!(
+        effects.is_empty(),
+        "nothing probed nor started: {effects:?}"
+    );
+    assert!(app.tabs.is_empty());
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert_eq!(
+        find(&app, "t").last_outcome,
+        Some(Outcome::Refused(RefusalKind::RemoteForwardNotApproved))
+    );
+}
+
+#[test]
+fn a_remote_forward_nobody_allowed_is_refused_on_a_direct_profile_too() {
+    let dir = tempfile::tempdir().expect("dir");
+    let due = tomorrow();
+    let mut direct = forwarding();
+    direct.gateway = None;
+    let mut app = with_a(dir.path(), direct, due);
     let effects = app.scheduled_tick_at(due, &UTC);
     assert!(
         effects.is_empty(),

@@ -41,6 +41,10 @@ const PADDING: [f32; 2] = [STATUS_PILL_MARGIN, spacing::SM];
 /// Space between a button's glyph and its words, as the C#'s.
 const GLYPH_GAP: f32 = 3.0;
 
+/// Between the forwards of a profile that could not be opened, in the one notice that says
+/// them, as the C# joins them.
+const PROFILE_FORWARD_SEPARATOR: &str = ", ";
+
 /// The name of broadcast input's `scope`, `targets` the tabs marked.
 #[must_use]
 pub fn scope_label(scope: BroadcastScope, targets: usize) -> String {
@@ -460,6 +464,20 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
                     name = server_text(name)
                 )
             }
+            Notice::ProfileForwardFailed(failures) => fl!(
+                "ui-status-profile-forward-failed",
+                items = failures
+                    .iter()
+                    .map(|failure| {
+                        fl!(
+                            "ui-status-profile-forward-item",
+                            item = failure.item.as_str(),
+                            reason = crate::texts::error(&failure.reason)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(PROFILE_FORWARD_SEPARATOR)
+            ),
             Notice::ReconnectNeedsRemoteForward(name) => fl!(
                 "ui-status-reconnect-needs-remote-forward",
                 name = server_text(name)

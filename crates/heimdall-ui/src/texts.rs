@@ -730,6 +730,7 @@ pub fn draft_error(error: DraftError) -> String {
         DraftError::ArgumentsInvalid => fl!("ui-profile-error-local-arguments"),
         DraftError::RemoteBindPortInvalid => fl!("ui-profile-error-remote-bind-port"),
         DraftError::RemoteLocalPortInvalid => fl!("ui-profile-error-remote-local-port"),
+        DraftError::LocalForwardInvalid => fl!("ui-profile-error-local-forward"),
         DraftError::TunnelPortMissing => fl!("ui-profile-error-tunnel-port-missing"),
         DraftError::TunnelPortInvalid => fl!("ui-profile-error-tunnel-port"),
     }
