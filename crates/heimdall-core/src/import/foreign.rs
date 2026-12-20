@@ -206,12 +206,6 @@ pub struct Parsed {
 }
 
 impl Parsed {
-    /// Whether [`Self::report`] keeps the sessions' identifiers.
-    #[must_use]
-    pub fn keeps_ids(&self) -> bool {
-        self.keeps_ids
-    }
-
     /// Adds a session: its C# fields, a placeholder identifier, and a direct connection unless
     /// it names a gateway, as every C# importer of these files sets it.
     pub(super) fn push(&mut self, fields: Map<String, Value>) {

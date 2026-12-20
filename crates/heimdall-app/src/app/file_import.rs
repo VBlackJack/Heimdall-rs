@@ -43,7 +43,7 @@ use heimdall_core::folder;
 use heimdall_core::import::csharp::{self, Dropped, ImportReport};
 use heimdall_core::import::foreign::{FileWarning, Parsed};
 use heimdall_core::import::gateways;
-use heimdall_core::import::trust::TrustReset;
+use heimdall_core::import::trust::{ResetSubject, TrustReset};
 use heimdall_core::import::{mobaxterm, mremoteng, rdcman};
 use heimdall_core::metadata::{ProfileMetadata, ProfileOrigin};
 use heimdall_core::profile::{ProfileId, RdpProfile, SshProfile, TelnetProfile, VncProfile};
@@ -379,15 +379,21 @@ impl App {
         replacing: &[(ProfileId, bool)],
         mobaxterm: bool,
     ) -> Option<ImportSummary> {
-        let reset = trust_warnings(std::mem::take(&mut report.trust_reset));
-        let reconciled =
-            gateways::reconcile(&mut report, self.store.gateways(), &mut || self.fresh_id());
         // What the store held before, to tell a session added from one found again.
         let known: HashSet<ProfileId> = if mobaxterm {
             self.saved_session_ids()
         } else {
             HashSet::new()
         };
+        // A session found again keeps the user's own switches and paths, so what the file
+        // would have had turned off is not said of it.
+        let mut resets = std::mem::take(&mut report.trust_reset);
+        resets.retain(
+            |item| !matches!(&item.subject, ResetSubject::Profile(id) if known.contains(id)),
+        );
+        let reset = trust_warnings(resets);
+        let reconciled =
+            gateways::reconcile(&mut report, self.store.gateways(), &mut || self.fresh_id());
         let merged = self.store.apply(|store| {
             for (id, elsewhere) in replacing {
                 if *elsewhere {

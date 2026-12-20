@@ -2042,3 +2042,23 @@ fn a_shared_tab_closed_and_reopened_is_still_a_shared_session_and_is_kept_for_th
     let kept = load(&snapshot_path(&dir.path().join("profiles.toml"))).expect("kept");
     assert_eq!(kept.sessions[0].profile, id);
 }
+
+#[test]
+fn two_entries_of_one_folder_and_name_give_one_session_and_one_duplicate_refusal() {
+    use heimdall_app::shared_report::{ReportCheck, SkipReason};
+    let dir = tempfile::tempdir().expect("dir");
+    let (shared, _) = loaded(
+        dir.path(),
+        "[Bookmarks]\nSubRep=Lab\nweb= #109#0%a.lab%22%root\n\
+         [Bookmarks_1]\nSubRep=Lab\nweb= #109#0%b.lab%22%root\n",
+    );
+    assert_eq!(shared.sources()[0].sessions, 1);
+    let report = shared.report_of("team").expect("a report");
+    let skipped: Vec<_> = report
+        .entries
+        .iter()
+        .filter(|entry| entry.check == ReportCheck::SkippedSession)
+        .map(|entry| (entry.session.as_str(), entry.reason))
+        .collect();
+    assert_eq!(skipped, [("web", Some(SkipReason::DuplicateSession))]);
+}

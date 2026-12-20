@@ -269,6 +269,8 @@ pub fn parse_limited(
             if taken.contains(&id) {
                 // Before the session is read, so that no gateway is left of one not imported:
                 // the first of two sessions with the same folder and name is the one kept.
+                // A repeat of an unsupported type (FTP, WSL...) is said as a duplicate too:
+                // accepted, it is not imported either way.
                 parsed.warnings.push(FileWarning::DuplicateSession {
                     session: key.clone(),
                     folder: folder.clone(),

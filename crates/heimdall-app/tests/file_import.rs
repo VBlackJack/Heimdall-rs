@@ -260,8 +260,15 @@ fn a_first_mobaxterm_import_takes_the_agent_forwarding_the_file_says_and_a_re_im
     let mut app = app(dir.path());
     // Field 11 is the compression, field 12 the agent forwarding.
     let off = "[Bookmarks]\nweb= #109#0%web.lab%22%root%%%%%%%%%0%0\n";
+    let on = "[Bookmarks]\nweb= #109#0%web.lab%22%root%%%%%%%%%1%1\n";
+    import(&mut app, "s.mxtsessions", on);
+    assert!(
+        !app.profiles()[0].forward_agent,
+        "on in the file: turned off by the import, as every picked file"
+    );
+    assert!(app.profiles()[0].compression, "compression is the file's");
+    // The file says off, the user turns it on.
     import(&mut app, "s.mxtsessions", off);
-    assert!(!app.profiles()[0].forward_agent, "off in the file: off");
     // The user turns it on; the file still says off.
     let mut mine = app.profiles()[0].clone();
     mine.forward_agent = true;
@@ -997,4 +1004,28 @@ fn a_mobaxterm_rdp_session_keeps_its_rd_gateway_and_a_smart_card_one_is_said_not
     app.update(Message::ConfirmDialog);
     assert_eq!(app.rdp_profiles().len(), 1);
     assert_eq!(app.rdp_profiles()[0].extras.rd_gateway(), Some("rdg.lab"));
+}
+
+#[test]
+fn a_session_found_again_with_agent_forwarding_in_its_line_says_nothing_was_turned_off() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let on = "[Bookmarks]\nweb= #109#0%web.lab%22%root%%%%%%%%%1%1\n";
+    let first = import(&mut app, "s.mxtsessions", on);
+    assert!(
+        first
+            .warnings
+            .iter()
+            .any(|w| matches!(w, FileWarning::TrustSwitchesTurnedOff { .. })),
+        "a new session is told"
+    );
+    let again = import(&mut app, "s.mxtsessions", on);
+    assert!(
+        !again
+            .warnings
+            .iter()
+            .any(|w| matches!(w, FileWarning::TrustSwitchesTurnedOff { .. })),
+        "{:?}",
+        again.warnings
+    );
 }
