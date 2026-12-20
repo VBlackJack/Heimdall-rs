@@ -1325,35 +1325,51 @@ fn a_pane_is_clipped_to_its_bounds_and_never_drawn_over_its_neighbour() {
     );
 }
 
-/// The messages the left pane's block publishes when `events` happen with the pointer at
-/// `at` first. A view is spent by drawing it: each run has its own.
-fn block_messages(at: Point, events: impl IntoIterator<Item = iced::Event>) -> Vec<Message> {
+/// The messages the left pane's block publishes over `steps`, each an event with the
+/// pointer where it happens. The simulator keeps one pointer for all the events of a call,
+/// so each step is a call of its own, the pointer put at its place first, as a window does.
+/// A view is spent by drawing it: each run has its own.
+fn block_messages(steps: &[(Point, iced::Event)]) -> Vec<Message> {
     let mut ui = common::simulator(plain_settings(), CLIP_WINDOW, two_panes(Overflowing.into()));
-    ui.point_at(at);
-    ui.simulate(events);
+    for (at, event) in steps {
+        ui.point_at(*at);
+        ui.simulate([event.clone()]);
+    }
     ui.into_messages().collect()
 }
 
-fn moved(to: Point) -> iced::Event {
-    iced::Event::Mouse(mouse::Event::CursorMoved { position: to })
+fn moved(to: Point) -> (Point, iced::Event) {
+    (
+        to,
+        iced::Event::Mouse(mouse::Event::CursorMoved { position: to }),
+    )
+}
+
+fn pressed_at(at: Point) -> (Point, iced::Event) {
+    (
+        at,
+        iced::Event::Mouse(mouse::Event::ButtonPressed(Button::Left)),
+    )
+}
+
+fn released_at(at: Point) -> (Point, iced::Event) {
+    (
+        at,
+        iced::Event::Mouse(mouse::Event::ButtonReleased(Button::Left)),
+    )
 }
 
 fn has(messages: &[Message], expected: &Message) -> bool {
     messages.iter().any(|m| same(m, expected))
 }
 
+fn count(messages: &[Message], expected: &Message) -> usize {
+    messages.iter().filter(|m| same(m, expected)).count()
+}
+
 #[test]
 fn a_press_in_the_right_pane_never_reaches_a_block_overflowing_from_the_left_one() {
-    let press = |at: Point| {
-        block_messages(
-            at,
-            [
-                moved(at),
-                iced::Event::Mouse(mouse::Event::ButtonPressed(Button::Left)),
-                iced::Event::Mouse(mouse::Event::ButtonReleased(Button::Left)),
-            ],
-        )
-    };
+    let press = |at: Point| block_messages(&[moved(at), pressed_at(at), released_at(at)]);
     let inside = press(IN_LEFT);
     assert!(
         has(&inside, &pressed()),
@@ -1368,12 +1384,12 @@ fn a_press_in_the_right_pane_never_reaches_a_block_overflowing_from_the_left_one
 
 #[test]
 fn the_pointer_over_the_pane_beside_never_hovers_a_block_overflowing_from_the_left_one() {
-    let inside = block_messages(IN_LEFT, [moved(IN_LEFT)]);
+    let inside = block_messages(&[moved(IN_LEFT)]);
     assert!(
         has(&inside, &hovered()),
         "the pointer over its own pane reaches it: {inside:?}"
     );
-    let beside = block_messages(IN_RIGHT, [moved(IN_RIGHT)]);
+    let beside = block_messages(&[moved(IN_RIGHT)]);
     assert!(
         !has(&beside, &hovered()),
         "the pointer in the pane beside does not: {beside:?}"
@@ -1382,31 +1398,21 @@ fn the_pointer_over_the_pane_beside_never_hovers_a_block_overflowing_from_the_le
 
 #[test]
 fn a_drag_begun_in_a_pane_goes_on_reaching_it_outside_its_region_until_let_go() {
-    let dragged = block_messages(
-        IN_LEFT,
-        [
-            moved(IN_LEFT),
-            iced::Event::Mouse(mouse::Event::ButtonPressed(Button::Left)),
-            moved(IN_RIGHT),
-        ],
-    );
+    let dragged = block_messages(&[moved(IN_LEFT), pressed_at(IN_LEFT), moved(IN_RIGHT)]);
     // The block is under the pointer there, as drawn past the pane: it sees the drag.
     assert_eq!(
-        dragged.iter().filter(|m| same(m, &hovered())).count(),
+        count(&dragged, &hovered()),
         2,
         "the move out of the pane is delivered: {dragged:?}"
     );
-    let after = block_messages(
-        IN_LEFT,
-        [
-            moved(IN_LEFT),
-            iced::Event::Mouse(mouse::Event::ButtonPressed(Button::Left)),
-            iced::Event::Mouse(mouse::Event::ButtonReleased(Button::Left)),
-            moved(IN_RIGHT),
-        ],
-    );
+    let after = block_messages(&[
+        moved(IN_LEFT),
+        pressed_at(IN_LEFT),
+        released_at(IN_LEFT),
+        moved(IN_RIGHT),
+    ]);
     assert_eq!(
-        after.iter().filter(|m| same(m, &hovered())).count(),
+        count(&after, &hovered()),
         1,
         "once let go, the pane beside is the pane beside again: {after:?}"
     );
