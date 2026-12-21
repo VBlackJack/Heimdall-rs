@@ -66,6 +66,7 @@ Coming from the C# Heimdall? See [Moving from Heimdall (C#) to Heimdall-rs](docs
 Team on MobaXterm? See [MobaXterm shared session sources](docs/MOBAXTERM-SHARED-SESSIONS.md).
 Sharing the Command Library through Git? See [Command Library: Git synchronization](docs/command-library-git-sync.md).
 Signing in to SSH with a certificate? See [SSH user certificates](docs/ssh-user-certificates.md).
+Coming with an OpenSSH `config` file? See [Importing an OpenSSH configuration](docs/openssh-import.md).
 Stripping a personal Windows workstation? See [Windows workstation debloat pack](docs/windows-debloat-pack.md).
 
 ## Layout

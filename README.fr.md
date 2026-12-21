@@ -70,6 +70,7 @@ Vous venez du Heimdall C# ? Voir [Passer de Heimdall (C#) à Heimdall-rs](docs/f
 Une équipe sur MobaXterm ? Voir [Sources de sessions partagées MobaXterm](docs/fr/MOBAXTERM-SHARED-SESSIONS.md).
 Partager la bibliothèque de commandes par Git ? Voir [Bibliothèque de commandes : synchronisation Git](docs/fr/command-library-git-sync.md).
 Se connecter en SSH avec un certificat ? Voir [Certificats utilisateur SSH](docs/fr/ssh-user-certificates.md).
+Vous avez un fichier `config` OpenSSH ? Voir [Importer une configuration OpenSSH](docs/fr/openssh-import.md).
 Alléger un poste Windows personnel ? Voir [Pack de nettoyage d'un poste Windows](docs/fr/windows-debloat-pack.md).
 
 ## Organisation
