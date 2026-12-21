@@ -30,7 +30,7 @@ use std::time::Duration;
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_ssh::{
     ConnectOptions, KeyboardInteractiveQuestion, PassphraseQuestion, PasswordQuestion, Prompter,
-    Secret, UsernameQuestion,
+    Secret, SecurityKeyTouch, UsernameQuestion,
 };
 use russh::keys::ssh_key::certificate::CertType;
 use russh::keys::{Algorithm, Certificate, PrivateKey, PublicKey};
@@ -1126,6 +1126,12 @@ pub struct ScriptedPrompter {
     pub hang: bool,
     /// Wait this long before each answer, as a user slow to type.
     pub delay: Duration,
+    /// Every touch notice, in order: `Some` when a security key waits, `None` when it no
+    /// longer does.
+    pub touches: Mutex<Vec<Option<SecurityKeyTouch>>>,
+    /// Where "touch" and "touch-done" are written as the notices come, to be put in order
+    /// with what an agent saw.
+    pub events: Option<fake_agent::EventLog>,
 }
 
 impl ScriptedPrompter {
@@ -1145,6 +1151,17 @@ impl ScriptedPrompter {
 
     pub fn asked(&self) -> Vec<&'static str> {
         self.asked.lock().expect("asked").clone()
+    }
+
+    /// Writes the touch notices to `events`.
+    pub fn logging_to(mut self, events: fake_agent::EventLog) -> Self {
+        self.events = Some(events);
+        self
+    }
+
+    /// The touch notices so far.
+    pub fn touches(&self) -> Vec<Option<SecurityKeyTouch>> {
+        self.touches.lock().expect("touches").clone()
     }
 
     async fn answer<T>(&self, kind: &'static str, next: Option<T>) -> Option<T> {
@@ -1187,6 +1204,17 @@ impl Prompter for ScriptedPrompter {
     ) -> Option<Vec<Secret>> {
         let next = pop(&self.kbd).map(|answers| answers.into_iter().map(Secret::new).collect());
         self.answer("kbd", next).await
+    }
+
+    fn security_key_touch(&self, touch: Option<SecurityKeyTouch>) {
+        if let Some(events) = &self.events {
+            events.lock().expect("events").push(if touch.is_some() {
+                "touch"
+            } else {
+                "touch-done"
+            });
+        }
+        self.touches.lock().expect("touches").push(touch);
     }
 }
 

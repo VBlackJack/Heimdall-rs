@@ -240,6 +240,7 @@ fn outcome(error: &ConnectError, declined: Option<Declined>, stopped: bool) -> O
         ConnectError::Timeout => Outcome::Timeout,
         ConnectError::Network(_) | ConnectError::JumpRefused { .. } => Outcome::Network,
         ConnectError::AuthenticationFailed { .. }
+        | ConnectError::AgentSignTimedOut { .. }
         | ConnectError::KeyFile(_)
         | ConnectError::CertificateFile { .. } => Outcome::Auth,
         _ => Outcome::Unavailable,
@@ -328,6 +329,14 @@ mod tests {
             problem: crate::certificate::FileProblem::NotFound,
         };
         assert_eq!(outcome(&error, None, false), Outcome::Auth);
+    }
+
+    #[test]
+    fn an_agent_that_did_not_sign_in_time_is_a_sign_in_that_cannot_go_on() {
+        for security_key in [true, false] {
+            let error = ConnectError::AgentSignTimedOut { security_key };
+            assert_eq!(outcome(&error, None, false), Outcome::Auth);
+        }
     }
 
     #[test]

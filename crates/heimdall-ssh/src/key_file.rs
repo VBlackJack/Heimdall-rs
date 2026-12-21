@@ -87,6 +87,13 @@ pub enum KeyFileError {
         /// File concerned.
         path: PathBuf,
     },
+    /// The key is kept on a security key (FIDO/U2F) and no SSH agent holds it: a file cannot
+    /// sign for it, so no passphrase is asked.
+    #[error("{path}: held on a security key, no agent holds it")]
+    SecurityKeyWithoutAgent {
+        /// File concerned.
+        path: PathBuf,
+    },
     /// The key is not encrypted and still did not load.
     #[error("{path}: {reason}")]
     Invalid {

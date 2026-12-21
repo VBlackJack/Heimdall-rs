@@ -27,8 +27,10 @@
 //!    is not offered a second time, locally: the answer would be the same;
 //! 3. other agent identities, keys and certificates in the agents' order, only when the
 //!    profile names no key, and at most [`MAX_OTHER_AGENT_KEYS`] of them, so they do not
-//!    exhaust the server's `MaxAuthTries`. An agent's certificate outside its validity window,
-//!    or not a user certificate, is left out before the count: every server refuses it;
+//!    exhaust the server's `MaxAuthTries`; a fourth is offered when it is the first on a
+//!    security key (FIDO/U2F), which would otherwise never be reached. An agent's certificate
+//!    outside its validity window, or not a user certificate, is left out before the count:
+//!    every server refuses it;
 //! 4. keyboard-interactive; once started it is never abandoned for another method, because
 //!    russh waits for the round's answer and ignores anything else. Its first round that asks
 //!    for the account's password alone is asked as the password method asks it, so a saved or
@@ -36,6 +38,12 @@
 //!    `AnswerKeyboardInteractivePrompts` (`SshConnectionFactory.cs`); every other round is
 //!    the user's;
 //! 5. password.
+//!
+//! A key kept on a security key is never signed for from its file: only an agent signs for
+//! it, once the user touches the key. A profile naming such a file that no agent holds ends
+//! with [`KeyFileError::SecurityKeyWithoutAgent`], before any passphrase is asked. An agent
+//! that holds it and does not sign leaves the next method to go on. A signature an agent
+//! does not give within its limit ends the attempt: [`ConnectError::AgentSignTimedOut`].
 //!
 //! A certificate attempt is recorded as the method that signed it, [`AuthMethod::Agent`] or
 //! [`AuthMethod::KeyFile`]: there is no method of its own, so a second factor never offers the
@@ -57,8 +65,8 @@ use russh::keys::{Algorithm, Certificate, HashAlg, PrivateKey, PrivateKeyWithHas
 use russh::{Disconnect, MethodKind, MethodSet};
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::{self, Agent, Held};
-use crate::certificate::{self, AgentKeySigner, Explicit, LocalSignError, LocalSigner};
+use crate::agent::{self, Agent, AgentSignError, AgentSigner, Held, SignWait};
+use crate::certificate::{self, Explicit, LocalSignError, LocalSigner};
 use crate::client::{ClientHandler, ServerMessage, ask};
 use crate::error::{AuthMethod, ConnectError};
 use crate::key_file::{KeyFile, KeyFileError};
@@ -74,6 +82,10 @@ use crate::secret::Secret;
 /// from each agent in turn, so a second agent's first key comes second: more would spend the
 /// server's `MaxAuthTries` (6 by default) before a password could be asked.
 pub(crate) const MAX_OTHER_AGENT_KEYS: usize = 3;
+
+/// Identities offered when the first security key lies beyond [`MAX_OTHER_AGENT_KEYS`]: the
+/// first ones, and that key.
+pub(crate) const MAX_OTHER_AGENT_KEYS_WITH_SECURITY_KEY: usize = MAX_OTHER_AGENT_KEYS + 1;
 
 /// Password questions before giving up, a keyboard-interactive round asked as one included.
 pub(crate) const MAX_PASSWORD_ATTEMPTS: u32 = 3;
@@ -174,6 +186,32 @@ pub(crate) fn interleave(held: Vec<Vec<PublicKey>>) -> Vec<(usize, PublicKey)> {
     interleave_all(held)
 }
 
+/// The identities offered when the profile names no key: the first [`MAX_OTHER_AGENT_KEYS`],
+/// and the first security key beyond them, if none of those is one. That key would never be
+/// reached otherwise, and a software key that works today is never pushed out for it.
+pub(crate) fn offered(identities: &[(usize, Held)]) -> Vec<(usize, Held)> {
+    let mut offered: Vec<(usize, Held)> = identities
+        .iter()
+        .take(MAX_OTHER_AGENT_KEYS)
+        .cloned()
+        .collect();
+    if !offered.iter().any(|(_, held)| held.is_security_key())
+        && let Some(security_key) = identities
+            .iter()
+            .skip(MAX_OTHER_AGENT_KEYS)
+            .find(|(_, held)| held.is_security_key())
+    {
+        offered.push(security_key.clone());
+    }
+    debug_assert!(offered.len() <= MAX_OTHER_AGENT_KEYS_WITH_SECURITY_KEY);
+    offered
+}
+
+/// Whether `public` is kept on a security key.
+fn is_security_key_public(public: &PublicKey) -> bool {
+    agent::is_security_key_algorithm(&public.algorithm())
+}
+
 /// Notes that `method` was tried, once however many attempts it made.
 fn note(tried: &mut Vec<AuthMethod>, method: AuthMethod) {
     if !tried.contains(&method) {
@@ -208,6 +246,18 @@ fn request_failed<P: Prompter>(ctx: &AuthContext<'_, P>, error: russh::Error) ->
         };
     }
     ConnectError::Protocol(error)
+}
+
+/// What an agent's signature waits on, for the connection `ctx` signs in.
+fn sign_wait<'a, P: Prompter>(ctx: &AuthContext<'a, P>) -> SignWait<'a, P> {
+    SignWait {
+        prompter: ctx.prompter,
+        cancel: ctx.cancel,
+        host: ctx.host,
+        port: ctx.port,
+        security_key_timeout: ctx.options.security_key_timeout,
+        other_timeout: ctx.options.prompt_timeout,
+    }
 }
 
 pub(crate) async fn authenticate<P: Prompter>(ctx: AuthContext<'_, P>) -> Result<(), ConnectError> {
@@ -403,10 +453,11 @@ impl<P: Prompter> Attempts<'_, P> {
             return Ok(Signed::Failed);
         };
         note(&mut self.tried, AuthMethod::Agent);
+        let mut signer = AgentSigner::new(agent, None, sign_wait(&self.ctx));
         let result = self
             .ctx
             .handle
-            .authenticate_publickey_with(self.ctx.username, key.clone(), hash, agent)
+            .authenticate_publickey_with(self.ctx.username, key.clone(), hash, &mut signer)
             .await;
         self.signed(result)
     }
@@ -428,26 +479,12 @@ impl<P: Prompter> Attempts<'_, P> {
             return Ok(Signed::Failed);
         };
         note(&mut self.tried, AuthMethod::Agent);
-        let result = match plain_key {
-            Some(key) => {
-                let mut signer = AgentKeySigner::new(agent, key.clone());
-                self.ctx
-                    .handle
-                    .authenticate_certificate_with(
-                        self.ctx.username,
-                        cert.clone(),
-                        hash,
-                        &mut signer,
-                    )
-                    .await
-            }
-            None => {
-                self.ctx
-                    .handle
-                    .authenticate_certificate_with(self.ctx.username, cert.clone(), hash, agent)
-                    .await
-            }
-        };
+        let mut signer = AgentSigner::new(agent, plain_key.cloned(), sign_wait(&self.ctx));
+        let result = self
+            .ctx
+            .handle
+            .authenticate_certificate_with(self.ctx.username, cert.clone(), hash, &mut signer)
+            .await;
         self.signed(result)
     }
 
@@ -473,14 +510,19 @@ impl<P: Prompter> Attempts<'_, P> {
     }
 
     /// What an attempt signed by an agent came to.
-    fn signed<E>(
+    fn signed(
         &mut self,
-        result: Result<russh::client::AuthResult, E>,
+        result: Result<russh::client::AuthResult, AgentSignError>,
     ) -> Result<Signed, ConnectError> {
         match result {
             Ok(result) => self.settled(result),
+            Err(AgentSignError::TimedOut { security_key }) => {
+                Err(ConnectError::AgentSignTimedOut { security_key })
+            }
+            Err(AgentSignError::Cancelled) => Err(ConnectError::Cancelled),
+            Err(AgentSignError::Send(_)) => Err(request_failed(&self.ctx, russh::Error::SendError)),
             // The agent failed to sign: not a server refusal, try the next method.
-            Err(_) => Ok(Signed::Failed),
+            Err(AgentSignError::Agent(_)) => Ok(Signed::Failed),
         }
     }
 
@@ -519,6 +561,9 @@ impl<P: Prompter> Attempts<'_, P> {
                 Some(Signed::Accepted) => return Ok(true),
                 // Accepted as one factor: the key is not offered for it too.
                 Some(_) if self.partial => return Ok(false),
+                // The agent holding the security key did not sign: asking it again for the
+                // same key would only ask for another touch.
+                Some(Signed::Failed) if is_security_key_public(public) => return Ok(false),
                 _ => {}
             }
             if !self.allows(MethodKind::PublicKey) {
@@ -534,6 +579,11 @@ impl<P: Prompter> Attempts<'_, P> {
             }
         }
         if !self.allows(MethodKind::PublicKey) {
+            return Ok(false);
+        }
+        if let Some(public) = &public
+            && self.security_key_guard(&file, public)?
+        {
             return Ok(false);
         }
         let key = self.local_key(&file, &mut local).await?;
@@ -582,8 +632,29 @@ impl<P: Prompter> Attempts<'_, P> {
                 signed => return Ok(Some(signed)),
             }
         }
+        if self.security_key_guard(file, public)? {
+            // The agent holds the key and did not sign: nothing was offered.
+            return Ok(Some(Signed::Failed));
+        }
         let key = self.local_key(file, local).await?;
         Ok(Some(self.certificate_with_key(&cert, key).await?))
+    }
+
+    /// Before a key file is used to sign locally: whether `public` is kept on a security key.
+    /// `Ok(true)` when it is and an agent holds it or its certificate (the agent was asked,
+    /// or will not be: the file never signs for it); `Ok(false)` for any other key; an error
+    /// when it is and no agent holds it, before a passphrase is asked.
+    fn security_key_guard(&self, file: &KeyFile, public: &PublicKey) -> Result<bool, ConnectError> {
+        if !is_security_key_public(public) {
+            return Ok(false);
+        }
+        if self.agent_holding(public).is_some() || self.agent_certificate_for(public).is_some() {
+            return Ok(true);
+        }
+        Err(KeyFileError::SecurityKeyWithoutAgent {
+            path: file.path().to_owned(),
+        }
+        .into())
     }
 
     /// The profile's private key, decrypted the first time it is asked for.
@@ -627,13 +698,7 @@ impl<P: Prompter> Attempts<'_, P> {
     }
 
     async fn other_agent_keys(&mut self) -> Result<bool, ConnectError> {
-        let identities: Vec<(usize, Held)> = self
-            .agent_identities
-            .iter()
-            .take(MAX_OTHER_AGENT_KEYS)
-            .cloned()
-            .collect();
-        for (index, held) in identities {
+        for (index, held) in offered(&self.agent_identities) {
             if !self.allows(MethodKind::PublicKey) {
                 break;
             }
@@ -813,7 +878,101 @@ impl<P: Prompter> Attempts<'_, P> {
 mod tests {
     use russh::keys::{HashAlg, PublicKey};
 
-    use super::{interleave, rsa_hash};
+    use russh::keys::ssh_key::private::Ed25519Keypair;
+    use russh::keys::ssh_key::public::{KeyData, SkEd25519};
+
+    use super::{Held, MAX_OTHER_AGENT_KEYS, interleave, offered, rsa_hash};
+
+    fn security_key(seed: u8) -> Held {
+        let device = Ed25519Keypair::from_seed(&[seed; 32]);
+        Held::Key(PublicKey::from(KeyData::SkEd25519(SkEd25519::new(
+            device.public,
+            "ssh:",
+        ))))
+    }
+
+    fn software(seed: u8) -> Held {
+        Held::Key(key(seed))
+    }
+
+    /// What `offered` gives, as the seeds it was built from: tells which of them came back.
+    fn kept(identities: &[Held]) -> Vec<Held> {
+        let numbered: Vec<(usize, Held)> = identities.iter().cloned().enumerate().collect();
+        offered(&numbered)
+            .into_iter()
+            .map(|(_, held)| held)
+            .collect()
+    }
+
+    #[test]
+    fn up_to_three_identities_are_offered_as_they_are() {
+        let held = [software(1), software(2), software(3)];
+        assert_eq!(kept(&held[..2]), held[..2]);
+        assert_eq!(kept(&held), held);
+        assert!(kept(&[]).is_empty());
+        let with_security_key = [software(1), security_key(9), software(3)];
+        assert_eq!(kept(&with_security_key), with_security_key);
+    }
+
+    #[test]
+    fn a_security_key_beyond_the_third_is_offered_as_a_fourth() {
+        let held = [software(1), software(2), software(3), security_key(9)];
+        assert_eq!(kept(&held), held, "the three first and the security key");
+        let more = [
+            software(1),
+            software(2),
+            software(3),
+            software(4),
+            security_key(9),
+            software(5),
+        ];
+        assert_eq!(
+            kept(&more),
+            [software(1), software(2), software(3), security_key(9)],
+            "the first three, then the security key, not the software key between"
+        );
+    }
+
+    #[test]
+    fn a_security_key_within_the_first_three_is_not_offered_twice_nor_is_another_added() {
+        let held = [
+            software(1),
+            security_key(9),
+            software(3),
+            security_key(8),
+            software(4),
+        ];
+        assert_eq!(
+            kept(&held),
+            [software(1), security_key(9), software(3)],
+            "the second security key is not reached: the first one is"
+        );
+    }
+
+    #[test]
+    fn two_security_keys_beyond_the_cap_offer_only_the_first() {
+        let held = [
+            software(1),
+            software(2),
+            software(3),
+            security_key(9),
+            security_key(8),
+        ];
+        assert_eq!(kept(&held).len(), MAX_OTHER_AGENT_KEYS + 1);
+        assert_eq!(kept(&held)[3], security_key(9));
+    }
+
+    #[test]
+    fn without_a_security_key_only_the_first_three_are_offered() {
+        let held = [
+            software(1),
+            software(2),
+            software(3),
+            software(4),
+            software(5),
+        ];
+        assert_eq!(kept(&held), held[..MAX_OTHER_AGENT_KEYS]);
+    }
 
     fn key(seed: u8) -> PublicKey {
         russh::keys::PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(

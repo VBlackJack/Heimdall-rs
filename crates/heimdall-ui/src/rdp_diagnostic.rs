@@ -127,6 +127,7 @@ pub fn of(error: &UiError, dropped: bool) -> Option<Details> {
         | UiError::CertificateFile { .. }
         | UiError::HostKeyAlgorithmMismatch { .. }
         | UiError::Disconnected { .. }
+        | UiError::AgentSignTimedOut { .. }
         | UiError::AuthDisconnected { .. } => (Stage::Tunnel, None, None),
         _ => return None,
     };

@@ -133,6 +133,8 @@ pub enum KeyProblem {
     WrongPassphrase,
     /// Unencrypted and still did not load.
     Invalid,
+    /// Held on a security key that no SSH agent holds: a file cannot sign for it.
+    SecurityKey,
 }
 
 /// Why a user certificate file could not be used.
@@ -337,6 +339,12 @@ pub enum UiError {
         /// when none is in use or nothing is amiss.
         certificates: Vec<crate::certificate_notice::CertificateNote>,
     },
+    /// The SSH agent did not sign in time: a security key not touched, or an agent waiting for
+    /// a confirmation.
+    AgentSignTimedOut {
+        /// It was a security key's touch that was awaited.
+        security_key: bool,
+    },
     /// The server closed the connection.
     Disconnected {
         /// The server's own words, untrusted.
@@ -419,6 +427,7 @@ impl From<&KeyFileError> for UiError {
             KeyFileError::NeedsPassphrase { path } => (KeyProblem::NeedsPassphrase, path),
             KeyFileError::WrongPassphrase { path } => (KeyProblem::WrongPassphrase, path),
             KeyFileError::Invalid { path, .. } => (KeyProblem::Invalid, path),
+            KeyFileError::SecurityKeyWithoutAgent { path } => (KeyProblem::SecurityKey, path),
         };
         Self::KeyFile {
             problem,
@@ -494,6 +503,7 @@ impl UiError {
             Self::CertificateFile { problem, .. } => {
                 format!("CertificateFile {{ problem: {problem:?} }}")
             }
+            Self::KeyFile { problem, .. } => format!("KeyFile {{ problem: {problem:?} }}"),
             other => format!("{other:?}"),
         }
     }
@@ -577,6 +587,9 @@ impl From<ConnectError> for UiError {
             ConnectError::Disconnected { server_message } => Self::Disconnected { server_message },
             ConnectError::AuthDisconnected { server_message } => {
                 Self::AuthDisconnected { server_message }
+            }
+            ConnectError::AgentSignTimedOut { security_key } => {
+                Self::AgentSignTimedOut { security_key }
             }
             ConnectError::Cancelled => Self::Cancelled,
             ConnectError::PromptTimedOut => Self::PromptTimedOut,
@@ -676,6 +689,28 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_security_key_that_no_agent_holds_and_a_signature_not_given_in_time_are_told_apart() {
+        let file = heimdall_ssh::KeyFileError::SecurityKeyWithoutAgent {
+            path: "/secret/dir/id_sk".into(),
+        };
+        let error = UiError::from(&file);
+        assert!(matches!(
+            error,
+            UiError::KeyFile {
+                problem: super::KeyProblem::SecurityKey,
+                ..
+            }
+        ));
+        assert!(!error.log_text().contains("secret"), "{}", error.log_text());
+        for security_key in [true, false] {
+            assert_eq!(
+                UiError::from(heimdall_ssh::ConnectError::AgentSignTimedOut { security_key }),
+                UiError::AgentSignTimedOut { security_key }
+            );
+        }
     }
 
     /// A port under 1024, which no test process can take: a port set free and asked again at

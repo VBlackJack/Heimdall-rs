@@ -128,6 +128,13 @@ pub enum ConnectError {
         /// Message the server sent with its disconnect, if any.
         server_message: Option<String>,
     },
+    /// The SSH agent did not sign in time. The attempt ends: the agent may answer late, and
+    /// whatever it said next would be read as the answer to the wrong request.
+    #[error("the agent did not sign in time")]
+    AgentSignTimedOut {
+        /// It was a security key's touch that was awaited.
+        security_key: bool,
+    },
     /// The user cancelled, or the connection was closed while waiting for the user.
     #[error("cancelled")]
     Cancelled,

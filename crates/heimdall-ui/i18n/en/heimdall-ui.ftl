@@ -474,6 +474,7 @@ ui-tab-bell-badge = bell
 
 ui-connect-progress = Connecting to { $target }...
 ui-connect-cancel-button = Cancel
+ui-connect-security-key-touch = Touch your security key to sign in to { $target }.
 
 ui-hostkey-title = Unknown SSH host
 ui-hostkey-body = This is the first time connecting to { $host }:{ $port }. Verify the fingerprint below matches what the server administrator provided before accepting.
@@ -528,6 +529,9 @@ ui-error-key-unknown-format = The file { $path } is not a private key in a suppo
 ui-error-key-needs-passphrase = The key { $path } is encrypted and no passphrase was given.
 ui-error-key-wrong-passphrase = The passphrase did not unlock the key { $path }.
 ui-error-key-invalid = The key { $path } could not be loaded.
+ui-error-key-security-key = The key { $path } is held on a security key. Load it in an SSH agent (ssh-add, or the Windows OpenSSH Agent) and connect again.
+ui-error-security-key-timeout = The security key was not touched in time. Connect again and touch the key when it asks.
+ui-error-agent-sign-timeout = The SSH agent did not answer in time. Check that it is not waiting for a confirmation, then connect again.
 ui-error-auth-failed = Authentication failed. Methods tried: { $methods }.
 ui-error-auth-failed-none = Authentication failed: the server accepted no method Heimdall could offer.
 ui-error-disconnected = The server closed the connection.

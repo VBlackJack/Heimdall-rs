@@ -32,6 +32,10 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// OpenSSH, so the client gives up before the server silently drops the connection.
 pub const DEFAULT_PROMPT_TIMEOUT: Duration = Duration::from_secs(110);
 
+/// Time allowed to a security key to be touched once the agent was asked to sign. The C# waits
+/// 30 s; a key that requires a PIN asks for it first, in a Windows dialog, so this is longer.
+pub const DEFAULT_SECURITY_KEY_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Interval between keepalive requests once authenticated.
 pub const DEFAULT_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -84,6 +88,9 @@ pub struct ConnectOptions {
     pub connect_timeout: Duration,
     /// Limit on each answer from the user.
     pub prompt_timeout: Duration,
+    /// Limit on a security key's touch, once an agent was asked to sign for it. Any other
+    /// agent signature is bounded by `prompt_timeout`: those agents may ask the user too.
+    pub security_key_timeout: Duration,
     /// Keepalive interval once authenticated.
     pub keepalive_interval: Duration,
     /// Unanswered keepalives tolerated.
@@ -121,6 +128,7 @@ impl ConnectOptions {
         Self {
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             prompt_timeout: DEFAULT_PROMPT_TIMEOUT,
+            security_key_timeout: DEFAULT_SECURITY_KEY_TIMEOUT,
             keepalive_interval: DEFAULT_KEEPALIVE_INTERVAL,
             keepalive_max: DEFAULT_KEEPALIVE_MAX,
             terminal_type: DEFAULT_TERMINAL_TYPE.to_owned(),
