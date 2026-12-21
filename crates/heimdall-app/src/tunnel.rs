@@ -75,10 +75,12 @@ pub fn reconnect_retryable(error: &UiError) -> bool {
         UiError::HostKeyChanged { .. }
         | UiError::HostKeyAlgorithmMismatch { .. }
         | UiError::HostCertificateRefused
+        | UiError::HostKeyRevoked { .. }
         | UiError::PinnedCertificateInvalid { .. }
         | UiError::KnownHosts { .. }
         | UiError::AuthenticationFailed { .. }
         | UiError::AuthDisconnected { .. }
+        | UiError::TooManyAuthFailures { .. }
         // An unattended touch request stops after its time: asking again would only wait again.
         | UiError::AgentSignTimedOut { .. }
         | UiError::KeyFile { .. }
@@ -583,6 +585,11 @@ mod tests {
             // The server hung up while signing in: retrying would offer the keys again.
             UiError::AuthDisconnected {
                 server_message: Some("Too many authentication failures".to_owned()),
+            },
+            // Every retry would offer the same keys and count them again.
+            UiError::TooManyAuthFailures {
+                agent_keys: 3,
+                gateway: false,
             },
             UiError::HostKeyChanged {
                 target: None,

@@ -21,13 +21,14 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use common::fake_agent::{self, Entry};
 use common::{
     DROP_COMMAND, EXIT_COMMAND, EXIT_THEN_DROP_COMMAND, FIXTURE_PASSPHRASE, KbdRound, LOOPBACK,
-    PASSWORD, STEP_TIMEOUT, ScriptedPrompter, Spec, client_public_key, host_public_key,
-    options_empty, options_trusting, profile, start,
+    PASSWORD, STEP_TIMEOUT, ScriptedPrompter, Spec, client_key_path, client_public_key,
+    host_private_key, host_public_key, options_empty, options_trusting, profile, start,
 };
 use heimdall_ssh::{
-    AuthMethod, ConnectError, KeyFileError, KnownHosts, Pins, SessionEvent, ShellSession,
+    AuthMethod, ConnectError, KeyFile, KeyFileError, KnownHosts, Pins, SessionEvent, ShellSession,
     TerminalSize, connect, fingerprint,
 };
 use russh::MethodKind;
@@ -96,7 +97,10 @@ async fn first_contact_returns_the_key_without_asking_and_writes_nothing() {
     let error = run(server.port, None, &options, prompter.clone())
         .await
         .expect_err("unknown");
-    let ConnectError::UnknownHostKey { host, port, key } = error else {
+    let ConnectError::UnknownHostKey {
+        host, port, key, ..
+    } = error
+    else {
         panic!("expected UnknownHostKey, got {error:?}");
     };
     assert_eq!((host.as_str(), port), (LOOPBACK, server.port));
@@ -119,8 +123,9 @@ async fn a_learned_key_is_trusted_on_the_next_connection() {
     let options = options_empty(dir.path());
     let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD]));
 
-    let Err(ConnectError::UnknownHostKey { host, port, key }) =
-        run(server.port, None, &options, prompter.clone()).await
+    let Err(ConnectError::UnknownHostKey {
+        host, port, key, ..
+    }) = run(server.port, None, &options, prompter.clone()).await
     else {
         panic!("expected UnknownHostKey");
     };
@@ -168,8 +173,9 @@ async fn a_key_trusted_for_the_run_connects_and_is_never_written() {
     let mut options = options_empty(dir.path());
     let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD, PASSWORD]));
 
-    let Err(ConnectError::UnknownHostKey { host, port, key }) =
-        run(server.port, None, &options, prompter.clone()).await
+    let Err(ConnectError::UnknownHostKey {
+        host, port, key, ..
+    }) = run(server.port, None, &options, prompter.clone()).await
     else {
         panic!("expected UnknownHostKey");
     };
@@ -488,6 +494,139 @@ async fn too_many_failures_reads_as_the_servers_disconnect_not_as_a_refusal() {
         panic!("expected AuthDisconnected with the server's message, got {error:?}");
     };
     assert!(!message.is_empty());
+}
+
+/// Keys an agent holds that no test server authorises.
+const UNTRUSTED_AGENT_KEYS: [&str; 3] = ["host-ed25519", "host-ed25519-other", "host-ecdsa"];
+
+/// How many identities reach the server before it hangs up: its limit is two attempts and the
+/// connection's `none` request spent one of them (the server refuses the keys at the probe,
+/// before any signature).
+const OFFERED_BEFORE_HANGUP: usize = 2;
+
+#[tokio::test]
+async fn a_hangup_for_too_many_failures_counts_the_agent_keys_offered_not_those_held() {
+    let server = start(Spec {
+        max_auth_attempts: 2,
+        ..Spec::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let agent = fake_agent::start(
+        dir.path(),
+        UNTRUSTED_AGENT_KEYS
+            .iter()
+            .map(|name| Entry::key(host_private_key(name)))
+            .collect(),
+    );
+    let mut options = options_trusting(dir.path(), server.port, "host-ed25519");
+    options.agent = agent.source.clone();
+    let prompter = Arc::new(ScriptedPrompter::default());
+
+    let error = run(server.port, None, &options, prompter)
+        .await
+        .expect_err("refused");
+    assert!(
+        matches!(
+            error,
+            ConnectError::TooManyAuthFailures {
+                agent_keys: OFFERED_BEFORE_HANGUP,
+                gateway: false
+            }
+        ),
+        "three keys held, {OFFERED_BEFORE_HANGUP} offered: {error:?}"
+    );
+}
+
+/// The same hangup when the agent holds one more key first, that it does not sign for: of the
+/// three identities tried, the two the server saw count.
+const OFFERED_BEFORE_HANGUP_AFTER_A_SILENT_KEY: usize = 2;
+
+/// Keys an agent holds in the refusal test: more than the three offered.
+const HELD_AGENT_KEYS: [&str; 5] = [
+    "host-ed25519",
+    "host-ed25519-other",
+    "host-ecdsa",
+    "host-rsa-2048",
+    "host-rsa-2047",
+];
+
+/// Agent keys offered when the profile names none.
+const OFFERED_AGENT_KEYS: usize = 3;
+
+#[tokio::test]
+async fn a_key_the_agent_did_not_sign_for_is_not_counted_as_offered() {
+    // The server would take the first key, but the agent refuses to sign: nothing of it
+    // reached the server's check, so it did not count against the server's limit.
+    let trusted = client_public_key("ed25519-openssh");
+    let server = start(Spec {
+        authorized: vec![trusted],
+        max_auth_attempts: 2,
+        ..Spec::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut keys = vec![Entry::key(
+        KeyFile::read(client_key_path("ed25519-openssh"))
+            .expect("fixture")
+            .decrypt(None)
+            .expect("unencrypted"),
+    )];
+    keys.extend(
+        UNTRUSTED_AGENT_KEYS
+            .iter()
+            .map(|name| Entry::key(host_private_key(name))),
+    );
+    let agent = fake_agent::start_refusing(dir.path(), keys);
+    let mut options = options_trusting(dir.path(), server.port, "host-ed25519");
+    options.agent = agent.source.clone();
+
+    let error = run(
+        server.port,
+        None,
+        &options,
+        Arc::new(ScriptedPrompter::default()),
+    )
+    .await
+    .expect_err("refused");
+    assert!(
+        matches!(
+            error,
+            ConnectError::TooManyAuthFailures {
+                agent_keys: OFFERED_BEFORE_HANGUP_AFTER_A_SILENT_KEY,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_counts_the_agent_keys_offered_not_those_held() {
+    let server = start(Spec {
+        methods: vec![MethodKind::PublicKey, MethodKind::Password],
+        ..Spec::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let agent = fake_agent::start(
+        dir.path(),
+        HELD_AGENT_KEYS
+            .iter()
+            .map(|name| Entry::key(host_private_key(name)))
+            .collect(),
+    );
+    let mut options = options_trusting(dir.path(), server.port, "host-ed25519");
+    options.agent = agent.source.clone();
+    let prompter = Arc::new(ScriptedPrompter::passwords(&["one", "two", "three"]));
+
+    let error = run(server.port, None, &options, prompter)
+        .await
+        .expect_err("refused");
+    let ConnectError::AuthenticationFailed { agent_keys, .. } = error else {
+        panic!("expected a refusal, got {error:?}");
+    };
+    assert_eq!(agent_keys, Some(OFFERED_AGENT_KEYS));
 }
 
 #[tokio::test]

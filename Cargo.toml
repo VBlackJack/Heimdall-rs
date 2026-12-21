@@ -104,8 +104,9 @@ shlex = "2.0.1"
 # the tree through russh.
 subtle = { version = "2.6.1", default-features = false }
 # md-5, sha1, sha2, sha3, hmac: the Hash, HMAC, TOTP and JWT tools' digests and MACs, as the
-# C# computes them with .NET's; all already in the tree through russh, ssh-key and sspi, at
-# these versions.
+# C# computes them with .NET's, and heimdall-ssh's hashed `known_hosts` host patterns
+# (HMAC-SHA1, as `ssh-keygen -H` writes them); all already in the tree through russh, ssh-key
+# and sspi, at these versions.
 md-5 = { version = "0.11.0", default-features = false }
 sha1 = { version = "0.11.0", default-features = false }
 sha2 = { version = "0.11.0", default-features = false }

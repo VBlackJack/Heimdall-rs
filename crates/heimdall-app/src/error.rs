@@ -308,7 +308,18 @@ pub enum UiError {
         recorded: Vec<String>,
     },
     /// The server presented a certificate; not supported.
+    ///
+    /// No longer produced: the engine trusts certificates signed by an authority the user
+    /// named, and judges the others by the key they carry. Kept until the interface lot
+    /// removes it with its text.
     HostCertificateRefused,
+    /// The server's key, or the authority that signed its certificate, is revoked for it.
+    HostKeyRevoked {
+        /// The SSH server concerned: the tab's own, or a gateway on the way.
+        target: ServerAddress,
+        /// SHA-256 fingerprint of the revoked key.
+        fingerprint: String,
+    },
     /// The `known_hosts` file could not be used.
     KnownHosts {
         /// What went wrong, technically.
@@ -356,6 +367,15 @@ pub enum UiError {
     AuthDisconnected {
         /// The server's own words, untrusted.
         server_message: Option<String>,
+    },
+    /// The server closed the connection for too many authentication failures: each refused
+    /// key or password counts against its limit. Never retried by itself.
+    TooManyAuthFailures {
+        /// How many SSH agent identities were offered and refused; none when no agent key
+        /// was.
+        agent_keys: usize,
+        /// Whether a gateway on the way closed the connection, rather than the server itself.
+        gateway: bool,
     },
     /// The connection went away under a live session that the server never closed: the
     /// network dropped, or keepalives went unanswered.
@@ -464,6 +484,9 @@ pub enum NetworkFailure {
     Other,
 }
 
+/// Agent identities said offered by a server's disconnect alone: the engine names none.
+const NO_AGENT_KEYS: usize = 0;
+
 /// Windows' "no such host is known" and "no data record of the requested type".
 const WINDOWS_NAME_NOT_FOUND: [i32; 2] = [11001, 11004];
 
@@ -560,6 +583,7 @@ impl From<ConnectError> for UiError {
                 port,
                 recorded,
                 offered,
+                ..
             } => Self::HostKeyChanged {
                 target: Some(ServerAddress { host, port }),
                 recorded,
@@ -568,7 +592,14 @@ impl From<ConnectError> for UiError {
             ConnectError::HostKeyAlgorithmMismatch { recorded, .. } => {
                 Self::HostKeyAlgorithmMismatch { recorded }
             }
-            ConnectError::HostCertificateRefused => Self::HostCertificateRefused,
+            ConnectError::HostKeyRevoked {
+                host,
+                port,
+                fingerprint,
+            } => Self::HostKeyRevoked {
+                target: ServerAddress { host, port },
+                fingerprint,
+            },
             ConnectError::KnownHosts(ref source) => source.into(),
             ConnectError::KeyFile(ref source) => source.into(),
             ConnectError::CertificateFile { path, problem } => Self::CertificateFile {
@@ -585,9 +616,28 @@ impl From<ConnectError> for UiError {
                 certificates: Vec::new(),
             },
             ConnectError::Disconnected { server_message } => Self::Disconnected { server_message },
+            // The words of a server that was offered no agent key: the engine leaves them as
+            // they are, the interface says what they mean.
+            ConnectError::AuthDisconnected { server_message }
+                if server_message
+                    .as_deref()
+                    .is_some_and(heimdall_ssh::is_too_many_auth_message) =>
+            {
+                Self::TooManyAuthFailures {
+                    agent_keys: NO_AGENT_KEYS,
+                    gateway: false,
+                }
+            }
             ConnectError::AuthDisconnected { server_message } => {
                 Self::AuthDisconnected { server_message }
             }
+            ConnectError::TooManyAuthFailures {
+                agent_keys,
+                gateway,
+            } => Self::TooManyAuthFailures {
+                agent_keys,
+                gateway,
+            },
             ConnectError::AgentSignTimedOut { security_key } => {
                 Self::AgentSignTimedOut { security_key }
             }
@@ -645,6 +695,55 @@ mod tests {
                 tried: Vec::new(),
                 agent_keys: None,
                 certificates: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn too_many_failures_keeps_what_the_agents_offered_whether_or_not_a_gateway_closed() {
+        for gateway in [false, true] {
+            assert_eq!(
+                UiError::from(heimdall_ssh::ConnectError::TooManyAuthFailures {
+                    agent_keys: 2,
+                    gateway,
+                }),
+                UiError::TooManyAuthFailures {
+                    agent_keys: 2,
+                    gateway,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_disconnect_that_says_too_many_failures_is_told_apart_from_any_other() {
+        let disconnect = |message: &str| {
+            UiError::from(heimdall_ssh::ConnectError::AuthDisconnected {
+                server_message: Some(message.to_owned()),
+            })
+        };
+        let said = UiError::TooManyAuthFailures {
+            agent_keys: 0,
+            gateway: false,
+        };
+        assert_eq!(disconnect("Too many authentication failures"), said);
+        assert_eq!(disconnect("Too many authentication attempts"), said);
+        assert_eq!(
+            disconnect("TOO MANY AUTHENTICATION FAILURES for root"),
+            said
+        );
+        assert_eq!(
+            disconnect("Connection closed by the administrator"),
+            UiError::AuthDisconnected {
+                server_message: Some("Connection closed by the administrator".to_owned()),
+            }
+        );
+        assert_eq!(
+            UiError::from(heimdall_ssh::ConnectError::AuthDisconnected {
+                server_message: None,
+            }),
+            UiError::AuthDisconnected {
+                server_message: None,
             }
         );
     }

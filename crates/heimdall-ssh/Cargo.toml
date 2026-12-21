@@ -15,12 +15,15 @@ publish.workspace = true
 [dependencies]
 data-encoding.workspace = true
 heimdall-core.workspace = true
+# hmac, sha1: the hashed host patterns (`|1|salt|hash`) of `known_hosts` and its policy file.
+hmac.workspace = true
 # heimdall-net: every TCP connection to a host by name, Happy Eyeballs.
 heimdall-net.workspace = true
 log.workspace = true
 russh.workspace = true
 # sealvault: the fake X11 cookie, drawn and compared in constant time.
 sealvault.workspace = true
+sha1.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

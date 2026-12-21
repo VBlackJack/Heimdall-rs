@@ -35,6 +35,28 @@ work can be followed. It is not usable yet and no official release is published.
   lists its keys is left out after 5 s. A key file naming a security key is never signed with
   locally and asks no passphrase when no agent holds it. The connecting card tells which
   server's key waits for a touch.
+- SSH too many authentication failures: a server that closes the connection for it is named as
+  such, with how many SSH agent keys were offered and refused (the keys sent, not those the
+  agents hold), at a gateway or at the server; it is never retried by itself. A gateway's
+  refusal counts the same offered keys.
+- SSH host certificates and trust rules (engine): a server's OpenSSH host certificate is
+  trusted when an authority named for that server signed it (`@cert-authority` rules, patterns
+  as in `known_hosts`: lists, `*`, `?`, `!`, `[host]:port`, hashed `|1|` names), and its key is
+  then neither asked about nor learnt. Certificate algorithms are offered only to a server an
+  authority is named for, never `ssh-rsa`; the certificate must be a host certificate with no
+  critical option, a validity covering now, a principal naming the server (a certificate with
+  no principal is refused), and an authority signature that is not `ssh-rsa` with SHA-1. A
+  certificate that fails any of these is judged as the key it carries, as OpenSSH does, and
+  the reason is carried with the question or refusal. `@revoked` rules now refuse the plain
+  keys they name too, even one recorded, pinned or trusted for the run: connections to hosts
+  that connected before can now be refused. The rules live in `known_hosts.policy` beside
+  `known_hosts`, never inside it, and the file is read as a whole before every connection: one
+  that cannot be read or has a line that is not valid refuses every SSH connection, naming the
+  file. The export to `~/.ssh/known_hosts` leaves out the keys the rules revoke, and takes out of
+  that file the lines an earlier export wrote for them. A `@revoked` line may hold a host
+  certificate: the key it certifies is the one revoked, as in OpenSSH; a `@cert-authority`
+  line holding a certificate is not valid. The route test says when the rules file is at
+  fault. The screens that manage the rules follow.
 - SFTP: a Files tab, local and remote panes, transfers and edits.
 - Copy output, secrets masked (Ctrl+Shift+M, the tab menu): the session text is masked by
   rule, reviewed in a preview and copied only on Copy. Best effort: the preview has to be read
