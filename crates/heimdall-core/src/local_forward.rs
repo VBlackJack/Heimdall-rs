@@ -234,7 +234,7 @@ fn parse_host_and_port(value: &str) -> Result<(String, u16), LocalForwardError> 
 /// name or an IPv4 address by the `Address` pattern, or anything `IPAddress.TryParse` reads.
 #[must_use]
 pub fn is_valid_ssh_host(host: &str) -> bool {
-    !host.trim().is_empty() && (is_valid_domain(host) || is_dotnet_ip_address(host))
+    !host.trim().is_empty() && (is_valid_domain(host) || dotnet_ip_address(host).is_some())
 }
 
 /// The C# `ValidateDomain`: a leading wildcard or dot is stripped, then the `Address` pattern
@@ -299,29 +299,24 @@ fn is_hostname(value: &str) -> bool {
 /// What .NET `IPAddress.TryParse` reads as an address: IPv6 (in brackets or not, with a
 /// scope), and IPv4 in one to four parts, each decimal, octal (leading 0) or hexadecimal (0x),
 /// the last filling the bytes left.
-fn is_dotnet_ip_address(host: &str) -> bool {
+pub(crate) fn dotnet_ip_address(host: &str) -> Option<IpAddr> {
     if host.contains(':') {
         let inner = host
             .strip_prefix('[')
             .and_then(|rest| rest.strip_suffix(']'))
             .unwrap_or(host);
         let address = inner.split_once('%').map_or(inner, |(address, _)| address);
-        return address.parse::<Ipv6Addr>().is_ok();
+        return address.parse::<Ipv6Addr>().ok().map(IpAddr::V6);
     }
     let parts: Vec<&str> = host.split('.').collect();
     if parts.is_empty() || parts.len() > IPV4_PARTS_MAX {
-        return false;
+        return None;
     }
     let mut values = Vec::with_capacity(parts.len());
     for part in &parts {
-        match dotnet_number(part) {
-            Some(value) => values.push(value),
-            None => return false,
-        }
+        values.push(dotnet_number(part)?);
     }
-    let Some((last, leading)) = values.split_last() else {
-        return false;
-    };
+    let (last, leading) = values.split_last()?;
     // Every part but the last is one byte; the last fills the remaining bytes.
     let room = IPV4_PARTS_MAX - leading.len();
     let last_max = if room >= 4 {
@@ -329,7 +324,17 @@ fn is_dotnet_ip_address(host: &str) -> bool {
     } else {
         (1_u64 << (8 * room)) - 1
     };
-    leading.iter().all(|value| *value <= 255) && *last <= last_max
+    if !(leading.iter().all(|value| *value <= 255) && *last <= last_max) {
+        return None;
+    }
+    // Leading parts are the high bytes, the last fills the low ones.
+    let mut packed = *last;
+    for (index, value) in leading.iter().enumerate() {
+        packed |= *value << (8 * (IPV4_PARTS_MAX - 1 - index));
+    }
+    u32::try_from(packed)
+        .ok()
+        .map(|bits| IpAddr::V4(Ipv4Addr::from(bits)))
 }
 
 /// One part of a dotted address: decimal, octal with a leading 0, hexadecimal with 0x.

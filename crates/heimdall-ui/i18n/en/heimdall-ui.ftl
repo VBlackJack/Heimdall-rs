@@ -953,6 +953,13 @@ ui-openssh-diag-syntax = Unrecognised ProxyJump syntax: { $value }
 ui-openssh-diag-tilde = IdentityFile ~ expanded to the home folder: { $value }
 ui-openssh-diag-fallback = HostName missing; falling back to alias: { $value }
 ui-openssh-diag-host-token = HostName uses an OpenSSH token Heimdall cannot expand (only %h is supported); host skipped: { $value }
+ui-openssh-diag-rforward-not-imported = RemoteForward not imported (Heimdall remote forwards always target a local loopback port; other hosts, sockets and dynamic forwards are not supported): { $value }
+ui-openssh-diag-rforward-extra = Extra RemoteForward ignored (Heimdall keeps one remote forward per host): { $value }
+ui-openssh-diag-rforward-consent = RemoteForward imported; you will be asked before it opens, at the first connection ({ $value })
+ui-openssh-diag-lforward-not-imported = LocalForward not imported (the value is not a valid listener and target): { $value }
+ui-openssh-diag-dforward-not-imported = DynamicForward not imported (the value has no valid port): { $value }
+ui-openssh-diag-dforward-bind = DynamicForward bind address ignored (Heimdall always listens on the loopback address): { $value }
+ui-openssh-diag-dforward-extra = Extra DynamicForward ignored (Heimdall keeps one SOCKS port per host): { $value }
 ui-openssh-import-button = Import
 ui-openssh-done = { $imported } imported, { $duplicates } skipped (duplicates), { $warnings ->
     [one] { $warnings } warning

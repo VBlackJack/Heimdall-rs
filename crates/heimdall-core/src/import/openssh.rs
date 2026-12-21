@@ -24,7 +24,10 @@
 //! [`expand_file`], at the top of a file. `HostName` expands
 //! `%h` and `%%`, the only tokens that need no running state. A `ProxyJump` of
 //! `[user@]host[:port]` hops becomes a chain of SSH gateways, a hop named by another
-//! `Host` block taking that block's settings. Everything left out is said, with its line.
+//! `Host` block taking that block's settings. `LocalForward`, `DynamicForward` and
+//! `RemoteForward` are read as the C# reader does: every `-L` kept, the first `-D` and the
+//! first `-R` kept (a `-R` only to a loopback port). Everything left out is said, with its
+//! line.
 //!
 //! Beyond the C# reader: `Keyword=value` is read as OpenSSH reads it, and a gateway is
 //! reused only when its parent is the same, so one host reached two ways gets two gateways.
@@ -34,6 +37,7 @@ use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::local_forward::{LocalForward, dotnet_ip_address};
 use crate::post_connect::PostConnect;
 use crate::profile::{DEFAULT_SSH_PORT, Forwards, ProfileId, SshGateway, SshProfile};
 
@@ -49,6 +53,18 @@ const TOKEN: char = '%';
 
 /// The `HostName` token standing for the alias.
 const ALIAS_TOKEN: char = 'h';
+
+/// Lowest port a forward directive may carry, as the C# `TryParseTrailingPort`.
+const FORWARD_PORT_MIN: u32 = 1;
+
+/// Highest port a forward directive may carry.
+const FORWARD_PORT_MAX: u32 = 65535;
+
+/// The host name that always means this computer, whatever its case.
+const LOCALHOST_NAME: &str = "localhost";
+
+/// The address a remote forward's connections come back to, as the C# consent line says it.
+const REMOTE_FORWARD_TARGET_HOST: &str = "127.0.0.1";
 
 /// How much a diagnostic matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +111,20 @@ pub enum Code {
     HostNameFallbackToAlias,
     /// A token in `HostName` other than `%h` and `%%`: the alias is not imported.
     HostNameToken,
+    /// A `RemoteForward` that is not a listener port and a loopback target: not imported.
+    RemoteForwardNotImported,
+    /// A `RemoteForward` after the one kept: Heimdall keeps one per host.
+    RemoteForwardExtraIgnored,
+    /// A `RemoteForward` kept: the first connection asks before it opens.
+    RemoteForwardNeedsConsent,
+    /// A `LocalForward` that is not a valid listener and target: not imported.
+    LocalForwardNotImported,
+    /// A `DynamicForward` with no valid port: not imported.
+    DynamicForwardNotImported,
+    /// A `DynamicForward` bind address that is not loopback: dropped, the port kept.
+    DynamicForwardBindAddressIgnored,
+    /// A `DynamicForward` after the one kept: Heimdall keeps one SOCKS port per host.
+    DynamicForwardExtraIgnored,
 }
 
 /// Something the import says about a line of the file.
@@ -144,6 +174,13 @@ pub struct Candidate {
     pub line: usize,
     /// The gateways on the way, first one first.
     pub proxy_jump: Vec<Hop>,
+    /// The SOCKS port of its first `DynamicForward`.
+    pub dynamic_forward: Option<u16>,
+    /// The gateway's port and the local port of its first acceptable `RemoteForward`.
+    pub remote_forward: Option<(u16, u16)>,
+    /// Every non-blank `LocalForward` value as written, in order, invalid ones included; the
+    /// import keeps the ones that read.
+    pub local_forwards: Vec<String>,
 }
 
 /// What a file gives.
@@ -168,6 +205,10 @@ struct Block {
     identity_file: Option<String>,
     proxy_jump: Option<(String, usize, bool)>,
     proxy_command: Option<(String, usize)>,
+    dynamic_forward: Option<u16>,
+    /// The gateway's port, the local port and the line of the `RemoteForward` kept.
+    remote_forward: Option<(u16, u16, usize)>,
+    local_forwards: Vec<String>,
 }
 
 impl Block {
@@ -383,6 +424,9 @@ fn host_block(
         identity_file: None,
         proxy_jump: None,
         proxy_command: None,
+        dynamic_forward: None,
+        remote_forward: None,
+        local_forwards: Vec::new(),
     })
 }
 
@@ -435,6 +479,47 @@ fn apply(
         "proxycommand" => {
             block.proxy_command.get_or_insert((value, line));
         }
+        "dynamicforward" => {
+            let described = describe(block, &value);
+            // The slot is tested before the value, as the C#: once filled, any later line is extra.
+            if block.dynamic_forward.is_some() {
+                say(Level::Info, Code::DynamicForwardExtraIgnored, described);
+            } else if let Some(port) = first_token_port(&value) {
+                block.dynamic_forward = Some(port);
+                if has_non_loopback_bind(&value) {
+                    say(
+                        Level::Warning,
+                        Code::DynamicForwardBindAddressIgnored,
+                        described,
+                    );
+                }
+            } else {
+                say(Level::Warning, Code::DynamicForwardNotImported, described);
+            }
+        }
+        "remoteforward" => {
+            let described = describe(block, &value);
+            if block.remote_forward.is_some() {
+                say(Level::Info, Code::RemoteForwardExtraIgnored, described);
+            } else if let Some((bind, local)) = parse_remote_forward(&value) {
+                block.remote_forward = Some((bind, local, line));
+            } else {
+                say(Level::Warning, Code::RemoteForwardNotImported, described);
+            }
+        }
+        "localforward" => {
+            // A blank value adds nothing and says nothing, as the C#.
+            if !value.trim().is_empty() {
+                if LocalForward::parse(&value).is_err() {
+                    say(
+                        Level::Warning,
+                        Code::LocalForwardNotImported,
+                        describe(block, &value),
+                    );
+                }
+                block.local_forwards.push(value);
+            }
+        }
         "port" | "identityfile" => {}
         _ => say(
             Level::Info,
@@ -442,6 +527,87 @@ fn apply(
             directive.to_owned(),
         ),
     }
+}
+
+/// `alias1, alias2: value`, how a diagnostic names a value of a block, as the C#
+/// `DescribeBlockValue`.
+fn describe(block: &Block, value: &str) -> String {
+    format!("{}: {value}", block.aliases.join(", "))
+}
+
+/// The port after the last colon of `spec` (or all of it), 1 to 65535, as the C#
+/// `TryParseTrailingPort`.
+fn trailing_port(spec: &str) -> Option<u16> {
+    if spec.trim().is_empty() {
+        return None;
+    }
+    let text = spec.rsplit_once(':').map_or(spec, |(_, port)| port);
+    let digits = text.strip_prefix('+').unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let port = digits.parse::<u32>().ok()?;
+    if (FORWARD_PORT_MIN..=FORWARD_PORT_MAX).contains(&port) {
+        u16::try_from(port).ok()
+    } else {
+        None
+    }
+}
+
+/// The port of the first word of `value`, as the C# `TryParseBindPort`.
+fn first_token_port(value: &str) -> Option<u16> {
+    trailing_port(split_tokens(value).first()?)
+}
+
+/// Whether a `DynamicForward` value names a bind address that is not loopback, as the C#
+/// `HasNonLoopbackBindAddress`: an empty one listens everywhere.
+fn has_non_loopback_bind(value: &str) -> bool {
+    let tokens = split_tokens(value);
+    let Some(first) = tokens.first() else {
+        return false;
+    };
+    let Some((host, _)) = first.rsplit_once(':') else {
+        return false;
+    };
+    host.is_empty() || !is_loopback_host(unbracket(host))
+}
+
+/// `host` without one pair of brackets around it.
+fn unbracket(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .filter(|_| host.len() >= 2)
+        .unwrap_or(host)
+}
+
+/// `localhost`, or an address .NET reads as loopback, as the C# `IsLoopbackHost`.
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case(LOCALHOST_NAME)
+        || dotnet_ip_address(host).is_some_and(|address| address.is_loopback())
+}
+
+/// A `RemoteForward` value as Heimdall keeps it: a listener `[bind:]port` and a target that
+/// is a bare port or a loopback `host:port`, as the C# `TryParseRemoteForward`. The listener's
+/// bind address is dropped, as the C# drops it.
+fn parse_remote_forward(value: &str) -> Option<(u16, u16)> {
+    let tokens = split_tokens(value);
+    let [listener, target, ..] = tokens.as_slice() else {
+        return None;
+    };
+    if listener.contains('/') || target.contains('/') {
+        return None;
+    }
+    let bind = trailing_port(listener)?;
+    let local = match target.rsplit_once(':') {
+        None => trailing_port(target)?,
+        Some((host, _)) => {
+            if !is_loopback_host(unbracket(host)) {
+                return None;
+            }
+            trailing_port(target)?
+        }
+    };
+    Some((bind, local))
 }
 
 /// `~` or `~/...` under `home`; anything else, `~user` included, as written.
@@ -482,6 +648,20 @@ fn candidates(blocks: &[Block], diagnostics: &mut Vec<Diagnostic>) -> Vec<Candid
             let proxy_jump = found_host
                 .as_ref()
                 .map(|host| chain(alias, host, block, &by_alias, diagnostics));
+            if found_host.is_some()
+                && let Some((bind, local, line)) = block.remote_forward
+            {
+                // Kept, but the first connection asks: say so, as the C# does.
+                diagnostics.push(Diagnostic {
+                    level: Level::Warning,
+                    file: None,
+                    line,
+                    code: Code::RemoteForwardNeedsConsent,
+                    context: Some(format!(
+                        "{alias}: {bind} -> {REMOTE_FORWARD_TARGET_HOST}:{local}"
+                    )),
+                });
+            }
             // A block lies in one file, and so does everything said about it.
             for diagnostic in &mut diagnostics[before..] {
                 diagnostic.file = block.file.as_deref().map(str::to_owned);
@@ -497,6 +677,9 @@ fn candidates(blocks: &[Block], diagnostics: &mut Vec<Diagnostic>) -> Vec<Candid
                 identity_file: block.identity_file.clone(),
                 line: block.line,
                 proxy_jump,
+                dynamic_forward: block.dynamic_forward,
+                remote_forward: block.remote_forward.map(|(bind, local, _)| (bind, local)),
+                local_forwards: block.local_forwards.clone(),
             });
         }
     }
@@ -968,6 +1151,17 @@ pub fn assess<S: BuildHasher>(
         .collect()
 }
 
+/// The `-L` rules that read, in their compact form, one of each whatever its case, in the
+/// order written, as the C# importer keeps them.
+fn kept_local_forwards(raw: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    raw.iter()
+        .filter_map(|rule| LocalForward::parse(rule).ok())
+        .map(|forward| forward.canonical())
+        .filter(|canonical| seen.insert(canonical.to_lowercase()))
+        .collect()
+}
+
 /// The profiles and gateways importing `chosen` adds, a name already taken left out;
 /// `names` are the saved profiles' names, lowercase.
 pub fn plan<S: BuildHasher>(
@@ -1008,8 +1202,12 @@ pub fn plan<S: BuildHasher>(
             gateway,
             local_tunnel_port: None,
             vault_entry: None,
-            local_forwards: Vec::new(),
-            forwards: Forwards::default(),
+            local_forwards: kept_local_forwards(&candidate.local_forwards),
+            forwards: Forwards {
+                socks_port: candidate.dynamic_forward,
+                remote_bind_port: candidate.remote_forward.map(|(bind, _)| bind),
+                remote_local_port: candidate.remote_forward.map(|(_, local)| local),
+            },
             post_connect: PostConnect::default(),
             forward_agent: false,
             compression: false,

@@ -289,3 +289,54 @@ fn a_key_on_a_share_is_cleared_and_listed_not_probed() {
             .all(|gateway| gateway.key_path.is_none())
     );
 }
+
+const FORWARDS_CONFIG: &str = "Host tun\n    HostName tun.lab\n    DynamicForward 1080\n    LocalForward 8080 web.lab:80\n    RemoteForward 9000 localhost:5432\n";
+
+/// The imported profile `tun`, as the store holds it on disk.
+fn imported_tun(dir: &Path) -> SshProfile {
+    ProfileStore::open(dir.join("profiles.toml"))
+        .expect("saved")
+        .ssh_profiles()
+        .iter()
+        .find(|profile| profile.name == "tun")
+        .cloned()
+        .expect("imported")
+}
+
+#[test]
+fn an_imported_remote_forward_asks_at_the_first_connection_and_a_second_import_leaves_it_alone() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    read(&mut app, FORWARDS_CONFIG);
+    app.update(Message::ConfirmDialog);
+    let tun = imported_tun(dir.path());
+    assert_eq!(tun.forwards.socks_port, Some(1080));
+    assert_eq!(tun.forwards.remote(), Some((9000, 5432)));
+    assert_eq!(tun.local_forwards, ["8080:web.lab:80"]);
+    let stored = ProfileStore::open(dir.path().join("profiles.toml")).expect("saved");
+    assert!(
+        !stored.remote_forward_approved(&tun.id, (9000, 5432)),
+        "an imported forward is never approved"
+    );
+
+    let effects = app.update(Message::OpenProfile(tun.id.clone()));
+    assert!(effects.is_empty(), "nothing opens yet: {effects:?}");
+    let Some(Dialog::ConfirmRemoteForward(asked)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!((asked.bind, asked.local), (9000, 5432));
+    app.update(Message::DismissDialog);
+
+    // The same file again: the profile is a duplicate and stays as it was.
+    read(&mut app, FORWARDS_CONFIG);
+    let Some(Dialog::SessionsPreview(preview)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    let status = preview
+        .rows
+        .iter()
+        .find(|row| row.assessment.candidate.alias == "tun")
+        .map(|row| row.assessment.status);
+    assert_eq!(status, Some(Status::Duplicate));
+    assert_eq!(imported_tun(dir.path()), tun);
+}

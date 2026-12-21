@@ -248,6 +248,9 @@ pub fn parse(sessions: &[RawSession]) -> Parsed {
             identity_file: key,
             line: 0,
             proxy_jump: Vec::new(),
+            dynamic_forward: None,
+            remote_forward: None,
+            local_forwards: Vec::new(),
         });
     }
     parsed

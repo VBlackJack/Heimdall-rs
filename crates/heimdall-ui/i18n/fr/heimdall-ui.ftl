@@ -818,6 +818,13 @@ ui-openssh-diag-syntax = Syntaxe ProxyJump non reconnue : { $value }
 ui-openssh-diag-tilde = IdentityFile ~ remplacé par le dossier personnel : { $value }
 ui-openssh-diag-fallback = HostName absent ; repli sur l'alias : { $value }
 ui-openssh-diag-host-token = HostName utilise une substitution OpenSSH que Heimdall ne peut pas développer (seul %h est pris en charge) ; hôte ignoré : { $value }
+ui-openssh-diag-rforward-not-imported = RemoteForward non importé (les redirections distantes de Heimdall visent toujours un port de bouclage local ; les autres hôtes, sockets et redirections dynamiques ne sont pas pris en charge) : { $value }
+ui-openssh-diag-rforward-extra = RemoteForward supplémentaire ignoré (Heimdall conserve une seule redirection distante par hôte) : { $value }
+ui-openssh-diag-rforward-consent = RemoteForward importé ; une confirmation vous sera demandée avant son ouverture, à la première connexion ({ $value })
+ui-openssh-diag-lforward-not-imported = LocalForward non importé (la valeur n'est pas un port d'écoute et une cible valides) : { $value }
+ui-openssh-diag-dforward-not-imported = DynamicForward non importé (la valeur n'a pas de port valide) : { $value }
+ui-openssh-diag-dforward-bind = Adresse d'écoute de DynamicForward ignorée (Heimdall écoute toujours sur l'adresse de bouclage) : { $value }
+ui-openssh-diag-dforward-extra = DynamicForward supplémentaire ignoré (Heimdall conserve un seul port SOCKS par hôte) : { $value }
 ui-openssh-import-button = Importer
 ui-openssh-done = { $imported ->
     [one] { $imported } importé
