@@ -472,12 +472,17 @@ fn certificate_path(value: &str, home: Option<&Path>) -> Option<String> {
     is_absolute_text(&expanded).then(|| expanded.replace("%%", "%"))
 }
 
-/// Whether `value` reads as an absolute path on this computer or on a Windows one, whichever
-/// the file was written on: `/...`, `\\...`, or a drive and a separator.
+/// Whether `value` reads as an absolute path, the same on every platform: a drive and a
+/// separator, a UNC or device path (cleared later by the trust reset), or `/...` where the
+/// file can have been written for this computer (Unix). A single leading `\` is not absolute,
+/// as the engine on Windows refuses it.
 fn is_absolute_text(value: &str) -> bool {
     let bytes = value.as_bytes();
     let drive = matches!(bytes, [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic());
-    drive || value.starts_with(['/', '\\']) || Path::new(value).is_absolute()
+    drive
+        || value.starts_with(r"\\")
+        || value.starts_with("//")
+        || (cfg!(unix) && value.starts_with('/'))
 }
 
 /// `~` or `~/...` under `home`; anything else, `~user` included, as written.

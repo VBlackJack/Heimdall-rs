@@ -296,7 +296,7 @@ async fn run(
             if error == UiError::Cancelled {
                 log::info!("connection to {target} cancelled");
             } else {
-                log::warn!("connection to {target} failed: {error:?}");
+                log::warn!("connection to {target} failed: {}", error.log_text());
             }
             let _ = events.send(ConnectionEvent::Failed(error)).await;
             return;
@@ -488,7 +488,7 @@ pub(crate) async fn report_failure(
     if error == UiError::Cancelled {
         log::info!("connection to {target} cancelled");
     } else {
-        log::warn!("connection to {target} failed: {error:?}");
+        log::warn!("connection to {target} failed: {}", error.log_text());
     }
     let _ = events.send(ConnectionEvent::Failed(error)).await;
 }

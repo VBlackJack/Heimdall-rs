@@ -483,6 +483,18 @@ impl NetworkFailure {
 }
 
 impl UiError {
+    /// The error as a log line says it: as `Debug` does, except that a certificate file is
+    /// named by its problem alone, never by its path.
+    #[must_use]
+    pub(crate) fn log_text(&self) -> String {
+        match self {
+            Self::CertificateFile { problem, .. } => {
+                format!("CertificateFile {{ problem: {problem:?} }}")
+            }
+            other => format!("{other:?}"),
+        }
+    }
+
     /// The error of a key the user accepted for `host` on `port` that a key recorded, or a
     /// fingerprint pinned, came to contradict while the question was open: said as a
     /// connection says it, a changed key or another algorithm.
@@ -631,6 +643,18 @@ mod tests {
                 path: "/k/id-cert.pub".to_owned(),
             }
         );
+    }
+
+    #[test]
+    fn a_log_line_never_names_the_certificate_file() {
+        let error = UiError::CertificateFile {
+            problem: super::CertificateProblem::NotFound,
+            path: "/secret/dir/id-cert.pub".to_owned(),
+        };
+        let text = error.log_text();
+        assert!(!text.contains("secret"), "{text}");
+        assert!(text.contains("NotFound"), "{text}");
+        assert!(UiError::Cancelled.log_text().contains("Cancelled"));
     }
 
     #[test]

@@ -722,12 +722,18 @@ mod tests {
 
     #[test]
     fn nothing_is_read_for_a_network_a_device_or_a_missing_key() {
-        let local = Path::new("/home/a/.ssh/id");
+        // Absolute on the platform the test runs on: a drive is needed on Windows.
+        let (key_text, cert_text) = if cfg!(windows) {
+            (r"C:\home\a\.ssh\id", r"C:\certs\x.pub")
+        } else {
+            ("/home/a/.ssh/id", "/certs/x.pub")
+        };
+        let local = Path::new(key_text);
         let reading = |key: Option<&str>, cert: Option<&str>| {
             readings(key.map(Path::new), cert.map(Path::new))
         };
         assert_eq!(
-            reading(None, Some("/c/x.pub")),
+            reading(None, Some(cert_text)),
             None,
             "a certificate needs a key"
         );
@@ -740,14 +746,14 @@ mod tests {
         ] {
             assert_eq!(reading(Some(network), None), None, "key {network}");
             assert_eq!(
-                reading(Some("/home/a/.ssh/id"), Some(network)),
+                reading(Some(key_text), Some(network)),
                 None,
                 "cert {network}"
             );
         }
         assert_eq!(reading(Some("relative/id"), None), None);
         assert_eq!(
-            reading(Some("/home/a/.ssh/id"), None),
+            reading(Some(key_text), None),
             Some(Reading {
                 key: local.to_owned(),
                 certificate: sibling(local),
@@ -755,10 +761,10 @@ mod tests {
             })
         );
         assert_eq!(
-            reading(Some("/home/a/.ssh/id"), Some("/c/x.pub")),
+            reading(Some(key_text), Some(cert_text)),
             Some(Reading {
                 key: local.to_owned(),
-                certificate: "/c/x.pub".into(),
+                certificate: cert_text.into(),
                 explicit: true,
             })
         );

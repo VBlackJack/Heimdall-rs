@@ -151,9 +151,9 @@ fn only(text: &str, home: Option<&Path>) -> openssh::Candidate {
 
 #[test]
 fn an_openssh_certificate_file_is_read_with_its_tilde_expanded_and_the_first_one_wins() {
-    let home = Path::new("/home/alice");
+    let home = Path::new("C:/home/alice");
     let candidate = only(
-        "Host a\n  HostName a.lab\n  IdentityFile ~/.ssh/id\n  CertificateFile ~/.ssh/first-cert.pub\n  CertificateFile /etc/second-cert.pub\n",
+        "Host a\n  HostName a.lab\n  IdentityFile ~/.ssh/id\n  CertificateFile ~/.ssh/first-cert.pub\n  CertificateFile C:/etc/second-cert.pub\n",
         Some(home),
     );
     let expected = home.join(".ssh").join("first-cert.pub");
@@ -162,7 +162,7 @@ fn an_openssh_certificate_file_is_read_with_its_tilde_expanded_and_the_first_one
         Some(expected.as_path())
     );
     let parsed = openssh::parse(
-        "Host a\n  HostName a.lab\n  CertificateFile /c/x-cert.pub\n",
+        "Host a\n  HostName a.lab\n  CertificateFile C:/c/x-cert.pub\n",
         None,
     );
     assert!(
@@ -180,6 +180,7 @@ fn an_openssh_certificate_file_with_a_token_or_a_relative_path_is_dropped_and_sa
         "%d/.ssh/id-cert.pub",
         "/keys/%r-cert.pub",
         "relative/id-cert.pub",
+        r"\rooted\id-cert.pub",
     ] {
         let parsed = openssh::parse(
             &format!("Host a\n  HostName a.lab\n  CertificateFile {value}\n"),
@@ -196,13 +197,13 @@ fn an_openssh_certificate_file_with_a_token_or_a_relative_path_is_dropped_and_sa
         assert_eq!(said[0].line, 3);
     }
     let kept = only(
-        "Host a\n  HostName a.lab\n  CertificateFile /k/100%%-cert.pub\n",
+        "Host a\n  HostName a.lab\n  CertificateFile C:/k/100%%-cert.pub\n",
         None,
     );
-    assert_eq!(kept.certificate_file.as_deref(), Some("/k/100%-cert.pub"));
+    assert_eq!(kept.certificate_file.as_deref(), Some("C:/k/100%-cert.pub"));
     // The first value decides, even when it was dropped.
     let first = only(
-        "Host a\n  HostName a.lab\n  CertificateFile %d/x\n  CertificateFile /k/second-cert.pub\n",
+        "Host a\n  HostName a.lab\n  CertificateFile %d/x\n  CertificateFile C:/k/second-cert.pub\n",
         None,
     );
     assert_eq!(first.certificate_file, None);
@@ -210,7 +211,7 @@ fn an_openssh_certificate_file_with_a_token_or_a_relative_path_is_dropped_and_sa
 
 #[test]
 fn an_openssh_import_gives_the_certificate_to_the_profile_and_not_to_its_gateways() {
-    let text = "Host edge\n  HostName edge.lab\n  IdentityFile /k/edge\n  CertificateFile /k/edge-cert.pub\nHost app\n  HostName app.lab\n  ProxyJump edge\n  IdentityFile /k/app\n  CertificateFile /k/app-cert.pub\n";
+    let text = "Host edge\n  HostName edge.lab\n  IdentityFile C:/k/edge\n  CertificateFile C:/k/edge-cert.pub\nHost app\n  HostName app.lab\n  ProxyJump edge\n  IdentityFile C:/k/app\n  CertificateFile C:/k/app-cert.pub\n";
     let parsed = openssh::parse(text, None);
     let app = parsed
         .candidates
@@ -226,7 +227,7 @@ fn an_openssh_import_gives_the_certificate_to_the_profile_and_not_to_its_gateway
     let plan = openssh::plan(&[app], &HashSet::<String>::new(), &[], &mut new_id);
     assert_eq!(
         plan.profiles[0].certificate_path,
-        Some(PathBuf::from("/k/app-cert.pub"))
+        Some(PathBuf::from("C:/k/app-cert.pub"))
     );
     assert_eq!(plan.gateways.len(), 1);
     assert_eq!(
