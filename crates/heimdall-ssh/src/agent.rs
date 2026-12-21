@@ -349,6 +349,10 @@ pub(crate) fn fingerprint_of(key: &KeyData) -> String {
 /// The fingerprints of every key an agent `source` designates holds, a certificate counted as
 /// the key it certifies. Each agent is reached and asked within its own limits, so the whole is
 /// bounded by them.
+///
+/// A certificate is counted whatever its window and principals: the sign-in drops the ones no
+/// server accepts (it knows the user name, which this does not), so a key held only through
+/// such a certificate passes this check and fails closed when signing in, with the same error.
 pub(crate) async fn held_fingerprints(source: &AgentSource) -> HashSet<String> {
     let mut found = HashSet::new();
     for mut agent in connect_all(source).await {
