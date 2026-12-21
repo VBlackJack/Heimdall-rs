@@ -953,13 +953,13 @@ mod tests {
 
     #[test]
     fn the_merge_keeps_what_the_file_held_and_refuses_a_corrupt_one() {
-        let (_dir, policy) = policy(&format!(
+        let (_dir, kept) = policy(&format!(
             "# kept\n@cert-authority web.corp {}\n",
             key_text(OTHER)
         ));
-        let done = merged(&policy, &users_file());
+        let done = merged(&kept, &users_file());
         assert_eq!(done.added, 2);
-        let written = fs::read_to_string(policy.path()).expect("read");
+        let written = fs::read_to_string(kept.path()).expect("read");
         assert!(written.starts_with("# kept\n@cert-authority web.corp "));
         let (_dir, corrupt) = policy("@gibberish web.corp x\n");
         let error = corrupt.merge_revoked(&users_file()).expect_err("refused");
