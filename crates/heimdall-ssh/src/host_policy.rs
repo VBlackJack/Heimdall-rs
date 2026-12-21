@@ -411,8 +411,10 @@ impl HostPolicy {
     /// each line is checked first as a line of the rules is, and written only when sound;
     /// a revocation the rules hold already is not written again, so a second run writes
     /// nothing. `@cert-authority` lines are only counted: an authority is trusted by a
-    /// person's consent, never by being in a file. One writer of the trust files at a time;
-    /// the file is replaced whole, or left as it was.
+    /// person's consent, never by being in a file. One writer of the trust files at a time.
+    ///
+    /// What the file held is kept byte for byte, comments and spacing of its rules included:
+    /// the new lines are appended to it, and the file is replaced whole, or left as it was.
     ///
     /// # Errors
     ///
@@ -420,20 +422,40 @@ impl HostPolicy {
     pub fn merge_revoked(&self, text: &str) -> Result<RevocationMerge, KnownHostsError> {
         let (found, mut counts) = PolicySnapshot::of_revocations(text);
         let _lock = trust_files::lock();
-        let mut snapshot = self.read()?;
+        let known = self.read()?;
+        let mut appended = PolicySnapshot::default();
         for rule in found.rules() {
-            if snapshot
+            let present = known
                 .rules()
-                .any(|known| known.is(rule.kind, &rule.field, &rule.fingerprint))
-            {
+                .chain(appended.rules())
+                .any(|held| held.is(rule.kind, &rule.field, &rule.fingerprint));
+            if present {
                 counts.already += 1;
             } else {
-                snapshot.lines.push(Line::Rule(Box::new(rule.clone())));
+                appended.lines.push(Line::Rule(Box::new(rule.clone())));
                 counts.added += 1;
             }
         }
         if counts.added > 0 {
-            self.write(&snapshot)?;
+            let mut whole = match fs::read_to_string(&self.path) {
+                Ok(held) => held,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+                Err(source) => {
+                    return Err(KnownHostsError::PolicyUnreadable {
+                        path: self.path.clone(),
+                        source,
+                    });
+                }
+            };
+            if !whole.is_empty() && !whole.ends_with('\n') {
+                whole.push('\n');
+            }
+            whole.push_str(&appended.text());
+            trust_files::replace(&self.path, &whole).map_err(|_| {
+                KnownHostsError::PolicyWriteFailed {
+                    path: self.path.clone(),
+                }
+            })?;
         }
         Ok(counts)
     }
@@ -987,5 +1009,56 @@ mod tests {
         );
         fs::set_permissions(policy.path(), original).expect("writable again");
         assert!(named, "{error:?}");
+    }
+
+    #[test]
+    fn the_merge_appends_to_what_the_file_held_and_changes_none_of_its_bytes() {
+        // Comments, spacing, CRLF, a line without its newline: all as the person left them.
+        let held = format!(
+            "# mine, kept\r\n  @cert-authority   web.corp   {}  a comment\r\n@revoked old.lab {} # why",
+            key_text(OTHER),
+            key_text(OTHER),
+        );
+        let (_dir, kept) = policy(&held);
+        let done = merged(&kept, &users_file());
+        assert_eq!(done.added, 2);
+        let written = fs::read_to_string(kept.path()).expect("read");
+        assert!(written.starts_with(&held), "{written}");
+        let appended = &written[held.len()..];
+        assert!(appended.starts_with('\n'), "{appended:?}");
+        assert_eq!(appended.lines().filter(|line| !line.is_empty()).count(), 2);
+        assert!(
+            appended
+                .lines()
+                .skip(1)
+                .all(|line| line.starts_with("@revoked "))
+        );
+    }
+
+    #[test]
+    fn a_source_with_authorities_only_leaves_the_file_as_it_was() {
+        let held = format!("# mine\n@cert-authority web.corp {}\n", key_text(OTHER));
+        let (_dir, kept) = policy(&held);
+        let text = format!("@cert-authority *.corp {}\n", key_text(ED25519));
+        let done = merged(&kept, &text);
+        assert_eq!((done.added, done.authorities), (0, 1));
+        assert_eq!(fs::read_to_string(kept.path()).expect("read"), held);
+        let dir = tempfile::tempdir().expect("dir");
+        let none = HostPolicy::beside(&dir.path().join("known_hosts"));
+        merged(&none, &text);
+        assert!(!none.path().exists(), "no file made for nothing");
+    }
+
+    #[test]
+    fn a_line_longer_than_the_limit_is_refused_and_a_crlf_or_indented_line_is_read() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        let long = format!("@revoked web.lab ssh-ed25519 {}\n", "A".repeat(MAX_LINE));
+        let done = merged(&policy, &long);
+        assert_eq!((done.refused, done.added), (1, 0));
+        assert!(!policy.path().exists());
+        let text = format!("  \t@revoked web.lab {}\r\n", key_text(ED25519));
+        let done = merged(&policy, &text);
+        assert_eq!((done.refused, done.added), (0, 1));
     }
 }
