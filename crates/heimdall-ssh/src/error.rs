@@ -128,6 +128,17 @@ pub enum ConnectError {
         /// Message the server sent with its disconnect, if any.
         server_message: Option<String>,
     },
+    /// The server closed the connection for too many authentication failures after SSH agent
+    /// identities were offered to it: every refused one counts against its limit (OpenSSH
+    /// `MaxAuthTries`). Never retried by itself, as [`ConnectError::AuthDisconnected`].
+    #[error("too many authentication failures")]
+    TooManyAuthFailures {
+        /// How many agent identities reached the server's signature check, accepted or
+        /// refused.
+        agent_keys: usize,
+        /// Whether a gateway on the way closed the connection, rather than the server itself.
+        gateway: bool,
+    },
     /// The SSH agent did not sign in time. The attempt ends: the agent may answer late, and
     /// whatever it said next would be read as the answer to the wrong request.
     #[error("the agent did not sign in time")]
@@ -191,6 +202,18 @@ pub enum ConnectError {
     Protocol(#[source] russh::Error),
 }
 
+/// What a server's disconnect says when it closes the connection for too many authentication
+/// failures: OpenSSH "Too many authentication failures", russh "Too many authentication
+/// attempts".
+const TOO_MANY_AUTH_MARKER: &str = "too many authentication";
+
+/// Whether a server's disconnect message says it closed the connection for too many
+/// authentication failures, whatever the case. The one rule the engine and the interface share.
+#[must_use]
+pub fn is_too_many_auth_message(message: &str) -> bool {
+    message.to_ascii_lowercase().contains(TOO_MANY_AUTH_MARKER)
+}
+
 /// Why an outbound proxy did not carry a connection.
 #[derive(Debug)]
 pub enum ProxyFailure {
@@ -207,5 +230,28 @@ impl std::fmt::Display for ProxyFailure {
             Self::Incomplete => f.write_str("the proxy has no host or port"),
             Self::Failed(error) => error.fmt(f),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_too_many_auth_message;
+
+    #[test]
+    fn the_wording_of_openssh_and_of_russh_both_say_too_many_failures() {
+        assert!(is_too_many_auth_message("Too many authentication failures"));
+        assert!(is_too_many_auth_message("Too many authentication attempts"));
+        assert!(is_too_many_auth_message(
+            "Disconnected: TOO MANY AUTHENTICATION FAILURES for root"
+        ));
+    }
+
+    #[test]
+    fn another_disconnect_does_not() {
+        assert!(!is_too_many_auth_message(""));
+        assert!(!is_too_many_auth_message(
+            "Connection closed by the administrator"
+        ));
+        assert!(!is_too_many_auth_message("Too many open sessions"));
     }
 }

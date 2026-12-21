@@ -1920,10 +1920,16 @@ ui-forward-status-save-unavailable = Este túnel no se puede guardar como preaju
 
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = No se encontró el archivo de clave SSH: { $path }
-ui-error-auth-agent-none = No había ninguna clave cargada en un agente SSH cuando Heimdall marcó esta pasarela, así que no se ofreció ninguna clave del agente. Si esta pasarela inicia sesión con una clave de agente, cárgala en Pageant o en el agente OpenSSH de Windows y vuelve a conectar; si no, comprueba los datos de inicio de sesión guardados para esta pasarela.
-ui-error-auth-agent-one = Se cargó una clave en un agente SSH y se ofreció a esta pasarela; no fue aceptada. Si esta pasarela espera una clave distinta, cárgala y vuelve a conectar.
-ui-error-auth-agent-many = Se cargaron { $count } claves en un agente SSH y se ofrecieron a esta pasarela; ninguna fue aceptada. Si esta pasarela espera una clave distinta, cárgala y vuelve a conectar.
+ui-error-auth-agent-none = No se ofreció ninguna clave del agente SSH a esta pasarela.
+ui-error-auth-agent-one = Se ofreció una clave del agente SSH a esta pasarela y fue rechazada.
+ui-error-auth-agent-many = Se ofrecieron { $count } claves del agente SSH a esta pasarela; ninguna fue aceptada.
 ui-error-auth-with-agent = { $refused } { $agent }
+ui-error-too-many-auth = Demasiados fallos de autenticación: el servidor cerró la conexión antes de que se probara un método que acepta. Cada clave o contraseña rechazada cuenta para su límite (MaxAuthTries).
+ui-error-too-many-auth-agent = { $count ->
+    [one] Demasiados fallos de autenticación: se ofreció y se rechazó { $count } clave del agente SSH, que cuenta para el límite del servidor (MaxAuthTries). Dale a la sesión su propio archivo de clave, o aumenta MaxAuthTries en el servidor.
+   *[other] Demasiados fallos de autenticación: se ofrecieron y se rechazaron { $count } claves del agente SSH, cada una contando para el límite del servidor (MaxAuthTries). Dale a la sesión su propio archivo de clave, o aumenta MaxAuthTries en el servidor.
+}
+ui-error-too-many-auth-at-gateway = En una pasarela del camino: { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
 ui-address-test-button = Probar dirección
