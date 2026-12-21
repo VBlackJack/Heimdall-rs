@@ -233,3 +233,60 @@ async fn the_route_test_does_not_conclude_before_the_merge_ended() {
         .expect("joined");
     assert_eq!(seen, [(StepOf::Gateway(0), Outcome::TrustRequired)]);
 }
+
+/// The merge of the user's revocations into a file of rules that cannot be written.
+fn merge_without_writing(options: &ConnectOptions, port: u16) {
+    let policy = HostPolicy::beside(&options.known_hosts);
+    std::fs::write(policy.path(), "# mine\n").expect("policy");
+    let before = std::fs::metadata(policy.path())
+        .expect("metadata")
+        .permissions();
+    let mut only = before.clone();
+    only.set_readonly(true);
+    std::fs::set_permissions(policy.path(), only).expect("read-only");
+    let key = host_public_key(KEY).to_openssh().expect("key text");
+    let merged = policy.merge_revoked(&format!("@revoked [127.0.0.1]:{port} {key}\n"));
+    std::fs::set_permissions(policy.path(), before).expect("restored");
+    assert!(merged.is_err(), "{merged:?}");
+}
+
+#[tokio::test]
+async fn a_revocation_that_could_not_be_saved_refuses_the_dial_and_the_route_test() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (server, options, release) = closed(dir.path()).await;
+    let port = server.port;
+    // Cloned before the gate opens, as a click does.
+    let probing = tokio::spawn({
+        let options = options.clone();
+        async move { trusted_host_key(&profile(port, None), &options, &CancellationToken::new()).await }
+    });
+    merge_without_writing(&options, port);
+    release.release();
+    let done = tokio::time::timeout(STEP_TIMEOUT, probing)
+        .await
+        .expect("goes on")
+        .expect("joined");
+    assert!(done.as_ref().err().is_some_and(revoked), "{done:?}");
+
+    let steps: Arc<Mutex<Vec<Step>>> = Arc::default();
+    let seen = Arc::clone(&steps);
+    diagnose_route(
+        &[profile(port, None)],
+        &[HopSecrets {
+            password: Some(Secret::new(PASSWORD.to_owned())),
+            passphrase: None,
+        }],
+        None,
+        &options,
+        CancellationToken::new(),
+        move |step| seen.lock().expect("steps").push(step),
+    )
+    .await;
+    let outcomes: Vec<_> = steps
+        .lock()
+        .expect("steps")
+        .iter()
+        .map(|step| step.outcome)
+        .collect();
+    assert_eq!(outcomes, [Outcome::TrustRevoked]);
+}

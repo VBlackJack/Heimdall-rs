@@ -4503,6 +4503,9 @@ impl App {
                 match done {
                     Ok(()) => {}
                     Err(MergeFailure::NotWritten(detail)) => {
+                        self.tell(Notice::RevocationsNotSaved(detail));
+                    }
+                    Err(MergeFailure::Panicked(detail)) => {
                         self.tell(Notice::RevocationsNotMerged(detail));
                     }
                     Err(MergeFailure::Unusable(detail)) => {

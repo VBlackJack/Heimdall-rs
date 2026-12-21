@@ -2284,6 +2284,7 @@ ui-status-known-hosts-export-skipped = { $count ->
    *[other] { $count } entrées ignorées (aucune clé publique capturée - reconnectez-vous pour permettre l'export).
 }
 ui-status-known-hosts-export-failed = Échec de l'export known_hosts : { $detail }
+ui-status-revocations-not-saved = Les révocations de votre known_hosts OpenSSH sont respectées durant cette session, mais n'ont pas pu être enregistrées : { $detail }
 ui-status-revocations-not-merged = Les révocations de votre known_hosts OpenSSH n'ont pas pu être appliquées et ne sont donc pas respectées durant cette session : { $detail }
 ui-status-revocations-policy-unusable = Le fichier des règles de confiance est inutilisable : aucune connexion SSH n'est établie tant qu'il n'est pas réparé : { $detail }
 ui-status-known-hosts-export-no-home = Échec de l'export known_hosts : le dossier personnel est inconnu.

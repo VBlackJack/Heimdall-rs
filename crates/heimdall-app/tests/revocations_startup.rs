@@ -231,9 +231,11 @@ fn a_merge_that_could_not_be_applied_says_so_in_the_notice_that_fits_what_it_mea
     app.update(Message::RevocationsMerged(Err(MergeFailure::NotWritten(
         "disk full".to_owned(),
     ))));
-    assert!(
-        matches!(app.notice(), Some(Notice::RevocationsNotMerged(text)) if text == "disk full")
-    );
+    assert!(matches!(app.notice(), Some(Notice::RevocationsNotSaved(text)) if text == "disk full"));
+    app.update(Message::RevocationsMerged(Err(MergeFailure::Panicked(
+        "panic".to_owned(),
+    ))));
+    assert!(matches!(app.notice(), Some(Notice::RevocationsNotMerged(text)) if text == "panic"));
     app.update(Message::RevocationsMerged(Err(MergeFailure::Unusable(
         "known_hosts.policy line 3".to_owned(),
     ))));

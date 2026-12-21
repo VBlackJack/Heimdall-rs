@@ -2459,6 +2459,7 @@ ui-status-known-hosts-export-skipped = { $count ->
    *[other] { $count } entries skipped (no public key captured - reconnect to enable export).
 }
 ui-status-known-hosts-export-failed = known_hosts export failed: { $detail }
+ui-status-revocations-not-saved = The revocations of your OpenSSH known_hosts are enforced for this session, but could not be saved: { $detail }
 ui-status-revocations-not-merged = The revocations of your OpenSSH known_hosts could not be applied, so they are not enforced in this session: { $detail }
 ui-status-revocations-policy-unusable = The trust rules file cannot be used, so no SSH connection is made until it is fixed: { $detail }
 ui-status-known-hosts-export-no-home = known_hosts export failed: the home folder is not known.

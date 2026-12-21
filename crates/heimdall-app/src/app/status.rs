@@ -259,9 +259,11 @@ pub enum Notice {
     /// The keys trusted could not be written there, for this reason: a file and what the
     /// system said, or nothing when the home folder is not known.
     KnownHostsExportFailed(String),
-    /// The revocations of the user's OpenSSH `known_hosts` could not be copied to the trust
-    /// rules at startup, for this reason: a file and what went wrong. They are not
-    /// enforced in this run.
+    /// The revocations of the user's `known_hosts` could not be saved in the trust rules:
+    /// they are enforced in this session only. Carries what went wrong.
+    RevocationsNotSaved(String),
+    /// The merge of the revocations of the user's OpenSSH `known_hosts` panicked at startup,
+    /// for this reason: they may not be enforced in this run.
     RevocationsNotMerged(String),
     /// The trust rules file cannot be read or is corrupt, so no SSH connection is made until it
     /// is fixed: a file and what went wrong.

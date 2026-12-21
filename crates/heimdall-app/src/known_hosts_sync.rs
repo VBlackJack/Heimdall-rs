@@ -117,8 +117,11 @@ fn text_or_nothing(source: &Path, what: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeFailure {
     /// The rules file could not be written: connections go on, and the revocations of the
-    /// user's file are not enforced in this run. Carries what went wrong.
+    /// user's file are enforced in this run from memory. Carries what went wrong.
     NotWritten(String),
+    /// The merge ended without saying anything, having panicked: the revocations of the
+    /// user's file may not be enforced in this run. Carries what went wrong.
+    Panicked(String),
     /// The rules file cannot be read or is corrupt: every SSH connection is refused until it
     /// is fixed. Carries what went wrong, which names the file.
     Unusable(String),
@@ -181,7 +184,7 @@ fn releasing<T>(release: GateRelease, work: impl FnOnce() -> T) -> T {
 /// # Errors
 ///
 /// [`KnownHostsError`] when the rules file cannot be read, is corrupt, or cannot be written:
-/// the revocations of `source` are then not enforced in this run.
+/// the revocations of `source` are then held in memory only, for this run.
 pub fn merge_revocations(source: &Path, store: &Path) -> Result<RevocationMerge, KnownHostsError> {
     let text = text_or_nothing(source, "known_hosts revocations merge");
     let done = HostPolicy::beside(store).merge_revoked(&text);
@@ -195,9 +198,9 @@ pub fn merge_revocations(source: &Path, store: &Path) -> Result<RevocationMerge,
             merged.refused,
             merged.authorities
         ),
-        Err(error) => log::warn!(
-            "known_hosts revocations not merged, the revocations of the user's file are not enforced in this run: {error}"
-        ),
+        Err(error) => {
+            log::warn!("known_hosts revocations not saved, held in memory for this run: {error}")
+        }
     }
     done
 }

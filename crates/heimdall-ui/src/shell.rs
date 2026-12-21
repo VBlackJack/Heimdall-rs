@@ -5624,7 +5624,7 @@ impl Shell {
                 })
                 .await;
                 let done = merged.unwrap_or_else(|error| {
-                    Err(heimdall_app::known_hosts_sync::MergeFailure::NotWritten(
+                    Err(heimdall_app::known_hosts_sync::MergeFailure::Panicked(
                         error.to_string(),
                     ))
                 });

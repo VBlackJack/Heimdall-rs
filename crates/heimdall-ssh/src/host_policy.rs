@@ -37,9 +37,11 @@
 //! an algorithm this client never negotiates (DSA, one it does not know) is the one exception:
 //! its rule can never apply, so it is kept as it is, counted and ignored.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use data_encoding::BASE64;
 use russh::keys::ssh_key::{Certificate, Fingerprint};
@@ -62,6 +64,15 @@ const AUTHORITY_MARKER: &str = "@cert-authority";
 
 /// What a file may start with.
 const BYTE_ORDER_MARK: char = '\u{feff}';
+
+/// The revocations of the user's file, held for this run whatever becomes of the file of
+/// rules, by the path of that file. One Heimdall-rs runs per configuration folder, so a map of
+/// the process is the file's, as the lock of [`trust_files`] is.
+static HELD: Mutex<BTreeMap<PathBuf, Vec<Rule>>> = Mutex::new(BTreeMap::new());
+
+fn held() -> MutexGuard<'static, BTreeMap<PathBuf, Vec<Rule>>> {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// What a rule does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -330,7 +341,8 @@ impl HostPolicy {
         &self.path
     }
 
-    /// The rules in the file; none when there is no such file.
+    /// The rules in the file, joined with the revocations held in memory for this run; the
+    /// memory's only when there is no such file.
     ///
     /// # Errors
     ///
@@ -338,6 +350,23 @@ impl HostPolicy {
     /// a line of it is not structurally sound: [`KnownHostsError::PolicyUnreadable`] and
     /// [`KnownHostsError::PolicyCorrupt`], both naming the file.
     pub fn read(&self) -> Result<PolicySnapshot, KnownHostsError> {
+        let mut snapshot = self.read_file()?;
+        if let Some(rules) = held().get(&self.path) {
+            for rule in rules {
+                if !snapshot
+                    .rules()
+                    .any(|known| known.is(rule.kind, &rule.field, &rule.fingerprint))
+                {
+                    snapshot.lines.push(Line::Rule(Box::new(rule.clone())));
+                }
+            }
+        }
+        Ok(snapshot)
+    }
+
+    /// The rules of the file alone, what a writer starts from: a revocation held in memory
+    /// only is still to be written.
+    fn read_file(&self) -> Result<PolicySnapshot, KnownHostsError> {
         match self.text()? {
             Some(text) => self.parse(&text),
             None => Ok(PolicySnapshot::default()),
@@ -401,7 +430,7 @@ impl HostPolicy {
         let Some(Line::Rule(rule)) = parse_line(&candidate) else {
             return Err(KnownHostsError::PolicyRuleInvalid);
         };
-        let mut snapshot = self.read()?;
+        let mut snapshot = self.read_file()?;
         if snapshot
             .rules()
             .any(|known| known.is(kind, &rule.field, &rule.fingerprint))
@@ -419,7 +448,8 @@ impl HostPolicy {
     /// nothing. `@cert-authority` lines are only counted: an authority is trusted by a
     /// person's consent, never by being in a file. One writer of the trust files at a time.
     ///
-    /// What the file held is kept byte for byte, comments and spacing of its rules included:
+    /// The revocations are held in memory too, before the file is read or written: see
+    /// [`Self::read`]. What the file held is kept byte for byte, comments and spacing of its rules included:
     /// the new lines are appended to it, and the file is replaced whole, or left as it was.
     ///
     /// # Errors
@@ -428,6 +458,9 @@ impl HostPolicy {
     pub fn merge_revoked(&self, text: &str) -> Result<RevocationMerge, KnownHostsError> {
         let (found, mut counts) = PolicySnapshot::of_revocations(text);
         let _lock = trust_files::lock();
+        // Before anything that can fail: what the user revoked is refused in this run even
+        // when the file of rules cannot be read or written.
+        self.hold(&found);
         // Read once: what is checked for the revocations held is what is appended to.
         let mut whole = self.text()?.unwrap_or_default();
         let known = self.parse(&whole)?;
@@ -485,17 +518,38 @@ impl HostPolicy {
         let fingerprint = fingerprint
             .parse::<Fingerprint>()
             .map_err(|_| KnownHostsError::PolicyRuleInvalid)?;
-        let mut snapshot = self.read()?;
+        let mut snapshot = self.read_file()?;
         let before = snapshot.lines.len();
         snapshot.lines.retain(|line| match line {
             Line::Rule(rule) => !rule.is(kind, patterns, &fingerprint),
             Line::Plain(_) | Line::Inert(_) => true,
         });
-        if snapshot.lines.len() == before {
-            return Ok(false);
+        let in_file = snapshot.lines.len() != before;
+        if in_file {
+            self.write(&snapshot)?;
         }
-        self.write(&snapshot)?;
-        Ok(true)
+        // After the file: a rule that could not be removed from it keeps applying.
+        let mut in_memory = false;
+        if let Some(rules) = held().get_mut(&self.path) {
+            let held_before = rules.len();
+            rules.retain(|rule| !rule.is(kind, patterns, &fingerprint));
+            in_memory = rules.len() != held_before;
+        }
+        Ok(in_file || in_memory)
+    }
+
+    /// Keeps the rules of `found` in memory, each once.
+    fn hold(&self, found: &PolicySnapshot) {
+        let mut all = held();
+        let rules = all.entry(self.path.clone()).or_default();
+        for rule in found.rules() {
+            if !rules
+                .iter()
+                .any(|known| known.is(rule.kind, &rule.field, &rule.fingerprint))
+            {
+                rules.push(rule.clone());
+            }
+        }
     }
 
     fn write(&self, snapshot: &PolicySnapshot) -> Result<(), KnownHostsError> {
@@ -1063,5 +1117,109 @@ mod tests {
         let text = format!("  \t@revoked web.lab {}\r\n", key_text(ED25519));
         let done = merged(&policy, &text);
         assert_eq!((done.refused, done.added), (0, 1));
+    }
+
+    /// The file of rules made read-only, so that it cannot be written; restored on drop.
+    struct ReadOnly {
+        path: PathBuf,
+        before: fs::Permissions,
+    }
+
+    impl ReadOnly {
+        fn new(path: &Path) -> Self {
+            let before = fs::metadata(path).expect("metadata").permissions();
+            let mut only = before.clone();
+            only.set_readonly(true);
+            fs::set_permissions(path, only).expect("read-only");
+            Self {
+                path: path.to_owned(),
+                before,
+            }
+        }
+    }
+
+    impl Drop for ReadOnly {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.path, self.before.clone());
+        }
+    }
+
+    fn refuses(policy: &HostPolicy) -> bool {
+        policy
+            .read()
+            .expect("read")
+            .for_host("web.lab", 22)
+            .revoked_key(&key(ED25519))
+            .is_some()
+    }
+
+    #[test]
+    fn a_revocation_that_cannot_be_written_is_still_applied_and_written_by_a_retry() {
+        let (_dir, policy) = policy("# mine\n");
+        {
+            let _only = ReadOnly::new(policy.path());
+            let error = policy.merge_revoked(&users_file()).expect_err("read-only");
+            assert!(
+                matches!(error, KnownHostsError::PolicyWriteFailed { .. }),
+                "{error:?}"
+            );
+            assert!(refuses(&policy));
+        }
+        assert_eq!(merged(&policy, &users_file()).added, 2, "written now");
+        assert!(
+            fs::read_to_string(policy.path())
+                .expect("read")
+                .contains("@revoked web.lab")
+        );
+    }
+
+    #[test]
+    fn a_revocation_merged_while_the_rules_cannot_be_read_applies_once_they_can() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        fs::create_dir(policy.path()).expect("a folder where the file should be");
+        policy.merge_revoked(&users_file()).expect_err("unreadable");
+        assert!(
+            policy.read().is_err(),
+            "still refused while it cannot be read"
+        );
+        fs::remove_dir(policy.path()).expect("removed");
+        assert!(refuses(&policy));
+    }
+
+    #[test]
+    fn a_revocation_merged_outlives_the_file_and_drops_a_revoked_authority() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        merged(&policy, &users_file());
+        fs::remove_file(policy.path()).expect("removed");
+        assert!(refuses(&policy));
+        fs::write(
+            policy.path(),
+            format!("@cert-authority web.lab {}\n", key_text(ED25519)),
+        )
+        .expect("written");
+        assert!(
+            !policy
+                .read()
+                .expect("read")
+                .for_host("web.lab", 22)
+                .has_authority(),
+            "the authority is revoked in memory"
+        );
+    }
+
+    #[test]
+    fn a_rule_removed_leaves_the_file_and_the_memory() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        merged(&policy, &users_file());
+        let fingerprint = key(ED25519).fingerprint(HashAlg::Sha256).to_string();
+        assert!(
+            policy
+                .remove(RuleKind::Revoked, "web.lab", &fingerprint)
+                .expect("removed")
+        );
+        assert!(!refuses(&policy));
     }
 }
