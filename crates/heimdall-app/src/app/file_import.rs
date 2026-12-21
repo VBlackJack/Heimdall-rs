@@ -241,14 +241,6 @@ impl App {
         ssh.chain(rdp).chain(telnet).chain(vnc).cloned().collect()
     }
 
-    /// The identifiers of the saved profiles, of every kind.
-    fn saved_profile_ids(&self) -> HashSet<ProfileId> {
-        self.profile_summaries()
-            .into_iter()
-            .map(|profile| profile.id)
-            .collect()
-    }
-
     /// Forgets the password saved for each session of `moved`, which now points to another
     /// host, account or route than the one it was typed for. A session whose password could not
     /// be checked or cleared (a locked vault) is said, for the user to clear it.

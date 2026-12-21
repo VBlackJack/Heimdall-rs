@@ -232,7 +232,7 @@ impl App {
     }
 
     /// The identifiers of every saved profile.
-    fn saved_profile_ids(&self) -> HashSet<ProfileId> {
+    pub(super) fn saved_profile_ids(&self) -> HashSet<ProfileId> {
         self.profile_summaries()
             .into_iter()
             .map(|profile| profile.id)
