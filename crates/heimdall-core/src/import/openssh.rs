@@ -144,6 +144,8 @@ pub enum Code {
     RemoteForwardNeedsConsent,
     /// A `LocalForward` that is not a valid listener and target: not imported.
     LocalForwardNotImported,
+    /// A `LocalForward` bind address that is not loopback: dropped, the forward kept.
+    LocalForwardBindAddressIgnored,
     /// A `DynamicForward` with no valid port: not imported.
     DynamicForwardNotImported,
     /// A `DynamicForward` bind address that is not loopback: dropped, the port kept.
@@ -568,8 +570,14 @@ fn apply_forward(
         }
         // A blank value adds nothing and says nothing, as the C#.
         _ if !value.trim().is_empty() => {
-            if LocalForward::parse(value).is_err() {
-                say(Level::Warning, Code::LocalForwardNotImported, described);
+            match LocalForward::parse_noting_bind(value) {
+                Ok((_, false)) => {}
+                Ok((_, true)) => say(
+                    Level::Warning,
+                    Code::LocalForwardBindAddressIgnored,
+                    described,
+                ),
+                Err(_) => say(Level::Warning, Code::LocalForwardNotImported, described),
             }
             section.values.local_forwards.push(at.value);
         }

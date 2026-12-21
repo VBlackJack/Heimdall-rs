@@ -832,6 +832,7 @@ ui-openssh-diag-rforward-not-imported = RemoteForward no importado (los reenvío
 ui-openssh-diag-rforward-extra = RemoteForward adicional omitido (Heimdall conserva un solo reenvío remoto por host): { $value }
 ui-openssh-diag-rforward-consent = RemoteForward importado; se le preguntará antes de abrirlo, en la primera conexión ({ $value })
 ui-openssh-diag-lforward-not-imported = LocalForward no importado (el valor no es un puerto de escucha y un destino válidos): { $value }
+ui-openssh-diag-lforward-bind = Dirección de escucha de LocalForward omitida (Heimdall siempre escucha en la dirección de bucle local): { $value }
 ui-openssh-diag-dforward-not-imported = DynamicForward no importado (el valor no tiene un puerto válido): { $value }
 ui-openssh-diag-dforward-bind = Dirección de escucha de DynamicForward omitida (Heimdall siempre escucha en la dirección de bucle local): { $value }
 ui-openssh-diag-dforward-extra = DynamicForward adicional omitido (Heimdall conserva un solo puerto SOCKS por host): { $value }

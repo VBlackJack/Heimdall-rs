@@ -38,7 +38,8 @@ work can be followed. It is not usable yet and no official release is published.
   `LocalForward` added up. `User`, `Port`, `IdentityFile`, `ProxyJump` and the forwards of
   `Host *` or a wildcard block are no longer lost, and jump hosts are read the same way. A
   host whose jump host has a `HostName` that cannot be expanded is left out rather than
-  imported to be dialled directly, and a jump host's own `ProxyJump` is reported.
+  imported to be dialled directly, and a jump host's own `ProxyJump` is reported. A `LocalForward`
+  bind address that is not loopback is reported: Heimdall listens on loopback only.
 - SSH security keys (FIDO/U2F): a key held on a security key signs in through an SSH agent,
   with a fourth agent key offered when the first security key lies beyond the third. An agent
   that does not sign ends the attempt with a message after 60 s for a security key's touch (the

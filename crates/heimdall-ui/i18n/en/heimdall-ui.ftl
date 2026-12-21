@@ -967,6 +967,7 @@ ui-openssh-diag-rforward-not-imported = RemoteForward not imported (Heimdall rem
 ui-openssh-diag-rforward-extra = Extra RemoteForward ignored (Heimdall keeps one remote forward per host): { $value }
 ui-openssh-diag-rforward-consent = RemoteForward imported; you will be asked before it opens, at the first connection ({ $value })
 ui-openssh-diag-lforward-not-imported = LocalForward not imported (the value is not a valid listener and target): { $value }
+ui-openssh-diag-lforward-bind = LocalForward bind address ignored (Heimdall always listens on the loopback address): { $value }
 ui-openssh-diag-dforward-not-imported = DynamicForward not imported (the value has no valid port): { $value }
 ui-openssh-diag-dforward-bind = DynamicForward bind address ignored (Heimdall always listens on the loopback address): { $value }
 ui-openssh-diag-dforward-extra = Extra DynamicForward ignored (Heimdall keeps one SOCKS port per host): { $value }

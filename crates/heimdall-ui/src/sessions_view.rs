@@ -320,6 +320,9 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         Code::LocalForwardNotImported => {
             fl!("ui-openssh-diag-lforward-not-imported", value = value)
         }
+        Code::LocalForwardBindAddressIgnored => {
+            fl!("ui-openssh-diag-lforward-bind", value = value)
+        }
         Code::DynamicForwardNotImported => {
             fl!("ui-openssh-diag-dforward-not-imported", value = value)
         }

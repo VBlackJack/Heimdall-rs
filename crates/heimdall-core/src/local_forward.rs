@@ -92,6 +92,16 @@ impl LocalForward {
     ///
     /// The [`LocalForwardError`] that says what is wrong.
     pub fn parse(raw: &str) -> Result<Self, LocalForwardError> {
+        Self::parse_noting_bind(raw).map(|(forward, _)| forward)
+    }
+
+    /// [`Self::parse`], and whether the rule asked to listen somewhere that is not loopback,
+    /// which the forward does not do.
+    ///
+    /// # Errors
+    ///
+    /// The [`LocalForwardError`] that says what is wrong.
+    pub fn parse_noting_bind(raw: &str) -> Result<(Self, bool), LocalForwardError> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return Err(LocalForwardError::Blank);
@@ -111,14 +121,15 @@ impl LocalForward {
             }
             _ => return Err(LocalForwardError::Shape),
         };
-        let (bind, local_port) = parse_bind_and_port(&local)?;
+        let (bind, local_port, bind_dropped) = parse_bind_and_port(&local)?;
         let (remote_host, remote_port) = parse_host_and_port(&remote)?;
-        Ok(Self {
+        let forward = Self {
             bind,
             local_port,
             remote_host,
             remote_port,
-        })
+        };
+        Ok((forward, bind_dropped))
     }
 
     /// The compact rule, as the C# `ToCanonicalString`: `local:host:port`, with the bind
@@ -188,11 +199,12 @@ fn parse_port(text: &str) -> Option<u16> {
     }
 }
 
-/// The bind address and port of the local part, as the C# `TryParseBindAndPort`.
-fn parse_bind_and_port(value: &str) -> Result<(LoopbackBind, u16), LocalForwardError> {
+/// The bind address and port of the local part, as the C# `TryParseBindAndPort`, and whether
+/// an address that is not loopback was asked for.
+fn parse_bind_and_port(value: &str) -> Result<(LoopbackBind, u16, bool), LocalForwardError> {
     let Some(colon) = value.rfind(':') else {
         return parse_port(value)
-            .map(|port| (LoopbackBind::V4, port))
+            .map(|port| (LoopbackBind::V4, port, false))
             .ok_or(LocalForwardError::Port);
     };
     let host = value[..colon].trim_matches(['[', ']']);
@@ -208,12 +220,14 @@ fn parse_bind_and_port(value: &str) -> Result<(LoopbackBind, u16), LocalForwardE
         } else {
             LoopbackBind::V4
         };
-        return Ok((bind, port));
+        // A blank address listens on every interface.
+        return Ok((bind, port, host.trim().is_empty()));
     }
     if !is_valid_ssh_host(host) {
         return Err(LocalForwardError::Host);
     }
-    Ok((LoopbackBind::V4, port))
+    let loopback = dotnet_ip_address(host).is_some_and(|address| address.is_loopback());
+    Ok((LoopbackBind::V4, port, !loopback))
 }
 
 /// The host and port of the remote part, as the C# `TryParseHostAndPort`.

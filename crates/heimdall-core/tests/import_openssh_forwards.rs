@@ -247,6 +247,49 @@ fn local_forwards_accumulate_in_order_and_each_bad_one_is_said() {
 }
 
 #[test]
+fn a_local_bind_that_is_not_loopback_is_said_and_the_forward_kept() {
+    for value in [
+        "0.0.0.0:8080 db.lab:80",
+        "192.168.1.5:8080 db.lab:80",
+        "[::]:8080 db.lab:80",
+        ":8080 db.lab:80",
+        "0.0.0.0:8080:db.lab:80",
+    ] {
+        let parsed = read(&format!("    LocalForward {value}\n"));
+        assert_eq!(parsed.candidates[0].local_forwards, [value]);
+        let said = with_code(&parsed, Code::LocalForwardBindAddressIgnored);
+        assert_eq!(said.len(), 1, "{value}");
+        assert_eq!(said[0].level, Level::Warning);
+        assert_eq!(said[0].line, 3);
+        assert_eq!(
+            said[0].context.as_deref(),
+            Some(format!("box: {value}").as_str())
+        );
+    }
+}
+
+#[test]
+fn a_local_bind_on_loopback_or_none_says_nothing() {
+    // The compact form has no bind address: `8080` is its port, not one.
+    for value in [
+        "8080:db.lab:5432",
+        "8080 db.lab:80",
+        "127.0.0.1:8080 db.lab:80",
+        "127.0.0.2:8080 db.lab:80",
+        "localhost:8080 db.lab:80",
+        "[::1]:8080 db.lab:80",
+        "127.0.0.1:8080:db.lab:80",
+    ] {
+        let parsed = read(&format!("    LocalForward {value}\n"));
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{value}: {:?}",
+            parsed.diagnostics
+        );
+    }
+}
+
+#[test]
 fn a_blank_local_forward_says_nothing() {
     let parsed = read("    LocalForward\n    LocalForward   \n");
     assert!(parsed.candidates[0].local_forwards.is_empty());
