@@ -47,6 +47,7 @@ use russh::keys::{Algorithm, HashAlg, PublicKey};
 
 use crate::host_pattern::HostPatterns;
 use crate::known_hosts::KnownHostsError;
+use crate::known_hosts_import::MAX_LINE;
 use crate::pins::is_fingerprint;
 use crate::trust_files::{self, TrustLock};
 
@@ -231,6 +232,43 @@ impl PolicySnapshot {
         }
     }
 
+    /// The `@revoked` lines of `text`, a user's OpenSSH `known_hosts`, as a snapshot of
+    /// rules, each line checked as a line of the rules file is; and what was left out of it.
+    /// `added` and `already` are left at zero.
+    pub(crate) fn of_revocations(text: &str) -> (Self, RevocationMerge) {
+        let mut snapshot = Self::default();
+        let mut counts = RevocationMerge::default();
+        for raw in text.lines() {
+            let line = raw.trim();
+            let Some(marker) = line.split_whitespace().next() else {
+                continue;
+            };
+            if !marker.starts_with('@') {
+                continue;
+            }
+            if raw.len() > MAX_LINE {
+                counts.refused += 1;
+                continue;
+            }
+            match RuleKind::of(marker) {
+                Some(RuleKind::CertAuthority) => counts.authorities += 1,
+                Some(RuleKind::Revoked) => match parse_line(line) {
+                    // A fingerprint instead of a key is not OpenSSH's: not read from there.
+                    Some(Line::Rule(rule)) if rule.key.is_some() => {
+                        snapshot.lines.push(Line::Rule(rule));
+                    }
+                    Some(Line::Inert(_)) => {
+                        snapshot.lines.push(Line::Inert(line.to_owned()));
+                        counts.inert += 1;
+                    }
+                    Some(Line::Rule(_) | Line::Plain(_)) | None => counts.refused += 1,
+                },
+                None => counts.refused += 1,
+            }
+        }
+        (snapshot, counts)
+    }
+
     fn rules(&self) -> impl Iterator<Item = &Rule> {
         self.lines.iter().filter_map(|line| match line {
             Line::Rule(rule) => Some(rule.as_ref()),
@@ -249,6 +287,24 @@ impl PolicySnapshot {
         }
         text
     }
+}
+
+/// What copying the `@revoked` lines of another `known_hosts` file into the rules did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RevocationMerge {
+    /// Revocations written to the rules.
+    pub added: usize,
+    /// Revocations the rules held already, or that the file repeats.
+    pub already: usize,
+    /// Revocations of a key type never negotiated: they can never apply, so they are left
+    /// out.
+    pub inert: usize,
+    /// `@revoked` lines, or lines of an unknown marker, that are not structurally sound:
+    /// never written.
+    pub refused: usize,
+    /// `@cert-authority` lines: counted, never trusted nor written. Only a person's consent
+    /// makes an authority trusted.
+    pub authorities: usize,
 }
 
 /// The rules kept beside a `known_hosts` file.
@@ -349,6 +405,37 @@ impl HostPolicy {
         snapshot.lines.push(Line::Rule(rule));
         self.write(&snapshot)?;
         Ok(true)
+    }
+
+    /// Copies the `@revoked` lines of `text`, a user's OpenSSH `known_hosts`, into the rules:
+    /// each line is checked first as a line of the rules is, and written only when sound;
+    /// a revocation the rules hold already is not written again, so a second run writes
+    /// nothing. `@cert-authority` lines are only counted: an authority is trusted by a
+    /// person's consent, never by being in a file. One writer of the trust files at a time;
+    /// the file is replaced whole, or left as it was.
+    ///
+    /// # Errors
+    ///
+    /// The file of rules cannot be read or is corrupt, or cannot be written.
+    pub fn merge_revoked(&self, text: &str) -> Result<RevocationMerge, KnownHostsError> {
+        let (found, mut counts) = PolicySnapshot::of_revocations(text);
+        let _lock = trust_files::lock();
+        let mut snapshot = self.read()?;
+        for rule in found.rules() {
+            if snapshot
+                .rules()
+                .any(|known| known.is(rule.kind, &rule.field, &rule.fingerprint))
+            {
+                counts.already += 1;
+            } else {
+                snapshot.lines.push(Line::Rule(Box::new(rule.clone())));
+                counts.added += 1;
+            }
+        }
+        if counts.added > 0 {
+            self.write(&snapshot)?;
+        }
+        Ok(counts)
     }
 
     /// Removes the rule of `kind` with these `patterns` and this `fingerprint`; whether there
@@ -765,5 +852,140 @@ mod tests {
             fs::read_to_string(policy.path()).expect("read"),
             "@gibberish web.corp x\n"
         );
+    }
+
+    /// A user's `known_hosts`: a plain key, an authority, a revocation with a comment.
+    fn users_file() -> String {
+        format!(
+            "# mine\nweb.lab {key}\n@cert-authority *.corp {key}\n@revoked web.lab {key}\n\
+             @revoked db.lab,*.lab {other} some comment\n",
+            key = key_text(ED25519),
+            other = key_text(OTHER),
+        )
+    }
+
+    fn merged(policy: &HostPolicy, text: &str) -> RevocationMerge {
+        policy.merge_revoked(text).expect("merged")
+    }
+
+    #[test]
+    fn the_merge_writes_the_revoked_lines_only_and_counts_the_authorities() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        let done = merged(&policy, &users_file());
+        assert_eq!(
+            done,
+            RevocationMerge {
+                added: 2,
+                authorities: 1,
+                ..RevocationMerge::default()
+            }
+        );
+        let written = fs::read_to_string(policy.path()).expect("read");
+        assert!(!written.contains("@cert-authority"), "{written}");
+        assert!(!written.contains("some comment"), "{written}");
+        assert_eq!(written.lines().count(), 2, "{written}");
+        assert!(written.lines().all(|line| line.starts_with("@revoked ")));
+        let entries = policy.read().expect("read").entries();
+        assert!(entries.iter().all(|entry| entry.kind == RuleKind::Revoked));
+        assert!(
+            !policy
+                .read()
+                .expect("read")
+                .for_host("web.corp", 22)
+                .has_authority()
+        );
+        assert!(
+            policy
+                .read()
+                .expect("read")
+                .for_host("web.lab", 22)
+                .revoked_key(&key(ED25519))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_second_merge_writes_nothing() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        merged(&policy, &users_file());
+        let first = fs::read(policy.path()).expect("read");
+        let again = merged(&policy, &users_file());
+        assert_eq!(again.added, 0);
+        assert_eq!(again.already, 2);
+        assert_eq!(fs::read(policy.path()).expect("read"), first);
+        // The same line twice in one file is one rule.
+        let twice = format!("@revoked x.lab {0}\n@revoked x.lab {0}\n", key_text(OTHER));
+        let dir = tempfile::tempdir().expect("dir");
+        let other = HostPolicy::beside(&dir.path().join("known_hosts"));
+        let done = merged(&other, &twice);
+        assert_eq!((done.added, done.already), (1, 1));
+    }
+
+    #[test]
+    fn a_line_that_is_not_sound_is_refused_and_never_written() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        let fingerprint = key(OTHER).fingerprint(HashAlg::Sha256);
+        let text = format!(
+            "@revoked web.lab ssh-ed25519 !!!notbase64\n@revoked\n@bogus web.lab {key}\n\
+             @revoked web.lab {fingerprint}\n@revoked [bad web.lab {key}\n",
+            key = key_text(ED25519),
+        );
+        let done = merged(&policy, &text);
+        assert_eq!(done.refused, 5, "{done:?}");
+        assert_eq!(done.added, 0);
+        assert!(!policy.path().exists(), "nothing written");
+    }
+
+    #[test]
+    fn a_revocation_of_a_key_type_never_negotiated_is_inert_and_not_written() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        let mut blob = 7_u32.to_be_bytes().to_vec();
+        blob.extend_from_slice(b"ssh-dss");
+        let text = format!("@revoked web.lab ssh-dss {}\n", BASE64.encode(&blob));
+        let done = merged(&policy, &text);
+        assert_eq!((done.inert, done.refused, done.added), (1, 0, 0));
+        assert!(!policy.path().exists());
+    }
+
+    #[test]
+    fn the_merge_keeps_what_the_file_held_and_refuses_a_corrupt_one() {
+        let (_dir, policy) = policy(&format!(
+            "# kept\n@cert-authority web.corp {}\n",
+            key_text(OTHER)
+        ));
+        let done = merged(&policy, &users_file());
+        assert_eq!(done.added, 2);
+        let written = fs::read_to_string(policy.path()).expect("read");
+        assert!(written.starts_with("# kept\n@cert-authority web.corp "));
+        let (_dir, corrupt) = policy("@gibberish web.corp x\n");
+        let error = corrupt.merge_revoked(&users_file()).expect_err("refused");
+        assert!(
+            matches!(error, KnownHostsError::PolicyCorrupt { .. }),
+            "{error:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(corrupt.path()).expect("read"),
+            "@gibberish web.corp x\n"
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_is_an_error_naming_it() {
+        let (_dir, policy) = policy("");
+        let original = fs::metadata(policy.path()).expect("meta").permissions();
+        let mut read_only = original.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(policy.path(), read_only).expect("read-only");
+        let error = policy.merge_revoked(&users_file()).expect_err("refused");
+        let named = matches!(
+            &error,
+            KnownHostsError::PolicyWriteFailed { path } if path == policy.path()
+        );
+        fs::set_permissions(policy.path(), original).expect("writable again");
+        assert!(named, "{error:?}");
     }
 }
