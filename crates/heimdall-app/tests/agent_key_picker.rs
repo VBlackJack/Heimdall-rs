@@ -97,8 +97,16 @@ fn chosen(app: &App) -> Option<String> {
     }
 }
 
+/// Saves the open form, each by its own message.
 fn save(app: &mut App) {
-    app.update(Message::ConfirmDialog);
+    let message = match app.dialog {
+        Some(Dialog::EditGateway { .. }) => Message::SaveGateway {
+            password: None,
+            passphrase: None,
+        },
+        _ => Message::ConfirmDialog,
+    };
+    app.update(message);
     assert!(app.dialog.is_none(), "{:?}", app.dialog);
 }
 
