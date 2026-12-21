@@ -155,8 +155,8 @@ struct Attempts<'a, P: Prompter> {
     /// The key the profile's key file signed with or would sign with, once known: the chosen
     /// agent key is not offered again when it is this one.
     key_file_key: Option<KeyData>,
-    /// The agent did not sign for the security key of the key file.
-    file_key_unsigned: bool,
+    /// Set when the agent did not sign for the security key of the key file.
+    file_key_failure: Option<ChosenKeyFailure>,
     /// Why the chosen agent key did not sign in, if it did not.
     chosen_failure: Option<ChosenKeyFailure>,
     /// A method of this pass was accepted as one factor among several.
@@ -333,7 +333,7 @@ pub(crate) async fn authenticate<P: Prompter>(
         agent_offered: Vec::new(),
         counting_offered: false,
         key_file_key: None,
-        file_key_unsigned: false,
+        file_key_failure: None,
         chosen_failure: None,
         partial: false,
         password_questions: 0,
@@ -654,7 +654,7 @@ impl<P: Prompter> Attempts<'_, P> {
                 // The agent holding the security key did not sign: asking it again for the
                 // same key would only ask for another touch.
                 Some(Signed::Failed) if is_security_key_public(public) => {
-                    self.file_key_unsigned = true;
+                    self.file_key_failure = Some(ChosenKeyFailure::NotSigned);
                     return Ok(false);
                 }
                 _ => {}
@@ -843,11 +843,7 @@ impl<P: Prompter> Attempts<'_, P> {
             .is_some_and(|key| fingerprint_of(key) == fingerprint)
         {
             // The key file's attempt was the chosen key's.
-            self.chosen_failure = Some(if self.file_key_unsigned {
-                ChosenKeyFailure::NotSigned
-            } else {
-                ChosenKeyFailure::Refused
-            });
+            self.chosen_failure = Some(self.file_key_failure.unwrap_or(ChosenKeyFailure::Refused));
             return Ok(false);
         }
         self.counting_offered = true;
