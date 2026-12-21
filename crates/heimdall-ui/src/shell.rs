@@ -11302,6 +11302,22 @@ fn save_export(document: String, count: usize, main: Option<window::Id>) -> Task
     })
 }
 
+/// How loud the report of `dialog` is.
+fn report_severity(dialog: &Dialog) -> Severity {
+    match dialog {
+        Dialog::ExportFailed { .. }
+        | Dialog::ImportFailed { .. }
+        | Dialog::PasswordSaveFailed { .. }
+        | Dialog::PasswordForgetFailed { .. }
+        | Dialog::PasswordPurgeUnrecorded
+        | Dialog::StoreUnreadable { .. }
+        | Dialog::StoreError { .. }
+        | Dialog::HostKeysRulesFailed { .. } => Severity::Error,
+        Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
+        _ => Severity::Info,
+    }
+}
+
 /// A report under its title, closed by OK: how the export went, as the C# message box
 /// says it, or why the import or a password save failed, with the technical detail.
 fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element<'a, Message> {
@@ -11388,20 +11404,8 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
             (title, lines.into_iter().map(text).collect())
         }
     };
-    let severity = match dialog {
-        Dialog::ExportFailed { .. }
-        | Dialog::ImportFailed { .. }
-        | Dialog::PasswordSaveFailed { .. }
-        | Dialog::PasswordForgetFailed { .. }
-        | Dialog::PasswordPurgeUnrecorded
-        | Dialog::StoreUnreadable { .. }
-        | Dialog::StoreError { .. }
-        | Dialog::HostKeysRulesFailed { .. } => Severity::Error,
-        Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
-        _ => Severity::Info,
-    };
     dialog_parts::message(
-        severity,
+        report_severity(dialog),
         title,
         Column::with_children(lines.into_iter().map(Element::from)).spacing(spacing::SM),
         dialog_parts::buttons([ok]),

@@ -511,13 +511,8 @@ pub fn trust_rules<'a>(
         body = body.push(rule_block(rule, false));
     }
     if found.len() > REVOCATIONS_SHOWN {
-        body = body.push(
-            text(fl!(
-                "ui-trust-rules-more",
-                count = found.len() - REVOCATIONS_SHOWN
-            ))
-            .size(font_size::CAPTION),
-        );
+        let more: usize = found.len() - REVOCATIONS_SHOWN;
+        body = body.push(text(fl!("ui-trust-rules-more", count = more)).size(font_size::CAPTION));
     }
     container(body)
         .padding(spacing::MD)
