@@ -253,7 +253,7 @@ impl App {
             .collect();
     }
 
-    /// Shows the group `key` on the row of folders: the tab last shown in it, else its first
+    /// Shows the group `group` on the row of folders: the tab last shown in it, else its first
     /// tab, as the C# `ShowTabGroup`. The folds then follow the selection. Nothing while the
     /// folders are not on a row of their own.
     pub(super) fn show_group(&mut self, group: &TabGroupKey) -> Vec<Effect> {

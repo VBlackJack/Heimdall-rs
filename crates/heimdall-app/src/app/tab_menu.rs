@@ -69,7 +69,7 @@ pub enum TabMenuMessage {
     /// folders on their own row" (`SessionTabContextMenuFactory.cs:326`); with no effect, and
     /// not offered, while the tabs are not gathered by folder.
     ToggleGroupsOnOwnRow,
-    /// Show the tabs of the group `key` on the strip while the folders are on their own row,
+    /// Show the tabs of the group on the strip while the folders are on their own row,
     /// as a click on a header of that row (`ConnectionViewModel.ShowTabGroup`).
     ShowGroup(TabGroupKey),
     /// Choose what a folder without a name of its own shows on the strip, as the C# "Name
@@ -153,7 +153,7 @@ pub enum TabGroupAttention {
 /// The header of a group on the strip's own row, as the C# `SessionTabGroupHeaderViewModel`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabGroupHeader {
-    /// The key a click on the header names, [`TabMenuMessage::ShowGroup`] takes.
+    /// The key the group is folded and remembered under, [`TabGroupKey::key`].
     pub key: String,
     /// The group, its folder's path as its first tab carries it.
     pub group: TabGroupKey,
@@ -612,8 +612,8 @@ impl App {
     /// The group `tab` belongs to while the tabs are gathered by folder: its folder, else the
     /// tool tabs together when it is a tool tab (`ConnectionViewModel.TabGroups.cs:547`).
     /// `None` for a pinned tab, a session saved in no folder and a tab with no saved profile.
-    /// Today a tool entry saved in a folder goes to the tool tabs, where the C# keeps it in
-    /// its folder; the tab strip lot corrects that.
+    /// A tab opened for a tool entry saved in a folder stays in that folder, as the C# resolves
+    /// the folder first; only a tool tab left in no folder is in the tool tabs.
     #[must_use]
     pub fn tab_group_of(&self, tab: &Tab) -> Option<TabGroupKey> {
         if !self.settings.group_tabs_by_folder || tab.pinned {
