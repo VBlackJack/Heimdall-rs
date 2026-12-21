@@ -24,7 +24,8 @@ use std::sync::Arc;
 use heimdall_app::tools::{ToolContext, ToolId};
 use heimdall_app::{
     App, AppConfig, AttemptId, ConnectionEvent, Effect, InputSink, Message, SettingsMessage,
-    TabGroup, TabGroupAttention, TabGroupKey, TabId, TabMenuMessage, ToolsMessage, UiError,
+    SettingsTransferMessage, TabGroup, TabGroupAttention, TabGroupKey, TabId, TabMenuMessage,
+    ToolsMessage, UiError,
 };
 use heimdall_core::profile::{ProfileId, SshProfile, ToolProfile};
 use heimdall_core::store::ProfileStore;
@@ -341,6 +342,25 @@ fn leaving_the_row_forgets_the_folder_shown_last_too() {
 }
 
 #[test]
+fn settings_imported_that_end_the_row_unfold_every_folder_too() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let (a1, _) = open(&mut app, "a");
+    let (b1, _) = open(&mut app, "b");
+    on_own_row(&mut app);
+    select(&mut app, b1);
+    assert!(folded(&app, a1));
+    // A file whose settings gather the tabs by folder no longer, nor put them on a row.
+    let (text, _) = heimdall_core::settings::Settings::default().export(None, false);
+    app.update(Message::SettingsTransfer(SettingsTransferMessage::Read(
+        Ok(text),
+    )));
+    app.update(Message::ConfirmDialog);
+    assert!(!app.tab_group_row_active(), "the import ended the row");
+    assert!(!folded(&app, a1) && !folded(&app, b1));
+}
+
+#[test]
 fn gathering_the_tabs_no_longer_ends_the_row_and_unfolds_too() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
@@ -542,6 +562,34 @@ fn a_tool_entry_saved_in_a_folder_groups_under_it_and_a_loose_tool_under_tools()
     let group = |tab| app.tab_group_of(app.tab(tab).expect("tab"));
     assert_eq!(group(saved), Some(TabGroupKey::Folder("Lab".to_owned())));
     assert_eq!(group(loose), Some(TabGroupKey::Tools));
+}
+
+#[test]
+fn a_loose_tool_tab_is_not_taken_for_an_entry_of_the_same_tool() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let loose = open_tool(&mut app, ToolId::Hash);
+    let entry = ProfileId::new("saved-hash");
+    app.update(Message::Tools(ToolsMessage::OpenEntry(entry.clone())));
+    let saved = shown(&app);
+    assert_ne!(saved, loose, "the entry gets a tab of its own");
+    assert_eq!(strip(&app).len(), 2);
+    menu(&mut app, TabMenuMessage::ToggleGroupByFolder);
+    let group = |app: &App, tab| app.tab_group_of(app.tab(tab).expect("tab"));
+    assert_eq!(
+        group(&app, saved),
+        Some(TabGroupKey::Folder("Lab".to_owned()))
+    );
+    assert_eq!(
+        group(&app, loose),
+        Some(TabGroupKey::Tools),
+        "the loose tab stays in the tool tabs"
+    );
+    // Opened again, the entry shows its own tab and opens none.
+    select(&mut app, loose);
+    app.update(Message::Tools(ToolsMessage::OpenEntry(entry)));
+    assert_eq!(shown(&app), saved);
+    assert_eq!(strip(&app).len(), 2);
 }
 
 #[test]
