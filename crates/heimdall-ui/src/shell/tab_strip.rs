@@ -107,7 +107,7 @@ const TAB_GROUP_PREFIX_MAX_WIDTH: f32 = 140.0;
 
 /// Room inside a session tab, around its heading and underline, as the C#
 /// `SessionTabItemPadding` (`CommonControls.xaml:233`, `10,2`): 2 above and below, 10 at each
-/// side. The server dialog's tabs keep the wider [`TAB_PADDING`].
+/// side. The server dialog's tabs keep the wider [`super::TAB_PADDING`].
 const SESSION_TAB_PADDING: [f32; 2] = [2.0, 10.0];
 
 /// Room around a tab's heading, as the C# `SessionTabHeaderPadding` (`CommonControls.xaml:234`,
@@ -1063,18 +1063,6 @@ impl<M> Widget<M, Theme, iced::Renderer> for PulseDot {
 
 #[cfg(test)]
 mod tests {
-    /// The height of a session tab, as the C# `SessionTabHeight` (`CommonControls.xaml:232`).
-    const SESSION_TAB_HEIGHT: f32 = 37.0;
-
-    #[test]
-    fn a_session_tab_s_parts_add_up_to_the_height_of_the_c_sharp_one() {
-        let height = super::SESSION_TAB_PADDING[0] * 2.0
-            + super::TAB_HEADING_PADDING[0] * 2.0
-            + super::TAB_CLOSE_SIDE
-            + super::TAB_UNDERLINE;
-        assert!((height - SESSION_TAB_HEIGHT).abs() < f32::EPSILON);
-    }
-
     use std::time::{Duration, Instant};
 
     use heimdall_app::{ProfileKind, ProfileSummary, SessionState};
@@ -1086,6 +1074,18 @@ mod tests {
     };
     use crate::texts::{TabChipState, TabHeaderMark};
     use heimdall_app::TabGroupAttention;
+
+    /// The height of a session tab, as the C# `SessionTabHeight` (`CommonControls.xaml:232`).
+    const SESSION_TAB_HEIGHT: f32 = 37.0;
+
+    #[test]
+    fn a_session_tab_s_parts_add_up_to_the_height_of_the_c_sharp_one() {
+        let height = super::SESSION_TAB_PADDING[0] * 2.0
+            + super::TAB_HEADING_PADDING[0] * 2.0
+            + super::TAB_CLOSE_SIDE
+            + super::TAB_UNDERLINE;
+        assert!((height - SESSION_TAB_HEIGHT).abs() < f32::EPSILON);
+    }
 
     fn summary(
         kind: ProfileKind,

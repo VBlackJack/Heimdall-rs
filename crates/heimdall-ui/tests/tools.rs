@@ -448,6 +448,9 @@ const TAB_CLOSE_SIDE: f32 = 24.0;
 /// Height of a session tab, as the C# `SessionTabHeight` (`CommonControls.xaml:232`).
 const SESSION_TAB_HEIGHT: f32 = 37.0;
 
+/// Slack for the height of a tab: under a pixel, so a tab 1 px off is seen.
+const TAB_HEIGHT_SLACK: f32 = 0.5;
+
 /// Slack for text bounds against the box they sit in.
 const LAYOUT_SLACK: f32 = 1.5;
 
@@ -1282,7 +1285,7 @@ fn the_authorized_keys_tool_says_so_when_no_ssh_session_is_open() {
 }
 
 #[test]
-fn a_session_tab_is_37_high_as_the_c_sharp_one() {
+fn a_tab_is_as_high_as_the_c_sharp_session_tab() {
     let dir = tempfile::tempdir().expect("dir");
     let mut shell = Shell::with_app(app(dir.path()));
     let _ = shell.update(Message::OpenTool(ToolId::Hash));
@@ -1293,7 +1296,7 @@ fn a_session_tab_is_37_high_as_the_c_sharp_one() {
         .expect("the tab")
         .bounds();
     assert!(
-        (bounds.height - SESSION_TAB_HEIGHT).abs() < LAYOUT_SLACK,
+        (bounds.height - SESSION_TAB_HEIGHT).abs() < TAB_HEIGHT_SLACK,
         "{bounds:?}"
     );
 }
