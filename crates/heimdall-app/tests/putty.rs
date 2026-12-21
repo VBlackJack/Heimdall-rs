@@ -121,6 +121,7 @@ fn unknown() -> HostKeyProbe {
         port: 2222,
         fingerprint: FINGERPRINT.to_owned(),
         key: Arc::new(server_key()),
+        certificate: None,
     }
 }
 
@@ -200,7 +201,7 @@ fn an_unknown_key_is_asked_about_learnt_then_probed_again() {
     assert!(asked.is_empty(), "{asked:?}");
     assert!(matches!(
         &app.dialog,
-        Some(Dialog::TunnelHostKey { host, port: 2222, fingerprint, algorithm })
+        Some(Dialog::TunnelHostKey { host, port: 2222, fingerprint, algorithm, certificate: None })
             if host == "web.lab" && fingerprint == FINGERPRINT && algorithm == "ssh-ed25519"
     ));
     let effects = app.update(Message::ConfirmDialog);
