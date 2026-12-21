@@ -242,8 +242,13 @@ impl App {
                     algorithm: key.algorithm().to_string(),
                     certificate,
                 });
-                self.pending_tunnel_key =
-                    Some(PendingTunnelKey::for_putty(profile, host, port, key));
+                self.pending_tunnel_key = Some(PendingTunnelKey::for_putty(
+                    profile,
+                    host,
+                    port,
+                    key,
+                    certificate,
+                ));
                 Vec::new()
             }
             HostKeyProbe::Failed(error) => {

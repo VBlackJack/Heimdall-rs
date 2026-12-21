@@ -541,6 +541,7 @@ impl UiError {
         host: &str,
         port: u16,
         offered: &PublicKey,
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     ) -> Self {
         match contradiction {
             Contradiction::Changed(recorded) | Contradiction::Pinned(recorded) => {
@@ -551,12 +552,12 @@ impl UiError {
                     }),
                     recorded,
                     offered: fingerprint(offered),
-                    certificate: None,
+                    certificate,
                 }
             }
             Contradiction::OtherAlgorithm(recorded) => Self::HostKeyAlgorithmMismatch {
                 recorded: recorded.iter().map(ToString::to_string).collect(),
-                certificate: None,
+                certificate,
             },
         }
     }
@@ -680,6 +681,33 @@ mod tests {
     use std::net::{Ipv4Addr, TcpStream};
 
     use super::{NetworkFailure, UiError};
+
+    #[test]
+    fn a_key_contradicted_while_asked_keeps_the_reason_no_certificate_was_trusted() {
+        use heimdall_ssh::HostCertificateProblem::Expired;
+        use heimdall_ssh::known_hosts_import::Contradiction;
+        let key = heimdall_ssh::PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdv/0kqpfKUkuXCpQIlyU34zlRbf2MM2wBP+uTTnDTR",
+        )
+        .expect("key");
+        let said = |contradiction| {
+            UiError::host_key_contradicted(contradiction, "a.lab", 22, &key, Some(Expired))
+        };
+        assert!(matches!(
+            said(Contradiction::Changed("SHA256:old".to_owned())),
+            UiError::HostKeyChanged {
+                certificate: Some(Expired),
+                ..
+            }
+        ));
+        assert!(matches!(
+            said(Contradiction::OtherAlgorithm(Vec::new())),
+            UiError::HostKeyAlgorithmMismatch {
+                certificate: Some(Expired),
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn what_the_agents_offered_is_kept_for_a_gateway_s_refusal_only() {

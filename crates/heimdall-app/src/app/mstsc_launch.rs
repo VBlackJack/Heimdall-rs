@@ -207,8 +207,13 @@ impl App {
                     algorithm: key.algorithm().to_string(),
                     certificate,
                 });
-                self.pending_tunnel_key =
-                    Some(PendingTunnelKey::for_mstsc(*run.profile, host, port, key));
+                self.pending_tunnel_key = Some(PendingTunnelKey::for_mstsc(
+                    *run.profile,
+                    host,
+                    port,
+                    key,
+                    certificate,
+                ));
                 Vec::new()
             }
             MstscRouteEvent::Route(ConnectionEvent::Failed(error)) => {

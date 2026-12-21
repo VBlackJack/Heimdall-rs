@@ -112,6 +112,8 @@ pub(super) struct PendingTunnelKey {
     host: String,
     port: u16,
     key: Arc<PublicKey>,
+    /// Why no host certificate of the server was trusted, as the question said it.
+    certificate: Option<heimdall_ssh::HostCertificateProblem>,
 }
 
 /// What a key asked about lets go on once trusted.
@@ -133,12 +135,14 @@ impl PendingTunnelKey {
         host: String,
         port: u16,
         key: Arc<PublicKey>,
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     ) -> Self {
         Self {
             then: KeyFor::Putty(Box::new(profile)),
             host,
             port,
             key,
+            certificate,
         }
     }
 
@@ -149,12 +153,14 @@ impl PendingTunnelKey {
         host: String,
         port: u16,
         key: Arc<PublicKey>,
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     ) -> Self {
         Self {
             then: KeyFor::Mstsc(Box::new(profile)),
             host,
             port,
             key,
+            certificate,
         }
     }
 }
@@ -619,6 +625,7 @@ impl App {
                     host,
                     port,
                     key,
+                    certificate,
                 });
                 Vec::new()
             }
@@ -814,6 +821,7 @@ impl App {
                 &pending.host,
                 pending.port,
                 &pending.key,
+                pending.certificate,
             )),
             Err(error) => Err(UiError::from(&error)),
         };
