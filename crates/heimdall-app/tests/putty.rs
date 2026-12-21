@@ -757,3 +757,13 @@ fn a_route_given_up_is_cancelled_and_one_already_launched_is_left() {
     let (_, _again) = open_routed(&mut app);
     assert!(!request.cancel.is_cancelled(), "PuTTY keeps its forward");
 }
+
+#[test]
+fn a_launch_asked_while_the_startup_merge_runs_says_that_it_waits() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let effects = app.merge_revocations_from(Some(dir.path().join("known_hosts_user")));
+    app.update(web());
+    assert_eq!(app.notice(), Some(&Notice::StartupStillReading));
+    drop(effects);
+}

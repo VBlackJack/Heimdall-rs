@@ -5599,39 +5599,31 @@ impl Shell {
                 // The check runs on a blocking thread of the runtime, bounded in time.
                 Message::App(AppMessage::CredentialGuard(detector.status().await))
             }),
-            Effect::SyncKnownHosts { source, store } => Task::future(async move {
+            Effect::SyncKnownHosts { source, store } => Task::future(
                 // Files read and written: off the UI thread, the window never waiting.
-                let _ = tokio::task::spawn_blocking(move || {
-                    heimdall_app::known_hosts_sync::run(
-                        &source,
-                        &heimdall_ssh::KnownHosts::new(store),
-                    )
-                })
-                .await;
-            })
+                heimdall_app::known_hosts_sync::run_detached(source, store),
+            )
             .discard(),
             Effect::MergeRevocations {
                 source,
                 store,
                 release,
-            } => Task::future(async move {
+            } => Task::batch([
                 // Files read and written: off the UI thread, the window never waiting.
                 // The connections go on once it ended, however it ended.
-                let merged = tokio::task::spawn_blocking(move || {
-                    heimdall_app::known_hosts_sync::merge_revocations_releasing(
-                        &source, &store, release,
+                Task::future(async move {
+                    let report = heimdall_app::known_hosts_sync::merge_revocations_detached(
+                        source, store, release,
                     )
-                })
-                .await;
-                let report =
-                    merged.unwrap_or_else(|error| heimdall_app::known_hosts_sync::MergeReport {
-                        failure: Some(heimdall_app::known_hosts_sync::MergeFailure::Panicked(
-                            error.to_string(),
-                        )),
-                        ..Default::default()
-                    });
-                Message::App(AppMessage::RevocationsMerged(Box::new(report)))
-            }),
+                    .await;
+                    Message::App(AppMessage::RevocationsMerged(Box::new(report)))
+                }),
+                // A merge that takes long is said on the cards waiting for it.
+                Task::future(async {
+                    tokio::time::sleep(heimdall_app::STARTUP_SLOW_AFTER).await;
+                    Message::App(AppMessage::StartupMergeSlow)
+                }),
+            ]),
             Effect::FindLegacyInstallation(start) => Task::future(async move {
                 // Folders walked and files read: off the UI thread.
                 let found =
@@ -6879,6 +6871,12 @@ impl Shell {
                         ))
                         .size(font_size::CAPTION)
                         .style(text::secondary)),
+                    // The startup merge takes long: why nothing happens yet.
+                    self.app.says_startup_wait(&tab.profile).then(|| text(fl!(
+                        "ui-startup-reading-known-hosts"
+                    ))
+                    .size(font_size::CAPTION)
+                    .style(text::secondary)),
                     // A security key waits for its user: which hop, never a path or a key.
                     tab.security_key_touch
                         .as_ref()

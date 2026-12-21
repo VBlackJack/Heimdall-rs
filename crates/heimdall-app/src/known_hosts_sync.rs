@@ -25,6 +25,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read as _};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use heimdall_ssh::KnownHostsError;
@@ -32,6 +33,7 @@ use heimdall_ssh::known_hosts_import::{
     self, HostKeyDiagnostic, HostKeyNote, HostKeysSynced, MAX_FILE_BYTES, Malformed,
 };
 use heimdall_ssh::{GateRelease, HostPolicy, KnownHosts, RevocationMerge, UnreadRevocations};
+use tokio::sync::oneshot;
 
 use crate::text_codec;
 
@@ -196,6 +198,61 @@ pub fn merge_revocations_releasing(
             source_unreadable,
         }
     })
+}
+
+/// Runs `work` on a thread of its own, started at the first poll, that nothing waits for: a
+/// file whose reading never ends keeps neither the runtime nor the process alive, where a
+/// blocking task of the runtime would hold both.
+///
+/// # Errors
+///
+/// What `work` panicked with.
+async fn detached<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (sender, receiver) = oneshot::channel();
+    std::thread::spawn(move || {
+        let done = panic::catch_unwind(AssertUnwindSafe(work)).map_err(|panicked| {
+            panicked
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+                .or_else(|| panicked.downcast_ref::<String>().cloned())
+                .unwrap_or_default()
+        });
+        // Nobody left to tell: the application closed meanwhile.
+        let _ = sender.send(done);
+    });
+    receiver.await.unwrap_or_else(|gone| Err(gone.to_string()))
+}
+
+/// [`merge_revocations_releasing`] off the caller's thread, as [`detached`]: the gate opens
+/// when the work ended or its thread died, and not before.
+pub async fn merge_revocations_detached(
+    source: PathBuf,
+    store: PathBuf,
+    release: GateRelease,
+) -> MergeReport {
+    detached(move || merge_revocations_releasing(&source, &store, release))
+        .await
+        .unwrap_or_else(panicked_report)
+}
+
+/// The report of a merge that panicked with `detail`.
+fn panicked_report(detail: String) -> MergeReport {
+    MergeReport {
+        failure: Some(MergeFailure::Panicked(detail)),
+        ..MergeReport::default()
+    }
+}
+
+/// [`run`] off the caller's thread, as [`detached`]; how it went is in the log.
+pub async fn run_detached(source: PathBuf, store: PathBuf) {
+    let synced = detached(move || {
+        run(&source, &KnownHosts::new(store));
+    });
+    if let Err(detail) = synced.await {
+        log::warn!("known_hosts startup sync panicked: {detail}");
+    }
 }
 
 /// Runs `work`, and only then opens the gate `release` belongs to.
@@ -426,5 +483,51 @@ mod tests {
         let done = run(&path, &store).expect("ran");
         assert_eq!(done, HostKeysSynced::default());
         assert!(!store.path().exists(), "nothing written");
+    }
+
+    #[test]
+    fn a_stuck_merge_keeps_neither_the_runtime_nor_the_process_waiting() {
+        let (unstick, stuck) = std::sync::mpsc::channel::<()>();
+        let (gate, release) = heimdall_ssh::StartupGate::closed();
+        let (down, shut) = std::sync::mpsc::channel();
+        let closing = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("runtime");
+            let (started, has_started) = std::sync::mpsc::channel();
+            runtime.block_on(async {
+                tokio::spawn(detached(move || {
+                    let _release = release;
+                    let _ = started.send(());
+                    let _ = stuck.recv();
+                }));
+                while has_started.try_recv().is_err() {
+                    tokio::task::yield_now().await;
+                }
+            });
+            drop(runtime);
+            let _ = down.send(());
+        });
+        let closed = shut.recv_timeout(std::time::Duration::from_secs(20));
+        let waiting = !gate.is_open();
+        drop(unstick);
+        closing.join().expect("joined");
+        assert!(closed.is_ok(), "the runtime shut down on a stuck merge");
+        assert!(waiting, "the gate stays closed while the merge is stuck");
+    }
+
+    #[tokio::test]
+    async fn a_merge_whose_thread_panics_opens_the_gate_and_says_why() {
+        let (gate, release) = heimdall_ssh::StartupGate::closed();
+        let failed = detached(move || {
+            releasing::<()>(release, || panic!("merge broke"));
+        })
+        .await;
+        assert!(gate.is_open());
+        let report = failed.map_or_else(panicked_report, |()| MergeReport::default());
+        assert_eq!(
+            report.failure,
+            Some(MergeFailure::Panicked("merge broke".to_owned()))
+        );
     }
 }

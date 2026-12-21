@@ -2281,6 +2281,7 @@ ui-status-known-hosts-export-skipped = { $count ->
    *[other] { $count } entradas omitidas (sin clave pública capturada; vuelve a conectar para habilitar la exportación).
 }
 ui-status-known-hosts-export-failed = Falló la exportación de known_hosts: { $detail }
+ui-startup-reading-known-hosts = Aún se está leyendo ~/.ssh/known_hosts. Las conexiones SSH comienzan cuando termina.
 ui-status-revocations-lines = { $count ->
         [one] No se pudo leer una línea @revoked de { $path }, que no se aplica: línea { $lines }.
        *[other] No se pudieron leer { $count } líneas @revoked de { $path }, que no se aplican, entre ellas las líneas { $lines }.

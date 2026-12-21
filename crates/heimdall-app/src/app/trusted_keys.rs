@@ -237,6 +237,20 @@ impl App {
         !self.startup_gate.is_open()
     }
 
+    /// Whether the connecting card of a `profile` tab says that the startup merge still
+    /// reads the user's `known_hosts`: it waits for it, and it has run long.
+    #[must_use]
+    pub fn says_startup_wait(&self, profile: &super::TabProfile) -> bool {
+        self.startup_slow && self.connections_wait_for_startup() && profile.waits_for_startup()
+    }
+
+    /// Says that an external launch asked now waits for the startup merge: it has no card.
+    pub(super) fn tell_startup_wait(&mut self) {
+        if self.connections_wait_for_startup() {
+            self.tell(Notice::StartupStillReading);
+        }
+    }
+
     /// [`Self::merge_revocations_at_startup`], from the `known_hosts` at `source`; `None`
     /// when the home folder is unknown, and nothing is copied.
     pub fn merge_revocations_from(&mut self, source: Option<PathBuf>) -> Vec<Effect> {

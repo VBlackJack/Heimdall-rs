@@ -161,6 +161,7 @@ impl App {
             answered: Vec::new(),
             launched: false,
         });
+        self.tell_startup_wait();
         vec![Effect::OpenMstscRoute {
             id,
             request: Box::new(request),

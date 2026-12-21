@@ -622,6 +622,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
                     detail = detail.as_str()
                 )
             }
+            Notice::StartupStillReading => fl!("ui-startup-reading-known-hosts"),
             Notice::Revocations(report) => revocations_text(report),
             Notice::SplitMaxPanesReached(max) => fl!("ui-split-max-panes-reached", max = (*max)),
             Notice::DetachSplitRefused => fl!("ui-status-detach-split-refused"),

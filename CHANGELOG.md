@@ -61,10 +61,15 @@ work can be followed. It is not usable yet and no official release is published.
   `@revoked` lines of `~/.ssh/known_hosts` are copied into `known_hosts.policy`; the file's own
   text is kept byte for byte and only the new lines are appended, a revocation already held is
   not written again, and `@cert-authority` lines are counted and never trusted. Every SSH
-  connection, key probe and route test waits for that copy to end. The plain-key import skips
-  the keys the same file revokes. When the rules file cannot be written the status bar says the
-  revocations are not enforced in this run; when it cannot be read or is corrupt it says that
-  connections are refused until it is fixed. The unknown-key question and the host key errors
+  connection, key probe and route test waits for that copy to end; after three seconds the
+  connecting card says so, a PuTTY or Remote Desktop launch asked meanwhile says it at once,
+  and such a launch can be cancelled, replaced by a new one or given up with the vault lock or
+  the exit. A copy that hangs does not keep the process alive. The plain-key import skips the
+  keys the same file revokes. Revocations stay enforced in the run even when the rules file
+  cannot be written, and the `@revoked` lines are read as OpenSSH reads their pattern lists and
+  RSA signature names. One startup notice says what was not saved or not applied, with the
+  first line numbers, or that the rules file is unusable and connections are refused, or that
+  the user's file exists and cannot be read. The unknown-key question and the host key errors
   now say why no host certificate was trusted (English, French, Spanish).
 - SFTP: a Files tab, local and remote panes, transfers and edits.
 - Copy output, secrets masked (Ctrl+Shift+M, the tab menu): the session text is masked by

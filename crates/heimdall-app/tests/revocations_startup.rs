@@ -23,7 +23,8 @@ use std::path::{Path, PathBuf};
 use heimdall_app::known_hosts_sync::{
     MergeFailure, MergeReport, merge_revocations, merge_revocations_releasing, run,
 };
-use heimdall_app::{App, AppConfig, Effect, Message, Notice, SystemCredentials};
+use heimdall_app::{App, AppConfig, Effect, Message, Notice, SystemCredentials, TabProfile};
+use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_ssh::{
     AgentSource, HostPolicy, KnownHosts, KnownHostsError, RevocationMerge, RuleKind,
     UnreadRevocations,
@@ -286,4 +287,50 @@ fn a_corrupt_rules_file_is_told_apart_from_one_that_cannot_be_written() {
         matches!(&failure, Some(MergeFailure::Unusable(text)) if text.contains("known_hosts.policy")),
         "{failure:?}"
     );
+}
+
+fn profile(id: &str) -> SshProfile {
+    SshProfile {
+        certificate_path: None,
+        id: ProfileId::new(id),
+        name: format!("server {id}"),
+        group: None,
+        host: format!("{id}.lab"),
+        port: 22,
+        username: Some("admin".to_owned()),
+        key_path: None,
+        gateway: None,
+        local_tunnel_port: None,
+        vault_entry: None,
+        local_forwards: Vec::new(),
+        forwards: heimdall_core::profile::Forwards::default(),
+        post_connect: heimdall_core::post_connect::PostConnect::default(),
+        forward_agent: false,
+        compression: false,
+        sftp: false,
+        legacy_algorithms: false,
+        session_logging: None,
+        ssh_mode: heimdall_core::profile::SshMode::Embedded,
+        x11_forwarding: false,
+        remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }
+}
+
+#[test]
+fn a_long_startup_merge_is_said_on_the_cards_that_wait_for_it_until_it_ends() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let waiting = TabProfile::Ssh(profile("web"));
+    let local = TabProfile::Tool(heimdall_app::tools::ToolId::Ping);
+    let effects = app.merge_revocations_from(Some(dir.path().join("known_hosts_user")));
+    assert!(
+        !app.says_startup_wait(&waiting),
+        "not before it has run long"
+    );
+    app.update(Message::StartupMergeSlow);
+    assert!(app.says_startup_wait(&waiting));
+    assert!(!app.says_startup_wait(&local), "nothing of it waits");
+    drop(effects);
+    assert!(!app.says_startup_wait(&waiting), "it goes away by itself");
 }

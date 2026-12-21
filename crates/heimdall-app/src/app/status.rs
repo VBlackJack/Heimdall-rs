@@ -259,6 +259,9 @@ pub enum Notice {
     /// The keys trusted could not be written there, for this reason: a file and what the
     /// system said, or nothing when the home folder is not known.
     KnownHostsExportFailed(String),
+    /// An external launch waits for the startup merge of the user's revocations, still
+    /// reading `known_hosts`.
+    StartupStillReading,
     /// What the startup merge of the revocations of the user's OpenSSH `known_hosts` has to
     /// tell, every part of it together.
     Revocations(Box<crate::known_hosts_sync::MergeReport>),

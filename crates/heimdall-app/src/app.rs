@@ -269,6 +269,10 @@ pub use vault::{
 };
 pub use vault_hello::{VaultHelloCard, VaultHelloMessage, VaultHelloStatus};
 
+/// How long the startup merge of the user's revocations runs before the connections waiting
+/// for it say so.
+pub const STARTUP_SLOW_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// History lines scrolled per wheel notch when the wheel scrolls locally.
 pub const WHEEL_LINES: i32 = 3;
 
@@ -1024,6 +1028,8 @@ pub enum Message {
     /// Windows Hello answered [`Effect::VerifyWindowsHello`]: the sessions waiting open, or
     /// why they do not.
     WindowsHello(Result<(), crate::windows_hello::HelloRefusal>),
+    /// [`STARTUP_SLOW_AFTER`] passed since the startup merge was started.
+    StartupMergeSlow,
     /// The startup merge of [`Effect::MergeRevocations`] ended: what it has to tell.
     RevocationsMerged(Box<crate::known_hosts_sync::MergeReport>),
     /// The Credential Guard check of [`Effect::CheckCredentialGuard`] answered: the embedded
@@ -1334,6 +1340,7 @@ impl fmt::Debug for Message {
                 )
             }
             Self::WindowsHello(answer) => write!(f, "WindowsHello({answer:?})"),
+            Self::StartupMergeSlow => f.write_str("StartupMergeSlow"),
             Self::RevocationsMerged(report) => {
                 write!(f, "RevocationsMerged({})", report.is_quiet())
             }
@@ -2863,6 +2870,13 @@ pub enum TabProfile {
 }
 
 impl TabProfile {
+    /// Whether its connection waits for the startup merge of the user's revocations: an SSH
+    /// session, or any session through an SSH gateway.
+    #[must_use]
+    pub fn waits_for_startup(&self) -> bool {
+        matches!(self, Self::Ssh(_)) || self.gateway().is_some()
+    }
+
     /// The SSH gateway its connection goes through, when it goes through one.
     #[must_use]
     pub fn gateway(&self) -> Option<&ProfileId> {
@@ -3795,6 +3809,8 @@ pub struct App {
     revocations_merge: trusted_keys::MergeAsked,
     /// Closed while that merge runs: the SSH connections wait at it.
     startup_gate: heimdall_ssh::StartupGate,
+    /// The startup merge has run for [`STARTUP_SLOW_AFTER`].
+    startup_slow: bool,
     /// The migration from the legacy PowerShell Heimdall offered at start.
     legacy_migration: legacy_migration::LegacyMigrationState,
     /// Windows Hello asked before a connection.
@@ -4026,6 +4042,7 @@ impl App {
             known_hosts_synced: false,
             revocations_merge: trusted_keys::MergeAsked::default(),
             startup_gate: heimdall_ssh::StartupGate::default(),
+            startup_slow: false,
             legacy_migration: legacy_migration::LegacyMigrationState::default(),
             hello: hello_gate::HelloGate::default(),
             tunnel_runs: Vec::new(),
@@ -4500,6 +4517,10 @@ impl App {
             Message::CredentialProvider(message) => self.provider_message(message),
             Message::CredentialProvided(answer) => self.provider_answered(*answer),
             Message::WindowsHello(answer) => self.hello_answered(answer),
+            Message::StartupMergeSlow => {
+                self.startup_slow = true;
+                Vec::new()
+            }
             Message::RevocationsMerged(report) => {
                 if !report.is_quiet() {
                     self.tell(Notice::Revocations(report));

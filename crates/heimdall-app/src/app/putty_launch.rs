@@ -104,6 +104,7 @@ impl App {
         self.putty_probes
             .pending
             .insert(id, (profile.id.clone(), cancel.clone()));
+        self.tell_startup_wait();
         vec![Effect::ProbePuttyHostKey {
             id,
             cancel,
@@ -156,6 +157,7 @@ impl App {
             answered: Vec::new(),
             launched: false,
         });
+        self.tell_startup_wait();
         vec![Effect::OpenPuttyRoute {
             id,
             request: Box::new(request),
