@@ -32,6 +32,7 @@ use heimdall_core::profile::SshProfile;
 use russh::client;
 use tokio_util::sync::CancellationToken;
 
+use crate::agent;
 use crate::client::{ClientHandler, ORIGINATOR_ADDRESS, Pinning, hop};
 use crate::error::{ConnectError, is_too_many_auth_message};
 use crate::host_policy::HostPolicy;
@@ -147,6 +148,16 @@ pub async fn diagnose_route(
     cancel: CancellationToken,
     mut on_step: impl FnMut(Step),
 ) {
+    // A chosen agent key no agent holds is found before anything is dialled, as a connection
+    // finds it, and said of the gateway it limits.
+    if let Some((index, outcome, elapsed)) = missing_agent_key(hops, options, &cancel).await {
+        on_step(Step {
+            of: StepOf::Gateway(index),
+            outcome,
+            elapsed,
+        });
+        return;
+    }
     // Every gateway reached stays connected until the test ends: the next goes through it.
     let mut reached: Vec<client::Handle<ClientHandler>> = Vec::new();
     for (index, profile) in hops.iter().enumerate() {
@@ -188,6 +199,36 @@ pub async fn diagnose_route(
         outcome,
         elapsed: started.elapsed(),
     });
+}
+
+/// The first of `hops` limited to an agent key that no agent holds, with how the step ends:
+/// a sign-in that cannot go on, or a test stopped while the agents were asked. `None` when
+/// every chosen key is held, or no hop has one; no agent is asked in the latter case.
+async fn missing_agent_key(
+    hops: &[SshProfile],
+    options: &ConnectOptions,
+    cancel: &CancellationToken,
+) -> Option<(usize, Outcome, Duration)> {
+    if !hops
+        .iter()
+        .any(|hop| options.agent_keys.contains_key(&hop.id))
+    {
+        return None;
+    }
+    let started = Instant::now();
+    let held = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return Some((0, Outcome::Cancelled, started.elapsed())),
+        held = agent::held_fingerprints(&options.agent) => held,
+    };
+    hops.iter()
+        .position(|hop| {
+            options
+                .agent_keys
+                .get(&hop.id)
+                .is_some_and(|fingerprint| !held.contains(fingerprint))
+        })
+        .map(|index| (index, Outcome::Auth, started.elapsed()))
 }
 
 /// One gateway: not dialled without a trusted key, then connected to and signed in to within
