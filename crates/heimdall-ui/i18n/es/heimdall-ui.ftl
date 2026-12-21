@@ -1940,6 +1940,8 @@ ui-error-too-many-auth-agent = { $count ->
    *[other] Demasiados fallos de autenticación: se ofrecieron y se rechazaron { $count } claves del agente SSH, cada una contando para el límite del servidor (MaxAuthTries). Dale a la sesión su propio archivo de clave, o aumenta MaxAuthTries en el servidor.
 }
 ui-error-too-many-auth-at-gateway = En una pasarela del camino: { $reason }
+ui-error-agent-key-not-loaded = La clave del agente SSH { $fingerprint } no está cargada en ningún agente. Esta sesión usa solo esa clave, así que no se probó ninguna otra clave del agente. Cárgala en el agente y vuelve a conectar.
+ui-error-agent-key-not-loaded-at-gateway = En una pasarela del camino: { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
 ui-address-test-button = Probar dirección

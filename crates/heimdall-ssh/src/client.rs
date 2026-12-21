@@ -31,6 +31,7 @@ use russh::keys::{Algorithm, PublicKey, PublicKeyOrCertificate};
 use russh::{Preferred, cipher, compression, kex, mac};
 use tokio_util::sync::CancellationToken;
 
+use crate::agent;
 use crate::auth::{self, AuthContext};
 use crate::certificate::Explicit;
 use crate::connection::Connection;
@@ -751,6 +752,7 @@ async fn walk<P: Prompter>(
             hop.certificate_path.as_deref(),
         )?);
     }
+    preflight_agent_keys(route, profile, options, cancel).await?;
     // Reached over TCP: the nearest gateway, or the server itself without one.
     let (first, onward): (&SshProfile, Vec<&SshProfile>) = match route.split_first() {
         Some((nearest, rest)) => (
@@ -793,6 +795,49 @@ async fn walk<P: Prompter>(
     Ok((reached, gateway))
 }
 
+/// Before anything is dialled: every hop with a chosen agent key finds it in an agent, or the
+/// connection is refused. The agents are listed once, each within its own limits
+/// ([`crate::agent`]), and the wait ends at once when `cancel` does. No agent is reached when no
+/// hop has a chosen key. The sign-in checks again with the agents' keys of that moment.
+async fn preflight_agent_keys(
+    route: &[SshProfile],
+    profile: &SshProfile,
+    options: &ConnectOptions,
+    cancel: &CancellationToken,
+) -> Result<(), ConnectError> {
+    let chosen: Vec<(&str, bool)> = route
+        .iter()
+        .map(|hop| (hop, true))
+        .chain(std::iter::once((profile, false)))
+        .filter_map(|(hop, gateway)| {
+            options
+                .agent_keys
+                .get(&hop.id)
+                .map(|fingerprint| (fingerprint.as_str(), gateway))
+        })
+        .collect();
+    if chosen.is_empty() {
+        return Ok(());
+    }
+    let held = tokio::select! {
+        () = cancel.cancelled() => return Err(ConnectError::Cancelled),
+        held = agent::held_fingerprints(&options.agent) => held,
+    };
+    match chosen
+        .into_iter()
+        .find(|(fingerprint, _)| !held.contains(*fingerprint))
+    {
+        Some((fingerprint, gateway)) => Err(at_gateway(
+            ConnectError::AgentKeyNotLoaded {
+                fingerprint: fingerprint.to_owned(),
+                gateway: false,
+            },
+            gateway,
+        )),
+        None => Ok(()),
+    }
+}
+
 /// `error`, said of a gateway when `gateway` and it is a refusal.
 #[must_use]
 pub fn at_gateway(error: ConnectError, gateway: bool) -> ConnectError {
@@ -814,6 +859,12 @@ pub fn at_gateway(error: ConnectError, gateway: bool) -> ConnectError {
         ConnectError::TooManyAuthFailures { agent_keys, .. } if gateway => {
             ConnectError::TooManyAuthFailures {
                 agent_keys,
+                gateway: true,
+            }
+        }
+        ConnectError::AgentKeyNotLoaded { fingerprint, .. } if gateway => {
+            ConnectError::AgentKeyNotLoaded {
+                fingerprint,
                 gateway: true,
             }
         }
@@ -1124,6 +1175,7 @@ pub(crate) async fn hop<P: Prompter>(
         username: &username,
         key_path: profile.key_path.as_deref(),
         certificate,
+        agent_key: options.agent_keys.get(&profile.id).map(String::as_str),
         options,
         cancel,
         server_message: &dial.server_message,
