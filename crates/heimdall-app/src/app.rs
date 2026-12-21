@@ -57,7 +57,6 @@ use crate::files::{FileOperation, FilesPane, Side, TransferId, TransferRequest};
 use crate::ftp_driver::FtpRequest;
 use crate::gateway_draft::GatewayDraft;
 use crate::ids::{AttemptId, QuestionId, TabId};
-use crate::known_hosts_sync::MergeFailure;
 use crate::local_driver::{LocalRequest, LocalShell};
 use crate::profile_draft::{
     DraftError, DraftProtocol, ProfileChoice, ProfileDraft, ProfileField, ProfileToggle,

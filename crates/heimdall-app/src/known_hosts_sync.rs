@@ -248,7 +248,8 @@ fn panicked_report(detail: String) -> MergeReport {
 /// [`run`] off the caller's thread, as [`detached`]; how it went is in the log.
 pub async fn run_detached(source: PathBuf, store: PathBuf) {
     let synced = detached(move || {
-        run(&source, &KnownHosts::new(store));
+        // What went wrong is already in the log, said by `run`; nothing else waits for it.
+        let _ = run(&source, &KnownHosts::new(store));
     });
     if let Err(detail) = synced.await {
         log::warn!("known_hosts startup sync panicked: {detail}");
