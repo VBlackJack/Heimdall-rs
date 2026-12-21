@@ -90,6 +90,7 @@ impl ProfileStore {
             self.merge_mobaxterm_vnc(profile, &mut report, &mut moved);
         }
         self.forget_stale_remote_forward_approvals();
+        self.forget_stale_agent_keys();
         (report, moved)
     }
 
