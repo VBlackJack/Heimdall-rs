@@ -187,8 +187,22 @@ impl Extra<'_> {
     }
 }
 
-/// What `name` reads from `sections`, and the forwards left aside.
-pub(super) fn merge<'a>(name: &str, sections: &'a [Section]) -> (Values, Vec<Extra<'a>>) {
+/// What a name is read for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reading {
+    /// A server: everything.
+    Server,
+    /// A jump host: no forward, which it never opens and which a file can give by the
+    /// thousand to as many names.
+    Hop,
+}
+
+/// What `name` reads from `sections` for `reading`, and the forwards left aside.
+pub(super) fn merge<'a>(
+    name: &str,
+    sections: &'a [Section],
+    reading: Reading,
+) -> (Values, Vec<Extra<'a>>) {
     let mut merged = Values::default();
     let mut extras = Vec::new();
     for values in sections
@@ -205,6 +219,9 @@ pub(super) fn merge<'a>(name: &str, sections: &'a [Section]) -> (Values, Vec<Ext
             values.certificate_file.as_ref(),
         );
         one_slot(&mut merged.proxy, &values.proxy);
+        if reading == Reading::Hop {
+            continue;
+        }
         one_forward(
             &mut merged.dynamic_forward,
             values.dynamic_forward.as_ref(),
@@ -267,5 +284,23 @@ fn one_forward<'a, T: Clone>(
             line: value.line,
             described: &value.value.described,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_jump_host_is_read_without_any_forward() {
+        let mut section = Section::everywhere();
+        section.values.user = Some("bob".to_owned());
+        section.values.local_forwards = vec!["80 x.lab:80".to_owned(); 3];
+        let sections = [section];
+        let server = merge("app", &sections, Reading::Server).0;
+        assert_eq!(server.local_forwards.len(), 3);
+        let hop = merge("gw", &sections, Reading::Hop).0;
+        assert_eq!(hop.user.as_deref(), Some("bob"));
+        assert!(hop.local_forwards.is_empty());
     }
 }

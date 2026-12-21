@@ -64,7 +64,7 @@ mod sections;
 
 use hidden::Scope;
 use limits::Budget;
-use sections::{At, Certificate, Forward, Section, Values, merge};
+use sections::{At, Certificate, Forward, Reading, Section, Values, merge};
 
 pub use include::{
     ExpandError, MAX_INCLUDE_DEPTH, MAX_INCLUDE_TOTAL_BYTES, MAX_INCLUDED_FILES, expand_file,
@@ -315,7 +315,7 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
     for (position, item) in items.into_iter().enumerate() {
         match item {
             Item::ScopeEnd => {
-                reader.sections.extend(reader.current.take());
+                reader.close();
                 reader.current = Some(Section::everywhere());
                 reader.in_match = false;
                 reader.match_scope = None;
@@ -352,7 +352,7 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
         canonical,
         ..
     } = reader;
-    sections.extend(current);
+    sections.extend(current.filter(|section| !section.patterns.is_empty()));
     if too_long || !limits::within(&sections) || !limits::hidden_within(&hidden) {
         return refused();
     }
@@ -440,6 +440,15 @@ impl Reader<'_> {
         });
     }
 
+    /// Ends the block being read. One without any pattern matches nothing: not kept.
+    fn close(&mut self) {
+        self.sections.extend(
+            self.current
+                .take()
+                .filter(|section| !section.patterns.is_empty()),
+        );
+    }
+
     /// Notes something not imported that may hold a route, at this place.
     fn hide(&mut self, scope: Scope, command: bool) {
         let line = hidden::Line {
@@ -499,7 +508,7 @@ impl Reader<'_> {
         }
         match keyword.as_str() {
             "host" => {
-                self.sections.extend(self.current.take());
+                self.close();
                 let arguments = split_keyword(raw.trim()).map_or("", |(_, rest)| rest);
                 let Some(words) = split_arguments(arguments) else {
                     self.say(Level::Warning, line, Code::QuoteNotClosed, Some(&directive));
@@ -516,13 +525,19 @@ impl Reader<'_> {
                 ));
             }
             "match" => {
-                self.sections.extend(self.current.take());
+                self.close();
                 self.skip_match(raw, line);
             }
             "include" => {
                 self.say(Level::Warning, line, Code::IncludeIgnored, Some(&value));
-                // Read only by the servers of the block it stands in.
-                self.hide(Scope::Section(self.sections.len()), true);
+                // Read only by the servers of the block it stands in, when it has any.
+                if self
+                    .current
+                    .as_ref()
+                    .is_some_and(|block| !block.patterns.is_empty())
+                {
+                    self.hide(Scope::Section(self.sections.len()), true);
+                }
             }
             _ => match self.current.as_mut() {
                 Some(section) => {
@@ -884,7 +899,7 @@ impl Resolver<'_> {
         if self.budget.exhausted() {
             return Rc::default();
         }
-        let values = Rc::new(merge(name, self.sections).0);
+        let values = Rc::new(merge(name, self.sections, Reading::Hop).0);
         self.known.insert(name.to_owned(), Rc::clone(&values));
         values
     }
@@ -927,13 +942,14 @@ fn candidates(
     let mut told = HashSet::new();
     let mut given = Given::new();
     let mut copies = 0_usize;
+    let mut hops = 0_usize;
     for section in sections {
         for alias in &section.aliases {
             resolver.budget.name(alias);
             if resolver.budget.exhausted() {
                 return None;
             }
-            let (values, extras) = merge(alias, sections);
+            let (values, extras) = merge(alias, sections, Reading::Server);
             for extra in extras {
                 // Told once: most servers leave the same lines aside.
                 if told.insert((extra.code, extra.file.clone(), extra.line)) {
@@ -956,6 +972,10 @@ fn candidates(
             else {
                 continue;
             };
+            hops = hops.saturating_add(route.hops.len());
+            if hops > limits::MAX_TOTAL_HOPS {
+                return None;
+            }
             let remote_forward = values.remote_forward.as_ref().map(|at| {
                 let (bind, local) = at.value.ports;
                 // Kept, but the first connection asks: say so, as the C# does.
@@ -1525,17 +1545,37 @@ pub struct Plan {
 /// Finds and makes the gateways of chains: a saved one when host, port, account and parent
 /// are the same, one made earlier in the same import likewise, a new one otherwise, named
 /// `user@host` or `host`, unique among gateway names.
-struct Gateways<'a> {
-    saved: &'a [SshGateway],
+struct Gateways {
+    /// Each gateway by what makes it the one a hop asks for, a saved one with its name.
+    known: HashMap<GatewayKey, (ProfileId, Option<String>)>,
     made: Vec<SshGateway>,
     names: HashSet<String>,
+    /// The next number to try after a name already taken.
+    suffixes: HashMap<String, u32>,
 }
 
-impl<'a> Gateways<'a> {
-    fn new(saved: &'a [SshGateway]) -> Self {
+/// Host (lowercased), port, account and parent.
+type GatewayKey = (String, u16, Option<String>, Option<ProfileId>);
+
+impl Gateways {
+    fn new(saved: &[SshGateway]) -> Self {
+        let mut known = HashMap::new();
+        for gateway in saved {
+            let user = gateway
+                .username
+                .as_deref()
+                .map(str::trim)
+                .filter(|user| !user.is_empty());
+            let key = gateway_key(&gateway.host, gateway.port, user, gateway.parent.clone());
+            // The first saved one is the one reused.
+            known
+                .entry(key)
+                .or_insert_with(|| (gateway.id.clone(), Some(gateway.name.clone())));
+        }
         Self {
-            saved,
+            known,
             made: Vec::new(),
+            suffixes: HashMap::new(),
             names: saved
                 .iter()
                 .map(|gateway| gateway.name.to_lowercase())
@@ -1557,24 +1597,9 @@ impl<'a> Gateways<'a> {
                 .as_deref()
                 .map(str::trim)
                 .filter(|user| !user.is_empty());
-            let same = |gateway: &&SshGateway| {
-                gateway.host.eq_ignore_ascii_case(&hop.host_name)
-                    && gateway.port == hop.port
-                    && gateway
-                        .username
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|u| !u.is_empty())
-                        == user
-                    && gateway.parent == parent
-            };
-            let reused = self
-                .saved
-                .iter()
-                .find(same)
-                .map(|gateway| gateway.name.clone());
-            let id = if let Some(gateway) = self.saved.iter().chain(&self.made).find(same) {
-                gateway.id.clone()
+            let key = gateway_key(&hop.host_name, hop.port, user, parent.clone());
+            let (id, reused) = if let Some(known) = self.known.get(&key) {
+                known.clone()
             } else {
                 let id = new_id();
                 let base = user.map_or_else(
@@ -1593,7 +1618,8 @@ impl<'a> Gateways<'a> {
                     parent: parent.clone(),
                     proxy: crate::proxy::ProxySettings::default(),
                 });
-                id
+                self.known.insert(key, (id.clone(), None));
+                (id, None)
             };
             steps.push(GatewayStep {
                 host: hop.host_name.clone(),
@@ -1608,14 +1634,28 @@ impl<'a> Gateways<'a> {
 
     /// `base`, or `base (2)`, `base (3)`... the first no gateway has.
     fn unique(&mut self, base: &str) -> String {
-        let mut name = base.to_owned();
-        let mut suffix = 2_u32;
-        while !self.names.insert(name.to_lowercase()) {
-            name = format!("{base} ({suffix})");
-            suffix += 1;
+        let lowercased = base.to_lowercase();
+        if self.names.insert(lowercased.clone()) {
+            return base.to_owned();
         }
-        name
+        let suffix = self.suffixes.entry(lowercased).or_insert(2);
+        loop {
+            let name = format!("{base} ({suffix})");
+            *suffix += 1;
+            if self.names.insert(name.to_lowercase()) {
+                return name;
+            }
+        }
     }
+}
+
+fn gateway_key(host: &str, port: u16, user: Option<&str>, parent: Option<ProfileId>) -> GatewayKey {
+    (
+        host.to_ascii_lowercase(),
+        port,
+        user.map(str::to_owned),
+        parent,
+    )
 }
 
 /// What the import would do with each candidate, against the saved profile names and

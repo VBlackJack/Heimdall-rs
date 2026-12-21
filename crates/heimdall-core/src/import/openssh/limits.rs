@@ -35,11 +35,15 @@ pub(super) const MAX_NAME_BYTES: usize = 255;
 const MAX_LOCAL_FORWARD_LINES: usize = 1_000;
 /// Most `LocalForward` rules once given to every server they apply to.
 pub(super) const MAX_LOCAL_FORWARD_COPIES: usize = 100_000;
+/// Most gateways on the way to all the servers, each counted once for each server.
+pub(super) const MAX_TOTAL_HOPS: usize = 20_000;
 /// Most things not imported that may hold a route, and most patterns of their `Match` lines.
 const MAX_HIDDEN: usize = 1_000;
-/// Most matching work: one for each name against each literal pattern, and the name's length
-/// against each character of the wildcard ones.
-const MAX_COST: usize = 200_000_000;
+/// Most matching work: for each name, one for each section and each literal pattern, and for
+/// the wildcard ones a fixed cost each plus the name's length against each character.
+const MAX_COST: usize = 500_000_000;
+/// What a wildcard pattern costs whatever its length: both sides are read into characters.
+const WILDCARD_COST: usize = 16;
 
 /// Whether the sections read are within the limits of counts and lengths.
 pub(super) fn within(sections: &[Section]) -> bool {
@@ -68,23 +72,25 @@ pub(super) fn hidden_within(lines: &[Line]) -> bool {
 /// The matching work done so far.
 #[derive(Debug)]
 pub(super) struct Budget {
-    literal_patterns: usize,
+    /// What every name costs whatever its length.
+    fixed: usize,
     wildcard_bytes: usize,
     spent: usize,
 }
 
 impl Budget {
     pub(super) fn new(sections: &[Section]) -> Self {
-        let (mut literal_patterns, mut wildcard_bytes) = (0, 0);
+        let (mut fixed, mut wildcard_bytes) = (sections.len(), 0);
         for pattern in sections.iter().flat_map(|section| section.patterns.iter()) {
             if pattern.contains(['*', '?']) {
+                fixed += WILDCARD_COST;
                 wildcard_bytes += pattern.len();
             } else {
-                literal_patterns += 1;
+                fixed += 1;
             }
         }
         Self {
-            literal_patterns,
+            fixed,
             wildcard_bytes,
             spent: 0,
         }
@@ -93,6 +99,7 @@ impl Budget {
     /// Counts more patterns each name is read against.
     pub(super) fn also<'a>(&mut self, patterns: impl Iterator<Item = &'a str>) {
         for pattern in patterns {
+            self.fixed = self.fixed.saturating_add(WILDCARD_COST);
             self.wildcard_bytes = self.wildcard_bytes.saturating_add(pattern.len());
         }
     }
@@ -100,12 +107,28 @@ impl Budget {
     /// Counts `name` read against every section.
     pub(super) fn name(&mut self, name: &str) {
         let cost = self
-            .literal_patterns
+            .fixed
             .saturating_add(self.wildcard_bytes.saturating_mul(name.len()));
         self.spent = self.spent.saturating_add(cost);
     }
 
     pub(super) fn exhausted(&self) -> bool {
         self.spent > MAX_COST
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_costs_each_section_and_each_wildcard_whatever_its_length() {
+        let mut section = Section::everywhere();
+        section.patterns = vec!["ab*".to_owned(), "plain".to_owned()];
+        let mut budget = Budget::new(&[section, Section::everywhere()]);
+        budget.name("name");
+        // Two sections, one literal, and two wildcards of three and one characters.
+        let fixed = 2 + 1 + 2 * WILDCARD_COST;
+        assert_eq!(budget.spent, fixed + (3 + 1) * 4);
     }
 }

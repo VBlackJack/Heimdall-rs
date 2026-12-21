@@ -20,11 +20,13 @@
 //! `OpenSshConfigRemoteForwardConsentTests` and the hop cases of
 //! `OpenSshConfigParserFidelityTests`, then the patterns the C# does not merge.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use heimdall_core::import::openssh::{
-    Candidate, Code, Diagnostic, Item, Level, Parsed, parse, parse_lines,
+    Candidate, Code, Diagnostic, Item, Level, Parsed, parse, parse_lines, plan,
 };
+use heimdall_core::profile::ProfileId;
 
 fn read(text: &str) -> Parsed {
     parse(text, None)
@@ -736,4 +738,32 @@ fn canonicalization_marks_a_host_when_the_file_holds_a_route() {
     assert!(host(&read(&on), "app").route_hidden);
     let none = read("CanonicalizeHostname always\nHost app\n");
     assert!(!host(&none, "app").route_hidden);
+}
+
+#[test]
+fn host_lines_without_a_name_are_not_kept() {
+    let parsed = read(&format!("{}{}", "Host\n".repeat(30_000), hosts(3)));
+    assert_eq!(parsed.candidates.len(), 3);
+}
+
+#[test]
+fn a_file_with_too_many_hops_in_all_is_refused_whole() {
+    let config = |count: usize| format!("{}Host h*\n  ProxyJump a,b,c,d,e\n", hosts(count));
+    assert_eq!(read(&config(100)).candidates.len(), 100);
+    assert_refused(&config(4_001));
+}
+
+#[test]
+fn gateways_of_the_same_name_are_numbered_and_the_same_one_is_shared() {
+    let parsed = read(
+        "Host a\n  ProxyJump u@gw:1\nHost b\n  ProxyJump u@gw:2\nHost c\n  ProxyJump u@gw:3\nHost d\n  ProxyJump u@GW:1\n",
+    );
+    let mut count = 0;
+    let plan = plan(&parsed.candidates, &HashSet::new(), &[], &mut || {
+        count += 1;
+        ProfileId::new(format!("id-{count}"))
+    });
+    let names: Vec<&str> = plan.gateways.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["u@gw", "u@gw (2)", "u@gw (3)"]);
+    assert_eq!(plan.profiles[0].gateway, plan.profiles[3].gateway);
 }
