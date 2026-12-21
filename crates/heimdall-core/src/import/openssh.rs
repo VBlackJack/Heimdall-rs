@@ -593,7 +593,6 @@ fn has_non_loopback_bind(value: &str) -> bool {
 fn unbracket(host: &str) -> &str {
     host.strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
-        .filter(|_| host.len() >= 2)
         .unwrap_or(host)
 }
 

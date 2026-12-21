@@ -24,7 +24,7 @@ use std::sync::Arc;
 use heimdall_core::import::openssh::{
     Candidate, Code, Diagnostic, Item, Level, Parsed, parse, parse_lines, plan,
 };
-use heimdall_core::profile::ProfileId;
+use heimdall_core::profile::{Forwards, ProfileId};
 
 fn host(directives: &str) -> String {
     format!("Host box\n    HostName box.lab\n{directives}")
@@ -199,6 +199,11 @@ fn a_loopback_dynamic_bind_is_silent_and_any_other_is_dropped_with_a_warning() {
         assert_eq!(said.len(), 1, "{value}");
         assert_eq!(said[0].level, Level::Warning);
         assert_eq!(said[0].line, 3);
+        assert_eq!(
+            said[0].context.as_deref(),
+            Some(format!("box: {value}").as_str()),
+            "{value}"
+        );
     }
 }
 
@@ -373,7 +378,7 @@ fn the_plan_of_a_host_without_forwards_has_none() {
     let parsed = read("");
     let plan = plan(&parsed.candidates, &HashSet::new(), &[], &mut counter());
     let profile = &plan.profiles[0];
-    assert_eq!(profile.forwards, Default::default());
+    assert_eq!(profile.forwards, Forwards::default());
     assert!(profile.local_forwards.is_empty());
 }
 
@@ -384,4 +389,31 @@ fn a_host_already_saved_gets_no_forwards_from_the_plan() {
     let plan = plan(&parsed.candidates, &names, &[], &mut counter());
     assert!(plan.profiles.is_empty());
     assert_eq!(plan.duplicates, ["box"]);
+}
+
+#[test]
+fn a_leading_plus_on_a_port_is_accepted() {
+    assert_eq!(remote("+9000 +5432"), Some((9000, 5432)));
+    assert_eq!(dynamic("+1080"), Some(1080));
+    assert_eq!(dynamic("localhost:+1080"), Some(1080));
+}
+
+#[test]
+fn directive_names_are_read_whatever_their_case() {
+    let candidate = only(
+        "    remoteforward 9000 5432\n    DYNAMICFORWARD 1080\n    LocalForward 8080 web.lab:80\n    LOCALFORWARD 8081 web.lab:81\n",
+    );
+    assert_eq!(candidate.remote_forward, Some((9000, 5432)));
+    assert_eq!(candidate.dynamic_forward, Some(1080));
+    assert_eq!(candidate.local_forwards.len(), 2);
+}
+
+#[test]
+fn the_equals_form_is_read_for_the_three_directives() {
+    let candidate = only(
+        "    RemoteForward=9000 5432\n    DynamicForward = 1080\n    LocalForward=8080 web.lab:80\n",
+    );
+    assert_eq!(candidate.remote_forward, Some((9000, 5432)));
+    assert_eq!(candidate.dynamic_forward, Some(1080));
+    assert_eq!(candidate.local_forwards, ["8080 web.lab:80"]);
 }
