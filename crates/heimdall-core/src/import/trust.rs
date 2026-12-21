@@ -49,8 +49,12 @@ pub enum TrustSwitch {
 pub enum PathField {
     /// An SSH profile's private key.
     SshKey,
+    /// An SSH profile's user certificate.
+    SshCertificate,
     /// An SSH gateway's private key.
     GatewayKey,
+    /// An SSH gateway's user certificate.
+    GatewayCertificate,
     /// A Citrix profile's ICA file.
     IcaFile,
     /// The key a folder gives the SSH sessions made in it.
@@ -191,6 +195,11 @@ fn clear_path<T: AsRef<std::ffi::OsStr>>(
 pub fn reset_gateway(gateway: &mut SshGateway) -> Option<TrustReset> {
     let mut cleared = Vec::new();
     clear_path(&mut gateway.key_path, PathField::GatewayKey, &mut cleared);
+    clear_path(
+        &mut gateway.certificate_path,
+        PathField::GatewayCertificate,
+        &mut cleared,
+    );
     (!cleared.is_empty()).then(|| TrustReset {
         subject: ResetSubject::Gateway,
         name: gateway.name.clone(),
@@ -204,6 +213,11 @@ pub fn reset_gateway(gateway: &mut SshGateway) -> Option<TrustReset> {
 pub fn reset_ssh_profile(profile: &mut SshProfile) -> Option<TrustReset> {
     let mut cleared = Vec::new();
     clear_path(&mut profile.key_path, PathField::SshKey, &mut cleared);
+    clear_path(
+        &mut profile.certificate_path,
+        PathField::SshCertificate,
+        &mut cleared,
+    );
     let switches = reset_ssh(profile);
     (!switches.is_empty() || !cleared.is_empty()).then(|| TrustReset {
         subject: ResetSubject::Profile(profile.id.clone()),

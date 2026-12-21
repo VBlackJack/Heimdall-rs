@@ -173,6 +173,7 @@ mod tests {
 
     fn gateway(id: &str, host: &str, parent: Option<&str>) -> SshGateway {
         SshGateway {
+            certificate_path: None,
             id: ProfileId::new(id),
             name: id.to_owned(),
             host: host.to_owned(),

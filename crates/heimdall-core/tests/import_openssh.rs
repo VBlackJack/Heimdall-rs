@@ -382,6 +382,7 @@ fn gateway(
     parent: Option<&str>,
 ) -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: name.to_owned(),
         host: host.to_owned(),

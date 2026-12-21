@@ -91,6 +91,9 @@ pub enum Code {
     ProxyJumpSyntax,
     /// `~` in `IdentityFile` replaced by the home folder.
     IdentityFileTildeExpanded,
+    /// A `CertificateFile` that is not an absolute path once `~` is replaced, or that holds a
+    /// `%` token other than `%%`: not imported, since the tokens need running state.
+    CertificateFileDropped,
     /// No `HostName`: the alias is the host.
     HostNameFallbackToAlias,
     /// A token in `HostName` other than `%h` and `%%`: the alias is not imported.
@@ -140,6 +143,8 @@ pub struct Candidate {
     pub user: Option<String>,
     /// Its key.
     pub identity_file: Option<String>,
+    /// Its user certificate, when `CertificateFile` names an absolute path.
+    pub certificate_file: Option<String>,
     /// The line of its `Host`.
     pub line: usize,
     /// The gateways on the way, first one first.
@@ -166,6 +171,9 @@ struct Block {
     port: Option<u16>,
     user: Option<String>,
     identity_file: Option<String>,
+    certificate_file: Option<String>,
+    /// A `CertificateFile` was met: the first one decides, even when it is dropped.
+    certificate_seen: bool,
     proxy_jump: Option<(String, usize, bool)>,
     proxy_command: Option<(String, usize)>,
 }
@@ -381,6 +389,8 @@ fn host_block(
         port: None,
         user: None,
         identity_file: None,
+        certificate_file: None,
+        certificate_seen: false,
         proxy_jump: None,
         proxy_command: None,
     })
@@ -429,19 +439,45 @@ fn apply(
             }
             block.identity_file = Some(expanded);
         }
+        "certificatefile" if !block.certificate_seen => {
+            block.certificate_seen = true;
+            match certificate_path(&value, home) {
+                Some(path) => block.certificate_file = Some(path),
+                None => say(Level::Warning, Code::CertificateFileDropped, value),
+            }
+        }
         "proxyjump" => {
             block.proxy_jump.get_or_insert((value, line, quoted));
         }
         "proxycommand" => {
             block.proxy_command.get_or_insert((value, line));
         }
-        "port" | "identityfile" => {}
+        "port" | "identityfile" | "certificatefile" => {}
         _ => say(
             Level::Info,
             Code::UnknownDirectiveIgnored,
             directive.to_owned(),
         ),
     }
+}
+
+/// The `CertificateFile` value as a path: `~` replaced, `%%` read as `%`; `None` when it is
+/// not absolute then, or holds another `%` token, which needs running state.
+fn certificate_path(value: &str, home: Option<&Path>) -> Option<String> {
+    let expanded = expand_tilde(value, home);
+    let literal = expanded.replace("%%", "");
+    if literal.contains('%') {
+        return None;
+    }
+    is_absolute_text(&expanded).then(|| expanded.replace("%%", "%"))
+}
+
+/// Whether `value` reads as an absolute path on this computer or on a Windows one, whichever
+/// the file was written on: `/...`, `\\...`, or a drive and a separator.
+fn is_absolute_text(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let drive = matches!(bytes, [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic());
+    drive || value.starts_with(['/', '\\']) || Path::new(value).is_absolute()
 }
 
 /// `~` or `~/...` under `home`; anything else, `~user` included, as written.
@@ -495,6 +531,7 @@ fn candidates(blocks: &[Block], diagnostics: &mut Vec<Diagnostic>) -> Vec<Candid
                 port: block.port(),
                 user: block.user.clone(),
                 identity_file: block.identity_file.clone(),
+                certificate_file: block.certificate_file.clone(),
                 line: block.line,
                 proxy_jump,
             });
@@ -904,6 +941,7 @@ impl<'a> Gateways<'a> {
                 );
                 let name = self.unique(&base);
                 self.made.push(SshGateway {
+                    certificate_path: None,
                     id: id.clone(),
                     name,
                     host: hop.host_name.clone(),
@@ -991,6 +1029,7 @@ pub fn plan<S: BuildHasher>(
         }
         let (gateway, _) = planner.walk(&candidate.proxy_jump, new_id);
         plan.profiles.push(SshProfile {
+            certificate_path: candidate.certificate_file.as_ref().map(PathBuf::from),
             id: new_id(),
             name: candidate.alias.clone(),
             group: None,

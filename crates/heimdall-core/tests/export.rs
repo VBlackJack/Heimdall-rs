@@ -32,6 +32,7 @@ use heimdall_core::store::ProfileStore;
 fn gateways() -> Vec<SshGateway> {
     vec![
         SshGateway {
+            certificate_path: Some(PathBuf::from(r"C:\keys\edge-cert.pub")),
             id: ProfileId::new("edge"),
             name: "Edge".to_owned(),
             host: "edge.lab".to_owned(),
@@ -48,6 +49,7 @@ fn gateways() -> Vec<SshGateway> {
             },
         },
         SshGateway {
+            certificate_path: None,
             id: ProfileId::new("inner"),
             name: "Inner".to_owned(),
             host: "inner.lab".to_owned(),
@@ -62,6 +64,7 @@ fn gateways() -> Vec<SshGateway> {
 
 fn ssh() -> Vec<SshProfile> {
     let base = SshProfile {
+        certificate_path: Some(PathBuf::from(r"D:\certs\web-cert.pub")),
         id: ProfileId::new("web"),
         name: "Web".to_owned(),
         group: Some("Prod/Web".to_owned()),
@@ -116,6 +119,7 @@ fn ssh() -> Vec<SshProfile> {
         },
     };
     let files = SshProfile {
+        certificate_path: None,
         id: ProfileId::new("files"),
         name: "Files".to_owned(),
         group: None,
@@ -705,4 +709,33 @@ fn the_far_end_os_is_written_by_name_only_when_declared() {
     assert_eq!(by_id("tool")["remoteOs"], "Windows");
     assert_eq!(by_id("screen")["remoteOs"], "Linux");
     assert_eq!(by_id("ftp")["remoteOs"], "Windows");
+}
+
+#[test]
+fn the_certificate_paths_are_written_under_the_csharp_names_and_left_out_when_not_set() {
+    let dir = tempfile::tempdir().expect("dir");
+    let text = export::csharp(&store(dir.path()), &line, &RdpDefaults::default());
+    let document: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    let web = document["servers"]
+        .as_array()
+        .expect("servers")
+        .iter()
+        .find(|server| server["id"] == "web")
+        .expect("web");
+    assert_eq!(web["sshCertificatePath"], r"D:\certs\web-cert.pub");
+    let gateways = document["gateways"].as_array().expect("gateways");
+    let by_id = |id: &str| {
+        gateways
+            .iter()
+            .find(|gateway| gateway["id"] == id)
+            .expect(id)
+    };
+    assert_eq!(
+        by_id("edge")["sshCertificatePath"],
+        r"C:\keys\edge-cert.pub"
+    );
+    assert!(
+        by_id("inner").get("sshCertificatePath").is_none(),
+        "a gateway without one writes nothing"
+    );
 }
