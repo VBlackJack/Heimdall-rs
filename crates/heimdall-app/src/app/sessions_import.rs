@@ -197,7 +197,7 @@ impl App {
             SessionsMessage::ChooseAll(on) => {
                 if let Some(Dialog::SessionsPreview(preview)) = &mut self.dialog {
                     // Ticking all leaves a lost route as it is; unticking takes all.
-                    for row in preview.rows.iter_mut() {
+                    for row in &mut preview.rows {
                         if !on || row.chosen_with_all() {
                             row.chosen = on;
                         }

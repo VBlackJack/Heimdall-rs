@@ -86,6 +86,8 @@ pub(super) struct Section {
     /// The servers it gives a profile.
     pub(super) aliases: Vec<String>,
     pub(super) values: Values,
+    /// Its `LocalForward` lines that read, when it is shared.
+    pub(super) local_lines: Vec<At<String>>,
 }
 
 impl Section {
@@ -97,7 +99,16 @@ impl Section {
             patterns: vec!["*".to_owned()],
             aliases: Vec::new(),
             values: Values::default(),
+            local_lines: Vec::new(),
         }
+    }
+
+    /// Whether its lines can be read by more servers than the ones it names: every host's,
+    /// or a `Host` line with a wildcard.
+    pub(super) fn is_shared(&self) -> bool {
+        self.patterns
+            .iter()
+            .any(|pattern| !pattern.starts_with('!') && pattern.contains(['*', '?']))
     }
 
     /// Whether `name` reads this section.
@@ -130,6 +141,9 @@ impl Section {
 /// `pattern` against `text`: `*` is any run of characters, `?` one character, everything
 /// else itself. Iterative, so a pattern full of `*` cannot make it slow.
 pub(super) fn glob(pattern: &str, text: &str) -> bool {
+    if !pattern.contains(['*', '?']) {
+        return pattern == text;
+    }
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
     let (mut p, mut t) = (0, 0);
@@ -152,8 +166,29 @@ pub(super) fn glob(pattern: &str, text: &str) -> bool {
     pattern[p..].iter().all(|c| *c == '*')
 }
 
-/// What `name` reads from `sections`, and what to say about the forwards left aside.
-pub(super) fn merge(name: &str, sections: &[Section]) -> (Values, Vec<Diagnostic>) {
+/// A forward line left aside, borrowed until it is known not to have been said.
+#[derive(Debug)]
+pub(super) struct Extra<'a> {
+    pub(super) code: Code,
+    pub(super) file: &'a Option<Arc<str>>,
+    pub(super) line: usize,
+    described: &'a str,
+}
+
+impl Extra<'_> {
+    pub(super) fn diagnostic(&self) -> Diagnostic {
+        Diagnostic {
+            level: Level::Info,
+            file: self.file.as_deref().map(str::to_owned),
+            line: self.line,
+            code: self.code,
+            context: Some(self.described.to_owned()),
+        }
+    }
+}
+
+/// What `name` reads from `sections`, and the forwards left aside.
+pub(super) fn merge<'a>(name: &str, sections: &'a [Section]) -> (Values, Vec<Extra<'a>>) {
     let mut merged = Values::default();
     let mut extras = Vec::new();
     for values in sections
@@ -214,11 +249,11 @@ fn first<T: Clone>(slot: &mut Option<T>, value: Option<&T>) {
 }
 
 /// Keeps the first forward, and says the next ones, as Heimdall keeps one per host.
-fn one_forward<T: Clone>(
+fn one_forward<'a, T: Clone>(
     slot: &mut Option<At<Forward<T>>>,
-    value: Option<&At<Forward<T>>>,
+    value: Option<&'a At<Forward<T>>>,
     code: Code,
-    extras: &mut Vec<Diagnostic>,
+    extras: &mut Vec<Extra<'a>>,
 ) {
     let Some(value) = value else {
         return;
@@ -226,12 +261,11 @@ fn one_forward<T: Clone>(
     if slot.is_none() {
         *slot = Some(value.clone());
     } else {
-        extras.push(Diagnostic {
-            level: Level::Info,
-            file: value.file.as_deref().map(str::to_owned),
-            line: value.line,
+        extras.push(Extra {
             code,
-            context: Some(value.value.described.clone()),
+            file: &value.file,
+            line: value.line,
+            described: &value.value.described,
         });
     }
 }

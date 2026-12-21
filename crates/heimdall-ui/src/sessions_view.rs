@@ -327,7 +327,7 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         Code::ProxyJumpToken => fl!("ui-openssh-diag-jump-token", value = value),
         Code::ProxyJumpCycle => fl!("ui-openssh-diag-cycle", value = value),
         Code::ProxyJumpSyntax => fl!("ui-openssh-diag-syntax", value = value),
-        Code::ProxyJumpNestedHopFlattened => fl!("ui-openssh-diag-nested-jump", value = value),
+        Code::ProxyJumpTooLong => fl!("ui-openssh-diag-jump-long", value = value),
         Code::IdentityFileTildeExpanded => fl!("ui-openssh-diag-tilde", value = value),
         Code::CertificateFileDropped => fl!("ui-openssh-diag-certificate-dropped", value = value),
         Code::HostNameFallbackToAlias => fl!("ui-openssh-diag-fallback", value = value),
@@ -350,10 +350,20 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
             fl!("ui-openssh-diag-dforward-bind", value = value)
         }
         Code::DynamicForwardExtraIgnored => fl!("ui-openssh-diag-dforward-extra", value = value),
+        Code::SharedForward { hosts } => {
+            fl!(
+                "ui-openssh-diag-shared-forward",
+                value = value,
+                count = hosts
+            )
+        }
+        Code::TooLarge => fl!("ui-openssh-diag-too-large"),
     };
     let warning = diagnostic.level == Level::Warning;
     // A line of an included file is told with the file it is in.
     let located = match &diagnostic.file {
+        // About the whole file.
+        None if diagnostic.line == 0 => said,
         Some(file) => fl!(
             "ui-openssh-diag-file-line",
             file = file.as_str(),

@@ -825,7 +825,7 @@ ui-openssh-diag-mixed = ProxyJump y ProxyCommand combinados; usa solo ProxyJump 
 ui-openssh-diag-jump-token = ProxyJump con tokens de OpenSSH (%h/%p/%r) no es compatible: { $value }
 ui-openssh-diag-cycle = Se detectó un ciclo de ProxyJump en la cadena del host { $value }
 ui-openssh-diag-syntax = Sintaxis de ProxyJump no reconocida: { $value }
-ui-openssh-diag-nested-jump = Cadena ProxyJump importada sin anidar: el ProxyJump propio del salto no se importa; añada su puerta de enlace padre a mano ({ $value })
+ui-openssh-diag-jump-long = La cadena ProxyJump tiene más puertas de enlace de las que admite Heimdall-rs; ruta no importada: { $value }
 ui-openssh-diag-tilde = El ~ de IdentityFile se expandió a la carpeta personal: { $value }
 ui-openssh-diag-fallback = Falta HostName; se usará el alias en su lugar: { $value }
 ui-openssh-diag-host-token = HostName usa un token de OpenSSH que Heimdall no puede expandir (solo se admite %h); host omitido: { $value }
@@ -837,6 +837,11 @@ ui-openssh-diag-lforward-bind = Dirección de escucha de LocalForward omitida (H
 ui-openssh-diag-dforward-not-imported = DynamicForward no importado (el valor no tiene un puerto válido): { $value }
 ui-openssh-diag-dforward-bind = Dirección de escucha de DynamicForward omitida (Heimdall siempre escucha en la dirección de bucle local): { $value }
 ui-openssh-diag-dforward-extra = DynamicForward adicional omitido (Heimdall conserva un solo puerto SOCKS por host): { $value }
+ui-openssh-diag-shared-forward = { $value } se aplica a { $count ->
+    [one] { $count } host
+   *[other] { $count } hosts
+}: cada una de sus sesiones abre esta escucha
+ui-openssh-diag-too-large = Demasiados hosts, patrones, redirecciones o cadenas de salto: no se importa nada de este archivo
 ui-openssh-diag-certificate-dropped = CertificateFile no es una ruta absoluta o usa un token de OpenSSH; certificado no importado: { $value }
 ui-openssh-import-button = Importar
 ui-openssh-done = { $imported ->

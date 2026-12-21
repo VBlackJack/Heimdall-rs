@@ -960,7 +960,7 @@ ui-openssh-diag-mixed = ProxyJump and ProxyCommand combined; use only ProxyJump 
 ui-openssh-diag-jump-token = ProxyJump with OpenSSH tokens (%h/%p/%r) is not supported: { $value }
 ui-openssh-diag-cycle = ProxyJump cycle detected in chain for Host { $value }
 ui-openssh-diag-syntax = Unrecognised ProxyJump syntax: { $value }
-ui-openssh-diag-nested-jump = ProxyJump chain imported flat: the jump host's own ProxyJump is not imported; add its parent gateway by hand ({ $value })
+ui-openssh-diag-jump-long = ProxyJump chain has more gateways than Heimdall-rs takes; route not imported: { $value }
 ui-openssh-diag-tilde = IdentityFile ~ expanded to the home folder: { $value }
 ui-openssh-diag-fallback = HostName missing; falling back to alias: { $value }
 ui-openssh-diag-host-token = HostName uses an OpenSSH token Heimdall cannot expand (only %h is supported); host skipped: { $value }
@@ -972,6 +972,11 @@ ui-openssh-diag-lforward-bind = LocalForward bind address ignored (Heimdall alwa
 ui-openssh-diag-dforward-not-imported = DynamicForward not imported (the value has no valid port): { $value }
 ui-openssh-diag-dforward-bind = DynamicForward bind address ignored (Heimdall always listens on the loopback address): { $value }
 ui-openssh-diag-dforward-extra = Extra DynamicForward ignored (Heimdall keeps one SOCKS port per host): { $value }
+ui-openssh-diag-shared-forward = { $value } applies to { $count ->
+    [one] { $count } host
+   *[other] { $count } hosts
+}: each of their sessions listens on it
+ui-openssh-diag-too-large = Too many hosts, patterns, forwards or jump chains: nothing of this file is imported
 ui-openssh-diag-certificate-dropped = CertificateFile is not an absolute path or uses an OpenSSH token; certificate not imported: { $value }
 ui-openssh-import-button = Import
 ui-openssh-done = { $imported } imported, { $duplicates } skipped (duplicates), { $warnings ->
