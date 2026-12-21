@@ -710,3 +710,37 @@ fn a_heimdall_session_never_takes_a_saved_gateway_s_identifier_whatever_its_case
         "the gateway keeps its key"
     );
 }
+
+#[test]
+fn replacing_a_session_limited_to_one_agent_key_is_counted() {
+    const KEY: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+    let dir = tempfile::tempdir().expect("dir");
+    seed(
+        dir.path(),
+        &[
+            server("a1", "Web", "web.lab", "SSH"),
+            server("b1", "Db", "db.lab", "SSH"),
+        ],
+        |store| {
+            for id in ["a1", "b1"] {
+                assert!(store.set_agent_key(&ProfileId::new(id), Some(KEY.to_owned())));
+            }
+        },
+    );
+    let mut app = app(dir.path());
+    read(
+        &mut app,
+        &document(&[server("a1", "Web", "new-web.lab", "SSH")]),
+    );
+    message(
+        &mut app,
+        ProfileImportMessage::Conflict(0, Conflict::Replace),
+    );
+    app.update(Message::ConfirmDialog);
+
+    assert_eq!(
+        done(&app).unlimited,
+        1,
+        "the one replaced, not the one left"
+    );
+}

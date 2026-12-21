@@ -2975,6 +2975,9 @@ pub struct ImportSummary {
     /// For a Heimdall session document previewed, what each choice did, as the C# summary
     /// counts it.
     pub actions: Option<ImportActions>,
+    /// Saved sessions that were limited to one agent key and no longer are: the import
+    /// wrote its own session over them.
+    pub unlimited: usize,
 }
 
 /// One destination in a transfer's way, and the answer picked for it.

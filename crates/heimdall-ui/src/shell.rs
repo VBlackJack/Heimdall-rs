@@ -11453,6 +11453,9 @@ fn import_report_titled<'a>(
     ok: iced::widget::Button<'a, Message>,
 ) -> Element<'a, Message> {
     let mut content = import_counts(summary);
+    if let Some(line) = crate::file_import_view::unlimited_line(summary.unlimited) {
+        content = content.push(text(line).style(styles::warning_text));
+    }
     // The file's gateways on a line of their own, as the C# summary says them, then what to
     // do about the references none resolves (`ProfileImportService.cs:446-476`).
     let gateways = summary.gateways;

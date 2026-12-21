@@ -591,6 +591,11 @@ ui-dialog-import-title = Import finished
 ui-dialog-scan-added-title = Sessions added
 ui-dialog-import-counts = Added: { $added }. Updated: { $updated }. Unchanged: { $unchanged }.
 ui-dialog-import-actions = { $imported } imported, { $replaced } replaced, { $renamed } auto-renamed, { $skipped } skipped.
+ui-dialog-import-agent-key-unlimited =
+    { $count ->
+        [one] { $count } session is no longer limited to one agent key.
+       *[other] { $count } sessions are no longer limited to one agent key.
+    }
 ui-dialog-import-gateways = SSH gateways: { $created } created, { $merged } merged, { $orphans ->
     [one] { $orphans } orphan reference
    *[other] { $orphans } orphan references

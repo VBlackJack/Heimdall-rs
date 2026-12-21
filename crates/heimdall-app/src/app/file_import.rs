@@ -362,6 +362,16 @@ impl App {
         gateways::reconcile_avoiding(report, existing, &saved, &mut || self.fresh_id())
     }
 
+    /// The saved SSH sessions limited to one agent key.
+    fn limited_sessions(&self) -> Vec<ProfileId> {
+        self.store
+            .ssh_profiles()
+            .iter()
+            .map(|profile| profile.id.clone())
+            .filter(|id| self.store.agent_key(id).is_some())
+            .collect()
+    }
+
     /// Merges `report` into the store, saved before it is kept, its gateways reconciled with
     /// those saved; the summary of what it did, or `None` with the store's error shown.
     pub(super) fn merge_import(&mut self, report: ImportReport) -> Option<ImportSummary> {
@@ -405,6 +415,7 @@ impl App {
             |item| !matches!(&item.subject, ResetSubject::Profile(id) if known.contains(id)),
         );
         let reset = trust_warnings(resets);
+        let limited = self.limited_sessions();
         let merged = self.store.apply(|store| {
             for (id, elsewhere) in replacing {
                 if *elsewhere {
@@ -485,6 +496,10 @@ impl App {
                 certificates: None,
                 gateways: reconciled,
                 actions: None,
+                unlimited: limited
+                    .iter()
+                    .filter(|id| self.store.agent_key(id).is_none())
+                    .count(),
             }),
             Err(error) => {
                 self.dialog = Some(Dialog::save_failed(&error));

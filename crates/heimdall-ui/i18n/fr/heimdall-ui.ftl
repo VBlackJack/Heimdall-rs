@@ -509,6 +509,11 @@ ui-dialog-import-actions = { $imported ->
     [one] { $skipped } ignoré
    *[other] { $skipped } ignorés
 }.
+ui-dialog-import-agent-key-unlimited =
+    { $count ->
+        [one] { $count } session n'est plus limitée à une seule clé d'agent.
+       *[other] { $count } sessions ne sont plus limitées à une seule clé d'agent.
+    }
 ui-dialog-import-gateways = Passerelles SSH : { $created ->
     [one] { $created } créée
    *[other] { $created } créées
