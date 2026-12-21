@@ -813,6 +813,7 @@ ui-openssh-diagnostics = Diagnostics ({ $count })
 ui-openssh-diag-line = Ligne { $line } : { $said }
 ui-openssh-diag-match = Bloc Match non lu
 ui-openssh-diag-include = Directive Include non suivie : { $value }
+ui-openssh-diag-quote = Ligne non lue, un guillemet n'est pas fermé : { $value }
 ui-openssh-diag-include-refused = Include refusé (hors des dossiers autorisés, chemin réseau, lien, fichier d'un autre utilisateur ou modifiable par d'autres, ou limite atteinte) : { $value }
 ui-openssh-diag-include-nomatch = Aucun fichier ne correspond à l'Include : { $value }
 ui-openssh-diag-file-line = { $file }, ligne { $line } : { $said }

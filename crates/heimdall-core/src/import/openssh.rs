@@ -77,6 +77,10 @@ const ALIAS_TOKEN: char = 'h';
 
 /// The value that switches `ProxyJump` or `ProxyCommand` off, taking its slot.
 const NO_PROXY: &str = "none";
+/// What some editors write in front of a file: not a character of its first line.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+/// What starts a jump host written as a URI.
+const SSH_SCHEME: &str = "ssh://";
 
 /// Lowest port a forward directive may carry, as the C# `TryParseTrailingPort`.
 const FORWARD_PORT_MIN: u32 = 1;
@@ -106,6 +110,9 @@ pub enum Code {
     MatchBlockIgnored,
     /// An `Include`, not followed: inside a `Host` or `Match` block.
     IncludeIgnored,
+    /// A `Host` or `Include` line with a quote left open: not read, and the block of such a
+    /// `Host` line gives no server.
+    QuoteNotClosed,
     /// An `Include` or an included file refused: a path outside the allowed folders, a
     /// network path, a link, a file another user owns or others can write, or a limit.
     IncludeRefused,
@@ -269,6 +276,7 @@ pub enum Item {
 /// followed: the text has no file to be relative to.
 #[must_use]
 pub fn parse(contents: &str, home: Option<&Path>) -> Parsed {
+    let contents = contents.strip_prefix(BYTE_ORDER_MARK).unwrap_or(contents);
     let text = contents.replace("\r\n", "\n").replace('\r', "\n");
     parse_lines(
         text.split('\n').enumerate().map(|(index, raw)| Item::Line {
@@ -402,8 +410,15 @@ impl Reader<'_> {
         match keyword.as_str() {
             "host" => {
                 self.sections.extend(self.current.take());
+                let arguments = split_keyword(raw.trim()).map_or("", |(_, rest)| rest);
+                let Some(words) = split_arguments(arguments) else {
+                    self.say(Level::Warning, line, Code::QuoteNotClosed, Some(&directive));
+                    // Its lines are nobody's: skipped as those of a `Match` block.
+                    self.in_match = true;
+                    return;
+                };
                 self.current = Some(host_section(
-                    &value,
+                    words,
                     file,
                     line,
                     &mut self.diagnostics,
@@ -447,13 +462,17 @@ impl Reader<'_> {
 /// all the same, as OpenSSH reads every block that matches. An alias spelled with another
 /// case is another name to OpenSSH and cannot be a second profile: that is said.
 fn host_section(
-    value: &str,
+    words: Vec<Argument<'_>>,
     file: Option<&Arc<str>>,
     line: usize,
     diagnostics: &mut Vec<Diagnostic>,
     seen: &mut HashMap<String, String>,
 ) -> Section {
-    let patterns = split_tokens(value);
+    let patterns: Vec<String> = words
+        .into_iter()
+        .map(|word| word.text)
+        .filter(|word| !word.is_empty())
+        .collect();
     let mut aliases = Vec::new();
     for token in patterns.iter().filter(|token| !is_wildcard(token)) {
         match seen.get(&token.to_lowercase()) {
@@ -1168,6 +1187,10 @@ fn parse_hop(value: &str) -> Option<RawHop> {
     if value.is_empty() || has_unsafe_character(value) || value.contains(TOKEN) {
         return None;
     }
+    let (value, uri) = match value.strip_prefix(SSH_SCHEME) {
+        Some(rest) => (rest.strip_suffix('/').unwrap_or(rest), true),
+        None => (value, false),
+    };
     let (user, host_port) = match value.split_once('@') {
         Some((user, rest)) if !user.is_empty() && !rest.is_empty() && !rest.contains('@') => {
             (Some(user.to_owned()), rest)
@@ -1175,13 +1198,29 @@ fn parse_hop(value: &str) -> Option<RawHop> {
         Some(_) => return None,
         None => (None, value),
     };
-    let (host, port) = match host_port.split_once(':') {
-        Some((host, port)) => {
-            let port = port.parse::<u16>().ok().filter(|port| *port != 0)?;
-            (host, Some(port))
-        }
-        None => (host_port, None),
+    // In a URI, what follows a `;` in the account is not of it.
+    let user = if uri {
+        user.map(|user| user.split(';').next().unwrap_or_default().to_owned())
+    } else {
+        user
     };
+    if user.as_deref() == Some("") {
+        return None;
+    }
+    let (host, after) = match host_port.strip_prefix('[') {
+        Some(rest) => rest.split_once(']')?,
+        None => host_port.split_at(host_port.find(':').unwrap_or(host_port.len())),
+    };
+    let port = match after.strip_prefix(':') {
+        Some(port) => Some(port.parse::<u16>().ok().filter(|port| *port != 0)?),
+        None if after.is_empty() => None,
+        None => return None,
+    };
+    // A path, and in a URI a host that is not a name, are refused as OpenSSH refuses them.
+    let named = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    if host.contains('/') || (uri && !host.chars().all(named)) {
+        return None;
+    }
     (!host.is_empty() && host.len() <= limits::MAX_NAME_BYTES).then(|| RawHop {
         host: host.to_owned(),
         user,
@@ -1202,19 +1241,21 @@ fn strip_comment(line: &str) -> &str {
     line
 }
 
-/// The directive and its value; `Keyword value`, `Keyword=value` or `Keyword = value`, as
-/// OpenSSH reads them. A value in double quotes loses them, and says it had them.
-fn split_directive(line: &str) -> Option<(String, String, bool)> {
-    if line.is_empty() {
-        return None;
-    }
+/// The keyword of a line and what follows it, untouched; `Keyword value`, `Keyword=value` or
+/// `Keyword = value`, as OpenSSH reads them.
+fn split_keyword(line: &str) -> Option<(&str, &str)> {
     let end = line.find([' ', '\t', '=']).unwrap_or(line.len());
     let directive = &line[..end];
     if directive.is_empty() {
         return None;
     }
     let rest = line[end..].trim_start();
-    let rest = rest.strip_prefix('=').unwrap_or(rest).trim();
+    Some((directive, rest.strip_prefix('=').unwrap_or(rest).trim()))
+}
+
+/// The directive and its value. A value in double quotes loses them, and says it had them.
+fn split_directive(line: &str) -> Option<(String, String, bool)> {
+    let (directive, rest) = split_keyword(line)?;
     let quoted = rest.len() >= 2 && rest.starts_with('"') && rest.ends_with('"');
     let value = if quoted {
         &rest[1..rest.len() - 1]
@@ -1222,6 +1263,64 @@ fn split_directive(line: &str) -> Option<(String, String, bool)> {
         rest
     };
     Some((directive.to_owned(), value.to_owned(), quoted))
+}
+
+/// One argument of a line.
+struct Argument<'a> {
+    /// What it says, its quotes and escapes read.
+    text: String,
+    /// As the line writes it.
+    written: &'a str,
+}
+
+/// The arguments of a `Host` or `Include` line, as OpenSSH's `argv_split` reads them
+/// (`misc.c`): words end at a space or a tab outside quotes, single or double; a backslash
+/// escapes a quote, a backslash and, outside quotes, a space; `#` starts a comment only
+/// where a word would start. `None` when a quote is left open.
+fn split_arguments(raw: &str) -> Option<Vec<Argument<'_>>> {
+    let mut arguments = Vec::new();
+    let mut chars = raw.char_indices().peekable();
+    while let Some(&(start, first)) = chars.peek() {
+        if matches!(first, ' ' | '\t') {
+            chars.next();
+            continue;
+        }
+        if first == '#' {
+            break;
+        }
+        let mut text = String::new();
+        let mut quote = None;
+        let mut end = raw.len();
+        while let Some((index, c)) = chars.next() {
+            match c {
+                '\\' => match chars.peek() {
+                    Some(&(_, next))
+                        if matches!(next, '\'' | '"' | '\\')
+                            || (quote.is_none() && next == ' ') =>
+                    {
+                        text.push(next);
+                        chars.next();
+                    }
+                    _ => text.push(c),
+                },
+                ' ' | '\t' if quote.is_none() => {
+                    end = index;
+                    break;
+                }
+                '"' | '\'' if quote.is_none() => quote = Some(c),
+                _ if quote == Some(c) => quote = None,
+                _ => text.push(c),
+            }
+        }
+        if quote.is_some() {
+            return None;
+        }
+        arguments.push(Argument {
+            text,
+            written: &raw[start..end],
+        });
+    }
+    Some(arguments)
 }
 
 /// Space-separated words; double quotes group words and are dropped.

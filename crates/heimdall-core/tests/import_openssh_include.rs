@@ -610,3 +610,28 @@ mod unix {
         assert_eq!(aliases(&home.parse()), ["tilde", "relative"]);
     }
 }
+
+#[test]
+fn the_quoted_names_of_an_include_are_read_one_by_one_past_a_byte_order_mark() {
+    let home = Home::new();
+    home.file("config", "\u{feff}Include \"a.conf\" 'b.conf' # c.conf\n");
+    home.file("a.conf", &format!("\u{feff}{}", host("a")));
+    home.file("b.conf", &host("b"));
+    assert_eq!(aliases(&home.parse()), ["a", "b"]);
+}
+
+#[test]
+fn an_include_that_openssh_would_expand_is_refused_and_said() {
+    let home = Home::new();
+    home.file(
+        "config",
+        "Include %d/a.conf ${HOME}/b.conf\nInclude \"c.conf\n",
+    );
+    let parsed = home.parse();
+    let refused: Vec<Option<&str>> = with_code(&parsed, Code::IncludeRefused)
+        .iter()
+        .map(|d| d.context.as_deref())
+        .collect();
+    assert_eq!(refused, [Some("%d/a.conf"), Some("${HOME}/b.conf")]);
+    assert_eq!(with_code(&parsed, Code::QuoteNotClosed).len(), 1);
+}

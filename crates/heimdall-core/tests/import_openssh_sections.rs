@@ -605,3 +605,75 @@ fn a_file_past_a_limit_is_refused_whole() {
     let wildcards = format!("Host *{}\n", "a".repeat(200)).repeat(200);
     assert_refused(&format!("{}{wildcards}", hosts(9_000)));
 }
+
+fn aliases(parsed: &Parsed) -> Vec<&str> {
+    parsed
+        .candidates
+        .iter()
+        .map(|candidate| candidate.alias.as_str())
+        .collect()
+}
+
+#[test]
+fn a_byte_order_mark_does_not_give_the_first_block_to_every_host() {
+    let parsed = read("\u{feff}Host bastion\n  User jump\nHost db\n  HostName d.lab\n");
+    assert_eq!(aliases(&parsed), ["bastion", "db"]);
+    assert_eq!(host(&parsed, "db").user, None);
+}
+
+#[test]
+fn the_names_of_a_host_line_are_split_as_openssh_splits_them() {
+    for (line, expected) in [
+        ("Host \"app\" \"db\"", vec!["app", "db"]),
+        ("Host 'app'", vec!["app"]),
+        ("Host \"web#1 app\"", vec!["web#1 app"]),
+        ("Host web#1 db # not a name", vec!["web#1", "db"]),
+        ("Host my\\ box \\\"q", vec!["my box", "\"q"]),
+        ("Host = a'b c'd \"\"", vec!["ab cd"]),
+    ] {
+        let parsed = read(&format!("{line}\n"));
+        assert_eq!(aliases(&parsed), expected, "{line}");
+    }
+}
+
+#[test]
+fn a_host_line_with_a_quote_left_open_gives_no_server_and_is_said() {
+    let parsed = read("Host a\nHost \"b c\n  User nobody\nHost d\n");
+    assert_eq!(aliases(&parsed), ["a", "d"]);
+    assert_eq!(host(&parsed, "a").user, None, "not the block before");
+    assert_eq!(host(&parsed, "d").user, None);
+    let open = said(&parsed, Code::QuoteNotClosed);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].line, 2);
+}
+
+#[test]
+fn a_jump_host_written_as_a_uri_or_in_brackets_is_read() {
+    for (jump, user, address, port) in [
+        ("ssh://bob@gw:2200", Some("bob"), "gw", 2200),
+        ("ssh://gw/", None, "gw", 22),
+        ("ssh://bob;x=y@gw", Some("bob"), "gw", 22),
+        ("[gw]", None, "gw", 22),
+        ("ann@[fe80::1]:2022", Some("ann"), "fe80::1", 2022),
+    ] {
+        let parsed = read(&format!("Host app\n  ProxyJump {jump}\n"));
+        let hop = &host(&parsed, "app").proxy_jump[0];
+        assert_eq!(
+            (hop.user.as_deref(), hop.host.as_str(), hop.port),
+            (user, address, port),
+            "{jump}"
+        );
+    }
+    for jump in [
+        "ssh://gw/path",
+        "ssh://[fe80::1]",
+        "[gw",
+        "[gw]22",
+        "gw/",
+        "ssh://@gw",
+    ] {
+        let parsed = read(&format!("Host app\n  ProxyJump {jump}\n"));
+        assert!(host(&parsed, "app").route_lost, "{jump}");
+        assert_eq!(said(&parsed, Code::ProxyJumpSyntax).len(), 1, "{jump}");
+    }
+}

@@ -316,6 +316,7 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
     let said = match diagnostic.code {
         Code::MatchBlockIgnored => fl!("ui-openssh-diag-match"),
         Code::IncludeIgnored => fl!("ui-openssh-diag-include", value = value),
+        Code::QuoteNotClosed => fl!("ui-openssh-diag-quote", value = value),
         Code::IncludeRefused => fl!("ui-openssh-diag-include-refused", value = value),
         Code::IncludeNoMatch => fl!("ui-openssh-diag-include-nomatch", value = value),
         Code::WildcardAliasIgnored => fl!("ui-openssh-diag-wildcard", value = value),

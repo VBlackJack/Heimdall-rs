@@ -948,6 +948,7 @@ ui-openssh-diagnostics = Diagnostics ({ $count })
 ui-openssh-diag-line = Line { $line }: { $said }
 ui-openssh-diag-match = Match block not read
 ui-openssh-diag-include = Include directive not followed: { $value }
+ui-openssh-diag-quote = Line not read, a quote is not closed: { $value }
 ui-openssh-diag-include-refused = Include refused (outside the allowed folders, a network path, a link, a file another user owns or others can write, or a limit reached): { $value }
 ui-openssh-diag-include-nomatch = No file matches the Include: { $value }
 ui-openssh-diag-file-line = { $file }, line { $line }: { $said }
