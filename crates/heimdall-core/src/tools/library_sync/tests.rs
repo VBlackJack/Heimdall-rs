@@ -998,9 +998,14 @@ fn push_from(place: &Place, text: &str) -> Result<PushOutput, SyncFailure> {
     push(place.state.path(), &place.settings, text)
 }
 
-/// Runs a plain git command in `folder`, for what a test sets up or looks at.
+/// Runs a plain git command in `folder`, for what a test sets up or looks at. No hook of the
+/// machine's git configuration (a global `core.hooksPath`) judges these commands: they run
+/// with an empty folder of hooks, as the library's own calls set.
 fn plain_git(program: &Path, folder: &Path, arguments: &[&str]) -> String {
+    let no_hooks = tempfile::tempdir().expect("hooks");
+    let hooks_setting = format!("core.hooksPath={}", no_hooks.path().display());
     let output = Command::new(program)
+        .args(["-c", &hooks_setting])
         .args(arguments)
         .current_dir(folder)
         .output()
