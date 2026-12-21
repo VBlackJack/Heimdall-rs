@@ -58,7 +58,7 @@ use russh::{Disconnect, MethodKind, MethodSet};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::{self, Agent, Held};
-use crate::certificate::{self, AgentKeySigner, LocalSignError, LocalSigner};
+use crate::certificate::{self, AgentKeySigner, Explicit, LocalSignError, LocalSigner};
 use crate::client::{ClientHandler, ServerMessage, ask};
 use crate::error::{AuthMethod, ConnectError};
 use crate::key_file::{KeyFile, KeyFileError};
@@ -99,6 +99,8 @@ pub(crate) struct AuthContext<'a, P: Prompter> {
     pub(crate) port: u16,
     pub(crate) username: &'a str,
     pub(crate) key_path: Option<&'a Path>,
+    /// The certificate the profile names for the key, read before dialling.
+    pub(crate) certificate: Option<&'a Explicit>,
     pub(crate) options: &'a ConnectOptions,
     pub(crate) cancel: &'a CancellationToken,
     pub(crate) server_message: &'a ServerMessage,
@@ -494,12 +496,20 @@ impl<P: Prompter> Attempts<'_, P> {
         let file = KeyFile::read(path)?;
         let mut local: Option<Arc<PrivateKey>> = None;
         let mut public = file.public_key().cloned();
-        let sibling = certificate::load(&certificate::sibling(path));
+        // The certificate the profile names replaces the one beside the key.
+        let explicit = self.ctx.certificate;
+        let sibling = explicit.map_or_else(
+            || certificate::load(&certificate::sibling(path)),
+            |explicit| Some(explicit.certificate().clone()),
+        );
         if public.is_none() && sibling.is_some() {
             // The certificate can only be matched to a key once it is known.
             let key = Arc::new(self.decrypt(&file).await?);
             public = Some(key.public_key().clone());
             local = Some(key);
+        }
+        if let (Some(explicit), Some(public)) = (explicit, &public) {
+            explicit.ensure_for(public)?;
         }
         if let Some(public) = &public {
             match self

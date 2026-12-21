@@ -57,8 +57,8 @@ const KEY_ID: &str = "tester@example";
 /// A file a certificate is not.
 const NOT_A_CERTIFICATE: &str = "this is not a certificate\n";
 
-/// More than a certificate file may be.
-const PADDING_BYTES: usize = 32 * 1024;
+/// More than a certificate file may be (the limit is 64 KiB).
+const PADDING_BYTES: usize = 80 * 1024;
 
 /// How many authentication requests a server lets through before it hangs up on the next:
 /// `none` costs one, so the second refusal ends the connection.
@@ -85,10 +85,31 @@ fn mint(
     valid_after: u64,
     valid_before: u64,
 ) -> Certificate {
+    mint_as(
+        KEY_ID,
+        subject,
+        signer,
+        cert_type,
+        principals,
+        valid_after,
+        valid_before,
+    )
+}
+
+/// As [`mint`], with the key identifier the server reports when the certificate is offered.
+fn mint_as(
+    key_id: &str,
+    subject: &PublicKey,
+    signer: &str,
+    cert_type: CertType,
+    principals: &[&str],
+    valid_after: u64,
+    valid_before: u64,
+) -> Certificate {
     let mut builder = Builder::new(NONCE, subject.key_data().clone(), valid_after, valid_before)
         .expect("builder");
     builder.cert_type(cert_type).expect("type");
-    builder.key_id(KEY_ID).expect("key id");
+    builder.key_id(key_id).expect("key id");
     for principal in principals {
         builder.valid_principal(*principal).expect("principal");
     }
@@ -154,12 +175,25 @@ async fn login(
     agent: Option<AgentSource>,
     prompter: &Arc<ScriptedPrompter>,
 ) -> Result<(), ConnectError> {
+    login_certified(port, dir, key, None, agent, prompter).await
+}
+
+/// As [`login`], with the certificate the profile names.
+async fn login_certified(
+    port: u16,
+    dir: &Path,
+    key: Option<&Path>,
+    certificate: Option<&Path>,
+    agent: Option<AgentSource>,
+    prompter: &Arc<ScriptedPrompter>,
+) -> Result<(), ConnectError> {
     let mut options = options_trusting(dir, port, "host-ed25519");
     if let Some(agent) = agent {
         options.agent = agent;
     }
     let mut profile = profile(port, None);
     profile.key_path = key.map(Path::to_path_buf);
+    profile.certificate_path = certificate.map(Path::to_path_buf);
     tokio::time::timeout(
         STEP_TIMEOUT,
         connect(
@@ -857,4 +891,455 @@ async fn the_agent_survey_counts_keys_and_not_certificates() {
     let found = heimdall_ssh::survey_agents(&agent.source).await;
     let counts: Vec<usize> = found.iter().map(|agent| agent.keys).collect();
     assert_eq!(counts, [2]);
+}
+
+/// Key identifier of the certificate the profile names, told apart from the one beside the
+/// key.
+const EXPLICIT_KEY_ID: &str = "explicit@example";
+
+/// Key identifier of the certificate an agent holds.
+const AGENT_KEY_ID: &str = "agent@example";
+
+/// Where a profile's certificate sits when it is not beside the key: another folder, and a
+/// name that is not `<key>-cert.pub`.
+fn install_explicit(dir: &Path, cert: &Certificate) -> PathBuf {
+    let folder = dir.join("certs");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let path = folder.join("session.pub");
+    std::fs::write(&path, cert.to_openssh().expect("certificate text")).expect("write");
+    path
+}
+
+fn explicit_attempt() -> Attempt {
+    Attempt::Cert {
+        key_id: EXPLICIT_KEY_ID.to_owned(),
+    }
+}
+
+/// A port nothing listens on, held so that nothing else takes it while the test runs: a
+/// connection that was dialled would say the network failed.
+fn closed_port() -> (tokio::net::TcpSocket, u16) {
+    let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+    socket
+        .bind("127.0.0.1:0".parse().expect("address"))
+        .expect("bind");
+    let port = socket.local_addr().expect("address").port();
+    (socket, port)
+}
+
+/// What a login that is refused before anything is dialled says about the certificate.
+async fn refused_certificate(
+    key: &Path,
+    certificate: &Path,
+    dir: &Path,
+) -> Result<heimdall_ssh::CertificateFileProblem, String> {
+    let (_held, port) = closed_port();
+    match login_certified(
+        port,
+        dir,
+        Some(key),
+        Some(certificate),
+        None,
+        &Arc::new(ScriptedPrompter::default()),
+    )
+    .await
+    {
+        Err(ConnectError::CertificateFile { problem, .. }) => Ok(problem),
+        other => Err(format!("{other:?}")),
+    }
+}
+
+#[tokio::test]
+async fn a_certificate_the_profile_names_logs_in_wherever_it_is() {
+    let public = client_public_key("ed25519-openssh");
+    let server = start(trusting_ca(std::slice::from_ref(&public))).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = install_key(dir.path(), "ed25519-openssh");
+    let cert = install_explicit(
+        dir.path(),
+        &mint_as(
+            EXPLICIT_KEY_ID,
+            &public,
+            CA,
+            CertType::User,
+            &[common::USER],
+            now() - HOUR,
+            now() + DAY,
+        ),
+    );
+
+    let result = login_certified(
+        server.port,
+        dir.path(),
+        Some(&key),
+        Some(&cert),
+        None,
+        &Arc::new(ScriptedPrompter::default()),
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(attempts(&server), vec![explicit_attempt()]);
+}
+
+#[tokio::test]
+async fn the_certificate_the_profile_names_replaces_the_one_beside_the_key() {
+    let public = client_public_key("ed25519-openssh");
+    let server = start(trusting_ca(std::slice::from_ref(&public))).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = install_key(dir.path(), "ed25519-openssh");
+    install_certificate(&key, &valid(&public));
+    let cert = install_explicit(
+        dir.path(),
+        &mint_as(
+            EXPLICIT_KEY_ID,
+            &public,
+            CA,
+            CertType::User,
+            &[common::USER],
+            now() - HOUR,
+            now() + DAY,
+        ),
+    );
+
+    let result = login_certified(
+        server.port,
+        dir.path(),
+        Some(&key),
+        Some(&cert),
+        None,
+        &Arc::new(ScriptedPrompter::default()),
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(
+        attempts(&server),
+        vec![explicit_attempt()],
+        "one certificate, the named one: the sibling is not offered beside it"
+    );
+}
+
+#[tokio::test]
+async fn a_certificate_file_that_is_missing_or_relative_is_refused_before_dialling() {
+    let public = client_public_key("ed25519-openssh");
+    let dir = tempfile::tempdir().expect("dir");
+    let key = install_key(dir.path(), "ed25519-openssh");
+    // A valid certificate sits beside the key: falling back to it would hide the mistake.
+    install_certificate(&key, &valid(&public));
+    assert_eq!(
+        refused_certificate(&key, &dir.path().join("missing.pub"), dir.path()).await,
+        Ok(heimdall_ssh::CertificateFileProblem::NotFound)
+    );
+    assert_eq!(
+        refused_certificate(&key, Path::new("relative/cert.pub"), dir.path()).await,
+        Ok(heimdall_ssh::CertificateFileProblem::NotAbsolute)
+    );
+}
+
+#[tokio::test]
+async fn a_certificate_file_that_is_not_a_certificate_is_refused_before_dialling() {
+    let public = client_public_key("ed25519-openssh");
+    let dir = tempfile::tempdir().expect("dir");
+    let key = install_key(dir.path(), "ed25519-openssh");
+    let folder = dir.path().join("certs");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let garbage = folder.join("garbage.pub");
+    std::fs::write(&garbage, NOT_A_CERTIFICATE).expect("write");
+    let plain_key = folder.join("plain.pub");
+    std::fs::write(&plain_key, public.to_openssh().expect("text")).expect("write");
+    let huge = folder.join("huge.pub");
+    std::fs::write(
+        &huge,
+        format!(
+            "{}{}",
+            valid(&public).to_openssh().expect("text"),
+            " ".repeat(PADDING_BYTES)
+        ),
+    )
+    .expect("write");
+    assert_eq!(
+        refused_certificate(&key, &garbage, dir.path()).await,
+        Ok(heimdall_ssh::CertificateFileProblem::NotACertificate)
+    );
+    assert_eq!(
+        refused_certificate(&key, &plain_key, dir.path()).await,
+        Ok(heimdall_ssh::CertificateFileProblem::NotACertificate)
+    );
+    assert_eq!(
+        refused_certificate(&key, &huge, dir.path()).await,
+        Ok(heimdall_ssh::CertificateFileProblem::TooLarge)
+    );
+    assert_eq!(
+        refused_certificate(&key, &folder, dir.path()).await,
+        Ok(heimdall_ssh::CertificateFileProblem::NotRegularFile)
+    );
+}
+
+#[tokio::test]
+async fn a_certificate_for_another_key_is_refused_before_dialling() {
+    let other = client_public_key("rsa-openssh");
+    let dir = tempfile::tempdir().expect("dir");
+    // The key file shows its public half without a passphrase: said before dialling.
+    let key = install_key(dir.path(), "ed25519-openssh");
+    let cert = install_explicit(dir.path(), &valid(&other));
+    assert_eq!(
+        refused_certificate(&key, &cert, dir.path()).await,
+        Ok(heimdall_ssh::CertificateFileProblem::KeyMismatch)
+    );
+}
+
+#[tokio::test]
+async fn a_certificate_for_another_key_is_refused_after_decrypting_a_key_without_a_public_half() {
+    let private = fixture_private_key("ed25519-openssh-encrypted");
+    let other = client_public_key("rsa-openssh");
+    let server = start(trusting_ca(&[private.public_key().clone(), other.clone()])).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = dir.path().join("id");
+    let file = std::fs::File::create(&key).expect("create");
+    russh::keys::encode_pkcs8_pem_encrypted(
+        &private,
+        FIXTURE_PASSPHRASE.as_bytes(),
+        PEM_ROUNDS,
+        file,
+    )
+    .expect("pem");
+    let cert = install_explicit(dir.path(), &valid(&other));
+    let prompter = Arc::new(ScriptedPrompter::passphrases(&[FIXTURE_PASSPHRASE]));
+
+    let result = login_certified(
+        server.port,
+        dir.path(),
+        Some(&key),
+        Some(&cert),
+        None,
+        &prompter,
+    )
+    .await;
+    assert!(
+        matches!(
+            result,
+            Err(ConnectError::CertificateFile {
+                problem: heimdall_ssh::CertificateFileProblem::KeyMismatch,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    assert!(attempts(&server).is_empty(), "no attempt was made");
+}
+
+#[tokio::test]
+async fn an_expired_certificate_the_profile_names_is_not_offered_and_the_plain_key_goes_on() {
+    let public = client_public_key("ed25519-openssh");
+    let server = start(Spec {
+        methods: vec![MethodKind::PublicKey],
+        authorized: vec![public.clone()],
+        trusted_user_ca: Some(ca_public()),
+        max_auth_attempts: TWO_REFUSALS,
+        ..Spec::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = install_key(dir.path(), "ed25519-openssh");
+    let cert = install_explicit(
+        dir.path(),
+        &mint_as(
+            EXPLICIT_KEY_ID,
+            &public,
+            CA,
+            CertType::User,
+            &[common::USER],
+            now() - 2 * HOUR,
+            now() - HOUR,
+        ),
+    );
+
+    let result = login_certified(
+        server.port,
+        dir.path(),
+        Some(&key),
+        Some(&cert),
+        None,
+        &Arc::new(ScriptedPrompter::default()),
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(attempts(&server), vec![key_attempt(&public)]);
+}
+
+#[tokio::test]
+async fn an_expired_certificate_the_profile_names_leaves_the_agents_certificate_for_the_key() {
+    let private = fixture_private_key("ed25519-openssh");
+    let public = private.public_key().clone();
+    let server = start(trusting_ca(std::slice::from_ref(&public))).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = install_key(dir.path(), "ed25519-openssh");
+    let expired = install_explicit(
+        dir.path(),
+        &mint_as(
+            EXPLICIT_KEY_ID,
+            &public,
+            CA,
+            CertType::User,
+            &[common::USER],
+            now() - 2 * HOUR,
+            now() - HOUR,
+        ),
+    );
+    let held = mint_as(
+        AGENT_KEY_ID,
+        &public,
+        CA,
+        CertType::User,
+        &[common::USER],
+        now() - HOUR,
+        now() + DAY,
+    );
+    let agent = fake_agent::start(
+        dir.path(),
+        vec![
+            Entry::key(private.clone()),
+            Entry::certified(held.clone(), private),
+        ],
+    );
+
+    let result = login_certified(
+        server.port,
+        dir.path(),
+        Some(&key),
+        Some(&expired),
+        Some(agent.source.clone()),
+        &Arc::new(ScriptedPrompter::default()),
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(
+        attempts(&server),
+        vec![Attempt::Cert {
+            key_id: AGENT_KEY_ID.to_owned()
+        }],
+        "exactly one certificate was offered: the agent's"
+    );
+}
+
+#[tokio::test]
+async fn a_certificate_without_a_key_is_ignored_and_the_password_goes_on() {
+    let server = start(Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD]));
+
+    let result = login_certified(
+        server.port,
+        dir.path(),
+        None,
+        Some(&dir.path().join("missing.pub")),
+        None,
+        &prompter,
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(prompter.asked(), vec!["password"]);
+}
+
+#[tokio::test]
+async fn a_gateway_signs_in_with_the_certificate_it_names() {
+    let public = client_public_key("ed25519-openssh");
+    let gateway = start(Spec {
+        forwarding: true,
+        ..trusting_ca(std::slice::from_ref(&public))
+    })
+    .await;
+    let target = start(Spec {
+        methods: vec![MethodKind::Password],
+        ..Spec::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = install_key(dir.path(), "ed25519-openssh");
+    let cert = install_explicit(
+        dir.path(),
+        &mint_as(
+            EXPLICIT_KEY_ID,
+            &public,
+            CA,
+            CertType::User,
+            &[common::USER],
+            now() - HOUR,
+            now() + DAY,
+        ),
+    );
+    let hop = heimdall_core::profile::SshGateway {
+        id: heimdall_core::profile::ProfileId::new("gateway"),
+        name: "gateway".to_owned(),
+        host: common::LOOPBACK.to_owned(),
+        port: gateway.port,
+        username: Some(common::USER.to_owned()),
+        key_path: Some(key),
+        certificate_path: Some(cert),
+        parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }
+    .as_hop();
+    let options = options_trusting(dir.path(), gateway.port, "host-ed25519");
+    heimdall_ssh::KnownHosts::new(&options.known_hosts)
+        .learn(
+            common::LOOPBACK,
+            target.port,
+            &host_public_key("host-ed25519"),
+        )
+        .expect("learn");
+    let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD]));
+
+    let connected = tokio::time::timeout(
+        STEP_TIMEOUT,
+        heimdall_ssh::establish_via(
+            &[hop],
+            &profile(target.port, None),
+            &options,
+            prompter,
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("connected in time");
+    assert!(connected.is_ok(), "{:?}", connected.err());
+    assert_eq!(attempts(&gateway), vec![explicit_attempt()]);
+}
+
+#[tokio::test]
+async fn a_gateway_certificate_that_is_missing_is_refused_before_any_gateway_is_dialled() {
+    let (_first, first_port) = closed_port();
+    let (_second, second_port) = closed_port();
+    let dir = tempfile::tempdir().expect("dir");
+    let key = install_key(dir.path(), "ed25519-openssh");
+    let mut first = profile(first_port, None);
+    first.id = heimdall_core::profile::ProfileId::new("first");
+    let mut second = profile(second_port, None);
+    second.id = heimdall_core::profile::ProfileId::new("second");
+    second.key_path = Some(key);
+    second.certificate_path = Some(dir.path().join("missing.pub"));
+    let options = options_trusting(dir.path(), first_port, "host-ed25519");
+
+    let result = tokio::time::timeout(
+        STEP_TIMEOUT,
+        heimdall_ssh::establish_via(
+            &[first, second],
+            &profile(second_port, None),
+            &options,
+            Arc::new(ScriptedPrompter::default()),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("refused in time");
+    assert!(
+        matches!(
+            result,
+            Err(ConnectError::CertificateFile {
+                problem: heimdall_ssh::CertificateFileProblem::NotFound,
+                ..
+            })
+        ),
+        "{:?}",
+        result.err()
+    );
 }

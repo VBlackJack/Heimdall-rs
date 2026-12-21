@@ -1538,6 +1538,7 @@ fn the_error_report_says_the_route_and_how_long_the_session_lasted_the_anonymize
     let dir = tempfile::tempdir().expect("dir");
     let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("edge"),
         name: "Edge".to_owned(),
         host: "edge.corp.lab".to_owned(),

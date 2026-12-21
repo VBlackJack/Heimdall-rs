@@ -80,6 +80,7 @@ async fn idle_client() -> RemoteSession {
 /// Profile "a", as the Files tabs use it.
 fn profile_a() -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new("a"),
         name: "server a".to_owned(),
         group: None,
@@ -1429,6 +1430,7 @@ async fn a_move_goes_on_past_one_that_fails_and_never_replaces() {
 /// The gateway `gw`, direct.
 fn gateway_named_gw() -> heimdall_core::profile::SshGateway {
     heimdall_core::profile::SshGateway {
+        certificate_path: None,
         id: ProfileId::new("gw"),
         name: "GW".to_owned(),
         host: "gw.lab".to_owned(),
@@ -1446,6 +1448,7 @@ async fn what_is_cut_is_pasted_only_on_the_same_server_behind_the_same_gateway()
     let profiles_file = dir.path().join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     let profile = |id: &str, gateway: Option<&str>| SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: format!("server {id}"),
         group: None,
@@ -1806,6 +1809,7 @@ async fn open_in_terminal_never_opens_a_remote_forward_nobody_allowed() {
 
     let forwarding = |store: &mut ProfileStore, profile: &mut SshProfile| {
         store.merge_gateways([SshGateway {
+            certificate_path: None,
             id: ProfileId::new("gw"),
             name: "GW".to_owned(),
             host: "gw.lab".to_owned(),

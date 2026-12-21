@@ -79,6 +79,7 @@ impl InputSink for RecordingSink {
 /// A profile of server `id`; with an account, its shell gets an SFTP pane docked by itself.
 fn profile(id: &str, account: bool) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: format!("server {id}"),
         group: None,

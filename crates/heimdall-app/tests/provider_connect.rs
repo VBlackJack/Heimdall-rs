@@ -34,6 +34,7 @@ fn app(dir: &Path) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("a"),
         name: "Web server".to_owned(),
         group: None,
@@ -475,6 +476,7 @@ fn a_blank_vault_entry_name_written_in_the_file_is_the_name() {
     let profiles_file = dir.path().join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("a"),
         name: "Web server".to_owned(),
         group: None,

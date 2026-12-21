@@ -112,6 +112,7 @@ fn the_add_menu_opens_an_empty_form_and_typing_reaches_its_field() {
     let mut store =
         heimdall_core::store::ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
     store.merge([heimdall_core::profile::SshProfile {
+        certificate_path: None,
         id: heimdall_core::profile::ProfileId::new("saved"),
         name: "saved".to_owned(),
         group: None,
@@ -1439,6 +1440,7 @@ fn the_tunnel_port_card_shows_through_a_gateway_and_its_box_frees_the_field() {
 /// A gateway `id`, named as it is, at `host`, reached through `parent`.
 fn gateway(id: &str, host: &str, parent: Option<&str>) -> heimdall_core::profile::SshGateway {
     heimdall_core::profile::SshGateway {
+        certificate_path: None,
         id: heimdall_core::profile::ProfileId::new(id),
         name: id.to_owned(),
         host: host.to_owned(),

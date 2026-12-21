@@ -60,6 +60,7 @@ impl InputSink for Sink {
 
 fn profile(id: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: format!("server {id}"),
         group: None,

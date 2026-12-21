@@ -27,7 +27,8 @@ use heimdall_core::winrm::CommandError;
 use heimdall_net::proxy::{ProxyError, Refusal};
 use heimdall_ssh::known_hosts_import::Contradiction;
 use heimdall_ssh::{
-    AuthMethod, ConnectError, KeyFileError, KnownHostsError, ProxyFailure, PublicKey, fingerprint,
+    AuthMethod, CertificateFileProblem, ConnectError, KeyFileError, KnownHostsError, ProxyFailure,
+    PublicKey, fingerprint,
 };
 use heimdall_tls::ValidationIssue;
 
@@ -132,6 +133,39 @@ pub enum KeyProblem {
     WrongPassphrase,
     /// Unencrypted and still did not load.
     Invalid,
+}
+
+/// Why a user certificate file could not be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CertificateProblem {
+    /// Named by a relative path.
+    NotAbsolute,
+    /// Not there.
+    NotFound,
+    /// Not a regular file.
+    NotRegularFile,
+    /// Not readable.
+    Unreadable,
+    /// Larger than a certificate may be.
+    TooLarge,
+    /// Not an OpenSSH certificate.
+    NotACertificate,
+    /// Certifies another key than the profile's.
+    KeyMismatch,
+}
+
+impl From<CertificateFileProblem> for CertificateProblem {
+    fn from(problem: CertificateFileProblem) -> Self {
+        match problem {
+            CertificateFileProblem::NotAbsolute => Self::NotAbsolute,
+            CertificateFileProblem::NotFound => Self::NotFound,
+            CertificateFileProblem::NotRegularFile => Self::NotRegularFile,
+            CertificateFileProblem::Unreadable => Self::Unreadable,
+            CertificateFileProblem::TooLarge => Self::TooLarge,
+            CertificateFileProblem::NotACertificate => Self::NotACertificate,
+            CertificateFileProblem::KeyMismatch => Self::KeyMismatch,
+        }
+    }
 }
 
 /// Why a connection failed or ended.
@@ -282,6 +316,13 @@ pub enum UiError {
     KeyFile {
         /// What went wrong.
         problem: KeyProblem,
+        /// The file.
+        path: String,
+    },
+    /// The user certificate the profile names could not be used.
+    CertificateFile {
+        /// What went wrong.
+        problem: CertificateProblem,
         /// The file.
         path: String,
     },
@@ -505,6 +546,10 @@ impl From<ConnectError> for UiError {
             ConnectError::HostCertificateRefused => Self::HostCertificateRefused,
             ConnectError::KnownHosts(ref source) => source.into(),
             ConnectError::KeyFile(ref source) => source.into(),
+            ConnectError::CertificateFile { path, problem } => Self::CertificateFile {
+                problem: problem.into(),
+                path: path.display().to_string(),
+            },
             ConnectError::AuthenticationFailed {
                 tried,
                 agent_keys,
@@ -569,6 +614,21 @@ mod tests {
             UiError::AuthenticationFailed {
                 tried: Vec::new(),
                 agent_keys: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_certificate_file_that_cannot_be_used_says_why_and_which_file() {
+        let refused = heimdall_ssh::ConnectError::CertificateFile {
+            path: "/k/id-cert.pub".into(),
+            problem: heimdall_ssh::CertificateFileProblem::KeyMismatch,
+        };
+        assert_eq!(
+            UiError::from(refused),
+            UiError::CertificateFile {
+                problem: super::CertificateProblem::KeyMismatch,
+                path: "/k/id-cert.pub".to_owned(),
             }
         );
     }

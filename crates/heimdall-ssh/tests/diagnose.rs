@@ -316,3 +316,32 @@ async fn a_test_stopped_by_the_user_says_so() {
         [Outcome::Cancelled]
     );
 }
+
+#[tokio::test]
+async fn a_gateway_certificate_that_is_missing_fails_the_step_without_dialling() {
+    // Nothing listens there: had it been dialled, the step would say the network failed.
+    let (_held, port) = closed_port();
+    let dir = tempfile::tempdir().expect("dir");
+    let options = options_empty(dir.path());
+    KnownHosts::new(&options.known_hosts)
+        .learn(LOOPBACK, port, &host_public_key("host-ed25519"))
+        .expect("learn");
+    let key = dir.path().join("id");
+    std::fs::copy(common::client_key_path("ed25519-openssh"), &key).expect("copy key");
+    let mut gateway = profile(port, None);
+    gateway.key_path = Some(key);
+    gateway.certificate_path = Some(dir.path().join("missing.pub"));
+    let seen = outcomes(&[gateway], &[password(PASSWORD)], None, &options).await;
+    assert_eq!(seen, [(StepOf::Gateway(0), Outcome::Auth)]);
+}
+
+#[tokio::test]
+async fn a_gateway_certificate_without_a_key_is_ignored_by_the_step() {
+    let server = start(gateway_spec(vec![MethodKind::Password])).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let options = trusting(dir.path(), &[&server]);
+    let mut gateway = profile(server.port, None);
+    gateway.certificate_path = Some(dir.path().join("missing.pub"));
+    let seen = outcomes(&[gateway], &[password(PASSWORD)], None, &options).await;
+    assert_eq!(seen, [(StepOf::Gateway(0), Outcome::Passed)]);
+}

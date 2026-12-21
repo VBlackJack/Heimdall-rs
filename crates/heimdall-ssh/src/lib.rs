@@ -53,7 +53,9 @@ mod xauthority;
 
 pub use agent::{AgentSurvey, survey as survey_agents};
 pub use certificate::{
-    Assessment as CertificateAssessment, Status as CertificateStatus, assess as assess_certificate,
+    Assessment as CertificateAssessment, FileProblem as CertificateFileProblem,
+    Inspection as CertificateInspection, Status as CertificateStatus, assess as assess_certificate,
+    inspect as inspect_certificate,
 };
 pub use client::{
     Routed, at_gateway, connect, establish, establish_via, establish_via_keeping_gateway,

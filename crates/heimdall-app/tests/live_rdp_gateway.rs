@@ -92,6 +92,7 @@ fn request(
         // Compressing as the profile asks, so the lab's xrdp is read through MPPC.
         builtin_compression: true,
         route: vec![SshProfile {
+            certificate_path: None,
             id: ProfileId::new("gw"),
             name: "gw".to_owned(),
             group: None,

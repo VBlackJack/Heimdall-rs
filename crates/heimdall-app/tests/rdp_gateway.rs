@@ -74,6 +74,7 @@ fn app(dir: &Path, gateway: Option<&str>, gateways: Vec<SshGateway>) -> App {
 
 fn bastion() -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: ProfileId::new("bastion"),
         name: "Bastion".to_owned(),
         host: "bastion.example.org".to_owned(),

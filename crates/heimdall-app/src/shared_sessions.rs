@@ -1147,6 +1147,7 @@ fn shared_gateway(
         username.unwrap_or_default(),
     ));
     Some(SshGateway {
+        certificate_path: None,
         id,
         name: name.and_then(clean).unwrap_or(host).to_owned(),
         host: host.to_owned(),
@@ -1246,6 +1247,7 @@ fn ssh_profile(
     steps: Vec<PostConnectStep>,
 ) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: id.clone(),
         name: name.to_owned(),
         group: None,

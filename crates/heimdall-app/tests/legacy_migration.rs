@@ -239,6 +239,7 @@ fn accepted_the_profiles_and_settings_are_imported_without_any_secret_and_report
     // A gateway of this computer's under the identifier the legacy one uses.
     let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("gw-1"),
         name: "Mine".to_owned(),
         host: "mine.lab".to_owned(),

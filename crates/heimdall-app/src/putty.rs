@@ -391,6 +391,7 @@ mod tests {
 
     fn profile() -> SshProfile {
         SshProfile {
+            certificate_path: None,
             id: ProfileId::new("web"),
             name: "Web".to_owned(),
             group: None,

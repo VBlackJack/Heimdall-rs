@@ -85,6 +85,7 @@ async fn idle_client() -> RemoteSession {
 /// The profile `a`, pointing at `host`.
 fn profile_at(host: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new("a"),
         name: "server a".to_owned(),
         group: None,

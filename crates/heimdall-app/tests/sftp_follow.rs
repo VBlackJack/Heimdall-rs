@@ -76,6 +76,7 @@ fn app(dir: &Path, ftp_port: u16) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("a"),
         name: "server a".to_owned(),
         group: None,

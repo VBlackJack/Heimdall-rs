@@ -192,8 +192,23 @@ async fn gateway(
         Ok(false) => return Err(Outcome::TrustRequired),
         Err(_) => return Err(Outcome::Unavailable),
     }
+    // A certificate that cannot be used is a sign-in that cannot go on, as for a key.
+    let Ok(certificate) = crate::certificate::preflight(
+        profile.key_path.as_deref(),
+        profile.certificate_path.as_deref(),
+    ) else {
+        return Err(Outcome::Auth);
+    };
     let prompter = Answering::new(given);
-    let connecting = hop(profile, carrier, options, &prompter, cancel, Pinning::Leave);
+    let connecting = hop(
+        profile,
+        certificate.as_ref(),
+        carrier,
+        options,
+        &prompter,
+        cancel,
+        Pinning::Leave,
+    );
     let result = tokio::select! {
         biased;
         () = cancel.cancelled() => return Err(Outcome::Cancelled),
@@ -224,7 +239,9 @@ fn outcome(error: &ConnectError, declined: Option<Declined>, stopped: bool) -> O
         }
         ConnectError::Timeout => Outcome::Timeout,
         ConnectError::Network(_) | ConnectError::JumpRefused { .. } => Outcome::Network,
-        ConnectError::AuthenticationFailed { .. } | ConnectError::KeyFile(_) => Outcome::Auth,
+        ConnectError::AuthenticationFailed { .. }
+        | ConnectError::KeyFile(_)
+        | ConnectError::CertificateFile { .. } => Outcome::Auth,
         _ => Outcome::Unavailable,
     }
 }
@@ -303,6 +320,15 @@ impl Prompter for Answering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_certificate_that_cannot_be_used_is_a_sign_in_that_cannot_go_on() {
+        let error = ConnectError::CertificateFile {
+            path: "/c/x.pub".into(),
+            problem: crate::certificate::FileProblem::NotFound,
+        };
+        assert_eq!(outcome(&error, None, false), Outcome::Auth);
+    }
 
     #[test]
     fn a_declined_question_is_told_apart_from_a_stop() {

@@ -1207,6 +1207,7 @@ fn a_tool_opens_on_the_selected_host_or_the_palette_argument_named_after_it() {
     let mut store =
         heimdall_core::store::ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("web"),
         name: "web".to_owned(),
         group: None,

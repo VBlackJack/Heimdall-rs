@@ -550,6 +550,9 @@ pub struct ProfileDraft {
     pub username: String,
     /// Key file.
     pub key_path: String,
+    /// The user certificate of the profile being edited, which the form does not show yet:
+    /// kept as it is, so that saving the form never drops it.
+    pub certificate_path: Option<PathBuf>,
     /// The SSH gateway of the profile being edited, which the form does not show: kept as it
     /// is, so that saving the form never drops it.
     pub gateway: Option<ProfileId>,
@@ -813,6 +816,7 @@ impl ProfileDraft {
                 .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
+            certificate_path: profile.certificate_path.clone(),
             gateway: profile.gateway.clone(),
             vault_entry: profile.vault_entry.clone().unwrap_or_default(),
             proxy: ProxyDraft::of(&profile.proxy),
@@ -1948,6 +1952,7 @@ impl ProfileDraft {
         let optional = |text: &str| (!text.is_empty()).then(|| text.to_owned());
         Ok(match self.protocol {
             DraftProtocol::Ssh | DraftProtocol::Sftp => DraftProfile::Ssh(SshProfile {
+                certificate_path: self.certificate_path.clone(),
                 id,
                 name,
                 group,
@@ -2287,6 +2292,7 @@ impl ProfileDraft {
         }
         let optional = |text: &str| (!text.is_empty()).then(|| text.to_owned());
         Ok(SshProfile {
+            certificate_path: self.certificate_path.clone(),
             id,
             name: name.to_owned(),
             group: optional(group),
@@ -2443,6 +2449,16 @@ mod tests {
     }
 
     #[test]
+    fn a_certificate_the_form_does_not_show_is_kept_when_the_profile_is_saved() {
+        let mut profile = draft("host", "").to_profile(id()).expect("valid");
+        profile.key_path = Some(PathBuf::from("/k/id"));
+        profile.certificate_path = Some(PathBuf::from("/k/id-cert.pub"));
+        let form = ProfileDraft::from_profile(&profile);
+        assert_eq!(form.certificate_path, profile.certificate_path);
+        assert_eq!(form.to_profile(id()), Ok(profile));
+    }
+
+    #[test]
     fn empty_optional_fields_are_absent_and_the_port_defaults() {
         let profile = draft("host", "").to_profile(id()).expect("valid");
         assert_eq!(profile.port, DEFAULT_SSH_PORT);
@@ -2492,6 +2508,7 @@ mod tests {
         let first = new_id(&[]);
         assert!(first.as_str().starts_with(ID_PREFIX));
         let taken = SshProfile {
+            certificate_path: None,
             id: first.clone(),
             name: "a".to_owned(),
             group: None,

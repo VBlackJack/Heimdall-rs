@@ -961,6 +961,7 @@ fn the_default_ssh_mode_is_chosen_found_reset_and_applied_to_all_once_asked() {
     let dir = tempfile::tempdir().expect("dir");
     let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("web"),
         name: "web".to_owned(),
         group: None,

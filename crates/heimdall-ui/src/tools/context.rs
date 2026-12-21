@@ -684,6 +684,7 @@ mod tests {
         let mut store = heimdall_core::store::ProfileStore::open(dir.path().join("profiles.toml"))
             .expect("store");
         let ssh = |id: &str, host: &str| SshProfile {
+            certificate_path: None,
             id: ProfileId::new(id),
             name: id.to_owned(),
             group: None,
@@ -736,6 +737,7 @@ mod tests {
         let mut store = heimdall_core::store::ProfileStore::open(dir.path().join("profiles.toml"))
             .expect("store");
         let ssh = |id: &str, host: &str, remote_os: RemoteOs| SshProfile {
+            certificate_path: None,
             id: ProfileId::new(id),
             name: id.to_owned(),
             group: None,

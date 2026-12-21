@@ -42,6 +42,7 @@ const HOST_KEY: &str = include_str!("../../heimdall-ssh/tests/fixtures/hostkeys/
 
 fn profile(id: &str, host: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: format!("server {id}"),
         group: None,

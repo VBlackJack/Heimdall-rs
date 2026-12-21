@@ -41,6 +41,7 @@ fn proxy(host: &str) -> ProxySettings {
 
 fn server(id: &str, gateway: Option<&str>, proxy: ProxySettings) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_owned(),
         group: None,
@@ -68,6 +69,7 @@ fn server(id: &str, gateway: Option<&str>, proxy: ProxySettings) -> SshProfile {
 
 fn gateway(id: &str, parent: Option<&str>, proxy: ProxySettings) -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_uppercase(),
         host: format!("{id}.lab"),

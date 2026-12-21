@@ -51,6 +51,9 @@ pub struct GatewayDraft {
     pub username: String,
     /// Private key file.
     pub key_path: String,
+    /// The user certificate of the gateway being edited, which the dialog does not show yet:
+    /// kept as it is, so that saving the dialog never drops it.
+    pub certificate_path: Option<PathBuf>,
     /// The gateway this one is reached through.
     pub parent: Option<ProfileId>,
     /// The outbound proxy this gateway is reached through, as typed.
@@ -121,6 +124,7 @@ impl Default for GatewayDraft {
             port: DEFAULT_SSH_PORT.to_string(),
             username: String::new(),
             key_path: String::new(),
+            certificate_path: None,
             parent: None,
             proxy: ProxyDraft::default(),
             password_saved: false,
@@ -149,6 +153,7 @@ impl GatewayDraft {
                 .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
+            certificate_path: gateway.certificate_path.clone(),
             parent: gateway.parent.clone(),
             proxy: ProxyDraft::of(&gateway.proxy),
             ..Self::default()
@@ -307,6 +312,7 @@ impl GatewayDraft {
         // Reached through itself is no route; a longer loop is refused on save.
         let parent = self.parent.clone().filter(|parent| *parent != id);
         Ok(SshGateway {
+            certificate_path: self.certificate_path.clone(),
             id,
             name: name.to_owned(),
             host,
@@ -357,6 +363,18 @@ mod tests {
             GatewayDraft::from_gateway(&parented).to_gateway(ProfileId::new("g")),
             Ok(parented)
         );
+    }
+
+    #[test]
+    fn a_certificate_the_dialog_does_not_show_is_kept_when_the_gateway_is_saved() {
+        let gateway = SshGateway {
+            key_path: Some(PathBuf::from("/k")),
+            certificate_path: Some(PathBuf::from("/k-cert.pub")),
+            ..draft().to_gateway(ProfileId::new("g")).expect("valid")
+        };
+        let form = GatewayDraft::from_gateway(&gateway);
+        assert_eq!(form.certificate_path, gateway.certificate_path);
+        assert_eq!(form.to_gateway(ProfileId::new("g")), Ok(gateway));
     }
 
     #[test]

@@ -44,6 +44,7 @@ const HOSTS_TO_LEARN: usize = 2;
 
 fn hop(host: &str, port: u16, user: &str, key: PathBuf) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(host),
         name: host.to_owned(),
         group: None,

@@ -36,6 +36,7 @@ use tokio::sync::mpsc;
 
 fn ssh(id: &str, host: &str, user: Option<&str>, remote_os: RemoteOs) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_owned(),
         group: None,
