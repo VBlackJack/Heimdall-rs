@@ -304,6 +304,18 @@ fn a_click_on_the_session_shown_brings_its_page_back_over_another_one() {
 }
 
 #[test]
+fn a_click_that_changes_the_tab_shown_brings_the_tab_page_back_over_another_one() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut shell, a, _) = shell_with_two_tabs(dir.path(), true);
+    let _ = shell.update(Message::Navigate(Destination::Tunnels));
+    assert_eq!(shell.destination(), Destination::Tunnels);
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    let _ = shell.update(Message::TreeDragEnd);
+    assert_eq!(active(&shell), Some(a), "the tab of the session is shown");
+    assert_eq!(shell.destination(), Destination::Sessions, "on its page");
+}
+
+#[test]
 fn the_tree_keeps_the_keyboard_after_a_click_that_shows_a_tab() {
     let dir = tempfile::tempdir().expect("dir");
     let (mut shell, a, _) = shell_with_two_tabs(dir.path(), true);
