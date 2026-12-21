@@ -695,3 +695,67 @@ fn why_no_certificate_was_trusted_stays_with_the_gateway_key_asked_about_for_mst
         app.notice()
     );
 }
+
+#[test]
+fn a_launch_given_up_is_cancelled_and_one_already_launched_is_left() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, request) = open_routed(&mut app);
+    app.update(Message::CancelExternalLaunch(ProfileId::new("far")));
+    assert!(request.cancel.is_cancelled());
+    app.update(Message::MstscRoute {
+        id,
+        event: MstscRouteEvent::Launched(Ok(())),
+    });
+    assert_eq!(app.notice(), None, "its late answer is ignored");
+
+    let (id, request) = open_routed(&mut app);
+    app.update(Message::MstscRoute {
+        id,
+        event: MstscRouteEvent::Launched(Ok(())),
+    });
+    let (_, second) = open_routed(&mut app);
+    assert!(
+        !request.cancel.is_cancelled(),
+        "Remote Desktop Connection keeps its forward"
+    );
+    let (_, third) = open_routed(&mut app);
+    assert!(
+        second.cancel.is_cancelled() && !third.cancel.is_cancelled(),
+        "a new launch replaces the one on its way"
+    );
+}
+
+#[tokio::test]
+async fn a_route_waiting_for_the_startup_merge_is_cancelled() {
+    let lab = lab().await;
+    let dir = tempfile::tempdir().expect("dir");
+    let (start, handed, _exit) = starter();
+    let cancel = CancellationToken::new();
+    let mut request = lab_request(&lab, dir.path(), cancel.clone());
+    let (gate, release) = heimdall_ssh::StartupGate::closed();
+    request.ssh.startup_gate = gate;
+    let mut events = Box::pin(mstsc_route_events(
+        request,
+        AnswerRegistry::default(),
+        start,
+    ));
+    let waiting = tokio::time::timeout(std::time::Duration::from_millis(200), events.next()).await;
+    assert!(waiting.is_err(), "waiting for the merge: {waiting:?}");
+    cancel.cancel();
+    let ended = tokio::time::timeout(ssh::STEP_TIMEOUT, events.next())
+        .await
+        .expect("cancelled in time");
+    assert!(
+        matches!(
+            ended,
+            Some(MstscRouteEvent::Route(ConnectionEvent::Failed(
+                UiError::Cancelled
+            )))
+        ),
+        "{ended:?}"
+    );
+    assert!(events.next().await.is_none());
+    assert!(handed.try_recv().is_err(), "nothing started");
+    drop(release);
+}

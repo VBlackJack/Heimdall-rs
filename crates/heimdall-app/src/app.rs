@@ -435,11 +435,17 @@ pub enum Message {
     },
     /// The host key of an SSH profile to open in `PuTTY` was probed.
     PuttyHostKey {
+        /// The probe answering, from [`Effect::ProbePuttyHostKey`]; one no longer wanted
+        /// launches nothing.
+        id: crate::putty::PuttyProbeId,
         /// The profile, as it was to open.
         profile: Box<SshProfile>,
         /// What the probe found.
         probe: crate::putty::HostKeyProbe,
     },
+    /// Give up the launches of this profile in `PuTTY` or Remote Desktop Connection that
+    /// have not started their program yet.
+    CancelExternalLaunch(ProfileId),
     /// `PuTTY` was started for an SSH profile, or why not.
     PuttyLaunched {
         /// The profile's name.
@@ -1099,6 +1105,7 @@ impl fmt::Debug for Message {
             }
             Self::MstscRoute { id, .. } => write!(f, "MstscRoute({})", id.value()),
             Self::PuttyHostKey { profile, .. } => write!(f, "PuttyHostKey({})", profile.id),
+            Self::CancelExternalLaunch(id) => write!(f, "CancelExternalLaunch({id})"),
             Self::PuttyLaunched { result, .. } => {
                 write!(f, "PuttyLaunched({})", result.is_ok())
             }
@@ -1696,6 +1703,10 @@ pub enum Effect {
     /// Probe an SSH profile's host key before it opens in `PuTTY`, off the UI thread;
     /// answered with [`Message::PuttyHostKey`].
     ProbePuttyHostKey {
+        /// Given back with the answer.
+        id: crate::putty::PuttyProbeId,
+        /// Fires when the launch is no longer wanted.
+        cancel: CancellationToken,
         /// The profile.
         profile: Box<SshProfile>,
         /// What every SSH connection shares, `known_hosts` among it.
@@ -3804,6 +3815,8 @@ pub struct App {
     pending_tunnel_key: Option<tunnels::PendingTunnelKey>,
     /// Launches of `PuTTY` through gateways, until their forwards are released.
     putty_routes: Vec<putty_launch::PuttyRoute>,
+    /// The probes of host keys waiting to launch `PuTTY`.
+    putty_probes: putty_launch::PuttyProbes,
     /// The identifier of the next launch of `PuTTY` through a gateway.
     next_putty_route: crate::putty_driver::PuttyRouteId,
     /// Launches of Remote Desktop Connection through gateways, until their forwards are
@@ -4022,6 +4035,7 @@ impl App {
             next_masked_copy: 0,
             pending_tunnel_key: None,
             putty_routes: Vec::new(),
+            putty_probes: putty_launch::PuttyProbes::default(),
             next_putty_route: crate::putty_driver::PuttyRouteId::default(),
             mstsc_routes: mstsc_launch::MstscRoutes::default(),
             selected_profile: None,
@@ -4173,6 +4187,7 @@ impl App {
             self.stop_share();
             self.recently_closed.clear();
             self.close_session_logs();
+            self.cancel_external_launches(None);
             self.release_putty_routes();
             self.release_mstsc_routes();
         }
@@ -4216,6 +4231,7 @@ impl App {
             | Message::RdpExternalLaunched { .. }
             | Message::MstscRoute { .. }
             | Message::PuttyHostKey { .. }
+            | Message::CancelExternalLaunch(_)
             | Message::PuttyLaunched { .. }
             | Message::PuttyRoute { .. }
             | Message::ReconnectTab(_)
@@ -4649,7 +4665,11 @@ impl App {
                 result,
             } => self.rdp_external_launched(name, gateway, result),
             Message::MstscRoute { id, event } => self.mstsc_route_event(id, event),
-            Message::PuttyHostKey { profile, probe } => self.putty_host_key(*profile, probe),
+            Message::PuttyHostKey { id, profile, probe } => self.putty_probed(id, *profile, probe),
+            Message::CancelExternalLaunch(id) => {
+                self.cancel_external_launches(Some(&id));
+                Vec::new()
+            }
             Message::PuttyLaunched { name, result } => self.putty_launched(name, result),
             Message::PuttyRoute { id, event } => self.putty_route_event(id, event),
             Message::ReconnectTab(tab) => self.reconnect_tab(tab),

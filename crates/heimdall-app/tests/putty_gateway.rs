@@ -343,3 +343,37 @@ async fn an_unknown_gateway_key_is_asked_about_before_anything_goes_onward() {
     );
     assert!(handed.try_recv().is_err(), "PuTTY never started");
 }
+
+#[tokio::test]
+async fn a_route_waiting_for_the_startup_merge_is_cancelled() {
+    let lab = lab().await;
+    let dir = tempfile::tempdir().expect("dir");
+    let (start, handed, _exit) = starter();
+    let cancel = CancellationToken::new();
+    let mut request = request(&lab, options(dir.path(), &lab, true), cancel.clone());
+    let (gate, release) = heimdall_ssh::StartupGate::closed();
+    request.ssh.startup_gate = gate;
+    let mut events = Box::pin(putty_route_events(
+        request,
+        AnswerRegistry::default(),
+        start,
+    ));
+    let waiting = tokio::time::timeout(std::time::Duration::from_millis(200), events.next()).await;
+    assert!(waiting.is_err(), "waiting for the merge: {waiting:?}");
+    cancel.cancel();
+    let ended = tokio::time::timeout(ssh::STEP_TIMEOUT, events.next())
+        .await
+        .expect("cancelled in time");
+    assert!(
+        matches!(
+            ended,
+            Some(PuttyRouteEvent::Route(ConnectionEvent::Failed(
+                heimdall_app::UiError::Cancelled
+            )))
+        ),
+        "{ended:?}"
+    );
+    assert!(events.next().await.is_none());
+    assert!(handed.try_recv().is_err(), "nothing started");
+    drop(release);
+}

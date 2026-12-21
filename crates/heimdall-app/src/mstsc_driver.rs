@@ -38,6 +38,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::driver::{AnswerRegistry, ChannelPrompter, report_failure};
 use crate::event::ConnectionEvent;
+use crate::putty_driver::start_unless_cancelled;
 use crate::rdp_external::{self, ExternalRefusal, Running};
 
 /// Events held while the application reads them: a launch reports a handful.
@@ -180,9 +181,13 @@ async fn run<S>(
         log::info!("Using OS-assigned tunnel port: {address} for {target}");
     }
     let content = rdp_external::rdp_file_through(&profile, address, default_size);
-    let outcome = tokio::task::spawn_blocking(move || starter(&content))
-        .await
-        .unwrap_or_else(|error| Err(ExternalRefusal::NotStarted(error.to_string())));
+    let Some(started) = start_unless_cancelled(cancel.clone(), move || starter(&content)).await
+    else {
+        log::info!("the Remote Desktop Connection to {target} was cancelled before it started");
+        return;
+    };
+    let outcome =
+        started.unwrap_or_else(|error| Err(ExternalRefusal::NotStarted(error.to_string())));
     let running = match outcome {
         Ok(running) => running,
         Err(refusal) => {

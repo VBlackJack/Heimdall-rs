@@ -48,6 +48,8 @@ pub(super) struct MstscRoute {
     cancel: CancellationToken,
     /// The gateways whose saved password this attempt gave.
     answered: Vec<ProfileId>,
+    /// Remote Desktop Connection started: a cancelled launch leaves its forward.
+    launched: bool,
 }
 
 /// The launches of Remote Desktop Connection through gateways, until their forwards are
@@ -137,6 +139,8 @@ impl App {
             )));
             return Vec::new();
         };
+        // A new launch of a session replaces one still on its way.
+        self.cancel_external_launches(Some(&profile.id));
         let id = self.mstsc_routes.next;
         self.mstsc_routes.next = id.next();
         let cancel = CancellationToken::new();
@@ -155,6 +159,7 @@ impl App {
             gateway_name,
             cancel,
             answered: Vec::new(),
+            launched: false,
         });
         vec![Effect::OpenMstscRoute {
             id,
@@ -229,6 +234,8 @@ impl App {
                 let (name, gateway) = (run.profile.name.clone(), run.gateway_name.clone());
                 if result.is_err() {
                     self.mstsc_routes.runs.remove(index);
+                } else {
+                    self.mstsc_routes.runs[index].launched = true;
                 }
                 self.tell(match result {
                     Ok(()) => Notice::RdpExternalLaunchedThrough { name, gateway },
@@ -241,6 +248,18 @@ impl App {
                 Vec::new()
             }
         }
+    }
+
+    /// Cancels the routes of `profile`, or all of them, that have not started Remote
+    /// Desktop Connection.
+    pub(super) fn cancel_mstsc_launches(&mut self, profile: Option<&ProfileId>) {
+        self.mstsc_routes.runs.retain(|run| {
+            let gone = !run.launched && profile.is_none_or(|profile| *profile == run.profile.id);
+            if gone {
+                run.cancel.cancel();
+            }
+            !gone
+        });
     }
 
     /// Releases every forward of Remote Desktop Connection through a gateway, as the

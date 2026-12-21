@@ -5706,10 +5706,17 @@ impl Shell {
                 });
                 Message::App(AppMessage::ElevatedLaunched { tab, outcome })
             }),
-            Effect::ProbePuttyHostKey { profile, options } => Task::future(async move {
+            Effect::ProbePuttyHostKey {
+                id,
+                cancel,
+                profile,
+                options,
+            } => Task::future(async move {
                 let profile = *profile;
-                let probe = heimdall_app::putty::probe_host_key(profile.clone(), *options).await;
+                let probe =
+                    heimdall_app::putty::probe_host_key(profile.clone(), *options, cancel).await;
                 Message::App(AppMessage::PuttyHostKey {
+                    id,
                     profile: Box::new(profile),
                     probe,
                 })

@@ -184,9 +184,12 @@ async fn run<S>(
     };
     let address = forward.address();
     let launch = PuttyLaunch { host_key, ..launch }.through(address);
-    let outcome = tokio::task::spawn_blocking(move || starter(&launch))
-        .await
-        .unwrap_or_else(|error| Err(PuttyRefusal::NotStarted(error.to_string())));
+    let Some(started) = start_unless_cancelled(cancel.clone(), move || starter(&launch)).await
+    else {
+        log::info!("the PuTTY launch to {target} was cancelled before it started");
+        return;
+    };
+    let outcome = started.unwrap_or_else(|error| Err(PuttyRefusal::NotStarted(error.to_string())));
     let running = match outcome {
         Ok(running) => running,
         Err(refusal) => {
@@ -208,4 +211,30 @@ async fn run<S>(
     drop(gateway);
     log::info!("the PuTTY forward to {target} at {address} is released");
     let _ = events.send(PuttyRouteEvent::Released).await;
+}
+
+/// Runs `start`, which starts a program, off the async threads: `None`, and nothing run,
+/// when `cancel` fired first. It is checked there, just before the program starts.
+pub(crate) async fn start_unless_cancelled<T: Send + 'static>(
+    cancel: CancellationToken,
+    start: impl FnOnce() -> T + Send + 'static,
+) -> Option<Result<T, tokio::task::JoinError>> {
+    tokio::task::spawn_blocking(move || (!cancel.is_cancelled()).then(start))
+        .await
+        .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_cancelled_launch_starts_nothing() {
+        let cancel = CancellationToken::new();
+        let started = start_unless_cancelled(cancel.clone(), || "started").await;
+        assert!(matches!(started, Some(Ok("started"))), "{started:?}");
+        cancel.cancel();
+        let started = start_unless_cancelled(cancel, || "started").await;
+        assert!(started.is_none(), "{started:?}");
+    }
 }

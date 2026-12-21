@@ -350,10 +350,31 @@ fn prepare(launch: &PuttyLaunch) -> Result<(Command, Option<X11Outcome>, String)
     Ok((command(&program, launch, forwarded), x11, target))
 }
 
+/// One probe of a host key before a launch, so that only the launch still wanted starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PuttyProbeId(u64);
+
+impl PuttyProbeId {
+    /// The first probe.
+    pub(crate) const fn first() -> Self {
+        Self(0)
+    }
+
+    /// The probe after this one.
+    pub(crate) const fn next(self) -> Self {
+        Self(self.0 + 1)
+    }
+}
+
 /// Probes `profile`'s server for its host key, checked against the application's own
-/// `known_hosts`, with `options`; nobody signs in.
-pub async fn probe_host_key(profile: SshProfile, options: ConnectOptions) -> HostKeyProbe {
-    let probed = trusted_host_key(&profile, &options, &CancellationToken::new()).await;
+/// `known_hosts`, with `options`; nobody signs in. `cancel` ends it, the wait for the
+/// startup merge of the revocations included.
+pub async fn probe_host_key(
+    profile: SshProfile,
+    options: ConnectOptions,
+    cancel: CancellationToken,
+) -> HostKeyProbe {
+    let probed = trusted_host_key(&profile, &options, &cancel).await;
     host_key_probe(&profile, probed)
 }
 
