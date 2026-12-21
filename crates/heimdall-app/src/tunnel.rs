@@ -75,6 +75,7 @@ pub fn reconnect_retryable(error: &UiError) -> bool {
         UiError::HostKeyChanged { .. }
         | UiError::HostKeyAlgorithmMismatch { .. }
         | UiError::HostCertificateRefused
+        | UiError::HostKeyRevoked { .. }
         | UiError::PinnedCertificateInvalid { .. }
         | UiError::KnownHosts { .. }
         | UiError::AuthenticationFailed { .. }

@@ -286,7 +286,9 @@ async fn run(
     // over it, last as long as the session: they go when this attempt returns.
     let (session, _forwards, _gateway, weak) = match result {
         Ok(opened) => opened,
-        Err(ConnectError::UnknownHostKey { host, port, key }) => {
+        Err(ConnectError::UnknownHostKey {
+            host, port, key, ..
+        }) => {
             let fingerprint = fingerprint(&key);
             log::info!("{target} presented an unknown host key {fingerprint}");
             let _ = events
@@ -502,7 +504,10 @@ pub(crate) async fn report_failure_for(
     target: &str,
     hops: Vec<HopCertificate>,
 ) {
-    if let ConnectError::UnknownHostKey { host, port, key } = error {
+    if let ConnectError::UnknownHostKey {
+        host, port, key, ..
+    } = error
+    {
         let fingerprint = fingerprint(&key);
         log::info!("{target} presented an unknown host key {fingerprint}");
         let _ = events
