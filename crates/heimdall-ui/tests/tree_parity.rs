@@ -517,6 +517,9 @@ fn a_sessions_menu_moves_it_up_or_down_and_greys_the_entry_at_an_edge() {
     );
 }
 
+/// How far under the last row the tree's empty area is clicked.
+const BELOW_THE_ROWS: f32 = 120.0;
+
 #[test]
 fn the_tree_area_menu_offers_the_top_level_sort_only_where_a_folder_was_placed() {
     let dir = tempfile::tempdir().expect("dir");
@@ -530,6 +533,24 @@ fn the_tree_area_menu_offers_the_top_level_sort_only_where_a_folder_was_placed()
     core.update(AppMessage::ConfirmDialog);
     let mut shell = Shell::with_app(core);
     let label = "Sort top-level folders A to Z";
+    {
+        // A right click beside the rows, under the last one, is the tree area's menu.
+        let mut ui = simulator(&shell);
+        let last = ui.find("server c").expect("the last row").bounds().center();
+        ui.point_at(iced::Point::new(last.x, last.y + BELOW_THE_ROWS));
+        ui.simulate([
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                iced::mouse::Button::Right,
+            )),
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                iced::mouse::Button::Right,
+            )),
+        ]);
+        assert!(
+            ui.into_messages()
+                .any(|message| matches!(message, Message::OpenTreeMenu(TreeMenu::TreeArea)))
+        );
+    }
     let _ = shell.update(Message::OpenTreeMenu(TreeMenu::TreeArea));
     assert!(simulator(&shell).find(label).is_err(), "nothing arranged");
     let _ = shell.update(Message::CloseTreeMenu);
