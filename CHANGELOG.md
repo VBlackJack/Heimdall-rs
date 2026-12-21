@@ -28,6 +28,9 @@ work can be followed. It is not usable yet and no official release is published.
   The profile form and the gateway dialog edit the path and show a chip saying what the
   certificate is worth; a certificate about to expire or not offered is told after a
   connection, and with the principals it does not name after a refused sign-in.
+- SSH agent key per session: a profile or gateway can be limited to one key of the SSH agents;
+  a key that is not loaded refuses the connection, and no other agent key is offered in its
+  place.
 - SSH security keys (FIDO/U2F): a key held on a security key signs in through an SSH agent,
   with a fourth agent key offered when the first security key lies beyond the third. An agent
   that does not sign ends the attempt with a message after 60 s for a security key's touch (the
