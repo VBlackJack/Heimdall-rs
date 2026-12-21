@@ -1053,7 +1053,12 @@ mod tests {
     fn a_line_longer_than_the_limit_is_refused_and_a_crlf_or_indented_line_is_read() {
         let dir = tempfile::tempdir().expect("dir");
         let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
-        let long = format!("@revoked web.lab ssh-ed25519 {}\n", "A".repeat(MAX_LINE));
+        // A sound line, made too long by its comment alone.
+        let long = format!(
+            "@revoked web.lab {} {}\n",
+            key_text(ED25519),
+            "c".repeat(MAX_LINE)
+        );
         let done = merged(&policy, &long);
         assert_eq!((done.refused, done.added), (1, 0));
         assert!(!policy.path().exists());
