@@ -794,3 +794,26 @@ fn a_direct_launch_given_up_while_it_is_prepared_starts_nothing() {
     app.update(Message::CancelExternalLaunch(ProfileId::new("other")));
     assert!(kept.start());
 }
+
+#[test]
+fn a_quiet_merge_takes_down_the_waiting_notice_and_no_other() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let effects = app.merge_revocations_from(Some(dir.path().join("known_hosts_user")));
+    app.update(web());
+    assert_eq!(app.notice(), Some(&Notice::StartupStillReading));
+    app.update(Message::RevocationsMerged(Box::default()));
+    assert_eq!(app.notice(), None);
+    drop(effects);
+
+    let (id, profile) = open(&mut app, dir.path());
+    app.update(Message::PuttyHostKey {
+        id,
+        profile: Box::new(profile),
+        probe: HostKeyProbe::Failed(UiError::Cancelled),
+    });
+    let said = app.notice().cloned();
+    assert!(matches!(said, Some(Notice::PuttyRefused(_))), "{said:?}");
+    app.update(Message::RevocationsMerged(Box::default()));
+    assert_eq!(app.notice().cloned(), said, "another notice is kept");
+}

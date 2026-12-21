@@ -91,19 +91,21 @@ fn request(lab: &Lab, options: ConnectOptions, cancel: CancellationToken) -> Put
 /// A starter that hands the launch it was given to the test, and a `PuTTY` that exits when
 /// the test says so.
 fn starter() -> (
-    impl FnOnce(&PuttyLaunch) -> Result<Running, PuttyRefusal> + Send + 'static,
+    impl FnOnce(&PuttyLaunch, &LaunchState) -> Option<Result<Running, PuttyRefusal>> + Send + 'static,
     std_mpsc::Receiver<PuttyLaunch>,
     oneshot::Sender<()>,
 ) {
     let (hand, handed) = std_mpsc::channel();
     let (exit, exited) = oneshot::channel::<()>();
-    let start = move |launch: &PuttyLaunch| {
-        hand.send(launch.clone()).expect("the test listens");
-        Ok(Running {
-            started: PuttyStarted { x11: None },
-            exited: Box::pin(async move {
-                let _ = exited.await;
-            }),
+    let start = move |launch: &PuttyLaunch, state: &LaunchState| {
+        state.start().then(|| {
+            hand.send(launch.clone()).expect("the test listens");
+            Ok(Running {
+                started: PuttyStarted { x11: None },
+                exited: Box::pin(async move {
+                    let _ = exited.await;
+                }),
+            })
         })
     };
     (start, handed, exit)
@@ -454,19 +456,21 @@ async fn a_launch_given_up_while_putty_starts_keeps_its_forward() {
     let token = cancel.clone();
     let (hand, handed) = std_mpsc::channel::<PuttyLaunch>();
     let (_exit, exited) = oneshot::channel::<()>();
-    let start = move |launch: &PuttyLaunch| -> Result<Running, PuttyRefusal> {
-        // What the application does when the launch is given up now.
-        if state.give_up() {
-            token.cancel();
-        }
-        hand.send(launch.clone()).expect("the test listens");
-        Ok(Running {
-            started: PuttyStarted { x11: None },
-            exited: Box::pin(async move {
-                let _ = exited.await;
-            }),
-        })
-    };
+    let start =
+        move |launch: &PuttyLaunch, claim: &LaunchState| -> Option<Result<Running, PuttyRefusal>> {
+            assert!(claim.start(), "PuTTY starts");
+            // What the application does when the launch is given up now.
+            if state.give_up() {
+                token.cancel();
+            }
+            hand.send(launch.clone()).expect("the test listens");
+            Some(Ok(Running {
+                started: PuttyStarted { x11: None },
+                exited: Box::pin(async move {
+                    let _ = exited.await;
+                }),
+            }))
+        };
     let mut events = Box::pin(putty_route_events(request, registry.clone(), start));
     let launched = next(&mut events, &registry, ssh::PASSWORD).await;
     assert!(
@@ -479,4 +483,41 @@ async fn a_launch_given_up_while_putty_starts_keeps_its_forward() {
     tokio::net::TcpStream::connect((ssh::LOOPBACK, port))
         .await
         .expect("still listening");
+}
+
+#[tokio::test]
+async fn a_launch_given_up_while_putty_is_prepared_starts_nothing_and_releases_the_forward() {
+    let lab = lab().await;
+    let dir = tempfile::tempdir().expect("dir");
+    let registry = AnswerRegistry::default();
+    let request = request(
+        &lab,
+        options(dir.path(), &lab, true),
+        CancellationToken::new(),
+    );
+    let state = request.state.clone();
+    let (hand, handed) = std_mpsc::channel::<(u16, bool)>();
+    let start =
+        move |launch: &PuttyLaunch, claim: &LaunchState| -> Option<Result<Running, PuttyRefusal>> {
+            // A lock while the X server is waited for, the token not yet seen.
+            let given_up = state.give_up();
+            hand.send((launch.port, given_up))
+                .expect("the test listens");
+            claim.start().then(|| panic!("PuTTY never starts"))
+        };
+    let mut events = Box::pin(putty_route_events(request, registry.clone(), start));
+    let ended = next(&mut events, &registry, ssh::PASSWORD).await;
+    assert!(ended.is_none(), "nothing is said: {ended:?}");
+    let (port, given_up) = handed.try_recv().expect("the starter ran");
+    assert!(given_up, "not claimed before PuTTY was prepared");
+    tokio::time::timeout(ssh::STEP_TIMEOUT, async {
+        while tokio::net::TcpStream::connect((ssh::LOOPBACK, port))
+            .await
+            .is_ok()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the forward is released");
 }
