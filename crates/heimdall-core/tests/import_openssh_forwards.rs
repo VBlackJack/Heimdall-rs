@@ -247,13 +247,14 @@ fn local_forwards_accumulate_in_order_and_each_bad_one_is_said() {
 }
 
 #[test]
-fn a_local_bind_that_is_not_loopback_is_said_and_the_forward_kept() {
+fn a_local_bind_that_is_not_the_one_kept_is_said_and_the_forward_kept() {
     for value in [
         "0.0.0.0:8080 db.lab:80",
         "192.168.1.5:8080 db.lab:80",
         "[::]:8080 db.lab:80",
         ":8080 db.lab:80",
         "0.0.0.0:8080:db.lab:80",
+        "127.0.0.2:8080 db.lab:80",
     ] {
         let parsed = read(&format!("    LocalForward {value}\n"));
         assert_eq!(parsed.candidates[0].local_forwards, [value]);
@@ -269,13 +270,12 @@ fn a_local_bind_that_is_not_loopback_is_said_and_the_forward_kept() {
 }
 
 #[test]
-fn a_local_bind_on_loopback_or_none_says_nothing() {
+fn a_local_bind_kept_as_written_or_absent_says_nothing() {
     // The compact form has no bind address: `8080` is its port, not one.
     for value in [
         "8080:db.lab:5432",
         "8080 db.lab:80",
         "127.0.0.1:8080 db.lab:80",
-        "127.0.0.2:8080 db.lab:80",
         "localhost:8080 db.lab:80",
         "[::1]:8080 db.lab:80",
         "127.0.0.1:8080:db.lab:80",

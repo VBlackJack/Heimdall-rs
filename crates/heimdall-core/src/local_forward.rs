@@ -95,8 +95,8 @@ impl LocalForward {
         Self::parse_noting_bind(raw).map(|(forward, _)| forward)
     }
 
-    /// [`Self::parse`], and whether the rule asked to listen somewhere that is not loopback,
-    /// which the forward does not do.
+    /// [`Self::parse`], and whether the rule asked to listen on another address than the one
+    /// the forward keeps.
     ///
     /// # Errors
     ///
@@ -200,7 +200,7 @@ fn parse_port(text: &str) -> Option<u16> {
 }
 
 /// The bind address and port of the local part, as the C# `TryParseBindAndPort`, and whether
-/// an address that is not loopback was asked for.
+/// the address kept is not the one written.
 fn parse_bind_and_port(value: &str) -> Result<(LoopbackBind, u16, bool), LocalForwardError> {
     let Some(colon) = value.rfind(':') else {
         return parse_port(value)
@@ -226,8 +226,7 @@ fn parse_bind_and_port(value: &str) -> Result<(LoopbackBind, u16, bool), LocalFo
     if !is_valid_ssh_host(host) {
         return Err(LocalForwardError::Host);
     }
-    let loopback = dotnet_ip_address(host).is_some_and(|address| address.is_loopback());
-    Ok((LoopbackBind::V4, port, !loopback))
+    Ok((LoopbackBind::V4, port, true))
 }
 
 /// The host and port of the remote part, as the C# `TryParseHostAndPort`.
