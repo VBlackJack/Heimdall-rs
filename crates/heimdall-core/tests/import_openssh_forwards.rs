@@ -376,3 +376,12 @@ fn the_plan_of_a_host_without_forwards_has_none() {
     assert_eq!(profile.forwards, Default::default());
     assert!(profile.local_forwards.is_empty());
 }
+
+#[test]
+fn a_host_already_saved_gets_no_forwards_from_the_plan() {
+    let parsed = read("    RemoteForward 9000 5432\n    DynamicForward 1080\n");
+    let names: HashSet<String> = ["box".to_owned()].into_iter().collect();
+    let plan = plan(&parsed.candidates, &names, &[], &mut counter());
+    assert!(plan.profiles.is_empty());
+    assert_eq!(plan.duplicates, ["box"]);
+}
