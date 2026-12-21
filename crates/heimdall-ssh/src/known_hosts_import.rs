@@ -31,13 +31,14 @@
 //! one difference ([`sync`]): a server already trusted takes no key of another algorithm
 //! from the file, as the C# store keeps one key per server.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::Ipv6Addr;
 
-use russh::keys::{Algorithm, PublicKey};
+use russh::keys::ssh_key::Fingerprint;
+use russh::keys::{Algorithm, HashAlg, PublicKey};
 
 use crate::host_key_details::{self, Change, HostKeySource};
-use crate::host_policy::PolicySnapshot;
+use crate::host_policy::{HostPolicy, PolicySnapshot, without_mark};
 use crate::known_hosts::{
     KnownHosts, KnownHostsError, Verdict, fingerprint, validate_host, verdict,
 };
@@ -64,6 +65,8 @@ pub struct HostKeyCandidate {
     pub key: PublicKey,
     /// Its line, from 1.
     pub line: usize,
+    /// The file it was read from revokes it for its server: it is never trusted.
+    pub revoked_by_file: bool,
 }
 
 /// What a diagnostic says, as the C# `KnownHostsDiagnosticCode`.
@@ -127,7 +130,7 @@ pub struct HostKeysParsed {
 #[must_use]
 pub fn parse(text: &str) -> HostKeysParsed {
     let mut parsed = HostKeysParsed::default();
-    for (index, line) in text.lines().enumerate() {
+    for (index, line) in without_mark(text).lines().enumerate() {
         let number = index + 1;
         let mut say = |note| {
             parsed
@@ -175,6 +178,7 @@ pub fn parse(text: &str) -> HostKeysParsed {
                     port,
                     key: key.clone(),
                     line: number,
+                    revoked_by_file: false,
                 }),
                 Err(note) => parsed
                     .diagnostics
@@ -182,7 +186,26 @@ pub fn parse(text: &str) -> HostKeysParsed {
             }
         }
     }
+    let (revocations, _) = PolicySnapshot::of_revocations(text);
+    let revoked = revocations.revoked_fingerprints();
+    for candidate in &mut parsed.candidates {
+        candidate.revoked_by_file = is_revoked(&revocations, &revoked, candidate);
+    }
     parsed
+}
+
+/// Whether `rules` revoke the key of `candidate` for its server. `revoked` are all their
+/// revoked keys: most keys are not among them, and are not matched against the patterns.
+fn is_revoked(
+    rules: &PolicySnapshot,
+    revoked: &HashSet<Fingerprint>,
+    candidate: &HostKeyCandidate,
+) -> bool {
+    revoked.contains(&candidate.key.fingerprint(HashAlg::Sha256))
+        && rules
+            .for_host(&candidate.host, candidate.port)
+            .revoked_key(&candidate.key)
+            .is_some()
 }
 
 /// The host and port a pattern names: `host`, `[host]:port`, or an IPv6 address without
@@ -227,6 +250,8 @@ pub enum HostKeyStatus {
     Existing,
     /// A different key of its kind is trusted for the server, or given by the file too.
     Conflict,
+    /// The file or the trust rules revoke it for the server: it is never trusted.
+    Revoked,
 }
 
 /// What a key of another algorithm than the ones recorded for its server is.
@@ -374,17 +399,19 @@ pub fn trusted_fingerprint(
     Ok(store.recorded(host, port)?.first().map(fingerprint))
 }
 
-/// What the import would do with each key, against the keys `store` trusts and the
-/// fingerprints it pins.
+/// What the import would do with each key, against the keys `store` trusts, the
+/// fingerprints it pins and the revocations of its trust rules and of the file.
 ///
 /// # Errors
 ///
-/// [`KnownHostsError`] when the store or its pins cannot be read.
+/// [`KnownHostsError`] when the store, its pins or its trust rules cannot be read.
 pub fn assess(
     candidates: &[HostKeyCandidate],
     store: &KnownHosts,
 ) -> Result<Vec<HostKeyStatus>, KnownHostsError> {
     let pins = Pins::beside(store.path());
+    let rules = HostPolicy::beside(store.path()).read()?;
+    let revoked = rules.revoked_fingerprints();
     // Two different keys of one kind for one server in the same file: neither is trusted.
     let mut seen: HashMap<(String, u16, String), Vec<&PublicKey>> = HashMap::new();
     for candidate in candidates {
@@ -405,6 +432,9 @@ pub fn assess(
     candidates
         .iter()
         .map(|candidate| {
+            if candidate.revoked_by_file || is_revoked(&rules, &revoked, candidate) {
+                return Ok(HostKeyStatus::Revoked);
+            }
             let group = &seen[&(
                 candidate.host.clone(),
                 candidate.port,
@@ -453,9 +483,16 @@ pub fn import(
 ) -> Result<HostKeysImported, KnownHostsError> {
     let statuses = assess(chosen, store)?;
     let lock = trust_files::lock();
+    // Again under the lock: a key revoked since is not recorded.
+    let rules = HostPolicy::beside(store.path()).read()?;
+    let revoked = rules.revoked_fingerprints();
     let mut done = HostKeysImported::default();
     for (candidate, status) in chosen.iter().zip(statuses) {
+        if is_revoked(&rules, &revoked, candidate) {
+            continue;
+        }
         match status {
+            HostKeyStatus::Revoked => {}
             HostKeyStatus::Conflict => done.conflicts += 1,
             HostKeyStatus::Existing => done.existing += 1,
             // The same key twice in the file is written once: recorded the second time.

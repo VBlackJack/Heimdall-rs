@@ -858,7 +858,7 @@ pub fn count_text(shown: usize, total: usize, filtering: bool) -> String {
 
 /// Everything the startup merge of the revocations has to tell, one sentence after the
 /// other, so that no part hides another.
-fn revocations_text(report: &MergeReport) -> String {
+pub(crate) fn revocations_text(report: &MergeReport) -> String {
     let path = report.source.display().to_string();
     let mut parts = Vec::new();
     match &report.failure {
@@ -1448,6 +1448,7 @@ mod tests {
             failure: Some(MergeFailure::Panicked("boom".to_owned())),
             unread: heimdall_ssh::UnreadRevocations::of("@revoked x\n@revoked y\n"),
             source_unreadable: true,
+            authorities: Vec::new(),
         };
         let said = status_text(
             &SessionStatus::Ready,

@@ -15,20 +15,21 @@
  */
 
 //! "Trusted SSH hosts..." in the window, as the C# one: a `known_hosts` file picked in the
-//! system's open dialog, from `~/.ssh`, then its preview, a row per key to tick, what was
-//! left out below, then what was imported.
+//! system's open dialog, from `~/.ssh`, then its preview in one list that scrolls, the trust
+//! rules first, a row per key to tick, what was left out below; then what was imported.
 
 use std::path::Path;
 
 use heimdall_app::{
-    Dialog, HostKeyRow, HostKeysMessage, HostKeysPreview, Message as AppMessage, SettingsMessage,
-    TrustedKeysMessage,
+    Dialog, HostKeyRow, HostKeysMessage, HostKeysPreview, Message as AppMessage, RuleRow,
+    SettingsMessage, TrustedKeysMessage, ascii_text,
 };
 use heimdall_core::paths;
 use heimdall_core::profile::display_address;
 use heimdall_ssh::known_hosts_import::{
     HostKeyDiagnostic, HostKeyNote, HostKeyStatus, MAX_FILE_BYTES, Malformed,
 };
+use heimdall_ssh::{MAX_FILE_RULES, RuleKind, RuleStatus, is_broad};
 use iced::widget::{Column, checkbox, column, container, row, text};
 use iced::{Element, Length, Theme};
 
@@ -37,19 +38,26 @@ use crate::sessions_view::Pick;
 use crate::shell::Message;
 use crate::styles;
 use crate::tokens::{font_size, spacing};
+use crate::trusted_keys_view::servers_text;
 
 /// The file OpenSSH trusts its servers' keys in, offered first.
 const KNOWN_HOSTS_FILE_NAME: &str = "known_hosts";
 
-/// Tallest the list of keys grows before it scrolls.
-const ROWS_HEIGHT: f32 = 300.0;
+/// Height the dialog's title, summary, buttons and margins take beside its list.
+const CHROME_HEIGHT: f32 = 190.0;
 
-/// Tallest the diagnostics grow before they scroll.
-const DIAGNOSTICS_HEIGHT: f32 = 130.0;
+/// Least height the list keeps, however low the window is.
+const LIST_MIN_HEIGHT: f32 = 120.0;
 
-/// Widths of the columns: tick, host, type, fingerprint, status; the notes take the rest.
-/// A fingerprint, `SHA256:` and 43 characters, is shown whole.
-const COLUMNS: [f32; 5] = [40.0, 150.0, 150.0, 370.0, 110.0];
+/// Most new revocations listed: the others are counted, and imported too.
+const REVOCATIONS_SHOWN: usize = 100;
+
+/// Width of the column of ticks.
+const TICK_WIDTH: f32 = 30.0;
+
+/// Shares of a row of keys: host, type, fingerprint, status, notes. A cell wraps rather
+/// than being cut, so the table fits the window.
+const COLUMNS: [u16; 5] = [3, 2, 4, 2, 3];
 
 /// The application's message a change to the import is.
 #[must_use]
@@ -94,12 +102,13 @@ pub async fn read(pick: Pick) -> Option<Result<String, String>> {
     }
 }
 
-/// The text of `path`, or why it could not be read: a file larger than the C# limit is
+/// The text of `path`, decoded as the import at startup decodes it, a byte order mark read
+/// and left out: a first line `@revoked` must be seen. A file larger than the C# limit is
 /// refused before it is read.
 ///
 /// # Errors
 ///
-/// Why, when the file is too large or cannot be read as UTF-8 text.
+/// Why, when the file is too large, cannot be read, or does not follow its byte order mark.
 pub async fn read_file(path: &Path) -> Result<String, String> {
     let size = tokio::fs::metadata(path)
         .await
@@ -108,33 +117,97 @@ pub async fn read_file(path: &Path) -> Result<String, String> {
     if size > MAX_FILE_BYTES {
         return Err(fl!("ui-hostkeys-too-large", size = size.to_string()));
     }
-    crate::sessions_view::read_file(path).await
+    let bytes = tokio::fs::read(path)
+        .await
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    heimdall_app::text_codec::decode_as_read_all_text(&bytes)
+        .map_err(|_| fl!("ui-hostkeys-undecodable"))
 }
 
-/// A cell of `width`, its text on one line and cut at its edge.
-fn cell<'a>(value: impl Into<String>, width: f32) -> Element<'a, Message> {
-    container(
-        text(value.into())
-            .size(font_size::BODY)
-            .wrapping(text::Wrapping::None),
-    )
-    .width(width)
-    .clip(true)
-    .into()
+/// A text of `size` wrapped within its width, never cut.
+fn whole<'a>(value: String, size: f32) -> iced::widget::Text<'a> {
+    text(value)
+        .size(size)
+        .width(Length::Fill)
+        .wrapping(text::Wrapping::WordOrGlyph)
 }
 
-/// The preview, as the C# `ImportKnownHostsDialog`.
+/// A cell taking `portion` shares of a row.
+fn cell<'a>(value: impl Into<String>, portion: u16) -> Element<'a, Message> {
+    container(whole(value.into(), font_size::BODY))
+        .width(Length::FillPortion(portion))
+        .into()
+}
+
+/// The preview, as the C# `ImportKnownHostsDialog`, in a window `room` high.
 #[must_use]
-pub fn preview(preview: &HostKeysPreview) -> Element<'_, Message> {
-    let (total, new, existing, conflicts) = preview.counts();
+pub fn preview(preview: &HostKeysPreview, room: f32) -> Element<'_, Message> {
+    let mut content =
+        column![crate::dialog_parts::list_title(fl!("ui-hostkeys-title"))].spacing(spacing::SM);
+    if !preview.rows.is_empty() {
+        let (total, new, existing, conflicts) = preview.counts();
+        content = content.push(crate::dialog_parts::note(fl!(
+            "ui-hostkeys-summary",
+            total = total,
+            new = new,
+            existing = existing,
+            conflicts = conflicts
+        )));
+    }
+    let mut list = Column::new().spacing(spacing::SM);
+    if let Some(rules) = rules_section(preview) {
+        list = list.push(rules);
+    }
+    if !preview.rows.is_empty() {
+        list = list.push(keys_section(preview));
+    }
+    if !preview.diagnostics.is_empty() {
+        list = list
+            .push(
+                text(fl!(
+                    "ui-openssh-diagnostics",
+                    count = preview.diagnostics.len()
+                ))
+                .size(font_size::BODY),
+            )
+            .push(Column::with_children(
+                preview.diagnostics.iter().map(diagnostic_line),
+            ));
+    }
+    let authorities = preview.chosen_authorities();
+    // The button says what it does.
+    let label = if authorities == 0 {
+        fl!("ui-openssh-import-button")
+    } else {
+        fl!("ui-hostkeys-import-and-trust", count = authorities)
+    };
+    content
+        .push(
+            container(styles::scroll(list)).max_height((room - CHROME_HEIGHT).max(LIST_MIN_HEIGHT)),
+        )
+        .push(crate::dialog_parts::buttons([
+            crate::dialog_parts::cancel(),
+            crate::dialog_parts::confirm(
+                label,
+                preview
+                    .can_import()
+                    .then_some(Message::App(AppMessage::ConfirmDialog)),
+            ),
+        ]))
+        .into()
+}
+
+/// The keys and their table.
+fn keys_section(preview: &HostKeysPreview) -> Element<'_, Message> {
     let header = row![
-        cell("", COLUMNS[0]),
-        cell(fl!("ui-hostkeys-column-host"), COLUMNS[1]),
-        cell(fl!("ui-hostkeys-column-type"), COLUMNS[2]),
-        cell(fl!("ui-hostkeys-column-fingerprint"), COLUMNS[3]),
-        cell(fl!("ui-openssh-column-status"), COLUMNS[4]),
-        text(fl!("ui-hostkeys-column-notes")).size(font_size::BODY),
-    ];
+        container(text("")).width(TICK_WIDTH),
+        cell(fl!("ui-hostkeys-column-host"), COLUMNS[0]),
+        cell(fl!("ui-hostkeys-column-type"), COLUMNS[1]),
+        cell(fl!("ui-hostkeys-column-fingerprint"), COLUMNS[2]),
+        cell(fl!("ui-openssh-column-status"), COLUMNS[3]),
+        cell(fl!("ui-hostkeys-column-notes"), COLUMNS[4]),
+    ]
+    .spacing(spacing::XS);
     let rows = Column::with_children(
         preview
             .rows
@@ -143,52 +216,147 @@ pub fn preview(preview: &HostKeysPreview) -> Element<'_, Message> {
             .map(|(index, row)| key_row(index, row, preview)),
     )
     .spacing(2.0);
-    let mut content = column![
-        crate::dialog_parts::list_title(fl!("ui-hostkeys-title")),
-        crate::dialog_parts::note(fl!(
-            "ui-hostkeys-summary",
-            total = total,
-            new = new,
-            existing = existing,
-            conflicts = conflicts
-        )),
+    column![
         checkbox(preview.all_chosen())
             .style(styles::checkbox)
-            .label(fl!("ui-openssh-choose-all"))
+            .label(fl!("ui-hostkeys-choose-all"))
             .text_size(font_size::BODY)
             .on_toggle(|on| app(HostKeysMessage::ChooseAll(on))),
         header,
-        styles::scroll(rows)
-            .height(Length::Shrink)
-            .height(ROWS_HEIGHT),
+        rows,
+    ]
+    .spacing(spacing::SM)
+    .into()
+}
+
+/// The trust rules of the file: every authority, then the new revocations, then those that
+/// would never be used, and how many are there already; `None` when the file has no rule.
+fn rules_section(preview: &HostKeysPreview) -> Option<Element<'_, Message>> {
+    if preview.rules.is_empty()
+        && !preview.too_many_rules
+        && preview.unread_revocations == 0
+        && preview.unread_authorities == 0
+    {
+        return None;
+    }
+    let mut section = column![
+        text(fl!("ui-hostkeys-rules-title"))
+            .size(font_size::BODY_LARGE)
+            .font(styles::SEMIBOLD),
+        whole(fl!("ui-hostkeys-rules-intro"), font_size::CAPTION),
     ]
     .spacing(spacing::SM);
-    if !preview.diagnostics.is_empty() {
-        content = content
-            .push(
-                text(fl!(
-                    "ui-openssh-diagnostics",
-                    count = preview.diagnostics.len()
-                ))
-                .size(font_size::BODY),
-            )
-            .push(
-                styles::scroll(Column::with_children(
-                    preview.diagnostics.iter().map(diagnostic_line),
-                ))
-                .height(DIAGNOSTICS_HEIGHT),
-            );
+    let warned = |value: String| whole(value, font_size::BODY).style(styles::warning_text);
+    if preview.too_many_rules {
+        section = section.push(warned(fl!(
+            "ui-hostkeys-rules-too-many",
+            max = MAX_FILE_RULES.to_string()
+        )));
     }
-    content
-        .push(crate::dialog_parts::buttons([
-            crate::dialog_parts::cancel(),
-            crate::dialog_parts::confirm(
-                fl!("ui-openssh-import-button"),
-                preview
-                    .can_import()
-                    .then_some(Message::App(AppMessage::ConfirmDialog)),
+    // Above the authorities: one of them may be what a line not read revokes.
+    if preview.unread_revocations > 0 {
+        section = section.push(warned(fl!(
+            "ui-hostkeys-rules-unread-revoked",
+            count = preview.unread_revocations
+        )));
+    }
+    if preview.unread_authorities > 0 {
+        section = section.push(warned(fl!(
+            "ui-hostkeys-rules-unread-authorities",
+            count = preview.unread_authorities
+        )));
+    }
+    let of = |kind: RuleKind, status: RuleStatus| {
+        preview
+            .rules
+            .iter()
+            .enumerate()
+            .filter(move |(_, row)| row.rule.kind() == kind && row.rule.status() == status)
+    };
+    for (index, row) in preview
+        .rules
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.rule.kind() == RuleKind::CertAuthority)
+    {
+        section = section.push(rule_row(index, row));
+    }
+    let new = of(RuleKind::Revoked, RuleStatus::New).count();
+    for (index, row) in of(RuleKind::Revoked, RuleStatus::New).take(REVOCATIONS_SHOWN) {
+        section = section.push(rule_row(index, row));
+    }
+    if new > REVOCATIONS_SHOWN {
+        section = section.push(whole(
+            fl!(
+                "ui-hostkeys-rules-more-revoked",
+                count = new - REVOCATIONS_SHOWN
             ),
-        ]))
+            font_size::BODY,
+        ));
+    }
+    for (index, row) in of(RuleKind::Revoked, RuleStatus::Unusable).take(REVOCATIONS_SHOWN) {
+        section = section.push(rule_row(index, row));
+    }
+    let existing = of(RuleKind::Revoked, RuleStatus::Existing).count();
+    if existing > 0 {
+        section = section.push(whole(
+            fl!("ui-hostkeys-rules-existing", count = existing),
+            font_size::BODY,
+        ));
+    }
+    Some(section.into())
+}
+
+/// One trust rule: its tick, what it is, its key, its status, and for an authority that can
+/// be ticked what ticking it does.
+fn rule_row(index: usize, row: &RuleRow) -> Element<'_, Message> {
+    let rule = &row.rule;
+    let servers = servers_text(rule.patterns());
+    let authority = rule.kind() == RuleKind::CertAuthority;
+    let heading = if authority {
+        fl!("ui-trust-rules-authority", servers = servers.as_str())
+    } else {
+        fl!("ui-trust-rules-revoked", servers = servers.as_str())
+    };
+    let status = match rule.status() {
+        RuleStatus::New => fl!("ui-hostkeys-status-new"),
+        RuleStatus::Existing => fl!("ui-hostkeys-rule-existing"),
+        RuleStatus::Revoked => fl!("ui-hostkeys-rule-revoked"),
+        RuleStatus::Unusable if rule.has_small_key() => fl!("ui-hostkeys-rule-small-key"),
+        RuleStatus::Unusable => {
+            let key_type = ascii_text(rule.key_type());
+            fl!("ui-hostkeys-rule-key-type", kind = key_type.as_str())
+        }
+    };
+    let new = rule.status() == RuleStatus::New;
+    let tick = checkbox(row.chosen)
+        .style(styles::checkbox)
+        .on_toggle_maybe(new.then_some(move |_| app(HostKeysMessage::ChooseRule(index))));
+    let mut block = column![
+        whole(heading, font_size::BODY),
+        whole(ascii_text(rule.key_type()), font_size::CAPTION),
+    ]
+    .spacing(spacing::XS);
+    if let Some(fingerprint) = rule.fingerprint() {
+        block = block.push(whole(fingerprint.to_owned(), font_size::CAPTION));
+    }
+    block = block.push(whole(status, font_size::CAPTION));
+    if authority && new {
+        block = block.push(
+            whole(
+                fl!("ui-hostkeys-rule-warning", servers = servers.as_str()),
+                font_size::CAPTION,
+            )
+            .style(styles::warning_text),
+        );
+        if is_broad(rule.patterns()) {
+            block = block.push(
+                whole(fl!("ui-hostkeys-rule-broad"), font_size::CAPTION).style(styles::error_text),
+            );
+        }
+    }
+    row![container(tick).width(TICK_WIDTH), block.width(Length::Fill)]
+        .spacing(spacing::XS)
         .into()
 }
 
@@ -200,6 +368,10 @@ fn key_row<'a>(
     let candidate = &row.candidate;
     let (status, note) = match row.status {
         HostKeyStatus::New => (fl!("ui-hostkeys-status-new"), String::new()),
+        HostKeyStatus::Revoked => (
+            fl!("ui-hostkeys-status-revoked"),
+            fl!("ui-hostkeys-note-revoked"),
+        ),
         HostKeyStatus::Existing => (
             fl!("ui-hostkeys-status-existing"),
             fl!("ui-hostkeys-note-existing"),
@@ -221,14 +393,15 @@ fn key_row<'a>(
                 .then_some(move |_| app(HostKeysMessage::Choose(index))),
         );
     row![
-        container(tick).width(COLUMNS[0]),
-        cell(display_address(&candidate.host, candidate.port), COLUMNS[1]),
-        cell(candidate.key.algorithm().to_string(), COLUMNS[2]),
-        cell(row.fingerprint.clone(), COLUMNS[3]),
-        cell(status, COLUMNS[4]),
+        container(tick).width(TICK_WIDTH),
+        cell(display_address(&candidate.host, candidate.port), COLUMNS[0]),
+        cell(candidate.key.algorithm().to_string(), COLUMNS[1]),
+        cell(row.fingerprint.clone(), COLUMNS[2]),
+        cell(status, COLUMNS[3]),
         // The notes wrap rather than being cut: they are the reason a key is left out.
-        text(note).size(font_size::BODY).width(Length::Fill),
+        cell(note, COLUMNS[4]),
     ]
+    .spacing(spacing::XS)
     .align_y(iced::Alignment::Center)
     .into()
 }
@@ -249,8 +422,8 @@ fn diagnostic_line(diagnostic: &HostKeyDiagnostic) -> Element<'_, Message> {
     let line = diagnostic.line;
     let said = match &diagnostic.note {
         HostKeyNote::HashedHost => fl!("ui-hostkeys-diag-hashed", line = line),
-        HostKeyNote::CertAuthority => fl!("ui-hostkeys-diag-cert-authority", line = line),
-        HostKeyNote::Revoked => fl!("ui-hostkeys-diag-revoked", line = line),
+        // Offered as trust rules above: never among what is left out.
+        HostKeyNote::CertAuthority | HostKeyNote::Revoked => String::new(),
         HostKeyNote::HostPattern(value) => {
             fl!(
                 "ui-hostkeys-diag-pattern",
@@ -293,13 +466,30 @@ fn diagnostic_line(diagnostic: &HostKeyDiagnostic) -> Element<'_, Message> {
 #[must_use]
 pub fn report_lines(dialog: &Dialog) -> Option<(String, Vec<String>)> {
     let line = match dialog {
-        Dialog::HostKeysDone { done, warnings } => fl!(
-            "ui-hostkeys-done",
-            imported = done.imported,
-            existing = done.existing,
-            conflicts = done.conflicts,
-            warnings = warnings.to_owned()
-        ),
+        Dialog::HostKeysDone {
+            done,
+            warnings,
+            rules,
+        } => {
+            let mut lines = vec![fl!(
+                "ui-hostkeys-done",
+                imported = done.imported,
+                existing = done.existing,
+                conflicts = done.conflicts,
+                warnings = warnings.to_owned()
+            )];
+            if rules.authorities + rules.revocations > 0 {
+                lines.push(fl!(
+                    "ui-hostkeys-done-rules",
+                    authorities = rules.authorities,
+                    revocations = rules.revocations
+                ));
+            }
+            return Some((fl!("ui-hostkeys-title"), lines));
+        }
+        Dialog::HostKeysRulesFailed { detail } => {
+            fl!("ui-hostkeys-rules-failed", detail = detail.as_str())
+        }
         Dialog::HostKeysUnreadable { detail } => {
             fl!("ui-hostkeys-unreadable", detail = detail.as_str())
         }

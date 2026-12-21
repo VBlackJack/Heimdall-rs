@@ -40,6 +40,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
+use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -51,6 +52,7 @@ use crate::host_pattern::HostPatterns;
 use crate::known_hosts::KnownHostsError;
 use crate::known_hosts_import::MAX_LINE;
 use crate::pins::is_fingerprint;
+use crate::rsa_probe::modulus_bits;
 use crate::trust_files::{self, TrustLock};
 
 /// Added to the `known_hosts` file name for the file of rules.
@@ -64,6 +66,51 @@ const AUTHORITY_MARKER: &str = "@cert-authority";
 
 /// What a file may start with.
 const BYTE_ORDER_MARK: char = '\u{feff}';
+
+/// Most rules of a picked file that are offered: a file with more has none of them offered.
+pub const MAX_FILE_RULES: usize = 10_000;
+
+/// The smallest RSA key an authority may sign with, as OpenSSH's default `RequiredRSASize`.
+const MIN_AUTHORITY_RSA_BITS: u32 = 1024;
+
+/// What a host pattern may be made of and still name no server.
+const NAMELESS: [char; 6] = ['*', '?', '.', ':', '[', ']'];
+
+/// `text` without its byte order mark.
+pub(crate) fn without_mark(text: &str) -> &str {
+    text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text)
+}
+
+/// Whether `patterns`, the patterns field of a rule, name servers without naming any: an
+/// element that is not negated whose name, inside its brackets and without its port, is
+/// wildcards and punctuation only (`*`, `*.*`, `[*]:2222`). An authority with such a pattern
+/// vouches for every server.
+#[must_use]
+pub fn is_broad(patterns: &str) -> bool {
+    patterns
+        .split(',')
+        .filter(|element| !element.starts_with('!'))
+        .any(|element| {
+            if element.parse::<Ipv6Addr>().is_ok() {
+                return false;
+            }
+            let bracketed = element
+                .strip_prefix('[')
+                .and_then(|rest| rest.split_once(']'));
+            let name = match bracketed {
+                Some((name, _)) => name,
+                None => element
+                    .rsplit_once(':')
+                    .filter(|(_, port)| {
+                        !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+                    .map_or(element, |(name, _)| name),
+            };
+            !name.is_empty()
+                && name.parse::<Ipv6Addr>().is_err()
+                && name.chars().all(|c| NAMELESS.contains(&c))
+        })
+}
 
 /// The revocations of the user's file, held for this run whatever becomes of the file of
 /// rules, by the path of that file. One Heimdall-rs runs per configuration folder, so a map of
@@ -115,7 +162,7 @@ pub struct PolicyEntry {
 }
 
 /// A rule read from the file.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Rule {
     kind: RuleKind,
     /// The patterns field as written, to write it back as it was.
@@ -132,11 +179,7 @@ impl Rule {
         PolicyEntry {
             kind: self.kind,
             patterns: self.field.clone(),
-            algorithm: self
-                .key
-                .as_deref()
-                .and_then(|key| key.split_once(' '))
-                .map(|(algorithm, _)| algorithm.to_owned()),
+            algorithm: self.key_type().map(str::to_owned),
             fingerprint: self.fingerprint.to_string(),
         }
     }
@@ -151,6 +194,30 @@ impl Rule {
 
     fn is(&self, kind: RuleKind, field: &str, fingerprint: &Fingerprint) -> bool {
         self.kind == kind && self.field == field && self.fingerprint == *fingerprint
+    }
+
+    fn identity(&self) -> (RuleKind, String, Fingerprint) {
+        (self.kind, self.field.clone(), self.fingerprint)
+    }
+
+    /// The key type the line names, when it holds a key.
+    fn key_type(&self) -> Option<&str> {
+        self.key
+            .as_deref()
+            .and_then(|key| key.split_once(' '))
+            .map(|(key_type, _)| key_type)
+    }
+
+    /// Whether it holds an RSA key too small to sign for a server.
+    fn has_small_rsa_key(&self) -> bool {
+        self.key
+            .as_deref()
+            .and_then(|key| PublicKey::from_openssh(key).ok())
+            .is_some_and(|key| {
+                key.key_data().rsa().is_some_and(|rsa| {
+                    modulus_bits(rsa).is_none_or(|bits| bits < MIN_AUTHORITY_RSA_BITS)
+                })
+            })
     }
 }
 
@@ -200,6 +267,159 @@ impl HostRules {
     pub(crate) fn authorities(&self) -> &[Fingerprint] {
         &self.authorities
     }
+}
+
+/// What importing a rule of a picked file would do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleStatus {
+    /// It can be added.
+    New,
+    /// The rules hold it already.
+    Existing,
+    /// An authority whose key is revoked, for any server, by the file or by the rules: it
+    /// cannot be trusted.
+    Revoked,
+    /// A rule of a key type never negotiated, or an authority with an RSA key too small: it
+    /// would never be used.
+    Unusable,
+}
+
+/// A rule of a picked `known_hosts` file. Only the reader of this module makes one, so its
+/// status cannot be written by a caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRule {
+    kind: RuleKind,
+    patterns: String,
+    key_type: String,
+    fingerprint: Option<String>,
+    line: usize,
+    status: RuleStatus,
+    /// `None` for a rule of a key type never negotiated.
+    rule: Option<Box<Rule>>,
+}
+
+impl FileRule {
+    /// What it does.
+    #[must_use]
+    pub fn kind(&self) -> RuleKind {
+        self.kind
+    }
+
+    /// The host patterns, as written.
+    #[must_use]
+    pub fn patterns(&self) -> &str {
+        &self.patterns
+    }
+
+    /// The key type the line names.
+    #[must_use]
+    pub fn key_type(&self) -> &str {
+        &self.key_type
+    }
+
+    /// The SHA-256 fingerprint of the key, `SHA256:...`; `None` for a key type that cannot
+    /// be read.
+    #[must_use]
+    pub fn fingerprint(&self) -> Option<&str> {
+        self.fingerprint.as_deref()
+    }
+
+    /// Its line, from 1.
+    #[must_use]
+    pub fn line(&self) -> usize {
+        self.line
+    }
+
+    /// What importing it would do.
+    #[must_use]
+    pub fn status(&self) -> RuleStatus {
+        self.status
+    }
+
+    /// Whether it is [`RuleStatus::Unusable`] for the size of its RSA key, not for its type.
+    #[must_use]
+    pub fn has_small_key(&self) -> bool {
+        self.status == RuleStatus::Unusable && self.rule.is_some()
+    }
+
+    fn read(line: usize, rule: Box<Rule>) -> Self {
+        Self {
+            kind: rule.kind,
+            patterns: rule.field.clone(),
+            key_type: rule.key_type().unwrap_or_default().to_owned(),
+            fingerprint: Some(rule.fingerprint.to_string()),
+            line,
+            status: RuleStatus::New,
+            rule: Some(rule),
+        }
+    }
+
+    /// A rule of a key type never negotiated, `kept` being its line.
+    fn inert(kind: RuleKind, line: usize, kept: &str) -> Self {
+        let mut fields = kept.split_whitespace().skip(1);
+        Self {
+            kind,
+            patterns: fields.next().unwrap_or_default().to_owned(),
+            key_type: fields.next().unwrap_or_default().to_owned(),
+            fingerprint: None,
+            line,
+            status: RuleStatus::Unusable,
+            rule: None,
+        }
+    }
+
+    /// The rule to write, when it may be written.
+    fn writable(&self) -> Option<&Rule> {
+        match self.status {
+            RuleStatus::New | RuleStatus::Existing => self.rule.as_deref(),
+            RuleStatus::Revoked | RuleStatus::Unusable => None,
+        }
+    }
+}
+
+/// The rules of a picked `known_hosts` file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileRules {
+    /// The rules, in the order of the file, each once.
+    pub rules: Vec<FileRule>,
+    /// `@revoked` lines that could not be read: what they revoke is not refused.
+    pub unread_revocations: usize,
+    /// `@cert-authority` lines that could not be read.
+    pub unread_authorities: usize,
+    /// The file has more than [`MAX_FILE_RULES`] rules: none is offered.
+    pub too_many: bool,
+}
+
+/// What an import of rules added.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RulesImported {
+    /// Revocations written.
+    pub revocations: usize,
+    /// Authorities written.
+    pub authorities: usize,
+}
+
+/// The line `raw` of a user's `known_hosts` read as a rule of `kind`; `None` when it is too
+/// long or not sound. A revocation is read as OpenSSH reads it, an authority as strictly as
+/// a line of the rules file.
+fn users_rule(kind: RuleKind, raw: &str) -> Option<Line> {
+    if raw.len() > MAX_LINE {
+        return None;
+    }
+    let line = raw.trim();
+    match kind {
+        RuleKind::Revoked => as_openssh_reads(line).as_deref().and_then(parse_line),
+        RuleKind::CertAuthority => parse_line(line),
+    }
+}
+
+/// Adds `lines`, each ended by a newline, after `whole`, the file as it is.
+fn append(whole: &mut String, lines: &str) {
+    let body = without_mark(whole);
+    if !body.is_empty() && !body.ends_with('\n') {
+        whole.push('\n');
+    }
+    whole.push_str(lines);
 }
 
 /// The rules of the file at one moment.
@@ -256,7 +476,8 @@ impl PolicySnapshot {
         let mut snapshot = Self::default();
         let mut counts = RevocationMerge::default();
         let mut unread = UnreadRevocations::default();
-        for (index, raw) in text.lines().enumerate() {
+        // A mark left in front would hide a first line's marker.
+        for (index, raw) in without_mark(text).lines().enumerate() {
             let line = raw.trim();
             let Some(marker) = line.split_whitespace().next() else {
                 continue;
@@ -266,12 +487,7 @@ impl PolicySnapshot {
             }
             match RuleKind::of(marker) {
                 Some(RuleKind::Revoked) => {
-                    let parsed = (raw.len() <= MAX_LINE)
-                        .then(|| as_openssh_reads(line))
-                        .flatten()
-                        .as_deref()
-                        .and_then(parse_line);
-                    match parsed {
+                    match users_rule(RuleKind::Revoked, raw) {
                         // A fingerprint instead of a key is not OpenSSH's: not read from
                         // there.
                         Some(Line::Rule(rule)) if rule.key.is_some() => {
@@ -292,6 +508,14 @@ impl PolicySnapshot {
             }
         }
         (snapshot, counts, unread)
+    }
+
+    /// Every key revoked by a rule, for whatever server.
+    pub(crate) fn revoked_fingerprints(&self) -> HashSet<Fingerprint> {
+        self.rules()
+            .filter(|rule| rule.kind == RuleKind::Revoked)
+            .map(|rule| rule.fingerprint)
+            .collect()
     }
 
     fn rules(&self) -> impl Iterator<Item = &Rule> {
@@ -395,6 +619,12 @@ impl HostPolicy {
     /// [`KnownHostsError::PolicyCorrupt`], both naming the file.
     pub fn read(&self) -> Result<PolicySnapshot, KnownHostsError> {
         let mut snapshot = self.read_file()?;
+        self.join_held(&mut snapshot);
+        Ok(snapshot)
+    }
+
+    /// Adds to `snapshot` the revocations held in memory that it does not have.
+    fn join_held(&self, snapshot: &mut PolicySnapshot) {
         if let Some(rules) = held().get(&self.path) {
             let missing: Vec<_> = {
                 // A set, as this runs at each dial and both may be long.
@@ -412,7 +642,6 @@ impl HostPolicy {
             };
             snapshot.lines.extend(missing);
         }
-        Ok(snapshot)
     }
 
     /// The rules of the file alone, what a writer starts from: a revocation held in memory
@@ -438,7 +667,7 @@ impl HostPolicy {
 
     /// The rules `text`, the whole file, holds.
     fn parse(&self, text: &str) -> Result<PolicySnapshot, KnownHostsError> {
-        let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
+        let text = without_mark(text);
         let mut lines = Vec::new();
         for (index, raw) in text.lines().enumerate() {
             let line = parse_line(raw).ok_or_else(|| KnownHostsError::PolicyCorrupt {
@@ -481,16 +710,143 @@ impl HostPolicy {
         let Some(Line::Rule(rule)) = parse_line(&candidate) else {
             return Err(KnownHostsError::PolicyRuleInvalid);
         };
-        let mut snapshot = self.read_file()?;
-        if snapshot
+        let mut whole = self.text()?.unwrap_or_default();
+        if self
+            .parse(&whole)?
             .rules()
             .any(|known| known.is(kind, &rule.field, &rule.fingerprint))
         {
             return Ok(false);
         }
-        snapshot.lines.push(Line::Rule(rule));
-        self.write(&snapshot)?;
+        append(&mut whole, &format!("{}\n", rule.line()));
+        self.replace(&whole)?;
         Ok(true)
+    }
+
+    /// The rules of `text`, a `known_hosts` file a person picked, each with what importing it
+    /// would do. Nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// The file of rules cannot be read or is corrupt.
+    pub fn file_rules(&self, text: &str) -> Result<FileRules, KnownHostsError> {
+        let mut found = FileRules::default();
+        let mut read = Vec::new();
+        let mut seen = HashSet::new();
+        for (index, raw) in without_mark(text).lines().enumerate() {
+            let Some(kind) = raw.split_whitespace().next().and_then(RuleKind::of) else {
+                continue;
+            };
+            let entry = match users_rule(kind, raw) {
+                // A fingerprint instead of a key is not OpenSSH's: not read from there.
+                Some(Line::Rule(rule)) if rule.key.is_some() => FileRule::read(index + 1, rule),
+                Some(Line::Inert(kept)) => FileRule::inert(kind, index + 1, &kept),
+                Some(Line::Rule(_) | Line::Plain(_)) | None => {
+                    match kind {
+                        RuleKind::Revoked => found.unread_revocations += 1,
+                        RuleKind::CertAuthority => found.unread_authorities += 1,
+                    }
+                    continue;
+                }
+            };
+            let identity = (
+                entry.kind,
+                entry.patterns.clone(),
+                entry.key_type.clone(),
+                entry.fingerprint.clone(),
+            );
+            if seen.insert(identity) {
+                read.push(entry);
+                if read.len() > MAX_FILE_RULES {
+                    found.too_many = true;
+                    return Ok(found);
+                }
+            }
+        }
+        self.assess_rules(&mut read)?;
+        found.rules = read;
+        Ok(found)
+    }
+
+    /// Sets the status of each rule of `read`, against the file of rules, the revocations
+    /// held, and the revocations of `read` itself.
+    fn assess_rules(&self, read: &mut [FileRule]) -> Result<(), KnownHostsError> {
+        let written = self.read_file()?;
+        let mut all = written.clone();
+        self.join_held(&mut all);
+        let mut revoked = all.revoked_fingerprints();
+        revoked.extend(
+            read.iter()
+                .filter_map(|entry| entry.rule.as_deref())
+                .filter(|rule| rule.kind == RuleKind::Revoked)
+                .map(|rule| rule.fingerprint),
+        );
+        // What is held in memory only is not in the rules: still to be added.
+        let known: HashSet<_> = written.rules().map(Rule::identity).collect();
+        for entry in read {
+            let Some(rule) = entry.rule.as_deref() else {
+                continue;
+            };
+            let authority = rule.kind == RuleKind::CertAuthority;
+            // Revoked before anything else: being there already must not hide it.
+            entry.status = if authority && revoked.contains(&rule.fingerprint) {
+                RuleStatus::Revoked
+            } else if authority && rule.has_small_rsa_key() {
+                RuleStatus::Unusable
+            } else if known.contains(&rule.identity()) {
+                RuleStatus::Existing
+            } else {
+                RuleStatus::New
+            };
+        }
+        Ok(())
+    }
+
+    /// Writes the `chosen` rules of a picked file, under one lock and in one write: the
+    /// revocations first, then the authorities, each checked again against every revocation
+    /// of the file of rules, of those held and of `chosen`. A rule that is
+    /// [`RuleStatus::Revoked`] or [`RuleStatus::Unusable`] is never written.
+    ///
+    /// # Errors
+    ///
+    /// The file of rules cannot be read or is corrupt, or cannot be written: then nothing is
+    /// written.
+    pub fn import_rules(&self, chosen: &[FileRule]) -> Result<RulesImported, KnownHostsError> {
+        let _lock = trust_files::lock();
+        let mut whole = self.text()?.unwrap_or_default();
+        let written = self.parse(&whole)?;
+        let mut present: HashSet<_> = written.rules().map(Rule::identity).collect();
+        let mut all = written;
+        self.join_held(&mut all);
+        let mut revoked = all.revoked_fingerprints();
+        let of_kind = |kind: RuleKind| {
+            chosen
+                .iter()
+                .filter_map(FileRule::writable)
+                .filter(move |rule| rule.kind == kind)
+        };
+        let mut lines = String::new();
+        let mut done = RulesImported::default();
+        for rule in of_kind(RuleKind::Revoked) {
+            revoked.insert(rule.fingerprint);
+            if present.insert(rule.identity()) {
+                lines.push_str(&rule.line());
+                lines.push('\n');
+                done.revocations += 1;
+            }
+        }
+        for rule in of_kind(RuleKind::CertAuthority) {
+            if !revoked.contains(&rule.fingerprint) && present.insert(rule.identity()) {
+                lines.push_str(&rule.line());
+                lines.push('\n');
+                done.authorities += 1;
+            }
+        }
+        if !lines.is_empty() {
+            append(&mut whole, &lines);
+            self.replace(&whole)?;
+        }
+        Ok(done)
     }
 
     /// Copies the `@revoked` lines of `text`, a user's OpenSSH `known_hosts`, into the rules:
@@ -529,15 +885,8 @@ impl HostPolicy {
             }
         }
         if counts.added > 0 {
-            if !whole.is_empty() && !whole.ends_with('\n') {
-                whole.push('\n');
-            }
-            whole.push_str(&appended.text());
-            trust_files::replace(&self.path, &whole).map_err(|_| {
-                KnownHostsError::PolicyWriteFailed {
-                    path: self.path.clone(),
-                }
-            })?;
+            append(&mut whole, &appended.text());
+            self.replace(&whole)?;
         }
         Ok(counts)
     }
@@ -569,15 +918,23 @@ impl HostPolicy {
         let fingerprint = fingerprint
             .parse::<Fingerprint>()
             .map_err(|_| KnownHostsError::PolicyRuleInvalid)?;
-        let mut snapshot = self.read_file()?;
-        let before = snapshot.lines.len();
-        snapshot.lines.retain(|line| match line {
-            Line::Rule(rule) => !rule.is(kind, patterns, &fingerprint),
-            Line::Plain(_) | Line::Inert(_) => true,
-        });
-        let in_file = snapshot.lines.len() != before;
+        let whole = self.text()?.unwrap_or_default();
+        // Sound first: a corrupt file is never rewritten.
+        self.parse(&whole)?;
+        // Cut out of the file as it is: every other byte stays.
+        let body = without_mark(&whole);
+        let mut kept = whole[..whole.len() - body.len()].to_owned();
+        let mut in_file = false;
+        for raw in body.split_inclusive('\n') {
+            if matches!(parse_line(raw), Some(Line::Rule(rule)) if rule.is(kind, patterns, &fingerprint))
+            {
+                in_file = true;
+            } else {
+                kept.push_str(raw);
+            }
+        }
         if in_file {
-            self.write(&snapshot)?;
+            self.replace(&kept)?;
         }
         // After the file: a rule that could not be removed from it keeps applying.
         let mut in_memory = false;
@@ -603,11 +960,9 @@ impl HostPolicy {
         }
     }
 
-    fn write(&self, snapshot: &PolicySnapshot) -> Result<(), KnownHostsError> {
-        trust_files::replace(&self.path, &snapshot.text()).map_err(|_| {
-            KnownHostsError::PolicyWriteFailed {
-                path: self.path.clone(),
-            }
+    fn replace(&self, text: &str) -> Result<(), KnownHostsError> {
+        trust_files::replace(&self.path, text).map_err(|_| KnownHostsError::PolicyWriteFailed {
+            path: self.path.clone(),
         })
     }
 }
@@ -1501,5 +1856,24 @@ mod tests {
         let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
         merged(&policy, &users_file());
         assert_eq!(policy.read().expect("read").rules().count(), 2);
+    }
+
+    #[test]
+    fn an_import_of_thousands_of_rules_replaces_the_file_once() {
+        use crate::trust_files::REPLACED;
+        use std::fmt::Write as _;
+
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        let ed = key_text(ED25519);
+        let text = (0..5_000).fold(String::new(), |mut text, index| {
+            let _ = writeln!(text, "@revoked h{index}.lab {ed}");
+            text
+        });
+        let found = policy.file_rules(&text).expect("read");
+        let before = REPLACED.with(std::cell::Cell::get);
+        let done = policy.import_rules(&found.rules).expect("written");
+        assert_eq!(done.revocations, 5_000);
+        assert_eq!(REPLACED.with(std::cell::Cell::get) - before, 1);
     }
 }

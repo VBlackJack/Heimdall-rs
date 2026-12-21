@@ -111,6 +111,22 @@ pub fn visible_text(text: &str) -> String {
     written_out(text, false, true)
 }
 
+/// [`visible_text`], and every character outside ASCII written out too: for a value read from
+/// a file that names what is trusted, where a letter that looks like another must show.
+#[must_use]
+pub fn ascii_text(text: &str) -> String {
+    let mut ascii = String::new();
+    for character in visible_text(text).chars() {
+        if character.is_ascii() {
+            ascii.push(character);
+        } else {
+            // Writing into a string cannot fail.
+            let _ = write!(ascii, "\\u{{{:04X}}}", u32::from(character));
+        }
+    }
+    ascii
+}
+
 /// [`visible_text`] without the rules of a confirmation: spaces are shown as they are and no
 /// run is counted, for a report whose columns are aligned with spaces.
 #[must_use]

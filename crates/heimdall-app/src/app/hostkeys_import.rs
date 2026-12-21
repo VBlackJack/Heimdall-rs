@@ -14,18 +14,22 @@
  * limitations under the License.
  */
 
-//! "Trusted SSH hosts...", as the C# Heimdall's: another `known_hosts` file picked, its keys
-//! previewed against the keys already trusted, then the new ones trusted. A key that
-//! contradicts one trusted is shown and never written.
+//! "Trusted SSH hosts...", as the C# Heimdall's: another `known_hosts` file picked, its trust
+//! rules and keys previewed against what is already trusted, then what is chosen written, the
+//! rules first. A key that contradicts one trusted is shown and never written; a certification
+//! authority is never chosen unless a person ticks it.
 
 use std::fmt;
 
-use heimdall_ssh::KnownHosts;
 use heimdall_ssh::known_hosts_import::{
-    self, HostKeyCandidate, HostKeyDiagnostic, HostKeyStatus, HostKeysImported,
+    self, HostKeyCandidate, HostKeyDiagnostic, HostKeyNote, HostKeyStatus, HostKeysImported,
+};
+use heimdall_ssh::{
+    FileRule, FileRules, HostPolicy, KnownHosts, KnownHostsError, RuleKind, RuleStatus,
+    RulesImported,
 };
 
-use super::{App, Dialog, Effect};
+use super::{App, Dialog, Effect, Notice};
 
 /// A key of the preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +44,15 @@ pub struct HostKeyRow {
     pub fingerprint: String,
 }
 
+/// A trust rule of the preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleRow {
+    /// The rule and what importing it would do.
+    pub rule: FileRule,
+    /// Chosen: a new revocation at first, never an authority; only a new rule can be.
+    pub chosen: bool,
+}
+
 /// What a `known_hosts` file gives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostKeysPreview {
@@ -47,6 +60,14 @@ pub struct HostKeysPreview {
     pub rows: Vec<HostKeyRow>,
     /// What was left out, by line.
     pub diagnostics: Vec<HostKeyDiagnostic>,
+    /// The trust rules, in the file's order.
+    pub rules: Vec<RuleRow>,
+    /// `@revoked` lines that could not be read.
+    pub unread_revocations: usize,
+    /// `@cert-authority` lines that could not be read.
+    pub unread_authorities: usize,
+    /// The file has too many rules: none is offered.
+    pub too_many_rules: bool,
 }
 
 impl HostKeysPreview {
@@ -76,7 +97,17 @@ impl HostKeysPreview {
     /// Whether the import has something to do.
     #[must_use]
     pub fn can_import(&self) -> bool {
-        self.rows.iter().any(|row| row.chosen)
+        self.rows.iter().any(|row| row.chosen) || self.rules.iter().any(|row| row.chosen)
+    }
+
+    /// How many authorities are ticked: while one is, only a click on the button that names
+    /// them imports.
+    #[must_use]
+    pub fn chosen_authorities(&self) -> usize {
+        self.rules
+            .iter()
+            .filter(|row| row.chosen && row.rule.kind() == RuleKind::CertAuthority)
+            .count()
     }
 }
 
@@ -89,8 +120,10 @@ pub enum HostKeysMessage {
     Read(Result<String, String>),
     /// This key chosen, or no longer.
     Choose(usize),
-    /// Every new key chosen, or none.
+    /// Every new key chosen, or none. The trust rules are not touched.
     ChooseAll(bool),
+    /// This trust rule chosen, or no longer.
+    ChooseRule(usize),
 }
 
 impl fmt::Debug for HostKeysMessage {
@@ -101,6 +134,7 @@ impl fmt::Debug for HostKeysMessage {
             Self::Read(_) => f.write_str("Read(..)"),
             Self::Choose(index) => write!(f, "Choose({index})"),
             Self::ChooseAll(on) => write!(f, "ChooseAll({on})"),
+            Self::ChooseRule(index) => write!(f, "ChooseRule({index})"),
         }
     }
 }
@@ -119,6 +153,16 @@ impl App {
                         .rows
                         .get_mut(index)
                         .filter(|row| row.status == HostKeyStatus::New)
+                {
+                    row.chosen = !row.chosen;
+                }
+            }
+            HostKeysMessage::ChooseRule(index) => {
+                if let Some(Dialog::HostKeysPreview(preview)) = &mut self.dialog
+                    && let Some(row) = preview
+                        .rules
+                        .get_mut(index)
+                        .filter(|row| row.rule.status() == RuleStatus::New)
                 {
                     row.chosen = !row.chosen;
                 }
@@ -142,18 +186,32 @@ impl App {
         KnownHosts::new(&self.config.known_hosts)
     }
 
+    fn policy(&self) -> HostPolicy {
+        HostPolicy::beside(&self.config.known_hosts)
+    }
+
     fn hostkeys_preview(&self, text: &str) -> Dialog {
-        let parsed = known_hosts_import::parse(text);
-        if parsed.candidates.is_empty() && parsed.diagnostics.is_empty() {
+        let mut parsed = known_hosts_import::parse(text);
+        let found = match self.policy().file_rules(text) {
+            Ok(found) => found,
+            Err(error) => return failed(&error),
+        };
+        if parsed.candidates.is_empty()
+            && parsed.diagnostics.is_empty()
+            && found == FileRules::default()
+        {
             return Dialog::HostKeysEmpty;
         }
+        // The rules are offered in a list of their own, not left out.
+        parsed.diagnostics.retain(|diagnostic| {
+            !matches!(
+                diagnostic.note,
+                HostKeyNote::CertAuthority | HostKeyNote::Revoked
+            )
+        });
         let statuses = match known_hosts_import::assess(&parsed.candidates, &self.known_hosts()) {
             Ok(statuses) => statuses,
-            Err(error) => {
-                return Dialog::HostKeysUnreadable {
-                    detail: error.to_string(),
-                };
-            }
+            Err(error) => return failed(&error),
         };
         let rows = parsed
             .candidates
@@ -166,14 +224,51 @@ impl App {
                 status,
             })
             .collect();
+        let rules = found
+            .rules
+            .into_iter()
+            .map(|rule| RuleRow {
+                chosen: rule.kind() == RuleKind::Revoked && rule.status() == RuleStatus::New,
+                rule,
+            })
+            .collect();
         Dialog::HostKeysPreview(Box::new(HostKeysPreview {
             rows,
             diagnostics: parsed.diagnostics,
+            rules,
+            unread_revocations: found.unread_revocations,
+            unread_authorities: found.unread_authorities,
+            too_many_rules: found.too_many,
         }))
     }
 
-    /// Trusts the chosen keys of `preview`, each checked again as it is written.
+    /// Writes the chosen trust rules of `preview`, then trusts its chosen keys, each checked
+    /// again as it is written. When the rules cannot be written, nothing is imported. While
+    /// the startup merge runs, no rule is imported: the preview stays and says why.
     pub(super) fn import_hostkeys(&mut self, preview: &HostKeysPreview) {
+        let rules: Vec<FileRule> = preview
+            .rules
+            .iter()
+            .filter(|row| row.chosen)
+            .map(|row| row.rule.clone())
+            .collect();
+        let added = if rules.is_empty() {
+            RulesImported::default()
+        } else if self.connections_wait_for_startup() {
+            self.tell(Notice::StartupStillReading);
+            self.dialog = Some(Dialog::HostKeysPreview(Box::new(preview.clone())));
+            return;
+        } else {
+            match self.policy().import_rules(&rules) {
+                Ok(added) => added,
+                Err(error) => {
+                    self.dialog = Some(Dialog::HostKeysRulesFailed {
+                        detail: error.to_string(),
+                    });
+                    return;
+                }
+            }
+        };
         let chosen: Vec<HostKeyCandidate> = preview
             .rows
             .iter()
@@ -199,16 +294,27 @@ impl App {
         self.dialog = Some(match done {
             Ok(done) => Dialog::HostKeysDone {
                 done,
+                rules: added,
                 warnings: preview
                     .diagnostics
                     .iter()
                     .filter(|diagnostic| diagnostic.note.is_warning())
                     .count(),
             },
-            Err(error) => Dialog::HostKeysUnreadable {
-                detail: error.to_string(),
-            },
+            Err(error) => failed(&error),
         });
+    }
+}
+
+/// What to say when the preview or the import failed: the trust rules named when they are
+/// what cannot be used, not the file picked.
+fn failed(error: &KnownHostsError) -> Dialog {
+    let detail = error.to_string();
+    match error {
+        KnownHostsError::PolicyUnreadable { .. }
+        | KnownHostsError::PolicyCorrupt { .. }
+        | KnownHostsError::PolicyWriteFailed { .. } => Dialog::HostKeysRulesFailed { detail },
+        _ => Dialog::HostKeysUnreadable { detail },
     }
 }
 

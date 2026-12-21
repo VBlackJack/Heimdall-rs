@@ -127,14 +127,14 @@ pub use app::{
     QuickGroup, QuickResult, QuickRow, RDP_EXTENSION, RECENTLY_CLOSED_CAPACITY, RdpMessage,
     RdpNames, RdpOutcome, RdpPreview, RdpRow, RecentlyClosed, RecoveredBlock, RecoveredDialog,
     RecoveredRow, RemoteForwardConfirmation, ResolutionChoice, RestoreDialog, RestoreRow, Retry,
-    ScriptConfirmation, SelectionMessage, SendConfirmation, SendTarget, SentCommand, SessionState,
-    SessionStatus, SessionsCounts, SessionsMessage, SessionsPreview, SessionsRow, SessionsSource,
-    SettingsMessage, ShareMessage, ShareStatus, SudoAction, SystemCredentials, Tab, TabFolderLabel,
-    TabGroup, TabGroupAttention, TabGroupHeader, TabGroupKey, TabMenuMessage, TabProfile,
-    ToolWords, TreeFilter, TreeRow, TrustedKey, TrustedKeys, TrustedKeysMessage, TunnelMessage,
-    UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus, VAULT_FILE_NAME, VaultDialog, VaultHelloCard,
-    VaultHelloMessage, VaultHelloStatus, VaultJob, VaultMode, VaultProblem, VaultStatus,
-    VaultTicket, WHEEL_LINES, bulk_password_refusal, folder_label, local_date_time,
+    RuleRow, ScriptConfirmation, SelectionMessage, SendConfirmation, SendTarget, SentCommand,
+    SessionState, SessionStatus, SessionsCounts, SessionsMessage, SessionsPreview, SessionsRow,
+    SessionsSource, SettingsMessage, ShareMessage, ShareStatus, SudoAction, SystemCredentials, Tab,
+    TabFolderLabel, TabGroup, TabGroupAttention, TabGroupHeader, TabGroupKey, TabMenuMessage,
+    TabProfile, ToolWords, TreeFilter, TreeRow, TrustedKey, TrustedKeys, TrustedKeysMessage,
+    TunnelMessage, UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus, VAULT_FILE_NAME, VaultDialog,
+    VaultHelloCard, VaultHelloMessage, VaultHelloStatus, VaultJob, VaultMode, VaultProblem,
+    VaultStatus, VaultTicket, WHEEL_LINES, bulk_password_refusal, folder_label, local_date_time,
     master_password_problem, open_vault, search_folded, should_auto_lock,
 };
 pub use app::{CapturedCommand, capture_platform, clean_selection, to_command_line};
@@ -170,5 +170,6 @@ pub use heimdall_remote::vnc::Quality as VncQuality;
 pub use ids::{AttemptId, EditorId, FloatId, QuestionId, TabId};
 pub use paste_guard::{PastePreview, dangerous_command};
 pub use sink::InputSink;
+pub use text::ascii_text;
 pub use text::visible_line;
 pub use text::{MAX_SERVER_TEXT_CHARS, server_report_text, server_text, visible_text};

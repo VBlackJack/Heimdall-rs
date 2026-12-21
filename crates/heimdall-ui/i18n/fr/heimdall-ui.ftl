@@ -1010,12 +1010,12 @@ ui-hostkeys-column-notes = Notes
 ui-hostkeys-status-new = Nouvelle
 ui-hostkeys-status-existing = Déjà approuvée
 ui-hostkeys-status-conflict = Conflit
+ui-hostkeys-status-revoked = Révoquée
 ui-hostkeys-note-existing = Empreinte déjà approuvée à l'identique
 ui-hostkeys-note-conflict-store = Conflit avec l'empreinte déjà approuvée
 ui-hostkeys-note-conflict-file = Plusieurs empreintes différentes pour cet hôte dans le fichier source
+ui-hostkeys-note-revoked = Cette clé est révoquée : elle ne peut pas être approuvée
 ui-hostkeys-diag-hashed = Les entrées known_hosts hachées ne sont pas prises en charge (ligne { $line }).
-ui-hostkeys-diag-cert-authority = Le marqueur @cert-authority n'est pas pris en charge (ligne { $line }).
-ui-hostkeys-diag-revoked = Le marqueur @revoked n'est pas pris en charge (ligne { $line }).
 ui-hostkeys-diag-pattern = Motif d'hôte non pris en charge ligne { $line } : { $value }
 ui-hostkeys-diag-key-type = Type de clé non pris en charge ligne { $line } : { $value }
 ui-hostkeys-diag-malformed = Ligne malformée { $line } : { $value }
@@ -1033,6 +1033,39 @@ ui-hostkeys-done = { $imported } importées, { $existing } ignorées (déjà app
 ui-hostkeys-empty = Aucune entrée exploitable trouvée dans le fichier known_hosts sélectionné.
 ui-hostkeys-unreadable = Le fichier n'a pas pu être lu : { $detail }
 ui-hostkeys-too-large = Le fichier est trop volumineux pour être importé ({ $size } octets).
+ui-hostkeys-undecodable = sa marque d'ordre des octets ne correspond pas à son contenu
+ui-hostkeys-choose-all = Importer toutes les nouvelles clés
+ui-hostkeys-rules-title = Règles de confiance du fichier
+ui-hostkeys-rules-intro = Une autorité de certification est une clé qui se porte garante de serveurs : Heimdall accepte les serveurs qu'elle a signés sans vous interroger. Aucune n'est cochée. Les clés révoquées sont cochées : Heimdall les refuse.
+ui-hostkeys-rules-too-many = Ce fichier contient plus de { $max } règles de confiance : aucune n'est proposée.
+ui-hostkeys-rules-unread-revoked = { $count ->
+    [one] { $count } ligne @revoked de ce fichier n'a pas pu être lue : ce qu'elle révoque n'est pas refusé.
+   *[other] { $count } lignes @revoked de ce fichier n'ont pas pu être lues : ce qu'elles révoquent n'est pas refusé.
+}
+ui-hostkeys-rules-unread-authorities = { $count ->
+    [one] { $count } ligne @cert-authority de ce fichier n'a pas pu être lue et n'est pas proposée.
+   *[other] { $count } lignes @cert-authority de ce fichier n'ont pas pu être lues et ne sont pas proposées.
+}
+ui-hostkeys-rules-more-revoked = { $count ->
+    [one] et { $count } autre clé révoquée, importée aussi
+   *[other] et { $count } autres clés révoquées, importées aussi
+}
+ui-hostkeys-rules-existing = { $count ->
+    [one] { $count } clé révoquée figure déjà dans vos règles.
+   *[other] { $count } clés révoquées figurent déjà dans vos règles.
+}
+ui-hostkeys-rule-existing = Déjà dans vos règles
+ui-hostkeys-rule-revoked = Révoquée : ne peut pas être approuvée
+ui-hostkeys-rule-key-type = Le type de clé { $kind } n'est pas pris en charge : elle ne servirait jamais
+ui-hostkeys-rule-small-key = Cette clé RSA fait moins de 1024 bits : elle ne servirait jamais
+ui-hostkeys-rule-warning = Si vous cochez ceci, Heimdall acceptera tout serveur correspondant à { $servers } que cette clé a signé, même si la clé propre du serveur a changé. Comparez l'empreinte avec celle que votre administrateur vous a donnée.
+ui-hostkeys-rule-broad = Ceci couvre tous les serveurs auxquels vous vous connectez. Le détenteur de cette clé peut se faire passer pour n'importe lequel d'entre eux.
+ui-hostkeys-import-and-trust = { $count ->
+    [one] Importer et approuver { $count } autorité
+   *[other] Importer et approuver { $count } autorités
+}
+ui-hostkeys-done-rules = Règles de confiance ajoutées : autorités de certification { $authorities }, clés révoquées { $revocations }.
+ui-hostkeys-rules-failed = Rien n'a été importé : le fichier des règles de confiance est inutilisable. { $detail }
 ui-trusted-host-keys-import = Importer known_hosts
 ui-tree-add-tooltip = Ajouter une session
 ui-tree-more-tooltip = Autres actions
@@ -1836,6 +1869,29 @@ ui-trusted-vnc-certificates-hint = Les certificats acceptés pour un serveur VNC
 ui-trusted-vnc-certificates-empty-title = Aucun certificat VNC approuvé
 ui-trusted-vnc-certificates-empty-body = Les certificats que vous acceptez en vous connectant à un serveur VNC sur TLS sont listés ici, et peuvent y être révoqués.
 ui-trusted-keys-unreadable = Les clés de confiance n'ont pas toutes pu être lues : { $detail }
+ui-trust-rules-title = Autorités de certification et clés révoquées
+ui-trust-rules-hint = Une autorité se porte garante de serveurs : la question ne vous est pas posée pour chacun d'eux. Une clé révoquée est refusée pour les serveurs nommés.
+ui-trust-rules-authority = Autorité de certification pour { $servers }
+ui-trust-rules-revoked = Clé révoquée pour { $servers }
+ui-trust-rules-every-server = tous les serveurs (*)
+ui-trust-rules-hidden-server = un serveur, dont le nom est masqué dans le fichier
+ui-trust-rules-authority-also-revoked = Sa clé est aussi révoquée : elle n'est pas approuvée pour les serveurs que cette révocation nomme.
+ui-trust-rules-more = { $count ->
+    [one] { $count } autre clé révoquée
+   *[other] { $count } autres clés révoquées
+}
+ui-trust-rules-empty-title = Aucune autorité n'est approuvée et aucune clé n'est révoquée
+ui-trust-rules-empty-body = La plupart des personnes n'en ont pas besoin : si votre entreprise signe les clés de ses serveurs, importez le fichier known_hosts qu'elle vous a remis, celui qui contient une ligne commençant par @cert-authority.
+ui-trust-rules-authorities-not-imported = { $count ->
+    [one] ~/.ssh/known_hosts nomme { $count } autorité de certification qui n'a pas été importée. Pour l'examiner, utilisez "Importer known_hosts" et choisissez ce fichier.
+   *[other] ~/.ssh/known_hosts nomme { $count } autorités de certification qui n'ont pas été importées. Pour les examiner, utilisez "Importer known_hosts" et choisissez ce fichier.
+}
+ui-dialog-remove-authority-title = Ne plus approuver cette autorité ?
+ui-dialog-remove-authority-body = Elle se porte garante de { $servers }. Empreinte : { $fingerprint }. Heimdall vérifiera de nouveau la clé propre de chaque serveur et vous interrogera sur celles qu'il ne connaît pas. Les sessions ouvertes le restent.
+ui-dialog-remove-revocation-title = Ne plus refuser cette clé ?
+ui-dialog-remove-revocation-body = Elle était marquée comme non sûre pour { $servers }. Empreinte : { $fingerprint }. Un serveur qui l'utilise pourra de nouveau être approuvé, sans question si sa clé est encore dans votre liste.
+ui-dialog-remove-revocation-authority = L'autorité de certification qui a la même clé sera de nouveau approuvée.
+ui-dialog-remove-revocation-returns = Si la ligne est encore dans ~/.ssh/known_hosts, cette règle reviendra au prochain démarrage : supprimez-la là aussi.
 ui-dialog-forget-host-key-title = Supprimer la clé d'hôte approuvée
 ui-dialog-forget-host-key-body = Supprimer la clé d'hôte de confiance de { $server } ?
 ui-dialog-forget-host-key-fingerprint = Empreinte : { $fingerprint }

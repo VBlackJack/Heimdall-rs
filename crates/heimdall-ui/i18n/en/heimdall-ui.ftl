@@ -1113,12 +1113,12 @@ ui-hostkeys-column-notes = Notes
 ui-hostkeys-status-new = New
 ui-hostkeys-status-existing = Already trusted
 ui-hostkeys-status-conflict = Conflict
+ui-hostkeys-status-revoked = Revoked
 ui-hostkeys-note-existing = Same fingerprint already trusted
 ui-hostkeys-note-conflict-store = Conflict with the fingerprint already trusted
 ui-hostkeys-note-conflict-file = Multiple different fingerprints for this host in the source file
+ui-hostkeys-note-revoked = This key is revoked: it cannot be trusted
 ui-hostkeys-diag-hashed = Hashed known_hosts entry is not supported (line { $line }).
-ui-hostkeys-diag-cert-authority = @cert-authority marker is not supported (line { $line }).
-ui-hostkeys-diag-revoked = @revoked marker is not supported (line { $line }).
 ui-hostkeys-diag-pattern = Unsupported host pattern on line { $line }: { $value }
 ui-hostkeys-diag-key-type = Unsupported key type on line { $line }: { $value }
 ui-hostkeys-diag-malformed = Malformed line { $line }: { $value }
@@ -1136,6 +1136,39 @@ ui-hostkeys-done = { $imported } imported, { $existing } skipped (already truste
 ui-hostkeys-empty = No usable entries were found in the selected known_hosts file.
 ui-hostkeys-unreadable = The file could not be read: { $detail }
 ui-hostkeys-too-large = The file is too large to import ({ $size } bytes).
+ui-hostkeys-undecodable = its byte order mark does not match its content
+ui-hostkeys-choose-all = Import all new keys
+ui-hostkeys-rules-title = Trust rules in the file
+ui-hostkeys-rules-intro = A certificate authority is a key that vouches for servers: Heimdall accepts the servers it signed without asking you. None is ticked. Revoked keys are ticked: Heimdall refuses them.
+ui-hostkeys-rules-too-many = This file has more than { $max } trust rules: none of them is offered.
+ui-hostkeys-rules-unread-revoked = { $count ->
+    [one] { $count } @revoked line of this file could not be read: what it revokes is not refused.
+   *[other] { $count } @revoked lines of this file could not be read: what they revoke is not refused.
+}
+ui-hostkeys-rules-unread-authorities = { $count ->
+    [one] { $count } @cert-authority line of this file could not be read and is not offered.
+   *[other] { $count } @cert-authority lines of this file could not be read and are not offered.
+}
+ui-hostkeys-rules-more-revoked = { $count ->
+    [one] and { $count } more revoked key, imported too
+   *[other] and { $count } more revoked keys, imported too
+}
+ui-hostkeys-rules-existing = { $count ->
+    [one] { $count } revoked key is already in your rules.
+   *[other] { $count } revoked keys are already in your rules.
+}
+ui-hostkeys-rule-existing = Already in your rules
+ui-hostkeys-rule-revoked = Revoked: cannot be trusted
+ui-hostkeys-rule-key-type = Key type { $kind } is not supported: it would never be used
+ui-hostkeys-rule-small-key = This RSA key is under 1024 bits: it would never be used
+ui-hostkeys-rule-warning = If you tick this, Heimdall accepts any server matching { $servers } that this key signed, even if the server's own key changed. Compare the fingerprint with the one your administrator gave you.
+ui-hostkeys-rule-broad = This covers every server you connect to. Whoever holds this key can pose as any of them.
+ui-hostkeys-import-and-trust = { $count ->
+    [one] Import and trust { $count } authority
+   *[other] Import and trust { $count } authorities
+}
+ui-hostkeys-done-rules = Trust rules added: certificate authorities { $authorities }, revoked keys { $revocations }.
+ui-hostkeys-rules-failed = Nothing was imported: the trust rules file cannot be used. { $detail }
 ui-trusted-host-keys-import = Import known_hosts
 ui-tree-add-tooltip = Add session
 ui-tree-more-tooltip = More actions
@@ -2015,6 +2048,29 @@ ui-trusted-vnc-certificates-hint = Certificates you accepted for a VNC server en
 ui-trusted-vnc-certificates-empty-title = No trusted VNC certificates
 ui-trusted-vnc-certificates-empty-body = Certificates you accept when connecting to a VNC server over TLS are listed here, and can be revoked from here.
 ui-trusted-keys-unreadable = The trusted keys could not all be read: { $detail }
+ui-trust-rules-title = Certificate authorities and revoked keys
+ui-trust-rules-hint = An authority vouches for servers, so you are not asked about each one. A revoked key is refused for the servers named.
+ui-trust-rules-authority = Certificate authority for { $servers }
+ui-trust-rules-revoked = Revoked key for { $servers }
+ui-trust-rules-every-server = every server (*)
+ui-trust-rules-hidden-server = one server, its name is hidden in the file
+ui-trust-rules-authority-also-revoked = Its key is also revoked: it is not trusted for the servers that revocation names.
+ui-trust-rules-more = { $count ->
+    [one] { $count } more revoked key
+   *[other] { $count } more revoked keys
+}
+ui-trust-rules-empty-title = No authority is trusted and no key is revoked
+ui-trust-rules-empty-body = Most people need none: if your company signs its servers' keys, import the known_hosts file it gave you, the one with a line starting with @cert-authority.
+ui-trust-rules-authorities-not-imported = { $count ->
+    [one] ~/.ssh/known_hosts names { $count } certificate authority that was not imported. To review it, use "Import known_hosts" and pick that file.
+   *[other] ~/.ssh/known_hosts names { $count } certificate authorities that were not imported. To review them, use "Import known_hosts" and pick that file.
+}
+ui-dialog-remove-authority-title = Stop trusting this authority?
+ui-dialog-remove-authority-body = It vouches for { $servers }. Fingerprint: { $fingerprint }. Heimdall will check each server's own key again, and ask you about those it does not know. Open sessions stay open.
+ui-dialog-remove-revocation-title = Stop refusing this key?
+ui-dialog-remove-revocation-body = It was marked as unsafe for { $servers }. Fingerprint: { $fingerprint }. A server using it can be trusted again, without a question if its key is still in your list.
+ui-dialog-remove-revocation-authority = The certificate authority with the same key will be trusted again.
+ui-dialog-remove-revocation-returns = If the line is still in ~/.ssh/known_hosts, this rule comes back at the next start: delete it there too.
 ui-dialog-forget-host-key-title = Remove trusted host key
 ui-dialog-forget-host-key-body = Remove the trusted host key for { $server }?
 ui-dialog-forget-host-key-fingerprint = Fingerprint: { $fingerprint }

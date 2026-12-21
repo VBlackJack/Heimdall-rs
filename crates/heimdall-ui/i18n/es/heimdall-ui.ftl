@@ -1010,12 +1010,12 @@ ui-hostkeys-column-notes = Notas
 ui-hostkeys-status-new = Nuevo
 ui-hostkeys-status-existing = Ya es de confianza
 ui-hostkeys-status-conflict = Conflicto
+ui-hostkeys-status-revoked = Revocada
 ui-hostkeys-note-existing = La misma huella ya es de confianza
 ui-hostkeys-note-conflict-store = Conflicto con la huella que ya es de confianza
 ui-hostkeys-note-conflict-file = Varias huellas distintas para este host en el archivo de origen
+ui-hostkeys-note-revoked = Esta clave está revocada: no se puede confiar en ella
 ui-hostkeys-diag-hashed = La entrada de known_hosts con hash no es compatible (línea { $line }).
-ui-hostkeys-diag-cert-authority = El marcador @cert-authority no es compatible (línea { $line }).
-ui-hostkeys-diag-revoked = El marcador @revoked no es compatible (línea { $line }).
 ui-hostkeys-diag-pattern = Patrón de host no compatible en la línea { $line }: { $value }
 ui-hostkeys-diag-key-type = Tipo de clave no compatible en la línea { $line }: { $value }
 ui-hostkeys-diag-malformed = Línea { $line } mal formada: { $value }
@@ -1033,6 +1033,39 @@ ui-hostkeys-done = { $imported } importados, { $existing } omitidos (ya de confi
 ui-hostkeys-empty = No se encontraron entradas utilizables en el archivo known_hosts seleccionado.
 ui-hostkeys-unreadable = No se pudo leer el archivo: { $detail }
 ui-hostkeys-too-large = El archivo es demasiado grande para importar ({ $size } bytes).
+ui-hostkeys-undecodable = su marca de orden de bytes no coincide con su contenido
+ui-hostkeys-choose-all = Importar todas las claves nuevas
+ui-hostkeys-rules-title = Reglas de confianza del archivo
+ui-hostkeys-rules-intro = Una autoridad de certificación es una clave que avala servidores: Heimdall acepta los servidores que firmó sin preguntarle. Ninguna está marcada. Las claves revocadas están marcadas: Heimdall las rechaza.
+ui-hostkeys-rules-too-many = Este archivo tiene más de { $max } reglas de confianza: no se ofrece ninguna.
+ui-hostkeys-rules-unread-revoked = { $count ->
+    [one] No se pudo leer { $count } línea @revoked de este archivo: lo que revoca no se rechaza.
+   *[other] No se pudieron leer { $count } líneas @revoked de este archivo: lo que revocan no se rechaza.
+}
+ui-hostkeys-rules-unread-authorities = { $count ->
+    [one] No se pudo leer { $count } línea @cert-authority de este archivo y no se ofrece.
+   *[other] No se pudieron leer { $count } líneas @cert-authority de este archivo y no se ofrecen.
+}
+ui-hostkeys-rules-more-revoked = { $count ->
+    [one] y { $count } clave revocada más, también importada
+   *[other] y { $count } claves revocadas más, también importadas
+}
+ui-hostkeys-rules-existing = { $count ->
+    [one] { $count } clave revocada ya está en sus reglas.
+   *[other] { $count } claves revocadas ya están en sus reglas.
+}
+ui-hostkeys-rule-existing = Ya está en sus reglas
+ui-hostkeys-rule-revoked = Revocada: no se puede confiar en ella
+ui-hostkeys-rule-key-type = El tipo de clave { $kind } no es compatible: nunca se usaría
+ui-hostkeys-rule-small-key = Esta clave RSA tiene menos de 1024 bits: nunca se usaría
+ui-hostkeys-rule-warning = Si marca esto, Heimdall aceptará cualquier servidor que coincida con { $servers } y que esta clave haya firmado, aunque la clave propia del servidor haya cambiado. Compare la huella con la que le dio su administrador.
+ui-hostkeys-rule-broad = Esto abarca todos los servidores a los que se conecta. Quien tenga esta clave puede hacerse pasar por cualquiera de ellos.
+ui-hostkeys-import-and-trust = { $count ->
+    [one] Importar y confiar en { $count } autoridad
+   *[other] Importar y confiar en { $count } autoridades
+}
+ui-hostkeys-done-rules = Reglas de confianza añadidas: autoridades de certificación { $authorities }, claves revocadas { $revocations }.
+ui-hostkeys-rules-failed = No se importó nada: el archivo de reglas de confianza no se puede usar. { $detail }
 ui-trusted-host-keys-import = Importar known_hosts
 ui-tree-add-tooltip = Añadir sesión
 ui-tree-more-tooltip = Más acciones
@@ -1833,6 +1866,29 @@ ui-trusted-vnc-certificates-hint = Certificados aceptados para un servidor VNC q
 ui-trusted-vnc-certificates-empty-title = No hay certificados VNC de confianza
 ui-trusted-vnc-certificates-empty-body = Aquí se listan los certificados que aceptas al conectar a un servidor VNC sobre TLS, y pueden revocarse desde aquí.
 ui-trusted-keys-unreadable = No se pudieron leer todas las claves de confianza: { $detail }
+ui-trust-rules-title = Autoridades de certificación y claves revocadas
+ui-trust-rules-hint = Una autoridad avala servidores, así no se le pregunta por cada uno. Una clave revocada se rechaza para los servidores indicados.
+ui-trust-rules-authority = Autoridad de certificación para { $servers }
+ui-trust-rules-revoked = Clave revocada para { $servers }
+ui-trust-rules-every-server = todos los servidores (*)
+ui-trust-rules-hidden-server = un servidor, cuyo nombre está oculto en el archivo
+ui-trust-rules-authority-also-revoked = Su clave también está revocada: no se confía en ella para los servidores que esa revocación indica.
+ui-trust-rules-more = { $count ->
+    [one] { $count } clave revocada más
+   *[other] { $count } claves revocadas más
+}
+ui-trust-rules-empty-title = No hay ninguna autoridad de confianza ni ninguna clave revocada
+ui-trust-rules-empty-body = La mayoría de las personas no necesita ninguna: si su empresa firma las claves de sus servidores, importe el archivo known_hosts que le entregó, el que contiene una línea que empieza por @cert-authority.
+ui-trust-rules-authorities-not-imported = { $count ->
+    [one] ~/.ssh/known_hosts nombra { $count } autoridad de certificación que no se importó. Para revisarla, use "Importar known_hosts" y elija ese archivo.
+   *[other] ~/.ssh/known_hosts nombra { $count } autoridades de certificación que no se importaron. Para revisarlas, use "Importar known_hosts" y elija ese archivo.
+}
+ui-dialog-remove-authority-title = ¿Dejar de confiar en esta autoridad?
+ui-dialog-remove-authority-body = Avala a { $servers }. Huella: { $fingerprint }. Heimdall volverá a comprobar la clave propia de cada servidor y le preguntará por las que no conozca. Las sesiones abiertas siguen abiertas.
+ui-dialog-remove-revocation-title = ¿Dejar de rechazar esta clave?
+ui-dialog-remove-revocation-body = Estaba marcada como no segura para { $servers }. Huella: { $fingerprint }. Se podrá volver a confiar en un servidor que la use, sin preguntar si su clave sigue en su lista.
+ui-dialog-remove-revocation-authority = Se volverá a confiar en la autoridad de certificación que tiene la misma clave.
+ui-dialog-remove-revocation-returns = Si la línea sigue en ~/.ssh/known_hosts, esta regla volverá en el próximo inicio: bórrela allí también.
 ui-dialog-forget-host-key-title = Quitar clave de host de confianza
 ui-dialog-forget-host-key-body = ¿Quitar la clave de host de confianza de { $server }?
 ui-dialog-forget-host-key-fingerprint = Huella: { $fingerprint }

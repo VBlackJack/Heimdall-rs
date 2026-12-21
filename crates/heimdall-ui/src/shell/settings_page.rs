@@ -2334,13 +2334,26 @@ impl Shell {
     fn list_card_row(&self, row: SettingRow) -> Element<'_, Message> {
         let keys = self.app.trusted_keys();
         match row {
-            SettingRow::HostKeys => container(crate::trusted_keys_view::host_keys(
-                keys,
-                &self.host_key_search,
-                self.host_key_sort,
-            ))
-            .max_width(SETTINGS_WIDTH)
-            .into(),
+            SettingRow::HostKeys => {
+                let notes = crate::trusted_keys_view::trust_rule_notes(
+                    keys,
+                    self.app.startup_report(),
+                    self.app.unimported_authorities(),
+                );
+                container(
+                    column![
+                        crate::trusted_keys_view::host_keys(
+                            keys,
+                            &self.host_key_search,
+                            self.host_key_sort,
+                        ),
+                        crate::trusted_keys_view::trust_rules(keys, &self.host_key_search, notes),
+                    ]
+                    .spacing(spacing::MD),
+                )
+                .max_width(SETTINGS_WIDTH)
+                .into()
+            }
             SettingRow::FtpsCertificates => container(crate::trusted_keys_view::ftps_certificates(
                 keys,
                 &self.ftps_certificate_search,

@@ -11395,7 +11395,8 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
         | Dialog::PasswordForgetFailed { .. }
         | Dialog::PasswordPurgeUnrecorded
         | Dialog::StoreUnreadable { .. }
-        | Dialog::StoreError { .. } => Severity::Error,
+        | Dialog::StoreError { .. }
+        | Dialog::HostKeysRulesFailed { .. } => Severity::Error,
         Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
         _ => Severity::Info,
     };
@@ -11434,12 +11435,12 @@ fn legacy_migration_done<'a>(
 }
 
 /// The preview of an import, a table of what the file gives to choose from.
-fn import_preview(dialog: &Dialog) -> Element<'_, Message> {
+fn import_preview(dialog: &Dialog, room: f32) -> Element<'_, Message> {
     match dialog {
         Dialog::SessionsPreview(preview) => crate::sessions_view::preview(preview),
         Dialog::RdpPreview(preview) => crate::rdp_view::preview(preview),
         Dialog::ProfileImportPreview(preview) => crate::profile_import_view::preview(preview),
-        Dialog::HostKeysPreview(preview) => crate::hostkeys_view::preview(preview),
+        Dialog::HostKeysPreview(preview) => crate::hostkeys_view::preview(preview, room),
         Dialog::ConfirmImportFile(_) | Dialog::ConfirmCitrixImport(_) => {
             let (title, body, action) = match dialog {
                 Dialog::ConfirmImportFile(pending) => crate::file_import_view::question(pending),
@@ -16082,6 +16083,10 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         Dialog::ConfirmRemoteForward(confirmation) => remote_forward_dialog(confirmation),
         Dialog::ForgetTrustedKey(key) => crate::trusted_keys_view::forget_question(key),
         Dialog::TrustedHostKeyDetails(entry) => crate::trusted_keys_view::details(entry),
+        Dialog::RemoveTrustRule {
+            rule,
+            authority_returns,
+        } => crate::trusted_keys_view::remove_rule_question(rule, *authority_returns),
         Dialog::ForgetTrustedServer { key, count } => {
             crate::trusted_keys_view::forget_server_question(key, *count)
         }
@@ -16120,6 +16125,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::RdpDone(_)
         | Dialog::HostKeysUnreadable { .. }
         | Dialog::HostKeysEmpty
+        | Dialog::HostKeysRulesFailed { .. }
         | Dialog::HostKeysDone { .. }
         | Dialog::ImportNothing { .. }
         | Dialog::CitrixImportNothing { .. }
@@ -16136,7 +16142,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::HostKeysPreview(_)
         | Dialog::ConfirmImportFile(_)
         | Dialog::ProfileImportPreview(_)
-        | Dialog::ConfirmCitrixImport(_) => import_preview(dialog),
+        | Dialog::ConfirmCitrixImport(_) => import_preview(dialog, room),
         Dialog::NetworkScan(scan) => crate::network_scan_view::dialog(scan),
         Dialog::Vault(vault) => vault_dialog(vault, forms.vault),
         Dialog::BulkPassword {

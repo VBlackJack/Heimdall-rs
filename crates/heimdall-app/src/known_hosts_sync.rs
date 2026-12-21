@@ -32,10 +32,15 @@ use heimdall_ssh::KnownHostsError;
 use heimdall_ssh::known_hosts_import::{
     self, HostKeyDiagnostic, HostKeyNote, HostKeysSynced, MAX_FILE_BYTES, Malformed,
 };
-use heimdall_ssh::{GateRelease, HostPolicy, KnownHosts, RevocationMerge, UnreadRevocations};
+use heimdall_ssh::{
+    GateRelease, HostPolicy, KnownHosts, RevocationMerge, RuleKind, RuleStatus, UnreadRevocations,
+};
 use tokio::sync::oneshot;
 
 use crate::text_codec;
+
+/// The marker of a line naming a certification authority.
+const AUTHORITY_MARKER: &str = "@cert-authority";
 
 /// Why the file to import was not read.
 #[derive(Debug)]
@@ -169,6 +174,10 @@ pub struct MergeReport {
     /// The file is there and could not be read: what was added to it since it was last read
     /// is not applied.
     pub source_unreadable: bool,
+    /// The authorities the file names that the trust rules do not hold, each by its patterns
+    /// and fingerprint; `None` for one that cannot be identified. None of them is trusted: a
+    /// person imports an authority, the startup never does.
+    pub authorities: Vec<Option<(String, String)>>,
 }
 
 impl MergeReport {
@@ -197,8 +206,34 @@ pub fn merge_revocations_releasing(
             failure,
             unread: UnreadRevocations::of(&text),
             source_unreadable,
+            authorities: unimported_authorities(&text, store),
         }
     })
+}
+
+/// The authorities `text`, the user's `known_hosts`, names that the trust rules beside
+/// `store` do not hold, as [`MergeReport::authorities`] lists them; all unidentified when
+/// the rules cannot be read or the file has too many.
+fn unimported_authorities(text: &str, store: &Path) -> Vec<Option<(String, String)>> {
+    match HostPolicy::beside(store).file_rules(text) {
+        Ok(found) if !found.too_many => found
+            .rules
+            .iter()
+            .filter(|rule| {
+                rule.kind() == RuleKind::CertAuthority && rule.status() != RuleStatus::Existing
+            })
+            .map(|rule| {
+                rule.fingerprint()
+                    .map(|fingerprint| (rule.patterns().to_owned(), fingerprint.to_owned()))
+            })
+            .chain(std::iter::repeat_n(None, found.unread_authorities))
+            .collect(),
+        Ok(_) | Err(_) => text
+            .lines()
+            .filter(|line| line.split_whitespace().next() == Some(AUTHORITY_MARKER))
+            .map(|_| None)
+            .collect(),
+    }
 }
 
 /// Runs `work` on a thread of its own, started at the first poll, that nothing waits for: a

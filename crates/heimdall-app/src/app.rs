@@ -206,7 +206,7 @@ pub use folders::{NO_FOLDER, TreeRow};
 pub use gateway_overview::{
     GatewayEntry, GatewayOverview, GatewaysMessage, MissingGateway, RoutedSession,
 };
-pub use hostkeys_import::{HostKeyRow, HostKeysMessage, HostKeysOutcome, HostKeysPreview};
+pub use hostkeys_import::{HostKeyRow, HostKeysMessage, HostKeysOutcome, HostKeysPreview, RuleRow};
 pub use idle_lock::{IDLE_POLL, should_auto_lock};
 pub use legacy_migration::{LegacyMigrationDone, LegacyMigrationMessage};
 pub use local_tab::{ElevatedPane, ElevatedState, LocalConfirmation};
@@ -3448,10 +3448,17 @@ pub enum Dialog {
     },
     /// The `known_hosts` file picked gives no key.
     HostKeysEmpty,
+    /// The trust rules cannot be used: nothing was imported.
+    HostKeysRulesFailed {
+        /// Technical detail, naming the rules file.
+        detail: String,
+    },
     /// What the `known_hosts` import did.
     HostKeysDone {
         /// Keys imported, trusted already, in conflict.
         done: HostKeysOutcome,
+        /// The trust rules added.
+        rules: heimdall_ssh::RulesImported,
         /// Lines the file could not be read at.
         warnings: usize,
     },
@@ -3488,6 +3495,14 @@ pub enum Dialog {
     },
     /// Forget a key trusted for a server?
     ForgetTrustedKey(TrustedKey),
+    /// Remove a certification authority or a revocation from the trust rules?
+    RemoveTrustRule {
+        /// The rule.
+        rule: heimdall_ssh::PolicyEntry,
+        /// An authority of the rules has the revoked key: removing the revocation trusts it
+        /// again.
+        authority_returns: bool,
+    },
     /// All that is known of an SSH host key, as the C# "Trusted host key details".
     TrustedHostKeyDetails(Box<heimdall_ssh::KnownHostEntry>),
     /// Forget every certificate trusted for the server of this one?
@@ -3651,6 +3666,8 @@ impl Dialog {
     pub fn confirms_on_enter(&self) -> bool {
         // The vault's and the PIN's fields submit themselves.
         !self.declines_on_enter()
+            // An authority is trusted by a click on the button that says so, never by Enter.
+            && !matches!(self, Self::HostKeysPreview(preview) if preview.chosen_authorities() > 0)
             && !matches!(
                 self,
                 Self::ConfirmLocalCommand(_)
@@ -3697,6 +3714,7 @@ impl Dialog {
                 | Self::ConfirmDeleteScheduled { .. }
                 | Self::ForgetTrustedKey(_)
                 | Self::ForgetTrustedServer { .. }
+                | Self::RemoveTrustRule { .. }
                 | Self::ConfirmResetAllSettings
                 | Self::ConfirmResetRdpDefaults
                 | Self::ConfirmSendCommand(_)
@@ -3837,6 +3855,8 @@ pub struct App {
     revocations_merge: trusted_keys::MergeAsked,
     /// Closed while that merge runs: the SSH connections wait at it.
     startup_gate: heimdall_ssh::StartupGate,
+    /// What the startup merge reported, once it ended.
+    merge_report: Option<Box<crate::known_hosts_sync::MergeReport>>,
     /// Whether the startup merge has run for [`STARTUP_SLOW_AFTER`].
     merge_pace: trusted_keys::MergePace,
     /// The migration from the legacy PowerShell Heimdall offered at start.
@@ -4078,6 +4098,7 @@ impl App {
             known_hosts_synced: false,
             revocations_merge: trusted_keys::MergeAsked::default(),
             startup_gate: heimdall_ssh::StartupGate::default(),
+            merge_report: None,
             merge_pace: trusted_keys::MergePace::default(),
             legacy_migration: legacy_migration::LegacyMigrationState::default(),
             hello: hello_gate::HelloGate::default(),
@@ -4565,6 +4586,9 @@ impl App {
                 Vec::new()
             }
             Message::RevocationsMerged(report) => {
+                // Kept for the Trusted keys page, whatever it says; its rules may be new.
+                self.merge_report = Some(report.clone());
+                self.read_trusted_keys();
                 if !report.is_quiet() {
                     self.tell(Notice::Revocations(report));
                 }
@@ -5910,6 +5934,10 @@ impl App {
                 self.forget_trusted_key(&key);
                 Vec::new()
             }
+            Some(Dialog::RemoveTrustRule { rule, .. }) => {
+                self.remove_trust_rule(&rule);
+                Vec::new()
+            }
             Some(Dialog::ForgetTrustedServer { key, .. }) => {
                 self.forget_server_of(&key);
                 Vec::new()
@@ -5991,6 +6019,7 @@ impl App {
                 | Dialog::CitrixImportDone(_)
                 | Dialog::HostKeysUnreadable { .. }
                 | Dialog::HostKeysEmpty
+                | Dialog::HostKeysRulesFailed { .. }
                 | Dialog::HostKeysDone { .. }
                 | Dialog::StoreUnreadable { .. }
                 | Dialog::StoreError { .. }
