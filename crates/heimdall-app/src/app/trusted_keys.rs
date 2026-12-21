@@ -368,6 +368,8 @@ fn read_certificates(file: &Path, unreadable: &mut Vec<String>) -> Vec<KnownRdpH
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use heimdall_ssh::AgentSource;
     use heimdall_term::GridSize;
 
