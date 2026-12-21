@@ -19,7 +19,7 @@
 //! At startup the application copies the `@revoked` lines of the user's OpenSSH `known_hosts`
 //! into the trust rules ([`crate::HostPolicy::merge_revoked`]). A connection that read the
 //! rules before that copy ended would not see those revocations, so every dial waits on this
-//! gate first: the destination and each gateway hop, the key probe of PuTTY and mstsc, and the
+//! gate first: the destination and each gateway hop, the key probe of `PuTTY` and `mstsc`, and the
 //! route test.
 //!
 //! The gate is open unless someone closed it: [`StartupGate::closed`] gives a closed gate and
@@ -58,7 +58,6 @@ pub struct GateRelease {
 
 impl StartupGate {
     /// A closed gate and the key that opens it.
-    #[must_use]
     pub fn closed() -> (Self, GateRelease) {
         let gate = Self {
             state: Arc::new(watch::channel(false).0),
