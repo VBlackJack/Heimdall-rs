@@ -66,7 +66,8 @@ pub use client::{
     trusted_host_key, trusted_host_key_via,
 };
 pub use connection::{
-    ChannelBytes, CommandEnd, Connection, OUTPUT_LIMIT, SubsystemStream, Tunnel, WeakConnection,
+    ChannelBytes, ChosenKeyFailure, ChosenKeyUnused, CommandEnd, Connection, OUTPUT_LIMIT,
+    SubsystemStream, Tunnel, WeakConnection,
 };
 pub use diagnose::{HopSecrets, Outcome, Step, StepOf, diagnose_route, has_trusted_key};
 pub use error::{AuthMethod, ConnectError, ProxyFailure, is_too_many_auth_message};

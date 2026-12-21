@@ -5001,6 +5001,10 @@ impl App {
                 self.tell(Notice::X11ServerNotFound);
                 Vec::new()
             }
+            ConnectionEvent::ChosenKeyUnused(unused) => {
+                self.tell(Notice::ChosenKeyUnused(unused));
+                Vec::new()
+            }
             ConnectionEvent::CertificateNotes(notes) => {
                 self.tell(Notice::CertificateNotes(notes));
                 Vec::new()

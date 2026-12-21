@@ -34,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 use crate::agent;
 use crate::auth::{self, AuthContext};
 use crate::certificate::Explicit;
-use crate::connection::Connection;
+use crate::connection::{ChosenKeyFailure, ChosenKeyUnused, Connection};
 use crate::error::{ConnectError, ProxyFailure, is_too_many_auth_message};
 use crate::forward::{self, Routes};
 use crate::host_certificate::{Appraisal, CertificateProblem, appraise, unix_now};
@@ -684,8 +684,8 @@ pub async fn establish_via<P: Prompter>(
 ) -> Result<Connection, ConnectError> {
     // The gateway's handle can go: its session lives on for as long as the connection
     // onward is open, and ends when the hop after it disconnects.
-    let (server, _gateway) = walk(route, profile, options, prompter.as_ref(), &cancel).await?;
-    Ok(Connection::new(server))
+    let walked = walk(route, profile, options, prompter.as_ref(), &cancel).await?;
+    Ok(Connection::new(walked.server).with_unused_keys(walked.unused_keys))
 }
 
 /// A server reached through a gateway, and that gateway, still usable.
@@ -711,10 +711,31 @@ pub async fn establish_via_keeping_gateway<P: Prompter>(
     prompter: Arc<P>,
     cancel: CancellationToken,
 ) -> Result<Routed, ConnectError> {
-    let (server, gateway) = walk(route, profile, options, prompter.as_ref(), &cancel).await?;
+    let walked = walk(route, profile, options, prompter.as_ref(), &cancel).await?;
     Ok(Routed {
-        server: Connection::new(server),
-        gateway: gateway.map(Connection::new),
+        server: Connection::new(walked.server).with_unused_keys(walked.unused_keys),
+        gateway: walked.gateway.map(Connection::new),
+    })
+}
+
+/// A route walked to its end.
+struct Walked {
+    server: Reached,
+    /// The last gateway's handle.
+    gateway: Option<Reached>,
+    /// The hops that signed in without their chosen agent key.
+    unused_keys: Vec<ChosenKeyUnused>,
+}
+
+/// What to say of `hop`, a gateway or the server, signed in despite `failure`.
+fn unused_key(
+    hop: &SshProfile,
+    gateway: bool,
+    failure: Option<ChosenKeyFailure>,
+) -> Option<ChosenKeyUnused> {
+    failure.map(|failure| ChosenKeyUnused {
+        gateway: gateway.then(|| hop.name.clone()),
+        failure,
     })
 }
 
@@ -725,7 +746,7 @@ async fn walk<P: Prompter>(
     options: &ConnectOptions,
     prompter: &P,
     cancel: &CancellationToken,
-) -> Result<(Reached, Option<Reached>), ConnectError> {
+) -> Result<Walked, ConnectError> {
     // A key file that is not there, or named by a relative path, is said before anything is
     // dialled, as the C# preflight. So is a user certificate the profile names, read once
     // here and handed to the sign-in.
@@ -765,7 +786,7 @@ async fn walk<P: Prompter>(
     let last = onward.len();
     let mut certificates = certificates.into_iter();
     let first_certificate = certificates.next().flatten();
-    let mut reached = hop(
+    let (mut reached, failure) = hop(
         first,
         first_certificate.as_ref(),
         None,
@@ -776,10 +797,11 @@ async fn walk<P: Prompter>(
     )
     .await
     .map_err(|error| at_gateway(error, last > 0))?;
+    let mut unused_keys: Vec<_> = unused_key(first, last > 0, failure).into_iter().collect();
     let mut gateway = None;
     for (index, next) in onward.into_iter().enumerate() {
         let next_certificate = certificates.next().flatten();
-        let onward = hop(
+        let (onward, failure) = hop(
             next,
             next_certificate.as_ref(),
             Some(&reached.0),
@@ -790,9 +812,14 @@ async fn walk<P: Prompter>(
         )
         .await
         .map_err(|error| at_gateway(error, index + 1 < last))?;
+        unused_keys.extend(unused_key(next, index + 1 < last, failure));
         gateway = Some(std::mem::replace(&mut reached, onward));
     }
-    Ok((reached, gateway))
+    Ok(Walked {
+        server: reached,
+        gateway,
+        unused_keys,
+    })
 }
 
 /// Before anything is dialled: every hop with a chosen agent key finds it in an agent, or the
@@ -1151,7 +1178,7 @@ pub(crate) async fn hop<P: Prompter>(
     prompter: &P,
     cancel: &CancellationToken,
     pinning: Pinning,
-) -> Result<Reached, ConnectError> {
+) -> Result<(Reached, Option<ChosenKeyFailure>), ConnectError> {
     let dial = Dial::new(profile, options)?;
     let mut handle = dial.exchange(profile, carrier, options, cancel).await?;
     dial.record(pinning);
@@ -1167,7 +1194,7 @@ pub(crate) async fn hop<P: Prompter>(
         ask(prompter.username(question), cancel, options.prompt_timeout).await?
     };
 
-    auth::authenticate(AuthContext {
+    let failure = auth::authenticate(AuthContext {
         handle: &mut handle,
         prompter,
         host: &host,
@@ -1182,7 +1209,7 @@ pub(crate) async fn hop<P: Prompter>(
     })
     .await?;
 
-    Ok((handle, dial.routes))
+    Ok(((handle, dial.routes), failure))
 }
 
 /// Records in full the key that matched a pinned fingerprint, and drops the pin: from now

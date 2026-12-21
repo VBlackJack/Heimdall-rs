@@ -271,12 +271,13 @@ async fn run(
     {
         Ok(Routed { server, gateway }) => {
             let weak = server.downgrade();
+            let unused = server.unused_chosen_keys().to_vec();
             let options = shell_options(&request, &events).await;
             match request.open_forwards(gateway.as_ref()).await {
                 Ok(forwards) => server
                     .open_shell(&options, request.cancel.clone())
                     .await
-                    .map(|session| (session, forwards, gateway, weak)),
+                    .map(|session| (session, forwards, gateway, weak, unused)),
                 Err(error) => Err(error),
             }
         }
@@ -284,7 +285,7 @@ async fn run(
     };
     // The forwards and the gateway, whose drop would disconnect it and the server carried
     // over it, last as long as the session: they go when this attempt returns.
-    let (session, _forwards, _gateway, weak) = match result {
+    let (session, _forwards, _gateway, weak, unused) = match result {
         Ok(opened) => opened,
         Err(ConnectError::UnknownHostKey {
             host, port, key, ..
@@ -323,6 +324,7 @@ async fn run(
         sink.close();
         return;
     }
+    tell_unused_keys(unused, &events).await;
     // The server health panel asks over the session's own connection, never keeping it.
     let _ = events.send(ConnectionEvent::SshConnection(weak)).await;
     // Off the session's way: its files are read while the shell starts.
@@ -475,6 +477,16 @@ const SFTP_SUBSYSTEM: &str = "sftp";
 /// Longest wait for the server to accept the SFTP subsystem.
 const SUBSYSTEM_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Says, once the session is open, which of its hops signed in without its chosen key.
+async fn tell_unused_keys(
+    unused: Vec<heimdall_ssh::ChosenKeyUnused>,
+    events: &mpsc::Sender<ConnectionEvent>,
+) {
+    if !unused.is_empty() {
+        let _ = events.send(ConnectionEvent::ChosenKeyUnused(unused)).await;
+    }
+}
+
 /// Tells what is found of the SSH user certificates of the route of a connection that opened,
 /// when anything is: a notice, never a question.
 pub(crate) async fn tell_certificates(
@@ -569,12 +581,14 @@ async fn open_files(
         Ok(client) => {
             log::info!("SFTP session open to {target}");
             let client = RemoteSession::Sftp(client);
+            let unused = connection.unused_chosen_keys().to_vec();
             let _ = events
                 .send(ConnectionEvent::FilesReady {
                     client,
                     shell: Some(connection),
                 })
                 .await;
+            tell_unused_keys(unused, events).await;
             tokio::spawn(tell_certificates(
                 certificate_notice::hops(&request.route, &request.profile),
                 events.clone(),

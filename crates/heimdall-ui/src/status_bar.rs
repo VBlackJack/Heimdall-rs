@@ -319,6 +319,30 @@ fn rdp_external_notice(notice: &Notice) -> String {
     }
 }
 
+/// Which hops signed in without their chosen agent key, and why, a gateway named.
+fn unused_keys_text(unused: &[heimdall_ssh::ChosenKeyUnused]) -> String {
+    let said: Vec<String> = unused
+        .iter()
+        .map(|unused| {
+            let reason = match unused.failure {
+                heimdall_ssh::ChosenKeyFailure::Refused => fl!("ui-status-agent-key-refused"),
+                heimdall_ssh::ChosenKeyFailure::NotSigned => {
+                    fl!("ui-status-agent-key-not-signed")
+                }
+            };
+            match &unused.gateway {
+                Some(name) => fl!(
+                    "ui-status-agent-key-at-gateway",
+                    name = server_text(name),
+                    reason = reason
+                ),
+                None => reason,
+            }
+        })
+        .collect();
+    said.join(" ")
+}
+
 /// What the bar says of an SSH profile opened in `PuTTY`, or not, and of its X server.
 fn putty_notice(notice: &Notice) -> String {
     use heimdall_app::putty::PuttyRefusal;
@@ -738,6 +762,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             Notice::WebRefused(refusal) => crate::texts::web_refusal(refusal),
             Notice::UnknownTool(tool) => fl!("ui-status-tool-unknown", tool = server_text(tool)),
             Notice::CertificateNotes(notes) => crate::certificate_view::notes_text(notes),
+            Notice::ChosenKeyUnused(unused) => unused_keys_text(unused),
             notice @ (Notice::PuttyLaunched(_)
             | Notice::PuttyLaunchedThrough { .. }
             | Notice::PuttyRefused(_)
@@ -1141,6 +1166,26 @@ mod tests {
         ] {
             assert!(!said(Notice::PuttyRefused(refusal)).is_empty());
         }
+    }
+
+    #[test]
+    fn a_passed_over_agent_key_says_why_and_names_its_gateway() {
+        use heimdall_ssh::{ChosenKeyFailure, ChosenKeyUnused};
+
+        let said = |gateway: Option<&str>, failure| {
+            let unused = ChosenKeyUnused {
+                gateway: gateway.map(named),
+                failure,
+            };
+            let notice = Notice::ChosenKeyUnused(vec![unused]);
+            status_text(&SessionStatus::Ready, Some(&notice), 0)
+        };
+        let refused = said(None, ChosenKeyFailure::Refused);
+        assert!(refused.contains("the server refused it"), "{refused}");
+        let unsigned = said(None, ChosenKeyFailure::NotSigned);
+        assert!(unsigned.contains("the agent did not sign"), "{unsigned}");
+        let gateway = said(Some("JUMP"), ChosenKeyFailure::Refused);
+        assert!(gateway.starts_with("At the gateway JUMP: "), "{gateway}");
     }
 
     #[test]
