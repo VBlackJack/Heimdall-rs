@@ -516,3 +516,32 @@ fn a_sessions_menu_moves_it_up_or_down_and_greys_the_entry_at_an_edge() {
         "last"
     );
 }
+
+#[test]
+fn the_tree_area_menu_offers_the_top_level_sort_only_where_a_folder_was_placed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path(), false);
+    core.update(AppMessage::Folder(heimdall_app::FolderMessage::New {
+        parent: String::new(),
+    }));
+    core.update(AppMessage::Folder(heimdall_app::FolderMessage::NameEdited(
+        "Staging".to_owned(),
+    )));
+    core.update(AppMessage::ConfirmDialog);
+    let mut shell = Shell::with_app(core);
+    let label = "Sort top-level folders A to Z";
+    let _ = shell.update(Message::OpenTreeMenu(TreeMenu::TreeArea));
+    assert!(simulator(&shell).find(label).is_err(), "nothing arranged");
+    let _ = shell.update(Message::CloseTreeMenu);
+    let _ = shell.update(Message::App(AppMessage::NudgeFolder {
+        path: "Staging".to_owned(),
+        down: false,
+    }));
+    let _ = shell.update(Message::OpenTreeMenu(TreeMenu::TreeArea));
+    assert!(simulator(&shell).find(label).is_ok());
+    let _ = shell.update(Message::OpenTreeMenu(TreeMenu::Add));
+    assert!(
+        simulator(&shell).find(label).is_err(),
+        "the \"+\" menu has no sort, as the C# one"
+    );
+}

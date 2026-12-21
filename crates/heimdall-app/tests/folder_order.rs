@@ -540,3 +540,96 @@ fn a_session_can_move_only_where_its_folder_has_room() {
         "alone"
     );
 }
+
+fn sort_top_level(app: &mut App) {
+    folder(app, FolderMessage::SortTopLevel);
+}
+
+#[test]
+fn sorting_the_top_level_puts_its_folders_back_and_leaves_deeper_levels_and_sessions() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    gamma_arranged(&mut app);
+    nudge(&mut app, "Gamma", false);
+    assert!(app.can_sort_top_level_folders());
+    let sessions_before: Vec<(String, Option<i32>)> = app
+        .profile_summaries()
+        .into_iter()
+        .map(|profile| (profile.name, profile.metadata.sort_order))
+        .collect();
+    sort_top_level(&mut app);
+    assert_eq!(
+        folders_at(&app, 0),
+        ["alpha", "Beta", "Gamma", "Prod", "prod"]
+    );
+    assert_eq!(
+        folders_at(&app, 1),
+        ["Gamma/two", "Gamma/one"],
+        "the level under is left alone"
+    );
+    assert_eq!(
+        app.settings().folder_order,
+        strings(&["Gamma/two", "Gamma/one"]),
+        "only the entries without a parent are removed"
+    );
+    let sessions_after: Vec<(String, Option<i32>)> = app
+        .profile_summaries()
+        .into_iter()
+        .map(|profile| (profile.name, profile.metadata.sort_order))
+        .collect();
+    assert_eq!(sessions_after, sessions_before, "no session is touched");
+    assert_eq!(app.notice(), Some(&heimdall_app::Notice::TopLevelSorted));
+    assert!(!app.can_sort_top_level_folders(), "nothing left to clear");
+}
+
+#[test]
+fn undoing_the_top_level_sort_puts_its_entries_back() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma", false);
+    let shown = folders_at(&app, 0);
+    sort_top_level(&mut app);
+    assert_eq!(app.undo_offer(), Some(OrganizationChange::FolderSort));
+    app.update(Message::UndoMove);
+    assert_eq!(folders_at(&app, 0), shown);
+    assert_eq!(app.notice(), Some(&heimdall_app::Notice::SortUndone));
+}
+
+#[test]
+fn the_top_level_sort_is_not_offered_and_writes_nothing_when_nothing_is_arranged() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    // Only a deeper level and a session are arranged by hand.
+    gamma_arranged(&mut app);
+    app.update(Message::NudgeProfile {
+        id: ProfileId::new("g"),
+        down: false,
+    });
+    assert!(!app.can_sort_top_level_folders());
+    let ranked = app.settings().folder_order.clone();
+    let offered = app.undo_offer();
+    let said = app.notice().cloned();
+    sort_top_level(&mut app);
+    assert_eq!(app.settings().folder_order, ranked);
+    assert_eq!(app.undo_offer(), offered, "the change kept to undo stays");
+    assert_eq!(app.notice().cloned(), said, "nothing is said");
+}
+
+#[test]
+fn a_top_level_sort_that_cannot_be_saved_changes_nothing_and_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma", false);
+    let ranked = app.settings().folder_order.clone();
+    // The settings file can no longer be written: a folder where the file was.
+    let file = heimdall_core::settings::settings_path(&dir.path().join("profiles.toml"));
+    std::fs::remove_file(&file).expect("remove");
+    std::fs::create_dir(&file).expect("a folder in its place");
+    sort_top_level(&mut app);
+    assert_eq!(app.settings().folder_order, ranked, "left as it was");
+    assert_eq!(
+        app.notice(),
+        Some(&heimdall_app::Notice::TopLevelSortFailed)
+    );
+    assert_eq!(app.undo_offer(), None);
+}

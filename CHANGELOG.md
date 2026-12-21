@@ -97,6 +97,9 @@ work can be followed. It is not usable yet and no official release is published.
   reachability; split panes, floating windows, tab drag; macros with expect steps; scheduled
   connections; session logs and transcripts; screenshot; quick connect (Ctrl+K); HTTP file
   share.
+- Session tree: the menu of its empty area offers "Sort top-level folders A to Z" where a
+  folder at the top was placed by hand; sessions and deeper levels are left alone, and Undo
+  puts the order back.
 - Appearance: 17 themes with accent colours, terminal colour schemes and font choice, high
   contrast, reduced motion.
 - Localisation: English, French and Spanish, every string a Fluent key.

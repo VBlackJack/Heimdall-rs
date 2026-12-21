@@ -6385,6 +6385,8 @@ impl Shell {
             }
         } else if matches!(menu, TreeMenu::TabList) {
             self.tab_list_menu()?
+        } else if matches!(menu, TreeMenu::TreeArea) {
+            tree_view::tree_area_entries(self.app.can_sort_top_level_folders())
         } else if let TreeMenu::Tool(tool) = *menu {
             tree_view::tool_menu_entries(tool, self.app.is_favorite_tool(tool))
         } else if let TreeMenu::Tunnel(id) = *menu {
@@ -6575,6 +6577,7 @@ impl Shell {
             let profile = match menu {
                 TreeMenu::Profile(id) | TreeMenu::ConnectAs(id) => self.app.profile_summary(id),
                 TreeMenu::Add
+                | TreeMenu::TreeArea
                 | TreeMenu::More
                 | TreeMenu::Filter
                 | TreeMenu::FilterProtocols
@@ -7196,7 +7199,7 @@ impl Shell {
                 .width(Length::Fill)
                 .height(Length::Fill),
         )
-        .on_right_press(Message::OpenTreeMenu(TreeMenu::Add));
+        .on_right_press(Message::OpenTreeMenu(TreeMenu::TreeArea));
         column![tree]
             .push(self.no_folder_zone())
             .push(self.selection_bar())

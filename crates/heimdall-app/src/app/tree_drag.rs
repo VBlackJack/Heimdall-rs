@@ -206,6 +206,33 @@ impl App {
                 .is_some_and(|level| self.has_folder_entries(level))
     }
 
+    /// Whether "Sort top-level folders A to Z" has something to undo: a folder at the top is
+    /// listed in the folder order. As the C# `CanSortTopLevelAlphabetically`, the entry of
+    /// the tree's empty area is offered only then; the sessions' places do not count.
+    #[must_use]
+    pub fn can_sort_top_level_folders(&self) -> bool {
+        self.has_folder_entries("")
+    }
+
+    /// Puts the folders at the top back in alphabetical order, as the C#
+    /// `SortTopLevelAlphabeticallyAsync`: the entries of the folder order that have no parent
+    /// are removed. Sessions and deeper levels are left as they are. The change is kept to
+    /// undo, which puts the entries back.
+    pub(super) fn sort_top_level_folders(&mut self) {
+        // Nothing arranged at the top: no write, no undo entry.
+        if !self.can_sort_top_level_folders() {
+            return;
+        }
+        let removed = child_entries(&self.settings.folder_order, "");
+        let order = order_without_children(&self.settings.folder_order, "");
+        if !self.keep_folder_order(order) {
+            self.tell(Notice::TopLevelSortFailed);
+            return;
+        }
+        self.tell(Notice::TopLevelSorted);
+        self.record_with_order(OrganizationChange::FolderSort, Vec::new(), removed);
+    }
+
     /// Whether the folder order holds an entry for a folder directly under `level`.
     fn has_folder_entries(&self, level: &str) -> bool {
         has_child_entry(
