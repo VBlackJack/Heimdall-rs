@@ -156,3 +156,24 @@ fn a_profile_with_no_chosen_key_is_given_none_of_its_neighbours() {
     assert_eq!(given(&mut app, "free"), map(&[("edge", EDGE_KEY)]));
     assert_eq!(given(&mut app, "unlimited"), map(&[]));
 }
+
+#[test]
+fn the_route_test_limits_the_gateway_under_test_and_its_parents_to_their_chosen_keys() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    app.update(Message::EditGateway(ProfileId::new("inner")));
+    let effects = app.update(Message::TestRoute {
+        password: None,
+        passphrase: None,
+    });
+    let Some(Effect::TestRoute { request, .. }) = effects.into_iter().next() else {
+        panic!("no route test started");
+    };
+    let keys: BTreeMap<String, String> = request
+        .options
+        .agent_keys
+        .iter()
+        .map(|(owner, key)| (owner.as_str().to_owned(), key.clone()))
+        .collect();
+    assert_eq!(keys, map(&[("edge", EDGE_KEY), ("inner", INNER_KEY)]));
+}
