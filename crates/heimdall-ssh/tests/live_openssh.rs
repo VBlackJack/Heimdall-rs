@@ -70,7 +70,10 @@ async fn connect_as(
         CancellationToken::new(),
     )
     .await;
-    let Err(ConnectError::UnknownHostKey { host, port, key }) = first else {
+    let Err(ConnectError::UnknownHostKey {
+        host, port, key, ..
+    }) = first
+    else {
         panic!("expected a first contact, got {:?}", first.err());
     };
     KnownHosts::new(&options.known_hosts)

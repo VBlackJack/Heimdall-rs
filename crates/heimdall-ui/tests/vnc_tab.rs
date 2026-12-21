@@ -268,7 +268,7 @@ async fn the_quality_menu_offers_the_csharp_four_from_performance_and_asks_the_s
     // SetEncodings of 11, then the whole desktop asked anew.
     let server = tokio::spawn(serve(listener, 4 + 16 * 4 + 10));
     let dir = tempfile::tempdir().expect("dir");
-    let (mut shell, tab, _events) = connected(dir.path(), port).await;
+    let (mut shell, tab, _events) = Box::pin(connected(dir.path(), port)).await;
     // As the C# toolbar: "Performance" until another is chosen.
     let quality = shell
         .app()
@@ -352,7 +352,7 @@ async fn a_vnc_tab_has_the_csharp_header_menu_and_toolbar_over_its_desktop() {
     // Up to an open desktop; nothing more is read.
     let _server = tokio::spawn(serve(listener, 0));
     let dir = tempfile::tempdir().expect("dir");
-    let (mut shell, tab, _events) = connected(dir.path(), port).await;
+    let (mut shell, tab, _events) = Box::pin(connected(dir.path(), port)).await;
     // A name the tree does not show: its first text is the tab's in the strip.
     let _ = shell.update(Message::App(AppMessage::TabMenu(TabMenuMessage::Rename(
         tab,

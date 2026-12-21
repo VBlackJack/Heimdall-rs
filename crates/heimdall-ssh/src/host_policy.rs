@@ -1,0 +1,769 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+//! The trust rules kept beside `known_hosts`: which keys are revoked, and which certification
+//! authorities sign the host certificates of which servers.
+//!
+//! They live in a file of their own, `known_hosts.policy`, never inside `known_hosts`: the
+//! export copies that file to `~/.ssh`, and what a person trusted here is not what OpenSSH
+//! should be told to trust. The lines are OpenSSH's:
+//!
+//! ```text
+//! @revoked        patterns ssh-ed25519 AAAA...
+//! @cert-authority patterns ssh-ed25519 AAAA...
+//! @cert-authority patterns SHA256:...
+//! ```
+//!
+//! The last form, a SHA-256 fingerprint instead of the key, is what the C# Heimdall kept; it
+//! names an authority as well as a key does, since a certificate is checked against the
+//! fingerprint of its signer.
+//!
+//! The file is read fail-closed: a file that cannot be read, or has a line that is not
+//! structurally sound (an unknown marker, bad base64, a pattern field that does not parse),
+//! refuses every connection, because "no rules" would silently lift every revocation. A key of
+//! an algorithm this client never negotiates (DSA, one it does not know) is the one exception:
+//! its rule can never apply, so it is kept as it is, counted and ignored.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use data_encoding::BASE64;
+use russh::keys::ssh_key::{Certificate, Fingerprint};
+use russh::keys::{Algorithm, HashAlg, PublicKey};
+
+use crate::host_pattern::HostPatterns;
+use crate::known_hosts::KnownHostsError;
+use crate::pins::is_fingerprint;
+use crate::trust_files::{self, TrustLock};
+
+/// Added to the `known_hosts` file name for the file of rules.
+const POLICY_SUFFIX: &str = ".policy";
+
+/// What revokes a key.
+const REVOKED_MARKER: &str = "@revoked";
+
+/// What names a certification authority.
+const AUTHORITY_MARKER: &str = "@cert-authority";
+
+/// What a file may start with.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
+/// What a rule does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleKind {
+    /// The key is refused for the servers the patterns name, wherever it comes from.
+    Revoked,
+    /// The key signs the host certificates of the servers the patterns name.
+    CertAuthority,
+}
+
+impl RuleKind {
+    fn marker(self) -> &'static str {
+        match self {
+            Self::Revoked => REVOKED_MARKER,
+            Self::CertAuthority => AUTHORITY_MARKER,
+        }
+    }
+
+    fn of(marker: &str) -> Option<Self> {
+        match marker {
+            REVOKED_MARKER => Some(Self::Revoked),
+            AUTHORITY_MARKER => Some(Self::CertAuthority),
+            _ => None,
+        }
+    }
+}
+
+/// One rule of the file, as a person is shown it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyEntry {
+    /// What it does.
+    pub kind: RuleKind,
+    /// The host patterns, as written.
+    pub patterns: String,
+    /// The key's algorithm, `ssh-ed25519` for one; `None` for a rule that holds a
+    /// fingerprint only.
+    pub algorithm: Option<String>,
+    /// The SHA-256 fingerprint of the key, `SHA256:...`.
+    pub fingerprint: String,
+}
+
+/// A rule read from the file.
+#[derive(Debug, Clone)]
+struct Rule {
+    kind: RuleKind,
+    /// The patterns field as written, to write it back as it was.
+    field: String,
+    patterns: HostPatterns,
+    fingerprint: Fingerprint,
+    /// The key as the line writes it, its algorithm and its base64; `None` for a
+    /// fingerprint-only rule.
+    key: Option<String>,
+}
+
+impl Rule {
+    fn entry(&self) -> PolicyEntry {
+        PolicyEntry {
+            kind: self.kind,
+            patterns: self.field.clone(),
+            algorithm: self
+                .key
+                .as_deref()
+                .and_then(|key| key.split_once(' '))
+                .map(|(algorithm, _)| algorithm.to_owned()),
+            fingerprint: self.fingerprint.to_string(),
+        }
+    }
+
+    fn line(&self) -> String {
+        let key = self
+            .key
+            .clone()
+            .unwrap_or_else(|| self.fingerprint.to_string());
+        format!("{} {} {key}", self.kind.marker(), self.field)
+    }
+
+    fn is(&self, kind: RuleKind, field: &str, fingerprint: &Fingerprint) -> bool {
+        self.kind == kind && self.field == field && self.fingerprint == *fingerprint
+    }
+}
+
+/// A line of the file, kept as it is when it is not a rule that applies.
+#[derive(Debug, Clone)]
+enum Line {
+    /// A blank line or a comment.
+    Plain(String),
+    /// A rule of a key type never negotiated: kept, never applied.
+    Inert(String),
+    Rule(Box<Rule>),
+}
+
+/// What the rules say of one server: read once, then every decision about it is taken from
+/// this.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostRules {
+    revoked: Vec<Fingerprint>,
+    /// The authorities that sign this server's certificates and are not revoked for it.
+    authorities: Vec<Fingerprint>,
+}
+
+impl HostRules {
+    /// The SHA-256 fingerprint of `key` when it is revoked for the server.
+    #[must_use]
+    pub fn revoked_key(&self, key: &PublicKey) -> Option<String> {
+        self.revoked_fingerprint(&key.fingerprint(HashAlg::Sha256))
+    }
+
+    /// `fingerprint`, in text, when it is revoked for the server.
+    #[must_use]
+    pub(crate) fn revoked_fingerprint(&self, fingerprint: &Fingerprint) -> Option<String> {
+        self.revoked
+            .contains(fingerprint)
+            .then(|| fingerprint.to_string())
+    }
+
+    /// Whether a certification authority that is not revoked signs this server's
+    /// certificates.
+    #[must_use]
+    pub fn has_authority(&self) -> bool {
+        !self.authorities.is_empty()
+    }
+
+    /// The fingerprints of those authorities.
+    #[must_use]
+    pub(crate) fn authorities(&self) -> &[Fingerprint] {
+        &self.authorities
+    }
+}
+
+/// The rules of the file at one moment.
+#[derive(Debug, Clone, Default)]
+pub struct PolicySnapshot {
+    lines: Vec<Line>,
+}
+
+impl PolicySnapshot {
+    /// The rules, in the order of the file; those of a key type never negotiated are left
+    /// out.
+    #[must_use]
+    pub fn entries(&self) -> Vec<PolicyEntry> {
+        self.rules().map(Rule::entry).collect()
+    }
+
+    /// How many rules name a key type this client never negotiates: they never apply.
+    #[must_use]
+    pub fn inert(&self) -> usize {
+        self.lines
+            .iter()
+            .filter(|line| matches!(line, Line::Inert(_)))
+            .count()
+    }
+
+    /// What the rules say of `host` on `port`.
+    #[must_use]
+    pub fn for_host(&self, host: &str, port: u16) -> HostRules {
+        let naming = |kind: RuleKind| {
+            self.rules()
+                .filter(move |rule| rule.kind == kind && rule.patterns.matches(host, port))
+                .map(|rule| rule.fingerprint)
+        };
+        let revoked: Vec<Fingerprint> = naming(RuleKind::Revoked).collect();
+        let authorities = naming(RuleKind::CertAuthority)
+            .filter(|authority| !revoked.contains(authority))
+            .collect();
+        HostRules {
+            revoked,
+            authorities,
+        }
+    }
+
+    fn rules(&self) -> impl Iterator<Item = &Rule> {
+        self.lines.iter().filter_map(|line| match line {
+            Line::Rule(rule) => Some(rule.as_ref()),
+            Line::Plain(_) | Line::Inert(_) => None,
+        })
+    }
+
+    fn text(&self) -> String {
+        let mut text = String::new();
+        for line in &self.lines {
+            match line {
+                Line::Plain(raw) | Line::Inert(raw) => text.push_str(raw),
+                Line::Rule(rule) => text.push_str(&rule.line()),
+            }
+            text.push('\n');
+        }
+        text
+    }
+}
+
+/// The rules kept beside a `known_hosts` file.
+#[derive(Debug, Clone)]
+pub struct HostPolicy {
+    path: PathBuf,
+}
+
+impl HostPolicy {
+    /// The rules kept beside `known_hosts`.
+    #[must_use]
+    pub fn beside(known_hosts: &Path) -> Self {
+        let mut name = known_hosts.as_os_str().to_owned();
+        name.push(POLICY_SUFFIX);
+        Self {
+            path: PathBuf::from(name),
+        }
+    }
+
+    /// File read and written.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The rules in the file; none when there is no such file.
+    ///
+    /// # Errors
+    ///
+    /// Refuses, rather than answering "no rules", when the file exists and cannot be read, or
+    /// a line of it is not structurally sound: [`KnownHostsError::PolicyUnreadable`] and
+    /// [`KnownHostsError::PolicyCorrupt`], both naming the file.
+    pub fn read(&self) -> Result<PolicySnapshot, KnownHostsError> {
+        let mut text = match fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(PolicySnapshot::default());
+            }
+            Err(source) => {
+                return Err(KnownHostsError::PolicyUnreadable {
+                    path: self.path.clone(),
+                    source,
+                });
+            }
+        };
+        if text.starts_with(BYTE_ORDER_MARK) {
+            text.drain(..BYTE_ORDER_MARK.len_utf8());
+        }
+        let mut lines = Vec::new();
+        for (index, raw) in text.lines().enumerate() {
+            let line = parse_line(raw).ok_or_else(|| KnownHostsError::PolicyCorrupt {
+                path: self.path.clone(),
+                line: index + 1,
+            })?;
+            lines.push(line);
+        }
+        let snapshot = PolicySnapshot { lines };
+        if snapshot.inert() > 0 {
+            log::info!(
+                "{} rule(s) of the trust rules name a key type that is never negotiated: ignored",
+                snapshot.inert()
+            );
+        }
+        Ok(snapshot)
+    }
+
+    /// Adds a rule: `patterns` and `key`, either a key as `known_hosts` writes it
+    /// (`ssh-ed25519 AAAA...`) or a SHA-256 fingerprint. Whether it was added: not when the
+    /// same rule is there already. One writer of the trust files at a time.
+    ///
+    /// # Errors
+    ///
+    /// The patterns or the key are not valid, the file cannot be read or is corrupt, or it
+    /// cannot be written.
+    pub fn add(&self, kind: RuleKind, patterns: &str, key: &str) -> Result<bool, KnownHostsError> {
+        self.add_locked(&trust_files::lock(), kind, patterns, key)
+    }
+
+    /// [`Self::add`], the lock of the trust files held by the caller.
+    pub(crate) fn add_locked(
+        &self,
+        _lock: &TrustLock,
+        kind: RuleKind,
+        patterns: &str,
+        key: &str,
+    ) -> Result<bool, KnownHostsError> {
+        let candidate = format!("{} {patterns} {key}", kind.marker());
+        let Some(Line::Rule(rule)) = parse_line(&candidate) else {
+            return Err(KnownHostsError::PolicyRuleInvalid);
+        };
+        let mut snapshot = self.read()?;
+        if snapshot
+            .rules()
+            .any(|known| known.is(kind, &rule.field, &rule.fingerprint))
+        {
+            return Ok(false);
+        }
+        snapshot.lines.push(Line::Rule(rule));
+        self.write(&snapshot)?;
+        Ok(true)
+    }
+
+    /// Removes the rule of `kind` with these `patterns` and this `fingerprint`; whether there
+    /// was one. One writer of the trust files at a time.
+    ///
+    /// # Errors
+    ///
+    /// The fingerprint is not valid, the file cannot be read or is corrupt, or it cannot be
+    /// written.
+    pub fn remove(
+        &self,
+        kind: RuleKind,
+        patterns: &str,
+        fingerprint: &str,
+    ) -> Result<bool, KnownHostsError> {
+        self.remove_locked(&trust_files::lock(), kind, patterns, fingerprint)
+    }
+
+    /// [`Self::remove`], the lock of the trust files held by the caller.
+    pub(crate) fn remove_locked(
+        &self,
+        _lock: &TrustLock,
+        kind: RuleKind,
+        patterns: &str,
+        fingerprint: &str,
+    ) -> Result<bool, KnownHostsError> {
+        let fingerprint = fingerprint
+            .parse::<Fingerprint>()
+            .map_err(|_| KnownHostsError::PolicyRuleInvalid)?;
+        let mut snapshot = self.read()?;
+        let before = snapshot.lines.len();
+        snapshot.lines.retain(|line| match line {
+            Line::Rule(rule) => !rule.is(kind, patterns, &fingerprint),
+            Line::Plain(_) | Line::Inert(_) => true,
+        });
+        if snapshot.lines.len() == before {
+            return Ok(false);
+        }
+        self.write(&snapshot)?;
+        Ok(true)
+    }
+
+    fn write(&self, snapshot: &PolicySnapshot) -> Result<(), KnownHostsError> {
+        trust_files::replace(&self.path, &snapshot.text()).map_err(|_| {
+            KnownHostsError::PolicyWriteFailed {
+                path: self.path.clone(),
+            }
+        })
+    }
+}
+
+/// The end of the key type names of host and user certificates.
+const CERTIFICATE_SUFFIX: &str = "-cert-v01@openssh.com";
+
+/// One line of the file; `None` when it is not structurally sound.
+fn parse_line(raw: &str) -> Option<Line> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return Some(Line::Plain(raw.to_owned()));
+    }
+    let mut fields = trimmed.split_whitespace();
+    let kind = RuleKind::of(fields.next()?)?;
+    let field = fields.next()?;
+    let patterns = HostPatterns::parse(field).ok()?;
+    let first = fields.next()?;
+    let (fingerprint, key) = if first.starts_with("SHA256:") {
+        if !is_fingerprint(first) {
+            return None;
+        }
+        (first.parse::<Fingerprint>().ok()?, None)
+    } else {
+        let blob = BASE64.decode(fields.next()?.as_bytes()).ok()?;
+        // The algorithm the base64 names is the one the line names.
+        if algorithm_of(&blob)? != first {
+            return None;
+        }
+        let key = format!("{first} {}", BASE64.encode(&blob));
+        if first.ends_with(CERTIFICATE_SUFFIX) {
+            // OpenSSH revokes the key a certificate certifies, whatever wraps it, and an
+            // authority is a key, never a certificate.
+            if kind == RuleKind::CertAuthority {
+                return None;
+            }
+            let certificate = Certificate::from_bytes(&blob).ok()?;
+            let subject = certificate.public_key();
+            if subject.algorithm().to_certificate_type() != first {
+                return None;
+            }
+            if matches!(subject.algorithm(), Algorithm::Dsa | Algorithm::Other(_)) {
+                return Some(Line::Inert(trimmed.to_owned()));
+            }
+            return Some(Line::Rule(Box::new(Rule {
+                kind,
+                field: field.to_owned(),
+                patterns,
+                fingerprint: subject.fingerprint(HashAlg::Sha256),
+                key: Some(key),
+            })));
+        }
+        match Algorithm::new(first) {
+            Ok(Algorithm::Dsa | Algorithm::Other(_)) | Err(_) => {
+                return Some(Line::Inert(trimmed.to_owned()));
+            }
+            Ok(_) => {}
+        }
+        let parsed = PublicKey::from_openssh(&key).ok()?;
+        (parsed.fingerprint(HashAlg::Sha256), Some(key))
+    };
+    Some(Line::Rule(Box::new(Rule {
+        kind,
+        field: field.to_owned(),
+        patterns,
+        fingerprint,
+        key,
+    })))
+}
+
+/// The algorithm a key blob starts with: its first SSH string.
+fn algorithm_of(blob: &[u8]) -> Option<&str> {
+    let (length, rest) = blob.split_first_chunk::<4>()?;
+    let length = usize::try_from(u32::from_be_bytes(*length)).ok()?;
+    std::str::from_utf8(rest.get(..length)?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ED25519: &str = include_str!("../tests/fixtures/hostkeys/host-ed25519.pub");
+    const OTHER: &str = include_str!("../tests/fixtures/hostkeys/host-ed25519-other.pub");
+
+    fn key(text: &str) -> PublicKey {
+        PublicKey::from_openssh(text.trim()).expect("key")
+    }
+
+    fn key_text(text: &str) -> String {
+        text.split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn policy(text: &str) -> (tempfile::TempDir, HostPolicy) {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        fs::write(policy.path(), text).expect("written");
+        (dir, policy)
+    }
+
+    #[test]
+    fn the_file_sits_beside_known_hosts_under_its_own_name() {
+        let policy = HostPolicy::beside(Path::new("/c/known_hosts"));
+        assert_eq!(policy.path(), Path::new("/c/known_hosts.policy"));
+    }
+
+    #[test]
+    fn no_file_is_no_rules() {
+        let dir = tempfile::tempdir().expect("dir");
+        let snapshot = HostPolicy::beside(&dir.path().join("known_hosts"))
+            .read()
+            .expect("read");
+        assert!(snapshot.entries().is_empty());
+        assert!(!snapshot.for_host("web.corp", 22).has_authority());
+    }
+
+    #[test]
+    fn rules_of_both_kinds_are_read_with_a_key_or_a_fingerprint() {
+        let fingerprint = key(OTHER).fingerprint(HashAlg::Sha256).to_string();
+        let (_dir, policy) = policy(&format!(
+            "# a comment\n\n@cert-authority *.corp {} ca of the corp\n@revoked web.corp {fingerprint}\n",
+            key_text(ED25519)
+        ));
+        let entries = policy.read().expect("read").entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].kind, RuleKind::CertAuthority);
+        assert_eq!(entries[0].patterns, "*.corp");
+        assert_eq!(entries[0].algorithm.as_deref(), Some("ssh-ed25519"));
+        assert_eq!(entries[1].kind, RuleKind::Revoked);
+        assert_eq!(entries[1].algorithm, None, "a fingerprint only");
+        assert_eq!(entries[1].fingerprint, fingerprint);
+    }
+
+    #[test]
+    fn a_rule_applies_to_the_servers_its_patterns_name_only() {
+        let (_dir, policy) = policy(&format!(
+            "@cert-authority *.corp,!old.corp {}\n@revoked [web.corp]:2222 {}\n",
+            key_text(ED25519),
+            key_text(OTHER)
+        ));
+        let snapshot = policy.read().expect("read");
+        assert!(snapshot.for_host("web.corp", 22).has_authority());
+        assert!(!snapshot.for_host("old.corp", 22).has_authority());
+        assert!(!snapshot.for_host("web.corp", 2222).has_authority(), "port");
+        assert!(
+            snapshot
+                .for_host("web.corp", 2222)
+                .revoked_key(&key(OTHER))
+                .is_some()
+        );
+        assert!(
+            snapshot
+                .for_host("web.corp", 22)
+                .revoked_key(&key(OTHER))
+                .is_none()
+        );
+        assert!(
+            snapshot
+                .for_host("db.corp", 2222)
+                .revoked_key(&key(OTHER))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_authority_that_is_revoked_for_a_server_no_longer_signs_for_it() {
+        let (_dir, policy) = policy(&format!(
+            "@cert-authority * {ca}\n@revoked web.corp {ca}\n",
+            ca = key_text(ED25519)
+        ));
+        let snapshot = policy.read().expect("read");
+        assert!(!snapshot.for_host("web.corp", 22).has_authority());
+        assert!(snapshot.for_host("db.corp", 22).has_authority());
+    }
+
+    #[test]
+    fn a_hashed_pattern_applies_to_its_server() {
+        let (_dir, policy) = policy(&format!(
+            "@revoked |1|BCGj42NTgv14xqQHmJXYVzCuooc=|TpFdR3Oe3vKiEzA7t0XPQT3r1sY= {}\n",
+            key_text(ED25519)
+        ));
+        let snapshot = policy.read().expect("read");
+        assert!(
+            snapshot
+                .for_host("web.corp", 22)
+                .revoked_key(&key(ED25519))
+                .is_some()
+        );
+        assert!(
+            snapshot
+                .for_host("db.corp", 22)
+                .revoked_key(&key(ED25519))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_sound_refuses_everything_and_names_its_line() {
+        let ok = format!("@revoked web.corp {}", key_text(ED25519));
+        let ed = key_text(ED25519);
+        let wrong_algorithm = format!(
+            "@revoked web.corp ssh-rsa {}",
+            ed.split_whitespace().nth(1).expect("base64")
+        );
+        for bad in [
+            format!("web.corp {ed}"),
+            format!("@gibberish web.corp {ed}"),
+            "@revoked web.corp ssh-ed25519 not-base64!".to_owned(),
+            "@revoked web.corp ssh-ed25519".to_owned(),
+            "@revoked web.corp".to_owned(),
+            "@revoked".to_owned(),
+            format!("@revoked |1|bad|field {ed}"),
+            format!("@revoked ,, {ed}"),
+            "@revoked web.corp SHA256:short".to_owned(),
+            wrong_algorithm,
+            // A type nobody knows must not hide a key that is known: the blob says Ed25519.
+            format!(
+                "@revoked web.corp x-unknown@example.com {}",
+                ed.split_whitespace().nth(1).expect("base64")
+            ),
+            format!(
+                "@revoked web.corp ssh-dss {}",
+                ed.split_whitespace().nth(1).expect("base64")
+            ),
+            "@revoked web.corp ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA".to_owned(),
+        ] {
+            let (_dir, policy) = policy(&format!("{ok}\n{bad}\n"));
+            let error = policy.read().expect_err(&bad);
+            let KnownHostsError::PolicyCorrupt { path, line } = error else {
+                panic!("expected PolicyCorrupt for {bad:?}, got {error:?}");
+            };
+            assert_eq!(line, 2, "{bad:?}");
+            assert_eq!(path, policy.path(), "the error names the file");
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_an_empty_one() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        fs::create_dir(policy.path()).expect("a folder where the file should be");
+        let error = policy.read().expect_err("a folder is not a file");
+        assert!(
+            matches!(error, KnownHostsError::PolicyUnreadable { .. }),
+            "{error:?}"
+        );
+        fs::remove_dir(policy.path()).expect("removed");
+        fs::write(policy.path(), [0xff, 0xfe, 0x00]).expect("not text");
+        let error = policy.read().expect_err("not text");
+        assert!(
+            matches!(error, KnownHostsError::PolicyUnreadable { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_key_type_never_negotiated_is_inert_and_kept_not_fatal() {
+        // The shape of a DSA line and of a type nobody knows: well-formed base64 naming its
+        // own algorithm.
+        let blob = |name: &str| {
+            let mut bytes = u32::try_from(name.len())
+                .expect("short")
+                .to_be_bytes()
+                .to_vec();
+            bytes.extend(name.as_bytes());
+            bytes.extend([0, 0, 0, 1, 7]);
+            BASE64.encode(&bytes)
+        };
+        let text = format!(
+            "@revoked web.corp ssh-dss {}\n@cert-authority web.corp x-unknown@example.com {}\n@revoked web.corp {}\n",
+            blob("ssh-dss"),
+            blob("x-unknown@example.com"),
+            key_text(ED25519)
+        );
+        let (_dir, policy) = policy(&text);
+        let snapshot = policy.read().expect("not fatal");
+        assert_eq!(snapshot.inert(), 2);
+        assert_eq!(snapshot.entries().len(), 1, "only the Ed25519 rule applies");
+        assert!(
+            !snapshot.for_host("web.corp", 22).has_authority(),
+            "the unknown authority is inert"
+        );
+        // A rewrite keeps the inert lines as they were.
+        policy
+            .add(RuleKind::Revoked, "db.corp", &key_text(OTHER))
+            .expect("added");
+        let rewritten = fs::read_to_string(policy.path()).expect("read");
+        assert!(rewritten.contains(&blob("ssh-dss")));
+        assert!(rewritten.contains(&blob("x-unknown@example.com")));
+    }
+
+    #[test]
+    fn a_rule_added_is_written_once_and_removed_by_its_fingerprint() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        assert!(
+            policy
+                .add(RuleKind::CertAuthority, "*.corp", &key_text(ED25519))
+                .expect("added")
+        );
+        assert!(
+            !policy
+                .add(RuleKind::CertAuthority, "*.corp", &key_text(ED25519))
+                .expect("again"),
+            "once"
+        );
+        assert!(
+            policy
+                .add(RuleKind::Revoked, "*.corp", &key_text(ED25519))
+                .expect("other kind")
+        );
+        let fingerprint = key(ED25519).fingerprint(HashAlg::Sha256).to_string();
+        assert!(
+            !policy
+                .remove(RuleKind::Revoked, "*.lab", &fingerprint)
+                .expect("other patterns")
+        );
+        assert!(
+            policy
+                .remove(RuleKind::CertAuthority, "*.corp", &fingerprint)
+                .expect("removed")
+        );
+        let left = policy.read().expect("read").entries();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].kind, RuleKind::Revoked);
+        let names: Vec<_> = fs::read_dir(dir.path())
+            .expect("listed")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["known_hosts.policy"], "no file left beside it");
+    }
+
+    #[test]
+    fn a_rule_that_is_not_valid_is_not_written() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        for (patterns, key) in [
+            ("", "SHA256:short"),
+            ("web.corp", "ssh-ed25519 not-base64!"),
+            ("web.corp", "ssh-ed25519"),
+            (",,", "SHA256:short"),
+        ] {
+            let error = policy
+                .add(RuleKind::Revoked, patterns, key)
+                .expect_err("refused");
+            assert!(
+                matches!(error, KnownHostsError::PolicyRuleInvalid),
+                "{error:?}"
+            );
+        }
+        assert!(!policy.path().exists());
+    }
+
+    #[test]
+    fn a_corrupt_file_is_not_rewritten() {
+        let (_dir, policy) = policy("@gibberish web.corp x\n");
+        let error = policy
+            .add(RuleKind::Revoked, "web.corp", &key_text(ED25519))
+            .expect_err("refused");
+        assert!(
+            matches!(error, KnownHostsError::PolicyCorrupt { .. }),
+            "{error:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(policy.path()).expect("read"),
+            "@gibberish web.corp x\n"
+        );
+    }
+}

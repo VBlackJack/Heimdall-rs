@@ -746,6 +746,7 @@ ui-import-skip-missing-username = se connecte avec un compte qu'il ne nomme pas
 ui-import-skip-unknown-identity = se connecte avec un mode d'identité que Heimdall ne connaît pas
 ui-import-skip-unknown-proxy = utilise un type de proxy sortant que Heimdall ne connaît pas
 ui-error-hostkey-changed-at = La clé d'hôte de { $target } n'est pas celle enregistrée : la connexion est peut-être interceptée. Enregistrée : { $recorded }. Présentée : { $offered }.
+ui-error-hostkey-revoked = La clé d'hôte de { $target } est révoquée : la connexion a été refusée. Clé : { $fingerprint }.
 ui-error-gateway-missing = La passerelle SSH { $id } par laquelle passe ce profil n'est pas dans les profils.
 ui-error-gateway-loop = La passerelle SSH { $id } est atteinte par elle-même, via ses parents.
 ui-error-gateway-too-deep = Profondeur maximale de la chaîne de passerelles dépassée. Réduisez le nombre de passerelles chaînées.
@@ -763,6 +764,8 @@ ui-tree-copy-username = Copier l'identifiant
 ui-tree-copy-address = Copier l'adresse
 ui-tree-copy-ssh-command = Copier la commande SSH
 ui-tree-delete = Supprimer
+ui-tree-menu-move-up = Monter
+ui-tree-menu-move-down = Descendre
 ui-tree-add-session = Ajouter une session
 ui-tree-add-tool = Ajouter un outil
 ui-tree-tool-open = Ouvrir dans un onglet
@@ -1923,10 +1926,16 @@ ui-forward-status-save-unavailable = Ce tunnel ne peut pas être enregistré en 
 
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = Fichier de clé SSH introuvable : { $path }
-ui-error-auth-agent-none = Aucune clé n'était chargée dans un agent SSH au moment de l'appel de cette passerelle, aucune clé d'agent n'a donc été présentée. Si cette passerelle se connecte avec une clé d'agent, chargez-la dans Pageant ou dans l'agent OpenSSH de Windows puis reconnectez-vous ; sinon, vérifiez les identifiants enregistrés pour cette passerelle.
-ui-error-auth-agent-one = Une clé était chargée dans un agent SSH et a été présentée à cette passerelle ; elle n'a pas été acceptée. Si cette passerelle attend une autre clé, chargez celle-là puis reconnectez-vous.
-ui-error-auth-agent-many = { $count } clés étaient chargées dans un agent SSH et ont été présentées à cette passerelle ; aucune n'a été acceptée. Si cette passerelle attend une autre clé, chargez celle-là puis reconnectez-vous.
+ui-error-auth-agent-none = Aucune clé d'agent SSH n'a été présentée à cette passerelle.
+ui-error-auth-agent-one = Une clé d'agent SSH a été présentée à cette passerelle et refusée.
+ui-error-auth-agent-many = { $count } clés d'agent SSH ont été présentées à cette passerelle ; aucune n'a été acceptée.
 ui-error-auth-with-agent = { $refused } { $agent }
+ui-error-too-many-auth = Trop d'échecs d'authentification : le serveur a fermé la connexion avant qu'une méthode qu'il accepte ne soit essayée. Chaque clé ou mot de passe refusé compte dans sa limite (MaxAuthTries).
+ui-error-too-many-auth-agent = { $count ->
+    [one] Trop d'échecs d'authentification : { $count } clé d'agent SSH a été présentée et refusée, et compte dans la limite du serveur (MaxAuthTries). Donnez à la session son propre fichier de clé, ou augmentez MaxAuthTries sur le serveur.
+   *[other] Trop d'échecs d'authentification : { $count } clés d'agent SSH ont été présentées et refusées, chacune comptant dans la limite du serveur (MaxAuthTries). Donnez à la session son propre fichier de clé, ou augmentez MaxAuthTries sur le serveur.
+}
+ui-error-too-many-auth-at-gateway = Sur une passerelle du chemin : { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
 ui-address-test-button = Tester l'adresse
@@ -1959,6 +1968,8 @@ ui-route-test-target-step = Accès TCP à la cible
 ui-route-test-passed = Réussi
 ui-route-test-trust-required = Non testé : aucune clé d'hôte de confiance. Vérifiez-la et enregistrez-la d'abord dans les clés SSH de confiance.
 ui-route-test-trust-changed = La clé d'hôte diffère. Vérifiez l'identité du serveur avant de modifier les clés SSH de confiance.
+ui-route-test-trust-revoked = Une clé d'hôte de confiance de ce serveur est révoquée. Il n'est pas contacté.
+ui-route-test-trust-policy = Non testé : le fichier de règles de confiance known_hosts.policy, à côté des clés SSH de confiance, est illisible ou invalide. Réparez-le ou supprimez-le d'abord.
 ui-route-test-network = Connexion indisponible. Vérifiez l'hôte, le port, le VPN et le pare-feu.
 ui-route-test-forwarding = Accès à la cible non confirmé. Vérifiez l'adresse, le port et les autorisations de transfert TCP sur la passerelle.
 ui-route-test-cancelled = Annulé.
@@ -6460,6 +6471,8 @@ ui-tree-copy-username-disabled = Cette session n'a pas d'identifiant enregistré
 ui-tree-folder-count-filtered = { $shown }/{ $total }
 ## The keys said at the right of a menu's entries, as the C# InputGestureText.
 ui-menu-keys-rename = F2
+ui-menu-keys-move-up = Alt+Haut
+ui-menu-keys-move-down = Alt+Bas
 ui-menu-keys-edit = Ctrl+E
 ui-menu-keys-delete = Suppr
 ui-menu-keys-fullscreen = F11
@@ -6601,10 +6614,6 @@ ui-tab-folder-named = { $name } ({ $path })
 ui-tab-folder-chip-open = Onglets du dossier { $folder }, dépliés
 ui-tab-folder-chip-folded = Onglets du dossier { $folder }, repliés
 ui-tab-folder-chip-lone = Onglets du dossier { $folder }, dépliés ; ce sont les seuls onglets ouverts, ils ne peuvent pas être repliés
-ui-tree-menu-move-up = Monter
-ui-tree-menu-move-down = Descendre
-ui-menu-keys-move-up = Alt+Haut
-ui-menu-keys-move-down = Alt+Bas
 ui-tab-menu-groups-own-row = Afficher les dossiers sur leur propre ligne
 ui-tab-group-tools = Outils
 ui-tab-menu-collapse-tools = Replier les onglets d'outils

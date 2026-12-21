@@ -30,7 +30,10 @@ mod connection;
 mod diagnose;
 mod error;
 mod forward;
+mod host_certificate;
 mod host_key_details;
+mod host_pattern;
+mod host_policy;
 pub mod kex_probe;
 mod key_file;
 mod known_hosts;
@@ -66,9 +69,11 @@ pub use connection::{
     ChannelBytes, CommandEnd, Connection, OUTPUT_LIMIT, SubsystemStream, Tunnel, WeakConnection,
 };
 pub use diagnose::{HopSecrets, Outcome, Step, StepOf, diagnose_route, has_trusted_key};
-pub use error::{AuthMethod, ConnectError, ProxyFailure};
+pub use error::{AuthMethod, ConnectError, ProxyFailure, is_too_many_auth_message};
 pub use forward::RemoteForward;
+pub use host_certificate::CertificateProblem as HostCertificateProblem;
 pub use host_key_details::{HostKeyDetails, HostKeySource, LAST_SEEN_RESOLUTION};
+pub use host_policy::{HostPolicy, HostRules, PolicyEntry, PolicySnapshot, RuleKind};
 pub use key_file::{KeyFile, KeyFileError, KeyFormat};
 pub use known_hosts::{
     KnownHostEntry, KnownHosts, KnownHostsError, Verdict, fingerprint, validate_host, verdict,

@@ -746,6 +746,7 @@ ui-import-skip-missing-username = inicia sesión con una cuenta que no nombra
 ui-import-skip-unknown-identity = inicia sesión con un modo de identidad que Heimdall no conoce
 ui-import-skip-unknown-proxy = usa un tipo de proxy de salida que Heimdall no conoce
 ui-error-hostkey-changed-at = La clave de host de { $target } no es la registrada: la conexión podría estar interceptada. Registrada: { $recorded }. Presentada: { $offered }.
+ui-error-hostkey-revoked = La clave de host de { $target } está revocada: se rechazó la conexión. Clave: { $fingerprint }.
 ui-error-gateway-missing = La pasarela SSH { $id } por la que pasa este perfil no está en los perfiles.
 ui-error-gateway-loop = La pasarela SSH { $id } se alcanza a través de sí misma, por sus padres.
 ui-error-gateway-too-deep = Se superó la profundidad máxima de la cadena de pasarelas. Reduce el número de pasarelas encadenadas.
@@ -763,6 +764,8 @@ ui-tree-copy-username = Copiar usuario
 ui-tree-copy-address = Copiar dirección
 ui-tree-copy-ssh-command = Copiar comando SSH
 ui-tree-delete = Eliminar
+ui-tree-menu-move-up = Subir
+ui-tree-menu-move-down = Bajar
 ui-tree-add-session = Añadir sesión
 ui-tree-add-tool = Añadir herramienta
 ui-tree-tool-open = Abrir en una pestaña
@@ -1920,10 +1923,16 @@ ui-forward-status-save-unavailable = Este túnel no se puede guardar como preaju
 
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = No se encontró el archivo de clave SSH: { $path }
-ui-error-auth-agent-none = No había ninguna clave cargada en un agente SSH cuando Heimdall marcó esta pasarela, así que no se ofreció ninguna clave del agente. Si esta pasarela inicia sesión con una clave de agente, cárgala en Pageant o en el agente OpenSSH de Windows y vuelve a conectar; si no, comprueba los datos de inicio de sesión guardados para esta pasarela.
-ui-error-auth-agent-one = Se cargó una clave en un agente SSH y se ofreció a esta pasarela; no fue aceptada. Si esta pasarela espera una clave distinta, cárgala y vuelve a conectar.
-ui-error-auth-agent-many = Se cargaron { $count } claves en un agente SSH y se ofrecieron a esta pasarela; ninguna fue aceptada. Si esta pasarela espera una clave distinta, cárgala y vuelve a conectar.
+ui-error-auth-agent-none = No se ofreció ninguna clave del agente SSH a esta pasarela.
+ui-error-auth-agent-one = Se ofreció una clave del agente SSH a esta pasarela y fue rechazada.
+ui-error-auth-agent-many = Se ofrecieron { $count } claves del agente SSH a esta pasarela; ninguna fue aceptada.
 ui-error-auth-with-agent = { $refused } { $agent }
+ui-error-too-many-auth = Demasiados fallos de autenticación: el servidor cerró la conexión antes de que se probara un método que acepta. Cada clave o contraseña rechazada cuenta para su límite (MaxAuthTries).
+ui-error-too-many-auth-agent = { $count ->
+    [one] Demasiados fallos de autenticación: se ofreció y se rechazó { $count } clave del agente SSH, que cuenta para el límite del servidor (MaxAuthTries). Dale a la sesión su propio archivo de clave, o aumenta MaxAuthTries en el servidor.
+   *[other] Demasiados fallos de autenticación: se ofrecieron y se rechazaron { $count } claves del agente SSH, cada una contando para el límite del servidor (MaxAuthTries). Dale a la sesión su propio archivo de clave, o aumenta MaxAuthTries en el servidor.
+}
+ui-error-too-many-auth-at-gateway = En una pasarela del camino: { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
 ui-address-test-button = Probar dirección
@@ -1956,6 +1965,8 @@ ui-route-test-target-step = Acceso TCP al destino
 ui-route-test-passed = Correcto
 ui-route-test-trust-required = No probado: no hay clave de host de confianza. Verifícala y regístrala antes en las claves de host SSH de confianza.
 ui-route-test-trust-changed = La clave de host es distinta. Verifica la identidad del servidor antes de actualizar las claves de host SSH de confianza.
+ui-route-test-trust-revoked = Una clave de host de confianza de este servidor está revocada. No se contacta.
+ui-route-test-trust-policy = No probado: el archivo de reglas de confianza known_hosts.policy, junto a las claves SSH de confianza, no se puede leer o no es válido. Repáralo o elimínalo antes.
 ui-route-test-network = Conexión no disponible. Comprueba el host, el puerto, la VPN y el cortafuegos.
 ui-route-test-forwarding = No se confirmó el acceso al destino. Comprueba la dirección, el puerto y los permisos de reenvío TCP en la pasarela.
 ui-route-test-cancelled = Cancelado.
@@ -6449,6 +6460,8 @@ ui-tree-copy-username-disabled = Esta sesión no tiene un nombre de usuario guar
 ui-tree-folder-count-filtered = { $shown }/{ $total }
 ## The keys said at the right of a menu's entries, as the C# InputGestureText.
 ui-menu-keys-rename = F2
+ui-menu-keys-move-up = Alt+Flecha arriba
+ui-menu-keys-move-down = Alt+Flecha abajo
 ui-menu-keys-edit = Ctrl+E
 ui-menu-keys-delete = Supr
 ui-menu-keys-fullscreen = F11
@@ -6590,10 +6603,6 @@ ui-tab-folder-named = { $name } ({ $path })
 ui-tab-folder-chip-open = Pestañas de la carpeta { $folder }, expandidas
 ui-tab-folder-chip-folded = Pestañas de la carpeta { $folder }, contraídas
 ui-tab-folder-chip-lone = Pestañas de la carpeta { $folder }, expandidas; son las únicas pestañas abiertas, no se pueden contraer
-ui-tree-menu-move-up = Subir
-ui-tree-menu-move-down = Bajar
-ui-menu-keys-move-up = Alt+arriba
-ui-menu-keys-move-down = Alt+abajo
 ui-tab-menu-groups-own-row = Mostrar las carpetas en su propia fila
 ui-tab-group-tools = Herramientas
 ui-tab-menu-collapse-tools = Contraer las pestañas de herramientas

@@ -156,6 +156,53 @@ fn repeats_open(
     repeat
 }
 
+/// Whether a press on a session of `id` is a second click on it, within
+/// [`REPEAT_OPEN_WINDOW`] of the last one; `last` becomes this press either way, so a third
+/// quick click is still a repeat of the second.
+fn repeats_press(
+    last: &mut Option<(ProfileId, std::time::Instant)>,
+    id: &ProfileId,
+    now: std::time::Instant,
+) -> bool {
+    let repeat = last.as_ref().is_some_and(|(before, at)| {
+        before == id && now.saturating_duration_since(*at) < REPEAT_OPEN_WINDOW
+    });
+    *last = Some((id.clone(), now));
+    repeat
+}
+
+/// Whether a press on a session may, once released, show the tab it has open, as the C#
+/// `TreeClickActivationDecision`: the setting is on, no modifier is held, the session was
+/// not part of a selection of several, and it is the first click of a possible double click.
+fn tree_press_arms(
+    on: bool,
+    modifiers: keyboard::Modifiers,
+    in_selection: bool,
+    repeat: bool,
+) -> bool {
+    on && modifiers.is_empty() && !in_selection && !repeat
+}
+
+/// The session a release ends a click on: the press `armed` it and no drag began from it,
+/// pressed alone, released over its own row. A drag, however short, is no click.
+fn released_click(
+    drag: Option<&crate::tree_drag::TreeDrag>,
+    armed: Option<ProfileId>,
+) -> Option<ProfileId> {
+    let armed = armed?;
+    let drag = drag.filter(|drag| !drag.active)?;
+    // Released over another row, it was no click on this one.
+    if drag
+        .over
+        .as_ref()
+        .is_some_and(|over| *over != heimdall_app::DropTarget::Profile(armed.clone()))
+    {
+        return None;
+    }
+    matches!(&drag.source, crate::tree_drag::DragSource::Profiles(ids) if ids == std::slice::from_ref(&armed))
+        .then_some(armed)
+}
+
 const INITIAL_GRID: GridSize = GridSize { cols: 80, rows: 24 };
 
 /// Width of the profile list at a first start, in logical pixels: the width the C# window
@@ -1884,6 +1931,12 @@ pub struct Shell {
     /// The tool last opened from the sidebar or a card, and when: a second press on it within
     /// [`REPEAT_OPEN_WINDOW`] is the second click of a double click, not a second tab.
     last_tool_open: Option<(heimdall_app::tools::ToolId, std::time::Instant)>,
+    /// The session of the tree last pressed, and when: a second press on it within
+    /// [`REPEAT_OPEN_WINDOW`] is a double click, which opens a tab, never shows one.
+    last_tree_press: Option<(ProfileId, std::time::Instant)>,
+    /// The session whose press may show its open tab once released, as a click: set by a
+    /// plain press while the setting is on, spent by the release.
+    tree_press: Option<ProfileId>,
     /// Quick Connect, while open.
     palette: Option<Palette>,
     /// The terminal's search bar, while open.
@@ -2285,6 +2338,8 @@ impl Shell {
             vnc_certificate_search: String::new(),
             last_input: std::time::Instant::now(),
             last_tool_open: None,
+            last_tree_press: None,
+            tree_press: None,
             files_hovered: 0,
             drops: crate::drop_batch::DropBatches::default(),
             desktop_fit: HashMap::new(),
@@ -6427,8 +6482,14 @@ impl Shell {
             tree_view::folder_menu_entries(
                 path,
                 self.app.folder_connectable(path),
-                self.app.can_sort_folder(path),
-                self.app.groups_tabs_by_folder(),
+                (
+                    self.app.can_sort_folder(path),
+                    self.app.groups_tabs_by_folder(),
+                ),
+                tree_view::MoveSteps {
+                    up: self.app.can_nudge_folder(path, false),
+                    down: self.app.can_nudge_folder(path, true),
+                },
             )
         } else if let TreeMenu::MoveFolder(path) = menu {
             tree_view::move_folder_entries(path, &self.app.folder_targets(path))
@@ -6558,6 +6619,14 @@ impl Shell {
                 profile.as_ref(),
                 &connect_as,
                 (editable, splittable, tools),
+                tree_view::MoveSteps {
+                    up: profile
+                        .as_ref()
+                        .is_some_and(|p| self.app.can_nudge_profile(&p.id, false)),
+                    down: profile
+                        .as_ref()
+                        .is_some_and(|p| self.app.can_nudge_profile(&p.id, true)),
+                },
             )
         };
         Some(entries)
@@ -6692,16 +6761,28 @@ impl Shell {
         }
     }
 
-    /// The window's navigation, as the C# toolbar's: the application's name, then its pages.
-    fn navigation(&self) -> Element<'_, Message> {
-        let shown = match self.page {
+    /// The page of the navigation the window shows.
+    #[must_use]
+    pub fn destination(&self) -> Destination {
+        match self.page {
             Page::Tab => Destination::Sessions,
             Page::Tunnels => Destination::Tunnels,
             Page::Scheduled => Destination::Scheduled,
             Page::Tools => Destination::Tools,
             Page::About => Destination::About,
             Page::Settings { .. } => Destination::Settings,
-        };
+        }
+    }
+
+    /// The session tree has the keyboard, as after a click in it.
+    #[must_use]
+    pub fn tree_has_keyboard(&self) -> bool {
+        self.tree_focused
+    }
+
+    /// The window's navigation, as the C# toolbar's: the application's name, then its pages.
+    fn navigation(&self) -> Element<'_, Message> {
+        let shown = self.destination();
         let mut bar = row![
             container(
                 text(APP_NAME)
@@ -7490,6 +7571,7 @@ impl Shell {
             ));
         }
         let badge = self.app.shows_gateway_badge();
+        let density = tree_view::TreeDensity::of(self.app.settings().compact_session_tree);
         // As the C# tree: folders nested and folded, sub-folders first, "(No Folder)" last.
         list.extend(rows.into_iter().map(|row| match row {
             TreeRow::Folder {
@@ -7515,7 +7597,7 @@ impl Shell {
                             (depth, open),
                             (count, total),
                             color,
-                            selected,
+                            (selected, density),
                         ),
                         target,
                         self.tree_drag.as_ref(),
@@ -7539,7 +7621,7 @@ impl Shell {
                 let target = heimdall_app::DropTarget::Profile(profile.id.clone());
                 let reach = self.app.reachability(&profile.id).cloned();
                 let row = tree_view::indented(
-                    tree_view::owned_row(&profile, selected, (state, reach), context),
+                    tree_view::owned_row(&profile, selected, (state, reach), (context, density)),
                     depth,
                 );
                 // Sessions dragged go before or after a session; a folder, into its folder.
@@ -8242,8 +8324,26 @@ impl Shell {
     fn tree_input(&mut self, message: Message) -> Vec<Effect> {
         match message {
             Message::TreeClick(id) => {
-                let effects = self.tree_click(id.clone());
-                self.press_profile(id);
+                let selected = self.app.selected_profiles();
+                let in_selection = selected.len() > 1 && selected.contains(&id);
+                let repeat =
+                    repeats_press(&mut self.last_tree_press, &id, std::time::Instant::now());
+                let armed = tree_press_arms(
+                    self.app.settings().activate_open_session_on_tree_click,
+                    self.modifiers,
+                    in_selection,
+                    repeat,
+                );
+                let mut effects = self.tree_click(id.clone());
+                self.press_profile(id.clone());
+                self.tree_press = armed.then_some(id);
+                // A press the window saw released already gets no release of its own: it was
+                // a click, answered now.
+                if self.cursor.released()
+                    && let Some(id) = self.tree_press.take()
+                {
+                    effects.extend(self.show_open_tab(&id));
+                }
                 effects
             }
             Message::TreeShortcut(shortcut) => self.tree_shortcut(shortcut),
@@ -8268,6 +8368,7 @@ impl Shell {
                 // click whose release the subscription missed, never a drag.
                 if self.cursor.released() && self.tree_drag.as_ref().is_some_and(|d| !d.active) {
                     self.tree_drag = None;
+                    self.tree_press = None;
                     return Vec::new();
                 }
                 let started = self.tree_drag.as_mut().is_some_and(|drag| drag.moved(at));
@@ -8281,14 +8382,16 @@ impl Shell {
             }
             Message::TreeDragCancel => {
                 self.tree_drag = None;
+                self.tree_press = None;
                 Vec::new()
             }
             Message::TreeDragEnd => {
-                match self
-                    .tree_drag
-                    .take()
-                    .and_then(crate::tree_drag::TreeDrag::drop_message)
-                {
+                let drag = self.tree_drag.take();
+                // The release of a click, not of a drag: the tab the session has open shows.
+                if let Some(id) = released_click(drag.as_ref(), self.tree_press.take()) {
+                    return self.show_open_tab(&id);
+                }
+                match drag.and_then(crate::tree_drag::TreeDrag::drop_message) {
                     Some(message) => self.app.update(message),
                     None => Vec::new(),
                 }
@@ -8365,6 +8468,30 @@ impl Shell {
             _ => {}
         }
         Vec::new()
+    }
+
+    /// The tab session `id` has open shown, as the C# click on a session of the tree does
+    /// while the setting is on: its page too, the keyboard left in the tree. Nothing when
+    /// the tab shown holds it already, or none does.
+    fn show_open_tab(&mut self, id: &ProfileId) -> Vec<Effect> {
+        if !self.app.settings().activate_open_session_on_tree_click
+            || self.app.dialog.is_some()
+            || self.gated()
+        {
+            return Vec::new();
+        }
+        let Some(tab) = self.app.tree_click_tab(id) else {
+            // The tab shown holds it already: only another page over it gives way.
+            if self.page != Page::Tab && self.app.shown_tab_holds(id) {
+                self.page = Page::Tab;
+            }
+            return Vec::new();
+        };
+        // A tab detached has its own window raised: the main window stays as it is.
+        if !self.app.is_floating(tab) {
+            self.page = Page::Tab;
+        }
+        self.app.update(AppMessage::SelectTab(tab))
     }
 
     /// A press on session `id`: the start of a drag of it, or of the sessions selected with
@@ -8613,11 +8740,14 @@ impl Shell {
         })
     }
 
-    /// The session the keyboard is on, one place up or `down`, as the C# Alt+Up and
-    /// Alt+Down; a folder does not move.
+    /// The session or the folder the keyboard is on, one place up or `down`, as the C#
+    /// Alt+Up and Alt+Down; "(No Folder)" does not move.
     fn nudge(&mut self, cursor: Option<TreeCursor>, down: bool) -> Vec<Effect> {
         match cursor {
             Some(TreeCursor::Profile(id)) => self.app.update(AppMessage::NudgeProfile { id, down }),
+            Some(TreeCursor::Folder(path)) if path != heimdall_app::NO_FOLDER => {
+                self.app.update(AppMessage::NudgeFolder { path, down })
+            }
             _ => Vec::new(),
         }
     }
@@ -15910,6 +16040,29 @@ mod tests {
         assert!(!repeats_open(&mut last, ToolId::Ping, soon));
         let later = soon + REPEAT_OPEN_WINDOW;
         assert!(!repeats_open(&mut last, ToolId::Ping, later));
+    }
+
+    #[test]
+    fn the_window_of_a_double_click_slides_with_each_press() {
+        let start = std::time::Instant::now();
+        let id = ProfileId::new("a");
+        let mut last = None;
+        assert!(!repeats_press(&mut last, &id, start));
+        let step = REPEAT_OPEN_WINDOW * 3 / 4;
+        assert!(repeats_press(&mut last, &id, start + step));
+        // Past the window of the first press, within that of the second: still a repeat.
+        assert!(repeats_press(&mut last, &id, start + step * 2));
+        assert!(!repeats_press(
+            &mut last,
+            &id,
+            start + step * 2 + REPEAT_OPEN_WINDOW * 2
+        ));
+        // Another session is a press of its own.
+        assert!(!repeats_press(
+            &mut last,
+            &ProfileId::new("b"),
+            start + step * 2 + REPEAT_OPEN_WINDOW * 2
+        ));
     }
 
     #[test]

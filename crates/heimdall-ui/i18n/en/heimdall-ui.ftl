@@ -523,6 +523,7 @@ ui-error-hostkey-changed = The server's key is not the one on record. Someone ma
 ui-error-hostkey-algorithm = The server no longer offers the key type on record ({ $recorded }).
 ui-error-pinned-certificate-invalid = The certificate trusted for { $target } is no longer valid: connection refused. { $issue } Valid until: { $until }. Key: { $fingerprint }. If the server has a new certificate, forget this server: its certificate is then asked about.
 ui-error-host-certificate = The server presented a host certificate; certificates are not supported yet.
+ui-error-hostkey-revoked = The host key of { $target } is revoked: the connection was refused. Key: { $fingerprint }.
 ui-error-known-hosts = The known hosts file could not be used: { $detail }
 ui-error-key-unreadable = The key file { $path } could not be read.
 ui-error-key-unknown-format = The file { $path } is not a private key in a supported format.
@@ -901,6 +902,8 @@ ui-tree-copy-username = Copy username
 ui-tree-copy-address = Copy address
 ui-tree-copy-ssh-command = Copy SSH command
 ui-tree-delete = Delete
+ui-tree-menu-move-up = Move up
+ui-tree-menu-move-down = Move down
 ui-tree-add-session = Add Session
 ui-tree-add-tool = Add Tool
 ui-tree-tool-open = Open in tab
@@ -2098,10 +2101,16 @@ ui-forward-status-save-unavailable = This tunnel cannot be saved as a preset or 
 
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = SSH key file not found: { $path }
-ui-error-auth-agent-none = No key was loaded in an SSH agent when Heimdall dialled this gateway, so no agent key was offered. If this gateway signs in with an agent key, load it in Pageant or in the Windows OpenSSH Agent and connect again; otherwise check the sign-in details saved for this gateway.
-ui-error-auth-agent-one = One key was loaded in an SSH agent and offered to this gateway; it was not accepted. If this gateway expects a different key, load that one and connect again.
-ui-error-auth-agent-many = { $count } keys were loaded in an SSH agent and offered to this gateway; none of them was accepted. If this gateway expects a different key, load that one and connect again.
+ui-error-auth-agent-none = No SSH agent key was offered to this gateway.
+ui-error-auth-agent-one = One SSH agent key was offered to this gateway and refused.
+ui-error-auth-agent-many = { $count } SSH agent keys were offered to this gateway; none was accepted.
 ui-error-auth-with-agent = { $refused } { $agent }
+ui-error-too-many-auth = Too many authentication failures: the server closed the connection before a method it accepts was tried. Each refused key or password counts against its limit (MaxAuthTries).
+ui-error-too-many-auth-agent = { $count ->
+    [one] Too many authentication failures: { $count } SSH agent key was offered and refused, counting against the server's limit (MaxAuthTries). Give the session its own key file, or raise MaxAuthTries on the server.
+   *[other] Too many authentication failures: { $count } SSH agent keys were offered and refused, each counting against the server's limit (MaxAuthTries). Give the session its own key file, or raise MaxAuthTries on the server.
+}
+ui-error-too-many-auth-at-gateway = At a gateway on the way: { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
 ui-address-test-button = Test address
@@ -2134,6 +2143,8 @@ ui-route-test-target-step = Destination TCP access
 ui-route-test-passed = Passed
 ui-route-test-trust-required = Not tested: no trusted host key. Verify and register it in SSH trusted keys first.
 ui-route-test-trust-changed = Host key differs. Verify the server identity before updating SSH trusted keys.
+ui-route-test-trust-revoked = A trusted host key of this server is revoked. It is not dialled.
+ui-route-test-trust-policy = Not tested: the trust rules file known_hosts.policy next to the SSH trusted keys cannot be read or is not valid. Repair or remove it first.
 ui-route-test-network = Connection unavailable. Check the host, port, VPN and firewall.
 ui-route-test-forwarding = Destination access was not confirmed. Check the address, port and TCP forwarding permissions on the gateway.
 ui-route-test-cancelled = Cancelled.
@@ -6401,6 +6412,8 @@ ui-tree-copy-username-disabled = This session has no saved username.
 ui-tree-folder-count-filtered = { $shown }/{ $total }
 ## The keys said at the right of a menu's entries, as the C# InputGestureText.
 ui-menu-keys-rename = F2
+ui-menu-keys-move-up = Alt+Up
+ui-menu-keys-move-down = Alt+Down
 ui-menu-keys-edit = Ctrl+E
 ui-menu-keys-delete = Del
 ui-menu-keys-fullscreen = F11
@@ -6542,10 +6555,6 @@ ui-tab-folder-named = { $name } ({ $path })
 ui-tab-folder-chip-open = Tabs of folder { $folder }, expanded
 ui-tab-folder-chip-folded = Tabs of folder { $folder }, collapsed
 ui-tab-folder-chip-lone = Tabs of folder { $folder }, expanded; they are the only tabs open, so they cannot be folded away
-ui-tree-menu-move-up = Move up
-ui-tree-menu-move-down = Move down
-ui-menu-keys-move-up = Alt+Up
-ui-menu-keys-move-down = Alt+Down
 ui-tab-menu-groups-own-row = Show folders on their own row
 ui-tab-group-tools = Tools
 ui-tab-menu-collapse-tools = Collapse the tool tabs

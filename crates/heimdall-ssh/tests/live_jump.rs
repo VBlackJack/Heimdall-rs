@@ -95,7 +95,9 @@ async fn a_shell_through_the_lab_gateway_reaches_a_server_only_it_can_see() {
                 connection = Some(open);
                 break;
             }
-            Err(ConnectError::UnknownHostKey { host, port, key }) => {
+            Err(ConnectError::UnknownHostKey {
+                host, port, key, ..
+            }) => {
                 KnownHosts::new(&options.known_hosts)
                     .learn(&host, port, &key)
                     .expect("learnt");

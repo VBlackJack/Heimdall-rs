@@ -128,7 +128,8 @@ pub fn of(error: &UiError, dropped: bool) -> Option<Details> {
         | UiError::HostKeyAlgorithmMismatch { .. }
         | UiError::Disconnected { .. }
         | UiError::AgentSignTimedOut { .. }
-        | UiError::AuthDisconnected { .. } => (Stage::Tunnel, None, None),
+        | UiError::AuthDisconnected { .. }
+        | UiError::TooManyAuthFailures { .. } => (Stage::Tunnel, None, None),
         _ => return None,
     };
     Some(Details {
@@ -176,6 +177,20 @@ mod tests {
     const DENIED: u32 = 0x07;
     /// Set Error Info `ERRINFO_LICENSE_NO_LICENSE_SERVER`.
     const NO_LICENSE_SERVER: u32 = 0x101;
+
+    #[test]
+    fn too_many_authentication_failures_is_a_tunnel_stage_failure() {
+        let details = of(
+            &UiError::TooManyAuthFailures {
+                agent_keys: 3,
+                gateway: false,
+            },
+            false,
+        )
+        .expect("details");
+        assert_eq!(details.stage, Stage::Tunnel);
+        assert_eq!(details.code, None);
+    }
 
     #[test]
     fn each_cause_has_its_stage_code_and_detail() {
