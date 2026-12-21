@@ -1092,3 +1092,43 @@ fn an_imported_gateway_never_takes_the_agent_key_of_a_saved_profile_with_its_ide
         "rewired to the renamed one"
     );
 }
+
+#[test]
+fn an_imported_session_never_takes_a_saved_gateway_s_identifier_nor_clears_its_key() {
+    use heimdall_core::profile::SshGateway;
+    use heimdall_core::store::ProfileStore;
+
+    const KEY: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+    // The identifier the MobaXterm file's session is built under.
+    let first = tempfile::tempdir().expect("dir");
+    let mut scratch = app(first.path());
+    read(&mut scratch, "sessions.mxtsessions", MOBA, None);
+    scratch.update(Message::ConfirmDialog);
+    let id = scratch.profiles().first().expect("a session").id.clone();
+
+    let dir = tempfile::tempdir().expect("dir");
+    let profiles_file = dir.path().join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge_gateways([SshGateway {
+        certificate_path: None,
+        id: id.clone(),
+        name: "Edge".to_owned(),
+        host: "edge.lab".to_owned(),
+        port: 22,
+        username: Some("ops".to_owned()),
+        key_path: None,
+        parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
+    assert!(store.set_agent_key(&id, Some(KEY.to_owned())));
+    store.save().expect("save");
+
+    let mut app = app(dir.path());
+    read(&mut app, "sessions.mxtsessions", MOBA, None);
+    app.update(Message::ConfirmDialog);
+
+    let saved = ProfileStore::open(&profiles_file).expect("saved");
+    assert_eq!(saved.ssh_profiles().len(), 1, "imported all the same");
+    assert_ne!(saved.ssh_profiles()[0].id, id);
+    assert_eq!(saved.agent_key(&id), Some(KEY), "the gateway keeps its key");
+}
