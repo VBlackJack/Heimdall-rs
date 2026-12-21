@@ -50,7 +50,7 @@ use crate::name_first::NameFirst;
 use crate::press_tooltip::hide_on_press;
 use crate::shell::Message;
 use crate::styles;
-use crate::texts::{tab_group_close_entry, tab_group_fold_entry};
+use crate::texts::{tab_group_close_entry, tab_group_fold_entry, tree_move_entry};
 use crate::tokens::{BORDER_WIDTH, font_size, radius, spacing};
 use crate::tree_row::{EDGE_WIDTH, Guided, Mark, RowChrome};
 
@@ -221,8 +221,78 @@ const SESSION_ROW_PADDING_Y: f32 = 4.0;
 /// `SessionTreeFolderRowMinHeight` of 26 and 3 above and below, 32 in all.
 const FOLDER_ROW_PADDING_Y: f32 = 6.0;
 
+/// Room above and below a row's content in the compact tree, as the C#
+/// `SessionTreeDensity` shrinks both kinds of row to a pitch of 24 pixels: with the row's
+/// content and [`ROW_GAP`] that is one pixel on each side.
+const COMPACT_ROW_PADDING_Y: f32 = 1.0;
+
+/// Room above and below a folder row, outside its chrome, in the regular tree.
+const FOLDER_OUTER_PADDING: (f32, f32) = (3.0, 1.0);
+
 /// Room right of a row, as the C# row's right margin.
 const ROW_MARGIN_RIGHT: f32 = 4.0;
+
+/// How tightly the tree's rows are packed, as the C# `CompactSessionTree` swaps the spacing
+/// of its rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TreeDensity {
+    /// The C# default rows: 30 pixels for a session, 38 for a folder.
+    #[default]
+    Regular,
+    /// Both kinds of row 24 pixels apart.
+    Compact,
+}
+
+impl TreeDensity {
+    /// The density the compact tree setting chooses.
+    #[must_use]
+    pub fn of(compact: bool) -> Self {
+        if compact {
+            Self::Compact
+        } else {
+            Self::Regular
+        }
+    }
+
+    /// Room above and below a session row's content.
+    #[must_use]
+    pub fn session_padding_y(self) -> f32 {
+        match self {
+            Self::Regular => SESSION_ROW_PADDING_Y,
+            Self::Compact => COMPACT_ROW_PADDING_Y,
+        }
+    }
+
+    /// Room above and below a folder row's content, inside its chrome.
+    #[must_use]
+    pub fn folder_padding_y(self) -> f32 {
+        match self {
+            Self::Regular => FOLDER_ROW_PADDING_Y,
+            Self::Compact => COMPACT_ROW_PADDING_Y,
+        }
+    }
+
+    /// Room above and below a folder row's chrome.
+    #[must_use]
+    pub fn folder_outer(self) -> (f32, f32) {
+        match self {
+            Self::Regular => FOLDER_OUTER_PADDING,
+            Self::Compact => (0.0, 0.0),
+        }
+    }
+
+    /// How far a row of this density is from the next one, in pixels: its content, its
+    /// room around it and the gap between two rows.
+    #[must_use]
+    pub fn row_pitch(self, folder: bool) -> f32 {
+        let (padding, (top, bottom)) = if folder {
+            (self.folder_padding_y(), self.folder_outer())
+        } else {
+            (self.session_padding_y(), (0.0, 0.0))
+        };
+        ROW_CONTENT_HEIGHT + 2.0 * padding + top + bottom + ROW_GAP
+    }
+}
 
 /// The space around a state dot the pointer reaches it in, as the C#
 /// `SessionTreeStatusHitPadding`.
@@ -420,14 +490,15 @@ pub fn indented(row: Element<'_, Message>, depth: usize) -> Element<'_, Message>
 /// The expander's arrow before it, its icon in its colour, its own or inherited, else the
 /// theme's, and the profiles it holds counted at its right, as the C# tree's, while
 /// searching those found then how many it holds in all, `total`; the edge of the focus
-/// colour while the keyboard is on it. `depth` and whether it is `open`.
+/// colour while the keyboard is on it, and packed as `density` says. `depth` and whether it
+/// is `open`.
 pub fn folder_row<'a>(
     path: String,
     name: String,
     (depth, open): (usize, bool),
     (count, total): (usize, Option<usize>),
     color: Option<FolderColor>,
-    selected: bool,
+    (selected, density): (bool, TreeDensity),
 ) -> Element<'a, Message> {
     let count = match total {
         Some(total) => fl!(
@@ -475,9 +546,9 @@ pub fn folder_row<'a>(
         )
         .width(Length::Fill)
         .padding(iced::Padding {
-            top: FOLDER_ROW_PADDING_Y,
+            top: density.folder_padding_y(),
             right: 8.0,
-            bottom: FOLDER_ROW_PADDING_Y,
+            bottom: density.folder_padding_y(),
             left: EDGE_WIDTH + 1.0,
         }),
         if selected { Mark::Cursor } else { Mark::None },
@@ -488,9 +559,9 @@ pub fn folder_row<'a>(
             .align_y(iced::Alignment::Center),
     )
     .padding(iced::Padding {
-        top: 3.0,
+        top: density.folder_outer().0,
         right: ROW_MARGIN_RIGHT,
-        bottom: 1.0,
+        bottom: density.folder_outer().1,
         ..iced::Padding::ZERO
     });
     indented(
@@ -626,7 +697,7 @@ pub fn owned_row(
     profile: &ProfileSummary,
     selected: bool,
     (state, reach): (Option<SessionState>, Option<Verdict>),
-    context: Option<String>,
+    (context, density): (Option<String>, TreeDensity),
 ) -> Element<'static, Message> {
     let id = profile.id.clone();
     let (glyph, tint) = profile_icon(profile);
@@ -673,9 +744,9 @@ pub fn owned_row(
     .align_y(iced::Alignment::Center);
     let body = RowChrome::new(
         container(label).width(Length::Fill).padding(iced::Padding {
-            top: SESSION_ROW_PADDING_Y,
+            top: density.session_padding_y(),
             right: 4.0,
-            bottom: SESSION_ROW_PADDING_Y,
+            bottom: density.session_padding_y(),
             left: EDGE_WIDTH + 3.0,
         }),
         if selected { Mark::Selected } else { Mark::None },
@@ -1065,11 +1136,18 @@ pub fn menu_entries<'a>(
     profile: Option<&ProfileSummary>,
     connect_as: &[ConnectAs],
     (editable, splittable, tools): (bool, bool, bool),
+    can_move: MoveSteps,
 ) -> Element<'a, Message> {
     let mut entries = MenuColumn::new();
     match (menu, profile) {
         (TreeMenu::Profile(_), Some(profile)) => {
-            entries = profile_entries(entries, profile, connect_as, (editable, splittable, tools));
+            entries = profile_entries(
+                entries,
+                profile,
+                connect_as,
+                (editable, splittable, tools),
+                can_move,
+            );
         }
         (TreeMenu::ConnectAs(_), Some(profile)) => {
             // The protocols but the profile's own, as the C# menu lists them.
@@ -1335,6 +1413,7 @@ fn profile_entries<'a>(
     profile: &ProfileSummary,
     connect_as: &[ConnectAs],
     (editable, splittable, tools): (bool, bool, bool),
+    can_move: MoveSteps,
 ) -> MenuColumn<'a, Message> {
     let id = profile.id.clone();
     if profile.kind == ProfileKind::Tool {
@@ -1390,6 +1469,10 @@ fn profile_entries<'a>(
                 )
                 .opens_menu(),
         );
+    entries = move_step_entries(entries, can_move, |down| AppMessage::NudgeProfile {
+        id: id.clone(),
+        down,
+    });
     entries = server_entries(entries, profile);
     entries = entries
         .push(separator())
@@ -1447,6 +1530,34 @@ fn tool_entries<'a>(
                 )))
                 .menu_item(),
         )
+}
+
+/// Which way a session or a folder can still move among its siblings: not at the edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MoveSteps {
+    /// One place up.
+    pub up: bool,
+    /// One place down.
+    pub down: bool,
+}
+
+/// "Move up" and "Move down", as the C# `AddMoveStepItems`: the keys that do the same at
+/// their right, an entry greyed at its edge; `message` says what moving `down`, or up, sends.
+fn move_step_entries(
+    entries: MenuColumn<'_, Message>,
+    can_move: MoveSteps,
+    message: impl Fn(bool) -> AppMessage,
+) -> MenuColumn<'_, Message> {
+    [(false, can_move.up), (true, can_move.down)]
+        .into_iter()
+        .fold(entries, |entries, (down, allowed)| {
+            let (label, keys) = tree_move_entry(down);
+            entries.push(keyed_entry(
+                label,
+                Some(keys),
+                allowed.then(|| message(down)),
+            ))
+        })
 }
 
 /// A session's Notes menu, as the C# one: a note about it, written from a template.
@@ -2729,13 +2840,14 @@ pub fn tool_menu_entries<'a>(
 }
 
 /// A folder's menu, in the C# order: Connect all, Add Session and New folder in it, then,
-/// for a folder of its own, Rename, Move to and Delete folder. "Sort A to Z" follows New
-/// folder, only when `sortable`: a session of that level was placed by hand.
+/// for a folder of its own, Rename, Move to, Move up and down, and Delete folder. "Sort A to
+/// Z" follows New folder, only when `sortable`: a session or a folder of that level was
+/// placed by hand.
 pub fn folder_menu_entries<'a>(
     path: &str,
     connectable: usize,
-    sortable: bool,
-    tab_name: bool,
+    (sortable, tab_name): (bool, bool),
+    can_move: MoveSteps,
 ) -> Element<'a, Message> {
     let folder = |message| Some(AppMessage::Folder(message));
     let mut entries = MenuColumn::new()
@@ -2791,16 +2903,20 @@ pub fn folder_menu_entries<'a>(
             .push(submenu(
                 fl!("ui-folder-move-to"),
                 TreeMenu::MoveFolder(path.to_owned()),
-            ))
-            .push(
-                button(submenu_label(fl!("ui-folder-color")))
-                    .width(Length::Fill)
-                    .style(menu_style)
-                    .on_press(Message::OpenTreeMenu(TreeMenu::FolderColor(
-                        path.to_owned(),
-                    )))
-                    .opens_menu(),
-            );
+            ));
+        entries = move_step_entries(entries, can_move, |down| AppMessage::NudgeFolder {
+            path: path.to_owned(),
+            down,
+        });
+        entries = entries.push(
+            button(submenu_label(fl!("ui-folder-color")))
+                .width(Length::Fill)
+                .style(menu_style)
+                .on_press(Message::OpenTreeMenu(TreeMenu::FolderColor(
+                    path.to_owned(),
+                )))
+                .opens_menu(),
+        );
         // The name only matters on the tab strip, and only while the tabs are gathered by
         // folder, as the C# offers it.
         if tab_name {
@@ -3247,6 +3363,18 @@ mod tests {
             metadata: heimdall_core::metadata::ProfileMetadata::default(),
             tool,
         }
+    }
+
+    #[test]
+    fn the_compact_tree_pitches_both_kinds_of_row_24_pixels_apart() {
+        let compact = TreeDensity::of(true);
+        assert!((compact.row_pitch(false) - 24.0).abs() < f32::EPSILON);
+        assert!((compact.row_pitch(true) - 24.0).abs() < f32::EPSILON);
+        let regular = TreeDensity::of(false);
+        assert_eq!(regular, TreeDensity::default());
+        // The C# pitch of a session row; a folder row has its room outside its chrome too.
+        assert!((regular.row_pitch(false) - 30.0).abs() < f32::EPSILON);
+        assert!((regular.row_pitch(true) - 38.0).abs() < f32::EPSILON);
     }
 
     #[test]

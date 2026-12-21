@@ -4421,7 +4421,7 @@ impl App {
                 Vec::new()
             }
             Message::NudgeFolder { path, down } => {
-                Self::nudge_folder(&path, down);
+                self.nudge_folder(&path, down);
                 Vec::new()
             }
             Message::RestoreChoose { index, chosen } => {

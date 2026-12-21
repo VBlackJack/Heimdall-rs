@@ -23,7 +23,9 @@ use std::time::{Duration, Instant};
 use heimdall_core::folder;
 use heimdall_core::profile::ProfileId;
 
-use super::folders::{NO_FOLDER, sort_in_order};
+use super::folders::{
+    NO_FOLDER, has_child_entry, nudged_order, order_without_children, sort_in_order,
+};
 use super::{App, Dialog, Notice, ProfileSummary};
 
 /// How long the Undo bar offers the last change, as the C# one's 30 seconds; Ctrl+Z undoes
@@ -169,14 +171,18 @@ impl App {
 
     /// Whether "Sort A to Z" has something to undo in folder `path` ([`NO_FOLDER`] for the
     /// sessions outside any folder): a session of that level, not of a folder under it, has a
-    /// place given by hand. As the C# `CanSortFolderAlphabetically`, the entry is offered only
-    /// then.
+    /// place given by hand, or a folder directly under it has one. As the C#
+    /// `CanSortFolderAlphabetically`, the entry is offered only then.
     #[must_use]
     pub fn can_sort_folder(&self, path: &str) -> bool {
         let group = Self::sort_level(path);
         self.folder_sessions(group.as_deref())
             .iter()
             .any(placed_by_hand)
+            || has_child_entry(
+                &self.settings.folder_order,
+                group.as_deref().unwrap_or_default(),
+            )
     }
 
     /// The level "Sort A to Z" works on: `None` for the sessions outside any folder.
@@ -192,8 +198,22 @@ impl App {
         let group = Self::sort_level(path);
         let level = self.folder_sessions(group.as_deref());
         let placed: Vec<ProfileSummary> = level.into_iter().filter(placed_by_hand).collect();
+        let level_path = group.clone().unwrap_or_default();
+        let ranked = has_child_entry(&self.settings.folder_order, &level_path);
         // Nothing arranged on this level: no write, no undo entry.
+        if placed.is_empty() && !ranked {
+            return;
+        }
+        // The folders of the level go back to alphabetical order first, as the C#.
+        if ranked {
+            let order = order_without_children(&self.settings.folder_order, &level_path);
+            if !self.keep_folder_order(order) {
+                return;
+            }
+            self.last_move = None;
+        }
         if placed.is_empty() {
+            self.tell(Notice::FolderSorted(group));
             return;
         }
         let ids: Vec<ProfileId> = placed.iter().map(|profile| profile.id.clone()).collect();
@@ -352,21 +372,35 @@ impl App {
         self.record_organization(OrganizationChange::Reorder, before);
     }
 
+    /// The sessions of the folder of session `id`, in the tree's order, and the places `id`
+    /// and the one it would take stand at; `None` at the edge of its folder, which it never
+    /// leaves, or for a session no longer there.
+    fn nudge_places(
+        &self,
+        id: &ProfileId,
+        down: bool,
+    ) -> Option<(Option<String>, Vec<ProfileSummary>, usize, usize)> {
+        let profile = self.profile_summary(id)?;
+        let group = folder_of(&profile);
+        let order = self.folder_sessions(group.as_deref());
+        let at = order.iter().position(|profile| &profile.id == id)?;
+        let to = if down { at + 1 } else { at.checked_sub(1)? };
+        (to < order.len()).then_some((group, order, at, to))
+    }
+
+    /// Whether session `id` can move one place up, or `down`, in its folder: not at that
+    /// edge, as the C# `CanNudge` greys the menu's entry.
+    #[must_use]
+    pub fn can_nudge_profile(&self, id: &ProfileId, down: bool) -> bool {
+        self.nudge_places(id, down).is_some()
+    }
+
     /// Session `id` moved one place up, or down, in its folder, as the C# Alt+Up and
     /// Alt+Down; at either end of its folder, nothing moves: it never leaves it.
     pub(super) fn nudge_profile(&mut self, id: &ProfileId, down: bool) {
-        let Some(profile) = self.profile_summary(id) else {
+        let Some((group, mut order, at, to)) = self.nudge_places(id, down) else {
             return;
         };
-        let group = folder_of(&profile);
-        let mut order = self.folder_sessions(group.as_deref());
-        let Some(at) = order.iter().position(|profile| &profile.id == id) else {
-            return;
-        };
-        let to = if down { at + 1 } else { at.wrapping_sub(1) };
-        if to >= order.len() {
-            return;
-        }
         let touched: Vec<ProfileId> = order.iter().map(|profile| profile.id.clone()).collect();
         let before = self.organizations(&touched);
         order.swap(at, to);
@@ -376,8 +410,28 @@ impl App {
     }
 
     /// Folder `path` moved one place up, or down, among its siblings, as the C# Alt+Up and
-    /// Alt+Down on a folder. Waits for the folder order to be kept.
-    pub(super) fn nudge_folder(_path: &str, _down: bool) {}
+    /// Alt+Down on a folder: the first move in a group lists every sibling as the tree shows
+    /// them, the stale entries leave the list, and it is saved at once. At either edge
+    /// nothing moves. The organization's undo is forgotten: it no longer describes the tree.
+    pub(super) fn nudge_folder(&mut self, path: &str, down: bool) {
+        if path == NO_FOLDER {
+            return;
+        }
+        let path = folder::normal(path);
+        let siblings = self.sibling_folders(&path);
+        let existing = self.store.folder_paths();
+        let Some(order) = nudged_order(
+            &self.settings.folder_order,
+            (&siblings, &existing),
+            &path,
+            down,
+        ) else {
+            return;
+        };
+        if self.keep_folder_order(order) {
+            self.last_move = None;
+        }
+    }
 
     /// Folder `path` dropped on `target`: moved into its folder, the top for no folder, as
     /// "Move to" moves it; the move kept to undo. A folder dropped into itself, or one of its

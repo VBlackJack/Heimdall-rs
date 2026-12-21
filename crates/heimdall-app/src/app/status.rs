@@ -672,6 +672,39 @@ impl App {
             .map(|(_, state)| state)
     }
 
+    /// The tab a single click on session `id` of the tree shows, as the C#
+    /// `TreeClickActivationDecision`: none when the tab shown already holds the session in
+    /// one of its panes, or when no tab does; else the first tab of the strip, in the
+    /// strip's order, that holds it in any pane (the host, not the pane), else the first
+    /// window a tab holding it is detached to.
+    #[must_use]
+    pub fn tree_click_tab(&self, id: &ProfileId) -> Option<TabId> {
+        let holds = |tab: TabId| {
+            self.panes_of(tab).into_iter().any(|pane| {
+                self.tab(pane).is_some_and(
+                    |pane| matches!(&pane.reopen, Reopen::Profile(opened) if opened == id),
+                )
+            })
+        };
+        if self
+            .active
+            .and_then(|active| self.host_of(active))
+            .is_some_and(holds)
+        {
+            return None;
+        }
+        self.strip()
+            .into_iter()
+            .map(|tab| tab.id)
+            .find(|tab| holds(*tab))
+            .or_else(|| {
+                self.floating()
+                    .iter()
+                    .map(|floating| floating.tab)
+                    .find(|tab| holds(*tab))
+            })
+    }
+
     /// The state of the session shown; a tool's tab is no session, and says Ready, as the
     /// C# tool tab's status (`MainViewModel.cs:1280`).
     #[must_use]
