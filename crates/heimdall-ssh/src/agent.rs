@@ -37,6 +37,7 @@ use std::time::Duration;
 
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
+use russh::keys::ssh_key::public::KeyData;
 use russh::keys::{Algorithm, Certificate, HashAlg, PublicKey};
 use russh::{SendError, Signer};
 use thiserror::Error;
@@ -338,6 +339,14 @@ pub(crate) async fn held_identities(agent: &mut Agent) -> Vec<Held> {
 }
 
 impl Held {
+    /// The key, or the key the certificate certifies.
+    pub(crate) fn key_data(&self) -> &KeyData {
+        match self {
+            Self::Key(key) => key.key_data(),
+            Self::Certificate(certificate) => certificate.public_key(),
+        }
+    }
+
     /// Whether the key, or the key the certificate certifies, lives on a security key.
     pub(crate) fn is_security_key(&self) -> bool {
         match self {
