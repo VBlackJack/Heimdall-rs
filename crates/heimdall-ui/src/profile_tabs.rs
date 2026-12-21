@@ -256,6 +256,11 @@ mod tests {
     fn a_field_refused_opens_the_tab_holding_it() {
         assert_eq!(ProfileTab::holding(ProfileField::Name), ProfileTab::General);
         assert_eq!(
+            ProfileTab::holding(ProfileField::CertificatePath),
+            ProfileTab::General,
+            "beside the key"
+        );
+        assert_eq!(
             ProfileTab::holding(ProfileField::FixedWidth),
             ProfileTab::Options
         );
