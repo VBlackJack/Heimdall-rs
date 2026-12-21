@@ -829,10 +829,12 @@ ui-openssh-diag-cycle = Cycle ProxyJump détecté dans la chaîne pour Host { $v
 ui-openssh-diag-syntax = Syntaxe ProxyJump non reconnue : { $value }
 ui-openssh-diag-jump-long = La chaîne ProxyJump compte plus de passerelles que Heimdall-rs n'en accepte ; route non importée : { $value }
 ui-openssh-diag-tilde = IdentityFile ~ remplacé par le dossier personnel : { $value }
+ui-openssh-diag-identity-token = Le chemin de clé garde un jeton OpenSSH que Heimdall ne développe pas (comme %d ou %u) ; vérifier le chemin importé : { $value }
 ui-openssh-diag-fallback = HostName absent ; repli sur l'alias : { $value }
 ui-openssh-diag-host-token = HostName utilise une substitution OpenSSH que Heimdall ne peut pas développer (seul %h est pris en charge) ; hôte ignoré : { $value }
 ui-openssh-diag-rforward-not-imported = RemoteForward non importé (les redirections distantes de Heimdall visent toujours un port de bouclage local ; les autres hôtes, sockets et redirections dynamiques ne sont pas pris en charge) : { $value }
 ui-openssh-diag-rforward-extra = RemoteForward supplémentaire ignoré (Heimdall conserve une seule redirection distante par hôte) : { $value }
+ui-openssh-diag-rforward-bind = Adresse d'écoute de RemoteForward ignorée (le serveur décide où il écoute) : { $value }
 ui-openssh-diag-rforward-consent = RemoteForward importé ; une confirmation vous sera demandée avant son ouverture, à la première connexion ({ $value })
 ui-openssh-diag-lforward-not-imported = LocalForward non importé (la valeur n'est pas un port d'écoute et une cible valides) : { $value }
 ui-openssh-diag-lforward-bind = Adresse d'écoute de LocalForward ignorée (Heimdall écoute toujours sur l'adresse de bouclage) : { $value }
@@ -843,7 +845,7 @@ ui-openssh-diag-shared-forward = { $value } s'applique à { $count ->
     [one] { $count } hôte
    *[other] { $count } hôtes
 } : chacune de leurs sessions ouvre cette écoute
-ui-openssh-diag-too-large = Trop d'hôtes, de motifs, de redirections ou de chaînes de rebond : rien de ce fichier n'est importé
+ui-openssh-diag-too-large = Ce fichier dépasse une limite de l'import (lignes, noms ou leur longueur, hôtes, motifs, redirections ou chaînes de passerelles) : rien n'en est importé
 ui-openssh-diag-certificate-dropped = CertificateFile n'est pas un chemin absolu ou utilise une substitution OpenSSH ; certificat non importé : { $value }
 ui-openssh-import-button = Importer
 ui-openssh-done = { $imported ->

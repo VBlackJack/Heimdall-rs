@@ -145,6 +145,8 @@ pub enum Code {
     ProxyJumpSyntax,
     /// `~` in `IdentityFile` replaced by the home folder.
     IdentityFileTildeExpanded,
+    /// An `IdentityFile` with a token that is not expanded: kept as written.
+    IdentityFileToken,
     /// A `CertificateFile` that is not an absolute path once `~` is replaced, or that holds a
     /// `%` token other than `%%`: not imported, since the tokens need running state.
     CertificateFileDropped,
@@ -162,6 +164,9 @@ pub enum Code {
     LocalForwardNotImported,
     /// A `LocalForward` bind address that is not the one kept: the forward listens on loopback.
     LocalForwardBindAddressIgnored,
+    /// A `RemoteForward` bind address that is not loopback: dropped, the server deciding
+    /// where it listens.
+    RemoteForwardBindAddressIgnored,
     /// A `DynamicForward` with no valid port: not imported.
     DynamicForwardNotImported,
     /// A `DynamicForward` bind address that is not loopback: dropped, the port kept.
@@ -206,6 +211,8 @@ pub struct Hop {
     pub user: Option<String>,
     /// Its key, from the block the alias names.
     pub identity_file: Option<String>,
+    /// Its certificate, from that block, with the checks of a server's.
+    pub certificate_file: Option<String>,
 }
 
 /// A server of the file, one per alias.
@@ -650,6 +657,9 @@ fn apply(
             if expanded != at.value {
                 say(Level::Info, Code::IdentityFileTildeExpanded, at.value);
             }
+            if expanded.replace("%%", "").contains(TOKEN) {
+                say(Level::Warning, Code::IdentityFileToken, expanded.clone());
+            }
             section.values.identity_file = Some(expanded);
         }
         "certificatefile" if section.values.certificate_file.is_none() => {
@@ -662,11 +672,20 @@ fn apply(
                 });
         }
         "proxyjump" => {
-            section.values.proxy.jump.get_or_insert(At {
-                value: (at.value, quoted),
-                file: at.file,
-                line,
-            });
+            // After a `ProxyCommand none` OpenSSH reads no jump: it connects directly.
+            let closed = section
+                .values
+                .proxy
+                .command
+                .as_ref()
+                .is_some_and(|command| command.value.trim().eq_ignore_ascii_case(NO_PROXY));
+            if !closed {
+                section.values.proxy.jump.get_or_insert(At {
+                    value: (at.value, quoted),
+                    file: at.file,
+                    line,
+                });
+            }
         }
         "proxycommand" => {
             section.values.proxy.command.get_or_insert(at);
@@ -731,6 +750,10 @@ fn apply_forward(
             if section.values.remote_forward.is_some() {
                 say(Level::Info, Code::RemoteForwardExtraIgnored, described);
             } else if let Some(ports) = parse_remote_forward(value) {
+                if has_non_loopback_bind(value) {
+                    let code = Code::RemoteForwardBindAddressIgnored;
+                    say(Level::Info, code, described.clone());
+                }
                 section.values.remote_forward = Some(At {
                     value: Forward { ports, described },
                     file: at.file,
@@ -968,7 +991,9 @@ fn candidates(
             let Some(host_name) = host_name(alias, &block, &values, diagnostics) else {
                 continue;
             };
-            let Some(route) = chain(alias, &host_name, &values.proxy, &mut resolver, diagnostics)
+            let port = values.port.unwrap_or(DEFAULT_SSH_PORT);
+            let server = (host_name.as_str(), port);
+            let Some(route) = chain(alias, server, &values.proxy, &mut resolver, diagnostics)
             else {
                 continue;
             };
@@ -999,10 +1024,7 @@ fn candidates(
                 port: values.port.unwrap_or(DEFAULT_SSH_PORT),
                 user: values.user.clone(),
                 identity_file: values.identity_file.clone(),
-                certificate_file: match &values.certificate_file {
-                    Some(Certificate::Named(path)) => Some(path.clone()),
-                    Some(Certificate::Dropped) | None => None,
-                },
+                certificate_file: named_certificate(&values),
                 line: section.line,
                 proxy_jump: route.hops,
                 route_lost: route.lost,
@@ -1184,7 +1206,11 @@ struct Written<'a> {
 /// when it cannot be imported.
 fn written(proxy: &sections::Proxy) -> Result<Option<Written<'_>>, Diagnostic> {
     let command = proxy.command.as_ref().filter(|at| is_set(&at.value));
-    let Some(jump) = proxy.jump.as_ref().filter(|at| is_set(&at.value.0)) else {
+    // In quotes, `none` is read by OpenSSH as a host, quotes and all: not as `none`.
+    let names_a_route = |at: &&At<(String, bool)>| {
+        is_set(&at.value.0) || (at.value.1 && !at.value.0.trim().is_empty())
+    };
+    let Some(jump) = proxy.jump.as_ref().filter(names_a_route) else {
         return match command {
             Some(at) => Err(about(
                 at,
@@ -1218,7 +1244,7 @@ fn written(proxy: &sections::Proxy) -> Result<Option<Written<'_>>, Diagnostic> {
 /// gateway it cannot reach it would be dialled directly.
 fn chain(
     alias: &str,
-    host_name: &str,
+    (host_name, port): (&str, u16),
     proxy: &sections::Proxy,
     resolver: &mut Resolver<'_>,
     diagnostics: &mut Vec<Diagnostic>,
@@ -1232,8 +1258,12 @@ fn chain(
         }
     };
     let refused = |code, context: &str| about(jump, Level::Warning, code, context);
-    // Every name and host on the way, so that a loop ends.
-    let mut seen: HashSet<String> = [alias.to_lowercase(), host_name.to_lowercase()].into();
+    // Every name and host on the way, with its port, so that a loop ends.
+    let mut seen: HashSet<(String, u16)> = [
+        (alias.to_lowercase(), port),
+        (host_name.to_lowercase(), port),
+    ]
+    .into();
     // The gateways, the last one first.
     let mut hops = Vec::new();
     loop {
@@ -1253,7 +1283,9 @@ fn chain(
             // The host behind the name, when it is another one: `HostName %h` names itself.
             let reached = gateway.host_name.to_lowercase();
             let other = reached != name;
-            if !seen.insert(name) || (other && !seen.insert(reached)) {
+            if !seen.insert((name, gateway.port))
+                || (other && !seen.insert((reached, gateway.port)))
+            {
                 diagnostics.push(refused(Code::ProxyJumpCycle, alias));
                 return Some(without_route());
             }
@@ -1274,6 +1306,14 @@ fn chain(
     Some(Route { hops, lost: false })
 }
 
+/// The certificate kept of what a name reads.
+fn named_certificate(values: &Values) -> Option<String> {
+    match &values.certificate_file {
+        Some(Certificate::Named(path)) => Some(path.clone()),
+        Some(Certificate::Dropped) | None => None,
+    }
+}
+
 /// A hop with what its name reads from the sections; `None` when its `HostName` holds a
 /// token that needs running state.
 fn resolve(raw: RawHop, values: &Values) -> Option<Hop> {
@@ -1289,6 +1329,7 @@ fn resolve(raw: RawHop, values: &Values) -> Option<Hop> {
             .filter(|user| !user.trim().is_empty())
             .or_else(|| values.user.clone()),
         identity_file: values.identity_file.clone(),
+        certificate_file: named_certificate(values),
         host: raw.host,
     })
 }
@@ -1608,7 +1649,7 @@ impl Gateways {
                 );
                 let name = self.unique(&base);
                 self.made.push(SshGateway {
-                    certificate_path: None,
+                    certificate_path: hop.certificate_file.as_ref().map(PathBuf::from),
                     id: id.clone(),
                     name,
                     host: hop.host_name.clone(),

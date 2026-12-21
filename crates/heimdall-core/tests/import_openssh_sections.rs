@@ -549,6 +549,7 @@ fn a_forward_of_a_shared_section_is_said_once_with_the_number_of_hosts() {
     assert_eq!(
         shared(&parsed),
         [
+            (2, 3, "LocalForward 9000 x.lab:80"),
             (6, 2, "LocalForward 8080 web.lab:80"),
             (9, 2, "DynamicForward 1080"),
         ]
@@ -766,4 +767,65 @@ fn gateways_of_the_same_name_are_numbered_and_the_same_one_is_shared() {
     let names: Vec<&str> = plan.gateways.iter().map(|g| g.name.as_str()).collect();
     assert_eq!(names, ["u@gw", "u@gw (2)", "u@gw (3)"]);
     assert_eq!(plan.profiles[0].gateway, plan.profiles[3].gateway);
+}
+
+#[test]
+fn the_same_host_on_another_port_is_not_a_loop() {
+    let parsed = read(
+        "Host app\n  HostName 10.0.0.1\n  Port 2222\n  ProxyJump gw\nHost gw\n  HostName 10.0.0.1\n",
+    );
+    assert_eq!(route(&parsed, "app"), ["gw"]);
+    assert!(said(&parsed, Code::ProxyJumpCycle).is_empty());
+}
+
+#[test]
+fn a_proxy_command_none_read_first_keeps_the_jump_out() {
+    let parsed = read("Host app\n  ProxyCommand none\n  ProxyJump gw\n");
+    assert!(host(&parsed, "app").proxy_jump.is_empty());
+    assert!(!host(&parsed, "app").route_lost);
+    let quoted = read("Host app\n  ProxyJump \"none\"\n");
+    assert!(host(&quoted, "app").route_lost);
+    assert_eq!(said(&quoted, Code::ProxyJumpSyntax).len(), 1);
+}
+
+#[test]
+fn a_token_left_in_a_key_path_is_said() {
+    let parsed = read("Host app\n  IdentityFile /keys/%u\nHost db\n  IdentityFile /keys/a%%b\n");
+    let token = said(&parsed, Code::IdentityFileToken);
+    assert_eq!(token.len(), 1);
+    assert_eq!(token[0].line, 2);
+}
+
+#[test]
+fn a_jump_host_keeps_its_certificate_on_its_gateway() {
+    let parsed = read("Host app\n  ProxyJump gw\nHost gw\n  CertificateFile /keys/gw-cert.pub\n");
+    assert_eq!(
+        host(&parsed, "app").proxy_jump[0]
+            .certificate_file
+            .as_deref(),
+        Some("/keys/gw-cert.pub")
+    );
+    let mut count = 0;
+    let made = plan(&parsed.candidates, &HashSet::new(), &[], &mut || {
+        count += 1;
+        ProfileId::new(format!("id-{count}"))
+    })
+    .gateways;
+    assert_eq!(
+        made[0].certificate_path.as_deref(),
+        Some(std::path::Path::new("/keys/gw-cert.pub"))
+    );
+}
+
+#[test]
+fn a_listener_address_is_said_when_it_is_not_the_one_kept() {
+    let parsed = read("Host app\n  RemoteForward *:9000 5432\n  LocalForward *:8080 db.lab:80\n");
+    assert_eq!(
+        said(&parsed, Code::RemoteForwardBindAddressIgnored).len(),
+        1
+    );
+    assert_eq!(said(&parsed, Code::LocalForwardBindAddressIgnored).len(), 1);
+    assert_eq!(host(&parsed, "app").local_forwards.len(), 1);
+    let kept = read("Host app\n  RemoteForward localhost:9000 5432\n");
+    assert!(said(&kept, Code::RemoteForwardBindAddressIgnored).is_empty());
 }

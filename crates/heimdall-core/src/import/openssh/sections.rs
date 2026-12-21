@@ -103,12 +103,16 @@ impl Section {
         }
     }
 
-    /// Whether its lines can be read by more servers than the ones it names: every host's,
-    /// or a `Host` line with a wildcard.
+    /// Whether its lines can be read by several servers: every host's, or a `Host` line with
+    /// a wildcard or several names.
     pub(super) fn is_shared(&self) -> bool {
-        self.patterns
+        let mut positive = self
+            .patterns
             .iter()
-            .any(|pattern| !pattern.starts_with('!') && pattern.contains(['*', '?']))
+            .filter(|pattern| !pattern.starts_with('!'));
+        positive
+            .next()
+            .is_some_and(|first| first.contains(['*', '?']) || positive.next().is_some())
     }
 
     /// Whether `name` reads this section.
@@ -248,7 +252,7 @@ fn one_slot(slot: &mut Proxy, section: &Proxy) {
     let declined = slot
         .jump
         .as_ref()
-        .is_some_and(|jump| jump.value.0.trim().eq_ignore_ascii_case(NO_PROXY));
+        .is_some_and(|jump| !jump.value.1 && jump.value.0.trim().eq_ignore_ascii_case(NO_PROXY));
     if slot.command.is_some() || (slot.jump.is_some() && !declined) {
         return;
     }
