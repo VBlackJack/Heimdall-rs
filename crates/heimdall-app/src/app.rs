@@ -3799,6 +3799,9 @@ pub struct App {
     pub selected_profile: Option<ProfileId>,
     /// The folder selected in the tree, by its path; a profile selected unselects it.
     pub selected_folder: Option<String>,
+    /// The folder row the tree is to bring into view, and the count of those requests, so
+    /// that the same folder is asked for again.
+    folder_reveal: Option<(String, u64)>,
     /// The profiles selected together, when more than one is.
     selection: std::collections::BTreeSet<ProfileId>,
     /// What the Settings page changes, and the file it is saved to.
@@ -4012,6 +4015,7 @@ impl App {
             mstsc_routes: mstsc_launch::MstscRoutes::default(),
             selected_profile: None,
             selected_folder: None,
+            folder_reveal: None,
             selection: std::collections::BTreeSet::new(),
             notice: None,
             announcements: status::Announcements::default(),

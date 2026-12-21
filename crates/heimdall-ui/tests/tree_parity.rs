@@ -30,7 +30,7 @@ use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
-use heimdall_ui::shell::{Destination, Message, Shell};
+use heimdall_ui::shell::{Destination, Message, Shell, tree_reveal_id};
 use heimdall_ui::terminal_view::FONTS;
 use heimdall_ui::tree_view::{MoveSteps, TreeMenu};
 use iced::keyboard::Modifiers;
@@ -564,5 +564,46 @@ fn the_tree_area_menu_offers_the_top_level_sort_only_where_a_folder_was_placed()
     assert!(
         simulator(&shell).find(label).is_err(),
         "the \"+\" menu has no sort, as the C# one"
+    );
+}
+
+/// Folders enough to push the last ones under the tree's foot at [`WINDOW`]'s height.
+const FOLDERS_PAST_THE_FOOT: usize = 40;
+
+#[test]
+fn a_sorted_folder_out_of_view_is_scrolled_into_view() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path(), false);
+    let new_folder = |core: &mut App, parent: &str, name: String| {
+        core.update(AppMessage::Folder(heimdall_app::FolderMessage::New {
+            parent: parent.to_owned(),
+        }));
+        core.update(AppMessage::Folder(heimdall_app::FolderMessage::NameEdited(
+            name,
+        )));
+        core.update(AppMessage::ConfirmDialog);
+    };
+    for index in 0..FOLDERS_PAST_THE_FOOT {
+        new_folder(&mut core, "", format!("F{index:02}"));
+    }
+    new_folder(&mut core, "F38", "one".to_owned());
+    new_folder(&mut core, "F38", "two".to_owned());
+    let mut shell = Shell::with_app(core);
+    let _ = shell.update(Message::App(AppMessage::NudgeFolder {
+        path: "F38/two".to_owned(),
+        down: false,
+    }));
+    let _ = shell.update(Message::App(AppMessage::Folder(
+        heimdall_app::FolderMessage::SortAlphabetically("F38".to_owned()),
+    )));
+    let (path, count) = shell.app().folder_reveal().expect("asked");
+    assert_eq!(path, "F38");
+    let mut ui = simulator(&shell);
+    let row = ui.find(tree_reveal_id(count)).expect("its row");
+    let shown = row.visible_bounds().expect("scrolled into view");
+    assert!(
+        (shown.height - row.bounds().height).abs() < 0.5,
+        "seen whole: {shown:?} of {:?}",
+        row.bounds()
     );
 }

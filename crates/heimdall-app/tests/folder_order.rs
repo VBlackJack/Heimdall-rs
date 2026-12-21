@@ -633,3 +633,71 @@ fn a_top_level_sort_that_cannot_be_saved_changes_nothing_and_says_so() {
     );
     assert_eq!(app.undo_offer(), None);
 }
+
+#[test]
+fn a_sorted_or_nudged_folder_takes_the_trees_cursor() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma/two", false);
+    let asked = app.folder_reveal().map(|(_, count)| count).expect("nudged");
+    assert_eq!(app.folder_reveal().map(|(path, _)| path), Some("Gamma/two"));
+    app.update(Message::SelectProfile(ProfileId::new("g")));
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically("Gamma".to_owned()),
+    );
+    assert_eq!(app.selected_folder.as_deref(), Some("Gamma"));
+    assert_eq!(app.selected_profile, None);
+    assert_eq!(app.folder_reveal(), Some(("Gamma", asked + 1)));
+}
+
+#[test]
+fn a_sort_of_no_folder_a_failed_save_and_the_top_level_move_no_cursor() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    gamma_arranged(&mut app);
+    nudge(&mut app, "Gamma", false);
+    for id in ["a", "b"] {
+        app.update(Message::ProfileMenu(
+            heimdall_app::ProfileMenuMessage::Move {
+                id: ProfileId::new(id),
+                to: None,
+            },
+        ));
+    }
+    app.update(Message::NudgeProfile {
+        id: ProfileId::new("a"),
+        down: true,
+    });
+    assert!(app.can_sort_folder(NO_FOLDER), "arranged by hand");
+    app.update(Message::SelectProfile(ProfileId::new("b")));
+    let asked = app
+        .folder_reveal()
+        .map(|(path, count)| (path.to_owned(), count));
+    let unmoved = |app: &App| {
+        assert_eq!(app.selected_folder, None);
+        assert_eq!(app.selected_profile, Some(ProfileId::new("b")));
+        assert_eq!(
+            app.folder_reveal()
+                .map(|(path, count)| (path.to_owned(), count)),
+            asked
+        );
+    };
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically(NO_FOLDER.to_owned()),
+    );
+    unmoved(&app);
+    sort_top_level(&mut app);
+    unmoved(&app);
+    // The profile file can no longer be written: a folder where the file was.
+    let file = dir.path().join("profiles.toml");
+    std::fs::remove_file(&file).expect("remove");
+    std::fs::create_dir(&file).expect("a folder in its place");
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically("Gamma".to_owned()),
+    );
+    assert!(app.dialog.is_some(), "the save failed");
+    unmoved(&app);
+}

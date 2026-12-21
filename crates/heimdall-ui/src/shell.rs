@@ -3275,6 +3275,7 @@ impl Shell {
         {
             return task;
         }
+        let asked = self.app.folder_reveal().map(|(_, count)| count);
         let effects = match message {
             Message::App(message) => self.update_app(message),
             Message::Editor(message) => self.editors.update(message, &mut self.app),
@@ -3742,6 +3743,10 @@ impl Shell {
         }
         if reveal {
             tasks.push(self.reveal_selection());
+        }
+        // A folder took the tree's cursor: a range's moving end starts again from there.
+        if self.app.folder_reveal().map(|(_, count)| count) != asked {
+            self.tree_focus = None;
         }
         Task::batch(tasks)
     }
@@ -7524,7 +7529,7 @@ impl Shell {
     /// 0f5cd2f1. Every row is as wide as the widest or `viewport`, so the selection spans it.
     fn tree_scroll(&self, viewport: f32) -> Element<'_, Message> {
         let (capped, rows): (Vec<bool>, Vec<_>) = self.tree_list().into_iter().unzip();
-        styles::scroll(
+        let list = styles::scroll(
             EvenWidth::new(tree_view::ROW_GAP, viewport, styles::SCROLLBAR_WIDTH, rows)
                 .capped(capped),
         )
@@ -7535,8 +7540,10 @@ impl Shell {
         .direction(scrollable::Direction::Both {
             vertical: styles::scrollbar(),
             horizontal: styles::scrollbar(),
-        })
-        .into()
+        });
+        let reveal = self.app.folder_reveal();
+        crate::tab_scroller::revealing_down(list, reveal.map(|(_, count)| tree_reveal_id(count)))
+            .into()
     }
 
     /// The tree's rows, searched and filtered, and what it says when none passes; each with
@@ -7591,21 +7598,20 @@ impl Shell {
                 let color = self.app.folder_color(&path);
                 let target = heimdall_app::DropTarget::Folder(path.clone());
                 let selected = self.app.selected_folder.as_deref() == Some(path.as_str());
-                (
-                    true,
-                    crate::tree_drag::drop_zone(
-                        tree_view::folder_row(
-                            path,
-                            name,
-                            (depth, open),
-                            (count, total),
-                            color,
-                            (selected, density),
-                        ),
-                        target,
-                        self.tree_drag.as_ref(),
+                let shown = path.clone();
+                let row = crate::tree_drag::drop_zone(
+                    tree_view::folder_row(
+                        path,
+                        name,
+                        (depth, open),
+                        (count, total),
+                        color,
+                        (selected, density),
                     ),
-                )
+                    target,
+                    self.tree_drag.as_ref(),
+                );
+                (true, self.marked_for_reveal(&shown, row))
             }
             TreeRow::Profile { mut profile, depth } => {
                 if let Some(editor) =
@@ -7642,6 +7648,17 @@ impl Shell {
             list.push((false, shared));
         }
         list
+    }
+
+    /// `row`, the row of folder `path`, bearing the identifier the tree brings into view when
+    /// that folder is the one asked for.
+    fn marked_for_reveal<'a>(&self, path: &str, row: Element<'a, Message>) -> Element<'a, Message> {
+        match self.app.folder_reveal() {
+            Some((asked, count)) if asked == path => {
+                container(row).id(tree_reveal_id(count)).into()
+            }
+            _ => row,
+        }
     }
 
     /// Opens or closes the tree's menus; "Reset all filters" empties the search too, as the
@@ -15336,6 +15353,12 @@ pub fn tree_add_id() -> iced::widget::Id {
 #[must_use]
 pub fn tab_list_id() -> iced::widget::Id {
     iced::widget::Id::new("tab-list")
+}
+
+/// Widget identifier of the folder row the tree brings into view for its request `count`.
+#[must_use]
+pub fn tree_reveal_id(count: u64) -> iced::widget::Id {
+    iced::widget::Id::from(format!("tree-reveal-{count}"))
 }
 
 /// Widget identifier of tab `tab` on the strip.

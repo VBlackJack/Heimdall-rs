@@ -290,6 +290,10 @@ impl App {
                 return;
             }
         }
+        // The sorted folder takes the tree's cursor; "(No Folder)" does not, as the C#.
+        if group.is_some() {
+            self.refocus_folder(path);
+        }
         self.tell(Notice::FolderSorted(group));
         // What was cleared of the folder order is put back with the sessions' places.
         self.last_move = None;
@@ -478,6 +482,7 @@ impl App {
         if path == NO_FOLDER {
             return;
         }
+        let row = path;
         let path = folder::normal(path);
         let siblings = self.sibling_folders(&path);
         let existing = self.store.folder_paths();
@@ -491,6 +496,7 @@ impl App {
         };
         if self.keep_folder_order(order) {
             self.last_move = None;
+            self.refocus_folder(row);
         }
     }
 
