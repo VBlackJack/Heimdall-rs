@@ -303,7 +303,7 @@ fn merge_text(text: &str, store: &Path) -> Result<RevocationMerge, KnownHostsErr
             merged.authorities
         ),
         Err(error) => {
-            log::warn!("known_hosts revocations not saved, held in memory for this run: {error}")
+            log::warn!("known_hosts revocations not saved, held in memory for this run: {error}");
         }
     }
     done

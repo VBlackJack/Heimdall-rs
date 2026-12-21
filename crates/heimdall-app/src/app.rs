@@ -3809,8 +3809,8 @@ pub struct App {
     revocations_merge: trusted_keys::MergeAsked,
     /// Closed while that merge runs: the SSH connections wait at it.
     startup_gate: heimdall_ssh::StartupGate,
-    /// The startup merge has run for [`STARTUP_SLOW_AFTER`].
-    startup_slow: bool,
+    /// Whether the startup merge has run for [`STARTUP_SLOW_AFTER`].
+    merge_pace: trusted_keys::MergePace,
     /// The migration from the legacy PowerShell Heimdall offered at start.
     legacy_migration: legacy_migration::LegacyMigrationState,
     /// Windows Hello asked before a connection.
@@ -4042,7 +4042,7 @@ impl App {
             known_hosts_synced: false,
             revocations_merge: trusted_keys::MergeAsked::default(),
             startup_gate: heimdall_ssh::StartupGate::default(),
-            startup_slow: false,
+            merge_pace: trusted_keys::MergePace::default(),
             legacy_migration: legacy_migration::LegacyMigrationState::default(),
             hello: hello_gate::HelloGate::default(),
             tunnel_runs: Vec::new(),
@@ -4518,7 +4518,7 @@ impl App {
             Message::CredentialProvided(answer) => self.provider_answered(*answer),
             Message::WindowsHello(answer) => self.hello_answered(answer),
             Message::StartupMergeSlow => {
-                self.startup_slow = true;
+                self.merge_pace = trusted_keys::MergePace::Slow;
                 Vec::new()
             }
             Message::RevocationsMerged(report) => {

@@ -148,6 +148,16 @@ pub enum TrustedKeysMessage {
     Export,
 }
 
+/// How long the startup merge of the user's revocations has been running.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum MergePace {
+    /// Not long enough to say anything.
+    #[default]
+    Usual,
+    /// Long enough for the connections waiting for it to say so.
+    Slow,
+}
+
 /// Whether the startup copy of the user's revocations was asked in this run.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MergeAsked {
@@ -241,7 +251,9 @@ impl App {
     /// reads the user's `known_hosts`: it waits for it, and it has run long.
     #[must_use]
     pub fn says_startup_wait(&self, profile: &super::TabProfile) -> bool {
-        self.startup_slow && self.connections_wait_for_startup() && profile.waits_for_startup()
+        self.merge_pace == MergePace::Slow
+            && self.connections_wait_for_startup()
+            && profile.waits_for_startup()
     }
 
     /// Says that an external launch asked now waits for the startup merge: it has no card.
