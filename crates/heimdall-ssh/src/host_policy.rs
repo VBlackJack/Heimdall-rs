@@ -83,8 +83,9 @@ pub(crate) fn without_mark(text: &str) -> &str {
 
 /// Whether `patterns`, the patterns field of a rule, name servers without naming any: an
 /// element that is not negated whose name, inside its brackets and without its port, is
-/// wildcards and punctuation only (`*`, `*.*`, `[*]:2222`). An authority with such a pattern
-/// vouches for every server.
+/// wildcards and punctuation only (`*`, `*.*`, `[*]:2222`), or that has no letter at all and
+/// starts with a wildcard (`*2222`, `*:22*`). An authority with such a pattern vouches for
+/// every server, or for more than a person reads in it.
 #[must_use]
 pub fn is_broad(patterns: &str) -> bool {
     patterns
@@ -106,9 +107,14 @@ pub fn is_broad(patterns: &str) -> bool {
                     })
                     .map_or(element, |(name, _)| name),
             };
-            !name.is_empty()
-                && name.parse::<Ipv6Addr>().is_err()
-                && name.chars().all(|c| NAMELESS.contains(&c))
+            let wild_start = element
+                .strip_prefix('[')
+                .unwrap_or(element)
+                .starts_with(['*', '?']);
+            (wild_start && !element.chars().any(char::is_alphabetic))
+                || (!name.is_empty()
+                    && name.parse::<Ipv6Addr>().is_err()
+                    && name.chars().all(|c| NAMELESS.contains(&c)))
         })
 }
 

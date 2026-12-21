@@ -228,7 +228,8 @@ fn an_empty_file_an_unreadable_one_and_one_that_gives_only_diagnostics() {
     assert_eq!(
         app.dialog,
         Some(Dialog::HostKeysUnreadable {
-            detail: "denied".to_owned()
+            detail: "denied".to_owned(),
+            rules: heimdall_ssh::RulesImported::default(),
         })
     );
 

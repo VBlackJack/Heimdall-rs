@@ -29,7 +29,7 @@ use heimdall_ssh::{
     RulesImported,
 };
 
-use super::{App, Dialog, Effect, Notice};
+use super::{App, Dialog, Effect};
 
 /// A key of the preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +68,8 @@ pub struct HostKeysPreview {
     pub unread_authorities: usize,
     /// The file has too many rules: none is offered.
     pub too_many_rules: bool,
+    /// The import of rules was refused: the startup merge still reads the user's file.
+    pub waits_for_startup: bool,
 }
 
 impl HostKeysPreview {
@@ -124,6 +126,11 @@ pub enum HostKeysMessage {
     ChooseAll(bool),
     /// This trust rule chosen, or no longer.
     ChooseRule(usize),
+    /// The button that names the authorities it trusts, clicked.
+    Import {
+        /// How many it named: nothing is imported when more or fewer are ticked now.
+        authorities: usize,
+    },
 }
 
 impl fmt::Debug for HostKeysMessage {
@@ -135,6 +142,7 @@ impl fmt::Debug for HostKeysMessage {
             Self::Choose(index) => write!(f, "Choose({index})"),
             Self::ChooseAll(on) => write!(f, "ChooseAll({on})"),
             Self::ChooseRule(index) => write!(f, "ChooseRule({index})"),
+            Self::Import { authorities } => write!(f, "Import({authorities})"),
         }
     }
 }
@@ -145,8 +153,20 @@ impl App {
             HostKeysMessage::Start => return vec![Effect::PickKnownHosts],
             HostKeysMessage::Read(Ok(text)) => self.dialog = Some(self.hostkeys_preview(&text)),
             HostKeysMessage::Read(Err(detail)) => {
-                self.dialog = Some(Dialog::HostKeysUnreadable { detail });
+                self.dialog = Some(Dialog::HostKeysUnreadable {
+                    detail,
+                    rules: RulesImported::default(),
+                });
             }
+            HostKeysMessage::Import { authorities } => match self.dialog.take() {
+                Some(Dialog::HostKeysPreview(preview))
+                    if preview.chosen_authorities() == authorities =>
+                {
+                    self.import_hostkeys(&preview);
+                    self.ask_next_conflicts();
+                }
+                other => self.dialog = other,
+            },
             HostKeysMessage::Choose(index) => {
                 if let Some(Dialog::HostKeysPreview(preview)) = &mut self.dialog
                     && let Some(row) = preview
@@ -194,7 +214,7 @@ impl App {
         let mut parsed = known_hosts_import::parse(text);
         let found = match self.policy().file_rules(text) {
             Ok(found) => found,
-            Err(error) => return failed(&error),
+            Err(error) => return failed(&error, RulesImported::default()),
         };
         if parsed.candidates.is_empty()
             && parsed.diagnostics.is_empty()
@@ -211,7 +231,7 @@ impl App {
         });
         let statuses = match known_hosts_import::assess(&parsed.candidates, &self.known_hosts()) {
             Ok(statuses) => statuses,
-            Err(error) => return failed(&error),
+            Err(error) => return failed(&error, RulesImported::default()),
         };
         let rows = parsed
             .candidates
@@ -239,6 +259,7 @@ impl App {
             unread_revocations: found.unread_revocations,
             unread_authorities: found.unread_authorities,
             too_many_rules: found.too_many,
+            waits_for_startup: false,
         }))
     }
 
@@ -255,8 +276,9 @@ impl App {
         let added = if rules.is_empty() {
             RulesImported::default()
         } else if self.connections_wait_for_startup() {
-            self.tell(Notice::StartupStillReading);
-            self.dialog = Some(Dialog::HostKeysPreview(Box::new(preview.clone())));
+            let mut kept = preview.clone();
+            kept.waits_for_startup = true;
+            self.dialog = Some(Dialog::HostKeysPreview(Box::new(kept)));
             return;
         } else {
             match self.policy().import_rules(&rules) {
@@ -264,6 +286,7 @@ impl App {
                 Err(error) => {
                     self.dialog = Some(Dialog::HostKeysRulesFailed {
                         detail: error.to_string(),
+                        rules: RulesImported::default(),
                     });
                     return;
                 }
@@ -301,20 +324,23 @@ impl App {
                     .filter(|diagnostic| diagnostic.note.is_warning())
                     .count(),
             },
-            Err(error) => failed(&error),
+            // The rules are written: what is said must not deny it.
+            Err(error) => failed(&error, added),
         });
     }
 }
 
 /// What to say when the preview or the import failed: the trust rules named when they are
-/// what cannot be used, not the file picked.
-fn failed(error: &KnownHostsError) -> Dialog {
+/// what cannot be used, not the file picked. `rules` are those written before the failure.
+fn failed(error: &KnownHostsError, rules: RulesImported) -> Dialog {
     let detail = error.to_string();
     match error {
         KnownHostsError::PolicyUnreadable { .. }
         | KnownHostsError::PolicyCorrupt { .. }
-        | KnownHostsError::PolicyWriteFailed { .. } => Dialog::HostKeysRulesFailed { detail },
-        _ => Dialog::HostKeysUnreadable { detail },
+        | KnownHostsError::PolicyWriteFailed { .. } => {
+            Dialog::HostKeysRulesFailed { detail, rules }
+        }
+        _ => Dialog::HostKeysUnreadable { detail, rules },
     }
 }
 

@@ -65,7 +65,8 @@ pub struct HostKeyCandidate {
     pub key: PublicKey,
     /// Its line, from 1.
     pub line: usize,
-    /// The file it was read from revokes it for its server: it is never trusted.
+    /// The file it was read from revokes it, for any server: the import of a picked file
+    /// never trusts it.
     pub revoked_by_file: bool,
 }
 
@@ -189,23 +190,16 @@ pub fn parse(text: &str) -> HostKeysParsed {
     let (revocations, _) = PolicySnapshot::of_revocations(text);
     let revoked = revocations.revoked_fingerprints();
     for candidate in &mut parsed.candidates {
-        candidate.revoked_by_file = is_revoked(&revocations, &revoked, candidate);
+        candidate.revoked_by_file = is_revoked(&revoked, candidate);
     }
     parsed
 }
 
-/// Whether `rules` revoke the key of `candidate` for its server. `revoked` are all their
-/// revoked keys: most keys are not among them, and are not matched against the patterns.
-fn is_revoked(
-    rules: &PolicySnapshot,
-    revoked: &HashSet<Fingerprint>,
-    candidate: &HostKeyCandidate,
-) -> bool {
+/// Whether the key of `candidate` is among `revoked`, the keys revoked for any server. Stricter
+/// than OpenSSH, which revokes a key for the servers its line names, and linear: no pattern
+/// is matched. The startup merge and the connections keep revocations per server.
+fn is_revoked(revoked: &HashSet<Fingerprint>, candidate: &HostKeyCandidate) -> bool {
     revoked.contains(&candidate.key.fingerprint(HashAlg::Sha256))
-        && rules
-            .for_host(&candidate.host, candidate.port)
-            .revoked_key(&candidate.key)
-            .is_some()
 }
 
 /// The host and port a pattern names: `host`, `[host]:port`, or an IPv6 address without
@@ -250,7 +244,7 @@ pub enum HostKeyStatus {
     Existing,
     /// A different key of its kind is trusted for the server, or given by the file too.
     Conflict,
-    /// The file or the trust rules revoke it for the server: it is never trusted.
+    /// The file or the trust rules revoke it, for any server: it is never trusted.
     Revoked,
 }
 
@@ -410,8 +404,9 @@ pub fn assess(
     store: &KnownHosts,
 ) -> Result<Vec<HostKeyStatus>, KnownHostsError> {
     let pins = Pins::beside(store.path());
-    let rules = HostPolicy::beside(store.path()).read()?;
-    let revoked = rules.revoked_fingerprints();
+    let revoked = HostPolicy::beside(store.path())
+        .read()?
+        .revoked_fingerprints();
     // Two different keys of one kind for one server in the same file: neither is trusted.
     let mut seen: HashMap<(String, u16, String), Vec<&PublicKey>> = HashMap::new();
     for candidate in candidates {
@@ -432,7 +427,7 @@ pub fn assess(
     candidates
         .iter()
         .map(|candidate| {
-            if candidate.revoked_by_file || is_revoked(&rules, &revoked, candidate) {
+            if candidate.revoked_by_file || is_revoked(&revoked, candidate) {
                 return Ok(HostKeyStatus::Revoked);
             }
             let group = &seen[&(
@@ -484,11 +479,12 @@ pub fn import(
     let statuses = assess(chosen, store)?;
     let lock = trust_files::lock();
     // Again under the lock: a key revoked since is not recorded.
-    let rules = HostPolicy::beside(store.path()).read()?;
-    let revoked = rules.revoked_fingerprints();
+    let revoked = HostPolicy::beside(store.path())
+        .read()?
+        .revoked_fingerprints();
     let mut done = HostKeysImported::default();
     for (candidate, status) in chosen.iter().zip(statuses) {
-        if is_revoked(&rules, &revoked, candidate) {
+        if is_revoked(&revoked, candidate) {
             continue;
         }
         match status {

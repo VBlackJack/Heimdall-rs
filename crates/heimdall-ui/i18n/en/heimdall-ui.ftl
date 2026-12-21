@@ -1148,6 +1148,8 @@ ui-hostkeys-import-and-trust = { $count ->
 }
 ui-hostkeys-done-rules = Trust rules added: certificate authorities { $authorities }, revoked keys { $revocations }.
 ui-hostkeys-rules-failed = Nothing was imported: the trust rules file cannot be used. { $detail }
+ui-hostkeys-keys-not-recorded = The keys were not recorded. The file could not be read: { $detail }
+ui-hostkeys-keys-not-recorded-rules = The keys were not recorded: the trust rules file cannot be used. { $detail }
 ui-trusted-host-keys-import = Import known_hosts
 ui-tree-add-tooltip = Add session
 ui-tree-more-tooltip = More actions

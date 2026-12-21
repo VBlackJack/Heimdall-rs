@@ -297,15 +297,20 @@ fn an_unusable_rules_file_is_left_as_it_is_and_no_key_is_recorded() {
 }
 
 #[test]
-fn a_key_the_file_or_the_rules_revoke_is_said_revoked_and_never_recorded() {
+fn a_key_revoked_for_any_server_is_revoked_on_every_row_and_never_recorded() {
     let (ed, other) = (key_text(ED25519), key_text(OTHER));
     let rules = trust(Some(&format!("@revoked db.lab {other}\n")));
-    let text = format!("{BOM}@revoked web.lab {ed}\nweb.lab {ed}\ndb.lab {other}\nfree.lab {ed}\n");
+    let rsa = key_text(RSA);
+    let text = format!(
+        "{BOM}@revoked web.lab {ed}\nweb.lab {ed}\ndb.lab {other}\nfree.lab {ed}\nnew.lab {rsa}\n"
+    );
     let candidates = parse(&text).candidates;
     assert_eq!(
         assess(&candidates, &rules.store).expect("assessed"),
         [
             HostKeyStatus::Revoked,
+            HostKeyStatus::Revoked,
+            // Revoked for another server only.
             HostKeyStatus::Revoked,
             HostKeyStatus::New
         ]
@@ -319,7 +324,7 @@ fn a_key_the_file_or_the_rules_revoke_is_said_revoked_and_never_recorded() {
         .into_iter()
         .map(|entry| entry.host)
         .collect();
-    assert_eq!(recorded, ["free.lab"]);
+    assert_eq!(recorded, ["new.lab"]);
 }
 
 /// An `ssh-rsa` key of a modulus of `length` bytes starting with `first`.
@@ -417,6 +422,10 @@ fn a_pattern_that_names_no_server_is_broad() {
         "*:2222",
         "web.corp,*",
         "!old.corp,*",
+        "*2222",
+        "*]:2?22",
+        "*:22*",
+        "[*]:2?22",
     ] {
         assert!(is_broad(broad), "{broad}");
     }
@@ -424,6 +433,7 @@ fn a_pattern_that_names_no_server_is_broad() {
         "*.corp",
         "web.corp",
         "web*",
+        "10.0.*",
         "!*",
         "[web.corp]:2222",
         "::1",
@@ -432,4 +442,60 @@ fn a_pattern_that_names_no_server_is_broad() {
     ] {
         assert!(!is_broad(narrow), "{narrow}");
     }
+}
+
+#[test]
+fn an_authority_revoked_by_a_line_of_the_same_batch_is_not_written() {
+    let ed = key_text(ED25519);
+    let trust = trust(None);
+    // Read apart: neither preview knows of the other line.
+    let mut chosen = offered(&trust, &format!("@cert-authority *.corp {ed}\n")).rules;
+    chosen.extend(offered(&trust, &format!("@revoked web.lab {ed}\n")).rules);
+    let done = trust.policy.import_rules(&chosen).expect("written");
+    assert_eq!((done.authorities, done.revocations), (0, 1));
+    assert!(!has_authority_line(&trust));
+}
+
+#[test]
+fn the_write_checks_the_revocations_held_in_memory() {
+    let ed = key_text(ED25519);
+    let trust = trust(Some(""));
+    let found = offered(&trust, &format!("@cert-authority *.corp {ed}\n"));
+    assert_eq!(authority_of(&found).status(), RuleStatus::New);
+    trust
+        .policy
+        .merge_revoked(&format!("@revoked other.lab {ed}\n"))
+        .expect("merged");
+    fs::remove_file(trust.policy.path()).expect("removed");
+    assert_eq!(
+        trust.policy.import_rules(&found.rules).expect("nothing"),
+        RulesImported::default()
+    );
+}
+
+#[test]
+fn a_removal_that_fails_keeps_the_revocation_held_in_memory() {
+    let ed = key_text(ED25519);
+    let trust = trust(None);
+    trust
+        .policy
+        .merge_revoked(&format!("@revoked web.lab {ed}\n"))
+        .expect("merged");
+    let original = fs::metadata(trust.policy.path())
+        .expect("metadata")
+        .permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(trust.policy.path(), read_only).expect("read-only");
+    let removed = trust
+        .policy
+        .remove(RuleKind::Revoked, "web.lab", &fingerprint(ED25519));
+    fs::set_permissions(trust.policy.path(), original).expect("writable again");
+    assert!(matches!(
+        removed,
+        Err(KnownHostsError::PolicyWriteFailed { .. })
+    ));
+    // Without the file, what is still refused is what memory holds.
+    fs::remove_file(trust.policy.path()).expect("removed");
+    assert_eq!(trust.policy.read().expect("read").entries().len(), 1);
 }

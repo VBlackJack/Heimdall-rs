@@ -29,7 +29,7 @@ use heimdall_core::profile::display_address;
 use heimdall_ssh::known_hosts_import::{
     HostKeyDiagnostic, HostKeyNote, HostKeyStatus, MAX_FILE_BYTES, Malformed,
 };
-use heimdall_ssh::{MAX_FILE_RULES, RuleKind, RuleStatus, is_broad};
+use heimdall_ssh::{MAX_FILE_RULES, RuleKind, RuleStatus, RulesImported, is_broad};
 use iced::widget::{Column, checkbox, column, container, row, text};
 use iced::{Element, Length, Theme};
 
@@ -181,18 +181,25 @@ pub fn preview(preview: &HostKeysPreview, room: f32) -> Element<'_, Message> {
     } else {
         fl!("ui-hostkeys-import-and-trust", count = authorities)
     };
+    let mut content = content.push(
+        container(styles::scroll(list)).max_height((room - CHROME_HEIGHT).max(LIST_MIN_HEIGHT)),
+    );
+    // In the dialog: the status bar is under its veil.
+    if preview.waits_for_startup {
+        content = content.push(
+            whole(fl!("ui-startup-reading-known-hosts"), font_size::BODY)
+                .style(styles::warning_text),
+        );
+    }
+    let confirmed = if authorities == 0 {
+        Message::App(AppMessage::ConfirmDialog)
+    } else {
+        app(HostKeysMessage::Import { authorities })
+    };
     content
-        .push(
-            container(styles::scroll(list)).max_height((room - CHROME_HEIGHT).max(LIST_MIN_HEIGHT)),
-        )
         .push(crate::dialog_parts::buttons([
             crate::dialog_parts::cancel(),
-            crate::dialog_parts::confirm(
-                label,
-                preview
-                    .can_import()
-                    .then_some(Message::App(AppMessage::ConfirmDialog)),
-            ),
+            crate::dialog_parts::confirm(label, preview.can_import().then_some(confirmed)),
         ]))
         .into()
 }
@@ -459,6 +466,21 @@ fn diagnostic_line(diagnostic: &HostKeyDiagnostic) -> Element<'_, Message> {
         .into()
 }
 
+/// The line counting the trust rules written.
+fn rules_added(rules: RulesImported) -> String {
+    let (authorities, revocations) = (rules.authorities, rules.revocations);
+    fl!(
+        "ui-hostkeys-done-rules",
+        authorities = authorities,
+        revocations = revocations
+    )
+}
+
+/// The report of an import that wrote `rules` then failed: what was written first.
+fn after_rules(rules: RulesImported, why: String) -> (String, Vec<String>) {
+    (fl!("ui-hostkeys-title"), vec![rules_added(rules), why])
+}
+
 /// What the import said when it ended, or why it did not start: the title and the lines
 /// under it.
 #[must_use]
@@ -476,20 +498,30 @@ pub fn report_lines(dialog: &Dialog) -> Option<(String, Vec<String>)> {
                 conflicts = done.conflicts,
                 warnings = warnings.to_owned()
             )];
-            if rules.authorities + rules.revocations > 0 {
-                lines.push(fl!(
-                    "ui-hostkeys-done-rules",
-                    authorities = rules.authorities,
-                    revocations = rules.revocations
-                ));
+            if *rules != RulesImported::default() {
+                lines.push(rules_added(*rules));
             }
             return Some((fl!("ui-hostkeys-title"), lines));
         }
-        Dialog::HostKeysRulesFailed { detail } => {
-            fl!("ui-hostkeys-rules-failed", detail = detail.as_str())
+        Dialog::HostKeysRulesFailed { detail, rules } => {
+            let detail = detail.as_str();
+            if *rules != RulesImported::default() {
+                return Some(after_rules(
+                    *rules,
+                    fl!("ui-hostkeys-keys-not-recorded-rules", detail = detail),
+                ));
+            }
+            fl!("ui-hostkeys-rules-failed", detail = detail)
         }
-        Dialog::HostKeysUnreadable { detail } => {
-            fl!("ui-hostkeys-unreadable", detail = detail.as_str())
+        Dialog::HostKeysUnreadable { detail, rules } => {
+            let detail = detail.as_str();
+            if *rules != RulesImported::default() {
+                return Some(after_rules(
+                    *rules,
+                    fl!("ui-hostkeys-keys-not-recorded", detail = detail),
+                ));
+            }
+            fl!("ui-hostkeys-unreadable", detail = detail)
         }
         Dialog::HostKeysEmpty => fl!("ui-hostkeys-empty"),
         _ => return None,

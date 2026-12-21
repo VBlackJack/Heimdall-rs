@@ -1049,6 +1049,8 @@ ui-hostkeys-import-and-trust = { $count ->
 }
 ui-hostkeys-done-rules = Reglas de confianza añadidas: autoridades de certificación { $authorities }, claves revocadas { $revocations }.
 ui-hostkeys-rules-failed = No se importó nada: el archivo de reglas de confianza no se puede usar. { $detail }
+ui-hostkeys-keys-not-recorded = Las claves no se registraron. No se pudo leer el archivo: { $detail }
+ui-hostkeys-keys-not-recorded-rules = Las claves no se registraron: el archivo de reglas de confianza no se puede usar. { $detail }
 ui-trusted-host-keys-import = Importar known_hosts
 ui-tree-add-tooltip = Añadir sesión
 ui-tree-more-tooltip = Más acciones

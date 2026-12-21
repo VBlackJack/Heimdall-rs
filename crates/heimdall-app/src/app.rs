@@ -3422,6 +3422,8 @@ pub enum Dialog {
     HostKeysUnreadable {
         /// Technical detail.
         detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
     },
     /// The `known_hosts` file picked gives no key.
     HostKeysEmpty,
@@ -3429,6 +3431,8 @@ pub enum Dialog {
     HostKeysRulesFailed {
         /// Technical detail, naming the rules file.
         detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
     },
     /// What the `known_hosts` import did.
     HostKeysDone {
@@ -4547,6 +4551,9 @@ impl App {
                 // Kept for the Trusted keys page, whatever it says; its rules may be new.
                 self.merge_report = Some(report.clone());
                 self.read_trusted_keys();
+                if let Some(Dialog::HostKeysPreview(preview)) = &mut self.dialog {
+                    preview.waits_for_startup = false;
+                }
                 if !report.is_quiet() {
                     self.tell(Notice::Revocations(report));
                 }

@@ -22,9 +22,9 @@ use heimdall_app::{
     App, AppConfig, Dialog, HostKeysMessage, Message, SettingsMessage, SystemCredentials,
     TrustedKeysMessage,
 };
-use heimdall_ssh::AgentSource;
+use heimdall_ssh::{AgentSource, RulesImported};
 use heimdall_term::GridSize;
-use heimdall_ui::hostkeys_view::preview;
+use heimdall_ui::hostkeys_view::{preview, read_file, report_lines};
 use heimdall_ui::trusted_keys_view::servers_text;
 use iced::{Settings, Size};
 
@@ -84,5 +84,107 @@ fn the_preview_warns_on_a_broad_authority_and_its_button_names_the_act() {
         "Import and trust 1 authority",
     ] {
         ui.find(said).expect(said);
+    }
+}
+
+/// A key fixture's `type base64` part.
+fn fixture(name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../heimdall-ssh/tests/fixtures/hostkeys")
+        .join(format!("{name}.pub"));
+    std::fs::read_to_string(path)
+        .expect("fixture")
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn a_report_after_written_rules_says_them_first_and_never_that_nothing_was_imported() {
+    let rules = RulesImported {
+        authorities: 1,
+        revocations: 2,
+    };
+    for dialog in [
+        Dialog::HostKeysRulesFailed {
+            detail: "x".to_owned(),
+            rules,
+        },
+        Dialog::HostKeysUnreadable {
+            detail: "x".to_owned(),
+            rules,
+        },
+    ] {
+        let (_, lines) = report_lines(&dialog).expect("a report");
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].starts_with("Trust rules added"), "{lines:?}");
+        assert!(
+            lines[1].starts_with("The keys were not recorded"),
+            "{lines:?}"
+        );
+        assert!(!lines[1].contains("Nothing was imported"), "{lines:?}");
+    }
+}
+
+#[test]
+fn unread_revocations_are_said_above_the_authorities_and_further_revocations_counted() {
+    use std::fmt::Write as _;
+
+    let authority = fixture("host-ed25519-other");
+    let revoked = fixture("host-ed25519");
+    let text = (0..103).fold(
+        format!("@cert-authority *.corp {authority}\n@revoked broken.lab\n"),
+        |mut text, index| {
+            let _ = writeln!(text, "@revoked h{index}.lab {revoked}");
+            text
+        },
+    );
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = App::new(AppConfig {
+        profiles_file: dir.path().join("profiles.toml"),
+        known_hosts: dir.path().join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.path().to_owned(),
+        system_credentials: SystemCredentials::memory(),
+    });
+    app.update(Message::Settings(SettingsMessage::TrustedKeys(
+        TrustedKeysMessage::Import(HostKeysMessage::Read(Ok(text))),
+    )));
+    let Some(Dialog::HostKeysPreview(shown)) = &app.dialog else {
+        panic!("not the preview: {:?}", app.dialog);
+    };
+    let mut ui = common::simulator(
+        Settings::default(),
+        Size::new(800.0, 600.0),
+        preview(shown, 600.0),
+    );
+    let unread = ui
+        .find("1 @revoked line of this file could not be read: what it revokes is not refused.")
+        .expect("unread")
+        .bounds();
+    let heading = ui
+        .find("Certificate authority for *.corp")
+        .expect("authority")
+        .bounds();
+    assert!(unread.y < heading.y);
+    ui.find("and 3 more revoked keys, imported too")
+        .expect("counted");
+}
+
+#[tokio::test]
+async fn a_picked_file_is_decoded_by_its_byte_order_mark() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("known_hosts");
+    let text = "@revoked web.lab x\n";
+    let utf16: Vec<u8> = std::iter::once(0xfeff_u16)
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    for bytes in [format!("\u{feff}{text}").into_bytes(), utf16] {
+        std::fs::write(&path, bytes).expect("written");
+        assert_eq!(read_file(&path).await.as_deref(), Ok(text));
     }
 }

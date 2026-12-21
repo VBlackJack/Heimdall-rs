@@ -16,7 +16,8 @@ work can be followed. It is not usable yet and no official release is published.
 
 - SSH certificate authorities and revoked keys: "Import known_hosts" offers the file's
   `@cert-authority` and `@revoked` lines. No authority is ticked, each says what trusting it
-  does, and Enter imports nothing while one is; a revoked authority or key cannot be chosen.
+  does, and Enter imports nothing while one is; an authority or key revoked for any server
+  cannot be chosen.
   The Trusted keys page lists the rules and removes them after a question.
 
 - Core: server profiles in `profiles.toml`, imported from the C# Heimdall, their secrets in
