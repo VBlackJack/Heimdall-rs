@@ -30,7 +30,7 @@ use crate::certificate_notice::CertificateChip;
 use crate::profile_draft::DraftProtocol;
 
 /// What the chip was asked about.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct ChipRequest {
     /// Asked for a gateway's form rather than a profile's.
     gateway: bool,
@@ -40,6 +40,15 @@ pub(super) struct ChipRequest {
     certificate: Option<PathBuf>,
     /// The account typed; none gives no principal hint.
     user: Option<String>,
+}
+
+impl std::fmt::Debug for ChipRequest {
+    /// Names no path and no account.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChipRequest")
+            .field("gateway", &self.gateway)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The chip, and the question it is waiting an answer to.

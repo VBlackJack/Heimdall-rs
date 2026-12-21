@@ -316,7 +316,11 @@ async fn run(
     }
     // The server health panel asks over the session's own connection, never keeping it.
     let _ = events.send(ConnectionEvent::SshConnection(weak)).await;
-    tell_certificates(&request, &events).await;
+    // Off the session's way: its files are read while the shell starts.
+    tokio::spawn(tell_certificates(
+        certificate_notice::hops(&request.route, &request.profile),
+        events.clone(),
+    ));
     // The steps stop with the session: when this attempt returns, or when the tab asks.
     let steps = request.profile.post_connect.to_run();
     let stop = request.cancel.child_token();
@@ -464,8 +468,10 @@ const SUBSYSTEM_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Tells what is found of the SSH user certificates of the route of a connection that opened,
 /// when anything is: a notice, never a question.
-async fn tell_certificates(request: &ConnectRequest, events: &mpsc::Sender<ConnectionEvent>) {
-    let hops = certificate_notice::hops(&request.route, &request.profile);
+pub(crate) async fn tell_certificates(
+    hops: Vec<HopCertificate>,
+    events: mpsc::Sender<ConnectionEvent>,
+) {
     let notes = certificate_notice::notes(hops, Moment::Connected).await;
     if !notes.is_empty() {
         let _ = events.send(ConnectionEvent::CertificateNotes(notes)).await;
@@ -502,13 +508,17 @@ pub(crate) async fn report_failure_for(
             .await;
         return;
     }
+    let gateway_refused = matches!(
+        &error,
+        ConnectError::AuthenticationFailed { gateway: true, .. }
+    );
     let error = UiError::from(error);
     if error == UiError::Cancelled {
         log::info!("connection to {target} cancelled");
     } else {
         log::warn!("connection to {target} failed: {}", error.log_text());
     }
-    let error = certificate_notice::explain(error, hops).await;
+    let error = certificate_notice::explain(error, hops, gateway_refused).await;
     let _ = events.send(ConnectionEvent::Failed(error)).await;
 }
 
@@ -553,7 +563,10 @@ async fn open_files(
                     shell: Some(connection),
                 })
                 .await;
-            tell_certificates(request, events).await;
+            tokio::spawn(tell_certificates(
+                certificate_notice::hops(&request.route, &request.profile),
+                events.clone(),
+            ));
         }
         Err(error) => {
             log::warn!("SFTP session to {target} failed: {error:?}");

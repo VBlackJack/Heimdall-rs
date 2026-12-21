@@ -26,6 +26,7 @@
 
 use std::path::{Path, PathBuf};
 
+use heimdall_core::import::trust::is_network_or_device_path;
 use heimdall_core::paths;
 use iced::widget::{button, text};
 use iced::{Element, Task, window};
@@ -57,6 +58,12 @@ const PEM_EXTENSIONS: &[&str] = &["pem"];
 
 /// The extension of an OpenSSH certificate, `<key>-cert.pub`.
 const CERTIFICATE_EXTENSIONS: &[&str] = &["pub"];
+
+/// Whether the dialog may look at `folder` on the UI thread: not a network share or a device,
+/// where a typed path would make this computer reach out to whoever named it.
+fn may_probe(folder: &Path) -> bool {
+    !folder.as_os_str().is_empty() && !is_network_or_device_path(&folder.to_string_lossy())
+}
 
 /// A path a "Browse..." button picks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -185,7 +192,7 @@ impl BrowseTarget {
             current.parent()
         };
         folder
-            .filter(|folder| !folder.as_os_str().is_empty() && folder.is_dir())
+            .filter(|folder| may_probe(folder) && folder.is_dir())
             .map(Path::to_path_buf)
             .or_else(|| {
                 matches!(self, Self::GatewayKey | Self::GatewayCertificate)
@@ -257,4 +264,20 @@ pub fn pick(
             })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::may_probe;
+
+    #[test]
+    fn a_network_share_or_a_device_is_never_probed_by_the_dialog() {
+        assert!(!may_probe(Path::new(r"\\server\share\keys")));
+        assert!(!may_probe(Path::new(r"\\?\C:\keys")));
+        assert!(!may_probe(Path::new("")));
+        assert!(may_probe(Path::new("/home/me/.ssh")));
+        assert!(may_probe(Path::new(r"C:\Users\me\.ssh")));
+    }
 }

@@ -165,6 +165,15 @@ async fn run(
     {
         return;
     }
+    // Read off the tunnel's way: a certificate about to expire is told once it is open.
+    let hops = certificate_notice::tunnel_hops(&request.before, &request.gateway);
+    let told = tunnel.clone();
+    tokio::spawn(async move {
+        let notes = certificate_notice::notes(hops, certificate_notice::Moment::Connected).await;
+        if !notes.is_empty() {
+            let _ = told.send(TunnelEvent::Certificates(notes)).await;
+        }
+    });
     tokio::select! {
         () = request.cancel.cancelled() => log::info!("tunnel to {target} closed"),
         () = gateway.closed() => {

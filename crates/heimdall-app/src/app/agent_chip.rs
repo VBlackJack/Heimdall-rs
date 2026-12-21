@@ -48,7 +48,6 @@ impl App {
         if self.agent_chip == AgentChip::Unknown && self.ssh_form_open() {
             effects.extend(self.survey_agents());
         }
-        effects.extend(self.watch_certificate());
         effects
     }
 

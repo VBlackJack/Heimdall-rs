@@ -4115,6 +4115,9 @@ impl App {
     pub fn update(&mut self, message: Message) -> Vec<Effect> {
         let outermost = self.begin_batch();
         let mut effects = self.apply(message);
+        // Whatever opened, closed or changed a form: the certificate chip asks again when its
+        // question changed.
+        effects.extend(self.watch_certificate());
         effects.extend(self.prune_floating());
         // The copies of editors closed, saved or discarded go; those of copies waiting for
         // their tab to connect start.

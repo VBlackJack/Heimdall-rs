@@ -293,12 +293,23 @@ pub async fn inspect_off_thread(
     .flatten()
 }
 
+/// The hops whose certificates can explain a refusal: the gateways' when a gateway refused,
+/// the destination's when the destination itself did.
+#[must_use]
+pub fn refusing_hops(hops: Vec<HopCertificate>, gateway_refused: bool) -> Vec<HopCertificate> {
+    hops.into_iter()
+        .filter(|hop| hop.gateway.is_some() == gateway_refused)
+        .collect()
+}
+
 /// `error` with what is found of the certificates of the route when it is a refused sign-in;
 /// any other error as it is.
 pub(crate) async fn explain(
     error: crate::error::UiError,
     hops: Vec<HopCertificate>,
+    gateway_refused: bool,
 ) -> crate::error::UiError {
+    let hops = refusing_hops(hops, gateway_refused);
     match error {
         crate::error::UiError::AuthenticationFailed {
             tried, agent_keys, ..
@@ -313,13 +324,22 @@ pub(crate) async fn explain(
 
 /// What the profile form's chip, or the gateway dialog's, found: the certificate the form
 /// would offer, judged for the account typed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct CertificateChip {
     /// What was found; none when there is nothing to say (no key, a network path, no
     /// certificate beside the key).
     pub inspection: Option<CertificateInspection>,
     /// The account it was judged for.
     pub user: Option<String>,
+}
+
+impl fmt::Debug for CertificateChip {
+    /// Whether something was found, and nothing of the account it was judged for.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CertificateChip")
+            .field("found", &self.inspection.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]
@@ -488,6 +508,24 @@ mod tests {
             ),
         ];
         check(cases);
+    }
+
+    #[test]
+    fn a_refusal_is_explained_by_the_hops_that_could_have_refused() {
+        let hop = |gateway: Option<&str>| HopCertificate {
+            gateway: gateway.map(str::to_owned),
+            key_path: None,
+            certificate_path: None,
+            user: None,
+        };
+        let route = vec![hop(Some("a")), hop(Some("b")), hop(None)];
+        let named =
+            |hops: Vec<HopCertificate>| hops.into_iter().map(|hop| hop.gateway).collect::<Vec<_>>();
+        assert_eq!(
+            named(refusing_hops(route.clone(), true)),
+            vec![Some("a".to_owned()), Some("b".to_owned())]
+        );
+        assert_eq!(named(refusing_hops(route, false)), vec![None]);
     }
 
     #[test]

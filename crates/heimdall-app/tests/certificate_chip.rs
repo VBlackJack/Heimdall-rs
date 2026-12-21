@@ -236,3 +236,45 @@ fn a_connection_tells_its_certificates_as_a_notice_and_names_nothing_in_its_debu
     });
     assert_eq!(app.notice(), Some(&Notice::CertificateNotes(notes)));
 }
+
+#[test]
+fn closing_a_form_forgets_the_chip_and_going_back_to_the_profile_form_asks_again() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    ssh_form(&mut app);
+    let first = asked(&field(&mut app, ProfileField::KeyPath, "/k/id")).expect("asked");
+    app.update(Message::CertificateInspected {
+        generation: first.0,
+        inspection: Some(found(CertificateStatus::Valid)),
+    });
+    assert!(app.certificate_chip().0.inspection.is_some());
+    // The gateway dialog opened from the form, then cancelled: the form is back.
+    let gateway = app.update(Message::NewGateway);
+    assert!(
+        asked(&gateway).is_none(),
+        "an empty gateway form has no key"
+    );
+    assert_eq!(app.certificate_chip().0.inspection, None);
+    let back = app.update(Message::DismissDialog);
+    let again = asked(&back).expect("the profile form asks again");
+    assert_eq!(again.1, "/k/id");
+    assert!(again.0 > first.0);
+    assert_eq!(
+        app.certificate_chip().0.inspection,
+        None,
+        "until it answers"
+    );
+    // Closed for good: nothing is kept, and a late answer is dropped.
+    app.update(Message::DismissDialog);
+    assert!(app.dialog.is_none());
+    app.update(Message::CertificateInspected {
+        generation: again.0,
+        inspection: Some(found(CertificateStatus::Valid)),
+    });
+    assert_eq!(app.certificate_chip().0.inspection, None);
+    // A form opened by another route asks for itself, not for what the last one held.
+    let opened = app.update(Message::Folder(heimdall_app::FolderMessage::NewProfileIn(
+        "Prod".to_owned(),
+    )));
+    assert!(asked(&opened).is_none(), "no key typed in the new form");
+}

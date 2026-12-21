@@ -465,6 +465,8 @@ pub enum TunnelEvent {
     /// Right after [`TunnelEvent::Opened`]: the count of the clients the tunnel takes, which
     /// the panel reads as it draws.
     Counting(Arc<AtomicU64>),
+    /// After the tunnel opened: what is found of the certificates of its gateways, to tell.
+    Certificates(Vec<crate::certificate_notice::CertificateNote>),
     /// The tunnel ended by itself: its gateway connection is gone. Last event.
     Closed,
 }

@@ -641,6 +641,10 @@ impl App {
                 }
                 Vec::new()
             }
+            TunnelEvent::Certificates(notes) => {
+                self.tell(Notice::CertificateNotes(notes));
+                Vec::new()
+            }
             TunnelEvent::Closed => self.tunnel_dropped(id),
         }
     }

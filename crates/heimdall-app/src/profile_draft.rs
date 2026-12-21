@@ -2485,6 +2485,29 @@ mod tests {
     }
 
     #[test]
+    fn the_save_path_keeps_the_certificate_for_ssh_and_sftp_and_blank_means_none() {
+        for protocol in [DraftProtocol::Ssh, DraftProtocol::Sftp] {
+            let mut form = ProfileDraft::new_for(protocol);
+            form.set(ProfileField::Name, "web".to_owned());
+            form.set(ProfileField::Host, "web.lab".to_owned());
+            form.set(ProfileField::CertificatePath, " /k/id-cert.pub ".to_owned());
+            let Ok(DraftProfile::Ssh(saved)) = form.to_saved(id()) else {
+                panic!("an SSH profile for {protocol:?}");
+            };
+            assert_eq!(
+                saved.certificate_path,
+                Some(PathBuf::from("/k/id-cert.pub")),
+                "{protocol:?}"
+            );
+            form.set(ProfileField::CertificatePath, "  ".to_owned());
+            let Ok(DraftProfile::Ssh(blank)) = form.to_saved(id()) else {
+                panic!("an SSH profile for {protocol:?}");
+            };
+            assert_eq!(blank.certificate_path, None, "{protocol:?}");
+        }
+    }
+
+    #[test]
     fn the_certificate_field_is_the_ssh_familys_and_sits_on_the_general_tab() {
         for protocol in [
             DraftProtocol::Ssh,
