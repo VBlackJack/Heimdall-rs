@@ -331,6 +331,7 @@ ui-status-putty-key-file = The key file { $path } is missing or not named by an 
 ui-status-putty-host-key = PuTTY was not opened: { $reason }
 ui-status-putty-gateway = PuTTY was not opened, its SSH gateway not reached: { $reason }
 ui-status-putty-forward = PuTTY was not opened, no local port could be opened for its SSH gateway: { $reason }
+ui-status-putty-chosen-agent-key = PuTTY was not opened: this session uses one chosen agent key, and Heimdall cannot guarantee that PuTTY offers only that one. Open it in a tab, or clear the chosen key.
 ui-status-putty-not-found = PuTTY not found. Set the path in Settings or install PuTTY in a folder of PATH.
 ui-status-putty-not-started = PuTTY did not start: { $reason }
 ui-status-x11-server-not-found = No X11 server found. Install VcXsrv or Xming for X11 forwarding support.

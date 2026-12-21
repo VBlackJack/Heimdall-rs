@@ -4191,6 +4191,7 @@ ui-status-putty-key-file = El archivo de clave { $path } no existe o no se indic
 ui-status-putty-host-key = PuTTY no se abrió: { $reason }
 ui-status-putty-gateway = PuTTY no se abrió, no se alcanzó su puerta de enlace SSH: { $reason }
 ui-status-putty-forward = PuTTY no se abrió, no se pudo abrir ningún puerto local para su puerta de enlace SSH: { $reason }
+ui-status-putty-chosen-agent-key = No se abrió PuTTY: esta sesión usa una sola clave de agente elegida, y Heimdall no puede garantizar que PuTTY ofrezca solo esa. Ábrala en una pestaña o quite la clave elegida.
 ui-status-putty-not-found = No se encontró PuTTY. Establece la ruta en Ajustes o instala PuTTY en una carpeta del PATH.
 ui-status-putty-not-started = PuTTY no se inició: { $reason }
 ui-status-x11-server-not-found = No se encontró ningún servidor X11. Instala VcXsrv o Xming para el reenvío X11.

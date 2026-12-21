@@ -351,6 +351,7 @@ fn putty_notice(notice: &Notice) -> String {
                 reason = crate::texts::error(error)
             ),
             PuttyRefusal::ProxyUnsupported => fl!("ui-status-putty-proxy"),
+            PuttyRefusal::ChosenAgentKey => fl!("ui-status-putty-chosen-agent-key"),
             PuttyRefusal::NotFound => fl!("ui-status-putty-not-found"),
             PuttyRefusal::NotStarted(reason) => {
                 fl!("ui-status-putty-not-started", reason = server_text(reason))

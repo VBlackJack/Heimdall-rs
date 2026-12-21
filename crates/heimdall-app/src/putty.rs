@@ -80,6 +80,9 @@ pub enum PuttyRefusal {
     ProxyUnsupported,
     /// The server's host key is not trusted, or could not be read: why.
     HostKey(UiError),
+    /// The profile is limited to one SSH agent key, which `PuTTY` cannot be held to, as the
+    /// C# refuses it.
+    ChosenAgentKey,
     /// `PuTTY` was not found.
     NotFound,
     /// `PuTTY` did not start, and why.

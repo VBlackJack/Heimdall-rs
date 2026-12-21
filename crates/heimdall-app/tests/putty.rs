@@ -522,3 +522,70 @@ fn closing_the_application_releases_every_forward() {
     );
     assert!(request.cancel.is_cancelled(), "released at exit");
 }
+
+/// Limits the saved profile to the agent key `key`, through its form.
+fn choose_key(app: &mut App, key: &str) {
+    app.update(Message::EditProfile(ProfileId::new("web")));
+    app.update(Message::ChooseAgentKey(Some(key.to_owned())));
+    app.update(Message::ConfirmDialog);
+    assert_eq!(app.dialog, None);
+}
+
+const CHOSEN: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+
+fn refused_for_the_chosen_key(app: &App) {
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::PuttyRefused(PuttyRefusal::ChosenAgentKey))
+    );
+    assert!(app.tabs.is_empty());
+}
+
+#[test]
+fn a_profile_limited_to_one_agent_key_is_not_opened_in_putty() {
+    // Direct, through a gateway, and a value that is no fingerprint.
+    let through_gateway: Change = |profile| profile.gateway = Some(ProfileId::new("jump"));
+    let direct: Change = |_| {};
+    for (change, key) in [
+        (direct, CHOSEN),
+        (through_gateway, CHOSEN),
+        (direct, "not a fingerprint"),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut app = app_with(dir.path(), change);
+        choose_key(&mut app, key);
+        let effects = app.update(Message::OpenProfile(ProfileId::new("web")));
+        assert!(effects.is_empty(), "{effects:?}");
+        refused_for_the_chosen_key(&app);
+    }
+}
+
+#[test]
+fn a_key_chosen_while_the_probe_runs_stops_the_launch() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let profile = open(&mut app, dir.path());
+    choose_key(&mut app, CHOSEN);
+    let effects = app.update(Message::PuttyHostKey {
+        profile: Box::new(profile),
+        probe: HostKeyProbe::Trusted(FINGERPRINT.to_owned()),
+    });
+    assert!(effects.is_empty(), "{effects:?}");
+    refused_for_the_chosen_key(&app);
+}
+
+#[test]
+fn a_host_key_accepted_opens_nothing_for_a_profile_limited_meanwhile() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let profile = open(&mut app, dir.path());
+    choose_key(&mut app, CHOSEN);
+    app.update(Message::PuttyHostKey {
+        profile: Box::new(profile),
+        probe: unknown(),
+    });
+    assert!(matches!(app.dialog, Some(Dialog::TunnelHostKey { .. })));
+    let effects = app.update(Message::ConfirmDialog);
+    assert!(effects.is_empty(), "{effects:?}");
+    refused_for_the_chosen_key(&app);
+}

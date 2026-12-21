@@ -4197,6 +4197,7 @@ ui-status-putty-key-file = Le fichier de clé { $path } est introuvable ou n'est
 ui-status-putty-host-key = PuTTY n'a pas été ouvert : { $reason }
 ui-status-putty-gateway = PuTTY n'a pas été ouvert, sa passerelle SSH n'a pas été atteinte : { $reason }
 ui-status-putty-forward = PuTTY n'a pas été ouvert, aucun port local n'a pu être ouvert pour sa passerelle SSH : { $reason }
+ui-status-putty-chosen-agent-key = PuTTY n'a pas été ouvert : cette session utilise une seule clé d'agent, et Heimdall ne peut pas garantir que PuTTY ne propose que celle-ci. Ouvrez-la dans un onglet, ou retirez le choix de clé.
 ui-status-putty-not-found = PuTTY introuvable. Configurez le chemin dans les paramètres ou installez PuTTY dans un dossier du PATH.
 ui-status-putty-not-started = PuTTY n'a pas démarré : { $reason }
 ui-status-x11-server-not-found = Aucun serveur X11 trouvé. Installez VcXsrv ou Xming pour le transfert X11.
