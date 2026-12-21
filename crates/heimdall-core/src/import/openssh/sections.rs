@@ -24,7 +24,7 @@
 
 use std::sync::Arc;
 
-use super::{Code, Diagnostic, Level};
+use super::{Code, Diagnostic, Level, NO_PROXY};
 
 /// A value and where it was written.
 #[derive(Debug, Clone)]
@@ -50,6 +50,15 @@ pub(super) struct Proxy {
     pub(super) command: Option<At<String>>,
 }
 
+/// The first `CertificateFile` of a section, which decides whether it is kept or not.
+#[derive(Debug, Clone)]
+pub(super) enum Certificate {
+    /// An absolute path.
+    Named(String),
+    /// Not one: said where it was read, and no later section replaces it.
+    Dropped,
+}
+
 /// What a section, or the sections that match a name, set.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Values {
@@ -57,8 +66,7 @@ pub(super) struct Values {
     pub(super) port: Option<u16>,
     pub(super) user: Option<String>,
     pub(super) identity_file: Option<String>,
-    /// The first `CertificateFile` decides, `None` inside when it is dropped.
-    pub(super) certificate_file: Option<Option<String>>,
+    pub(super) certificate_file: Option<Certificate>,
     pub(super) proxy: Proxy,
     pub(super) dynamic_forward: Option<At<Forward<u16>>>,
     /// The gateway's port and the local port.
@@ -161,9 +169,7 @@ pub(super) fn merge(name: &str, sections: &[Section]) -> (Values, Vec<Diagnostic
             &mut merged.certificate_file,
             values.certificate_file.as_ref(),
         );
-        if merged.proxy.jump.is_none() && merged.proxy.command.is_none() {
-            merged.proxy.clone_from(&values.proxy);
-        }
+        one_slot(&mut merged.proxy, &values.proxy);
         one_forward(
             &mut merged.dynamic_forward,
             values.dynamic_forward.as_ref(),
@@ -181,6 +187,23 @@ pub(super) fn merge(name: &str, sections: &[Section]) -> (Values, Vec<Diagnostic
             .extend_from_slice(&values.local_forwards);
     }
     (merged, extras)
+}
+
+/// Fills the slot `ProxyJump` and `ProxyCommand` share: the first section that sets either
+/// one fills both, but `ProxyJump none` leaves the slot open to a `ProxyCommand`, which
+/// OpenSSH then uses (`readconf.c`, `parse_jump`).
+fn one_slot(slot: &mut Proxy, section: &Proxy) {
+    let declined = slot
+        .jump
+        .as_ref()
+        .is_some_and(|jump| jump.value.0.trim().eq_ignore_ascii_case(NO_PROXY));
+    if slot.command.is_some() || (slot.jump.is_some() && !declined) {
+        return;
+    }
+    slot.command.clone_from(&section.command);
+    if slot.jump.is_none() {
+        slot.jump.clone_from(&section.jump);
+    }
 }
 
 /// Keeps the first value obtained.

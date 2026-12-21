@@ -40,6 +40,10 @@ work can be followed. It is not usable yet and no official release is published.
   host whose jump host has a `HostName` that cannot be expanded is left out rather than
   imported to be dialled directly, and a jump host's own `ProxyJump` is reported. A `LocalForward`
   bind address that is not loopback is reported: Heimdall listens on loopback only.
+- OpenSSH config import: a host whose route cannot be imported (`ProxyCommand`, a `ProxyJump`
+  with a token or bad syntax, a cycle, a jump host with a jump of its own) is listed unticked,
+  marked **Route not imported: would connect directly**, and **Import all** leaves it. The C#
+  ticks it.
 - SSH security keys (FIDO/U2F): a key held on a security key signs in through an SSH agent,
   with a fourth agent key offered when the first security key lies beyond the third. An agent
   that does not sign ends the attempt with a message after 60 s for a security key's touch (the

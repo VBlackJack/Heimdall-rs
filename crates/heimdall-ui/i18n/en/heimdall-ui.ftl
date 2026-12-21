@@ -939,6 +939,7 @@ ui-openssh-column-port = Port
 ui-openssh-column-user = User
 ui-openssh-column-key = IdentityFile
 ui-openssh-column-chain = Gateway chain
+ui-openssh-route-lost = Route not imported: would connect directly
 ui-openssh-column-status = Status
 ui-openssh-status-new = New
 ui-openssh-status-duplicate = Duplicate

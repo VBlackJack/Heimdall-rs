@@ -234,13 +234,12 @@ fn an_alias_spelled_with_another_case_is_said_and_not_merged() {
 }
 
 #[test]
-fn a_jump_host_own_jump_is_not_chained_and_is_said() {
+fn a_jump_host_own_jump_that_is_not_carried_loses_the_route() {
     let parsed = read(
         "Host target\n  HostName 10.0.0.9\n  ProxyJump bastion\nHost bastion\n  HostName 10.0.0.2\n  ProxyJump outer\n",
     );
-    let chain = &host(&parsed, "target").proxy_jump;
-    assert_eq!(chain.len(), 1);
-    assert_eq!(chain[0].host, "bastion");
+    assert!(host(&parsed, "target").proxy_jump.is_empty());
+    assert!(host(&parsed, "target").route_lost);
     let nested = said(&parsed, Code::ProxyJumpNestedHopFlattened);
     assert_eq!(nested.len(), 1);
     assert_eq!(nested[0].level, Level::Warning);
@@ -282,7 +281,11 @@ fn a_jump_from_host_star_that_names_the_jump_host_itself_is_a_cycle_for_it_alone
     let parsed = read(
         "Host app\n  HostName app.lab\nHost bastion\n  HostName 10.0.0.2\nHost *\n  ProxyJump bastion\n",
     );
-    assert_eq!(host(&parsed, "app").proxy_jump.len(), 1);
+    assert!(
+        host(&parsed, "app").route_lost,
+        "the loop OpenSSH would make"
+    );
+    assert!(host(&parsed, "app").proxy_jump.is_empty());
     assert!(host(&parsed, "bastion").proxy_jump.is_empty());
     let cycle = said(&parsed, Code::ProxyJumpCycle);
     assert_eq!(cycle.len(), 1);
@@ -436,4 +439,51 @@ fn a_certificate_and_a_key_come_from_the_first_section_that_names_one() {
     let db = host(&parsed, "db");
     assert_eq!(db.identity_file.as_deref(), Some("/keys/all"));
     assert_eq!(db.certificate_file.as_deref(), Some("//share/all-cert.pub"));
+}
+
+#[test]
+fn every_route_that_cannot_be_imported_is_marked_lost() {
+    for config in [
+        "Host app\n  ProxyCommand nc %h %p\n",
+        "Host app\n  ProxyJump gw\n  ProxyCommand nc %h %p\n",
+        "Host app\n  ProxyJump %h\n",
+        "Host app\n  ProxyJump a@b@c\n",
+        "Host app\n  ProxyJump gw\nHost gw\n  ProxyJump app\n",
+        "Host app\n  ProxyJump gw\nHost gw\n  ProxyJump far\n",
+    ] {
+        let parsed = read(config);
+        assert!(host(&parsed, "app").route_lost, "{config}");
+        assert!(host(&parsed, "app").proxy_jump.is_empty(), "{config}");
+    }
+    for config in [
+        "Host app\n",
+        "Host app\n  ProxyJump none\n",
+        "Host app\n  ProxyCommand none\n",
+        "Host app\n  ProxyJump gw\n",
+        "Host app\n  ProxyJump first,second\nHost second\n  ProxyJump first\n",
+    ] {
+        assert!(!host(&read(config), "app").route_lost, "{config}");
+    }
+}
+
+#[test]
+fn proxy_jump_none_leaves_a_later_proxy_command_in_force() {
+    let parsed =
+        read("Host app\n  ProxyJump none\nHost *\n  ProxyJump gw\n  ProxyCommand nc %h %p\n");
+    assert!(host(&parsed, "app").route_lost);
+    assert!(host(&parsed, "app").proxy_jump.is_empty());
+    assert_eq!(said(&parsed, Code::ProxyCommandUnsupported).len(), 1);
+    assert!(said(&parsed, Code::ProxyJumpWithProxyCommand).is_empty());
+    // And the later jump is not taken: `none` came first.
+    let alone = read("Host app\n  ProxyJump none\nHost *\n  ProxyJump gw\n");
+    assert!(!host(&alone, "app").route_lost);
+    assert!(host(&alone, "app").proxy_jump.is_empty());
+}
+
+#[test]
+fn a_bracket_in_a_pattern_is_a_character_and_a_port_means_nothing() {
+    let parsed =
+        read("Host web1 web[1]\nHost web[1]*\n  User literal\nHost web1:22\n  User port\n");
+    assert_eq!(host(&parsed, "web1").user, None);
+    assert_eq!(host(&parsed, "web[1]").user.as_deref(), Some("literal"));
 }

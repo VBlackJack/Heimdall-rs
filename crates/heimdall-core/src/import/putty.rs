@@ -245,6 +245,7 @@ pub fn parse(sessions: &[RawSession]) -> Parsed {
             certificate_file: None,
             line: 0,
             proxy_jump: Vec::new(),
+            route_lost: false,
             dynamic_forward: None,
             remote_forward: None,
             local_forwards: Vec::new(),

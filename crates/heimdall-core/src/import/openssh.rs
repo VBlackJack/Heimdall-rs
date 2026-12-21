@@ -57,7 +57,7 @@ use crate::profile::{DEFAULT_SSH_PORT, Forwards, ProfileId, SshGateway, SshProfi
 mod include;
 mod sections;
 
-use sections::{At, Forward, Section, Values, merge};
+use sections::{At, Certificate, Forward, Section, Values, merge};
 
 pub use include::{
     ExpandError, MAX_INCLUDE_DEPTH, MAX_INCLUDE_TOTAL_BYTES, MAX_INCLUDED_FILES, expand_file,
@@ -144,7 +144,7 @@ pub enum Code {
     RemoteForwardNeedsConsent,
     /// A `LocalForward` that is not a valid listener and target: not imported.
     LocalForwardNotImported,
-    /// A `LocalForward` bind address that is not loopback: dropped, the forward kept.
+    /// A `LocalForward` bind address that is not the one kept: the forward listens on loopback.
     LocalForwardBindAddressIgnored,
     /// A `DynamicForward` with no valid port: not imported.
     DynamicForwardNotImported,
@@ -203,6 +203,9 @@ pub struct Candidate {
     pub line: usize,
     /// The gateways on the way, first one first.
     pub proxy_jump: Vec<Hop>,
+    /// The file gives a route that is not imported: connecting would be direct, so the
+    /// server is not chosen for the user.
+    pub route_lost: bool,
     /// The SOCKS port of its first `DynamicForward`.
     pub dynamic_forward: Option<u16>,
     /// The gateway's port and the local port of its first acceptable `RemoteForward`.
@@ -483,11 +486,13 @@ fn apply(
             section.values.identity_file = Some(expanded);
         }
         "certificatefile" if section.values.certificate_file.is_none() => {
-            let path = certificate_path(&at.value, home);
-            if path.is_none() {
-                say(Level::Warning, Code::CertificateFileDropped, at.value);
-            }
-            section.values.certificate_file = Some(path);
+            section.values.certificate_file =
+                Some(if let Some(path) = certificate_path(&at.value, home) {
+                    Certificate::Named(path)
+                } else {
+                    say(Level::Warning, Code::CertificateFileDropped, at.value);
+                    Certificate::Dropped
+                });
         }
         "proxyjump" => {
             section.values.proxy.jump.get_or_insert(At {
@@ -758,8 +763,7 @@ fn candidates(sections: &[Section], diagnostics: &mut Vec<Diagnostic>) -> Vec<Ca
             let Some(host_name) = host_name(alias, &block, &values, diagnostics) else {
                 continue;
             };
-            let Some(proxy_jump) =
-                chain(alias, &host_name, &values.proxy, &mut resolver, diagnostics)
+            let Some(route) = chain(alias, &host_name, &values.proxy, &mut resolver, diagnostics)
             else {
                 continue;
             };
@@ -780,9 +784,13 @@ fn candidates(sections: &[Section], diagnostics: &mut Vec<Diagnostic>) -> Vec<Ca
                 port: values.port.unwrap_or(DEFAULT_SSH_PORT),
                 user: values.user.clone(),
                 identity_file: values.identity_file.clone(),
-                certificate_file: values.certificate_file.clone().flatten(),
+                certificate_file: match &values.certificate_file {
+                    Some(Certificate::Named(path)) => Some(path.clone()),
+                    Some(Certificate::Dropped) | None => None,
+                },
                 line: section.line,
-                proxy_jump,
+                proxy_jump: route.hops,
+                route_lost: route.lost,
                 dynamic_forward: values.dynamic_forward.as_ref().map(|at| at.value.ports),
                 remote_forward,
                 local_forwards: values.local_forwards.clone(),
@@ -889,10 +897,23 @@ fn is_set(value: &str) -> bool {
     !value.trim().is_empty() && !value.trim().eq_ignore_ascii_case(NO_PROXY)
 }
 
-/// What a server gets when the route it is given cannot be imported (`ProxyCommand`, alone
-/// or beside `ProxyJump`, a token or bad syntax in `ProxyJump`, a cycle): no gateway.
-fn without_route() -> Option<Vec<Hop>> {
-    Some(Vec::new())
+/// The way to a server.
+#[derive(Debug, Default)]
+struct Route {
+    /// Its gateways, first one first.
+    hops: Vec<Hop>,
+    /// A route the file gives is not in `hops`.
+    lost: bool,
+}
+
+/// What a server gets when the route it is given cannot be imported whole (`ProxyCommand`,
+/// alone or beside `ProxyJump`, a token or bad syntax in `ProxyJump`, a cycle, a jump host's
+/// own `ProxyJump`): no gateway, and the word that the route is lost.
+fn without_route() -> Route {
+    Route {
+        hops: Vec::new(),
+        lost: true,
+    }
 }
 
 /// The gateways on the way to `alias`, from the `ProxyJump` it reads; none, said, when the
@@ -904,56 +925,63 @@ fn chain(
     proxy: &sections::Proxy,
     resolver: &mut Resolver<'_>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<Vec<Hop>> {
+) -> Option<Route> {
     let command = proxy.command.as_ref().filter(|at| is_set(&at.value));
-    let Some(jump) = proxy
-        .jump
-        .as_ref()
-        .filter(|at| !at.value.0.trim().is_empty())
-    else {
+    let Some(jump) = proxy.jump.as_ref().filter(|at| is_set(&at.value.0)) else {
         if let Some(at) = command {
             let said = about(at, Level::Warning, Code::ProxyCommandUnsupported, &at.value);
             say_once(diagnostics, said);
+            return Some(without_route());
         }
-        return without_route();
+        return Some(Route::default());
     };
     let (value, quoted) = (&jump.value.0, jump.value.1);
     let refused = |code, context: &str| about(jump, Level::Warning, code, context);
     if command.is_some() {
         say_once(diagnostics, refused(Code::ProxyJumpWithProxyCommand, value));
-        return without_route();
-    }
-    if value.eq_ignore_ascii_case(NO_PROXY) {
-        return Some(Vec::new());
+        return Some(without_route());
     }
     if value.contains(TOKEN) {
         say_once(diagnostics, refused(Code::ProxyJumpToken, value));
-        return without_route();
+        return Some(without_route());
     }
     let Some(raw) = parse_jump(value, quoted) else {
         say_once(diagnostics, refused(Code::ProxyJumpSyntax, value));
-        return without_route();
+        return Some(without_route());
     };
     if has_cycle(alias, host_name, &raw, resolver) {
         diagnostics.push(refused(Code::ProxyJumpCycle, alias));
-        return without_route();
+        return Some(without_route());
     }
     let mut hops = Vec::with_capacity(raw.len());
+    let mut not_carried = false;
+    let mut before: Option<String> = None;
     for hop in raw {
         let values = resolver.values(&hop.host);
         let named = hop.host.clone();
-        let Some(resolved) = resolve(hop, &values) else {
+        let Some(gateway) = resolve(hop, &values) else {
             diagnostics.push(refused(Code::HostNameToken, alias));
             return None;
         };
-        if let Some(own) = values.proxy.jump.as_ref().filter(|at| is_set(&at.value.0)) {
-            // Only the hops of the server's own `ProxyJump` are chained: say so.
+        // Only the hops of the server's own `ProxyJump` are chained; a jump host's own one
+        // naming the hop before it is that chain.
+        if let Some(own) = values.proxy.jump.as_ref().filter(|at| {
+            is_set(&at.value.0)
+                && before
+                    .as_ref()
+                    .is_none_or(|before| !before.eq_ignore_ascii_case(&at.value.0))
+        }) {
             let route = format!("{alias} -> {named} -> {}", own.value.0);
             diagnostics.push(refused(Code::ProxyJumpNestedHopFlattened, &route));
+            not_carried = true;
         }
-        hops.push(resolved);
+        before = Some(named);
+        hops.push(gateway);
     }
-    Some(hops)
+    if not_carried {
+        return Some(without_route());
+    }
+    Some(Route { hops, lost: false })
 }
 
 /// A hop with what its name reads from the sections; `None` when its `HostName` holds a

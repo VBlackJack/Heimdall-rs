@@ -59,7 +59,8 @@ pub struct SessionsPreview {
 pub struct SessionsRow {
     /// The server, with what the import would do with it.
     pub assessment: Assessment,
-    /// Chosen for the import: the new ones at first, as in the C# preview.
+    /// Chosen for the import: the new ones at first, as in the C# preview, but for one whose
+    /// route is lost, which only the user chooses.
     pub chosen: bool,
 }
 
@@ -68,6 +69,13 @@ impl SessionsRow {
     #[must_use]
     pub fn choosable(&self) -> bool {
         self.assessment.status != Status::Invalid
+    }
+
+    /// Whether "Import all" chooses it: not one that would connect directly while the file
+    /// gives a route.
+    #[must_use]
+    pub fn chosen_with_all(&self) -> bool {
+        self.choosable() && !self.assessment.candidate.route_lost
     }
 }
 
@@ -90,14 +98,14 @@ impl SessionsPreview {
         )
     }
 
-    /// Whether every server that can be chosen is.
+    /// Whether every server "Import all" chooses is.
     #[must_use]
     pub fn all_chosen(&self) -> bool {
-        self.rows.iter().any(SessionsRow::choosable)
+        self.rows.iter().any(SessionsRow::chosen_with_all)
             && self
                 .rows
                 .iter()
-                .filter(|row| row.choosable())
+                .filter(|row| row.chosen_with_all())
                 .all(|row| row.chosen)
     }
 
@@ -188,8 +196,11 @@ impl App {
             }
             SessionsMessage::ChooseAll(on) => {
                 if let Some(Dialog::SessionsPreview(preview)) = &mut self.dialog {
-                    for row in preview.rows.iter_mut().filter(|row| row.choosable()) {
-                        row.chosen = on;
+                    // Ticking all leaves a lost route as it is; unticking takes all.
+                    for row in preview.rows.iter_mut() {
+                        if !on || row.chosen_with_all() {
+                            row.chosen = on;
+                        }
                     }
                 }
             }
@@ -211,7 +222,7 @@ impl App {
         let rows = openssh::assess(candidates, &self.profile_names(), self.store.gateways())
             .into_iter()
             .map(|assessment| SessionsRow {
-                chosen: assessment.status == Status::New,
+                chosen: assessment.status == Status::New && !assessment.candidate.route_lost,
                 assessment,
             })
             .collect();

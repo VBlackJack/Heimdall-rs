@@ -804,6 +804,7 @@ ui-openssh-column-port = Port
 ui-openssh-column-user = Utilisateur
 ui-openssh-column-key = IdentityFile
 ui-openssh-column-chain = Chaîne de passerelles
+ui-openssh-route-lost = Route non importée : connexion directe
 ui-openssh-column-status = Statut
 ui-openssh-status-new = Nouveau
 ui-openssh-status-duplicate = Doublon

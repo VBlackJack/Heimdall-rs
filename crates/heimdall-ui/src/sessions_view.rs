@@ -28,7 +28,7 @@ use heimdall_core::import::openssh::{
 };
 use heimdall_core::import::putty;
 use heimdall_core::paths;
-use iced::widget::{Column, checkbox, column, container, row, text};
+use iced::widget::{Column, checkbox, column, container, row, text, tooltip};
 use iced::{Element, Length, Theme};
 
 use crate::file_dialog::{self, FileDialog};
@@ -147,6 +147,21 @@ fn cell<'a>(value: impl Into<String>, width: f32) -> Element<'a, Message> {
     .into()
 }
 
+/// A [`cell`] whose whole text is its tooltip, so that a long name cannot hide its end.
+fn whole_cell<'a>(value: String, width: f32) -> Element<'a, Message> {
+    if value.is_empty() {
+        return cell(value, width);
+    }
+    styles::tip(
+        cell(value.clone(), width),
+        text(value).size(font_size::CAPTION),
+        tooltip::Position::FollowCursor,
+    )
+    .padding(styles::TOOLTIP_PADDING)
+    .style(styles::tooltip)
+    .into()
+}
+
 /// The preview, as the C# `ImportSessionsPreviewDialog`.
 #[must_use]
 pub fn preview(preview: &SessionsPreview) -> Element<'_, Message> {
@@ -251,17 +266,22 @@ fn server_row(index: usize, row: &SessionsRow) -> Element<'_, Message> {
     } else {
         candidate.host_name.clone()
     };
+    let route = if candidate.route_lost {
+        fl!("ui-openssh-route-lost")
+    } else {
+        chain(&row.assessment.gateways)
+    };
     row![
         container(tick).width(COLUMNS[0]),
         cell(candidate.alias.clone(), COLUMNS[1]),
-        cell(host, COLUMNS[2]),
+        whole_cell(host, COLUMNS[2]),
         cell(candidate.port.to_string(), COLUMNS[3]),
         cell(candidate.user.clone().unwrap_or_default(), COLUMNS[4]),
         cell(
             candidate.identity_file.clone().unwrap_or_default(),
             COLUMNS[5]
         ),
-        cell(chain(&row.assessment.gateways), COLUMNS[6]),
+        whole_cell(route, COLUMNS[6]),
         cell(status, COLUMNS[7]),
     ]
     .align_y(iced::Alignment::Center)
