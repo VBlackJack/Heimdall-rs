@@ -53,6 +53,9 @@ pub enum FolderMessage {
     /// Put the sessions of a folder, or of [`NO_FOLDER`], back in alphabetical order, as the
     /// C# "Sort A to Z".
     SortAlphabetically(String),
+    /// Put the folders at the top back in alphabetical order, as the C# "Sort top-level
+    /// folders A to Z".
+    SortTopLevel,
     /// Ask for the name a folder carries on the session tab strip, as the C# "Name on the
     /// tabs...".
     TabName(String),
@@ -165,6 +168,7 @@ impl App {
                 }
             }
             FolderMessage::SortAlphabetically(path) => self.sort_folder_alphabetically(&path),
+            FolderMessage::SortTopLevel => self.sort_top_level_folders(),
             FolderMessage::RequestDelete(path) => {
                 let count = held(self.profile_summaries(), &path).len();
                 self.dialog = Some(Dialog::ConfirmDeleteFolder {

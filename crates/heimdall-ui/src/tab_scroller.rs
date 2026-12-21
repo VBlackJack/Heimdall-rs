@@ -35,6 +35,8 @@ pub struct TabScroller<'a, Message> {
     shown: Option<Id>,
     /// Says whether the tabs pass the row's width, and what to reserve beside it.
     overflow: Option<Overflow<'a, Message>>,
+    /// Scrolled up and down rather than sideways.
+    down: bool,
 }
 
 /// What a scroller says of its overflow: the room a button beside it takes while shown, and
@@ -62,6 +64,33 @@ pub fn tab_scroller<'a, Message: 'a>(
             .into(),
         shown,
         overflow: None,
+        down: false,
+    }
+}
+
+/// The same for a list scrolled up and down, the session tree: `list` is scrolled so the row
+/// `shown` is seen, once per new identifier and only while it is out of view, as the C#
+/// `BringIntoViewWhenHidden`.
+#[must_use]
+pub fn revealing_down<'a, Message: 'a>(
+    list: impl Into<Element<'a, Message>>,
+    shown: Option<Id>,
+) -> TabScroller<'a, Message> {
+    TabScroller {
+        scrollable: list.into(),
+        shown,
+        overflow: None,
+        down: true,
+    }
+}
+
+/// `area` with its axes exchanged, so that up and down is judged as sideways is.
+fn turned(area: Rectangle) -> Rectangle {
+    Rectangle {
+        x: area.y,
+        y: area.x,
+        width: area.height,
+        height: area.width,
     }
 }
 
@@ -122,7 +151,7 @@ pub fn reveal_offset(viewport: Rectangle, scrolled: f32, tab: Rectangle) -> Opti
 /// Finds the scroller's bounds and scroll, and the bounds of the tab sought.
 struct Find {
     tab: Id,
-    viewport: Option<(Rectangle, f32)>,
+    viewport: Option<(Rectangle, Vector)>,
     found: Option<Rectangle>,
 }
 
@@ -147,13 +176,13 @@ impl Operation for Find {
     ) {
         // The scroller's own, met first: the tabs hold none of their own.
         if self.viewport.is_none() {
-            self.viewport = Some((bounds, translation.x));
+            self.viewport = Some((bounds, translation));
         }
     }
 }
 
-/// Scrolls the scroller, met first, to an offset along its row.
-struct ScrollTo(f32);
+/// Scrolls the scroller, met first, to an offset.
+struct ScrollTo(AbsoluteOffset<Option<f32>>);
 
 impl Operation for ScrollTo {
     fn traverse(&mut self, _operate: &mut dyn FnMut(&mut dyn Operation)) {}
@@ -166,10 +195,7 @@ impl Operation for ScrollTo {
         _translation: Vector,
         state: &mut dyn operation::Scrollable,
     ) {
-        state.scroll_to(AbsoluteOffset {
-            x: Some(self.0),
-            y: None,
-        });
+        state.scroll_to(self.0);
     }
 }
 
@@ -203,7 +229,18 @@ impl<Message> TabScroller<'_, Message> {
         let (Some((viewport, scrolled)), Some(bounds)) = (find.viewport, find.found) else {
             return;
         };
-        if let Some(offset) = reveal_offset(viewport, scrolled, bounds) {
+        let offset = if self.down {
+            reveal_offset(turned(viewport), scrolled.y, turned(bounds)).map(|y| AbsoluteOffset {
+                x: None,
+                y: Some(y),
+            })
+        } else {
+            reveal_offset(viewport, scrolled.x, bounds).map(|x| AbsoluteOffset {
+                x: Some(x),
+                y: None,
+            })
+        };
+        if let Some(offset) = offset {
             self.scrollable.as_widget_mut().operate(
                 tree,
                 Layout::new(node),

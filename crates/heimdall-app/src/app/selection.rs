@@ -226,6 +226,29 @@ impl App {
         self.selected_profile = id;
     }
 
+    /// Selects folder `path`, as a click on its row does: the profiles selected are let go.
+    pub(super) fn select_folder(&mut self, path: String) {
+        self.select_only(None);
+        self.selected_profile = None;
+        self.selected_folder = Some(path);
+    }
+
+    /// Folder `path` takes the tree's cursor and is to be brought into view, once a command
+    /// moved rows, as the C# `RefocusFolderRow`.
+    pub(super) fn refocus_folder(&mut self, path: &str) {
+        self.select_folder(path.to_owned());
+        let asked = self.folder_reveal.as_ref().map_or(0, |(_, count)| *count);
+        self.folder_reveal = Some((path.to_owned(), asked.wrapping_add(1)));
+    }
+
+    /// The folder row to bring into view, and the count of the requests so far.
+    #[must_use]
+    pub fn folder_reveal(&self) -> Option<(&str, u64)> {
+        self.folder_reveal
+            .as_ref()
+            .map(|(path, count)| (path.as_str(), *count))
+    }
+
     /// Deletes the profiles of a confirmed bulk deletion; gone, they leave the selection.
     pub(super) fn confirm_delete_profiles(&mut self, ids: &[ProfileId]) {
         for id in ids {
