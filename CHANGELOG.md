@@ -53,6 +53,9 @@ work can be followed. It is not usable yet and no official release is published.
   the names on `Host` and `Include` lines are split and unquoted as OpenSSH splits them, a
   jump host written `ssh://[user@]host[:port]` or in brackets is read, and an `Include` with
   `%` or `${...}` is reported instead of being silently missed.
+- OpenSSH config import: a host with no route of its own is also listed unticked when a route
+  may be hidden from the import (a `Match` block, an `Include` not followed,
+  `CanonicalizeHostname`), marked **A route may be missing: would connect directly**.
 - SSH security keys (FIDO/U2F): a key held on a security key signs in through an SSH agent,
   with a fourth agent key offered when the first security key lies beyond the third. An agent
   that does not sign ends the attempt with a message after 60 s for a security key's touch (the

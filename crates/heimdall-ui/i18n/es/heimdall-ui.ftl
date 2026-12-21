@@ -805,6 +805,7 @@ ui-openssh-column-user = Usuario
 ui-openssh-column-key = IdentityFile
 ui-openssh-column-chain = Cadena de pasarelas
 ui-openssh-route-lost = Ruta no importada: conexión directa
+ui-openssh-route-hidden = Puede faltar una ruta: conexión directa
 ui-openssh-column-status = Estado
 ui-openssh-status-new = Nuevo
 ui-openssh-status-duplicate = Duplicado

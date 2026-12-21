@@ -635,3 +635,12 @@ fn an_include_that_openssh_would_expand_is_refused_and_said() {
     assert_eq!(refused, [Some("%d/a.conf"), Some("${HOME}/b.conf")]);
     assert_eq!(with_code(&parsed, Code::QuoteNotClosed).len(), 1);
 }
+
+#[test]
+fn a_refused_include_marks_every_host_and_a_missing_one_none() {
+    let home = Home::new();
+    home.file("config", &format!("Include %h.conf\n{}", host("app")));
+    assert!(home.parse().candidates[0].route_hidden);
+    home.file("config", &format!("Include absent.conf\n{}", host("app")));
+    assert!(!home.parse().candidates[0].route_hidden);
+}

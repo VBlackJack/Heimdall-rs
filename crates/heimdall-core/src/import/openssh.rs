@@ -57,10 +57,12 @@ use crate::local_forward::{LocalForward, dotnet_ip_address};
 use crate::post_connect::PostConnect;
 use crate::profile::{DEFAULT_SSH_PORT, Forwards, ProfileId, SshGateway, SshProfile};
 
+mod hidden;
 mod include;
 mod limits;
 mod sections;
 
+use hidden::Scope;
 use limits::Budget;
 use sections::{At, Certificate, Forward, Section, Values, merge};
 
@@ -79,6 +81,8 @@ const ALIAS_TOKEN: char = 'h';
 const NO_PROXY: &str = "none";
 /// What some editors write in front of a file: not a character of its first line.
 const BYTE_ORDER_MARK: char = '\u{feff}';
+/// The values of `CanonicalizeHostname` that turn it on.
+const CANONICALIZE_ON: [&str; 2] = ["yes", "always"];
 /// What starts a jump host written as a URI.
 const SSH_SCHEME: &str = "ssh://";
 
@@ -226,6 +230,8 @@ pub struct Candidate {
     /// The file gives a route that is not imported: connecting would be direct, so the
     /// server is not chosen for the user.
     pub route_lost: bool,
+    /// It has no route of its own, and lines that are not imported may give it one.
+    pub route_hidden: bool,
     /// The SOCKS port of its first `DynamicForward`.
     pub dynamic_forward: Option<u16>,
     /// The gateway's port and the local port of its first acceptable `RemoteForward`.
@@ -298,6 +304,9 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
         seen: HashMap::new(),
         current: Some(Section::everywhere()),
         in_match: false,
+        match_scope: None,
+        hidden: Vec::new(),
+        canonical: false,
     };
     let mut lines = 0;
     let mut too_long = false;
@@ -309,8 +318,13 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
                 reader.sections.extend(reader.current.take());
                 reader.current = Some(Section::everywhere());
                 reader.in_match = false;
+                reader.match_scope = None;
             }
             Item::Diagnostic(diagnostic) => {
+                // A file not followed may hold any route.
+                if matches!(diagnostic.code, Code::IncludeRefused | Code::QuoteNotClosed) {
+                    reader.hide(Scope::Everywhere, true);
+                }
                 let key = (diagnostic.file.as_deref().map(Arc::from), diagnostic.line);
                 positions.entry(key).or_insert(position);
                 reader.diagnostics.push(diagnostic);
@@ -334,13 +348,18 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
         mut diagnostics,
         mut sections,
         current,
+        mut hidden,
+        canonical,
         ..
     } = reader;
     sections.extend(current);
-    if too_long || !limits::within(&sections) {
+    if too_long || !limits::within(&sections) || !limits::hidden_within(&hidden) {
         return refused();
     }
-    let Some(candidates) = candidates(&sections, &mut diagnostics) else {
+    if canonical {
+        canonical_routes(&sections, &mut hidden);
+    }
+    let Some(candidates) = candidates(&sections, &hidden, &mut diagnostics) else {
         return refused();
     };
     // Said in the order read, whenever each was found.
@@ -351,6 +370,32 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
     Parsed {
         candidates,
         diagnostics,
+    }
+}
+
+/// With `CanonicalizeHostname`, a name is read again once made longer, so a route of the
+/// file may reach a server none of whose sections gives one. What the first reading set
+/// stays.
+fn canonical_routes(sections: &[Section], hidden: &mut Vec<hidden::Line>) {
+    let command =
+        |proxy: &sections::Proxy| proxy.command.as_ref().is_some_and(|at| is_set(&at.value));
+    let jump = |proxy: &sections::Proxy| proxy.jump.as_ref().is_some_and(|at| is_set(&at.value.0));
+    let any_command = hidden.iter().any(|line| line.command)
+        || sections
+            .iter()
+            .any(|section| command(&section.values.proxy));
+    if any_command
+        || !hidden.is_empty()
+        || sections.iter().any(|section| jump(&section.values.proxy))
+    {
+        hidden::add(
+            hidden,
+            hidden::Line {
+                after: usize::MAX,
+                scope: Scope::Everywhere,
+                command: any_command,
+            },
+        );
     }
 }
 
@@ -376,7 +421,12 @@ struct Reader<'a> {
     /// Each alias given a profile, lowercased, with its first spelling.
     seen: HashMap<String, String>,
     current: Option<Section>,
+    /// Whether lines are skipped: a `Match` block, or a `Host` line that could not be read.
     in_match: bool,
+    /// The servers the `Match` block being skipped can apply to; `None` outside one.
+    match_scope: Option<Scope>,
+    hidden: Vec<hidden::Line>,
+    canonical: bool,
 }
 
 impl Reader<'_> {
@@ -390,6 +440,35 @@ impl Reader<'_> {
         });
     }
 
+    /// Notes something not imported that may hold a route, at this place.
+    fn hide(&mut self, scope: Scope, command: bool) {
+        let line = hidden::Line {
+            after: self.sections.len(),
+            scope,
+            command,
+        };
+        hidden::add(&mut self.hidden, line);
+    }
+
+    /// A `Match` line starts a block that is skipped, and said.
+    fn skip_match(&mut self, raw: &str, line: usize) {
+        self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
+        let arguments = split_keyword(raw.trim()).map_or("", |(_, rest)| rest);
+        self.match_scope = Some(match_scope(arguments));
+        self.in_match = true;
+    }
+
+    /// A line of a skipped `Match` block: the route it may hold.
+    fn skipped(&mut self, keyword: &str, value: &str) {
+        let Some(scope) = self.match_scope.clone() else {
+            return;
+        };
+        let route = matches!(keyword, "proxyjump" | "proxycommand") && is_set(value);
+        if route || keyword == "include" {
+            self.hide(scope, keyword != "proxyjump");
+        }
+    }
+
     /// One line, `file` being where it is.
     fn read(&mut self, file: Option<&Arc<str>>, line: usize, raw: &str) {
         let Some((directive, value, quoted)) = split_directive(strip_comment(raw).trim()) else {
@@ -397,14 +476,25 @@ impl Reader<'_> {
         };
         // Matched whatever its case; named as written.
         let keyword = directive.to_ascii_lowercase();
+        if keyword == "canonicalizehostname" {
+            self.canonical |= CANONICALIZE_ON
+                .iter()
+                .any(|on| value.eq_ignore_ascii_case(on));
+        }
         if self.in_match {
             match keyword.as_str() {
-                "host" => self.in_match = false,
+                "host" => {
+                    self.in_match = false;
+                    self.match_scope = None;
+                }
                 "match" => {
-                    self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
+                    self.skip_match(raw, line);
                     return;
                 }
-                _ => return,
+                _ => {
+                    self.skipped(&keyword, &value);
+                    return;
+                }
             }
         }
         match keyword.as_str() {
@@ -427,10 +517,13 @@ impl Reader<'_> {
             }
             "match" => {
                 self.sections.extend(self.current.take());
-                self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
-                self.in_match = true;
+                self.skip_match(raw, line);
             }
-            "include" => self.say(Level::Warning, line, Code::IncludeIgnored, Some(&value)),
+            "include" => {
+                self.say(Level::Warning, line, Code::IncludeIgnored, Some(&value));
+                // Read only by the servers of the block it stands in.
+                self.hide(Scope::Section(self.sections.len()), true);
+            }
             _ => match self.current.as_mut() {
                 Some(section) => {
                     let at = At {
@@ -819,12 +912,17 @@ fn about<T>(at: &At<T>, level: Level, code: Code, context: &str) -> Diagnostic {
 }
 
 /// The servers of `sections`; `None` when they are past a limit.
-fn candidates(sections: &[Section], diagnostics: &mut Vec<Diagnostic>) -> Option<Vec<Candidate>> {
+fn candidates(
+    sections: &[Section],
+    hidden: &[hidden::Line],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Vec<Candidate>> {
     let mut resolver = Resolver {
         sections,
         known: HashMap::new(),
         budget: Budget::new(sections),
     };
+    resolver.budget.also(hidden::patterns(hidden));
     let mut found = Vec::new();
     let mut told = HashSet::new();
     let mut given = Given::new();
@@ -872,6 +970,9 @@ fn candidates(sections: &[Section], diagnostics: &mut Vec<Diagnostic>) -> Option
             if let Some(at) = &values.dynamic_forward {
                 *given.entry((at.file.clone(), at.line)).or_default() += 1;
             }
+            let route_hidden = !route.lost
+                && route.hops.is_empty()
+                && hidden::may_reach(hidden, sections, alias, &host_name);
             found.push(Candidate {
                 alias: alias.clone(),
                 host_name,
@@ -885,6 +986,7 @@ fn candidates(sections: &[Section], diagnostics: &mut Vec<Diagnostic>) -> Option
                 line: section.line,
                 proxy_jump: route.hops,
                 route_lost: route.lost,
+                route_hidden,
                 dynamic_forward: values.dynamic_forward.as_ref().map(|at| at.value.ports),
                 remote_forward,
                 local_forwards: values.local_forwards.clone(),
@@ -1263,6 +1365,29 @@ fn split_directive(line: &str) -> Option<(String, String, bool)> {
         rest
     };
     Some((directive.to_owned(), value.to_owned(), quoted))
+}
+
+/// The servers the arguments of a `Match` line can apply to: those its `host` and
+/// `originalhost` lists name when it has no other criterion, any of them otherwise.
+fn match_scope(arguments: &str) -> Scope {
+    let Some(arguments) = split_arguments(arguments) else {
+        return Scope::Everywhere;
+    };
+    let mut words = arguments.into_iter().map(|argument| argument.text);
+    let mut lists = Vec::new();
+    while let Some(criterion) = words.next() {
+        let named = criterion.eq_ignore_ascii_case("host")
+            || criterion.eq_ignore_ascii_case("originalhost");
+        match words.next() {
+            Some(list) if named => lists.push(list.to_lowercase()),
+            _ => return Scope::Everywhere,
+        }
+    }
+    if lists.is_empty() {
+        Scope::Everywhere
+    } else {
+        Scope::Names(lists)
+    }
 }
 
 /// One argument of a line.

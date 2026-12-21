@@ -268,6 +268,8 @@ fn server_row(index: usize, row: &SessionsRow) -> Element<'_, Message> {
     };
     let route = if candidate.route_lost {
         fl!("ui-openssh-route-lost")
+    } else if candidate.route_hidden {
+        fl!("ui-openssh-route-hidden")
     } else {
         chain(&row.assessment.gateways)
     };

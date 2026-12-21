@@ -677,3 +677,63 @@ fn a_jump_host_written_as_a_uri_or_in_brackets_is_read() {
         assert_eq!(said(&parsed, Code::ProxyJumpSyntax).len(), 1, "{jump}");
     }
 }
+
+#[test]
+fn a_route_in_a_match_block_marks_the_hosts_it_may_reach() {
+    for (config, hidden) in [
+        ("Host app\nMatch user bob\n  ProxyJump gw\n", true),
+        ("Match all\n  ProxyCommand nc %h %p\nHost app\n", true),
+        ("Host app\nMatch host other\n  ProxyJump gw\n", false),
+        ("Host app\nMatch host *,!app\n  ProxyJump gw\n", false),
+        ("Host app\nMatch originalhost APP\n  ProxyJump gw\n", true),
+        (
+            "Host app\n  HostName a.lab\nMatch host *.lab\n  ProxyJump gw\n",
+            true,
+        ),
+        (
+            "Host app\nMatch host other user bob\n  ProxyJump gw\n",
+            true,
+        ),
+        ("Host app\nMatch all\n  ProxyJump none\n  User bob\n", false),
+        (
+            "Host app\n  ProxyCommand none\nMatch all\n  ProxyJump gw\n",
+            false,
+        ),
+        (
+            "Host app\n  ProxyJump none\nMatch all\n  ProxyJump gw\n",
+            false,
+        ),
+        (
+            "Host app\n  ProxyJump none\nMatch all\n  ProxyCommand nc\n",
+            true,
+        ),
+        (
+            "Match all\n  ProxyJump gw\nHost app\n  ProxyCommand none\n",
+            true,
+        ),
+        (
+            "Host app\n  ProxyJump own\nMatch all\n  ProxyJump gw\n",
+            false,
+        ),
+    ] {
+        let parsed = read(config);
+        assert_eq!(host(&parsed, "app").route_hidden, hidden, "{config}");
+    }
+}
+
+#[test]
+fn an_include_left_inside_a_block_marks_the_hosts_of_that_block() {
+    let parsed = read("Host app\n  Include extra\nHost db\n");
+    assert!(host(&parsed, "app").route_hidden);
+    assert!(!host(&parsed, "db").route_hidden);
+}
+
+#[test]
+fn canonicalization_marks_a_host_when_the_file_holds_a_route() {
+    let route = "Host app\nHost *.corp\n  ProxyJump gw\n";
+    assert!(!host(&read(route), "app").route_hidden);
+    let on = format!("CanonicalizeHostname yes\n{route}");
+    assert!(host(&read(&on), "app").route_hidden);
+    let none = read("CanonicalizeHostname always\nHost app\n");
+    assert!(!host(&none, "app").route_hidden);
+}

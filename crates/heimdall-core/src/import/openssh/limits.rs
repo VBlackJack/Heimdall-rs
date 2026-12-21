@@ -18,6 +18,7 @@
 //! matched against every pattern, so their numbers are bounded and a file past them is
 //! refused whole. Each is far above what a file written by hand holds.
 
+use super::hidden::{self, Line};
 use super::sections::Section;
 
 /// Most lines read, the included files' counted.
@@ -34,6 +35,8 @@ pub(super) const MAX_NAME_BYTES: usize = 255;
 const MAX_LOCAL_FORWARD_LINES: usize = 1_000;
 /// Most `LocalForward` rules once given to every server they apply to.
 pub(super) const MAX_LOCAL_FORWARD_COPIES: usize = 100_000;
+/// Most things not imported that may hold a route, and most patterns of their `Match` lines.
+const MAX_HIDDEN: usize = 1_000;
 /// Most matching work: one for each name against each literal pattern, and the name's length
 /// against each character of the wildcard ones.
 const MAX_COST: usize = 200_000_000;
@@ -53,6 +56,13 @@ pub(super) fn within(sections: &[Section]) -> bool {
             .iter()
             .flat_map(|section| section.patterns.iter())
             .all(|pattern| pattern.len() <= MAX_NAME_BYTES)
+}
+
+/// Whether what may hold a route is within the limits of counts and lengths.
+pub(super) fn hidden_within(lines: &[Line]) -> bool {
+    lines.len() <= MAX_HIDDEN
+        && hidden::patterns(lines).count() <= MAX_HIDDEN
+        && hidden::patterns(lines).all(|pattern| pattern.len() <= MAX_NAME_BYTES)
 }
 
 /// The matching work done so far.
@@ -77,6 +87,13 @@ impl Budget {
             literal_patterns,
             wildcard_bytes,
             spent: 0,
+        }
+    }
+
+    /// Counts more patterns each name is read against.
+    pub(super) fn also<'a>(&mut self, patterns: impl Iterator<Item = &'a str>) {
+        for pattern in patterns {
+            self.wildcard_bytes = self.wildcard_bytes.saturating_add(pattern.len());
         }
     }
 

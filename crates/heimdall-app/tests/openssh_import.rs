@@ -400,3 +400,19 @@ fn a_lost_route_is_chosen_only_by_hand() {
     app.update(Message::Sessions(SessionsMessage::ChooseAll(false)));
     assert_eq!(chosen(&app), [false, false]);
 }
+
+#[test]
+fn a_host_that_may_hide_a_route_is_not_chosen() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    read(
+        &mut app,
+        "Host hidden\n  HostName h.lab\nMatch all\n  ProxyJump gw\n",
+    );
+    let Some(Dialog::SessionsPreview(preview)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert!(!preview.rows[0].chosen);
+    assert!(!preview.rows[0].chosen_with_all());
+    assert!(preview.rows[0].choosable());
+}
