@@ -23,12 +23,13 @@ mod common;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::fake_agent::{self, Behaviour, Entry};
 use common::{
-    Attempt, FIXTURE_PASSPHRASE, PASSWORD, STEP_TIMEOUT, ScriptedPrompter, Spec, TestServer,
-    client_key_path, client_public_key, host_private_key, options_trusting, profile, start,
+    Attempt, CertificateMode, FIXTURE_PASSPHRASE, PASSWORD, STEP_TIMEOUT, ScriptedPrompter, Spec,
+    TestServer, client_key_path, client_public_key, host_private_key, options_trusting, profile,
+    start,
 };
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_ssh::{
@@ -751,4 +752,199 @@ async fn a_hop_with_no_chosen_key_still_offers_what_the_agent_holds() {
         &offers(&route.server),
         &[route.server_key.public_key()]
     ));
+}
+
+/// Long enough for a cancellation to end a wait, short of the limit on listing an agent's keys.
+const CANCEL_AFTER: Duration = Duration::from_millis(100);
+
+/// What a test that waits for a cancellation allows: well under the five seconds an agent that
+/// never lists its keys is waited for.
+const PROMPTLY: Duration = Duration::from_secs(3);
+
+#[tokio::test]
+async fn a_chosen_key_the_server_refuses_is_never_followed_by_the_agents_other_keys() {
+    let chosen = fixture_private_key("ed25519-openssh");
+    let others = decoys();
+    // Every key but the chosen one is authorised: any other key offered would log in.
+    let server = start(server_for(
+        others.iter().map(|key| key.public_key().clone()).collect(),
+    ))
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut held: Vec<Entry> = others.into_iter().map(Entry::key).collect();
+    held.insert(1, Entry::key(chosen.clone()));
+    let agent = fake_agent::start(dir.path(), held);
+    let options = limited(
+        dir.path(),
+        server.port,
+        agent.source.clone(),
+        PROFILE_ID,
+        ED25519,
+    );
+
+    let result = login(
+        &profile(server.port, None),
+        &options,
+        &Arc::new(ScriptedPrompter::passwords(&[PASSWORD])),
+    )
+    .await;
+
+    // The chosen key is refused; the password, not another agent key, logs in.
+    assert!(result.is_ok(), "{result:?}");
+    assert!(
+        same_keys(&offers(&server), &[chosen.public_key()]),
+        "{:?}",
+        offers(&server)
+    );
+    assert!(
+        agent.sign_requests().is_empty(),
+        "refused before any signature, and nothing else was signed"
+    );
+}
+
+#[tokio::test]
+async fn a_gateways_chosen_key_the_gateway_refuses_is_never_followed_by_the_agents_other_keys() {
+    let gateway_key = fixture_private_key("ed25519-openssh");
+    let server_key = fixture_private_key("ed25519-openssh-encrypted");
+    let others = decoys();
+    let authorised: Vec<PublicKey> = others.iter().map(|key| key.public_key().clone()).collect();
+    let gateway = start(Spec {
+        forwarding: true,
+        ..server_for(authorised.clone())
+    })
+    .await;
+    let server = start(server_for(authorised)).await;
+    let route = Route {
+        gateway,
+        server,
+        gateway_key: gateway_key.clone(),
+        server_key: server_key.clone(),
+    };
+    let dir = tempfile::tempdir().expect("dir");
+    let mut held: Vec<Entry> = others.into_iter().map(Entry::key).collect();
+    held.insert(1, Entry::key(gateway_key.clone()));
+    held.insert(2, Entry::key(server_key.clone()));
+    let agent = fake_agent::start(dir.path(), held);
+    let mut options = trusting_both(dir.path(), &route, agent.source.clone());
+    options
+        .agent_keys
+        .insert(ProfileId::new(GATEWAY_ID), ED25519.to_owned());
+    options
+        .agent_keys
+        .insert(ProfileId::new(PROFILE_ID), ED25519_OTHER.to_owned());
+
+    let result = tokio::time::timeout(
+        STEP_TIMEOUT,
+        establish_via(
+            &[gateway_profile(route.gateway.port)],
+            &profile(route.server.port, None),
+            &options,
+            Arc::new(ScriptedPrompter::passwords(&[PASSWORD, PASSWORD])),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("connected in time");
+
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert!(same_keys(
+        &offers(&route.gateway),
+        &[gateway_key.public_key()]
+    ));
+    assert!(same_keys(
+        &offers(&route.server),
+        &[server_key.public_key()]
+    ));
+}
+
+#[tokio::test]
+async fn a_certificate_accepted_as_one_factor_ends_the_key_attempts_of_the_chosen_key() {
+    let chosen = fixture_private_key("ed25519-openssh");
+    let cert = certificate_of(chosen.public_key());
+    // The certificate is the first factor only: the password comes next.
+    let server = start(Spec {
+        methods: vec![MethodKind::PublicKey, MethodKind::Password],
+        trusted_user_ca: Some(host_private_key(CA).public_key().clone()),
+        certified: vec![chosen.public_key().clone()],
+        certificates: CertificateMode::FirstFactor,
+        ..Spec::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let agent = fake_agent::start(
+        dir.path(),
+        vec![
+            Entry::key(chosen.clone()),
+            Entry::certified(cert, chosen.clone()),
+        ],
+    );
+    let options = limited(
+        dir.path(),
+        server.port,
+        agent.source.clone(),
+        PROFILE_ID,
+        ED25519,
+    );
+
+    let result = login(
+        &profile(server.port, None),
+        &options,
+        &Arc::new(ScriptedPrompter::passwords(&[PASSWORD])),
+    )
+    .await;
+
+    assert!(result.is_ok(), "{result:?}");
+    assert!(
+        matches!(attempts(&server).as_slice(), [Attempt::Cert { .. }]),
+        "the plain key was not offered after the certificate went through: {:?}",
+        attempts(&server)
+    );
+}
+
+#[tokio::test]
+async fn cancelling_while_the_agents_are_asked_ends_the_connection_before_it_is_dialled() {
+    let chosen = fixture_private_key("ed25519-openssh");
+    let server = start(server_for(vec![chosen.public_key().clone()])).await;
+    let dir = tempfile::tempdir().expect("dir");
+    // An agent that never lists its keys.
+    let agent = fake_agent::start_with(
+        dir.path(),
+        vec![Entry::key(chosen)],
+        Behaviour {
+            silent_listing: true,
+            ..Behaviour::default()
+        },
+    );
+    let options = limited(
+        dir.path(),
+        server.port,
+        agent.source.clone(),
+        PROFILE_ID,
+        ED25519,
+    );
+    let cancel = CancellationToken::new();
+    let stopper = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(CANCEL_AFTER).await;
+        stopper.cancel();
+    });
+
+    let result = tokio::time::timeout(
+        PROMPTLY,
+        connect(
+            &profile(server.port, None),
+            &options,
+            Arc::new(ScriptedPrompter::default()),
+            cancel,
+        ),
+    )
+    .await
+    .expect("the cancellation ended the wait");
+
+    assert!(
+        matches!(result, Err(ConnectError::Cancelled)),
+        "{:?}",
+        result.err()
+    );
+    assert_eq!(connections(&server), 0);
 }

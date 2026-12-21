@@ -841,6 +841,39 @@ async fn a_security_key_asked_for_in_vain_is_not_asked_again_through_its_certifi
 }
 
 #[tokio::test]
+async fn a_chosen_security_key_asked_for_in_vain_is_not_asked_again_through_its_certificate() {
+    let device = ed25519_device(9);
+    let (public, _file) = security_key_pair(&device, APPLICATION, FLAGS_USER_PRESENT);
+    let server = start(trusting_authority(&public)).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let agent = fake_agent::start_refusing(
+        dir.path(),
+        vec![
+            Entry::security_key(device.clone(), APPLICATION, FLAGS_USER_PRESENT, COUNTER),
+            Entry::certified_security_key(
+                device,
+                APPLICATION,
+                FLAGS_USER_PRESENT,
+                COUNTER,
+                certificate_for(&public),
+            ),
+        ],
+    );
+    let mut options = options(dir.path(), server.port, agent.source.clone());
+    options.agent_keys.insert(
+        heimdall_core::profile::ProfileId::new("test"),
+        public.fingerprint(russh::keys::HashAlg::Sha256).to_string(),
+    );
+    let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD]));
+
+    let result = login_with(server.port, None, &options, &prompter).await;
+
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(agent.sign_requests().len(), 1, "one request, one touch");
+    assert_eq!(prompter.asked(), vec!["password"]);
+}
+
+#[tokio::test]
 async fn a_security_key_file_whose_certificate_differs_from_the_agents_signs_with_the_agents() {
     let device = ed25519_device(9);
     let (public, file) = security_key_pair(&device, APPLICATION, FLAGS_USER_PRESENT);
