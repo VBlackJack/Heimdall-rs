@@ -198,3 +198,38 @@ async fn the_route_test_waits_for_the_merge_then_sees_what_it_wrote() {
         .expect("joined");
     assert_eq!(seen, [(StepOf::Gateway(0), Outcome::TrustRevoked)]);
 }
+
+#[tokio::test]
+async fn the_route_test_does_not_conclude_before_the_merge_ended() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (server, mut options, release) = closed(dir.path()).await;
+    // No key trusted: the test would answer "trust required" at once, were it not waiting.
+    options.known_hosts = dir.path().join("elsewhere").join("known_hosts");
+    let port = server.port;
+    let testing = tokio::spawn(async move {
+        let steps: Arc<Mutex<Vec<Step>>> = Arc::default();
+        let seen = Arc::clone(&steps);
+        diagnose_route(
+            &[profile(port, None)],
+            &[HopSecrets::default()],
+            None,
+            &options,
+            CancellationToken::new(),
+            move |step| seen.lock().expect("steps").push(step),
+        )
+        .await;
+        let steps = steps.lock().expect("steps");
+        steps
+            .iter()
+            .map(|step| (step.of, step.outcome))
+            .collect::<Vec<_>>()
+    });
+    tokio::time::sleep(WAIT).await;
+    assert!(!testing.is_finished(), "the test waits");
+    release.release();
+    let seen = tokio::time::timeout(STEP_TIMEOUT, testing)
+        .await
+        .expect("goes on")
+        .expect("joined");
+    assert_eq!(seen, [(StepOf::Gateway(0), Outcome::TrustRequired)]);
+}
