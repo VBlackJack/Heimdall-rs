@@ -24,7 +24,8 @@ use heimdall_core::folder;
 use heimdall_core::profile::ProfileId;
 
 use super::folders::{
-    NO_FOLDER, has_child_entry, nudged_order, order_without_children, sort_in_order,
+    NO_FOLDER, Ranks, child_entries, entries_appended, entry_restored, has_child_entry, next_entry,
+    nudged_order, order_without_children, sort_in_order,
 };
 use super::{App, Dialog, Notice, ProfileSummary};
 
@@ -87,6 +88,8 @@ pub(super) enum UndoMove {
         before: Vec<(ProfileId, Organization)>,
         /// The same sessions after.
         after: Vec<(ProfileId, Organization)>,
+        /// The entries of the folder order a "Sort A to Z" cleared, put back by the undo.
+        folder_order: Vec<String>,
     },
     /// A folder renamed, now at `now`, back to the name it had, `was`.
     FolderRename {
@@ -101,6 +104,9 @@ pub(super) enum UndoMove {
         now: String,
         /// The folder it was in.
         was_in: String,
+        /// The place it had among its siblings by hand, if any: its path, and the entry that
+        /// followed it, as the C# `MovedFolderRank`.
+        rank: Option<(String, Option<String>)>,
     },
 }
 
@@ -142,6 +148,23 @@ impl App {
             .collect()
     }
 
+    /// The sessions of `before` that changed, as they were and as they are now.
+    fn changed_sessions(
+        &self,
+        before: Vec<(ProfileId, Organization)>,
+    ) -> (
+        Vec<(ProfileId, Organization)>,
+        Vec<(ProfileId, Organization)>,
+    ) {
+        before
+            .into_iter()
+            .filter_map(|(id, was)| {
+                let now = self.organization(&id)?;
+                (now != was).then(|| ((id.clone(), was), (id, now)))
+            })
+            .unzip()
+    }
+
     /// Keeps `change` to undo: the sessions `before` it, and as they are now; nothing when
     /// none changed, the change kept before staying.
     pub(super) fn record_organization(
@@ -149,14 +172,19 @@ impl App {
         change: OrganizationChange,
         before: Vec<(ProfileId, Organization)>,
     ) {
-        let (before, after): (Vec<_>, Vec<_>) = before
-            .into_iter()
-            .filter_map(|(id, was)| {
-                let now = self.organization(&id)?;
-                (now != was).then(|| ((id.clone(), was), (id, now)))
-            })
-            .unzip();
-        if before.is_empty() {
+        self.record_with_order(change, before, Vec::new());
+    }
+
+    /// [`Self::record_organization`], with the `folder_order` entries a sort cleared, which
+    /// the undo puts back; kept even when no session changed.
+    fn record_with_order(
+        &mut self,
+        change: OrganizationChange,
+        before: Vec<(ProfileId, Organization)>,
+        folder_order: Vec<String>,
+    ) {
+        let (before, after) = self.changed_sessions(before);
+        if before.is_empty() && folder_order.is_empty() {
             return;
         }
         self.last_move = Some((
@@ -164,6 +192,7 @@ impl App {
                 change,
                 before,
                 after,
+                folder_order,
             },
             Instant::now(),
         ));
@@ -179,10 +208,18 @@ impl App {
         self.folder_sessions(group.as_deref())
             .iter()
             .any(placed_by_hand)
-            || has_child_entry(
-                &self.settings.folder_order,
-                group.as_deref().unwrap_or_default(),
-            )
+            || group
+                .as_deref()
+                .is_some_and(|level| self.has_folder_entries(level))
+    }
+
+    /// Whether the folder order holds an entry for a folder directly under `level`.
+    fn has_folder_entries(&self, level: &str) -> bool {
+        has_child_entry(
+            &self.settings.folder_order,
+            level,
+            &self.store.folder_paths(),
+        )
     }
 
     /// The level "Sort A to Z" works on: `None` for the sessions outside any folder.
@@ -198,41 +235,45 @@ impl App {
         let group = Self::sort_level(path);
         let level = self.folder_sessions(group.as_deref());
         let placed: Vec<ProfileSummary> = level.into_iter().filter(placed_by_hand).collect();
-        let level_path = group.clone().unwrap_or_default();
-        let ranked = has_child_entry(&self.settings.folder_order, &level_path);
+        // The folders of a folder are put back too; "(No Folder)" has none of its own.
+        let level_path = group.clone().filter(|level| self.has_folder_entries(level));
         // Nothing arranged on this level: no write, no undo entry.
-        if placed.is_empty() && !ranked {
+        if placed.is_empty() && level_path.is_none() {
             return;
         }
+        let previous = self.settings.folder_order.clone();
+        let mut removed = Vec::new();
         // The folders of the level go back to alphabetical order first, as the C#.
-        if ranked {
-            let order = order_without_children(&self.settings.folder_order, &level_path);
+        if let Some(level) = &level_path {
+            removed = child_entries(&previous, level);
+            let order = order_without_children(&previous, level);
             if !self.keep_folder_order(order) {
                 return;
             }
-            self.last_move = None;
-        }
-        if placed.is_empty() {
-            self.tell(Notice::FolderSorted(group));
-            return;
         }
         let ids: Vec<ProfileId> = placed.iter().map(|profile| profile.id.clone()).collect();
         let before = self.organizations(&ids);
-        let saved = self.store.apply(|store| {
-            for profile in &placed {
-                let metadata = heimdall_core::metadata::ProfileMetadata {
-                    sort_order: None,
-                    ..store.metadata(&profile.id).cloned().unwrap_or_default()
-                };
-                store.set_metadata(&profile.id, metadata);
+        if !placed.is_empty() {
+            let saved = self.store.apply(|store| {
+                for profile in &placed {
+                    let metadata = heimdall_core::metadata::ProfileMetadata {
+                        sort_order: None,
+                        ..store.metadata(&profile.id).cloned().unwrap_or_default()
+                    };
+                    store.set_metadata(&profile.id, metadata);
+                }
+            });
+            if let Err(error) = saved {
+                // Neither change is left half made: the folders get their places back.
+                let _ = self.keep_folder_order(previous);
+                self.dialog = Some(Dialog::save_failed(&error));
+                return;
             }
-        });
-        if let Err(error) = saved {
-            self.dialog = Some(Dialog::save_failed(&error));
-            return;
         }
         self.tell(Notice::FolderSorted(group));
-        self.record_organization(OrganizationChange::FolderSort, before);
+        // What was cleared of the folder order is put back with the sessions' places.
+        self.last_move = None;
+        self.record_with_order(OrganizationChange::FolderSort, before, removed);
     }
 
     /// The sessions of `group`, in the tree's order, the ones a filter hides included.
@@ -345,7 +386,7 @@ impl App {
         if moving.is_empty() {
             return;
         }
-        sort_moving(&mut moving);
+        sort_moving(&mut moving, &Ranks::of(&self.settings.folder_order));
         let mut order = self.folder_sessions(group.as_deref());
         order.retain(|profile| !ids.contains(&profile.id));
         let Some(at) = order.iter().position(|profile| &profile.id == anchor) else {
@@ -444,12 +485,25 @@ impl App {
         if folder::normal(&to) == folder::normal(&was_in) || folder::is_within(&to, path) {
             return;
         }
+        // The place it has among its siblings by hand, which the move drops.
+        let normal = folder::normal(path);
+        let rank = self
+            .settings
+            .folder_order
+            .iter()
+            .any(|entry| folder::normal(entry) == normal)
+            .then(|| {
+                (
+                    normal.clone(),
+                    next_entry(&self.settings.folder_order, &normal),
+                )
+            });
         let moved = self.store.apply(|store| store.move_folder(path, &to));
         match moved {
             Ok(Ok(now)) => {
                 self.follow_folds(path, &now);
                 self.tell(Notice::DroppedFolder(folder::name(path)));
-                self.last_move = Some((UndoMove::Folder { now, was_in }, Instant::now()));
+                self.last_move = Some((UndoMove::Folder { now, was_in, rank }, Instant::now()));
             }
             // A folder of that name there already: nothing moves.
             Ok(Err(_)) => self.tell(Notice::DropRefused),
@@ -467,7 +521,23 @@ impl App {
             return;
         };
         let undone = match &last {
-            UndoMove::Sessions { before, after, .. } => self.undo_sessions(before, after),
+            UndoMove::Sessions {
+                before,
+                after,
+                folder_order,
+                ..
+            } => {
+                let sessions = if before.is_empty() {
+                    Ok(true)
+                } else {
+                    self.undo_sessions(before, after)
+                };
+                if matches!(sessions, Ok(true)) && !folder_order.is_empty() {
+                    let order = entries_appended(&self.settings.folder_order, folder_order);
+                    let _ = self.keep_folder_order(order);
+                }
+                sessions
+            }
             // Renamed back, unless a folder of its old name came there since, or it went.
             UndoMove::FolderRename { now, was } => {
                 let back = self.store.apply(|store| store.rename_folder(now, was));
@@ -480,11 +550,16 @@ impl App {
                     Err(error) => Err(error),
                 }
             }
-            UndoMove::Folder { now, was_in } => {
+            UndoMove::Folder { now, was_in, rank } => {
                 let back = self.store.apply(|store| store.move_folder(now, was_in));
                 match back {
                     Ok(Ok(at)) => {
                         self.follow_folds(now, &at);
+                        if let Some((path, next)) = rank {
+                            let order =
+                                entry_restored(&self.settings.folder_order, path, next.as_deref());
+                            let _ = self.keep_folder_order(order);
+                        }
                         Ok(true)
                     }
                     Ok(Err(_)) => Ok(false),
@@ -554,8 +629,8 @@ fn placed_by_hand(profile: &ProfileSummary) -> bool {
 
 /// Sessions picked from several places, in the tree's order: folder by folder as the tree
 /// walks them, then as each folder orders them.
-fn sort_moving(moving: &mut [ProfileSummary]) {
-    moving.sort_by(|a, b| tree_cmp(folder_of(a).as_deref(), folder_of(b).as_deref()));
+fn sort_moving(moving: &mut [ProfileSummary], ranks: &Ranks) {
+    moving.sort_by(|a, b| tree_cmp(ranks, folder_of(a).as_deref(), folder_of(b).as_deref()));
     let mut start = 0;
     while start < moving.len() {
         let group = folder_of(&moving[start]);
@@ -568,9 +643,10 @@ fn sort_moving(moving: &mut [ProfileSummary]) {
     }
 }
 
-/// Which of two folders the tree walks first: by name, whatever the case; a sub-folder
-/// before the sessions of the folder holding it; no folder last.
-fn tree_cmp(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
+/// Which of two folders the tree walks first: at each level by the place the folders were
+/// given by hand, then by name whatever the case; a sub-folder before the sessions of the
+/// folder holding it; no folder last.
+fn tree_cmp(ranks: &Ranks, a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (a, b) {
         (None, None) => Ordering::Equal,
@@ -579,15 +655,24 @@ fn tree_cmp(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
         (Some(a), Some(b)) => {
             let (left, right): (Vec<&str>, Vec<&str>) =
                 (a.split('/').collect(), b.split('/').collect());
-            left.iter()
-                .zip(&right)
-                .map(|(x, y)| {
-                    x.to_lowercase()
-                        .cmp(&y.to_lowercase())
-                        .then_with(|| x.cmp(y))
-                })
-                .find(|order| order.is_ne())
-                .unwrap_or_else(|| right.len().cmp(&left.len()))
+            let (mut path_a, mut path_b) = (String::new(), String::new());
+            for (x, y) in left.iter().zip(&right) {
+                for (path, part) in [(&mut path_a, x), (&mut path_b, y)] {
+                    if !path.is_empty() {
+                        path.push('/');
+                    }
+                    path.push_str(part);
+                }
+                let order = ranks
+                    .of_path(&path_a)
+                    .cmp(&ranks.of_path(&path_b))
+                    .then_with(|| x.to_lowercase().cmp(&y.to_lowercase()))
+                    .then_with(|| x.cmp(y));
+                if order.is_ne() {
+                    return order;
+                }
+            }
+            right.len().cmp(&left.len())
         }
     }
 }

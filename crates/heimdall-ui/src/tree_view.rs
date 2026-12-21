@@ -280,18 +280,6 @@ impl TreeDensity {
             Self::Compact => (0.0, 0.0),
         }
     }
-
-    /// How far a row of this density is from the next one, in pixels: its content, its
-    /// room around it and the gap between two rows.
-    #[must_use]
-    pub fn row_pitch(self, folder: bool) -> f32 {
-        let (padding, (top, bottom)) = if folder {
-            (self.folder_padding_y(), self.folder_outer())
-        } else {
-            (self.session_padding_y(), (0.0, 0.0))
-        };
-        ROW_CONTENT_HEIGHT + 2.0 * padding + top + bottom + ROW_GAP
-    }
 }
 
 /// The space around a state dot the pointer reaches it in, as the C#
@@ -3364,18 +3352,6 @@ mod tests {
             metadata: heimdall_core::metadata::ProfileMetadata::default(),
             tool,
         }
-    }
-
-    #[test]
-    fn the_compact_tree_pitches_both_kinds_of_row_24_pixels_apart() {
-        let compact = TreeDensity::of(true);
-        assert!((compact.row_pitch(false) - 24.0).abs() < f32::EPSILON);
-        assert!((compact.row_pitch(true) - 24.0).abs() < f32::EPSILON);
-        let regular = TreeDensity::of(false);
-        assert_eq!(regular, TreeDensity::default());
-        // The C# pitch of a session row; a folder row has its room outside its chrome too.
-        assert!((regular.row_pitch(false) - 30.0).abs() < f32::EPSILON);
-        assert!((regular.row_pitch(true) - 38.0).abs() < f32::EPSILON);
     }
 
     #[test]

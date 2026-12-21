@@ -30,7 +30,7 @@ use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
-use heimdall_ui::shell::{Message, Shell};
+use heimdall_ui::shell::{Destination, Message, Shell};
 use heimdall_ui::terminal_view::FONTS;
 use heimdall_ui::tree_view::{MoveSteps, TreeMenu};
 use iced::keyboard::Modifiers;
@@ -258,6 +258,122 @@ fn the_second_click_of_a_double_click_shows_nothing() {
     let _ = shell.update(Message::TreeClick(id));
     let _ = shell.update(Message::TreeDragEnd);
     assert_eq!(active(&shell), Some(c), "the second, soon after, does not");
+}
+
+#[test]
+fn a_click_shows_nothing_while_a_dialog_is_open() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut shell, _, c) = shell_with_two_tabs(dir.path(), true);
+    let _ = shell.update(Message::App(AppMessage::RequestDeleteProfile(
+        ProfileId::new("b"),
+    )));
+    assert!(shell.app().dialog.is_some(), "a question is asked");
+    let id = ProfileId::new("a");
+    let _ = shell.update(Message::TreeClick(id));
+    let _ = shell.update(Message::TreeDragEnd);
+    assert_eq!(active(&shell), Some(c));
+}
+
+#[test]
+fn a_release_over_another_row_is_no_click_on_the_pressed_one() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut shell, _, c) = shell_with_two_tabs(dir.path(), true);
+    feed(&mut shell, "server a", [left_pressed()]);
+    let _ = shell.update(Message::TreeHover(heimdall_app::DropTarget::Profile(
+        ProfileId::new("b"),
+    )));
+    let _ = shell.update(Message::TreeDragEnd);
+    assert_eq!(active(&shell), Some(c));
+}
+
+#[test]
+fn a_click_on_the_session_shown_brings_its_page_back_over_another_one() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut shell, _, c) = shell_with_two_tabs(dir.path(), true);
+    let _ = shell.update(Message::Navigate(Destination::Tunnels));
+    assert_eq!(shell.destination(), Destination::Tunnels);
+    let _ = shell.update(Message::TreeClick(ProfileId::new("c")));
+    let _ = shell.update(Message::TreeDragEnd);
+    assert_eq!(shell.destination(), Destination::Sessions);
+    assert_eq!(active(&shell), Some(c));
+    // A session with no tab leaves the page alone.
+    let _ = shell.update(Message::Navigate(Destination::Tunnels));
+    let _ = shell.update(Message::TreeClick(ProfileId::new("b")));
+    let _ = shell.update(Message::TreeDragEnd);
+    assert_eq!(shell.destination(), Destination::Tunnels);
+}
+
+#[test]
+fn the_tree_keeps_the_keyboard_after_a_click_that_shows_a_tab() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut shell, a, _) = shell_with_two_tabs(dir.path(), true);
+    click_held(&mut shell, "server a");
+    assert_eq!(active(&shell), Some(a));
+    assert!(shell.tree_has_keyboard());
+}
+
+#[test]
+fn a_click_on_a_session_in_a_detached_window_leaves_the_page_as_it_is() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut shell, a, c) = shell_with_two_tabs(dir.path(), true);
+    let _ = shell.update(Message::App(AppMessage::Float(
+        heimdall_app::FloatMessage::Detach(a),
+    )));
+    assert!(shell.app().is_floating(a));
+    let _ = shell.update(Message::Navigate(Destination::Tunnels));
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    let _ = shell.update(Message::TreeDragEnd);
+    assert_eq!(
+        shell.destination(),
+        Destination::Tunnels,
+        "its window shows it"
+    );
+    assert_eq!(
+        active(&shell),
+        Some(c),
+        "the main window's tab is as it was"
+    );
+}
+
+#[test]
+fn alt_up_on_a_folder_moves_the_folder() {
+    use heimdall_app::files::FilesKey;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = Shell::with_app(app(dir.path(), false));
+    for message in [
+        AppMessage::Folder(heimdall_app::FolderMessage::New {
+            parent: String::new(),
+        }),
+        AppMessage::Folder(heimdall_app::FolderMessage::NameEdited("Lab".to_owned())),
+        AppMessage::ConfirmDialog,
+    ] {
+        let _ = shell.update(Message::App(message));
+    }
+    let folders = |shell: &Shell| -> Vec<String> {
+        shell
+            .app()
+            .tree_rows("")
+            .into_iter()
+            .filter_map(|row| match row {
+                heimdall_app::TreeRow::Folder { path, depth: 0, .. }
+                    if path != heimdall_app::NO_FOLDER =>
+                {
+                    Some(path)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(folders(&shell), ["Lab", "Production"]);
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    let _ = shell.update(Message::App(AppMessage::SelectFolder(
+        "Production".to_owned(),
+    )));
+    let _ = shell.update(Message::FilesKey(FilesKey::Parent));
+    assert_eq!(folders(&shell), ["Production", "Lab"]);
+    let _ = shell.update(Message::FilesKey(FilesKey::Lower));
+    assert_eq!(folders(&shell), ["Lab", "Production"]);
 }
 
 /// The y of the row of text `label`.

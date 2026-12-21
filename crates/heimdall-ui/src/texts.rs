@@ -1952,7 +1952,7 @@ mod tests {
         );
         assert_eq!(
             tree_move_entry_in(&es, false),
-            ("Subir".to_owned(), "Alt+arriba".to_owned())
+            ("Subir".to_owned(), "Alt+Flecha arriba".to_owned())
         );
     }
 }

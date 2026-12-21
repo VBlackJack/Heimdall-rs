@@ -324,14 +324,23 @@ fn a_deleted_folder_leaves_the_list_with_those_it_held() {
 }
 
 #[test]
-fn sort_a_to_z_clears_the_entries_of_its_level_alone() {
+fn sort_a_to_z_clears_the_entries_of_its_folder_alone_and_never_those_of_no_folder() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
     nudge(&mut app, "Gamma", false);
     nudge(&mut app, "Gamma/two", false);
-    assert!(app.can_sort_folder(NO_FOLDER), "the top level is ranked");
-    assert!(app.can_sort_folder("Gamma"), "so is Gamma's");
+    assert!(
+        !app.can_sort_folder(NO_FOLDER),
+        "(No Folder) has no folders of its own: the top level is not its level"
+    );
+    assert!(app.can_sort_folder("Gamma"), "Gamma's are ranked");
     assert!(!app.can_sort_folder("Beta"));
+    let before = app.settings().folder_order.clone();
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically(NO_FOLDER.to_owned()),
+    );
+    assert_eq!(app.settings().folder_order, before, "left alone");
     folder(
         &mut app,
         FolderMessage::SortAlphabetically("Gamma".to_owned()),
@@ -343,15 +352,171 @@ fn sort_a_to_z_clears_the_entries_of_its_level_alone() {
         "the level above is left alone"
     );
     assert!(!app.can_sort_folder("Gamma"), "nothing left to clear");
+}
+
+#[test]
+fn an_entry_left_by_a_folder_gone_is_nothing_to_sort() {
+    let dir = tempfile::tempdir().expect("dir");
+    seed(dir.path());
+    let settings = heimdall_core::settings::Settings {
+        folder_order: strings(&["Gamma/ghost"]),
+        ..heimdall_core::settings::Settings::default()
+    };
+    settings
+        .save(&heimdall_core::settings::settings_path(
+            &dir.path().join("profiles.toml"),
+        ))
+        .expect("settings");
+    let app = App::new(config(dir.path()));
+    assert!(!app.can_sort_folder("Gamma"), "no such folder to rank");
+}
+
+/// "Gamma" holding the sessions "g" and "loose" placed by hand, its folders ranked.
+fn gamma_arranged(app: &mut App) {
+    app.update(Message::ProfileMenu(
+        heimdall_app::ProfileMenuMessage::Move {
+            id: ProfileId::new("loose"),
+            to: Some("Gamma".to_owned()),
+        },
+    ));
+    app.update(Message::NudgeProfile {
+        id: ProfileId::new("g"),
+        down: true,
+    });
+    nudge(app, "Gamma/two", false);
+}
+
+#[test]
+fn undoing_a_sort_puts_the_cleared_folder_entries_back_with_the_places() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    gamma_arranged(&mut app);
+    let ranked = app.settings().folder_order.clone();
+    assert!(ranked.contains(&"Gamma/two".to_owned()), "{ranked:?}");
     folder(
         &mut app,
-        FolderMessage::SortAlphabetically(NO_FOLDER.to_owned()),
+        FolderMessage::SortAlphabetically("Gamma".to_owned()),
     );
-    assert_eq!(
-        folders_at(&app, 0),
-        ["alpha", "Beta", "Gamma", "Prod", "prod"]
+    assert_eq!(folders_at(&app, 1), ["Gamma/one", "Gamma/two"]);
+    assert_eq!(app.undo_offer(), Some(OrganizationChange::FolderSort));
+    app.update(Message::UndoMove);
+    assert_eq!(app.settings().folder_order, ranked, "the entries are back");
+    assert_eq!(folders_at(&app, 1), ["Gamma/two", "Gamma/one"]);
+}
+
+#[test]
+fn a_sort_that_only_clears_folder_entries_is_undone_too() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma/two", false);
+    let ranked = app.settings().folder_order.clone();
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically("Gamma".to_owned()),
     );
     assert!(app.settings().folder_order.is_empty());
+    assert_eq!(app.undo_offer(), Some(OrganizationChange::FolderSort));
+    app.update(Message::UndoMove);
+    assert_eq!(app.settings().folder_order, ranked);
+}
+
+#[test]
+fn a_sort_whose_session_save_fails_leaves_the_folder_order_as_it_was() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    gamma_arranged(&mut app);
+    let ranked = app.settings().folder_order.clone();
+    // The profile file can no longer be written: a folder where the file was.
+    let file = dir.path().join("profiles.toml");
+    std::fs::remove_file(&file).expect("remove");
+    std::fs::create_dir(&file).expect("a folder in its place");
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically("Gamma".to_owned()),
+    );
+    assert!(
+        matches!(
+            app.dialog,
+            Some(
+                heimdall_app::Dialog::StoreError { .. } | heimdall_app::Dialog::StoreChanged { .. }
+            )
+        ),
+        "{:?}",
+        app.dialog
+    );
+    assert_eq!(app.settings().folder_order, ranked, "put back");
+}
+
+#[test]
+fn undoing_a_folder_drop_puts_its_rank_back_before_the_entry_that_followed_it() {
+    use heimdall_app::DropTarget;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma", false);
+    let ranked = app.settings().folder_order.clone();
+    assert_eq!(ranked, strings(&["alpha", "Gamma", "Beta", "Prod", "prod"]));
+    app.update(Message::DropFolder {
+        path: "Gamma".to_owned(),
+        onto: DropTarget::Folder("Beta".to_owned()),
+    });
+    assert_eq!(folders_at(&app, 0), ["alpha", "Beta", "Prod", "prod"]);
+    app.update(Message::UndoMove);
+    assert_eq!(app.settings().folder_order, ranked, "second again");
+    assert_eq!(
+        folders_at(&app, 0),
+        ["alpha", "Gamma", "Beta", "Prod", "prod"]
+    );
+}
+
+#[test]
+fn a_dropped_folders_rank_goes_after_the_last_entry_when_the_one_after_it_is_gone() {
+    use heimdall_app::DropTarget;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma", false);
+    app.update(Message::DropFolder {
+        path: "Gamma".to_owned(),
+        onto: DropTarget::Folder("prod".to_owned()),
+    });
+    // Beta, which followed it, goes before the undo.
+    folder(&mut app, FolderMessage::RequestDelete("Beta".to_owned()));
+    app.update(Message::ConfirmDialog);
+    app.update(Message::UndoMove);
+    assert_eq!(
+        app.settings().folder_order,
+        strings(&["alpha", "Prod", "prod", "Gamma"]),
+        "after the last entry of its level"
+    );
+}
+
+#[test]
+fn moving_sessions_from_several_folders_walks_them_in_the_folders_order() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    // Gamma ahead of alpha, then both dropped before "loose", picked in the other order.
+    nudge(&mut app, "Gamma", false);
+    nudge(&mut app, "Gamma", false);
+    assert_eq!(
+        folders_at(&app, 0),
+        ["Gamma", "alpha", "Beta", "Prod", "prod"]
+    );
+    app.update(Message::DropProfiles {
+        ids: vec![ProfileId::new("a"), ProfileId::new("g")],
+        onto: heimdall_app::DropTarget::Before(ProfileId::new("loose")),
+    });
+    let order: Vec<String> = app
+        .tree_rows("")
+        .into_iter()
+        .filter_map(|row| match row {
+            TreeRow::Profile { profile, depth: 1 } => Some(profile.id.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        order[order.len() - 3..],
+        ["g", "a", "loose"],
+        "Gamma's session first"
+    );
 }
 
 #[test]

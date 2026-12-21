@@ -6451,8 +6451,8 @@ ui-tree-copy-username-disabled = Esta sesión no tiene un nombre de usuario guar
 ui-tree-folder-count-filtered = { $shown }/{ $total }
 ## The keys said at the right of a menu's entries, as the C# InputGestureText.
 ui-menu-keys-rename = F2
-ui-menu-keys-move-up = Alt+arriba
-ui-menu-keys-move-down = Alt+abajo
+ui-menu-keys-move-up = Alt+Flecha arriba
+ui-menu-keys-move-down = Alt+Flecha abajo
 ui-menu-keys-edit = Ctrl+E
 ui-menu-keys-delete = Supr
 ui-menu-keys-fullscreen = F11
