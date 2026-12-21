@@ -61,6 +61,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use russh::client::{Handle, KeyboardInteractiveAuthResponse};
+use russh::keys::ssh_key::public::KeyData;
 use russh::keys::{Algorithm, Certificate, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 use russh::{Disconnect, MethodKind, MethodSet};
 use tokio_util::sync::CancellationToken;
@@ -135,9 +136,14 @@ struct Attempts<'a, P: Prompter> {
     agent_identities: Vec<(usize, Held)>,
     /// The agents were asked for their keys.
     agents_loaded: bool,
-    /// Agent identities that reached the server's signature check, accepted or refused: the
-    /// ones that counted against its limit. An identity the agent did not sign is not one.
-    agent_offered: usize,
+    /// The keys the other-agent-keys pass offered, accepted or refused, each once however many
+    /// identities it came as (a key and its certificate): the ones that counted against the
+    /// server's limit. A key the agent did not sign, and the profile's own key file, are not
+    /// in it.
+    agent_offered: Vec<KeyData>,
+    /// The other-agent-keys pass is running: only its identities are counted in
+    /// `agent_offered`.
+    counting_offered: bool,
     /// A method of this pass was accepted as one factor among several.
     partial: bool,
     /// Password questions asked on this connection, by either method.
@@ -306,7 +312,8 @@ pub(crate) async fn authenticate<P: Prompter>(ctx: AuthContext<'_, P>) -> Result
         agents: Vec::new(),
         agent_identities: Vec::new(),
         agents_loaded: false,
-        agent_offered: 0,
+        agent_offered: Vec::new(),
+        counting_offered: false,
         partial: false,
         password_questions: 0,
         password_refusals: 0,
@@ -338,7 +345,7 @@ impl<P: Prompter> Attempts<'_, P> {
     fn refused(&mut self) -> ConnectError {
         let agent_keys = (self.agents_loaded
             && !matches!(self.ctx.options.agent, AgentSource::Disabled))
-        .then_some(self.agent_offered);
+        .then_some(self.agent_offered.len());
         ConnectError::AuthenticationFailed {
             tried: std::mem::take(&mut self.tried),
             agent_keys,
@@ -453,9 +460,9 @@ impl<P: Prompter> Attempts<'_, P> {
             return Ok(());
         }
         match self.server_message() {
-            Some(message) => Err(disconnected(Some(message), self.agent_offered)),
+            Some(message) => Err(disconnected(Some(message), self.agent_offered.len())),
             None if self.methods.is_empty() => Err(self.refused()),
-            None => Err(disconnected(None, self.agent_offered)),
+            None => Err(disconnected(None, self.agent_offered.len())),
         }
     }
 
@@ -488,7 +495,7 @@ impl<P: Prompter> Attempts<'_, P> {
             .handle
             .authenticate_publickey_with(self.ctx.username, key.clone(), hash, &mut signer)
             .await;
-        self.signed_by_agent(result)
+        self.signed_by_agent(result, key.key_data())
     }
 
     /// Signs `cert` with agent `index`. With `plain_key` the agent is asked to sign as that
@@ -514,7 +521,7 @@ impl<P: Prompter> Attempts<'_, P> {
             .handle
             .authenticate_certificate_with(self.ctx.username, cert.clone(), hash, &mut signer)
             .await;
-        self.signed_by_agent(result)
+        self.signed_by_agent(result, cert.public_key())
     }
 
     /// Signs `cert` with `key`, decrypted here.
@@ -535,21 +542,23 @@ impl<P: Prompter> Attempts<'_, P> {
             Ok(result) => self.settled(result),
             Err(LocalSignError::Send(_)) => Err(request_failed(
                 &self.ctx,
-                self.agent_offered,
+                self.agent_offered.len(),
                 russh::Error::SendError,
             )),
             Err(LocalSignError::Sign(_)) => Ok(Signed::Failed),
         }
     }
 
-    /// What an attempt signed by an agent came to. The identity is counted as offered when the
-    /// server answered, before that answer is read: a refusal that ends the connection counts.
+    /// What an attempt signed by an agent came to. In the other-agent-keys pass the key is
+    /// counted as offered, once however many identities it came as, when the server answered:
+    /// before that answer is read, so the refusal that ends the connection counts.
     fn signed_by_agent(
         &mut self,
         result: Result<russh::client::AuthResult, AgentSignError>,
+        key: &KeyData,
     ) -> Result<Signed, ConnectError> {
-        if result.is_ok() {
-            self.agent_offered += 1;
+        if result.is_ok() && self.counting_offered && !self.agent_offered.contains(key) {
+            self.agent_offered.push(key.clone());
         }
         self.signed(result)
     }
@@ -567,7 +576,7 @@ impl<P: Prompter> Attempts<'_, P> {
             Err(AgentSignError::Cancelled) => Err(ConnectError::Cancelled),
             Err(AgentSignError::Send(_)) => Err(request_failed(
                 &self.ctx,
-                self.agent_offered,
+                self.agent_offered.len(),
                 russh::Error::SendError,
             )),
             // The agent failed to sign: not a server refusal, try the next method.
@@ -643,7 +652,7 @@ impl<P: Prompter> Attempts<'_, P> {
             .handle
             .authenticate_publickey(self.ctx.username, PrivateKeyWithHashAlg::new(key, hash))
             .await
-            .map_err(|error| request_failed(&self.ctx, self.agent_offered, error))?;
+            .map_err(|error| request_failed(&self.ctx, self.agent_offered.len(), error))?;
         self.settle(result)
     }
 
@@ -757,6 +766,7 @@ impl<P: Prompter> Attempts<'_, P> {
         // Security keys an agent did not sign for in this pass: a second identity of the same
         // key (the key and its certificate) would ask for a second touch.
         let mut unsigned = Vec::new();
+        self.counting_offered = true;
         for (index, held) in offered(&self.agent_identities) {
             if !self.allows(MethodKind::PublicKey) {
                 break;
@@ -801,7 +811,7 @@ impl<P: Prompter> Attempts<'_, P> {
             .handle
             .authenticate_keyboard_interactive_start(self.ctx.username, None::<String>)
             .await
-            .map_err(|error| request_failed(&self.ctx, self.agent_offered, error))?;
+            .map_err(|error| request_failed(&self.ctx, self.agent_offered.len(), error))?;
         let questions_before = self.password_questions;
         loop {
             match response {
@@ -855,7 +865,9 @@ impl<P: Prompter> Attempts<'_, P> {
                         .handle
                         .authenticate_keyboard_interactive_respond(answers)
                         .await
-                        .map_err(|error| request_failed(&self.ctx, self.agent_offered, error))?;
+                        .map_err(|error| {
+                            request_failed(&self.ctx, self.agent_offered.len(), error)
+                        })?;
                 }
             }
         }
@@ -925,7 +937,7 @@ impl<P: Prompter> Attempts<'_, P> {
                 .handle
                 .authenticate_password(self.ctx.username, password.expose())
                 .await
-                .map_err(|error| request_failed(&self.ctx, self.agent_offered, error))?;
+                .map_err(|error| request_failed(&self.ctx, self.agent_offered.len(), error))?;
             if self.settle(result)? {
                 return Ok(true);
             }
@@ -1111,6 +1123,18 @@ mod tests {
                 "{text}: {error:?}"
             );
         }
+        // The boundary: one key offered is enough.
+        let one = disconnected(Some(OPENSSH_TOO_MANY.to_owned()), 1);
+        assert!(
+            matches!(
+                one,
+                ConnectError::TooManyAuthFailures {
+                    agent_keys: 1,
+                    gateway: false
+                }
+            ),
+            "{one:?}"
+        );
     }
 
     #[test]

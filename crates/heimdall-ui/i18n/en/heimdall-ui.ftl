@@ -2098,9 +2098,9 @@ ui-forward-status-save-unavailable = This tunnel cannot be saved as a preset or 
 
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = SSH key file not found: { $path }
-ui-error-auth-agent-none = No key was loaded in an SSH agent when Heimdall dialled this gateway, so no agent key was offered. If this gateway signs in with an agent key, load it in Pageant or in the Windows OpenSSH Agent and connect again; otherwise check the sign-in details saved for this gateway.
-ui-error-auth-agent-one = One key was loaded in an SSH agent and offered to this gateway; it was not accepted. If this gateway expects a different key, load that one and connect again.
-ui-error-auth-agent-many = { $count } keys were loaded in an SSH agent and offered to this gateway; none of them was accepted. If this gateway expects a different key, load that one and connect again.
+ui-error-auth-agent-none = No SSH agent key was offered to this gateway.
+ui-error-auth-agent-one = One SSH agent key was offered to this gateway and refused.
+ui-error-auth-agent-many = { $count } SSH agent keys were offered to this gateway; none was accepted.
 ui-error-auth-with-agent = { $refused } { $agent }
 ui-error-too-many-auth = Too many authentication failures: the server closed the connection before a method it accepts was tried. Each refused key or password counts against its limit (MaxAuthTries).
 ui-error-too-many-auth-agent = { $count ->

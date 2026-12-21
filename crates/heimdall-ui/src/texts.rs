@@ -1081,12 +1081,20 @@ mod tests {
             })
         };
         let plain = refused(None);
-        assert!(!plain.contains("loaded in an SSH agent"), "{plain}");
+        assert!(!plain.contains("SSH agent key"), "{plain}");
         let none = refused(Some(0));
         assert!(none.starts_with(&plain), "the refusal first: {none}");
-        assert!(none.contains("No key was loaded in an SSH agent"), "{none}");
-        assert!(refused(Some(1)).contains("One key was loaded in an SSH agent"));
-        assert!(refused(Some(3)).contains("3 keys were loaded in an SSH agent"));
+        assert!(
+            none.contains("No SSH agent key was offered to this gateway."),
+            "{none}"
+        );
+        assert!(
+            refused(Some(1)).contains("One SSH agent key was offered to this gateway and refused.")
+        );
+        assert!(
+            refused(Some(3))
+                .contains("3 SSH agent keys were offered to this gateway; none was accepted.")
+        );
     }
 
     #[test]

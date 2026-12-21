@@ -33,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 use crate::auth::{self, AuthContext};
 use crate::certificate::Explicit;
 use crate::connection::Connection;
-use crate::error::{ConnectError, ProxyFailure};
+use crate::error::{ConnectError, ProxyFailure, is_too_many_auth_message};
 use crate::forward::{self, Routes};
 use crate::host_key_details::{self, Change};
 use crate::known_hosts::{
@@ -682,6 +682,13 @@ pub fn at_gateway(error: ConnectError, gateway: bool) -> ConnectError {
             agent_keys,
             gateway: true,
         },
+        // The words alone, no agent key offered: still said of the gateway.
+        ConnectError::AuthDisconnected {
+            server_message: Some(message),
+        } if gateway && is_too_many_auth_message(&message) => ConnectError::TooManyAuthFailures {
+            agent_keys: NO_AGENT_KEYS,
+            gateway: true,
+        },
         ConnectError::TooManyAuthFailures { agent_keys, .. } if gateway => {
             ConnectError::TooManyAuthFailures {
                 agent_keys,
@@ -691,6 +698,9 @@ pub fn at_gateway(error: ConnectError, gateway: bool) -> ConnectError {
         other => other,
     }
 }
+
+/// Agent identities said offered by a disconnect's words alone.
+const NO_AGENT_KEYS: usize = 0;
 
 /// Originator address reported to a gateway when it is asked to connect onward: the client
 /// has no address of its own to give inside the tunnel.
@@ -1098,6 +1108,31 @@ mod tests {
         .expect("key");
         let recorded = preferred(&[ed25519], false, true);
         assert!(!recorded.key.contains(&Algorithm::Rsa { hash: None }));
+    }
+
+    #[test]
+    fn a_gateway_s_plain_disconnect_for_too_many_failures_is_said_of_the_gateway() {
+        use crate::error::ConnectError;
+
+        let plain = |message: &str| ConnectError::AuthDisconnected {
+            server_message: Some(message.to_owned()),
+        };
+        assert!(matches!(
+            super::at_gateway(plain("Too many authentication failures"), true),
+            ConnectError::TooManyAuthFailures {
+                agent_keys: 0,
+                gateway: true
+            }
+        ));
+        // At the server itself, and any other words, it stays as it was.
+        assert!(matches!(
+            super::at_gateway(plain("Too many authentication failures"), false),
+            ConnectError::AuthDisconnected { .. }
+        ));
+        assert!(matches!(
+            super::at_gateway(plain("Connection closed by the administrator"), true),
+            ConnectError::AuthDisconnected { .. }
+        ));
     }
 
     #[test]

@@ -33,7 +33,7 @@ use russh::client;
 use tokio_util::sync::CancellationToken;
 
 use crate::client::{ClientHandler, ORIGINATOR_ADDRESS, Pinning, hop};
-use crate::error::ConnectError;
+use crate::error::{ConnectError, is_too_many_auth_message};
 use crate::known_hosts::{KnownHosts, validate_host};
 use crate::options::ConnectOptions;
 use crate::pins::Pins;
@@ -239,6 +239,10 @@ fn outcome(error: &ConnectError, declined: Option<Declined>, stopped: bool) -> O
         }
         ConnectError::Timeout => Outcome::Timeout,
         ConnectError::Network(_) | ConnectError::JumpRefused { .. } => Outcome::Network,
+        // The server's words alone: no agent key was offered, so the engine left it plain.
+        ConnectError::AuthDisconnected {
+            server_message: Some(message),
+        } if is_too_many_auth_message(message) => Outcome::Auth,
         ConnectError::AuthenticationFailed { .. }
         | ConnectError::TooManyAuthFailures { .. }
         | ConnectError::AgentSignTimedOut { .. }
@@ -330,6 +334,21 @@ mod tests {
             problem: crate::certificate::FileProblem::NotFound,
         };
         assert_eq!(outcome(&error, None, false), Outcome::Auth);
+    }
+
+    #[test]
+    fn a_plain_disconnect_for_too_many_failures_is_a_sign_in_that_cannot_go_on() {
+        let said = |message: &str| ConnectError::AuthDisconnected {
+            server_message: Some(message.to_owned()),
+        };
+        assert_eq!(
+            outcome(&said("Too many authentication failures"), None, false),
+            Outcome::Auth
+        );
+        assert_eq!(
+            outcome(&said("Connection closed by the administrator"), None, false),
+            Outcome::Unavailable
+        );
     }
 
     #[test]

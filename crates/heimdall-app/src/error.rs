@@ -473,10 +473,10 @@ pub enum NetworkFailure {
     Other,
 }
 
-/// Windows' "no such host is known" and "no data record of the requested type".
 /// Agent identities said offered by a server's disconnect alone: the engine names none.
 const NO_AGENT_KEYS: usize = 0;
 
+/// Windows' "no such host is known" and "no data record of the requested type".
 const WINDOWS_NAME_NOT_FOUND: [i32; 2] = [11001, 11004];
 
 /// How the standard library begins the error of a name that could not be resolved.
