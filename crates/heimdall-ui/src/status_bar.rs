@@ -1405,13 +1405,38 @@ mod tests {
             0,
         );
         for part in [
-            "not enforced in this session",
+            "may not be enforced in this session",
             "boom",
             "lines 1, 2",
             "exists but cannot be read",
             "/home/ops/.ssh/known_hosts",
         ] {
             assert!(said.contains(part), "{part}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_failed_save_and_an_unusable_file_of_rules_each_have_their_words() {
+        for (failure, words) in [
+            (
+                MergeFailure::NotWritten("disk full".to_owned()),
+                "could not be saved: disk full",
+            ),
+            (
+                MergeFailure::Unusable("line 3".to_owned()),
+                "no SSH connection is made until it is fixed: line 3",
+            ),
+        ] {
+            let report = MergeReport {
+                failure: Some(failure),
+                ..MergeReport::default()
+            };
+            let said = status_text(
+                &SessionStatus::Ready,
+                Some(&Notice::Revocations(Box::new(report))),
+                0,
+            );
+            assert!(said.contains(words), "{words}: {said}");
         }
     }
 }

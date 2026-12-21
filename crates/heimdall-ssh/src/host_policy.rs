@@ -37,7 +37,7 @@
 //! an algorithm this client never negotiates (DSA, one it does not know) is the one exception:
 //! its rule can never apply, so it is kept as it is, counted and ignored.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -75,7 +75,7 @@ fn held() -> MutexGuard<'static, BTreeMap<PathBuf, Vec<Rule>>> {
 }
 
 /// What a rule does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RuleKind {
     /// The key is refused for the servers the patterns name, wherever it comes from.
     Revoked,
@@ -396,14 +396,21 @@ impl HostPolicy {
     pub fn read(&self) -> Result<PolicySnapshot, KnownHostsError> {
         let mut snapshot = self.read_file()?;
         if let Some(rules) = held().get(&self.path) {
-            for rule in rules {
-                if !snapshot
+            let missing: Vec<_> = {
+                // A set, as this runs at each dial and both may be long.
+                let known: HashSet<_> = snapshot
                     .rules()
-                    .any(|known| known.is(rule.kind, &rule.field, &rule.fingerprint))
-                {
-                    snapshot.lines.push(Line::Rule(Box::new(rule.clone())));
-                }
-            }
+                    .map(|rule| (rule.kind, rule.field.as_str(), rule.fingerprint))
+                    .collect();
+                rules
+                    .iter()
+                    .filter(|rule| {
+                        !known.contains(&(rule.kind, rule.field.as_str(), rule.fingerprint))
+                    })
+                    .map(|rule| Line::Rule(Box::new(rule.clone())))
+                    .collect()
+            };
+            snapshot.lines.extend(missing);
         }
         Ok(snapshot)
     }
@@ -608,9 +615,18 @@ impl HostPolicy {
 /// The end of the key type names of host and user certificates.
 const CERTIFICATE_SUFFIX: &str = "-cert-v01@openssh.com";
 
-/// The RSA signature names OpenSSH reads as the key type `ssh-rsa`, with that type
-/// (`sshkey.c`, `sshkey_type_from_name` as `sshkey_read` uses it).
-const RSA_NAMES: [(&str, &str); 4] = [
+/// The signature names OpenSSH reads as a key type, with that type (`sshkey.c`,
+/// `peek_type_nid` as `sshkey_read` uses it): the RSA ones and the `WebAuthn` ones of
+/// `sk-ecdsa`. Its `nistp384` ones are of a key type the library does not read.
+const SIGNATURE_NAMES: [(&str, &str); 6] = [
+    (
+        "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+        "sk-ecdsa-sha2-nistp256@openssh.com",
+    ),
+    (
+        "webauthn-sk-ecdsa-sha2-nistp256-cert-v01@openssh.com",
+        "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com",
+    ),
     ("rsa-sha2-256", "ssh-rsa"),
     ("rsa-sha2-512", "ssh-rsa"),
     (
@@ -631,8 +647,10 @@ const RSA_NAMES: [(&str, &str); 4] = [
 ///   (`match.c`, `match_pattern_list`): dropped. A negation that has a pattern is never
 ///   dropped.
 /// - Only a field that starts with `|` is a hashed name (`hostfile.c`,
-///   `match_maybe_hashed`); a later element starting with `|` matches no name: dropped.
-/// - The names of [`RSA_NAMES`] are read as `ssh-rsa`, and checked against the key as such.
+///   `match_maybe_hashed`); a later element starting with `|`, negated or not, matches no
+///   name: dropped.
+/// - The names of [`SIGNATURE_NAMES`] are read as their key type, and checked against the
+///   key as such.
 fn as_openssh_reads(line: &str) -> Option<String> {
     let mut fields = line.split_whitespace();
     let (marker, field, name) = (fields.next()?, fields.next()?, fields.next()?);
@@ -641,14 +659,17 @@ fn as_openssh_reads(line: &str) -> Option<String> {
     } else {
         field
             .split(',')
-            .filter(|element| !(element.is_empty() || *element == "!" || element.starts_with('|')))
+            .filter(|element| {
+                let pattern = element.strip_prefix('!').unwrap_or(element);
+                !(pattern.is_empty() || pattern.starts_with('|'))
+            })
             .collect::<Vec<_>>()
             .join(",")
     };
     if field.is_empty() {
         return None;
     }
-    let name = RSA_NAMES
+    let name = SIGNATURE_NAMES
         .iter()
         .find(|(written, _)| *written == name)
         .map_or(name, |(_, read)| read);
@@ -1344,6 +1365,7 @@ mod tests {
             "web.lab,!",
             // `hostfile.c`, `match_maybe_hashed`: only a field starting with `|` is a hash.
             "web.lab,|1|x|y",
+            "web.lab,!|1|x|y",
         ] {
             assert!(
                 revokes(&format!("@revoked {field} {ed}"), "web.lab", &key(ED25519)),
@@ -1436,5 +1458,48 @@ mod tests {
             UnreadRevocations::of("@bogus x\n"),
             UnreadRevocations::default()
         );
+    }
+
+    #[test]
+    fn a_webauthn_name_is_read_as_the_sk_ecdsa_key_type() {
+        use russh::keys::PrivateKey;
+        use russh::keys::ssh_key::certificate::{Builder, CertType};
+
+        const SK: &str = "sk-ecdsa-sha2-nistp256@openssh.com";
+        let string = |bytes: &[u8]| {
+            let length = u32::try_from(bytes.len()).expect("short");
+            [&length.to_be_bytes()[..], bytes].concat()
+        };
+        // The point of an ECDSA key, given an application: a security key's blob.
+        let ecdsa = include_str!("../tests/fixtures/hostkeys/host-ecdsa.pub");
+        let written = ecdsa.split_whitespace().nth(1).expect("blob");
+        let written = BASE64.decode(written.as_bytes()).expect("base64");
+        let point = &written[string(b"ecdsa-sha2-nistp256").len()..];
+        let blob = [string(SK.as_bytes()), point.to_vec(), string(b"ssh:")].concat();
+        let blob = BASE64.encode(&blob);
+        let subject = key(&format!("{SK} {blob}"));
+        let line = format!("@revoked web.lab webauthn-{SK} {blob}");
+        assert!(revokes(&line, "web.lab", &subject));
+
+        let authority = PrivateKey::from_openssh(include_str!(
+            "../tests/fixtures/hostkeys/host-ed25519-other"
+        ))
+        .expect("authority");
+        let mut builder = Builder::new([7; 16], subject.key_data().clone(), 0, 1).expect("builder");
+        builder.cert_type(CertType::Host).expect("type");
+        builder.all_principals_valid().expect("principals");
+        let certificate = builder.sign(&authority).expect("signed");
+        let blob = BASE64.encode(&certificate.to_bytes().expect("bytes"));
+        let line =
+            format!("@revoked web.lab webauthn-sk-ecdsa-sha2-nistp256-cert-v01@openssh.com {blob}");
+        assert!(revokes(&line, "web.lab", &subject));
+    }
+
+    #[test]
+    fn a_rule_held_and_written_is_read_once() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        merged(&policy, &users_file());
+        assert_eq!(policy.read().expect("read").rules().count(), 2);
     }
 }

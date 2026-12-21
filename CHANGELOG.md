@@ -67,7 +67,7 @@ work can be followed. It is not usable yet and no official release is published.
   the exit. A copy that hangs does not keep the process alive. The plain-key import skips the
   keys the same file revokes. Revocations stay enforced in the run even when the rules file
   cannot be written, and the `@revoked` lines are read as OpenSSH reads their pattern lists and
-  RSA signature names. One startup notice says what was not saved or not applied, with the
+  RSA and WebAuthn signature names. One startup notice says what was not saved or not applied, with the
   first line numbers, or that the rules file is unusable and connections are refused, or that
   the user's file exists and cannot be read. The unknown-key question and the host key errors
   now say why no host certificate was trusted (English, French, Spanish).

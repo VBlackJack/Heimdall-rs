@@ -166,7 +166,8 @@ pub struct MergeReport {
     pub failure: Option<MergeFailure>,
     /// The `@revoked` lines that could not be read.
     pub unread: UnreadRevocations,
-    /// The file is there and could not be read: none of its revocations is applied.
+    /// The file is there and could not be read: what was added to it since it was last read
+    /// is not applied.
     pub source_unreadable: bool,
 }
 
