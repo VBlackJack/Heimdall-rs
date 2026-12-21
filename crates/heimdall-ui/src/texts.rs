@@ -479,10 +479,6 @@ fn key_problem(problem: &KeyProblem, path: &str) -> String {
 
 /// What the connecting card says while a security key waits for a touch, to sign in to
 /// `host` on `port`.
-///
-/// Only tests call it until the connecting card shows the notice: the module is private, and
-/// an unused function is refused.
-#[cfg(test)]
 #[must_use]
 pub fn security_key_touch(host: &str, port: u16) -> String {
     fl!(

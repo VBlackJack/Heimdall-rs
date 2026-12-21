@@ -31,8 +31,8 @@ use heimdall_ssh::RemoteForward;
 use heimdall_ssh::socks::{self, Proxy};
 use heimdall_ssh::{
     ConnectError, ConnectOptions, Connection, KeyboardInteractiveQuestion, PassphraseQuestion,
-    PasswordQuestion, Prompter, Routed, Secret, SessionEvent, ShellSession, UsernameQuestion,
-    X11Display, establish_via, establish_via_keeping_gateway, fingerprint,
+    PasswordQuestion, Prompter, Routed, Secret, SecurityKeyTouch, SessionEvent, ShellSession,
+    UsernameQuestion, X11Display, establish_via, establish_via_keeping_gateway, fingerprint,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
@@ -171,6 +171,13 @@ impl Prompter for ChannelPrompter {
             Answer::Secrets(secrets) => Some(secrets),
             Answer::Text(_) | Answer::Secret(_) => None,
         }
+    }
+
+    fn security_key_touch(&self, touch: Option<SecurityKeyTouch>) {
+        // Never waits: a full queue drops a notice, never delays the signature.
+        let _ = self
+            .events
+            .try_send(ConnectionEvent::SecurityKeyTouch(touch));
     }
 }
 
