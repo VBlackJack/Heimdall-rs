@@ -276,6 +276,7 @@ fn ui_error(error: VncError) -> UiError {
         VncError::Rfb(RfbError::AuthenticationFailed(_)) => UiError::AuthenticationFailed {
             tried: vec![AuthMethod::Password],
             agent_keys: None,
+            certificates: Vec::new(),
         },
         VncError::Rfb(RfbError::NoAcceptableSecurity(offered)) => UiError::VncSecurityRefused {
             offered: codes(offered.into_iter().map(u32::from)),

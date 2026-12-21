@@ -933,6 +933,7 @@ fn a_refusal_stops_the_reconnection_at_once_but_a_network_failure_does_not() {
         UiError::AuthenticationFailed {
             tried: Vec::new(),
             agent_keys: None,
+            certificates: Vec::new(),
         },
         // The server hung up while signing in: each try would offer the keys again.
         UiError::AuthDisconnected {

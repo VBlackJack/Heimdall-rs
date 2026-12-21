@@ -6933,3 +6933,33 @@ ui-tool-cmdlib-runbooks-run-err-values = This step cannot be sent: { $reason }
 ui-tool-cmdlib-runbooks-run-target-gone = The terminal this run was started for is no longer open. Pick a terminal above to go on, or stop the run.
 ui-tool-cmdlib-runbooks-run-session-changed = The session of the library changed during this run. The values asked at the start still hold the first session's host and user. Pick a terminal above to go on, or stop the run.
 ui-tool-cmdlib-runbooks-run-pick-terminal = No terminal was open when this run started. Pick a terminal above to go on, or stop the run.
+
+## The SSH user certificate of a profile or a gateway: its field, its chip, and what is told of it.
+ui-profile-field-certificate = SSH certificate
+ui-profile-certificate-hint = If empty, the <key>-cert.pub file next to the key is used, then a certificate held by an SSH agent.
+ui-profile-certificate-needs-key = A certificate is used only together with a key file.
+ui-gateway-field-certificate = Certificate Path
+ui-profile-browse-certificate-title = Select SSH Certificate
+ui-profile-browse-certificate-pub = Certificate files
+ui-profile-browse-certificate-all = All files
+ui-ssh-certificate-date = { $date } UTC
+ui-ssh-certificate-valid = SSH user certificate valid until { $date }.
+ui-ssh-certificate-no-expiry = SSH user certificate with no expiry.
+ui-ssh-certificate-expiring-soon = { $days ->
+    [one] SSH user certificate expires in { $days } day.
+   *[other] SSH user certificate expires in { $days } days.
+}
+ui-ssh-certificate-expired = SSH user certificate expired on { $date }: it is not offered.
+ui-ssh-certificate-not-yet-valid = SSH user certificate is not valid before { $date }: it is not offered.
+ui-ssh-certificate-key-mismatch = SSH user certificate is for another key: it is not offered.
+ui-ssh-certificate-host = This SSH certificate is a host certificate: servers do not accept it to log a user in.
+ui-ssh-certificate-principal = SSH user certificate does not name the account { $user }: the server may refuse it.
+ui-ssh-certificate-gateway = Gateway { $gateway }: { $text }
+ui-ssh-certificate-file-not-absolute = The certificate path must be absolute.
+ui-ssh-certificate-file-not-found = The certificate file was not found.
+ui-ssh-certificate-file-not-regular-file = The certificate path is not a regular file.
+ui-ssh-certificate-file-unreadable = The certificate file cannot be read.
+ui-ssh-certificate-file-too-large = The certificate file is too large to be a certificate.
+ui-ssh-certificate-file-not-a-certificate = The file is not an OpenSSH user certificate.
+ui-ssh-certificate-file-key-mismatch = The certificate is for another key than the key file.
+ui-error-auth-with-certificates = { $refused } { $certificates }

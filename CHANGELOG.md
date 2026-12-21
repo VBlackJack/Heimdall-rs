@@ -25,6 +25,9 @@ work can be followed. It is not usable yet and no official release is published.
   `sshCertificatePath` and OpenSSH's `CertificateFile`); a file that is missing, not a
   certificate or for another key stops the connection before any certificate is offered. A
   version that predates the field drops it when it saves the profile.
+  The profile form and the gateway dialog edit the path and show a chip saying what the
+  certificate is worth; a certificate about to expire or not offered is told after a
+  connection, and with the principals it does not name after a refused sign-in.
 - SFTP: a Files tab, local and remote panes, transfers and edits.
 - Copy output, secrets masked (Ctrl+Shift+M, the tab menu): the session text is masked by
   rule, reviewed in a preview and copied only on Copy. Best effort: the preview has to be read

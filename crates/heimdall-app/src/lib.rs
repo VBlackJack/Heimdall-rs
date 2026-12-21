@@ -22,6 +22,7 @@
 //! calling `update`.
 
 mod app;
+pub mod certificate_notice;
 mod certificate_pins;
 pub mod citrix;
 pub mod citrix_session;

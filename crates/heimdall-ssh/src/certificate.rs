@@ -61,10 +61,10 @@ const BYTE_ORDER_MARK: char = '\u{feff}';
 const CERTIFICATE_SUFFIX: &str = "-cert.pub";
 
 /// Seconds in a day.
-const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
+pub const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
 /// A certificate with this many days left, or fewer, is reported as expiring soon.
-const EXPIRING_SOON_DAYS: u64 = 7;
+pub const EXPIRING_SOON_DAYS: u64 = 7;
 
 /// What a certificate is worth for logging in as a user with a given key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

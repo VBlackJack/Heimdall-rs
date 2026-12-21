@@ -333,6 +333,9 @@ pub enum UiError {
         /// How many keys the SSH agents offered, said when a gateway refused, as the C#
         /// does; `None` otherwise, or when no agent was used.
         agent_keys: Option<usize>,
+        /// What is found of the SSH user certificates of the route, as a hint of why: empty
+        /// when none is in use or nothing is amiss.
+        certificates: Vec<crate::certificate_notice::CertificateNote>,
     },
     /// The server closed the connection.
     Disconnected {
@@ -569,6 +572,7 @@ impl From<ConnectError> for UiError {
             } => Self::AuthenticationFailed {
                 tried,
                 agent_keys: agent_keys.filter(|_| gateway),
+                certificates: Vec::new(),
             },
             ConnectError::Disconnected { server_message } => Self::Disconnected { server_message },
             ConnectError::AuthDisconnected { server_message } => {
@@ -619,6 +623,7 @@ mod tests {
             UiError::AuthenticationFailed {
                 tried: Vec::new(),
                 agent_keys: Some(2),
+                certificates: Vec::new(),
             }
         );
         assert_eq!(
@@ -626,6 +631,7 @@ mod tests {
             UiError::AuthenticationFailed {
                 tried: Vec::new(),
                 agent_keys: None,
+                certificates: Vec::new(),
             }
         );
     }

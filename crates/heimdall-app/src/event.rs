@@ -182,6 +182,9 @@ pub enum ConnectionEvent {
     /// The shell's profile forwards X11 and no X server could be found or started: the
     /// shell opens without X11 forwarding.
     X11ServerNotFound,
+    /// The connection opened, and a certificate of its route is about to expire or was not
+    /// offered: the notice to tell.
+    CertificateNotes(Vec<crate::certificate_notice::CertificateNote>),
     /// The files copied on this side were not offered to the RDP server.
     RdpFilesRefused(CopyRefusal),
     /// The RDP server's clipboard holds files to save here, or no longer.
@@ -325,6 +328,8 @@ impl fmt::Debug for ConnectionEvent {
             Self::RemoteImage(image) => write!(f, "RemoteImage({})", image.len()),
             Self::SshConnection(_) => f.write_str("SshConnection"),
             Self::X11ServerNotFound => f.write_str("X11ServerNotFound"),
+            // Names no path, no account and no gateway.
+            Self::CertificateNotes(notes) => write!(f, "CertificateNotes({})", notes.len()),
             Self::RdpFilesRefused(refusal) => write!(f, "RdpFilesRefused({refusal:?})"),
             Self::RdpRemoteFiles(available) => write!(f, "RdpRemoteFiles({available})"),
             Self::RdpSaveProgress { saved, total } => {
