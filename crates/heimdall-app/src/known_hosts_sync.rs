@@ -25,13 +25,13 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use heimdall_ssh::KnownHostsError;
 use heimdall_ssh::known_hosts_import::{
     self, HostKeyDiagnostic, HostKeyNote, HostKeysSynced, MAX_FILE_BYTES, Malformed,
 };
-use heimdall_ssh::{GateRelease, HostPolicy, KnownHosts, RevocationMerge};
+use heimdall_ssh::{GateRelease, HostPolicy, KnownHosts, RevocationMerge, UnreadRevocations};
 
 use crate::text_codec;
 
@@ -86,12 +86,17 @@ pub fn read_source(path: &Path) -> Result<Option<String>, SourceProblem> {
 /// read: said in the log, prefixed with `what`, and never an error, so that a file that is
 /// missing or unreadable blocks nothing.
 fn text_or_nothing(source: &Path, what: &str) -> String {
+    source_text(source, what).0
+}
+
+/// [`text_or_nothing`], and whether the file is there and could not be read.
+fn source_text(source: &Path, what: &str) -> (String, bool) {
     let shown = source.display();
     match read_source(source) {
-        Ok(Some(text)) => text,
+        Ok(Some(text)) => (text, false),
         Ok(None) => {
             log::info!("{what}: '{shown}' does not exist");
-            String::new()
+            (String::new(), false)
         }
         Err(problem) => {
             match problem {
@@ -108,7 +113,7 @@ fn text_or_nothing(source: &Path, what: &str) -> String {
                     log::warn!("{what} skipped: decoding error in '{shown}'");
                 }
             }
-            String::new()
+            (String::new(), true)
         }
     }
 }
@@ -150,21 +155,46 @@ impl MergeFailure {
     }
 }
 
+/// What the startup merge of the user's revocations has to tell, all of it at once.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MergeReport {
+    /// The user's `known_hosts`.
+    pub source: PathBuf,
+    /// Why the rules could not be written or used.
+    pub failure: Option<MergeFailure>,
+    /// The `@revoked` lines that could not be read.
+    pub unread: UnreadRevocations,
+    /// The file is there and could not be read: none of its revocations is applied.
+    pub source_unreadable: bool,
+}
+
+impl MergeReport {
+    /// Whether there is nothing to tell.
+    #[must_use]
+    pub fn is_quiet(&self) -> bool {
+        self.failure.is_none() && self.unread.count == 0 && !self.source_unreadable
+    }
+}
+
 /// [`merge_revocations`] as the startup runs it: the connections waiting at `release`'s gate
 /// go on once it ended, however it ended, and never before.
-///
-/// # Errors
-///
-/// [`MergeFailure`] when the revocations could not be applied.
+#[must_use]
 pub fn merge_revocations_releasing(
     source: &Path,
     store: &Path,
     release: GateRelease,
-) -> Result<(), MergeFailure> {
+) -> MergeReport {
     releasing(release, || {
-        merge_revocations(source, store)
-            .map(|_| ())
-            .map_err(|error| MergeFailure::of(&error))
+        let (text, source_unreadable) = source_text(source, "known_hosts revocations merge");
+        let failure = merge_text(&text, store)
+            .err()
+            .map(|error| MergeFailure::of(&error));
+        MergeReport {
+            source: source.to_owned(),
+            failure,
+            unread: UnreadRevocations::of(&text),
+            source_unreadable,
+        }
     })
 }
 
@@ -186,16 +216,33 @@ fn releasing<T>(release: GateRelease, work: impl FnOnce() -> T) -> T {
 /// [`KnownHostsError`] when the rules file cannot be read, is corrupt, or cannot be written:
 /// the revocations of `source` are then held in memory only, for this run.
 pub fn merge_revocations(source: &Path, store: &Path) -> Result<RevocationMerge, KnownHostsError> {
-    let text = text_or_nothing(source, "known_hosts revocations merge");
-    let done = HostPolicy::beside(store).merge_revoked(&text);
+    merge_text(
+        &text_or_nothing(source, "known_hosts revocations merge"),
+        store,
+    )
+}
+
+/// [`merge_revocations`], the text of the user's file read.
+fn merge_text(text: &str, store: &Path) -> Result<RevocationMerge, KnownHostsError> {
+    let unread = UnreadRevocations::of(text);
+    if unread.count > 0 {
+        log::warn!(
+            "known_hosts revocations: {} @revoked line(s) could not be read and are not \
+             applied, first at lines {:?}",
+            unread.count,
+            unread.lines
+        );
+    }
+    let done = HostPolicy::beside(store).merge_revoked(text);
     match &done {
         Ok(merged) => log::info!(
             "known_hosts revocations merged: added={}, already={}, inert={}, refused={}, \
-             cert-authority lines not trusted={}",
+             ignored={}, cert-authority lines not trusted={}",
             merged.added,
             merged.already,
             merged.inert,
             merged.refused,
+            merged.ignored,
             merged.authorities
         ),
         Err(error) => {

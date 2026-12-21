@@ -19,6 +19,7 @@
 //! tunnels' and broadcast input's buttons, then how many sessions and tunnels there are.
 
 use heimdall_app::files::DragOutFailure;
+use heimdall_app::known_hosts_sync::{MergeFailure, MergeReport};
 use heimdall_app::windows_hello::HelloRefusal;
 use heimdall_app::{Announced, Announcement, Notice, SessionStatus, server_text};
 use heimdall_core::settings::BroadcastScope;
@@ -621,16 +622,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
                     detail = detail.as_str()
                 )
             }
-            Notice::RevocationsNotSaved(detail) => {
-                fl!("ui-status-revocations-not-saved", detail = detail.as_str())
-            }
-            Notice::RevocationsNotMerged(detail) => {
-                fl!("ui-status-revocations-not-merged", detail = detail.as_str())
-            }
-            Notice::RevocationsPolicyUnusable(detail) => fl!(
-                "ui-status-revocations-policy-unusable",
-                detail = detail.as_str()
-            ),
+            Notice::Revocations(report) => revocations_text(report),
             Notice::SplitMaxPanesReached(max) => fl!("ui-split-max-panes-reached", max = (*max)),
             Notice::DetachSplitRefused => fl!("ui-status-detach-split-refused"),
             Notice::ScreenshotCopied => fl!("ui-status-screenshot-copied"),
@@ -831,6 +823,49 @@ pub fn count_text(shown: usize, total: usize, filtering: bool) -> String {
     } else {
         fl!("ui-status-sessions", count = total)
     }
+}
+
+/// Everything the startup merge of the revocations has to tell, one sentence after the
+/// other, so that no part hides another.
+fn revocations_text(report: &MergeReport) -> String {
+    let path = report.source.display().to_string();
+    let mut parts = Vec::new();
+    match &report.failure {
+        Some(MergeFailure::Unusable(detail)) => parts.push(fl!(
+            "ui-status-revocations-policy-unusable",
+            detail = detail.as_str()
+        )),
+        Some(MergeFailure::NotWritten(detail)) => parts.push(fl!(
+            "ui-status-revocations-not-saved",
+            detail = detail.as_str()
+        )),
+        Some(MergeFailure::Panicked(detail)) => parts.push(fl!(
+            "ui-status-revocations-not-merged",
+            detail = detail.as_str()
+        )),
+        None => {}
+    }
+    if report.unread.count > 0 {
+        let lines: Vec<String> = report
+            .unread
+            .lines
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        parts.push(fl!(
+            "ui-status-revocations-lines",
+            count = report.unread.count,
+            path = path.as_str(),
+            lines = lines.join(", ")
+        ));
+    }
+    if report.source_unreadable {
+        parts.push(fl!(
+            "ui-status-revocations-source-unreadable",
+            path = path.as_str()
+        ));
+    }
+    parts.join(" ")
 }
 
 /// A button of the bar's right, a pill as the C#'s: `icon` in `tint` before `label`, its
@@ -1353,5 +1388,29 @@ mod tests {
         );
         assert_eq!(count_text(1, 3, true), "1 of 3 sessions");
         assert_eq!(count_text(0, 1, true), "0 of 1 session");
+    }
+
+    #[test]
+    fn the_startup_merge_says_every_part_and_that_a_panic_is_not_enforced() {
+        let report = MergeReport {
+            source: "/home/ops/.ssh/known_hosts".into(),
+            failure: Some(MergeFailure::Panicked("boom".to_owned())),
+            unread: heimdall_ssh::UnreadRevocations::of("@revoked x\n@revoked y\n"),
+            source_unreadable: true,
+        };
+        let said = status_text(
+            &SessionStatus::Ready,
+            Some(&Notice::Revocations(Box::new(report))),
+            0,
+        );
+        for part in [
+            "not enforced in this session",
+            "boom",
+            "lines 1, 2",
+            "exists but cannot be read",
+            "/home/ops/.ssh/known_hosts",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
     }
 }

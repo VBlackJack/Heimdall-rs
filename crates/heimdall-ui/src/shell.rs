@@ -5623,12 +5623,14 @@ impl Shell {
                     )
                 })
                 .await;
-                let done = merged.unwrap_or_else(|error| {
-                    Err(heimdall_app::known_hosts_sync::MergeFailure::Panicked(
-                        error.to_string(),
-                    ))
-                });
-                Message::App(AppMessage::RevocationsMerged(done))
+                let report =
+                    merged.unwrap_or_else(|error| heimdall_app::known_hosts_sync::MergeReport {
+                        failure: Some(heimdall_app::known_hosts_sync::MergeFailure::Panicked(
+                            error.to_string(),
+                        )),
+                        ..Default::default()
+                    });
+                Message::App(AppMessage::RevocationsMerged(Box::new(report)))
             }),
             Effect::FindLegacyInstallation(start) => Task::future(async move {
                 // Folders walked and files read: off the UI thread.

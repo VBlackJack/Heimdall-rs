@@ -247,9 +247,16 @@ impl PolicySnapshot {
     /// rules, each line checked as a line of the rules file is; and what was left out of it.
     /// `added` and `already` are left at zero.
     pub(crate) fn of_revocations(text: &str) -> (Self, RevocationMerge) {
+        let (snapshot, counts, _) = Self::scan_revocations(text);
+        (snapshot, counts)
+    }
+
+    /// [`Self::of_revocations`], with where the `@revoked` lines not read are.
+    fn scan_revocations(text: &str) -> (Self, RevocationMerge, UnreadRevocations) {
         let mut snapshot = Self::default();
         let mut counts = RevocationMerge::default();
-        for raw in text.lines() {
+        let mut unread = UnreadRevocations::default();
+        for (index, raw) in text.lines().enumerate() {
             let line = raw.trim();
             let Some(marker) = line.split_whitespace().next() else {
                 continue;
@@ -257,15 +264,16 @@ impl PolicySnapshot {
             if !marker.starts_with('@') {
                 continue;
             }
-            if raw.len() > MAX_LINE {
-                counts.refused += 1;
-                continue;
-            }
             match RuleKind::of(marker) {
-                Some(RuleKind::CertAuthority) => counts.authorities += 1,
                 Some(RuleKind::Revoked) => {
-                    match as_openssh_reads(line).as_deref().and_then(parse_line) {
-                        // A fingerprint instead of a key is not OpenSSH's: not read from there.
+                    let parsed = (raw.len() <= MAX_LINE)
+                        .then(|| as_openssh_reads(line))
+                        .flatten()
+                        .as_deref()
+                        .and_then(parse_line);
+                    match parsed {
+                        // A fingerprint instead of a key is not OpenSSH's: not read from
+                        // there.
                         Some(Line::Rule(rule)) if rule.key.is_some() => {
                             snapshot.lines.push(Line::Rule(rule));
                         }
@@ -273,13 +281,17 @@ impl PolicySnapshot {
                             snapshot.lines.push(Line::Inert(line.to_owned()));
                             counts.inert += 1;
                         }
-                        Some(Line::Rule(_) | Line::Plain(_)) | None => counts.refused += 1,
+                        Some(Line::Rule(_) | Line::Plain(_)) | None => {
+                            counts.refused += 1;
+                            unread.note(index + 1);
+                        }
                     }
                 }
-                None => counts.refused += 1,
+                Some(RuleKind::CertAuthority) if raw.len() <= MAX_LINE => counts.authorities += 1,
+                Some(RuleKind::CertAuthority) | None => counts.ignored += 1,
             }
         }
-        (snapshot, counts)
+        (snapshot, counts, unread)
     }
 
     fn rules(&self) -> impl Iterator<Item = &Rule> {
@@ -302,6 +314,34 @@ impl PolicySnapshot {
     }
 }
 
+/// How many line numbers [`UnreadRevocations`] keeps, the first ones.
+pub const UNREAD_LINES_KEPT: usize = 5;
+
+/// The `@revoked` lines of a user's `known_hosts` that could not be read: what they revoke is
+/// not refused here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnreadRevocations {
+    /// How many.
+    pub count: usize,
+    /// The numbers of the first [`UNREAD_LINES_KEPT`] of them, counted from 1.
+    pub lines: Vec<usize>,
+}
+
+impl UnreadRevocations {
+    /// Those of `text`, the whole file.
+    #[must_use]
+    pub fn of(text: &str) -> Self {
+        PolicySnapshot::scan_revocations(text).2
+    }
+
+    fn note(&mut self, line: usize) {
+        self.count += 1;
+        if self.lines.len() < UNREAD_LINES_KEPT {
+            self.lines.push(line);
+        }
+    }
+}
+
 /// What copying the `@revoked` lines of another `known_hosts` file into the rules did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RevocationMerge {
@@ -312,9 +352,11 @@ pub struct RevocationMerge {
     /// Revocations of a key type never negotiated: they can never apply, so they are left
     /// out.
     pub inert: usize,
-    /// `@revoked` lines, or lines of an unknown marker, that are not structurally sound:
-    /// never written.
+    /// `@revoked` lines that are not structurally sound: never written, so not enforced.
     pub refused: usize,
+    /// Lines of an unknown marker, and `@cert-authority` lines longer than a line may be:
+    /// they revoke nothing, and are only said in the log.
+    pub ignored: usize,
     /// `@cert-authority` lines: counted, never trusted nor written. Only a person's consent
     /// makes an authority trusted.
     pub authorities: usize,
@@ -1062,7 +1104,7 @@ mod tests {
             key = key_text(ED25519),
         );
         let done = merged(&policy, &text);
-        assert_eq!(done.refused, 5, "{done:?}");
+        assert_eq!((done.refused, done.ignored), (4, 1), "{done:?}");
         assert_eq!(done.added, 0);
         assert!(!policy.path().exists(), "nothing written");
     }
@@ -1375,5 +1417,24 @@ mod tests {
         let blob = ed.split_once(' ').expect("type and blob").1;
         let done = merged(&policy, &format!("@revoked web.lab rsa-sha2-512 {blob}"));
         assert_eq!((done.added, done.refused), (0, 1));
+    }
+
+    #[test]
+    fn the_revoked_lines_not_read_are_counted_with_their_first_line_numbers() {
+        let ed = key_text(ED25519);
+        let text = format!(
+            "# mine\n@revoked web.lab {ed}\n@bogus web.lab {ed}\n{}@cert-authority *.lab {}\n",
+            "@revoked web.lab\n".repeat(UNREAD_LINES_KEPT + 2),
+            "a".repeat(MAX_LINE)
+        );
+        let unread = UnreadRevocations::of(&text);
+        assert_eq!(unread.count, UNREAD_LINES_KEPT + 2);
+        assert_eq!(unread.lines, [4, 5, 6, 7, 8]);
+        let long = format!("@revoked web.lab {ed} {}\n", "c".repeat(MAX_LINE));
+        assert_eq!(UnreadRevocations::of(&long).lines, [1]);
+        assert_eq!(
+            UnreadRevocations::of("@bogus x\n"),
+            UnreadRevocations::default()
+        );
     }
 }

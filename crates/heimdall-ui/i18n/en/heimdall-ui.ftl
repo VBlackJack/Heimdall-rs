@@ -2459,6 +2459,11 @@ ui-status-known-hosts-export-skipped = { $count ->
    *[other] { $count } entries skipped (no public key captured - reconnect to enable export).
 }
 ui-status-known-hosts-export-failed = known_hosts export failed: { $detail }
+ui-status-revocations-lines = { $count ->
+        [one] One @revoked line of { $path } could not be read and is not applied: line { $lines }.
+       *[other] { $count } @revoked lines of { $path } could not be read and are not applied, among them lines { $lines }.
+    }
+ui-status-revocations-source-unreadable = { $path } exists but cannot be read, so its revocations are not applied.
 ui-status-revocations-not-saved = The revocations of your OpenSSH known_hosts are enforced for this session, but could not be saved: { $detail }
 ui-status-revocations-not-merged = The revocations of your OpenSSH known_hosts could not be applied, so they are not enforced in this session: { $detail }
 ui-status-revocations-policy-unusable = The trust rules file cannot be used, so no SSH connection is made until it is fixed: { $detail }

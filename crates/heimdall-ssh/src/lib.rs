@@ -76,6 +76,7 @@ pub use host_certificate::CertificateProblem as HostCertificateProblem;
 pub use host_key_details::{HostKeyDetails, HostKeySource, LAST_SEEN_RESOLUTION};
 pub use host_policy::{
     HostPolicy, HostRules, PolicyEntry, PolicySnapshot, RevocationMerge, RuleKind,
+    UNREAD_LINES_KEPT, UnreadRevocations,
 };
 pub use key_file::{KeyFile, KeyFileError, KeyFormat};
 pub use known_hosts::{

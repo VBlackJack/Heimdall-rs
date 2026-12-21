@@ -1024,9 +1024,8 @@ pub enum Message {
     /// Windows Hello answered [`Effect::VerifyWindowsHello`]: the sessions waiting open, or
     /// why they do not.
     WindowsHello(Result<(), crate::windows_hello::HelloRefusal>),
-    /// The startup merge of [`Effect::MergeRevocations`] ended: the reason when the
-    /// revocations of the user's `known_hosts` could not be applied to the trust rules.
-    RevocationsMerged(Result<(), crate::known_hosts_sync::MergeFailure>),
+    /// The startup merge of [`Effect::MergeRevocations`] ended: what it has to tell.
+    RevocationsMerged(Box<crate::known_hosts_sync::MergeReport>),
     /// The Credential Guard check of [`Effect::CheckCredentialGuard`] answered: the embedded
     /// RDP sessions waiting open, or are refused.
     CredentialGuard(crate::credential_guard::Status),
@@ -1335,7 +1334,9 @@ impl fmt::Debug for Message {
                 )
             }
             Self::WindowsHello(answer) => write!(f, "WindowsHello({answer:?})"),
-            Self::RevocationsMerged(done) => write!(f, "RevocationsMerged({})", done.is_ok()),
+            Self::RevocationsMerged(report) => {
+                write!(f, "RevocationsMerged({})", report.is_quiet())
+            }
             Self::CredentialGuard(status) => write!(f, "CredentialGuard({status:?})"),
             Self::LegacyMigration(LegacyMigrationMessage::Found(offer)) => {
                 write!(f, "LegacyMigration(Found({}))", offer.is_some())
@@ -4499,18 +4500,9 @@ impl App {
             Message::CredentialProvider(message) => self.provider_message(message),
             Message::CredentialProvided(answer) => self.provider_answered(*answer),
             Message::WindowsHello(answer) => self.hello_answered(answer),
-            Message::RevocationsMerged(done) => {
-                match done {
-                    Ok(()) => {}
-                    Err(MergeFailure::NotWritten(detail)) => {
-                        self.tell(Notice::RevocationsNotSaved(detail));
-                    }
-                    Err(MergeFailure::Panicked(detail)) => {
-                        self.tell(Notice::RevocationsNotMerged(detail));
-                    }
-                    Err(MergeFailure::Unusable(detail)) => {
-                        self.tell(Notice::RevocationsPolicyUnusable(detail));
-                    }
+            Message::RevocationsMerged(report) => {
+                if !report.is_quiet() {
+                    self.tell(Notice::Revocations(report));
                 }
                 Vec::new()
             }
