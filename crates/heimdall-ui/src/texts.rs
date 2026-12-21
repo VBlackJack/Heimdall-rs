@@ -376,6 +376,14 @@ pub fn error(error: &UiError) -> String {
             recorded = recorded.join(LIST_SEPARATOR)
         ),
         UiError::HostCertificateRefused => fl!("ui-error-host-certificate"),
+        UiError::HostKeyRevoked {
+            target,
+            fingerprint,
+        } => fl!(
+            "ui-error-hostkey-revoked",
+            target = server_text(&target.to_string()),
+            fingerprint = fingerprint.as_str()
+        ),
         UiError::KnownHosts { detail } => fl!("ui-error-known-hosts", detail = server_text(detail)),
         UiError::KeyFile { problem, path } => key_problem(problem, path),
         UiError::CertificateFile { problem, path } => certificate_problem(problem, path),

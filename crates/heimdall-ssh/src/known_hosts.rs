@@ -72,6 +72,33 @@ pub enum KnownHostsError {
         #[source]
         source: io::Error,
     },
+    /// The file of trust rules beside `known_hosts` exists and cannot be read. Every
+    /// connection is refused: no rules would lift every revocation.
+    #[error("{path}: {source}")]
+    PolicyUnreadable {
+        /// File concerned.
+        path: PathBuf,
+        /// Underlying error.
+        #[source]
+        source: io::Error,
+    },
+    /// A line of the file of trust rules is not valid. Every connection is refused.
+    #[error("{path}: line {line} of the trust rules is not valid: edit or remove the file")]
+    PolicyCorrupt {
+        /// File concerned.
+        path: PathBuf,
+        /// The line, counted from 1.
+        line: usize,
+    },
+    /// The trust rules could not be written.
+    #[error("{path}: the trust rules could not be written")]
+    PolicyWriteFailed {
+        /// File concerned.
+        path: PathBuf,
+    },
+    /// The host patterns or the key of a trust rule are not valid.
+    #[error("the trust rule is not valid")]
+    PolicyRuleInvalid,
     /// An entry still names the host after its own lines were removed: a hashed or
     /// wildcard line, which only a person can tell apart from other hosts' entries.
     #[error("{path}: an entry for this host is hashed or shared with others: edit the file")]

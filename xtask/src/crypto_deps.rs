@@ -92,13 +92,27 @@ pub struct Allowed {
 }
 
 /// Every exception, with its reason.
-pub const ALLOWED: [Allowed; 11] = [
+pub const ALLOWED: [Allowed; 13] = [
     Allowed {
         crate_name: "heimdall-rdp",
         dependency: "x509-cert",
         kind: Kind::Normal,
         reason: "parses the server certificate's fields to show them and check its usage; \
                  no cryptographic operation",
+    },
+    Allowed {
+        crate_name: "heimdall-ssh",
+        dependency: "hmac",
+        kind: Kind::Normal,
+        reason: "matches a hashed known_hosts pattern (HMAC-SHA1 of the server name, as ssh-keygen -H \
+                 writes it); it hashes a public name and guards no secret",
+    },
+    Allowed {
+        crate_name: "heimdall-ssh",
+        dependency: "sha1",
+        kind: Kind::Normal,
+        reason: "the digest of the hashed known_hosts pattern format, which OpenSSH fixes to \
+                 HMAC-SHA1; never used to protect or sign anything",
     },
     Allowed {
         crate_name: "heimdall-core",

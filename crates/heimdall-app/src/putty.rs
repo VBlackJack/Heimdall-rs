@@ -362,7 +362,9 @@ pub(crate) fn host_key_probe(
     let target = heimdall_core::profile::display_address(&profile.host, profile.port);
     match probed {
         Ok(key) => HostKeyProbe::Trusted(fingerprint(&key)),
-        Err(ConnectError::UnknownHostKey { host, port, key }) => {
+        Err(ConnectError::UnknownHostKey {
+            host, port, key, ..
+        }) => {
             let fingerprint = fingerprint(&key);
             log::info!("{target} presented an unknown host key {fingerprint}");
             HostKeyProbe::Unknown {

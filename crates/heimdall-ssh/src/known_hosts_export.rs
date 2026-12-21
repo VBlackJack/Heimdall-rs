@@ -24,6 +24,7 @@ use std::path::Path;
 
 use russh::keys::PublicKey;
 
+use crate::host_policy::{HostPolicy, PolicySnapshot};
 use crate::known_hosts::{DEFAULT_SSH_PORT, KnownHosts, KnownHostsError, plain_host};
 use crate::pins::Pins;
 use crate::trust_files::{self, followed};
@@ -40,6 +41,8 @@ pub struct KnownHostsExport {
     pub preserved: usize,
     /// Servers trusted by a fingerprint alone: no key to write.
     pub skipped: usize,
+    /// Keys left out because the trust rules revoke them for their server.
+    pub revoked: usize,
 }
 
 /// One key trusted for a server.
@@ -78,7 +81,7 @@ impl KnownHosts {
     /// every other line stays as it is (comments, marked, hashed or wildcard lines, other
     /// servers, keys of another kind); the servers left are added at the end. The file is
     /// replaced whole, through a file beside it that takes its permissions; a link is
-    /// followed to the file it names. Nothing is written when no key is trusted.
+    /// followed to the file it names. Nothing is written when no key is trusted, unless a line an earlier export wrote holds a key now revoked for every server it names: that line is taken out.
     ///
     /// # Errors
     ///
@@ -87,7 +90,8 @@ impl KnownHosts {
     pub fn export_to(&self, target: &Path) -> Result<KnownHostsExport, KnownHostsError> {
         // The target may be this very file: read and written as every other writer does.
         let _lock = trust_files::lock();
-        let trusted = self.trusted()?;
+        let policy = HostPolicy::beside(self.path()).read()?;
+        let (trusted, withheld) = self.trusted(&policy)?;
         let mut pinned: Vec<(String, u16)> = Pins::beside(self.path())
             .all()?
             .into_iter()
@@ -98,16 +102,24 @@ impl KnownHosts {
         pinned.dedup();
         let mut report = KnownHostsExport {
             skipped: pinned.len(),
+            revoked: withheld.len(),
             ..KnownHostsExport::default()
         };
-        if trusted.is_empty() {
+        if trusted.is_empty() && withheld.is_empty() {
             return Ok(report);
         }
         let target = &followed(target);
         let existing = read(target)?;
+        let mut dropped = false;
         let mut written = vec![false; trusted.len()];
         let mut lines = Vec::new();
         for line in existing.lines() {
+            // A line an earlier export wrote, whose key is revoked for every server it
+            // names, is taken out: a revoked key is not left in the user's file.
+            if names_only_withheld(line, &withheld) {
+                dropped = true;
+                continue;
+            }
             if let Some(servers) = managed_servers(line, &trusted) {
                 for (host, port) in servers {
                     write_keys(&trusted, &mut written, &host, port, &mut lines);
@@ -123,16 +135,25 @@ impl KnownHosts {
             }
         }
         report.written = written.iter().filter(|done| **done).count();
+        if trusted.is_empty() && !dropped {
+            return Ok(report);
+        }
         let mut text = lines.join("\n");
         text.push('\n');
         replace(target, &text)?;
         Ok(report)
     }
 
-    /// The keys trusted, one per server and key, in the order of the file.
-    fn trusted(&self) -> Result<Vec<Trusted>, KnownHostsError> {
+    /// The keys trusted, one per server and key, in the order of the file, and how many were
+    /// left out because `policy` revokes them for their server, as the entries of this
+    /// file: a revoked key is not handed on to another program.
+    fn trusted(
+        &self,
+        policy: &PolicySnapshot,
+    ) -> Result<(Vec<Trusted>, Vec<Trusted>), KnownHostsError> {
         let text = read(self.path())?;
         let mut trusted: Vec<Trusted> = Vec::new();
+        let mut revoked: Vec<Trusted> = Vec::new();
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') || line.starts_with('@') {
@@ -141,10 +162,18 @@ impl KnownHosts {
             let Some((patterns, rest)) = line.split_once(char::is_whitespace) else {
                 continue;
             };
-            let Some(key) = key_text(rest) else {
+            let Some((key, parsed)) = parsed_key(rest) else {
                 continue;
             };
             for (host, port) in patterns.split(',').filter_map(plain_host) {
+                if policy.for_host(&host, port).revoked_key(&parsed).is_some() {
+                    revoked.push(Trusted {
+                        host,
+                        port,
+                        key: key.clone(),
+                    });
+                    continue;
+                }
                 if !trusted
                     .iter()
                     .any(|known| known.names(&host, port) && known.key == key)
@@ -157,15 +186,48 @@ impl KnownHosts {
                 }
             }
         }
-        Ok(trusted)
+        Ok((trusted, revoked))
     }
+}
+
+/// Whether `line` is one this file's own revoked entries wrote: it names plain servers
+/// only, and its key is, for each of them, one revoked for it here. A line naming another
+/// server too, or any other line, is not.
+fn names_only_withheld(line: &str, withheld: &[Trusted]) -> bool {
+    if withheld.is_empty() || line.contains('\r') {
+        return false;
+    }
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('@') {
+        return false;
+    }
+    let Some((patterns, rest)) = trimmed.split_once(char::is_whitespace) else {
+        return false;
+    };
+    let Some(key) = key_text(rest) else {
+        return false;
+    };
+    patterns.split(',').all(|pattern| {
+        plain_host(pattern).is_some_and(|(host, port)| {
+            withheld
+                .iter()
+                .any(|known| known.names(&host, port) && known.key == key)
+        })
+    })
 }
 
 /// The key of a line, after its hosts: its algorithm and base64 when it reads as a key.
 fn key_text(rest: &str) -> Option<String> {
+    parsed_key(rest).map(|(key, _)| key)
+}
+
+/// As [`key_text`], with the key read.
+fn parsed_key(rest: &str) -> Option<(String, PublicKey)> {
     let mut parts = rest.split_whitespace();
     let key = format!("{} {}", parts.next()?, parts.next()?);
-    PublicKey::from_openssh(&key).ok().map(|_| key)
+    PublicKey::from_openssh(&key)
+        .ok()
+        .map(|parsed| (key, parsed))
 }
 
 /// The servers `line` names, when it names only servers trusted here, its key reads and

@@ -159,6 +159,9 @@ pub struct Spec {
     pub certified: Vec<PublicKey>,
     /// What a valid certificate is worth.
     pub certificates: CertificateMode,
+    /// Host certificates it presents to a client that advertises their algorithms, for the
+    /// host keys it holds. `key_algorithms`, when set, must include the families of these.
+    pub host_certificates: Vec<Certificate>,
 }
 
 impl Default for Spec {
@@ -185,6 +188,7 @@ impl Default for Spec {
             trusted_user_ca: None,
             certified: Vec::new(),
             certificates: CertificateMode::Login,
+            host_certificates: Vec::new(),
         }
     }
 }
@@ -448,6 +452,7 @@ pub async fn start(spec: Spec) -> TestServer {
             .map(|name| host_private_key(name))
             .collect(),
         methods: MethodSet::from(spec.methods.as_slice()),
+        certificates: spec.host_certificates.clone(),
         auth_rejection_time: AUTH_REJECTION_TIME,
         auth_rejection_time_initial: Some(Duration::ZERO),
         max_auth_attempts: spec.max_auth_attempts,

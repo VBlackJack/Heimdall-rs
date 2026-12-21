@@ -308,7 +308,18 @@ pub enum UiError {
         recorded: Vec<String>,
     },
     /// The server presented a certificate; not supported.
+    ///
+    /// No longer produced: the engine trusts certificates signed by an authority the user
+    /// named, and judges the others by the key they carry. Kept until the interface lot
+    /// removes it with its text.
     HostCertificateRefused,
+    /// The server's key, or the authority that signed its certificate, is revoked for it.
+    HostKeyRevoked {
+        /// The SSH server concerned: the tab's own, or a gateway on the way.
+        target: ServerAddress,
+        /// SHA-256 fingerprint of the revoked key.
+        fingerprint: String,
+    },
     /// The `known_hosts` file could not be used.
     KnownHosts {
         /// What went wrong, technically.
@@ -572,6 +583,7 @@ impl From<ConnectError> for UiError {
                 port,
                 recorded,
                 offered,
+                ..
             } => Self::HostKeyChanged {
                 target: Some(ServerAddress { host, port }),
                 recorded,
@@ -580,7 +592,14 @@ impl From<ConnectError> for UiError {
             ConnectError::HostKeyAlgorithmMismatch { recorded, .. } => {
                 Self::HostKeyAlgorithmMismatch { recorded }
             }
-            ConnectError::HostCertificateRefused => Self::HostCertificateRefused,
+            ConnectError::HostKeyRevoked {
+                host,
+                port,
+                fingerprint,
+            } => Self::HostKeyRevoked {
+                target: ServerAddress { host, port },
+                fingerprint,
+            },
             ConnectError::KnownHosts(ref source) => source.into(),
             ConnectError::KeyFile(ref source) => source.into(),
             ConnectError::CertificateFile { path, problem } => Self::CertificateFile {
