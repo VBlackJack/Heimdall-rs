@@ -188,6 +188,7 @@ fn confirming_trusts_the_chosen_keys_and_says_what_it_did_as_the_csharp() {
                 conflicts: 1
             },
             warnings: 1,
+            rules: heimdall_ssh::RulesImported::default(),
         }),
         "the short line is a warning; the hashed host is information"
     );

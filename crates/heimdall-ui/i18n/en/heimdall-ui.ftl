@@ -1098,8 +1098,6 @@ ui-hostkeys-note-conflict-store = Conflict with the fingerprint already trusted
 ui-hostkeys-note-conflict-file = Multiple different fingerprints for this host in the source file
 ui-hostkeys-note-revoked = This key is revoked: it cannot be trusted
 ui-hostkeys-diag-hashed = Hashed known_hosts entry is not supported (line { $line }).
-ui-hostkeys-diag-cert-authority = @cert-authority marker is not supported (line { $line }).
-ui-hostkeys-diag-revoked = @revoked marker is not supported (line { $line }).
 ui-hostkeys-diag-pattern = Unsupported host pattern on line { $line }: { $value }
 ui-hostkeys-diag-key-type = Unsupported key type on line { $line }: { $value }
 ui-hostkeys-diag-malformed = Malformed line { $line }: { $value }
@@ -1118,6 +1116,38 @@ ui-hostkeys-empty = No usable entries were found in the selected known_hosts fil
 ui-hostkeys-unreadable = The file could not be read: { $detail }
 ui-hostkeys-too-large = The file is too large to import ({ $size } bytes).
 ui-hostkeys-undecodable = its byte order mark does not match its content
+ui-hostkeys-choose-all = Import all new keys
+ui-hostkeys-rules-title = Trust rules in the file
+ui-hostkeys-rules-intro = A certificate authority is a key that vouches for servers: Heimdall accepts the servers it signed without asking you. None is ticked. Revoked keys are ticked: Heimdall refuses them.
+ui-hostkeys-rules-too-many = This file has more than { $max } trust rules: none of them is offered.
+ui-hostkeys-rules-unread-revoked = { $count ->
+    [one] { $count } @revoked line of this file could not be read: what it revokes is not refused.
+   *[other] { $count } @revoked lines of this file could not be read: what they revoke is not refused.
+}
+ui-hostkeys-rules-unread-authorities = { $count ->
+    [one] { $count } @cert-authority line of this file could not be read and is not offered.
+   *[other] { $count } @cert-authority lines of this file could not be read and are not offered.
+}
+ui-hostkeys-rules-more-revoked = { $count ->
+    [one] and { $count } more revoked key, imported too
+   *[other] and { $count } more revoked keys, imported too
+}
+ui-hostkeys-rules-existing = { $count ->
+    [one] { $count } revoked key is already in your rules.
+   *[other] { $count } revoked keys are already in your rules.
+}
+ui-hostkeys-rule-existing = Already in your rules
+ui-hostkeys-rule-revoked = Revoked: cannot be trusted
+ui-hostkeys-rule-key-type = Key type { $kind } is not supported: it would never be used
+ui-hostkeys-rule-small-key = This RSA key is under 1024 bits: it would never be used
+ui-hostkeys-rule-warning = If you tick this, Heimdall accepts any server matching { $servers } that this key signed, even if the server's own key changed. Compare the fingerprint with the one your administrator gave you.
+ui-hostkeys-rule-broad = This covers every server you connect to. Whoever holds this key can pose as any of them.
+ui-hostkeys-import-and-trust = { $count ->
+    [one] Import and trust { $count } authority
+   *[other] Import and trust { $count } authorities
+}
+ui-hostkeys-done-rules = Trust rules added: certificate authorities { $authorities }, revoked keys { $revocations }.
+ui-hostkeys-rules-failed = Nothing was imported: the trust rules file cannot be used. { $detail }
 ui-trusted-host-keys-import = Import known_hosts
 ui-tree-add-tooltip = Add session
 ui-tree-more-tooltip = More actions

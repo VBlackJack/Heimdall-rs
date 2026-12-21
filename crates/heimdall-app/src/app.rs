@@ -206,7 +206,7 @@ pub use folders::{NO_FOLDER, TreeRow};
 pub use gateway_overview::{
     GatewayEntry, GatewayOverview, GatewaysMessage, MissingGateway, RoutedSession,
 };
-pub use hostkeys_import::{HostKeyRow, HostKeysMessage, HostKeysOutcome, HostKeysPreview};
+pub use hostkeys_import::{HostKeyRow, HostKeysMessage, HostKeysOutcome, HostKeysPreview, RuleRow};
 pub use idle_lock::{IDLE_POLL, should_auto_lock};
 pub use legacy_migration::{LegacyMigrationDone, LegacyMigrationMessage};
 pub use local_tab::{ElevatedPane, ElevatedState, LocalConfirmation};
@@ -3425,10 +3425,17 @@ pub enum Dialog {
     },
     /// The `known_hosts` file picked gives no key.
     HostKeysEmpty,
+    /// The trust rules cannot be used: nothing was imported.
+    HostKeysRulesFailed {
+        /// Technical detail, naming the rules file.
+        detail: String,
+    },
     /// What the `known_hosts` import did.
     HostKeysDone {
         /// Keys imported, trusted already, in conflict.
         done: HostKeysOutcome,
+        /// The trust rules added.
+        rules: heimdall_ssh::RulesImported,
         /// Lines the file could not be read at.
         warnings: usize,
     },
@@ -3636,6 +3643,8 @@ impl Dialog {
     pub fn confirms_on_enter(&self) -> bool {
         // The vault's and the PIN's fields submit themselves.
         !self.declines_on_enter()
+            // An authority is trusted by a click on the button that says so, never by Enter.
+            && !matches!(self, Self::HostKeysPreview(preview) if preview.chosen_authorities() > 0)
             && !matches!(
                 self,
                 Self::ConfirmLocalCommand(_)
@@ -5964,6 +5973,7 @@ impl App {
                 | Dialog::CitrixImportDone(_)
                 | Dialog::HostKeysUnreadable { .. }
                 | Dialog::HostKeysEmpty
+                | Dialog::HostKeysRulesFailed { .. }
                 | Dialog::HostKeysDone { .. }
                 | Dialog::StoreUnreadable { .. }
                 | Dialog::StoreError { .. }
