@@ -2407,6 +2407,8 @@ pub struct Tab {
     pub end_reason: Option<heimdall_rdp::Ending>,
     /// How far an RDP connection on its way has come, as it last said.
     pub rdp_step: Option<heimdall_rdp::Step>,
+    /// The hop whose security key waits for a touch, while the connection signs in.
+    pub security_key_touch: Option<heimdall_ssh::SecurityKeyTouch>,
     /// The session waiting to open again by itself, after it dropped.
     pub retry: Option<Retry>,
     /// The desktop size the user chose from the tab's "Resolution" menu, kept for the
@@ -2668,6 +2670,7 @@ impl Tab {
             custom_title: None,
             end_reason: None,
             rdp_step: None,
+            security_key_touch: None,
             retry: None,
             desktop_sizing: None,
             desktop_area: None,
@@ -4906,7 +4909,21 @@ impl App {
         let Some(tab) = self.tab_mut(tab_id) else {
             return Vec::new();
         };
+        // The touch is over, or a later step shows the key was never what the attempt waits
+        // for: the line leaves the card.
+        if matches!(
+            event,
+            ConnectionEvent::Question { .. }
+                | ConnectionEvent::Connected { .. }
+                | ConnectionEvent::Failed(_)
+        ) {
+            tab.security_key_touch = None;
+        }
         match event {
+            ConnectionEvent::SecurityKeyTouch(touch) => {
+                tab.security_key_touch = touch;
+                Vec::new()
+            }
             ConnectionEvent::Question { question, kind } => {
                 tab.retry = None;
                 tab.prompts.push_back(Prompt {

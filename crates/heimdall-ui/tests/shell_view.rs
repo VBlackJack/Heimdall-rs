@@ -7186,3 +7186,37 @@ fn a_plain_right_click_still_pastes() {
         "{messages:?}"
     );
 }
+
+const TOUCH_LINE: &str = "Touch your security key to sign in to srv.example:2222.";
+
+#[test]
+fn the_connecting_card_tells_which_hop_waits_for_a_security_key_touch() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    let (tab, attempt) = open(&mut core, "a");
+    let mut shell = Shell::with_app(core);
+    assert!(
+        simulator(&shell).find(TOUCH_LINE).is_err(),
+        "nothing is awaited yet"
+    );
+    let _ = shell.update(Message::App(AppMessage::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::SecurityKeyTouch(Some(heimdall_ssh::SecurityKeyTouch {
+            host: "srv.example".to_owned(),
+            port: 2222,
+        })),
+    }));
+    simulator(&shell)
+        .find(TOUCH_LINE)
+        .expect("the line under the progress");
+    let _ = shell.update(Message::App(AppMessage::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::SecurityKeyTouch(None),
+    }));
+    assert!(
+        simulator(&shell).find(TOUCH_LINE).is_err(),
+        "the touch is over"
+    );
+}

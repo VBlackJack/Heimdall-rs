@@ -6849,6 +6849,10 @@ impl Shell {
                         ))
                         .size(font_size::CAPTION)
                         .style(text::secondary)),
+                    // A security key waits for its user: which hop, never a path or a key.
+                    tab.security_key_touch
+                        .as_ref()
+                        .map(|touch| text(texts::security_key_touch(&touch.host, touch.port))),
                 ]
                 // The C# header's health, phase and time elapsed, for an RDP session.
                 .push(rdp_status(tab))

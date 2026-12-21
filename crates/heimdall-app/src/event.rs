@@ -150,6 +150,9 @@ pub enum ConnectionEvent {
         /// FTPS prompt shows them; for an RDP server only when its certificate is renewed.
         details: Option<Box<CertificateDetails>>,
     },
+    /// A security key waits for a touch, to sign in to the hop being connected to (`Some`),
+    /// or no longer does (`None`).
+    SecurityKeyTouch(Option<heimdall_ssh::SecurityKeyTouch>),
     /// The RDP connection came this far, before its session opened.
     RdpStep(heimdall_rdp::Step),
     /// The RDP server compressed what this side could not read: the tab's connections go
@@ -317,6 +320,10 @@ impl fmt::Debug for ConnectionEvent {
                 .field("port", port)
                 .field("fingerprint", &fingerprint.to_string())
                 .finish(),
+            // Names no host, no path and no agent: only whether a touch is awaited.
+            Self::SecurityKeyTouch(touch) => {
+                write!(f, "SecurityKeyTouch({})", touch.is_some())
+            }
             Self::RdpStep(step) => f.debug_tuple("RdpStep").field(step).finish(),
             Self::RdpCompressionOff { reconnect } => f
                 .debug_struct("RdpCompressionOff")
