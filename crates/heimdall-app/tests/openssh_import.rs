@@ -345,25 +345,25 @@ fn an_imported_remote_forward_asks_at_the_first_connection_and_a_second_import_l
 #[test]
 fn a_second_import_with_another_remote_forward_changes_nothing_and_approves_nothing() {
     let dir = tempfile::tempdir().expect("dir");
-    let mut app = app(dir.path());
-    read(&mut app, FORWARDS_CONFIG);
-    app.update(Message::ConfirmDialog);
+    let mut first = app(dir.path());
+    read(&mut first, FORWARDS_CONFIG);
+    first.update(Message::ConfirmDialog);
     let tun = imported_tun(dir.path());
 
     // The user answered the question of the first connection.
     let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("saved");
     assert!(store.approve_remote_forward(&tun.id, 9000, 5432));
     store.save().expect("save");
-    drop(app);
-    let mut app = app(dir.path());
+    drop(first);
+    let mut second = app(dir.path());
 
     // The file now says another forward for the same host: the profile is a duplicate, so
     // neither the profile nor its approval moves, and the new pair is not approved.
     read(
-        &mut app,
+        &mut second,
         "Host tun\n    HostName tun.lab\n    RemoteForward 9001 5433\n",
     );
-    app.update(Message::ConfirmDialog);
+    second.update(Message::ConfirmDialog);
     assert_eq!(imported_tun(dir.path()), tun);
     let stored = ProfileStore::open(dir.path().join("profiles.toml")).expect("saved");
     assert!(stored.remote_forward_approved(&tun.id, (9000, 5432)));
