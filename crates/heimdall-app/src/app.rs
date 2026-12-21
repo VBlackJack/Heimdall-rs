@@ -3699,6 +3699,10 @@ pub struct App {
     agent_chip: AgentChip,
     /// The keys the agents held when last asked, for the "Agent key" lists.
     agent_keys: Vec<heimdall_ssh::AgentKey>,
+    /// The agent key each session opened this run was limited to, by the identifier it was
+    /// opened under: what its tabs connect again with once its profile is saved no more,
+    /// and what a session "Connect as..." opens is given.
+    kept_agent_keys: std::collections::HashMap<ProfileId, String>,
     /// Surveys of the agents not yet answered.
     agent_surveys_pending: u32,
     /// What the certificate chip of the profile form and the gateway dialog knows.
@@ -3964,6 +3968,7 @@ impl App {
             next_route_test: 0,
             agent_chip: AgentChip::Unknown,
             agent_keys: Vec::new(),
+            kept_agent_keys: std::collections::HashMap::new(),
             agent_surveys_pending: 0,
             certificate_chip: Box::default(),
             files_clipboard: None,
@@ -4693,6 +4698,7 @@ impl App {
         // X11 programs.
         let x11 = (purpose == Purpose::Shell && profile.x11_forwarding)
             .then(|| X11Settings::of(&self.settings));
+        self.give_kept_agent_key(&mut options, &profile.id);
         Ok(ConnectRequest {
             profile: profile.clone(),
             route: route.iter().map(SshGateway::as_hop).collect(),
@@ -4746,6 +4752,7 @@ impl App {
         let tab_id = TabId::fresh();
         let attempt = AttemptId::fresh();
         let cancel = CancellationToken::new();
+        self.keep_agent_key(&profile.id);
         let request = self.connect_request(&profile, grid, cancel.clone(), purpose);
         let mut tab = Tab::new(
             self.terminal_palette(),
@@ -5196,6 +5203,7 @@ impl App {
         tab.phase = Phase::Connecting;
         tab.connect_grid = grid;
         let purpose = tab.purpose;
+        self.keep_agent_key(&profile.id);
         match self.connect_request(&profile, grid, cancel, purpose) {
             Ok(request) => vec![Effect::Connect {
                 tab: tab_id,
