@@ -224,6 +224,19 @@ pub fn winrm_diagnostic(found: heimdall_core::winrm_diagnostic::Diagnostic) -> S
     }
 }
 
+/// Agent identities said offered when a disconnect names none.
+const NO_AGENT_KEYS: usize = 0;
+
+/// The sentence for a server that closed the connection for too many failures after
+/// `agent_keys` agent keys were offered.
+fn too_many_auth(agent_keys: usize) -> String {
+    if agent_keys == NO_AGENT_KEYS {
+        fl!("ui-error-too-many-auth")
+    } else {
+        fl!("ui-error-too-many-auth-agent", count = agent_keys)
+    }
+}
+
 /// What the SSH agents offered a gateway that refused, as the C# says it after the refusal.
 fn agent_context(count: usize) -> String {
     match count {
@@ -413,6 +426,17 @@ pub fn error(error: &UiError) -> String {
         ),
         UiError::Disconnected { .. } | UiError::AuthDisconnected { .. } => {
             fl!("ui-error-disconnected")
+        }
+        UiError::TooManyAuthFailures {
+            agent_keys,
+            gateway,
+        } => {
+            let said = too_many_auth(*agent_keys);
+            if *gateway {
+                fl!("ui-error-too-many-auth-at-gateway", reason = said)
+            } else {
+                said
+            }
         }
         UiError::ConnectionLost => fl!("ui-error-connection-lost"),
         UiError::Cancelled => fl!("ui-error-cancelled"),
@@ -1057,12 +1081,56 @@ mod tests {
             })
         };
         let plain = refused(None);
-        assert!(!plain.contains("loaded in an SSH agent"), "{plain}");
+        assert!(!plain.contains("SSH agent key"), "{plain}");
         let none = refused(Some(0));
         assert!(none.starts_with(&plain), "the refusal first: {none}");
-        assert!(none.contains("No key was loaded in an SSH agent"), "{none}");
-        assert!(refused(Some(1)).contains("One key was loaded in an SSH agent"));
-        assert!(refused(Some(3)).contains("3 keys were loaded in an SSH agent"));
+        assert!(
+            none.contains("No SSH agent key was offered to this gateway."),
+            "{none}"
+        );
+        assert!(
+            refused(Some(1)).contains("One SSH agent key was offered to this gateway and refused.")
+        );
+        assert!(
+            refused(Some(3))
+                .contains("3 SSH agent keys were offered to this gateway; none was accepted.")
+        );
+    }
+
+    #[test]
+    fn too_many_failures_names_how_many_agent_keys_were_offered_and_where() {
+        let said = |agent_keys, gateway| {
+            error(&UiError::TooManyAuthFailures {
+                agent_keys,
+                gateway,
+            })
+        };
+        let none = said(0, false);
+        assert!(
+            none.starts_with("Too many authentication failures"),
+            "{none}"
+        );
+        assert!(!none.contains("SSH agent"), "{none}");
+        let one = said(1, false);
+        assert!(one.contains("1 SSH agent key was offered"), "{one}");
+        let many = said(3, false);
+        assert!(many.contains("3 SSH agent keys were offered"), "{many}");
+        let gateway = said(2, true);
+        assert!(
+            gateway.starts_with("At a gateway on the way: Too many authentication failures"),
+            "{gateway}"
+        );
+        assert!(gateway.contains("2 SSH agent keys"), "{gateway}");
+        assert!(said(0, true).starts_with("At a gateway on the way: "));
+    }
+
+    #[test]
+    fn a_disconnect_that_says_something_else_keeps_the_generic_text() {
+        let disconnected = error(&UiError::AuthDisconnected {
+            server_message: Some("Connection closed by the administrator".to_owned()),
+        });
+        assert!(disconnected.contains("Connection closed by the administrator"));
+        assert!(!disconnected.contains("Too many"), "{disconnected}");
     }
 
     #[test]
