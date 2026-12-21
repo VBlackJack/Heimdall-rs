@@ -234,15 +234,24 @@ fn a_header_selects_the_tab_last_used_in_its_folder_else_its_first() {
     on_own_row(&mut app);
     select(&mut app, a2);
     select(&mut app, b1);
-    menu(&mut app, TabMenuMessage::ShowGroup("lab/web".to_owned()));
+    menu(
+        &mut app,
+        TabMenuMessage::ShowGroup(TabGroupKey::Folder("lab/web".to_owned())),
+    );
     assert_eq!(shown(&app), a2, "the tab last used there");
     // Forgotten with the tab: the first is shown instead.
     select(&mut app, b1);
     close(&mut app, a2);
-    menu(&mut app, TabMenuMessage::ShowGroup("lab/web".to_owned()));
+    menu(
+        &mut app,
+        TabMenuMessage::ShowGroup(TabGroupKey::Folder("lab/web".to_owned())),
+    );
     assert_eq!(shown(&app), a1);
     // A key no folder answers to changes nothing.
-    menu(&mut app, TabMenuMessage::ShowGroup("nowhere".to_owned()));
+    menu(
+        &mut app,
+        TabMenuMessage::ShowGroup(TabGroupKey::Folder("nowhere".to_owned())),
+    );
     assert_eq!(shown(&app), a1);
 }
 
@@ -255,7 +264,10 @@ fn a_header_shows_nothing_while_the_folders_are_not_on_their_own_row() {
     menu(&mut app, TabMenuMessage::ToggleGroupByFolder);
     assert!(app.tab_group_headers().is_empty());
     select(&mut app, b1);
-    menu(&mut app, TabMenuMessage::ShowGroup("lab/web".to_owned()));
+    menu(
+        &mut app,
+        TabMenuMessage::ShowGroup(TabGroupKey::Folder("lab/web".to_owned())),
+    );
     assert_eq!(shown(&app), b1);
     let _ = a1;
 }
@@ -293,7 +305,10 @@ fn leaving_the_row_unfolds_every_folder_and_forgets_what_it_remembered() {
     assert!(!folded(&app, a1) && !folded(&app, a2) && !folded(&app, b1));
     // Back on the row, the tab last used in "Lab/Web" is no longer remembered.
     menu(&mut app, TabMenuMessage::ToggleGroupsOnOwnRow);
-    menu(&mut app, TabMenuMessage::ShowGroup("lab/web".to_owned()));
+    menu(
+        &mut app,
+        TabMenuMessage::ShowGroup(TabGroupKey::Folder("lab/web".to_owned())),
+    );
     assert_eq!(shown(&app), a1, "the first, nothing being remembered");
 }
 
@@ -480,7 +495,7 @@ fn the_tool_tabs_have_a_header_of_their_own_and_no_folder_label() {
         "the naming choice never reaches the tool tabs"
     );
     // A click on it shows the tool tabs.
-    menu(&mut app, TabMenuMessage::ShowGroup("::tools".to_owned()));
+    menu(&mut app, TabMenuMessage::ShowGroup(TabGroupKey::Tools));
     assert_eq!(shown(&app), hash);
     assert!(folded(&app, a1));
 }
@@ -530,7 +545,10 @@ fn the_row_ends_by_either_choice_and_forgets_what_it_remembered_both_ways() {
             menu(&mut app, TabMenuMessage::ToggleGroupByFolder);
         }
         assert!(app.tab_group_row_active());
-        menu(&mut app, TabMenuMessage::ShowGroup("lab/web".to_owned()));
+        menu(
+            &mut app,
+            TabMenuMessage::ShowGroup(TabGroupKey::Folder("lab/web".to_owned())),
+        );
         assert_eq!(shown(&app), a1, "by_row {by_row}: the first one");
     }
 }

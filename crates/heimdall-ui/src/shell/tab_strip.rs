@@ -709,7 +709,7 @@ impl Shell {
                 .height(TAB_GROUP_HEADER_MIN_HEIGHT)
                 .style(styles::tab_group_header(shown))
                 .on_press(Message::App(AppMessage::TabMenu(
-                    TabMenuMessage::ShowGroup(header.key.clone()),
+                    TabMenuMessage::ShowGroup(header.group.clone()),
                 ))),
             text(words).size(font_size::CAPTION),
             tooltip::Position::Bottom,

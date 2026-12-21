@@ -21,7 +21,7 @@
 //! folds are not the user's but derived from the tab shown, as the C# `ApplyOwnRowFoldState`.
 
 use super::status::SessionState;
-use super::tab_menu::{TabGroupAttention, TabGroupHeader};
+use super::tab_menu::{TabGroupAttention, TabGroupHeader, TabGroupKey};
 use super::{App, Effect, Tab};
 use crate::ids::TabId;
 
@@ -256,7 +256,9 @@ impl App {
     /// Shows the group `key` on the row of folders: the tab last shown in it, else its first
     /// tab, as the C# `ShowTabGroup`. The folds then follow the selection. Nothing while the
     /// folders are not on a row of their own.
-    pub(super) fn show_group(&mut self, key: &str) -> Vec<Effect> {
+    pub(super) fn show_group(&mut self, group: &TabGroupKey) -> Vec<Effect> {
+        let key = group.key();
+        let key = key.as_str();
         if !self.tab_group_row_active() || key.is_empty() {
             return Vec::new();
         }
