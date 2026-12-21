@@ -94,12 +94,13 @@ pub async fn read(pick: Pick) -> Option<Result<String, String>> {
     }
 }
 
-/// The text of `path`, or why it could not be read: a file larger than the C# limit is
+/// The text of `path`, decoded as the import at startup decodes it, a byte order mark read
+/// and left out: a first line `@revoked` must be seen. A file larger than the C# limit is
 /// refused before it is read.
 ///
 /// # Errors
 ///
-/// Why, when the file is too large or cannot be read as UTF-8 text.
+/// Why, when the file is too large, cannot be read, or does not follow its byte order mark.
 pub async fn read_file(path: &Path) -> Result<String, String> {
     let size = tokio::fs::metadata(path)
         .await
@@ -108,7 +109,11 @@ pub async fn read_file(path: &Path) -> Result<String, String> {
     if size > MAX_FILE_BYTES {
         return Err(fl!("ui-hostkeys-too-large", size = size.to_string()));
     }
-    crate::sessions_view::read_file(path).await
+    let bytes = tokio::fs::read(path)
+        .await
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    heimdall_app::text_codec::decode_as_read_all_text(&bytes)
+        .map_err(|_| fl!("ui-hostkeys-undecodable"))
 }
 
 /// A cell of `width`, its text on one line and cut at its edge.
@@ -200,6 +205,10 @@ fn key_row<'a>(
     let candidate = &row.candidate;
     let (status, note) = match row.status {
         HostKeyStatus::New => (fl!("ui-hostkeys-status-new"), String::new()),
+        HostKeyStatus::Revoked => (
+            fl!("ui-hostkeys-status-revoked"),
+            fl!("ui-hostkeys-note-revoked"),
+        ),
         HostKeyStatus::Existing => (
             fl!("ui-hostkeys-status-existing"),
             fl!("ui-hostkeys-note-existing"),
