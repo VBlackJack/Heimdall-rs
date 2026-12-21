@@ -2400,6 +2400,7 @@ impl Shell {
     /// saved.
     pub fn start_tasks(&mut self) -> Task<Message> {
         let mut effects = self.app.warm_credential_guard();
+        effects.extend(self.app.merge_revocations_at_startup());
         effects.extend(self.app.sync_known_hosts_at_startup());
         effects.extend(self.app.look_for_legacy_installation(paths::program_dir()));
         let tasks: Vec<Task<Message>> =
@@ -5609,6 +5610,25 @@ impl Shell {
                 .await;
             })
             .discard(),
+            Effect::MergeRevocations {
+                source,
+                store,
+                release,
+            } => Task::future(async move {
+                // Files read and written: off the UI thread, the window never waiting.
+                let merged = tokio::task::spawn_blocking(move || {
+                    // Dropped when this ends, however it ends: the connections go on.
+                    let _release = release;
+                    heimdall_app::known_hosts_sync::merge_revocations(&source, &store)
+                })
+                .await;
+                let done = match merged {
+                    Ok(Ok(_)) => Ok(()),
+                    Ok(Err(error)) => Err(error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                };
+                Message::App(AppMessage::RevocationsMerged(done))
+            }),
             Effect::FindLegacyInstallation(start) => Task::future(async move {
                 // Folders walked and files read: off the UI thread.
                 let found =
@@ -9224,10 +9244,12 @@ impl Shell {
                 host,
                 port,
                 fingerprint,
+                certificate,
             } => host_key_card(
                 tab.id,
                 (host, *port),
                 (fingerprint, tab.host_key_algorithm()),
+                certificate.map(crate::texts::host_certificate_note),
                 tab.asks_about_certificate().then(|| CertificateAsked {
                     name: tab.profile.name(),
                     context: tab.certificate_context.as_ref(),
@@ -10161,6 +10183,7 @@ fn host_key_card<'a>(
     tab: TabId,
     (host, port): (&'a str, u16),
     (fingerprint, algorithm): (&'a str, Option<String>),
+    certificate_note: Option<String>,
     certificate: Option<CertificateAsked<'a>>,
     owner: Option<String>,
 ) -> Element<'a, Message> {
@@ -10198,7 +10221,9 @@ fn host_key_card<'a>(
             // The key's algorithm, as the C# prompt's row.
             .push(algorithm.map(|algorithm| {
                 text(fl!("ui-hostkey-algorithm", algorithm = algorithm)).font(iced::Font::MONOSPACE)
-            })),
+            }))
+            // Why no host certificate was trusted, when an authority is named for the server.
+            .push(certificate_note.map(text)),
             fl!("ui-hostkey-fingerprint", fingerprint = fingerprint),
             [
                 fl!("ui-hostkey-reject-button"),
@@ -15804,7 +15829,14 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
             port,
             fingerprint,
             algorithm,
-        } => crate::tunnels_view::host_key(host, *port, fingerprint, algorithm),
+            certificate,
+        } => crate::tunnels_view::host_key(
+            host,
+            *port,
+            fingerprint,
+            algorithm,
+            certificate.map(crate::texts::host_certificate_note),
+        ),
         Dialog::ShareFolder(form) => crate::share_view::dialog(form),
         Dialog::MaskedCopy(state) => crate::masked_copy_view::dialog(state),
         Dialog::CastExport(state) => crate::cast_export::dialog(state),

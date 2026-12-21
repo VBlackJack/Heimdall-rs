@@ -591,6 +591,7 @@ impl App {
                 port,
                 fingerprint,
                 key,
+                certificate,
             }) => {
                 let Some(run) = self.take_run(id) else {
                     return Vec::new();
@@ -611,6 +612,7 @@ impl App {
                     port,
                     fingerprint,
                     algorithm: key.algorithm().to_string(),
+                    certificate,
                 });
                 self.pending_tunnel_key = Some(PendingTunnelKey {
                     then: KeyFor::Tunnel(run.spec),

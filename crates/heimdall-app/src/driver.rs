@@ -287,7 +287,10 @@ async fn run(
     let (session, _forwards, _gateway, weak) = match result {
         Ok(opened) => opened,
         Err(ConnectError::UnknownHostKey {
-            host, port, key, ..
+            host,
+            port,
+            key,
+            certificate,
         }) => {
             let fingerprint = fingerprint(&key);
             log::info!("{target} presented an unknown host key {fingerprint}");
@@ -297,6 +300,7 @@ async fn run(
                     port,
                     fingerprint,
                     key: Arc::from(key),
+                    certificate,
                 })
                 .await;
             return;
@@ -505,7 +509,10 @@ pub(crate) async fn report_failure_for(
     hops: Vec<HopCertificate>,
 ) {
     if let ConnectError::UnknownHostKey {
-        host, port, key, ..
+        host,
+        port,
+        key,
+        certificate,
     } = error
     {
         let fingerprint = fingerprint(&key);
@@ -516,6 +523,7 @@ pub(crate) async fn report_failure_for(
                 port,
                 fingerprint,
                 key: Arc::from(key),
+                certificate,
             })
             .await;
         return;

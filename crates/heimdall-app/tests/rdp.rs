@@ -512,6 +512,7 @@ fn a_changed_key_can_be_forgotten_and_the_question_comes_back() {
             target: None,
             recorded: KEY.to_owned(),
             offered: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+            certificate: None,
         }),
     );
     let effects = app.update(Message::ForgetServer(tab));
@@ -1526,6 +1527,7 @@ fn forgetting_an_rdp_server_from_its_card_forgets_its_key_trusted_once() {
             target: None,
             recorded: KEY.to_owned(),
             offered: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+            certificate: None,
         }),
     );
     let effects = app.update(Message::ForgetServer(tab));

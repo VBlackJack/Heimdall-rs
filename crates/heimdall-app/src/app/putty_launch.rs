@@ -159,6 +159,7 @@ impl App {
                 port,
                 fingerprint,
                 key,
+                certificate,
             }) => {
                 let run = self.putty_routes.remove(index);
                 let probe = HostKeyProbe::Unknown {
@@ -166,6 +167,7 @@ impl App {
                     port,
                     fingerprint,
                     key,
+                    certificate,
                 };
                 self.putty_host_key(*run.profile, probe)
             }
@@ -224,6 +226,7 @@ impl App {
                 port,
                 fingerprint,
                 key,
+                certificate,
             } => {
                 // Never queued behind another dialog, never accepted unseen.
                 if self.dialog.is_some() {
@@ -237,6 +240,7 @@ impl App {
                     port,
                     fingerprint,
                     algorithm: key.algorithm().to_string(),
+                    certificate,
                 });
                 self.pending_tunnel_key =
                     Some(PendingTunnelKey::for_putty(profile, host, port, key));

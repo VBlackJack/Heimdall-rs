@@ -190,6 +190,7 @@ impl App {
                 port,
                 fingerprint,
                 key,
+                certificate,
             }) => {
                 let run = self.mstsc_routes.runs.remove(index);
                 // Never queued behind another dialog, never accepted unseen.
@@ -204,6 +205,7 @@ impl App {
                     port,
                     fingerprint,
                     algorithm: key.algorithm().to_string(),
+                    certificate,
                 });
                 self.pending_tunnel_key =
                     Some(PendingTunnelKey::for_mstsc(*run.profile, host, port, key));

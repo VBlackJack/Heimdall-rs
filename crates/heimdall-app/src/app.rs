@@ -1017,6 +1017,9 @@ pub enum Message {
     /// Windows Hello answered [`Effect::VerifyWindowsHello`]: the sessions waiting open, or
     /// why they do not.
     WindowsHello(Result<(), crate::windows_hello::HelloRefusal>),
+    /// The startup merge of [`Effect::MergeRevocations`] ended: the reason when the
+    /// revocations of the user's `known_hosts` could not be written to the trust rules.
+    RevocationsMerged(Result<(), String>),
     /// The Credential Guard check of [`Effect::CheckCredentialGuard`] answered: the embedded
     /// RDP sessions waiting open, or are refused.
     CredentialGuard(crate::credential_guard::Status),
@@ -1324,6 +1327,7 @@ impl fmt::Debug for Message {
                 )
             }
             Self::WindowsHello(answer) => write!(f, "WindowsHello({answer:?})"),
+            Self::RevocationsMerged(done) => write!(f, "RevocationsMerged({})", done.is_ok()),
             Self::CredentialGuard(status) => write!(f, "CredentialGuard({status:?})"),
             Self::LegacyMigration(LegacyMigrationMessage::Found(offer)) => {
                 write!(f, "LegacyMigration(Found({}))", offer.is_some())
@@ -1620,6 +1624,19 @@ pub enum Effect {
         source: PathBuf,
         /// Heimdall-rs's own.
         store: PathBuf,
+    },
+    /// Copy the `@revoked` lines of the user's OpenSSH `known_hosts` into the trust rules
+    /// beside Heimdall-rs's own, off the UI thread, with
+    /// [`crate::known_hosts_sync::merge_revocations`]; answered with
+    /// [`Message::RevocationsMerged`]. SSH connections wait for it: `release` opens them
+    /// once it ended, and also if it never ran or panicked, when it is dropped.
+    MergeRevocations {
+        /// The user's OpenSSH `known_hosts`.
+        source: PathBuf,
+        /// Heimdall-rs's own.
+        store: PathBuf,
+        /// Opens the gate the connections wait at.
+        release: heimdall_ssh::GateRelease,
     },
     /// Look for the legacy PowerShell Heimdall walking up from this folder, the program's,
     /// off the UI thread, with [`crate::rdpmanager::detect`]; answered with
@@ -2183,6 +2200,7 @@ impl fmt::Debug for Effect {
             Self::VerifyWindowsHello => f.write_str("VerifyWindowsHello"),
             Self::CheckCredentialGuard(_) => f.write_str("CheckCredentialGuard"),
             Self::SyncKnownHosts { .. } => f.write_str("SyncKnownHosts(..)"),
+            Self::MergeRevocations { .. } => f.write_str("MergeRevocations(..)"),
             Self::FindLegacyInstallation(_) => f.write_str("FindLegacyInstallation(..)"),
             Self::LaunchCitrix { tab, .. } => write!(f, "LaunchCitrix({}, ..)", tab.value()),
             Self::ProbeCitrix { tab, lists, .. } => {
@@ -2350,6 +2368,9 @@ pub enum Phase {
         port: u16,
         /// SHA-256 fingerprint.
         fingerprint: String,
+        /// Why no host certificate was trusted, when a certification authority is named for
+        /// the server: the question says it.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// The shell is open.
     Connected,
@@ -3033,6 +3054,9 @@ pub enum Dialog {
         fingerprint: String,
         /// The key's algorithm, as the C# prompt's "Algorithm" row.
         algorithm: String,
+        /// Why no host certificate was trusted, when a certification authority is named for
+        /// the server: the question says it.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// Close a tab whose session is live.
     ConfirmCloseTab(TabId),
@@ -3753,6 +3777,11 @@ pub struct App {
     /// The user's OpenSSH `known_hosts` was looked at for an import at startup: never
     /// again in this run.
     known_hosts_synced: bool,
+    /// The revocations of the user's OpenSSH `known_hosts` were looked at at startup: never
+    /// again in this run.
+    revocations_merged: bool,
+    /// Closed while that merge runs: the SSH connections wait at it.
+    startup_gate: heimdall_ssh::StartupGate,
     /// The migration from the legacy PowerShell Heimdall offered at start.
     legacy_migration: legacy_migration::LegacyMigrationState,
     /// Windows Hello asked before a connection.
@@ -3980,6 +4009,8 @@ impl App {
             updates: updates::Updates::new(crate::update_check::running_release()),
             credential_guard: credential_guard_gate::CredentialGuardGate::default(),
             known_hosts_synced: false,
+            revocations_merged: false,
+            startup_gate: heimdall_ssh::StartupGate::default(),
             legacy_migration: legacy_migration::LegacyMigrationState::default(),
             hello: hello_gate::HelloGate::default(),
             tunnel_runs: Vec::new(),
@@ -4451,6 +4482,12 @@ impl App {
             Message::CredentialProvider(message) => self.provider_message(message),
             Message::CredentialProvided(answer) => self.provider_answered(*answer),
             Message::WindowsHello(answer) => self.hello_answered(answer),
+            Message::RevocationsMerged(done) => {
+                if let Err(detail) = done {
+                    self.tell(Notice::RevocationsNotMerged(detail));
+                }
+                Vec::new()
+            }
             Message::CredentialGuard(status) => self.credential_guard_answered(status),
             Message::LegacyMigration(message) => self.legacy_migration_message(message),
         }
@@ -4938,6 +4975,7 @@ impl App {
                 port,
                 fingerprint,
                 key,
+                certificate,
             } => {
                 tab.retry = None;
                 tab.prompts.clear();
@@ -4946,6 +4984,7 @@ impl App {
                     host,
                     port,
                     fingerprint,
+                    certificate,
                 };
                 Vec::new()
             }
@@ -5087,6 +5126,7 @@ impl App {
             host,
             port,
             fingerprint,
+            ..
         }) = self.tab(tab_id).map(|tab| &tab.phase)
         else {
             return Vec::new();

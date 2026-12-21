@@ -102,6 +102,9 @@ pub enum HostKeyProbe {
         fingerprint: String,
         /// The key, recorded if the user accepts it.
         key: Arc<PublicKey>,
+        /// Why no host certificate was trusted, when a certification authority is named
+        /// for the server.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// The key changed, or the server could not be reached: why.
     Failed(UiError),
@@ -363,7 +366,10 @@ pub(crate) fn host_key_probe(
     match probed {
         Ok(key) => HostKeyProbe::Trusted(fingerprint(&key)),
         Err(ConnectError::UnknownHostKey {
-            host, port, key, ..
+            host,
+            port,
+            key,
+            certificate,
         }) => {
             let fingerprint = fingerprint(&key);
             log::info!("{target} presented an unknown host key {fingerprint}");
@@ -372,6 +378,7 @@ pub(crate) fn host_key_probe(
                 port,
                 fingerprint,
                 key: Arc::from(key),
+                certificate,
             }
         }
         Err(error) => {

@@ -258,6 +258,7 @@ fn a_changed_key_or_an_unreachable_server_stops_the_launch() {
         target: None,
         recorded: "SHA256:old".to_owned(),
         offered: FINGERPRINT.to_owned(),
+        certificate: None,
     };
     let effects = app.update(Message::PuttyHostKey {
         profile: Box::new(profile),
@@ -480,6 +481,7 @@ fn the_gateway_s_unknown_key_is_asked_about_and_a_changed_server_key_stops_the_l
             port: 22,
             fingerprint: FINGERPRINT.to_owned(),
             key: Arc::new(server_key()),
+            certificate: None,
         }),
     });
     assert!(matches!(
@@ -493,6 +495,7 @@ fn the_gateway_s_unknown_key_is_asked_about_and_a_changed_server_key_stops_the_l
         target: None,
         recorded: "SHA256:old".to_owned(),
         offered: FINGERPRINT.to_owned(),
+        certificate: None,
     };
     app.update(Message::PuttyRoute {
         id,

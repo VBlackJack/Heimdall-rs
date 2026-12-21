@@ -594,6 +594,7 @@ fn the_gateway_s_unknown_key_is_asked_then_launched_again_or_refused() {
             port: 22,
             fingerprint: FINGERPRINT.to_owned(),
             key: key(),
+            certificate: None,
         }),
     };
 

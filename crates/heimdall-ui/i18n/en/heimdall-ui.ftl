@@ -522,7 +522,18 @@ ui-error-timeout = The server did not answer in time.
 ui-error-hostkey-changed = The server's key is not the one on record. Someone may be intercepting the connection. Recorded: { $recorded }. Presented: { $offered }. If the change is expected, forget this server: its new key is then asked about.
 ui-error-hostkey-algorithm = The server no longer offers the key type on record ({ $recorded }).
 ui-error-pinned-certificate-invalid = The certificate trusted for { $target } is no longer valid: connection refused. { $issue } Valid until: { $until }. Key: { $fingerprint }. If the server has a new certificate, forget this server: its certificate is then asked about.
-ui-error-host-certificate = The server presented a host certificate; certificates are not supported yet.
+ui-hostcert-reason = Host certificate not trusted: { $reason }.
+ui-hostcert-reason-not-presented = an authority is named for this server, but it presented a key and no certificate
+ui-hostcert-reason-unknown-authority = its certificate is not signed by an authority named for this server
+ui-hostcert-reason-not-host = its certificate is not a host certificate
+ui-hostcert-reason-critical-options = its certificate carries critical options
+ui-hostcert-reason-weak-signature = its certificate is signed with a weak or unknown algorithm
+ui-hostcert-reason-bad-signature = the signature of its certificate does not verify
+ui-hostcert-reason-not-yet-valid = its certificate is not valid yet
+ui-hostcert-reason-expired = its certificate has expired
+ui-hostcert-reason-no-principals = its certificate names no principal
+ui-hostcert-reason-principal-mismatch = its certificate does not name this server
+ui-hostcert-reason-key-not-offered = the key its certificate carries is of a type that was not offered
 ui-error-hostkey-revoked = The host key of { $target } is revoked: the connection was refused. Key: { $fingerprint }.
 ui-error-known-hosts = The known hosts file could not be used: { $detail }
 ui-error-key-unreadable = The key file { $path } could not be read.
@@ -2448,6 +2459,7 @@ ui-status-known-hosts-export-skipped = { $count ->
    *[other] { $count } entries skipped (no public key captured - reconnect to enable export).
 }
 ui-status-known-hosts-export-failed = known_hosts export failed: { $detail }
+ui-status-revocations-not-merged = The revocations of your OpenSSH known_hosts could not be applied, so they are not enforced in this session: { $detail }
 ui-status-known-hosts-export-no-home = known_hosts export failed: the home folder is not known.
 ui-tree-favorite-add = Add to favorites
 ui-tree-favorite-remove = Remove from favorites

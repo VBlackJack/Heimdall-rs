@@ -440,7 +440,18 @@ ui-error-timeout = El servidor no respondió a tiempo.
 ui-error-hostkey-changed = La clave del servidor no es la registrada. Alguien podría estar interceptando la conexión. Registrada: { $recorded }. Presentada: { $offered }. Si el cambio es esperado, olvide este servidor: su nueva clave se le preguntará entonces.
 ui-error-hostkey-algorithm = El servidor ya no ofrece el tipo de clave registrado ({ $recorded }).
 ui-error-pinned-certificate-invalid = El certificado de confianza para { $target } ya no es válido: conexión rechazada. { $issue } Válido hasta: { $until }. Clave: { $fingerprint }. Si el servidor tiene un certificado nuevo, olvide este servidor: entonces se le preguntará por su certificado.
-ui-error-host-certificate = El servidor presentó un certificado de host; los certificados aún no están soportados.
+ui-hostcert-reason = Certificado de host no aprobado: { $reason }.
+ui-hostcert-reason-not-presented = se ha designado una autoridad para este servidor, pero presentó una clave y no un certificado
+ui-hostcert-reason-unknown-authority = su certificado no está firmado por una autoridad designada para este servidor
+ui-hostcert-reason-not-host = su certificado no es un certificado de host
+ui-hostcert-reason-critical-options = su certificado lleva opciones críticas
+ui-hostcert-reason-weak-signature = su certificado está firmado con un algoritmo débil o desconocido
+ui-hostcert-reason-bad-signature = la firma de su certificado no se verifica
+ui-hostcert-reason-not-yet-valid = su certificado todavía no es válido
+ui-hostcert-reason-expired = su certificado ha caducado
+ui-hostcert-reason-no-principals = su certificado no nombra a ningún principal
+ui-hostcert-reason-principal-mismatch = su certificado no nombra a este servidor
+ui-hostcert-reason-key-not-offered = la clave que lleva su certificado es de un tipo que no se ofreció
 ui-error-known-hosts = No se pudo usar el archivo de hosts conocidos: { $detail }
 ui-error-key-unreadable = No se pudo leer el archivo de clave { $path }.
 ui-error-key-unknown-format = El archivo { $path } no es una clave privada en un formato soportado.
@@ -2270,6 +2281,7 @@ ui-status-known-hosts-export-skipped = { $count ->
    *[other] { $count } entradas omitidas (sin clave pública capturada; vuelve a conectar para habilitar la exportación).
 }
 ui-status-known-hosts-export-failed = Falló la exportación de known_hosts: { $detail }
+ui-status-revocations-not-merged = No se pudieron aplicar las revocaciones de su known_hosts de OpenSSH, por lo que no se respetan en esta sesión: { $detail }
 ui-status-known-hosts-export-no-home = Falló la exportación de known_hosts: no se conoce la carpeta personal.
 ui-tree-favorite-add = Añadir a favoritos
 ui-tree-favorite-remove = Quitar de favoritos

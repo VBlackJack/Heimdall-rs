@@ -621,6 +621,9 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
                     detail = detail.as_str()
                 )
             }
+            Notice::RevocationsNotMerged(detail) => {
+                fl!("ui-status-revocations-not-merged", detail = detail.as_str())
+            }
             Notice::SplitMaxPanesReached(max) => fl!("ui-split-max-panes-reached", max = (*max)),
             Notice::DetachSplitRefused => fl!("ui-status-detach-split-refused"),
             Notice::ScreenshotCopied => fl!("ui-status-screenshot-copied"),

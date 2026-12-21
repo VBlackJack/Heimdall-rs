@@ -132,6 +132,9 @@ pub enum ConnectionEvent {
         fingerprint: String,
         /// The key, to record if the user accepts it.
         key: Arc<PublicKey>,
+        /// Why no host certificate was trusted, when a certification authority is named
+        /// for the server: the question says it. `None` for a server with no authority.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// The RDP server's certificate is not recorded: the attempt stopped, the user decides.
     UnknownRdpCertificate {

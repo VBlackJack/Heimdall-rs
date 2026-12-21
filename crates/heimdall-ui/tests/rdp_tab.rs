@@ -169,6 +169,7 @@ fn a_changed_key_offers_to_forget_the_server() {
             target: None,
             recorded: "SHA256:old".to_owned(),
             offered: "SHA256:new".to_owned(),
+            certificate: None,
         }),
     );
     let mut ui = simulator(&shell);

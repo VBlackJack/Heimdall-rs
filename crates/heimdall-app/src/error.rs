@@ -288,6 +288,10 @@ pub enum UiError {
         recorded: String,
         /// SHA-256 fingerprint presented.
         offered: String,
+        /// Why no host certificate was trusted, when a certification authority is named for
+        /// the server: the error says it. `None` for a server with no authority, and for
+        /// the other protocols.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// The certificate the user trusted for the server, pinned or for this run, is no
     /// longer valid: refused, as the C# refuses a pinned FTPS certificate that fails its
@@ -306,13 +310,10 @@ pub enum UiError {
     HostKeyAlgorithmMismatch {
         /// Recorded algorithms.
         recorded: Vec<String>,
+        /// Why no host certificate was trusted, when a certification authority is named for
+        /// the server: the error says it.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
-    /// The server presented a certificate; not supported.
-    ///
-    /// No longer produced: the engine trusts certificates signed by an authority the user
-    /// named, and judges the others by the key they carry. Kept until the interface lot
-    /// removes it with its text.
-    HostCertificateRefused,
     /// The server's key, or the authority that signed its certificate, is revoked for it.
     HostKeyRevoked {
         /// The SSH server concerned: the tab's own, or a gateway on the way.
@@ -550,10 +551,12 @@ impl UiError {
                     }),
                     recorded,
                     offered: fingerprint(offered),
+                    certificate: None,
                 }
             }
             Contradiction::OtherAlgorithm(recorded) => Self::HostKeyAlgorithmMismatch {
                 recorded: recorded.iter().map(ToString::to_string).collect(),
+                certificate: None,
             },
         }
     }
@@ -583,15 +586,21 @@ impl From<ConnectError> for UiError {
                 port,
                 recorded,
                 offered,
-                ..
+                certificate,
             } => Self::HostKeyChanged {
                 target: Some(ServerAddress { host, port }),
                 recorded,
                 offered,
+                certificate,
             },
-            ConnectError::HostKeyAlgorithmMismatch { recorded, .. } => {
-                Self::HostKeyAlgorithmMismatch { recorded }
-            }
+            ConnectError::HostKeyAlgorithmMismatch {
+                recorded,
+                certificate,
+                ..
+            } => Self::HostKeyAlgorithmMismatch {
+                recorded,
+                certificate,
+            },
             ConnectError::HostKeyRevoked {
                 host,
                 port,
