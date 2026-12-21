@@ -240,6 +240,7 @@ fn outcome(error: &ConnectError, declined: Option<Declined>, stopped: bool) -> O
         ConnectError::Timeout => Outcome::Timeout,
         ConnectError::Network(_) | ConnectError::JumpRefused { .. } => Outcome::Network,
         ConnectError::AuthenticationFailed { .. }
+        | ConnectError::TooManyAuthFailures { .. }
         | ConnectError::AgentSignTimedOut { .. }
         | ConnectError::KeyFile(_)
         | ConnectError::CertificateFile { .. } => Outcome::Auth,
@@ -327,6 +328,15 @@ mod tests {
         let error = ConnectError::CertificateFile {
             path: "/c/x.pub".into(),
             problem: crate::certificate::FileProblem::NotFound,
+        };
+        assert_eq!(outcome(&error, None, false), Outcome::Auth);
+    }
+
+    #[test]
+    fn too_many_failures_is_a_sign_in_that_cannot_go_on() {
+        let error = ConnectError::TooManyAuthFailures {
+            agent_keys: 3,
+            gateway: false,
         };
         assert_eq!(outcome(&error, None, false), Outcome::Auth);
     }

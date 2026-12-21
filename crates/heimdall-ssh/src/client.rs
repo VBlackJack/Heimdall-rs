@@ -682,6 +682,12 @@ pub fn at_gateway(error: ConnectError, gateway: bool) -> ConnectError {
             agent_keys,
             gateway: true,
         },
+        ConnectError::TooManyAuthFailures { agent_keys, .. } if gateway => {
+            ConnectError::TooManyAuthFailures {
+                agent_keys,
+                gateway: true,
+            }
+        }
         other => other,
     }
 }
@@ -1092,5 +1098,29 @@ mod tests {
         .expect("key");
         let recorded = preferred(&[ed25519], false, true);
         assert!(!recorded.key.contains(&Algorithm::Rsa { hash: None }));
+    }
+
+    #[test]
+    fn a_gateway_s_disconnect_for_too_many_failures_is_said_of_the_gateway() {
+        use crate::error::ConnectError;
+
+        let closed = || ConnectError::TooManyAuthFailures {
+            agent_keys: 2,
+            gateway: false,
+        };
+        assert!(matches!(
+            super::at_gateway(closed(), true),
+            ConnectError::TooManyAuthFailures {
+                agent_keys: 2,
+                gateway: true
+            }
+        ));
+        assert!(matches!(
+            super::at_gateway(closed(), false),
+            ConnectError::TooManyAuthFailures {
+                agent_keys: 2,
+                gateway: false
+            }
+        ));
     }
 }

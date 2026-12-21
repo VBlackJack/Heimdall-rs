@@ -34,6 +34,10 @@ work can be followed. It is not usable yet and no official release is published.
   prompt limit for any other agent), and cancelling ends the wait at once; an agent that never
   lists its keys is left out after 5 s. A key file naming a security key is never signed with
   locally and asks no passphrase when no agent holds it.
+- SSH too many authentication failures: a server that closes the connection for it is named as
+  such, with how many SSH agent keys were offered and refused (the keys sent, not those the
+  agents hold), at a gateway or at the server; it is never retried by itself. A gateway's
+  refusal counts the same offered keys.
 - SFTP: a Files tab, local and remote panes, transfers and edits.
 - Copy output, secrets masked (Ctrl+Shift+M, the tab menu): the session text is masked by
   rule, reviewed in a preview and copied only on Copy. Best effort: the preview has to be read

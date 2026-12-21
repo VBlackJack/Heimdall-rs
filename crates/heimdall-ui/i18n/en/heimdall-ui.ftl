@@ -2102,6 +2102,12 @@ ui-error-auth-agent-none = No key was loaded in an SSH agent when Heimdall diall
 ui-error-auth-agent-one = One key was loaded in an SSH agent and offered to this gateway; it was not accepted. If this gateway expects a different key, load that one and connect again.
 ui-error-auth-agent-many = { $count } keys were loaded in an SSH agent and offered to this gateway; none of them was accepted. If this gateway expects a different key, load that one and connect again.
 ui-error-auth-with-agent = { $refused } { $agent }
+ui-error-too-many-auth = Too many authentication failures: the server closed the connection before a method it accepts was tried. Each refused key or password counts against its limit (MaxAuthTries).
+ui-error-too-many-auth-agent = { $count ->
+    [one] Too many authentication failures: { $count } SSH agent key was offered and refused, counting against the server's limit (MaxAuthTries). Give the session its own key file, or raise MaxAuthTries on the server.
+   *[other] Too many authentication failures: { $count } SSH agent keys were offered and refused, each counting against the server's limit (MaxAuthTries). Give the session its own key file, or raise MaxAuthTries on the server.
+}
+ui-error-too-many-auth-at-gateway = At a gateway on the way: { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
 ui-address-test-button = Test address
