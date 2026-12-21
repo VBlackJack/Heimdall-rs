@@ -565,8 +565,9 @@ fn presets(value: &Value, settings: &mut Settings) -> Read {
     Read::Set
 }
 
-/// The C# `FolderOrder`: a list of folder paths, all of them read, or none taken. Empty is
-/// the C# default (alphabetical).
+/// The C# `FolderOrder`: a list of folder paths, all of them read, or none taken. A blank
+/// entry and a path listed again are skipped, as the C# `RanksOf` does. Empty is the C#
+/// default (alphabetical).
 fn folder_order(value: &Value, settings: &mut Settings) -> Read {
     let Some(items) = value.as_array() else {
         return Read::Invalid;
@@ -574,6 +575,7 @@ fn folder_order(value: &Value, settings: &mut Settings) -> Read {
     let mut paths = Vec::with_capacity(items.len());
     for item in items {
         match item.as_str() {
+            Some(path) if path.trim().is_empty() || paths.iter().any(|seen| seen == path) => {}
             Some(path) => paths.push(path.to_owned()),
             None => return Read::Invalid,
         }

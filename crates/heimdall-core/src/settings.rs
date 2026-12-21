@@ -1696,6 +1696,8 @@ struct SettingsFile {
     #[serde(default)]
     onboarding: OnboardingSection,
     #[serde(default)]
+    session_tree: SessionTreeSection,
+    #[serde(default)]
     shared_sessions: SharedSessionsSection,
     #[serde(default)]
     shared_approvals: SharedApprovalsSection,
@@ -1846,6 +1848,15 @@ impl Default for MobaxtermSection {
 struct ExternalToolsSection {
     #[serde(default)]
     tools: Vec<ExternalTool>,
+}
+
+/// This computer's own: never exported, as the C# `SettingsTransfer` never exports
+/// `FolderOrder`. Not part of any released file, so nothing reads the order from `[general]`.
+#[derive(Serialize, Deserialize, Default)]
+struct SessionTreeSection {
+    /// Absent is no order of its own: all alphabetical.
+    #[serde(default)]
+    folder_order: Vec<String>,
 }
 
 /// This computer's own: never exported.
@@ -2320,9 +2331,6 @@ struct GeneralSection {
     /// Absent, from a file written before it, is the C# default: off.
     #[serde(default)]
     session_tab_groups_on_own_row: Option<bool>,
-    /// Absent, from a file written before it, is the C# default: no order of its own.
-    #[serde(default)]
-    folder_order: Option<Vec<String>>,
     /// Absent, from a file written before it, is the C# default: the folder name.
     #[serde(default)]
     session_tab_group_naming: Option<String>,
@@ -2471,7 +2479,9 @@ impl Settings {
     /// and the last look for one; what no C# Settings panel edits (the tree's gateway badge,
     /// the broadcast scope, the gateway a new profile starts on, the Tools area's pins, tab
     /// and folded categories, which the C# resets but its tab, and the welcome tour seen);
-    /// the properties panel under the tree, which the C# reset leaves as it is; and the
+    /// the properties panel under the tree, which the C# reset leaves as it is; the compact
+    /// tree and the click that shows an open tab, saved on their own path as the gateway
+    /// badge is, the folders on their own row and the order of the folders; and the
     /// external tools, the user's own entries, as the C# keeps them. The gateways, the
     /// profiles, the master password, the Windows Hello enrolment, the macros and the
     /// credential provider's unlock secret are kept elsewhere and are not touched.
@@ -2488,6 +2498,8 @@ impl Settings {
             show_gateway_badge: self.show_gateway_badge,
             show_properties_panel: self.show_properties_panel,
             group_tabs_by_folder: self.group_tabs_by_folder,
+            compact_session_tree: self.compact_session_tree,
+            activate_open_session_on_tree_click: self.activate_open_session_on_tree_click,
             session_tab_groups_on_own_row: self.session_tab_groups_on_own_row,
             folder_order: std::mem::take(&mut self.folder_order),
             session_tab_group_naming: self.session_tab_group_naming,
@@ -2813,7 +2825,7 @@ impl Settings {
                 .general
                 .session_tab_groups_on_own_row
                 .unwrap_or(false),
-            folder_order: file.general.folder_order.unwrap_or_default(),
+            folder_order: file.session_tree.folder_order,
             session_tab_group_naming: file
                 .general
                 .session_tab_group_naming
@@ -2963,7 +2975,6 @@ impl Settings {
                 compact_session_tree: Some(self.compact_session_tree),
                 activate_open_session_on_tree_click: Some(self.activate_open_session_on_tree_click),
                 session_tab_groups_on_own_row: Some(self.session_tab_groups_on_own_row),
-                folder_order: Some(self.folder_order.clone()),
                 session_tab_group_naming: Some(self.session_tab_group_naming.name().to_owned()),
             },
             vault_unlock: VaultUnlockSection {
@@ -3018,6 +3029,9 @@ impl Settings {
             onboarding: OnboardingSection {
                 completed: self.onboarding_completed,
             },
+            session_tree: SessionTreeSection {
+                folder_order: self.folder_order.clone(),
+            },
             shared_sessions: SharedSessionsSection {
                 sources: self.shared_sources.clone(),
             },
@@ -3037,6 +3051,19 @@ impl Settings {
             .into_iter()
             .filter(|(section, _)| TRANSFERRED.contains(&section.as_str()))
             .collect()
+    }
+
+    /// What the review of a C# import compares: the sections that travel, and the order of the
+    /// folders, which the C# file carries though a portable file of this one never does.
+    fn reviewable(&self) -> toml::Table {
+        let mut table = self.transferable();
+        if let Some(order) = toml::Table::try_from(self.file())
+            .unwrap_or_default()
+            .remove(REVIEWED_ALONE)
+        {
+            table.insert(REVIEWED_ALONE.to_owned(), order);
+        }
+        table
     }
 
     /// The portable settings file, as the C# "Export settings": every preference, nothing
@@ -3196,7 +3223,7 @@ impl Settings {
         use crate::import::csharp_settings::PreferenceOutcome;
         SettingsImport {
             settings: read.settings.clone(),
-            changes: changes(&self.transferable(), &read.settings.transferable()),
+            changes: changes(&self.reviewable(), &read.settings.reviewable()),
             ignored: read
                 .rows
                 .iter()
@@ -3450,6 +3477,10 @@ fn under(text: &str, home: &Path) -> bool {
     !home.is_empty() && Path::new(&text).starts_with(Path::new(&home))
 }
 
+/// The section a C# import reviews though a portable file never carries it: the order of the
+/// folders.
+const REVIEWED_ALONE: &str = "session_tree";
+
 /// Every value of `after` not the same in `before`, section by section.
 fn changes(before: &toml::Table, after: &toml::Table) -> Vec<SettingChange> {
     let empty = toml::Table::new();
@@ -3458,7 +3489,7 @@ fn changes(before: &toml::Table, after: &toml::Table) -> Vec<SettingChange> {
         _ => empty.clone(),
     };
     let mut changed = Vec::new();
-    for section in TRANSFERRED {
+    for section in TRANSFERRED.into_iter().chain([REVIEWED_ALONE]) {
         let (was, now) = (table(before, section), table(after, section));
         let mut keys: Vec<&String> = was.keys().chain(now.keys()).collect();
         keys.sort();
@@ -3484,9 +3515,9 @@ mod transfer_tests {
 
     /// The sections that never travel: this computer's PIN and lockouts, its last look for a
     /// newer release, the gateway its profile form starts on, the legacy migration it
-    /// declined, the welcome tour it saw, the tool packs it switched off (a file from elsewhere
+    /// declined, the welcome tour it saw, the order of its folders, the tool packs it switched off (a file from elsewhere
     /// must not switch the audit tools on), and the file's own version.
-    const HELD_BACK: [&str; 10] = [
+    const HELD_BACK: [&str; 11] = [
         "version",
         "vault_unlock",
         "pin",
@@ -3496,6 +3527,7 @@ mod transfer_tests {
         "tool_packs",
         "legacy_migration",
         "onboarding",
+        "session_tree",
         "shared_approvals",
     ];
 

@@ -2417,18 +2417,19 @@ fn own_tab_entries<'a>(state: &TabMenuState) -> Vec<Element<'a, Message>> {
         state.grouped,
         AppMessage::TabMenu(TabMenuMessage::ToggleGroupByFolder),
     ));
-    // Beside it, as the C# menu: greyed while the tabs are not gathered by folder, because the
-    // choice has no effect then.
-    own.push(if state.grouped {
-        submenu(fl!("ui-tab-menu-group-naming"), TreeMenu::TabGroupNaming)
-    } else {
-        entry(fl!("ui-tab-menu-group-naming"), None)
-    });
+    // Then the folders on their own row, greyed likewise, and the naming, as the C# menu
+    // (`SessionTabContextMenuFactory.cs:314-336`): both have no effect while the tabs are not
+    // gathered by folder.
     own.push(checked_message_maybe(
         fl!("ui-tab-menu-groups-own-row"),
         state.own_row,
         own_row_choice(state.grouped).map(Message::MenuChoice),
     ));
+    own.push(if state.grouped {
+        submenu(fl!("ui-tab-menu-group-naming"), TreeMenu::TabGroupNaming)
+    } else {
+        entry(fl!("ui-tab-menu-group-naming"), None)
+    });
     // On a row of their own the folders fold by what is shown, never by hand, as the C#
     // menu drops its fold entries then.
     if let Some(folder) = state.folder
