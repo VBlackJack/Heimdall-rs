@@ -3780,7 +3780,7 @@ pub struct App {
     known_hosts_synced: bool,
     /// The revocations of the user's OpenSSH `known_hosts` were looked at at startup: never
     /// again in this run.
-    revocations_merged: bool,
+    revocations_merge: trusted_keys::MergeAsked,
     /// Closed while that merge runs: the SSH connections wait at it.
     startup_gate: heimdall_ssh::StartupGate,
     /// The migration from the legacy PowerShell Heimdall offered at start.
@@ -4010,7 +4010,7 @@ impl App {
             updates: updates::Updates::new(crate::update_check::running_release()),
             credential_guard: credential_guard_gate::CredentialGuardGate::default(),
             known_hosts_synced: false,
-            revocations_merged: false,
+            revocations_merge: trusted_keys::MergeAsked::default(),
             startup_gate: heimdall_ssh::StartupGate::default(),
             legacy_migration: legacy_migration::LegacyMigrationState::default(),
             hello: hello_gate::HelloGate::default(),

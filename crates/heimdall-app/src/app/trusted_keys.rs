@@ -148,6 +148,16 @@ pub enum TrustedKeysMessage {
     Export,
 }
 
+/// Whether the startup copy of the user's revocations was asked in this run.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MergeAsked {
+    /// Not yet.
+    #[default]
+    NotYet,
+    /// Asked, whatever came of it: once a run.
+    Asked,
+}
+
 impl App {
     /// The keys trusted, as last read.
     #[must_use]
@@ -230,7 +240,7 @@ impl App {
     /// [`Self::merge_revocations_at_startup`], from the `known_hosts` at `source`; `None`
     /// when the home folder is unknown, and nothing is copied.
     pub fn merge_revocations_from(&mut self, source: Option<PathBuf>) -> Vec<Effect> {
-        if std::mem::replace(&mut self.revocations_merged, true) {
+        if std::mem::replace(&mut self.revocations_merge, MergeAsked::Asked) == MergeAsked::Asked {
             return Vec::new();
         }
         let Some(source) = source else {
