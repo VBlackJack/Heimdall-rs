@@ -132,7 +132,17 @@ impl MergeFailure {
             KnownHostsError::PolicyUnreadable { .. } | KnownHostsError::PolicyCorrupt { .. } => {
                 Self::Unusable(error.to_string())
             }
-            _ => Self::NotWritten(error.to_string()),
+            // Listed one by one: a new variant must be given its wording here. The merge
+            // fails on the three `Policy*` errors of reading and writing only; the others
+            // leave the rules readable, so the connections go on.
+            KnownHostsError::PolicyWriteFailed { .. }
+            | KnownHostsError::PolicyRuleInvalid
+            | KnownHostsError::InvalidHost
+            | KnownHostsError::Unreadable { .. }
+            | KnownHostsError::Corrupt { .. }
+            | KnownHostsError::WriteFailed { .. }
+            | KnownHostsError::ExportFailed { .. }
+            | KnownHostsError::NotForgotten { .. } => Self::NotWritten(error.to_string()),
         }
     }
 }
@@ -297,7 +307,15 @@ mod tests {
             path: path.clone(),
             line: 3,
         };
+        let unreadable = KnownHostsError::PolicyUnreadable {
+            path: path.clone(),
+            source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        };
         let not_written = KnownHostsError::PolicyWriteFailed { path };
+        assert!(matches!(
+            MergeFailure::of(&unreadable),
+            MergeFailure::Unusable(_)
+        ));
         assert!(
             matches!(MergeFailure::of(&unusable), MergeFailure::Unusable(text) if text.contains("known_hosts.policy"))
         );

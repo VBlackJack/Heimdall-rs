@@ -1019,7 +1019,7 @@ pub enum Message {
     /// why they do not.
     WindowsHello(Result<(), crate::windows_hello::HelloRefusal>),
     /// The startup merge of [`Effect::MergeRevocations`] ended: the reason when the
-    /// revocations of the user's `known_hosts` could not be written to the trust rules.
+    /// revocations of the user's `known_hosts` could not be applied to the trust rules.
     RevocationsMerged(Result<(), crate::known_hosts_sync::MergeFailure>),
     /// The Credential Guard check of [`Effect::CheckCredentialGuard`] answered: the embedded
     /// RDP sessions waiting open, or are refused.
