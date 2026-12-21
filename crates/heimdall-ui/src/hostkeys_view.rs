@@ -286,11 +286,9 @@ fn rules_section(preview: &HostKeysPreview) -> Option<Element<'_, Message>> {
         section = section.push(rule_row(index, row));
     }
     if new > REVOCATIONS_SHOWN {
+        let more: usize = new - REVOCATIONS_SHOWN;
         section = section.push(whole(
-            fl!(
-                "ui-hostkeys-rules-more-revoked",
-                count = new - REVOCATIONS_SHOWN
-            ),
+            fl!("ui-hostkeys-rules-more-revoked", count = more),
             font_size::BODY,
         ));
     }
