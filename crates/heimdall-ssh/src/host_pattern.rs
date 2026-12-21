@@ -232,6 +232,8 @@ mod tests {
             !names("w[a-z]b.corp", "web.corp", 22),
             "no character classes"
         );
+        assert!(!names("w[b.corp", "wxb.corp", 22), "[ is no wildcard");
+        assert!(!names("[b", "xb", 22), "[ is no wildcard");
         assert!(
             names("w[e]b.corp", "w[e]b.corp", 22),
             "a bracket stands for itself"

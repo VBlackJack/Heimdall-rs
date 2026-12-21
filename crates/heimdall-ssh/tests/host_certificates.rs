@@ -218,6 +218,40 @@ async fn a_certificate_from_the_authority_named_for_the_server_is_trusted_and_no
 }
 
 #[tokio::test]
+async fn a_server_trusted_through_its_authority_is_not_recorded_as_seen_though_its_key_is_recorded()
+{
+    let server = serve(vec![good(SERVER_KEY)]).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let options = options_trusting(dir.path(), server.port, SERVER_KEY);
+    write_policy(&options, &[authority_line(server.port, AUTHORITY)]);
+    let before = files(dir.path());
+
+    let result = login(server.port, &options).await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    tokio::time::sleep(WRITER_GRACE).await;
+    assert_eq!(
+        files(dir.path()),
+        before,
+        "its last seen time is not written: it is the certificate that was trusted"
+    );
+}
+
+#[tokio::test]
+async fn a_server_trusted_by_its_recorded_key_is_recorded_as_seen() {
+    // The counterpart of the test above: without a certificate, the time is written, so
+    // that the absence there says something.
+    let server = serve(Vec::new()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let options = options_trusting(dir.path(), server.port, SERVER_KEY);
+    let before = files(dir.path());
+
+    let result = login(server.port, &options).await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    tokio::time::sleep(WRITER_GRACE).await;
+    assert_ne!(files(dir.path()), before, "the details file appeared");
+}
+
+#[tokio::test]
 async fn a_certificate_from_an_rsa_host_key_is_of_a_family_the_server_was_offered() {
     let server = start(Spec {
         host_keys: vec!["host-rsa-2048"],

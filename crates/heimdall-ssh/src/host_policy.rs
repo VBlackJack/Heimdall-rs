@@ -219,7 +219,7 @@ impl PolicySnapshot {
         let naming = |kind: RuleKind| {
             self.rules()
                 .filter(move |rule| rule.kind == kind && rule.patterns.matches(host, port))
-                .map(|rule| rule.fingerprint.clone())
+                .map(|rule| rule.fingerprint)
         };
         let revoked: Vec<Fingerprint> = naming(RuleKind::Revoked).collect();
         let authorities = naming(RuleKind::CertAuthority)
@@ -336,9 +336,8 @@ impl HostPolicy {
         key: &str,
     ) -> Result<bool, KnownHostsError> {
         let candidate = format!("{} {patterns} {key}", kind.marker());
-        let rule = match parse_line(&candidate) {
-            Some(Line::Rule(rule)) => rule,
-            _ => return Err(KnownHostsError::PolicyRuleInvalid),
+        let Some(Line::Rule(rule)) = parse_line(&candidate) else {
+            return Err(KnownHostsError::PolicyRuleInvalid);
         };
         let mut snapshot = self.read()?;
         if snapshot
@@ -589,6 +588,15 @@ mod tests {
             format!("@revoked ,, {ed}"),
             "@revoked web.corp SHA256:short".to_owned(),
             wrong_algorithm,
+            // A type nobody knows must not hide a key that is known: the blob says Ed25519.
+            format!(
+                "@revoked web.corp x-unknown@example.com {}",
+                ed.split_whitespace().nth(1).expect("base64")
+            ),
+            format!(
+                "@revoked web.corp ssh-dss {}",
+                ed.split_whitespace().nth(1).expect("base64")
+            ),
             "@revoked web.corp ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA".to_owned(),
         ] {
             let (_dir, policy) = policy(&format!("{ok}\n{bad}\n"));

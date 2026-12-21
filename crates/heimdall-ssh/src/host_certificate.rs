@@ -123,7 +123,7 @@ pub(crate) fn appraise(
     // Revoked, the key it certifies or the authority that signed it: refused outright, before
     // anything else is looked at, and whoever signed it.
     let signer = certificate.signature_key().fingerprint(HashAlg::Sha256);
-    for fingerprint in [subject.fingerprint(HashAlg::Sha256), signer.clone()] {
+    for fingerprint in [subject.fingerprint(HashAlg::Sha256), signer] {
         if let Some(fingerprint) = rules.revoked_fingerprint(&fingerprint) {
             return Appraisal::Revoked { fingerprint };
         }
