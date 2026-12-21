@@ -1,0 +1,94 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+//! The limits of a configuration, which is a file nobody vouches for: every server is
+//! matched against every pattern, so their numbers are bounded and a file past them is
+//! refused whole. Each is far above what a file written by hand holds.
+
+use super::sections::Section;
+
+/// Most lines read, the included files' counted.
+pub(super) const MAX_LINES: usize = 100_000;
+/// Longest line, in bytes.
+pub(super) const MAX_LINE_BYTES: usize = 8_192;
+/// Most servers.
+const MAX_ALIASES: usize = 10_000;
+/// Most patterns on `Host` lines, all counted.
+const MAX_PATTERNS: usize = 20_000;
+/// Longest alias, pattern or jump host name, in bytes.
+pub(super) const MAX_NAME_BYTES: usize = 255;
+/// Most `LocalForward` lines.
+const MAX_LOCAL_FORWARD_LINES: usize = 1_000;
+/// Most `LocalForward` rules once given to every server they apply to.
+pub(super) const MAX_LOCAL_FORWARD_COPIES: usize = 100_000;
+/// Most matching work: one for each name against each literal pattern, and the name's length
+/// against each character of the wildcard ones.
+const MAX_COST: usize = 200_000_000;
+
+/// Whether the sections read are within the limits of counts and lengths.
+pub(super) fn within(sections: &[Section]) -> bool {
+    let aliases: usize = sections.iter().map(|section| section.aliases.len()).sum();
+    let patterns: usize = sections.iter().map(|section| section.patterns.len()).sum();
+    let forwards: usize = sections
+        .iter()
+        .map(|section| section.values.local_forwards.len())
+        .sum();
+    aliases <= MAX_ALIASES
+        && patterns <= MAX_PATTERNS
+        && forwards <= MAX_LOCAL_FORWARD_LINES
+        && sections
+            .iter()
+            .flat_map(|section| section.patterns.iter())
+            .all(|pattern| pattern.len() <= MAX_NAME_BYTES)
+}
+
+/// The matching work done so far.
+#[derive(Debug)]
+pub(super) struct Budget {
+    literal_patterns: usize,
+    wildcard_bytes: usize,
+    spent: usize,
+}
+
+impl Budget {
+    pub(super) fn new(sections: &[Section]) -> Self {
+        let (mut literal_patterns, mut wildcard_bytes) = (0, 0);
+        for pattern in sections.iter().flat_map(|section| section.patterns.iter()) {
+            if pattern.contains(['*', '?']) {
+                wildcard_bytes += pattern.len();
+            } else {
+                literal_patterns += 1;
+            }
+        }
+        Self {
+            literal_patterns,
+            wildcard_bytes,
+            spent: 0,
+        }
+    }
+
+    /// Counts `name` read against every section.
+    pub(super) fn name(&mut self, name: &str) {
+        let cost = self
+            .literal_patterns
+            .saturating_add(self.wildcard_bytes.saturating_mul(name.len()));
+        self.spent = self.spent.saturating_add(cost);
+    }
+
+    pub(super) fn exhausted(&self) -> bool {
+        self.spent > MAX_COST
+    }
+}

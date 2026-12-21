@@ -956,6 +956,7 @@ ui-openssh-column-port = Port
 ui-openssh-column-user = User
 ui-openssh-column-key = IdentityFile
 ui-openssh-column-chain = Gateway chain
+ui-openssh-route-lost = Route not imported: would connect directly
 ui-openssh-column-status = Status
 ui-openssh-status-new = New
 ui-openssh-status-duplicate = Duplicate
@@ -976,6 +977,7 @@ ui-openssh-diag-mixed = ProxyJump and ProxyCommand combined; use only ProxyJump 
 ui-openssh-diag-jump-token = ProxyJump with OpenSSH tokens (%h/%p/%r) is not supported: { $value }
 ui-openssh-diag-cycle = ProxyJump cycle detected in chain for Host { $value }
 ui-openssh-diag-syntax = Unrecognised ProxyJump syntax: { $value }
+ui-openssh-diag-jump-long = ProxyJump chain has more gateways than Heimdall-rs takes; route not imported: { $value }
 ui-openssh-diag-tilde = IdentityFile ~ expanded to the home folder: { $value }
 ui-openssh-diag-fallback = HostName missing; falling back to alias: { $value }
 ui-openssh-diag-host-token = HostName uses an OpenSSH token Heimdall cannot expand (only %h is supported); host skipped: { $value }
@@ -983,9 +985,15 @@ ui-openssh-diag-rforward-not-imported = RemoteForward not imported (Heimdall rem
 ui-openssh-diag-rforward-extra = Extra RemoteForward ignored (Heimdall keeps one remote forward per host): { $value }
 ui-openssh-diag-rforward-consent = RemoteForward imported; you will be asked before it opens, at the first connection ({ $value })
 ui-openssh-diag-lforward-not-imported = LocalForward not imported (the value is not a valid listener and target): { $value }
+ui-openssh-diag-lforward-bind = LocalForward bind address ignored (Heimdall always listens on the loopback address): { $value }
 ui-openssh-diag-dforward-not-imported = DynamicForward not imported (the value has no valid port): { $value }
 ui-openssh-diag-dforward-bind = DynamicForward bind address ignored (Heimdall always listens on the loopback address): { $value }
 ui-openssh-diag-dforward-extra = Extra DynamicForward ignored (Heimdall keeps one SOCKS port per host): { $value }
+ui-openssh-diag-shared-forward = { $value } applies to { $count ->
+    [one] { $count } host
+   *[other] { $count } hosts
+}: each of their sessions listens on it
+ui-openssh-diag-too-large = Too many hosts, patterns, forwards or jump chains: nothing of this file is imported
 ui-openssh-diag-certificate-dropped = CertificateFile is not an absolute path or uses an OpenSSH token; certificate not imported: { $value }
 ui-openssh-import-button = Import
 ui-openssh-done = { $imported } imported, { $duplicates } skipped (duplicates), { $warnings ->

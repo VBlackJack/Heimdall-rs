@@ -369,3 +369,34 @@ fn a_second_import_with_another_remote_forward_changes_nothing_and_approves_noth
     assert!(stored.remote_forward_approved(&tun.id, (9000, 5432)));
     assert!(!stored.remote_forward_approved(&tun.id, (9001, 5433)));
 }
+
+#[test]
+fn a_lost_route_is_chosen_only_by_hand() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    read(
+        &mut app,
+        "Host direct\n  HostName d.lab\nHost hidden\n  HostName h.lab\n  ProxyCommand nc %h %p\n",
+    );
+    let chosen = |app: &App| -> Vec<bool> {
+        let Some(Dialog::SessionsPreview(preview)) = &app.dialog else {
+            panic!("{:?}", app.dialog);
+        };
+        preview.rows.iter().map(|row| row.chosen).collect()
+    };
+    let every_box = |app: &App| {
+        let Some(Dialog::SessionsPreview(preview)) = &app.dialog else {
+            panic!();
+        };
+        preview.all_chosen()
+    };
+    assert_eq!(chosen(&app), [true, false]);
+    assert!(every_box(&app), "all that \"Import all\" chooses");
+    app.update(Message::Sessions(SessionsMessage::ChooseAll(false)));
+    app.update(Message::Sessions(SessionsMessage::ChooseAll(true)));
+    assert_eq!(chosen(&app), [true, false]);
+    app.update(Message::Sessions(SessionsMessage::Choose(1)));
+    assert_eq!(chosen(&app), [true, true]);
+    app.update(Message::Sessions(SessionsMessage::ChooseAll(false)));
+    assert_eq!(chosen(&app), [false, false]);
+}

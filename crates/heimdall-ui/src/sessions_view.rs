@@ -28,7 +28,7 @@ use heimdall_core::import::openssh::{
 };
 use heimdall_core::import::putty;
 use heimdall_core::paths;
-use iced::widget::{Column, checkbox, column, container, row, text};
+use iced::widget::{Column, checkbox, column, container, row, text, tooltip};
 use iced::{Element, Length, Theme};
 
 use crate::file_dialog::{self, FileDialog};
@@ -147,6 +147,21 @@ fn cell<'a>(value: impl Into<String>, width: f32) -> Element<'a, Message> {
     .into()
 }
 
+/// A [`cell`] whose whole text is its tooltip, so that a long name cannot hide its end.
+fn whole_cell<'a>(value: String, width: f32) -> Element<'a, Message> {
+    if value.is_empty() {
+        return cell(value, width);
+    }
+    styles::tip(
+        cell(value.clone(), width),
+        text(value).size(font_size::CAPTION),
+        tooltip::Position::FollowCursor,
+    )
+    .padding(styles::TOOLTIP_PADDING)
+    .style(styles::tooltip)
+    .into()
+}
+
 /// The preview, as the C# `ImportSessionsPreviewDialog`.
 #[must_use]
 pub fn preview(preview: &SessionsPreview) -> Element<'_, Message> {
@@ -251,17 +266,22 @@ fn server_row(index: usize, row: &SessionsRow) -> Element<'_, Message> {
     } else {
         candidate.host_name.clone()
     };
+    let route = if candidate.route_lost {
+        fl!("ui-openssh-route-lost")
+    } else {
+        chain(&row.assessment.gateways)
+    };
     row![
         container(tick).width(COLUMNS[0]),
         cell(candidate.alias.clone(), COLUMNS[1]),
-        cell(host, COLUMNS[2]),
+        whole_cell(host, COLUMNS[2]),
         cell(candidate.port.to_string(), COLUMNS[3]),
         cell(candidate.user.clone().unwrap_or_default(), COLUMNS[4]),
         cell(
             candidate.identity_file.clone().unwrap_or_default(),
             COLUMNS[5]
         ),
-        cell(chain(&row.assessment.gateways), COLUMNS[6]),
+        whole_cell(route, COLUMNS[6]),
         cell(status, COLUMNS[7]),
     ]
     .align_y(iced::Alignment::Center)
@@ -307,6 +327,7 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         Code::ProxyJumpToken => fl!("ui-openssh-diag-jump-token", value = value),
         Code::ProxyJumpCycle => fl!("ui-openssh-diag-cycle", value = value),
         Code::ProxyJumpSyntax => fl!("ui-openssh-diag-syntax", value = value),
+        Code::ProxyJumpTooLong => fl!("ui-openssh-diag-jump-long", value = value),
         Code::IdentityFileTildeExpanded => fl!("ui-openssh-diag-tilde", value = value),
         Code::CertificateFileDropped => fl!("ui-openssh-diag-certificate-dropped", value = value),
         Code::HostNameFallbackToAlias => fl!("ui-openssh-diag-fallback", value = value),
@@ -319,6 +340,9 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         Code::LocalForwardNotImported => {
             fl!("ui-openssh-diag-lforward-not-imported", value = value)
         }
+        Code::LocalForwardBindAddressIgnored => {
+            fl!("ui-openssh-diag-lforward-bind", value = value)
+        }
         Code::DynamicForwardNotImported => {
             fl!("ui-openssh-diag-dforward-not-imported", value = value)
         }
@@ -326,10 +350,20 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
             fl!("ui-openssh-diag-dforward-bind", value = value)
         }
         Code::DynamicForwardExtraIgnored => fl!("ui-openssh-diag-dforward-extra", value = value),
+        Code::SharedForward { hosts } => {
+            fl!(
+                "ui-openssh-diag-shared-forward",
+                value = value,
+                count = hosts
+            )
+        }
+        Code::TooLarge => fl!("ui-openssh-diag-too-large"),
     };
     let warning = diagnostic.level == Level::Warning;
     // A line of an included file is told with the file it is in.
     let located = match &diagnostic.file {
+        // About the whole file.
+        None if diagnostic.line == 0 => said,
         Some(file) => fl!(
             "ui-openssh-diag-file-line",
             file = file.as_str(),

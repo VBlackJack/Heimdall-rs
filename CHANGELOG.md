@@ -31,8 +31,24 @@ work can be followed. It is not usable yet and no official release is published.
 - OpenSSH config import: `LocalForward`, `DynamicForward` and `RemoteForward` of a `Host` block
   are carried onto the imported profile, as the C# importer does (every valid `-L`, duplicates once, the
   first `-D` and the first `-R` to a loopback port); what cannot be kept is reported with its
-  line, and an imported remote forward still asks for consent at its first connection. The
-  forwards of a `Host *` block are not merged into later hosts.
+  line, and an imported remote forward still asks for consent at its first connection.
+- OpenSSH config import: each host gets every section that applies to it, as OpenSSH reads the
+  file: its own block, the `Host` lines whose patterns match it (`*`, `?`, `!`, with their
+  case), `Host *` and the lines before the first `Host`, the first value of each setting kept,
+  `LocalForward` added up. `User`, `Port`, `IdentityFile`, `ProxyJump` and the forwards of
+  `Host *` or a wildcard block are no longer lost, and jump hosts are read the same way. A
+  host whose jump host has a `HostName` that cannot be expanded is left out rather than
+  imported to be dialled directly. The own `ProxyJump` of the first jump host is chained
+  before it, as OpenSSH opens it, up to the five gateways a chain takes. A `LocalForward`
+  bind address that is not loopback is reported: Heimdall listens on loopback only.
+- OpenSSH config import: a host whose route cannot be imported (`ProxyCommand`, a `ProxyJump`
+  with a token or bad syntax, a cycle, more than five gateways, or one of these on the first
+  jump host) is listed unticked,
+  marked **Route not imported: would connect directly**, and **Import all** leaves it. The C#
+  ticks it.
+- OpenSSH config import: a `LocalForward` or `DynamicForward` of a `Host *` or wildcard block is
+  said once with the number of hosts that will listen, and a file with an excessive number of
+  hosts, patterns, forwards or chained jumps is refused.
 - SSH security keys (FIDO/U2F): a key held on a security key signs in through an SSH agent,
   with a fourth agent key offered when the first security key lies beyond the third. An agent
   that does not sign ends the attempt with a message after 60 s for a security key's touch (the
