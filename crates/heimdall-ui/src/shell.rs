@@ -15871,6 +15871,10 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         Dialog::ConfirmRemoteForward(confirmation) => remote_forward_dialog(confirmation),
         Dialog::ForgetTrustedKey(key) => crate::trusted_keys_view::forget_question(key),
         Dialog::TrustedHostKeyDetails(entry) => crate::trusted_keys_view::details(entry),
+        Dialog::RemoveTrustRule {
+            rule,
+            authority_returns,
+        } => crate::trusted_keys_view::remove_rule_question(rule, *authority_returns),
         Dialog::ForgetTrustedServer { key, count } => {
             crate::trusted_keys_view::forget_server_question(key, *count)
         }

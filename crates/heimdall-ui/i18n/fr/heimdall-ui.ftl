@@ -1821,6 +1821,29 @@ ui-trusted-vnc-certificates-hint = Les certificats acceptés pour un serveur VNC
 ui-trusted-vnc-certificates-empty-title = Aucun certificat VNC approuvé
 ui-trusted-vnc-certificates-empty-body = Les certificats que vous acceptez en vous connectant à un serveur VNC sur TLS sont listés ici, et peuvent y être révoqués.
 ui-trusted-keys-unreadable = Les clés de confiance n'ont pas toutes pu être lues : { $detail }
+ui-trust-rules-title = Autorités de certification et clés révoquées
+ui-trust-rules-hint = Une autorité se porte garante de serveurs : la question ne vous est pas posée pour chacun d'eux. Une clé révoquée est refusée pour les serveurs nommés.
+ui-trust-rules-authority = Autorité de certification pour { $servers }
+ui-trust-rules-revoked = Clé révoquée pour { $servers }
+ui-trust-rules-every-server = tous les serveurs (*)
+ui-trust-rules-hidden-server = un serveur, dont le nom est masqué dans le fichier
+ui-trust-rules-authority-also-revoked = Sa clé est aussi révoquée : elle n'est pas approuvée pour les serveurs que cette révocation nomme.
+ui-trust-rules-more = { $count ->
+    [one] { $count } autre clé révoquée
+   *[other] { $count } autres clés révoquées
+}
+ui-trust-rules-empty-title = Aucune autorité n'est approuvée et aucune clé n'est révoquée
+ui-trust-rules-empty-body = La plupart des personnes n'en ont pas besoin : si votre entreprise signe les clés de ses serveurs, importez le fichier known_hosts qu'elle vous a remis, celui qui contient une ligne commençant par @cert-authority.
+ui-trust-rules-authorities-not-imported = { $count ->
+    [one] ~/.ssh/known_hosts nomme { $count } autorité de certification qui n'a pas été importée. Pour l'examiner, utilisez "Importer known_hosts" et choisissez ce fichier.
+   *[other] ~/.ssh/known_hosts nomme { $count } autorités de certification qui n'ont pas été importées. Pour les examiner, utilisez "Importer known_hosts" et choisissez ce fichier.
+}
+ui-dialog-remove-authority-title = Ne plus approuver cette autorité ?
+ui-dialog-remove-authority-body = Elle se porte garante de { $servers }. Empreinte : { $fingerprint }. Heimdall vérifiera de nouveau la clé propre de chaque serveur et vous interrogera sur celles qu'il ne connaît pas. Les sessions ouvertes le restent.
+ui-dialog-remove-revocation-title = Ne plus refuser cette clé ?
+ui-dialog-remove-revocation-body = Elle était marquée comme non sûre pour { $servers }. Empreinte : { $fingerprint }. Un serveur qui l'utilise pourra de nouveau être approuvé, sans question si sa clé est encore dans votre liste.
+ui-dialog-remove-revocation-authority = L'autorité de certification qui a la même clé sera de nouveau approuvée.
+ui-dialog-remove-revocation-returns = Si la ligne est encore dans ~/.ssh/known_hosts, cette règle reviendra au prochain démarrage : supprimez-la là aussi.
 ui-dialog-forget-host-key-title = Supprimer la clé d'hôte approuvée
 ui-dialog-forget-host-key-body = Supprimer la clé d'hôte de confiance de { $server } ?
 ui-dialog-forget-host-key-fingerprint = Empreinte : { $fingerprint }

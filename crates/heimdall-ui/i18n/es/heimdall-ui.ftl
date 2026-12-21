@@ -1818,6 +1818,29 @@ ui-trusted-vnc-certificates-hint = Certificados aceptados para un servidor VNC q
 ui-trusted-vnc-certificates-empty-title = No hay certificados VNC de confianza
 ui-trusted-vnc-certificates-empty-body = Aquí se listan los certificados que aceptas al conectar a un servidor VNC sobre TLS, y pueden revocarse desde aquí.
 ui-trusted-keys-unreadable = No se pudieron leer todas las claves de confianza: { $detail }
+ui-trust-rules-title = Autoridades de certificación y claves revocadas
+ui-trust-rules-hint = Una autoridad avala servidores, así no se le pregunta por cada uno. Una clave revocada se rechaza para los servidores indicados.
+ui-trust-rules-authority = Autoridad de certificación para { $servers }
+ui-trust-rules-revoked = Clave revocada para { $servers }
+ui-trust-rules-every-server = todos los servidores (*)
+ui-trust-rules-hidden-server = un servidor, cuyo nombre está oculto en el archivo
+ui-trust-rules-authority-also-revoked = Su clave también está revocada: no se confía en ella para los servidores que esa revocación indica.
+ui-trust-rules-more = { $count ->
+    [one] { $count } clave revocada más
+   *[other] { $count } claves revocadas más
+}
+ui-trust-rules-empty-title = No hay ninguna autoridad de confianza ni ninguna clave revocada
+ui-trust-rules-empty-body = La mayoría de las personas no necesita ninguna: si su empresa firma las claves de sus servidores, importe el archivo known_hosts que le entregó, el que contiene una línea que empieza por @cert-authority.
+ui-trust-rules-authorities-not-imported = { $count ->
+    [one] ~/.ssh/known_hosts nombra { $count } autoridad de certificación que no se importó. Para revisarla, use "Importar known_hosts" y elija ese archivo.
+   *[other] ~/.ssh/known_hosts nombra { $count } autoridades de certificación que no se importaron. Para revisarlas, use "Importar known_hosts" y elija ese archivo.
+}
+ui-dialog-remove-authority-title = ¿Dejar de confiar en esta autoridad?
+ui-dialog-remove-authority-body = Avala a { $servers }. Huella: { $fingerprint }. Heimdall volverá a comprobar la clave propia de cada servidor y le preguntará por las que no conozca. Las sesiones abiertas siguen abiertas.
+ui-dialog-remove-revocation-title = ¿Dejar de rechazar esta clave?
+ui-dialog-remove-revocation-body = Estaba marcada como no segura para { $servers }. Huella: { $fingerprint }. Se podrá volver a confiar en un servidor que la use, sin preguntar si su clave sigue en su lista.
+ui-dialog-remove-revocation-authority = Se volverá a confiar en la autoridad de certificación que tiene la misma clave.
+ui-dialog-remove-revocation-returns = Si la línea sigue en ~/.ssh/known_hosts, esta regla volverá en el próximo inicio: bórrela allí también.
 ui-dialog-forget-host-key-title = Quitar clave de host de confianza
 ui-dialog-forget-host-key-body = ¿Quitar la clave de host de confianza de { $server }?
 ui-dialog-forget-host-key-fingerprint = Huella: { $fingerprint }

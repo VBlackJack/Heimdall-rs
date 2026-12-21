@@ -1996,6 +1996,29 @@ ui-trusted-vnc-certificates-hint = Certificates you accepted for a VNC server en
 ui-trusted-vnc-certificates-empty-title = No trusted VNC certificates
 ui-trusted-vnc-certificates-empty-body = Certificates you accept when connecting to a VNC server over TLS are listed here, and can be revoked from here.
 ui-trusted-keys-unreadable = The trusted keys could not all be read: { $detail }
+ui-trust-rules-title = Certificate authorities and revoked keys
+ui-trust-rules-hint = An authority vouches for servers, so you are not asked about each one. A revoked key is refused for the servers named.
+ui-trust-rules-authority = Certificate authority for { $servers }
+ui-trust-rules-revoked = Revoked key for { $servers }
+ui-trust-rules-every-server = every server (*)
+ui-trust-rules-hidden-server = one server, its name is hidden in the file
+ui-trust-rules-authority-also-revoked = Its key is also revoked: it is not trusted for the servers that revocation names.
+ui-trust-rules-more = { $count ->
+    [one] { $count } more revoked key
+   *[other] { $count } more revoked keys
+}
+ui-trust-rules-empty-title = No authority is trusted and no key is revoked
+ui-trust-rules-empty-body = Most people need none: if your company signs its servers' keys, import the known_hosts file it gave you, the one with a line starting with @cert-authority.
+ui-trust-rules-authorities-not-imported = { $count ->
+    [one] ~/.ssh/known_hosts names { $count } certificate authority that was not imported. To review it, use "Import known_hosts" and pick that file.
+   *[other] ~/.ssh/known_hosts names { $count } certificate authorities that were not imported. To review them, use "Import known_hosts" and pick that file.
+}
+ui-dialog-remove-authority-title = Stop trusting this authority?
+ui-dialog-remove-authority-body = It vouches for { $servers }. Fingerprint: { $fingerprint }. Heimdall will check each server's own key again, and ask you about those it does not know. Open sessions stay open.
+ui-dialog-remove-revocation-title = Stop refusing this key?
+ui-dialog-remove-revocation-body = It was marked as unsafe for { $servers }. Fingerprint: { $fingerprint }. A server using it can be trusted again, without a question if its key is still in your list.
+ui-dialog-remove-revocation-authority = The certificate authority with the same key will be trusted again.
+ui-dialog-remove-revocation-returns = If the line is still in ~/.ssh/known_hosts, this rule comes back at the next start: delete it there too.
 ui-dialog-forget-host-key-title = Remove trusted host key
 ui-dialog-forget-host-key-body = Remove the trusted host key for { $server }?
 ui-dialog-forget-host-key-fingerprint = Fingerprint: { $fingerprint }
