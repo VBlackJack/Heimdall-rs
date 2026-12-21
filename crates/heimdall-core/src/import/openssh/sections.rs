@@ -157,7 +157,10 @@ pub(super) fn merge(name: &str, sections: &[Section]) -> (Values, Vec<Diagnostic
         first(&mut merged.port, values.port.as_ref());
         first(&mut merged.user, values.user.as_ref());
         first(&mut merged.identity_file, values.identity_file.as_ref());
-        first(&mut merged.certificate_file, values.certificate_file.as_ref());
+        first(
+            &mut merged.certificate_file,
+            values.certificate_file.as_ref(),
+        );
         if merged.proxy.jump.is_none() && merged.proxy.command.is_none() {
             merged.proxy.clone_from(&values.proxy);
         }

@@ -348,7 +348,10 @@ fn the_lines_that_follow_an_include_apply_to_every_host() {
 #[test]
 fn a_value_inside_an_included_block_reaches_no_other_host() {
     let home = Home::new();
-    home.file("config", "Include first.conf\nInclude inc.conf\nHost root\n    HostName r\n");
+    home.file(
+        "config",
+        "Include first.conf\nInclude inc.conf\nHost root\n    HostName r\n",
+    );
     home.file("first.conf", "Host early\n    HostName e\n");
     home.file(
         "inc.conf",
@@ -356,7 +359,10 @@ fn a_value_inside_an_included_block_reaches_no_other_host() {
     );
     let parsed = home.parse();
     let by = |alias: &str| parsed.candidates.iter().find(|c| c.alias == alias).unwrap();
-    assert_eq!((by("inc").user.as_deref(), by("inc").port), (Some("inside"), 99));
+    assert_eq!(
+        (by("inc").user.as_deref(), by("inc").port),
+        (Some("inside"), 99)
+    );
     assert_eq!((by("early").user.as_deref(), by("early").port), (None, 22));
     assert_eq!((by("root").user.as_deref(), by("root").port), (None, 22));
 }
