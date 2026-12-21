@@ -75,22 +75,18 @@ impl ProfileStore {
         let mut moved = Vec::new();
         for profile in ssh {
             self.forget_remote_forward_approval(&profile.id);
-            self.forget_agent_key(&profile.id);
             self.merge_mobaxterm_ssh(profile, &mut report, &mut moved);
         }
         for profile in rdp {
             self.forget_remote_forward_approval(&profile.id);
-            self.forget_agent_key(&profile.id);
             self.merge_mobaxterm_rdp(profile, &mut report, &mut moved);
         }
         for profile in telnet {
             self.forget_remote_forward_approval(&profile.id);
-            self.forget_agent_key(&profile.id);
             self.merge_mobaxterm_telnet(profile, &mut report, &mut moved);
         }
         for profile in vnc {
             self.forget_remote_forward_approval(&profile.id);
-            self.forget_agent_key(&profile.id);
             self.merge_mobaxterm_vnc(profile, &mut report, &mut moved);
         }
         self.forget_stale_remote_forward_approvals();

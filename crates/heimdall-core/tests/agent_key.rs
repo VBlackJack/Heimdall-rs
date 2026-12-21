@@ -17,11 +17,13 @@
 //! The SSH agent key a session is limited to: kept on this machine only, beside the profile
 //! file's other approvals, and forgotten with the profile or gateway it belongs to.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
 use heimdall_core::export;
 use heimdall_core::import::csharp::import;
+use heimdall_core::import::gateways::reconcile_avoiding;
 use heimdall_core::paths::PROFILES_FILE_NAME;
 use heimdall_core::profile::{
     LocalArguments, ProfileId, RdpDefaults, RdpProfile, SshGateway, SshProfile,
@@ -234,12 +236,12 @@ fn a_profile_that_becomes_another_protocol_forgets_the_key() {
 }
 
 #[test]
-fn a_mobaxterm_merge_over_an_ssh_profile_forgets_the_key() {
+fn a_found_again_ssh_session_keeps_its_key() {
     let dir = tempfile::tempdir().expect("dir");
     let mut store = store_at(dir.path());
     store.set_agent_key(&id("s"), Some(KEY.to_owned()));
     store.merge_mobaxterm([ssh("s")], [], [], []);
-    assert_eq!(store.agent_key(&id("s")), None);
+    assert_eq!(store.agent_key(&id("s")), Some(KEY));
 }
 
 #[test]
@@ -320,4 +322,68 @@ fn a_csharp_file_carrying_a_fingerprint_yields_no_choice() {
         !text.contains(KEY) && !text.contains(TABLE_HEADER),
         "{text}"
     );
+}
+
+#[test]
+fn a_gateway_of_a_file_never_takes_the_id_of_a_profile() {
+    let dir = tempfile::tempdir().expect("dir");
+    let store = store_at(dir.path());
+    let json = r#"[{"id":"s","displayName":"Jump","remoteServer":"jump.lab","connectionType":"SSH","isGateway":true}]"#;
+    let mut report = import(json, None).expect("the importer reads the file");
+    let mut taken: HashSet<ProfileId> = store
+        .ssh_profiles()
+        .iter()
+        .map(|profile| profile.id.clone())
+        .collect();
+    let mut file_gateway = gateway("s");
+    file_gateway.host = "elsewhere.lab".to_owned();
+    report.gateways = vec![file_gateway];
+    reconcile_avoiding(&mut report, store.gateways(), &taken, &mut || id("fresh"));
+    assert_eq!(report.gateways.len(), 1);
+    assert_eq!(report.gateways[0].id, id("fresh"));
+    // Without the profile ids, the id is kept: the guard is what changes it.
+    taken.clear();
+    let mut report = import(json, None).expect("reads");
+    report.gateways = vec![gateway("s")];
+    reconcile_avoiding(&mut report, &[], &taken, &mut || id("fresh"));
+    assert_eq!(report.gateways[0].id, id("s"));
+}
+
+#[test]
+fn a_blank_key_in_the_file_is_no_limit_and_a_malformed_one_stays() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    fs::write(
+        &path,
+        "version = 3\n\n[[ssh]]\nid = \"a\"\nname = \"A\"\nhost = \"h\"\nport = 22\n\n[[ssh]]\nid = \"b\"\nname = \"B\"\nhost = \"h\"\nport = 22\n\n[agent_key]\na = \"  \"\nb = \"junk\"\n",
+    )
+    .expect("writes");
+    let store = ProfileStore::open(&path).expect("opens");
+    assert_eq!(store.agent_key(&id("a")), None);
+    assert_eq!(store.agent_key(&id("b")), Some("junk"));
+}
+
+#[test]
+fn a_file_holding_the_table_is_saved_byte_for_byte() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut store = store_at(dir.path());
+    store.set_agent_key(&id("s"), Some(KEY.to_owned()));
+    store.set_agent_key(&id("g"), Some(OTHER_KEY.to_owned()));
+    store.save().expect("saves");
+    let first = fs::read(store.path()).expect("reads");
+    assert!(String::from_utf8_lossy(&first).contains(TABLE_HEADER));
+    let reopened = ProfileStore::open(store.path()).expect("reopens");
+    reopened.save().expect("saves again");
+    assert_eq!(fs::read(store.path()).expect("reads"), first);
+}
+
+#[test]
+fn editing_a_gateway_keeps_its_key() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut store = store_at(dir.path());
+    store.set_agent_key(&id("g"), Some(KEY.to_owned()));
+    let mut edited = gateway("g");
+    edited.host = "moved.lab".to_owned();
+    assert_eq!(store.merge_gateways([edited]).updated, 1);
+    assert_eq!(store.agent_key(&id("g")), Some(KEY));
 }

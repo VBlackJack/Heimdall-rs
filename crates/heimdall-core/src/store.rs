@@ -123,6 +123,8 @@ fn forward_approvals(held: BTreeMap<String, ForwardApproval>) -> BTreeMap<Profil
 /// The agent keys a file holds, as the store keeps them.
 fn agent_keys_read(held: BTreeMap<String, String>) -> BTreeMap<ProfileId, String> {
     held.into_iter()
+        // A blank value limits nothing, as `set_agent_key` takes it; a malformed one is kept.
+        .filter(|(_, key)| !key.trim().is_empty())
         .map(|(id, key)| (ProfileId::new(id), key))
         .collect()
 }
