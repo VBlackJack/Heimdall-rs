@@ -21,7 +21,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use heimdall_app::putty::{HostKeyProbe, PuttyRefusal, PuttyStarted};
+use heimdall_app::putty::{HostKeyProbe, PuttyProbeId, PuttyRefusal, PuttyStarted, probe_host_key};
 use heimdall_app::putty_driver::{PuttyRouteEvent, PuttyRouteId, PuttyRouteRequest};
 use heimdall_app::x11_server::{X11Outcome, X11Settings};
 use heimdall_app::{
@@ -31,8 +31,9 @@ use heimdall_app::{
 use heimdall_core::post_connect::{PostConnect, PostConnectStep};
 use heimdall_core::profile::{Forwards, ProfileId, SshGateway, SshMode, SshProfile};
 use heimdall_core::store::ProfileStore;
-use heimdall_ssh::{AgentSource, KnownHosts, PublicKey};
+use heimdall_ssh::{AgentSource, KnownHosts, PublicKey, Secret};
 use heimdall_term::GridSize;
+use tokio_util::sync::CancellationToken;
 
 const SERVER_KEY: &str =
     include_str!("../../heimdall-ssh/tests/fixtures/hostkeys/host-ed25519.pub");
@@ -98,14 +99,22 @@ fn app_with(dir: &Path, change: impl FnOnce(&mut SshProfile)) -> App {
 
 /// Opens the profile: the probe it asks for, checked against the application's own
 /// `known_hosts`.
-fn open(app: &mut App, dir: &Path) -> SshProfile {
+fn open(app: &mut App, dir: &Path) -> (PuttyProbeId, SshProfile) {
     let effects = app.update(Message::OpenProfile(ProfileId::new("web")));
-    let [Effect::ProbePuttyHostKey { profile, options }] = effects.as_slice() else {
+    let [
+        Effect::ProbePuttyHostKey {
+            id,
+            profile,
+            options,
+            ..
+        },
+    ] = effects.as_slice()
+    else {
         panic!("{effects:?}");
     };
     assert_eq!(options.known_hosts, dir.join("known_hosts"));
     assert!(app.tabs.is_empty(), "no tab");
-    profile.as_ref().clone()
+    (*id, profile.as_ref().clone())
 }
 
 /// A change made to the profile saved.
@@ -121,6 +130,7 @@ fn unknown() -> HostKeyProbe {
         port: 2222,
         fingerprint: FINGERPRINT.to_owned(),
         key: Arc::new(server_key()),
+        certificate: None,
     }
 }
 
@@ -128,12 +138,13 @@ fn unknown() -> HostKeyProbe {
 fn a_trusted_key_starts_putty_with_it_and_no_tab_opens() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app_with(dir.path(), |_| {});
-    let profile = open(&mut app, dir.path());
+    let (id, profile) = open(&mut app, dir.path());
     let effects = app.update(Message::PuttyHostKey {
+        id,
         profile: Box::new(profile),
         probe: HostKeyProbe::Trusted(FINGERPRINT.to_owned()),
     });
-    let [Effect::LaunchPutty { name, launch }] = effects.as_slice() else {
+    let [Effect::LaunchPutty { name, launch, .. }] = effects.as_slice() else {
         panic!("{effects:?}");
     };
     assert_eq!(name, "Web");
@@ -192,15 +203,16 @@ fn steps_to_type_ask_nothing_as_putty_types_none() {
 fn an_unknown_key_is_asked_about_learnt_then_probed_again() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app_with(dir.path(), |_| {});
-    let profile = open(&mut app, dir.path());
+    let (id, profile) = open(&mut app, dir.path());
     let asked = app.update(Message::PuttyHostKey {
+        id,
         profile: Box::new(profile),
         probe: unknown(),
     });
     assert!(asked.is_empty(), "{asked:?}");
     assert!(matches!(
         &app.dialog,
-        Some(Dialog::TunnelHostKey { host, port: 2222, fingerprint, algorithm })
+        Some(Dialog::TunnelHostKey { host, port: 2222, fingerprint, algorithm, certificate: None })
             if host == "web.lab" && fingerprint == FINGERPRINT && algorithm == "ssh-ed25519"
     ));
     let effects = app.update(Message::ConfirmDialog);
@@ -221,15 +233,17 @@ fn an_unknown_key_is_asked_about_learnt_then_probed_again() {
 fn a_key_trusted_once_is_not_written_and_a_key_refused_stops_the_launch() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app_with(dir.path(), |_| {});
-    let profile = open(&mut app, dir.path());
+    let (id, profile) = open(&mut app, dir.path());
     app.update(Message::PuttyHostKey {
+        id,
         profile: Box::new(profile.clone()),
         probe: unknown(),
     });
     let effects = app.update(Message::Tunnel(TunnelMessage::TrustKeyOnce));
-    let [Effect::ProbePuttyHostKey { options, .. }] = effects.as_slice() else {
+    let [Effect::ProbePuttyHostKey { id, options, .. }] = effects.as_slice() else {
         panic!("{effects:?}");
     };
+    let id = *id;
     assert!(
         !options.run_trust.keys("web.lab", 2222).is_empty(),
         "trusted for the run"
@@ -237,6 +251,7 @@ fn a_key_trusted_once_is_not_written_and_a_key_refused_stops_the_launch() {
     assert!(!dir.path().join("known_hosts").exists(), "never written");
 
     app.update(Message::PuttyHostKey {
+        id,
         profile: Box::new(profile),
         probe: unknown(),
     });
@@ -253,13 +268,15 @@ fn a_key_trusted_once_is_not_written_and_a_key_refused_stops_the_launch() {
 fn a_changed_key_or_an_unreachable_server_stops_the_launch() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app_with(dir.path(), |_| {});
-    let profile = open(&mut app, dir.path());
+    let (id, profile) = open(&mut app, dir.path());
     let changed = UiError::HostKeyChanged {
         target: None,
         recorded: "SHA256:old".to_owned(),
         offered: FINGERPRINT.to_owned(),
+        certificate: None,
     };
     let effects = app.update(Message::PuttyHostKey {
+        id,
         profile: Box::new(profile),
         probe: HostKeyProbe::Failed(changed.clone()),
     });
@@ -305,12 +322,13 @@ fn x11_brings_the_settings_x_server_and_without_one_the_csharp_notice_is_said() 
         app.update(Message::Settings(message));
     }
     assert_eq!(app.settings().putty_path, "/opt/putty/putty", "trimmed");
-    let profile = open(&mut app, dir.path());
+    let (id, profile) = open(&mut app, dir.path());
     let effects = app.update(Message::PuttyHostKey {
+        id,
         profile: Box::new(profile),
         probe: HostKeyProbe::Trusted(FINGERPRINT.to_owned()),
     });
-    let [Effect::LaunchPutty { name, launch }] = effects.as_slice() else {
+    let [Effect::LaunchPutty { name, launch, .. }] = effects.as_slice() else {
         panic!("{effects:?}");
     };
     assert_eq!(launch.putty_path, "/opt/putty/putty");
@@ -480,6 +498,7 @@ fn the_gateway_s_unknown_key_is_asked_about_and_a_changed_server_key_stops_the_l
             port: 22,
             fingerprint: FINGERPRINT.to_owned(),
             key: Arc::new(server_key()),
+            certificate: None,
         }),
     });
     assert!(matches!(
@@ -493,6 +512,7 @@ fn the_gateway_s_unknown_key_is_asked_about_and_a_changed_server_key_stops_the_l
         target: None,
         recorded: "SHA256:old".to_owned(),
         offered: FINGERPRINT.to_owned(),
+        certificate: None,
     };
     app.update(Message::PuttyRoute {
         id,
@@ -521,4 +541,256 @@ fn closing_the_application_releases_every_forward() {
         "{effects:?}"
     );
     assert!(request.cancel.is_cancelled(), "released at exit");
+}
+
+#[test]
+fn why_no_certificate_was_trusted_stays_with_the_key_asked_about_for_putty() {
+    let problem = Some(heimdall_ssh::HostCertificateProblem::Expired);
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, profile) = open(&mut app, dir.path());
+    app.update(Message::PuttyHostKey {
+        id,
+        profile: Box::new(profile),
+        probe: HostKeyProbe::Unknown {
+            host: "web.lab".to_owned(),
+            port: 2222,
+            fingerprint: FINGERPRINT.to_owned(),
+            key: Arc::new(server_key()),
+            certificate: problem,
+        },
+    });
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::TunnelHostKey { certificate, .. }) if *certificate == problem
+    ));
+    // Another key recorded meanwhile: the refusal still says why.
+    let other = PublicKey::from_openssh(
+        include_str!("../../heimdall-ssh/tests/fixtures/hostkeys/host-ed25519-other.pub").trim(),
+    )
+    .expect("key");
+    KnownHosts::new(dir.path().join("known_hosts"))
+        .learn("web.lab", 2222, &other)
+        .expect("recorded");
+    assert!(app.update(Message::ConfirmDialog).is_empty());
+    assert!(
+        matches!(
+            app.notice(),
+            Some(Notice::PuttyRefused(PuttyRefusal::HostKey(
+                UiError::HostKeyChanged { certificate, .. }
+            ))) if *certificate == problem
+        ),
+        "{:?}",
+        app.notice()
+    );
+}
+
+/// The probe `effects` asks for: its id and what cancels it.
+fn probe_of(effects: &[Effect]) -> (PuttyProbeId, CancellationToken) {
+    match effects {
+        [Effect::ProbePuttyHostKey { id, cancel, .. }] => (*id, cancel.clone()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The answer of probe `id`, the key trusted.
+fn trusted(id: PuttyProbeId) -> Message {
+    Message::PuttyHostKey {
+        id,
+        profile: Box::new(profile()),
+        probe: HostKeyProbe::Trusted(FINGERPRINT.to_owned()),
+    }
+}
+
+fn web() -> Message {
+    Message::OpenProfile(ProfileId::new("web"))
+}
+
+#[tokio::test]
+async fn a_probe_waiting_for_the_startup_merge_is_cancelled() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let effects = app.update(web());
+    let [
+        Effect::ProbePuttyHostKey {
+            profile,
+            options,
+            cancel,
+            ..
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("{effects:?}");
+    };
+    let mut options = options.as_ref().clone();
+    let (gate, release) = heimdall_ssh::StartupGate::closed();
+    options.startup_gate = gate;
+    let probing = tokio::spawn(probe_host_key(
+        profile.as_ref().clone(),
+        options,
+        cancel.clone(),
+    ));
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!probing.is_finished(), "waiting for the merge");
+    cancel.cancel();
+    let probed = tokio::time::timeout(std::time::Duration::from_secs(10), probing)
+        .await
+        .expect("cancelled in time")
+        .expect("joined");
+    assert!(
+        matches!(probed, HostKeyProbe::Failed(UiError::Cancelled)),
+        "{probed:?}"
+    );
+    drop(release);
+}
+
+#[test]
+fn a_cancelled_launch_launches_nothing_and_another_profile_s_cancel_leaves_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, cancel) = probe_of(&app.update(web()));
+    app.update(Message::CancelExternalLaunch(ProfileId::new("other")));
+    assert!(!cancel.is_cancelled());
+    app.update(Message::CancelExternalLaunch(ProfileId::new("web")));
+    assert!(cancel.is_cancelled());
+    assert!(app.update(trusted(id)).is_empty(), "nothing started");
+    assert_eq!(app.notice(), None);
+}
+
+#[test]
+fn a_new_launch_of_a_session_replaces_the_one_on_its_way() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (first, first_cancel) = probe_of(&app.update(web()));
+    let (second, second_cancel) = probe_of(&app.update(web()));
+    assert!(first_cancel.is_cancelled() && !second_cancel.is_cancelled());
+    assert!(app.update(trusted(first)).is_empty(), "the first is gone");
+    assert!(matches!(
+        app.update(trusted(second)).as_slice(),
+        [Effect::LaunchPutty { .. }]
+    ));
+}
+
+#[test]
+fn closing_the_application_cancels_the_probes() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (_, cancel) = probe_of(&app.update(web()));
+    let effects = app.update(Message::WindowCloseRequested);
+    assert!(
+        effects.iter().any(|effect| matches!(effect, Effect::Exit)),
+        "{effects:?}"
+    );
+    assert!(cancel.is_cancelled());
+}
+
+#[test]
+fn a_launch_given_up_forgets_the_key_asked_about_and_writes_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, profile) = open(&mut app, dir.path());
+    app.update(Message::PuttyHostKey {
+        id,
+        profile: Box::new(profile),
+        probe: unknown(),
+    });
+    assert!(app.dialog.is_some());
+    app.update(Message::CancelExternalLaunch(ProfileId::new("web")));
+    assert_eq!(app.dialog, None, "the question is gone");
+    assert!(app.update(Message::ConfirmDialog).is_empty());
+    assert!(!dir.path().join("known_hosts").exists(), "never written");
+}
+
+#[tokio::test]
+async fn locking_the_vault_cancels_the_probes() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    app.update(Message::ShowVault);
+    let master = || Secret::new("correct horse battery staple".to_owned());
+    let effects = app.update(Message::SubmitVault {
+        password: master(),
+        new: None,
+        confirm: Some(master()),
+    });
+    let Ok(
+        [
+            Effect::OpenVault {
+                path,
+                password,
+                job,
+                ticket,
+            },
+        ],
+    ) = <[Effect; 1]>::try_from(effects)
+    else {
+        panic!("the vault is created");
+    };
+    let result = heimdall_app::open_vault(path, password, job).await;
+    app.update(Message::VaultOpened(ticket, result));
+
+    let (id, cancel) = probe_of(&app.update(web()));
+    app.update(Message::LockVault);
+    assert!(app.is_locked());
+    assert!(cancel.is_cancelled());
+    assert!(app.update(trusted(id)).is_empty(), "nothing started");
+}
+
+#[test]
+fn a_route_given_up_is_cancelled_and_one_already_launched_is_left() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), routed);
+    let (id, request) = open_routed(&mut app);
+    app.update(Message::CancelExternalLaunch(ProfileId::new("web")));
+    assert!(request.cancel.is_cancelled());
+    app.update(Message::PuttyRoute {
+        id,
+        event: PuttyRouteEvent::HostKey(unknown()),
+    });
+    assert_eq!(app.dialog, None, "its late answer is ignored");
+
+    let (id, request) = open_routed(&mut app);
+    assert!(request.state.start(), "as the driver does before PuTTY");
+    app.update(Message::PuttyRoute {
+        id,
+        event: PuttyRouteEvent::Launched(Ok(PuttyStarted { x11: None })),
+    });
+    app.update(Message::CancelExternalLaunch(ProfileId::new("web")));
+    let (_, _again) = open_routed(&mut app);
+    assert!(!request.cancel.is_cancelled(), "PuTTY keeps its forward");
+}
+
+#[test]
+fn a_launch_asked_while_the_startup_merge_runs_says_that_it_waits() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let effects = app.merge_revocations_from(Some(dir.path().join("known_hosts_user")));
+    app.update(web());
+    assert_eq!(app.notice(), Some(&Notice::StartupStillReading));
+    drop(effects);
+}
+
+/// The state of the direct launch `effects` asks for.
+fn launch_state(effects: &[Effect]) -> heimdall_app::launch_state::LaunchState {
+    match effects {
+        [Effect::LaunchPutty { state, .. }] => state.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_direct_launch_given_up_while_it_is_prepared_starts_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, _) = probe_of(&app.update(web()));
+    let given_up = launch_state(&app.update(trusted(id)));
+    app.update(Message::CancelExternalLaunch(ProfileId::new("web")));
+    assert!(!given_up.start(), "the program never starts");
+
+    let (id, _) = probe_of(&app.update(web()));
+    let replaced = launch_state(&app.update(trusted(id)));
+    let (id, _) = probe_of(&app.update(web()));
+    assert!(!replaced.start(), "replaced by the new launch");
+    let kept = launch_state(&app.update(trusted(id)));
+    app.update(Message::CancelExternalLaunch(ProfileId::new("other")));
+    assert!(kept.start());
 }

@@ -33,7 +33,7 @@ use heimdall_core::settings::{RDP_RESIZE_ENABLE_DELAY_MAX_MS, RDP_RESIZE_ENABLE_
 use heimdall_core::store::RouteError;
 use heimdall_files::{LocalNameError, Refusal};
 use heimdall_rdp::{Ending, Refusal as RdpRefusal};
-use heimdall_ssh::AuthMethod;
+use heimdall_ssh::{AuthMethod, HostCertificateProblem};
 use heimdall_tls::ValidationIssue;
 
 use i18n_embed::fluent::FluentLanguageLoader;
@@ -45,6 +45,37 @@ const KIB: f64 = 1024.0;
 
 /// Separator between the items of an inline list.
 const LIST_SEPARATOR: &str = ", ";
+
+/// Why no host certificate of the server was trusted, as one sentence of the host key
+/// question or error: said every time a certification authority is named for the server and
+/// no valid certificate came.
+#[must_use]
+pub fn host_certificate_note(problem: HostCertificateProblem) -> String {
+    let reason = match problem {
+        HostCertificateProblem::NotPresented => fl!("ui-hostcert-reason-not-presented"),
+        HostCertificateProblem::UnknownAuthority => fl!("ui-hostcert-reason-unknown-authority"),
+        HostCertificateProblem::NotAHostCertificate => fl!("ui-hostcert-reason-not-host"),
+        HostCertificateProblem::CriticalOptions => fl!("ui-hostcert-reason-critical-options"),
+        HostCertificateProblem::WeakSignature => fl!("ui-hostcert-reason-weak-signature"),
+        HostCertificateProblem::BadSignature => fl!("ui-hostcert-reason-bad-signature"),
+        HostCertificateProblem::NotYetValid => fl!("ui-hostcert-reason-not-yet-valid"),
+        HostCertificateProblem::Expired => fl!("ui-hostcert-reason-expired"),
+        HostCertificateProblem::NoPrincipals => fl!("ui-hostcert-reason-no-principals"),
+        HostCertificateProblem::PrincipalMismatch => {
+            fl!("ui-hostcert-reason-principal-mismatch")
+        }
+        HostCertificateProblem::KeyNotOffered => fl!("ui-hostcert-reason-key-not-offered"),
+    };
+    fl!("ui-hostcert-reason", reason = reason)
+}
+
+/// `text`, followed by the reason no host certificate was trusted when there is one.
+fn with_host_certificate(text: String, certificate: Option<HostCertificateProblem>) -> String {
+    match certificate {
+        Some(problem) => format!("{text} {}", host_certificate_note(problem)),
+        None => text,
+    }
+}
 
 /// Why an RDP server refused a logon, as the C# says it: a warning when the account is the
 /// user's to fix, an error otherwise.
@@ -338,20 +369,28 @@ pub fn error(error: &UiError) -> String {
             target: None,
             recorded,
             offered,
-        } => fl!(
-            "ui-error-hostkey-changed",
-            recorded = recorded.as_str(),
-            offered = offered.as_str()
+            certificate,
+        } => with_host_certificate(
+            fl!(
+                "ui-error-hostkey-changed",
+                recorded = recorded.as_str(),
+                offered = offered.as_str()
+            ),
+            *certificate,
         ),
         UiError::HostKeyChanged {
             target: Some(target),
             recorded,
             offered,
-        } => fl!(
-            "ui-error-hostkey-changed-at",
-            target = server_text(&target.to_string()),
-            recorded = recorded.as_str(),
-            offered = offered.as_str()
+            certificate,
+        } => with_host_certificate(
+            fl!(
+                "ui-error-hostkey-changed-at",
+                target = server_text(&target.to_string()),
+                recorded = recorded.as_str(),
+                offered = offered.as_str()
+            ),
+            *certificate,
         ),
         UiError::Route(RouteError::MissingGateway(id)) => {
             fl!("ui-error-gateway-missing", id = server_text(id.as_str()))
@@ -373,11 +412,16 @@ pub fn error(error: &UiError) -> String {
             until = crate::files_view::modified_text(*not_after),
             fingerprint = fingerprint.as_str()
         ),
-        UiError::HostKeyAlgorithmMismatch { recorded } => fl!(
-            "ui-error-hostkey-algorithm",
-            recorded = recorded.join(LIST_SEPARATOR)
+        UiError::HostKeyAlgorithmMismatch {
+            recorded,
+            certificate,
+        } => with_host_certificate(
+            fl!(
+                "ui-error-hostkey-algorithm",
+                recorded = recorded.join(LIST_SEPARATOR)
+            ),
+            *certificate,
         ),
-        UiError::HostCertificateRefused => fl!("ui-error-host-certificate"),
         UiError::HostKeyRevoked {
             target,
             fingerprint,
@@ -1270,7 +1314,8 @@ mod tests {
 
     use super::{
         FileFailure, TabHeaderGroup, TabHeaderMark, error, file_failure, file_failure_named,
-        path_field, skip_reason, tab_group_header_tooltip_in, trust_switch, trust_switches,
+        host_certificate_note, path_field, skip_reason, tab_group_header_tooltip_in, trust_switch,
+        trust_switches,
     };
 
     #[test]
@@ -2065,5 +2110,71 @@ mod tests {
             tree_move_entry_in(&es, false),
             ("Subir".to_owned(), "Alt+Flecha arriba".to_owned())
         );
+    }
+
+    const ALL_PROBLEMS: [heimdall_ssh::HostCertificateProblem; 11] = {
+        use heimdall_ssh::HostCertificateProblem as P;
+        [
+            P::NotPresented,
+            P::UnknownAuthority,
+            P::NotAHostCertificate,
+            P::CriticalOptions,
+            P::WeakSignature,
+            P::BadSignature,
+            P::NotYetValid,
+            P::Expired,
+            P::NoPrincipals,
+            P::PrincipalMismatch,
+            P::KeyNotOffered,
+        ]
+    };
+
+    #[test]
+    fn every_certificate_problem_has_its_own_sentence() {
+        let notes: Vec<String> = ALL_PROBLEMS
+            .into_iter()
+            .map(host_certificate_note)
+            .collect();
+        for note in &notes {
+            assert!(note.starts_with("Host certificate not trusted: "), "{note}");
+            assert!(note.ends_with('.'), "{note}");
+        }
+        let mut distinct = notes.clone();
+        distinct.sort();
+        distinct.dedup();
+        assert_eq!(distinct.len(), notes.len(), "{notes:?}");
+    }
+
+    #[test]
+    fn the_host_key_errors_say_why_no_certificate_was_trusted_only_when_one_is_named() {
+        let changed = |certificate| UiError::HostKeyChanged {
+            target: None,
+            recorded: "SHA256:old".to_owned(),
+            offered: "SHA256:new".to_owned(),
+            certificate,
+        };
+        let changed_at = |certificate| UiError::HostKeyChanged {
+            target: Some(heimdall_app::ServerAddress {
+                host: "a.lab".to_owned(),
+                port: 22,
+            }),
+            recorded: "SHA256:old".to_owned(),
+            offered: "SHA256:new".to_owned(),
+            certificate,
+        };
+        let algorithm = |certificate| UiError::HostKeyAlgorithmMismatch {
+            recorded: vec!["ssh-ed25519".to_owned()],
+            certificate,
+        };
+        let problem = heimdall_ssh::HostCertificateProblem::Expired;
+        let note = host_certificate_note(problem);
+        for (plain, with) in [
+            (error(&changed(None)), error(&changed(Some(problem)))),
+            (error(&changed_at(None)), error(&changed_at(Some(problem)))),
+            (error(&algorithm(None)), error(&algorithm(Some(problem)))),
+        ] {
+            assert!(!plain.contains("Host certificate not trusted"), "{plain}");
+            assert_eq!(with, format!("{plain} {note}"));
+        }
     }
 }

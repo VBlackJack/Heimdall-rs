@@ -23,6 +23,8 @@
 //! tunnel's, and the server's key probed through the gateway; `PuTTY` then goes through a
 //! forward that lives as long as it runs, as the C# tunnel does.
 
+use std::collections::HashMap;
+
 use heimdall_core::profile::{ProfileId, SshMode, SshProfile};
 use tokio_util::sync::CancellationToken;
 
@@ -31,9 +33,30 @@ use super::{App, Dialog, Effect, Notice};
 use crate::driver::Purpose;
 use crate::error::UiError;
 use crate::event::ConnectionEvent;
-use crate::putty::{self, HostKeyProbe, PuttyRefusal, PuttyStarted};
+use crate::launch_state::LaunchState;
+use crate::putty::{self, HostKeyProbe, PuttyProbeId, PuttyRefusal, PuttyStarted};
 use crate::putty_driver::{PuttyRouteEvent, PuttyRouteId, PuttyRouteRequest};
 use crate::x11_server::X11Outcome;
+
+/// The probes of host keys waiting to launch `PuTTY`, direct ones.
+#[derive(Debug)]
+pub(super) struct PuttyProbes {
+    next: PuttyProbeId,
+    pending: HashMap<PuttyProbeId, (ProfileId, CancellationToken)>,
+    /// The launches asked of the shell, one a profile at most: given up while their
+    /// program has not started.
+    starting: Vec<(ProfileId, LaunchState)>,
+}
+
+impl Default for PuttyProbes {
+    fn default() -> Self {
+        Self {
+            next: PuttyProbeId::first(),
+            pending: HashMap::new(),
+            starting: Vec::new(),
+        }
+    }
+}
 
 /// A launch of `PuTTY` through a gateway, from its start to the release of its forward.
 #[derive(Debug)]
@@ -49,6 +72,9 @@ pub(super) struct PuttyRoute {
     cancel: CancellationToken,
     /// The gateways whose saved password this attempt gave.
     answered: Vec<ProfileId>,
+    /// Shared with the driver: once `PuTTY` starts, the forward is its, and a launch
+    /// given up leaves it.
+    state: LaunchState,
 }
 
 impl App {
@@ -72,11 +98,22 @@ impl App {
             self.tell(Notice::PuttyRefused(refusal));
             return Vec::new();
         }
+        // A new launch of a session replaces one still on its way.
+        self.cancel_external_launches(Some(&profile.id));
         if let Some(gateway) = profile.gateway.clone() {
             return self.open_putty_route(profile, gateway);
         }
         let options = self.ssh_options_for(Some(&profile), None);
+        let id = self.putty_probes.next;
+        self.putty_probes.next = id.next();
+        let cancel = CancellationToken::new();
+        self.putty_probes
+            .pending
+            .insert(id, (profile.id.clone(), cancel.clone()));
+        self.tell_startup_wait();
         vec![Effect::ProbePuttyHostKey {
+            id,
+            cancel,
             profile: Box::new(profile),
             options: Box::new(options),
         }]
@@ -109,6 +146,7 @@ impl App {
         let id = self.next_putty_route;
         self.next_putty_route = id.next();
         let cancel = CancellationToken::new();
+        let state = LaunchState::default();
         let request = PuttyRouteRequest {
             before,
             gateway: last,
@@ -116,6 +154,7 @@ impl App {
             profile: profile.clone(),
             ssh: self.ssh_options_for(None, Some(&gateway)),
             cancel: cancel.clone(),
+            state: state.clone(),
         };
         self.putty_routes.push(PuttyRoute {
             id,
@@ -124,7 +163,9 @@ impl App {
             gateway_name,
             cancel,
             answered: Vec::new(),
+            state,
         });
+        self.tell_startup_wait();
         vec![Effect::OpenPuttyRoute {
             id,
             request: Box::new(request),
@@ -159,6 +200,7 @@ impl App {
                 port,
                 fingerprint,
                 key,
+                certificate,
             }) => {
                 let run = self.putty_routes.remove(index);
                 let probe = HostKeyProbe::Unknown {
@@ -166,6 +208,7 @@ impl App {
                     port,
                     fingerprint,
                     key,
+                    certificate,
                 };
                 self.putty_host_key(*run.profile, probe)
             }
@@ -200,6 +243,50 @@ impl App {
         }
     }
 
+    /// Gives up the launches in `PuTTY` or Remote Desktop Connection that have started no
+    /// program yet, those of `profile` or all of them: the probe or the route is cancelled,
+    /// its answer ignored, and a key asked about for it is forgotten.
+    pub(super) fn cancel_external_launches(&mut self, profile: Option<&ProfileId>) {
+        let wanted = |id: &ProfileId| profile.is_none_or(|profile| profile == id);
+        self.putty_probes.pending.retain(|_, (id, cancel)| {
+            let gone = wanted(id);
+            if gone {
+                cancel.cancel();
+            }
+            !gone
+        });
+        self.putty_probes.starting.retain(|(id, state)| {
+            let gone = wanted(id);
+            if gone && state.give_up() {
+                log::info!("the PuTTY launch of {id} was given up before it started");
+            }
+            !gone
+        });
+        self.putty_routes.retain(|run| {
+            let gone = wanted(&run.profile.id) && run.state.give_up();
+            if gone {
+                run.cancel.cancel();
+            }
+            !gone
+        });
+        self.cancel_mstsc_launches(profile);
+        self.forget_launch_key(profile);
+    }
+
+    /// The answer of the probe `id` for `profile`, when it is still wanted.
+    pub(super) fn putty_probed(
+        &mut self,
+        id: PuttyProbeId,
+        profile: SshProfile,
+        probe: HostKeyProbe,
+    ) -> Vec<Effect> {
+        if self.putty_probes.pending.remove(&id).is_none() {
+            log::info!("the PuTTY launch of {} was cancelled", profile.id);
+            return Vec::new();
+        }
+        self.putty_host_key(profile, probe)
+    }
+
     /// Releases every forward of `PuTTY` through a gateway, as the application closes.
     pub(super) fn release_putty_routes(&mut self) {
         for run in self.putty_routes.drain(..) {
@@ -215,15 +302,23 @@ impl App {
         probe: HostKeyProbe,
     ) -> Vec<Effect> {
         match probe {
-            HostKeyProbe::Trusted(host_key) => vec![Effect::LaunchPutty {
-                name: profile.name.clone(),
-                launch: Box::new(putty::plan(&profile, &self.settings, host_key)),
-            }],
+            HostKeyProbe::Trusted(host_key) => {
+                let state = LaunchState::default();
+                self.putty_probes
+                    .starting
+                    .push((profile.id.clone(), state.clone()));
+                vec![Effect::LaunchPutty {
+                    name: profile.name.clone(),
+                    launch: Box::new(putty::plan(&profile, &self.settings, host_key)),
+                    state,
+                }]
+            }
             HostKeyProbe::Unknown {
                 host,
                 port,
                 fingerprint,
                 key,
+                certificate,
             } => {
                 // Never queued behind another dialog, never accepted unseen.
                 if self.dialog.is_some() {
@@ -237,9 +332,15 @@ impl App {
                     port,
                     fingerprint,
                     algorithm: key.algorithm().to_string(),
+                    certificate,
                 });
-                self.pending_tunnel_key =
-                    Some(PendingTunnelKey::for_putty(profile, host, port, key));
+                self.pending_tunnel_key = Some(PendingTunnelKey::for_putty(
+                    profile,
+                    host,
+                    port,
+                    key,
+                    certificate,
+                ));
                 Vec::new()
             }
             HostKeyProbe::Failed(error) => {

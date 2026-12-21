@@ -440,7 +440,18 @@ ui-error-timeout = Le serveur n'a pas répondu à temps.
 ui-error-hostkey-changed = La clé du serveur n'est pas celle enregistrée. Quelqu'un intercepte peut-être la connexion. Enregistrée : { $recorded }. Présentée : { $offered }. Si le changement est attendu, oubliez ce serveur : sa nouvelle clé est alors soumise à votre accord.
 ui-error-hostkey-algorithm = Le serveur ne propose plus le type de clé enregistré ({ $recorded }).
 ui-error-pinned-certificate-invalid = Le certificat approuvé pour { $target } n'est plus valide : connexion refusée. { $issue } Valide jusqu'au : { $until }. Clé : { $fingerprint }. Si le serveur a un nouveau certificat, oubliez ce serveur : son certificat est alors soumis à votre accord.
-ui-error-host-certificate = Le serveur a présenté un certificat d'hôte ; les certificats ne sont pas encore pris en charge.
+ui-hostcert-reason = Certificat d'hôte non approuvé : { $reason }.
+ui-hostcert-reason-not-presented = une autorité est nommée pour ce serveur, mais il a présenté une clé et non un certificat
+ui-hostcert-reason-unknown-authority = son certificat n'est pas signé par une autorité nommée pour ce serveur
+ui-hostcert-reason-not-host = son certificat n'est pas un certificat d'hôte
+ui-hostcert-reason-critical-options = son certificat porte des options critiques
+ui-hostcert-reason-weak-signature = son certificat est signé avec un algorithme faible ou inconnu
+ui-hostcert-reason-bad-signature = la signature de son certificat ne se vérifie pas
+ui-hostcert-reason-not-yet-valid = son certificat n'est pas encore valide
+ui-hostcert-reason-expired = son certificat a expiré
+ui-hostcert-reason-no-principals = son certificat ne nomme aucun principal
+ui-hostcert-reason-principal-mismatch = son certificat ne nomme pas ce serveur
+ui-hostcert-reason-key-not-offered = la clé que porte son certificat est d'un type qui n'a pas été proposé
 ui-error-known-hosts = Le fichier des hôtes connus est inutilisable : { $detail }
 ui-error-key-unreadable = Le fichier de clé { $path } n'a pas pu être lu.
 ui-error-key-unknown-format = Le fichier { $path } n'est pas une clé privée dans un format pris en charge.
@@ -2284,6 +2295,15 @@ ui-status-known-hosts-export-skipped = { $count ->
    *[other] { $count } entrées ignorées (aucune clé publique capturée - reconnectez-vous pour permettre l'export).
 }
 ui-status-known-hosts-export-failed = Échec de l'export known_hosts : { $detail }
+ui-startup-reading-known-hosts = Lecture de ~/.ssh/known_hosts en cours. Les connexions SSH démarrent dès qu'elle est terminée.
+ui-status-revocations-lines = { $count ->
+        [one] { $count } ligne @revoked de { $path } n'a pas pu être lue et n'est pas appliquée : ligne { $lines }.
+       *[other] { $count } lignes @revoked de { $path } n'ont pas pu être lues et ne sont pas appliquées, dont les lignes { $lines }.
+    }
+ui-status-revocations-source-unreadable = { $path } existe mais ne peut pas être lu : les révocations ajoutées depuis sa dernière lecture ne sont pas appliquées.
+ui-status-revocations-not-saved = Les révocations de votre known_hosts OpenSSH sont respectées durant cette session, mais n'ont pas pu être enregistrées : { $detail }
+ui-status-revocations-not-merged = Les révocations de votre known_hosts OpenSSH n'ont pas pu être appliquées et ne sont peut-être pas respectées durant cette session : { $detail }
+ui-status-revocations-policy-unusable = Le fichier des règles de confiance est inutilisable : aucune connexion SSH n'est établie tant qu'il n'est pas réparé : { $detail }
 ui-status-known-hosts-export-no-home = Échec de l'export known_hosts : le dossier personnel est inconnu.
 ui-tree-favorite-add = Ajouter aux favoris
 ui-tree-favorite-remove = Retirer des favoris

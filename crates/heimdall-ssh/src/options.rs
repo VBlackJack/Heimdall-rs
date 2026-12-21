@@ -18,6 +18,7 @@
 
 use crate::run_trust::RunTrust;
 use crate::secret::Secret;
+use crate::startup_gate::StartupGate;
 use crate::x11::X11Display;
 use heimdall_core::profile::ProfileId;
 use heimdall_core::settings::AgentPreference;
@@ -125,6 +126,9 @@ pub struct ConnectOptions {
     /// the agents' keys as before. A malformed value matches no key, so it limits to nothing
     /// rather than widening to every key.
     pub agent_keys: HashMap<ProfileId, String>,
+    /// Closed while the startup merge of the user's revocations runs: every dial waits for it
+    /// to open first. Open unless the application closed it.
+    pub startup_gate: StartupGate,
 }
 
 impl ConnectOptions {
@@ -148,6 +152,7 @@ impl ConnectOptions {
             proxy_passwords: HashMap::new(),
             proxy_handshake_timeout: heimdall_net::proxy::DEFAULT_HANDSHAKE_TIMEOUT,
             agent_keys: HashMap::new(),
+            startup_gate: StartupGate::default(),
         }
     }
 }

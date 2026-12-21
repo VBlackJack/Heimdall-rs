@@ -112,6 +112,8 @@ pub(super) struct PendingTunnelKey {
     host: String,
     port: u16,
     key: Arc<PublicKey>,
+    /// Why no host certificate of the server was trusted, as the question said it.
+    certificate: Option<heimdall_ssh::HostCertificateProblem>,
 }
 
 /// What a key asked about lets go on once trusted.
@@ -133,12 +135,14 @@ impl PendingTunnelKey {
         host: String,
         port: u16,
         key: Arc<PublicKey>,
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     ) -> Self {
         Self {
             then: KeyFor::Putty(Box::new(profile)),
             host,
             port,
             key,
+            certificate,
         }
     }
 
@@ -149,12 +153,14 @@ impl PendingTunnelKey {
         host: String,
         port: u16,
         key: Arc<PublicKey>,
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     ) -> Self {
         Self {
             then: KeyFor::Mstsc(Box::new(profile)),
             host,
             port,
             key,
+            certificate,
         }
     }
 }
@@ -591,6 +597,7 @@ impl App {
                 port,
                 fingerprint,
                 key,
+                certificate,
             }) => {
                 let Some(run) = self.take_run(id) else {
                     return Vec::new();
@@ -611,12 +618,14 @@ impl App {
                     port,
                     fingerprint,
                     algorithm: key.algorithm().to_string(),
+                    certificate,
                 });
                 self.pending_tunnel_key = Some(PendingTunnelKey {
                     then: KeyFor::Tunnel(run.spec),
                     host,
                     port,
                     key,
+                    certificate,
                 });
                 Vec::new()
             }
@@ -812,6 +821,7 @@ impl App {
                 &pending.host,
                 pending.port,
                 &pending.key,
+                pending.certificate,
             )),
             Err(error) => Err(UiError::from(&error)),
         };
@@ -820,6 +830,25 @@ impl App {
             Err(error) => {
                 self.key_not_trusted(&pending.then, error);
                 Vec::new()
+            }
+        }
+    }
+
+    /// Forgets the key asked about for a launch of `profile`, or of any profile, and closes
+    /// its question: nothing is learnt for a launch given up.
+    pub(super) fn forget_launch_key(&mut self, profile: Option<&ProfileId>) {
+        let launch = self
+            .pending_tunnel_key
+            .as_ref()
+            .and_then(|pending| match &pending.then {
+                KeyFor::Tunnel(_) => None,
+                KeyFor::Putty(putty) => Some(&putty.id),
+                KeyFor::Mstsc(rdp) => Some(&rdp.id),
+            });
+        if launch.is_some_and(|id| profile.is_none_or(|profile| profile == id)) {
+            self.pending_tunnel_key = None;
+            if matches!(self.dialog, Some(Dialog::TunnelHostKey { .. })) {
+                self.dialog = None;
             }
         }
     }

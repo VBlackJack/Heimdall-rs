@@ -271,6 +271,10 @@ pub use vault::{
 };
 pub use vault_hello::{VaultHelloCard, VaultHelloMessage, VaultHelloStatus};
 
+/// How long the startup merge of the user's revocations runs before the connections waiting
+/// for it say so.
+pub const STARTUP_SLOW_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// History lines scrolled per wheel notch when the wheel scrolls locally.
 pub const WHEEL_LINES: i32 = 3;
 
@@ -437,11 +441,17 @@ pub enum Message {
     },
     /// The host key of an SSH profile to open in `PuTTY` was probed.
     PuttyHostKey {
+        /// The probe answering, from [`Effect::ProbePuttyHostKey`]; one no longer wanted
+        /// launches nothing.
+        id: crate::putty::PuttyProbeId,
         /// The profile, as it was to open.
         profile: Box<SshProfile>,
         /// What the probe found.
         probe: crate::putty::HostKeyProbe,
     },
+    /// Give up the launches of this profile in `PuTTY` or Remote Desktop Connection that
+    /// have not started their program yet.
+    CancelExternalLaunch(ProfileId),
     /// `PuTTY` was started for an SSH profile, or why not.
     PuttyLaunched {
         /// The profile's name.
@@ -1028,6 +1038,10 @@ pub enum Message {
     /// Windows Hello answered [`Effect::VerifyWindowsHello`]: the sessions waiting open, or
     /// why they do not.
     WindowsHello(Result<(), crate::windows_hello::HelloRefusal>),
+    /// [`STARTUP_SLOW_AFTER`] passed since the startup merge was started.
+    StartupMergeSlow,
+    /// The startup merge of [`Effect::MergeRevocations`] ended: what it has to tell.
+    RevocationsMerged(Box<crate::known_hosts_sync::MergeReport>),
     /// The Credential Guard check of [`Effect::CheckCredentialGuard`] answered: the embedded
     /// RDP sessions waiting open, or are refused.
     CredentialGuard(crate::credential_guard::Status),
@@ -1106,6 +1120,7 @@ impl fmt::Debug for Message {
             }
             Self::MstscRoute { id, .. } => write!(f, "MstscRoute({})", id.value()),
             Self::PuttyHostKey { profile, .. } => write!(f, "PuttyHostKey({})", profile.id),
+            Self::CancelExternalLaunch(id) => write!(f, "CancelExternalLaunch({id})"),
             Self::PuttyLaunched { result, .. } => {
                 write!(f, "PuttyLaunched({})", result.is_ok())
             }
@@ -1336,6 +1351,10 @@ impl fmt::Debug for Message {
                 )
             }
             Self::WindowsHello(answer) => write!(f, "WindowsHello({answer:?})"),
+            Self::StartupMergeSlow => f.write_str("StartupMergeSlow"),
+            Self::RevocationsMerged(report) => {
+                write!(f, "RevocationsMerged({})", report.is_quiet())
+            }
             Self::CredentialGuard(status) => write!(f, "CredentialGuard({status:?})"),
             Self::LegacyMigration(LegacyMigrationMessage::Found(offer)) => {
                 write!(f, "LegacyMigration(Found({}))", offer.is_some())
@@ -1633,6 +1652,19 @@ pub enum Effect {
         /// Heimdall-rs's own.
         store: PathBuf,
     },
+    /// Copy the `@revoked` lines of the user's OpenSSH `known_hosts` into the trust rules
+    /// beside Heimdall-rs's own, off the UI thread, with
+    /// [`crate::known_hosts_sync::merge_revocations`]; answered with
+    /// [`Message::RevocationsMerged`]. SSH connections wait for it: `release` opens them
+    /// once it ended, and also if it never ran or panicked, when it is dropped.
+    MergeRevocations {
+        /// The user's OpenSSH `known_hosts`.
+        source: PathBuf,
+        /// Heimdall-rs's own.
+        store: PathBuf,
+        /// Opens the gate the connections wait at.
+        release: heimdall_ssh::GateRelease,
+    },
     /// Look for the legacy PowerShell Heimdall walking up from this folder, the program's,
     /// off the UI thread, with [`crate::rdpmanager::detect`]; answered with
     /// [`LegacyMigrationMessage::Found`].
@@ -1690,6 +1722,10 @@ pub enum Effect {
     /// Probe an SSH profile's host key before it opens in `PuTTY`, off the UI thread;
     /// answered with [`Message::PuttyHostKey`].
     ProbePuttyHostKey {
+        /// Given back with the answer.
+        id: crate::putty::PuttyProbeId,
+        /// Fires when the launch is no longer wanted.
+        cancel: CancellationToken,
         /// The profile.
         profile: Box<SshProfile>,
         /// What every SSH connection shares, `known_hosts` among it.
@@ -1710,6 +1746,8 @@ pub enum Effect {
         name: String,
         /// How it starts.
         launch: Box<crate::putty::PuttyLaunch>,
+        /// Given up by the application while the program has not started.
+        state: crate::launch_state::LaunchState,
     },
     /// Start `PuTTY` through a gateway, as
     /// [`putty_route_events`](crate::putty_driver::putty_route_events) does; answered with
@@ -2195,6 +2233,7 @@ impl fmt::Debug for Effect {
             Self::VerifyWindowsHello => f.write_str("VerifyWindowsHello"),
             Self::CheckCredentialGuard(_) => f.write_str("CheckCredentialGuard"),
             Self::SyncKnownHosts { .. } => f.write_str("SyncKnownHosts(..)"),
+            Self::MergeRevocations { .. } => f.write_str("MergeRevocations(..)"),
             Self::FindLegacyInstallation(_) => f.write_str("FindLegacyInstallation(..)"),
             Self::LaunchCitrix { tab, .. } => write!(f, "LaunchCitrix({}, ..)", tab.value()),
             Self::ProbeCitrix { tab, lists, .. } => {
@@ -2362,6 +2401,9 @@ pub enum Phase {
         port: u16,
         /// SHA-256 fingerprint.
         fingerprint: String,
+        /// Why no host certificate was trusted, when a certification authority is named for
+        /// the server: the question says it.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// The shell is open.
     Connected,
@@ -2844,6 +2886,13 @@ pub enum TabProfile {
 }
 
 impl TabProfile {
+    /// Whether its connection waits for the startup merge of the user's revocations: an SSH
+    /// session, or any session through an SSH gateway.
+    #[must_use]
+    pub fn waits_for_startup(&self) -> bool {
+        matches!(self, Self::Ssh(_)) || self.gateway().is_some()
+    }
+
     /// The SSH gateway its connection goes through, when it goes through one.
     #[must_use]
     pub fn gateway(&self) -> Option<&ProfileId> {
@@ -3048,6 +3097,9 @@ pub enum Dialog {
         fingerprint: String,
         /// The key's algorithm, as the C# prompt's "Algorithm" row.
         algorithm: String,
+        /// Why no host certificate was trusted, when a certification authority is named for
+        /// the server: the question says it.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// Close a tab whose session is live.
     ConfirmCloseTab(TabId),
@@ -3768,6 +3820,13 @@ pub struct App {
     /// The user's OpenSSH `known_hosts` was looked at for an import at startup: never
     /// again in this run.
     known_hosts_synced: bool,
+    /// The revocations of the user's OpenSSH `known_hosts` were looked at at startup: never
+    /// again in this run.
+    revocations_merge: trusted_keys::MergeAsked,
+    /// Closed while that merge runs: the SSH connections wait at it.
+    startup_gate: heimdall_ssh::StartupGate,
+    /// Whether the startup merge has run for [`STARTUP_SLOW_AFTER`].
+    merge_pace: trusted_keys::MergePace,
     /// The migration from the legacy PowerShell Heimdall offered at start.
     legacy_migration: legacy_migration::LegacyMigrationState,
     /// Windows Hello asked before a connection.
@@ -3789,6 +3848,8 @@ pub struct App {
     pending_tunnel_key: Option<tunnels::PendingTunnelKey>,
     /// Launches of `PuTTY` through gateways, until their forwards are released.
     putty_routes: Vec<putty_launch::PuttyRoute>,
+    /// The probes of host keys waiting to launch `PuTTY`.
+    putty_probes: putty_launch::PuttyProbes,
     /// The identifier of the next launch of `PuTTY` through a gateway.
     next_putty_route: crate::putty_driver::PuttyRouteId,
     /// Launches of Remote Desktop Connection through gateways, until their forwards are
@@ -3998,6 +4059,9 @@ impl App {
             updates: updates::Updates::new(crate::update_check::running_release()),
             credential_guard: credential_guard_gate::CredentialGuardGate::default(),
             known_hosts_synced: false,
+            revocations_merge: trusted_keys::MergeAsked::default(),
+            startup_gate: heimdall_ssh::StartupGate::default(),
+            merge_pace: trusted_keys::MergePace::default(),
             legacy_migration: legacy_migration::LegacyMigrationState::default(),
             hello: hello_gate::HelloGate::default(),
             tunnel_runs: Vec::new(),
@@ -4008,6 +4072,7 @@ impl App {
             next_masked_copy: 0,
             pending_tunnel_key: None,
             putty_routes: Vec::new(),
+            putty_probes: putty_launch::PuttyProbes::default(),
             next_putty_route: crate::putty_driver::PuttyRouteId::default(),
             mstsc_routes: mstsc_launch::MstscRoutes::default(),
             selected_profile: None,
@@ -4160,6 +4225,7 @@ impl App {
             self.stop_share();
             self.recently_closed.clear();
             self.close_session_logs();
+            self.cancel_external_launches(None);
             self.release_putty_routes();
             self.release_mstsc_routes();
         }
@@ -4203,6 +4269,7 @@ impl App {
             | Message::RdpExternalLaunched { .. }
             | Message::MstscRoute { .. }
             | Message::PuttyHostKey { .. }
+            | Message::CancelExternalLaunch(_)
             | Message::PuttyLaunched { .. }
             | Message::PuttyRoute { .. }
             | Message::ReconnectTab(_)
@@ -4474,6 +4541,16 @@ impl App {
             Message::CredentialProvider(message) => self.provider_message(message),
             Message::CredentialProvided(answer) => self.provider_answered(*answer),
             Message::WindowsHello(answer) => self.hello_answered(answer),
+            Message::StartupMergeSlow => {
+                self.merge_pace = trusted_keys::MergePace::Slow;
+                Vec::new()
+            }
+            Message::RevocationsMerged(report) => {
+                if !report.is_quiet() {
+                    self.tell(Notice::Revocations(report));
+                }
+                Vec::new()
+            }
             Message::CredentialGuard(status) => self.credential_guard_answered(status),
             Message::LegacyMigration(message) => self.legacy_migration_message(message),
         }
@@ -4628,7 +4705,11 @@ impl App {
                 result,
             } => self.rdp_external_launched(name, gateway, result),
             Message::MstscRoute { id, event } => self.mstsc_route_event(id, event),
-            Message::PuttyHostKey { profile, probe } => self.putty_host_key(*profile, probe),
+            Message::PuttyHostKey { id, profile, probe } => self.putty_probed(id, *profile, probe),
+            Message::CancelExternalLaunch(id) => {
+                self.cancel_external_launches(Some(&id));
+                Vec::new()
+            }
             Message::PuttyLaunched { name, result } => self.putty_launched(name, result),
             Message::PuttyRoute { id, event } => self.putty_route_event(id, event),
             Message::ReconnectTab(tab) => self.reconnect_tab(tab),
@@ -4961,6 +5042,7 @@ impl App {
                 port,
                 fingerprint,
                 key,
+                certificate,
             } => {
                 tab.retry = None;
                 tab.prompts.clear();
@@ -4969,6 +5051,7 @@ impl App {
                     host,
                     port,
                     fingerprint,
+                    certificate,
                 };
                 Vec::new()
             }
@@ -5110,6 +5193,7 @@ impl App {
             host,
             port,
             fingerprint,
+            ..
         }) = self.tab(tab_id).map(|tab| &tab.phase)
         else {
             return Vec::new();
@@ -5130,8 +5214,15 @@ impl App {
         let Some(tab) = self.tab_mut(tab_id) else {
             return Vec::new();
         };
-        let (Phase::HostKey { host, port, .. }, Some(key)) =
-            (tab.phase.clone(), tab.pending_host_key.take())
+        let (
+            Phase::HostKey {
+                host,
+                port,
+                certificate,
+                ..
+            },
+            Some(key),
+        ) = (tab.phase.clone(), tab.pending_host_key.take())
         else {
             return Vec::new();
         };
@@ -5175,6 +5266,7 @@ impl App {
                     &host,
                     port,
                     &key,
+                    certificate,
                 )),
                 Err(error) => Err(UiError::from(&error)),
             },

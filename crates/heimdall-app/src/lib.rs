@@ -45,6 +45,7 @@ mod ids;
 pub mod integrated_edit;
 pub mod keyboard_layout;
 pub mod known_hosts_sync;
+pub mod launch_state;
 pub mod local_draft;
 pub mod local_driver;
 pub mod local_open;
@@ -103,6 +104,7 @@ pub mod winrm_preflight;
 pub mod x11_server;
 
 pub use app::ExternalToolMessage;
+pub use app::STARTUP_SLOW_AFTER;
 pub use app::SavedCredentials;
 pub use app::SessionLoadNotice;
 pub use app::SettingsTransferMessage;
