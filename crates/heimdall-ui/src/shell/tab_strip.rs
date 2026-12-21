@@ -31,9 +31,9 @@ use iced::widget::{button, center, column, container, mouse_area, row, text, too
 use iced::{Color, Element, Event, Length, Rectangle, Size, Theme, mouse, window};
 
 use super::{
-    BroadcastScope, Message, PostConnectProgress, Shell, TAB_GAP, TAB_PADDING, TAB_UNDERLINE,
-    TreeShortcut, shows_terminal, sidebar_toggle_id, tab_badges, tab_close_id, tab_id,
-    tab_strip_id, transcript_mark,
+    BroadcastScope, Message, PostConnectProgress, Shell, TAB_GAP, TAB_UNDERLINE, TreeShortcut,
+    shows_terminal, sidebar_toggle_id, tab_badges, tab_close_id, tab_id, tab_strip_id,
+    transcript_mark,
 };
 use crate::i18n::fl;
 use crate::icons::{self, Icon, Tint};
@@ -105,13 +105,19 @@ const TAB_GROUP_LABEL_MAX_WIDTH: f32 = 120.0;
 /// Widest the parents before a header's label grow, as the C# `SessionTabGroupPrefixMaxWidth`.
 const TAB_GROUP_PREFIX_MAX_WIDTH: f32 = 140.0;
 
-/// Room around a tab's heading, as the C# tab header's `10,6`.
-const TAB_HEADING_PADDING: [f32; 2] = [6.0, 10.0];
+/// Room inside a session tab, around its heading and underline, as the C#
+/// `SessionTabItemPadding` (`CommonControls.xaml:233`, `10,2`): 2 above and below, 10 at each
+/// side. The server dialog's tabs keep the wider [`TAB_PADDING`].
+const SESSION_TAB_PADDING: [f32; 2] = [2.0, 10.0];
+
+/// Room around a tab's heading, as the C# `SessionTabHeaderPadding` (`CommonControls.xaml:234`,
+/// `8,3`): 3 above and below, 8 at each side.
+const TAB_HEADING_PADDING: [f32; 2] = [3.0, 8.0];
 
 /// Side of a tab's close button, as the C#'s 24 by 24 (`MainWindow.xaml:1722`): the tallest
-/// thing in a tab's heading, so it sets the tab's height (1 + 8 + 6 + 24 + 6 + 2 + 8 = 55
-/// in the C#, the 1 and the 2 being its border and its group bar, which the underline of 3
-/// stands for here).
+/// thing in a tab's heading, so it sets the tab's height (1 + 2 + 3 + 24 + 3 + 2 + 2 = 37 in
+/// the C#, the 1 and the 2 after the button being its border and its group bar, which the
+/// underline of 3 stands for here).
 const TAB_CLOSE_SIDE: f32 = 24.0;
 
 /// Side of the pin before a pinned tab's title, as the C#'s glyph.
@@ -312,7 +318,7 @@ impl Shell {
         .width(Length::Shrink);
         let mut area = mouse_area(
             button(content)
-                .padding(TAB_PADDING)
+                .padding(SESSION_TAB_PADDING)
                 .style(styles::tab(active))
                 .on_press(Message::App(AppMessage::SelectTab(tab))),
         )
@@ -1057,6 +1063,18 @@ impl<M> Widget<M, Theme, iced::Renderer> for PulseDot {
 
 #[cfg(test)]
 mod tests {
+    /// The height of a session tab, as the C# `SessionTabHeight` (`CommonControls.xaml:232`).
+    const SESSION_TAB_HEIGHT: f32 = 37.0;
+
+    #[test]
+    fn a_session_tab_s_parts_add_up_to_the_height_of_the_c_sharp_one() {
+        let height = super::SESSION_TAB_PADDING[0] * 2.0
+            + super::TAB_HEADING_PADDING[0] * 2.0
+            + super::TAB_CLOSE_SIDE
+            + super::TAB_UNDERLINE;
+        assert!((height - SESSION_TAB_HEIGHT).abs() < f32::EPSILON);
+    }
+
     use std::time::{Duration, Instant};
 
     use heimdall_app::{ProfileKind, ProfileSummary, SessionState};
