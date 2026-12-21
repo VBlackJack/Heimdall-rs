@@ -392,8 +392,19 @@ impl App {
             |item| !matches!(&item.subject, ResetSubject::Profile(id) if known.contains(id)),
         );
         let reset = trust_warnings(resets);
-        let reconciled =
-            gateways::reconcile(&mut report, self.store.gateways(), &mut || self.fresh_id());
+        // A gateway of the file never takes the identifier of a saved profile, which would
+        // give it what is kept under it, the chosen agent key among others.
+        let saved_profiles: HashSet<ProfileId> = self
+            .profile_summaries()
+            .into_iter()
+            .map(|profile| profile.id)
+            .collect();
+        let reconciled = gateways::reconcile_avoiding(
+            &mut report,
+            self.store.gateways(),
+            &saved_profiles,
+            &mut || self.fresh_id(),
+        );
         let merged = self.store.apply(|store| {
             for (id, elsewhere) in replacing {
                 if *elsewhere {
