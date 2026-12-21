@@ -418,6 +418,12 @@ pub fn error(error: &UiError) -> String {
         UiError::Cancelled => fl!("ui-error-cancelled"),
         UiError::CertificateRefused => fl!("ui-rdp-certificate-refused"),
         UiError::PromptTimedOut => fl!("ui-error-prompt-timeout"),
+        UiError::AgentSignTimedOut { security_key: true } => {
+            fl!("ui-error-security-key-timeout")
+        }
+        UiError::AgentSignTimedOut {
+            security_key: false,
+        } => fl!("ui-error-agent-sign-timeout"),
         UiError::PtyRefused => fl!("ui-error-pty-refused"),
         UiError::ShellRefused => fl!("ui-error-shell-refused"),
         UiError::JumpRefused { host, port } => fl!(
@@ -467,7 +473,22 @@ fn key_problem(problem: &KeyProblem, path: &str) -> String {
         KeyProblem::NeedsPassphrase => fl!("ui-error-key-needs-passphrase", path = path),
         KeyProblem::WrongPassphrase => fl!("ui-error-key-wrong-passphrase", path = path),
         KeyProblem::Invalid => fl!("ui-error-key-invalid", path = path),
+        KeyProblem::SecurityKey => fl!("ui-error-key-security-key", path = path),
     }
+}
+
+/// What the connecting card says while a security key waits for a touch, to sign in to
+/// `host` on `port`.
+///
+/// Only tests call it until the connecting card shows the notice: the module is private, and
+/// an unused function is refused.
+#[cfg(test)]
+#[must_use]
+pub fn security_key_touch(host: &str, port: u16) -> String {
+    fl!(
+        "ui-connect-security-key-touch",
+        target = display_address(&server_text(host), port)
+    )
 }
 
 /// The name of an authentication method.
@@ -1264,6 +1285,34 @@ mod tests {
         });
         assert!(text.contains("/home/u/.ssh/id_ed25519"), "{text}");
         assert!(text.contains("passphrase"), "{text}");
+        assert!(
+            !text.contains('\u{2068}'),
+            "no bidi isolation marks: {text:?}"
+        );
+    }
+
+    #[test]
+    fn a_security_key_that_was_not_touched_and_an_agent_that_did_not_answer_are_told_apart() {
+        let touched = error(&UiError::AgentSignTimedOut { security_key: true });
+        let answered = error(&UiError::AgentSignTimedOut {
+            security_key: false,
+        });
+        assert!(touched.contains("security key"), "{touched}");
+        assert!(answered.contains("SSH agent"), "{answered}");
+        assert_ne!(touched, answered);
+        let held = error(&UiError::KeyFile {
+            problem: KeyProblem::SecurityKey,
+            path: "/home/u/.ssh/id_ed25519_sk".to_owned(),
+        });
+        assert!(held.contains("/home/u/.ssh/id_ed25519_sk"), "{held}");
+        assert!(held.contains("SSH agent"), "{held}");
+    }
+
+    #[test]
+    fn the_touch_notice_names_the_server_and_its_port() {
+        let text = super::security_key_touch("srv.example", 2222);
+        assert!(text.contains("srv.example:2222"), "{text}");
+        assert!(text.contains("security key"), "{text}");
         assert!(
             !text.contains('\u{2068}'),
             "no bidi isolation marks: {text:?}"

@@ -79,7 +79,7 @@ pub use password_prompt::asks_for_the_account_password;
 pub use pins::{Carried, PinVerdict, Pins, carry_over, is_fingerprint, pin_verdict};
 pub use prompter::{
     KeyboardInteractivePrompt, KeyboardInteractiveQuestion, PassphraseQuestion, PasswordQuestion,
-    Prompter, UsernameQuestion,
+    Prompter, SecurityKeyTouch, UsernameQuestion,
 };
 pub use run_trust::RunTrust;
 pub use russh::keys::{Algorithm, PublicKey};

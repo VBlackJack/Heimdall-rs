@@ -19,15 +19,23 @@
 //!
 //! russh's own agent holds keys only. This one speaks the two messages a client needs, on a
 //! Unix socket or, on Windows, a named pipe, so the agent tests run on both.
+//!
+//! It also holds security keys (FIDO/U2F), signing as a device does: over the SHA-256 of the
+//! application, the flags, the counter and the SHA-256 of the data. What it answers, or how
+//! long it waits, is a [`SignMode`]; no touch is needed, none is simulated.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use heimdall_ssh::AgentSource;
 use russh::keys::signature::Signer as _;
 use russh::keys::ssh_encoding::Encode as _;
-use russh::keys::ssh_key::private::KeypairData;
-use russh::keys::{Certificate, HashAlg, PrivateKey};
+use russh::keys::ssh_key::Signature;
+use russh::keys::ssh_key::private::{self, KeypairData};
+use russh::keys::ssh_key::public::{self, KeyData};
+use russh::keys::ssh_key::sha2::{Digest as _, Sha256};
+use russh::keys::{Certificate, HashAlg, PrivateKey, PublicKey};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 /// Longest message the agent reads: a client asking for more is hanging up on it.
@@ -48,11 +56,83 @@ pub const FLAG_RSA_SHA2_256: u32 = 2;
 /// `SSH_AGENT_RSA_SHA2_512`.
 pub const FLAG_RSA_SHA2_512: u32 = 4;
 
+/// Fixed handle of the security keys the tests make: a device finds its key by it.
+const KEY_HANDLE: &[u8] = b"fake-key-handle";
+
+/// Where a log of what happened, across the agent and the prompter, is kept.
+pub type EventLog = Arc<Mutex<Vec<&'static str>>>;
+
+/// What the agent does with a sign request, once it has noted it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignMode {
+    /// Signs.
+    Answer,
+    /// Fails, as an agent that cannot sign does.
+    Refuse,
+    /// Never answers, as a security key nobody touches.
+    Hang,
+    /// Signs after this long, as a user taking a while to touch the key.
+    Delay(Duration),
+}
+
+/// How the agent behaves, beyond what it holds.
+#[derive(Debug, Clone, Default)]
+pub struct Behaviour {
+    /// What it does with a sign request.
+    pub sign: Option<SignMode>,
+    /// Never answers the request for its keys.
+    pub silent_listing: bool,
+    /// Where it writes "sign-request" when one arrives, to be told from what a prompter saw.
+    pub log: Option<EventLog>,
+}
+
 /// What the agent holds: a key listed as a plain public key, or a key listed through its
-/// certificate (signed for with the key the certificate certifies).
+/// certificate (signed for with the key the certificate certifies), or a security key.
 pub struct Entry {
     key: Box<PrivateKey>,
     certificate: Option<Box<Certificate>>,
+    security_key: Option<SecurityKey>,
+}
+
+/// A security key: a device key that signs the way FIDO does.
+struct SecurityKey {
+    public: PublicKey,
+    flags: u8,
+    counter: u32,
+}
+
+/// The public half of a security key whose device key is `device`, held for `application`,
+/// and its private half as an OpenSSH key file holds it: only a handle, never the secret.
+///
+/// # Panics
+///
+/// When `device` is neither an Ed25519 nor an ECDSA P-256 key.
+pub fn security_key_pair(
+    device: &PrivateKey,
+    application: &str,
+    flags: u8,
+) -> (PublicKey, PrivateKey) {
+    match device.public_key().key_data() {
+        KeyData::Ed25519(device_public) => {
+            let public = public::SkEd25519::new(*device_public, application);
+            let file = private::SkEd25519::new(public.clone(), flags, KEY_HANDLE).expect("handle");
+            (
+                PublicKey::from(KeyData::SkEd25519(public)),
+                PrivateKey::new(KeypairData::SkEd25519(file), "").expect("security key file"),
+            )
+        }
+        KeyData::Ecdsa(public::EcdsaPublicKey::NistP256(point)) => {
+            let public = public::SkEcdsaSha2NistP256::new(*point, application);
+            let file = private::SkEcdsaSha2NistP256::new(public.clone(), flags, KEY_HANDLE)
+                .expect("handle");
+            (
+                PublicKey::from(KeyData::SkEcdsaSha2NistP256(public)),
+                PrivateKey::new(KeypairData::SkEcdsaSha2NistP256(file), "")
+                    .expect("security key file"),
+            )
+        }
+        _ => panic!("an Ed25519 or ECDSA P-256 device key"),
+    }
 }
 
 impl Entry {
@@ -61,6 +141,45 @@ impl Entry {
         Self {
             key: Box::new(key),
             certificate: None,
+            security_key: None,
+        }
+    }
+
+    /// A security key, listed as a plain public key of its `sk-` type, signing with `device`
+    /// over what a device signs, with these `flags` and this `counter`.
+    pub fn security_key(device: PrivateKey, application: &str, flags: u8, counter: u32) -> Self {
+        let (public, _file) = security_key_pair(&device, application, flags);
+        Self {
+            key: Box::new(device),
+            certificate: None,
+            security_key: Some(SecurityKey {
+                public,
+                flags,
+                counter,
+            }),
+        }
+    }
+
+    /// A security key listed through `certificate`, which certifies its public key, signing
+    /// as a device does.
+    pub fn certified_security_key(
+        device: PrivateKey,
+        application: &str,
+        flags: u8,
+        counter: u32,
+        certificate: Certificate,
+    ) -> Self {
+        Self {
+            certificate: Some(Box::new(certificate)),
+            ..Self::security_key(device, application, flags, counter)
+        }
+    }
+
+    /// The public key the agent lists for it, whatever lists it: what a server authorizes.
+    pub fn public(&self) -> PublicKey {
+        match &self.security_key {
+            Some(security_key) => security_key.public.clone(),
+            None => self.key.public_key().clone(),
         }
     }
 
@@ -69,13 +188,14 @@ impl Entry {
         Self {
             key: Box::new(key),
             certificate: Some(Box::new(certificate)),
+            security_key: None,
         }
     }
 
     fn blob(&self) -> Vec<u8> {
         match &self.certificate {
             Some(certificate) => certificate.to_bytes().expect("certificate blob"),
-            None => self.key.public_key().to_bytes().expect("key blob"),
+            None => self.public().to_bytes().expect("key blob"),
         }
     }
 
@@ -95,8 +215,7 @@ pub struct SignRequest {
 
 struct State {
     entries: Vec<Entry>,
-    /// Answers every sign request with a failure, as an agent that cannot sign does.
-    refuse: bool,
+    behaviour: Behaviour,
     requests: Mutex<Vec<SignRequest>>,
 }
 
@@ -116,18 +235,31 @@ impl FakeAgent {
 
 /// Starts an agent in `dir` listing `entries` in this order.
 pub fn start(dir: &Path, entries: Vec<Entry>) -> FakeAgent {
-    start_with(dir, entries, false)
+    start_with(dir, entries, Behaviour::default())
 }
 
 /// Starts an agent that lists `entries` and refuses to sign anything.
 pub fn start_refusing(dir: &Path, entries: Vec<Entry>) -> FakeAgent {
-    start_with(dir, entries, true)
+    start_signing(dir, entries, SignMode::Refuse)
 }
 
-fn start_with(dir: &Path, entries: Vec<Entry>, refuse: bool) -> FakeAgent {
+/// Starts an agent that lists `entries` and answers sign requests as `mode` says.
+pub fn start_signing(dir: &Path, entries: Vec<Entry>, mode: SignMode) -> FakeAgent {
+    start_with(
+        dir,
+        entries,
+        Behaviour {
+            sign: Some(mode),
+            ..Behaviour::default()
+        },
+    )
+}
+
+/// Starts an agent that lists `entries` and behaves as `behaviour` says.
+pub fn start_with(dir: &Path, entries: Vec<Entry>, behaviour: Behaviour) -> FakeAgent {
     let state = Arc::new(State {
         entries,
-        refuse,
+        behaviour,
         requests: Mutex::new(Vec::new()),
     });
     let source = listen(dir, state.clone());
@@ -200,7 +332,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, state: Arc<Stat
         if stream.read_exact(&mut body).await.is_err() {
             return;
         }
-        let reply = state.answer(&body);
+        let reply = state.answer(&body).await;
         let mut framed = u32::try_from(reply.len())
             .expect("reply length")
             .to_be_bytes()
@@ -213,12 +345,46 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, state: Arc<Stat
 }
 
 impl State {
-    fn answer(&self, body: &[u8]) -> Vec<u8> {
+    async fn answer(&self, body: &[u8]) -> Vec<u8> {
         match body.split_first() {
-            Some((&REQUEST_IDENTITIES, _)) => self.identities(),
-            Some((&SIGN_REQUEST, rest)) => self.sign(rest).unwrap_or_else(|| vec![FAILURE]),
+            Some((&REQUEST_IDENTITIES, _)) => {
+                if self.behaviour.silent_listing {
+                    std::future::pending::<()>().await;
+                }
+                self.identities()
+            }
+            Some((&SIGN_REQUEST, rest)) => self.sign_after_waiting(rest).await,
             _ => vec![FAILURE],
         }
+    }
+
+    /// A sign request, noted when it arrives and answered as the mode says.
+    async fn sign_after_waiting(&self, rest: &[u8]) -> Vec<u8> {
+        let mode = self.behaviour.sign.unwrap_or(SignMode::Answer);
+        let Some(request) = self.note(rest) else {
+            return vec![FAILURE];
+        };
+        match mode {
+            SignMode::Refuse => return vec![FAILURE],
+            SignMode::Hang => std::future::pending::<()>().await,
+            SignMode::Delay(wait) => tokio::time::sleep(wait).await,
+            SignMode::Answer => {}
+        }
+        self.sign(&request).unwrap_or_else(|| vec![FAILURE])
+    }
+
+    fn note(&self, mut rest: &[u8]) -> Option<(Vec<u8>, Vec<u8>, u32)> {
+        let blob = take_string(&mut rest)?.to_vec();
+        let data = take_string(&mut rest)?.to_vec();
+        let flags = u32::from_be_bytes(rest.get(..4)?.try_into().ok()?);
+        self.requests.lock().expect("requests").push(SignRequest {
+            blob: blob.clone(),
+            flags,
+        });
+        if let Some(log) = &self.behaviour.log {
+            log.lock().expect("log").push("sign-request");
+        }
+        Some((blob, data, flags))
     }
 
     fn identities(&self) -> Vec<u8> {
@@ -235,26 +401,17 @@ impl State {
         reply
     }
 
-    fn sign(&self, mut rest: &[u8]) -> Option<Vec<u8>> {
-        let blob = take_string(&mut rest)?.to_vec();
-        let data = take_string(&mut rest)?.to_vec();
-        let flags = u32::from_be_bytes(rest.get(..4)?.try_into().ok()?);
-        self.requests.lock().expect("requests").push(SignRequest {
-            blob: blob.clone(),
-            flags,
-        });
-        if self.refuse {
-            return None;
-        }
-        let entry = self.entries.iter().find(|entry| entry.blob() == blob)?;
-        let hash = match flags {
+    fn sign(&self, (blob, data, flags): &(Vec<u8>, Vec<u8>, u32)) -> Option<Vec<u8>> {
+        let entry = self.entries.iter().find(|entry| entry.blob() == *blob)?;
+        let hash = match *flags {
             FLAG_RSA_SHA2_256 => Some(HashAlg::Sha256),
             FLAG_RSA_SHA2_512 => Some(HashAlg::Sha512),
             _ => None,
         };
-        let signature = match entry.key_ref().key_data() {
-            KeypairData::Rsa(pair) => (pair, hash).try_sign(&data).ok()?,
-            _ => entry.key_ref().try_sign(&data).ok()?,
+        let signature = match (&entry.security_key, entry.key_ref().key_data()) {
+            (Some(security_key), _) => device_signature(entry, security_key, data)?,
+            (None, KeypairData::Rsa(pair)) => (pair, hash).try_sign(data).ok()?,
+            (None, _) => entry.key_ref().try_sign(data).ok()?,
         };
         let mut encoded = Vec::new();
         signature.encode(&mut encoded).ok()?;
@@ -262,6 +419,25 @@ impl State {
         put_string(&mut reply, &encoded);
         Some(reply)
     }
+}
+
+/// What a FIDO device signs: the SHA-256 of the application, the flags, the counter and the
+/// SHA-256 of the data, with the device key; the flags and counter follow the signature.
+fn device_signature(entry: &Entry, security_key: &SecurityKey, data: &[u8]) -> Option<Signature> {
+    let application = match security_key.public.key_data() {
+        KeyData::SkEd25519(key) => key.application(),
+        KeyData::SkEcdsaSha2NistP256(key) => key.application(),
+        _ => return None,
+    };
+    let mut trailer = vec![security_key.flags];
+    trailer.extend(security_key.counter.to_be_bytes());
+    let mut signed = Sha256::digest(application).to_vec();
+    signed.extend(&trailer);
+    signed.extend(Sha256::digest(data));
+    let device = entry.key_ref().try_sign(&signed).ok()?;
+    let mut bytes = device.as_bytes().to_vec();
+    bytes.extend(trailer);
+    Signature::new(security_key.public.algorithm(), bytes).ok()
 }
 
 fn put_string(out: &mut Vec<u8>, bytes: &[u8]) {

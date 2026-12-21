@@ -21,7 +21,15 @@
 //! C# `SshAgentPreference` puts them, or one of them alone. Authentication reaches every one
 //! and offers the keys of all, a key loaded in Pageant offered even while the OpenSSH agent
 //! runs: wider than the C#, which offers the keys of the first agent holding any. Every
-//! attempt is bounded: russh retries a busy Windows pipe with no limit of its own.
+//! attempt is bounded: russh retries a busy Windows pipe with no limit of its own. So is every
+//! request: an agent that never answers its listing is left out, one that never signs ends
+//! the attempt with a message, and a security key's touch is awaited at most
+//! [`crate::options::DEFAULT_SECURITY_KEY_TIMEOUT`], the wait stopping at once when the user
+//! cancels.
+//!
+//! Pageant is reached through `WM_COPYDATA`, which blocks a worker thread of the runtime until
+//! Pageant answers: the bounds below free the task, not that thread, so an agent that never
+//! answers costs one thread for as long as it stays silent.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -29,14 +37,22 @@ use std::time::Duration;
 
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
-use russh::keys::{Certificate, PublicKey};
+use russh::keys::ssh_key::public::KeyData;
+use russh::keys::{Algorithm, Certificate, HashAlg, PublicKey};
+use russh::{SendError, Signer};
+use thiserror::Error;
+use tokio_util::sync::CancellationToken;
 
 use heimdall_core::settings::AgentPreference;
 
 use crate::options::AgentSource;
+use crate::prompter::{Prompter, SecurityKeyTouch};
 
 /// Time allowed to reach an agent.
 const AGENT_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Time allowed to an agent to list its keys, as the C# bounds its agent requests.
+const AGENT_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Environment variable naming the agent socket or pipe.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -275,12 +291,21 @@ async fn connect_path(path: &Path) -> Option<Agent> {
         .map(|pipe| AgentClient::dynamic(AgentClient::connect(pipe)))
 }
 
+/// What the agent lists, within [`AGENT_REQUEST_TIMEOUT`]: nothing when it fails or stays
+/// silent. An agent left silent is out of step with the client and is never asked anything
+/// else: its keys are not known, so nothing is signed with it.
+async fn listed(agent: &mut Agent) -> Vec<AgentIdentity> {
+    tokio::time::timeout(AGENT_REQUEST_TIMEOUT, agent.request_identities())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
+}
+
 /// Public keys the agent holds; certificates are left out.
 pub(crate) async fn identities(agent: &mut Agent) -> Vec<PublicKey> {
-    agent
-        .request_identities()
+    listed(agent)
         .await
-        .unwrap_or_default()
         .into_iter()
         .filter_map(|identity| match identity {
             AgentIdentity::PublicKey { key, .. } => Some(key),
@@ -301,10 +326,8 @@ pub(crate) enum Held {
 /// Every key and certificate the agent holds, in the order it lists them. [`identities`]
 /// leaves the certificates out, for what only counts keys.
 pub(crate) async fn held_identities(agent: &mut Agent) -> Vec<Held> {
-    agent
-        .request_identities()
+    listed(agent)
         .await
-        .unwrap_or_default()
         .into_iter()
         .map(|identity| match identity {
             AgentIdentity::PublicKey { key, .. } => Held::Key(key),
@@ -313,6 +336,190 @@ pub(crate) async fn held_identities(agent: &mut Agent) -> Vec<Held> {
             }
         })
         .collect()
+}
+
+impl Held {
+    /// The key, or the key the certificate certifies.
+    pub(crate) fn key_data(&self) -> &KeyData {
+        match self {
+            Self::Key(key) => key.key_data(),
+            Self::Certificate(certificate) => certificate.public_key(),
+        }
+    }
+
+    /// Whether the key, or the key the certificate certifies, lives on a security key.
+    pub(crate) fn is_security_key(&self) -> bool {
+        match self {
+            Self::Key(key) => is_security_key_algorithm(&key.algorithm()),
+            Self::Certificate(certificate) => {
+                is_security_key_algorithm(&certificate.public_key().algorithm())
+            }
+        }
+    }
+}
+
+/// Whether `algorithm` is a FIDO/U2F key: its private half never leaves the security key, so
+/// only an agent can sign for it, and only once the user touches the key.
+pub(crate) fn is_security_key_algorithm(algorithm: &Algorithm) -> bool {
+    matches!(
+        algorithm,
+        Algorithm::SkEd25519 | Algorithm::SkEcdsaSha2NistP256
+    )
+}
+
+/// Whether the agent is asked to sign as a security key.
+fn is_security_key(identity: &AgentIdentity) -> bool {
+    match identity {
+        AgentIdentity::PublicKey { key, .. } => is_security_key_algorithm(&key.algorithm()),
+        AgentIdentity::Certificate { certificate, .. } => {
+            is_security_key_algorithm(&certificate.public_key().algorithm())
+        }
+    }
+}
+
+/// How long a signature may take: a security key waits for a touch, any other agent may ask
+/// the user to confirm (1Password, `ssh-add -c`), which a prompt answer is allowed as well.
+pub(crate) fn sign_limit(
+    security_key: bool,
+    security_key_timeout: Duration,
+    prompt_timeout: Duration,
+) -> Duration {
+    if security_key {
+        security_key_timeout
+    } else {
+        prompt_timeout
+    }
+}
+
+/// Why an agent did not sign.
+#[derive(Debug, Error)]
+pub(crate) enum AgentSignError {
+    /// The client's event loop is gone.
+    #[error(transparent)]
+    Send(#[from] SendError),
+    /// The agent refused or failed.
+    #[error(transparent)]
+    Agent(russh::keys::Error),
+    /// The agent did not answer in time.
+    #[error("the agent did not sign in time")]
+    TimedOut {
+        /// It was a security key's touch that was awaited.
+        security_key: bool,
+    },
+    /// The user cancelled the connection while the agent was signing.
+    #[error("cancelled")]
+    Cancelled,
+}
+
+/// What a signature waits on, and whom it tells.
+pub(crate) struct SignWait<'a, P: Prompter> {
+    /// Told when a security key waits for a touch.
+    pub(crate) prompter: &'a P,
+    /// Ends the wait.
+    pub(crate) cancel: &'a CancellationToken,
+    /// Server being signed in to, for the touch notice.
+    pub(crate) host: &'a str,
+    /// Its port.
+    pub(crate) port: u16,
+    /// Limit for a security key.
+    pub(crate) security_key_timeout: Duration,
+    /// Limit for any other key.
+    pub(crate) other_timeout: Duration,
+}
+
+/// Tells the prompter a security key waits for a touch, and that it no longer does when
+/// dropped, whatever ended the wait.
+struct TouchNotice<'a, P: Prompter> {
+    prompter: &'a P,
+}
+
+impl<'a, P: Prompter> TouchNotice<'a, P> {
+    fn raise(prompter: &'a P, host: &str, port: u16) -> Self {
+        prompter.security_key_touch(Some(SecurityKeyTouch {
+            host: host.to_owned(),
+            port,
+        }));
+        Self { prompter }
+    }
+}
+
+impl<P: Prompter> Drop for TouchNotice<'_, P> {
+    fn drop(&mut self) {
+        self.prompter.security_key_touch(None);
+    }
+}
+
+/// Signs an authentication with the key an agent holds, within a time limit, and tells the
+/// prompter while a security key waits for its touch.
+///
+/// With `sign_as` the agent is asked to sign as that plain key whatever russh names: russh
+/// hands the signer the certificate as the identity, and an agent that holds only the key
+/// (OpenSSH's, `KeePassXC`, `1Password`, Pageant) refuses to sign for it. OpenSSH's client
+/// signs with the key's own identity, whatever it offers, and so does this.
+///
+/// Nothing here logs a comment the agent sent, a path or a pipe: only the host and port the
+/// user is signing in to reach the prompter.
+pub(crate) struct AgentSigner<'a, P: Prompter> {
+    agent: &'a mut Agent,
+    sign_as: Option<PublicKey>,
+    wait: SignWait<'a, P>,
+}
+
+impl<'a, P: Prompter> AgentSigner<'a, P> {
+    pub(crate) fn new(
+        agent: &'a mut Agent,
+        sign_as: Option<PublicKey>,
+        wait: SignWait<'a, P>,
+    ) -> Self {
+        Self {
+            agent,
+            sign_as,
+            wait,
+        }
+    }
+}
+
+impl<P: Prompter> Signer for AgentSigner<'_, P> {
+    type Error = AgentSignError;
+
+    async fn auth_sign(
+        &mut self,
+        identity: &AgentIdentity,
+        hash_alg: Option<HashAlg>,
+        to_sign: Vec<u8>,
+    ) -> Result<Vec<u8>, Self::Error> {
+        let identity = match &self.sign_as {
+            Some(key) => AgentIdentity::PublicKey {
+                key: key.clone(),
+                comment: String::new(),
+            },
+            None => identity.clone(),
+        };
+        let security_key = is_security_key(&identity);
+        // The server accepted the offer and waits for the signature: nothing is asked of a
+        // user who already cancelled.
+        if self.wait.cancel.is_cancelled() {
+            return Err(AgentSignError::Cancelled);
+        }
+        let _notice = security_key
+            .then(|| TouchNotice::raise(self.wait.prompter, self.wait.host, self.wait.port));
+        let limit = sign_limit(
+            security_key,
+            self.wait.security_key_timeout,
+            self.wait.other_timeout,
+        );
+        tokio::select! {
+            () = self.wait.cancel.cancelled() => Err(AgentSignError::Cancelled),
+            signed = tokio::time::timeout(
+                limit,
+                self.agent.sign_request(&identity, hash_alg, to_sign),
+            ) => match signed {
+                Ok(Ok(signature)) => Ok(signature),
+                Ok(Err(error)) => Err(AgentSignError::Agent(error)),
+                Err(_) => Err(AgentSignError::TimedOut { security_key }),
+            },
+        }
+    }
 }
 
 /// Windows pipes to try, in order, given the value of `SSH_AUTH_SOCK`.
@@ -351,7 +558,100 @@ mod tests {
 
     use heimdall_core::settings::AgentPreference;
 
-    use super::{OPENSSH_AGENT_PIPE, Place, WindowsPlace, candidate_pipes, name, windows_places};
+    use russh::keys::agent::AgentIdentity;
+    use russh::keys::ssh_key::certificate::{Builder, CertType};
+    use russh::keys::ssh_key::private::Ed25519Keypair;
+    use russh::keys::ssh_key::public::{KeyData, SkEcdsaSha2NistP256, SkEd25519};
+    use russh::keys::{Certificate, PrivateKey, PublicKey};
+    use std::time::Duration;
+
+    use super::{
+        Held, OPENSSH_AGENT_PIPE, Place, WindowsPlace, candidate_pipes, is_security_key, name,
+        sign_limit, windows_places,
+    };
+
+    const APPLICATION: &str = "ssh:";
+
+    /// A P-256 public key, to make a security key of that type.
+    const ECDSA_PUBLIC: &str = include_str!("../tests/fixtures/hostkeys/host-ecdsa.pub");
+
+    fn ed25519_security_key() -> PublicKey {
+        let device = Ed25519Keypair::from_seed(&[1; 32]);
+        PublicKey::from(KeyData::SkEd25519(SkEd25519::new(
+            device.public,
+            APPLICATION,
+        )))
+    }
+
+    fn ecdsa_security_key() -> PublicKey {
+        let device = PublicKey::from_openssh(ECDSA_PUBLIC.trim()).expect("fixture");
+        let KeyData::Ecdsa(russh::keys::ssh_key::public::EcdsaPublicKey::NistP256(point)) =
+            device.key_data().clone()
+        else {
+            panic!("a P-256 fixture");
+        };
+        PublicKey::from(KeyData::SkEcdsaSha2NistP256(SkEcdsaSha2NistP256::new(
+            point,
+            APPLICATION,
+        )))
+    }
+
+    fn software_key() -> PublicKey {
+        PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]))
+            .public_key()
+            .clone()
+    }
+
+    fn certify(subject: &PublicKey) -> Certificate {
+        let mut builder =
+            Builder::new([0; 16], subject.key_data().clone(), 0, u64::MAX).expect("builder");
+        builder.cert_type(CertType::User).expect("type");
+        builder.valid_principal("alice").expect("principal");
+        builder
+            .sign(&PrivateKey::from(Ed25519Keypair::from_seed(&[3; 32])))
+            .expect("signed")
+    }
+
+    fn plain(key: PublicKey) -> AgentIdentity {
+        AgentIdentity::PublicKey {
+            key,
+            comment: String::new(),
+        }
+    }
+
+    fn certified(subject: &PublicKey) -> AgentIdentity {
+        AgentIdentity::Certificate {
+            certificate: certify(subject),
+            comment: String::new(),
+        }
+    }
+
+    #[test]
+    fn both_security_key_types_are_told_whether_plain_or_certified_and_no_other_key_is() {
+        for key in [ed25519_security_key(), ecdsa_security_key()] {
+            assert!(
+                is_security_key(&plain(key.clone())),
+                "{:?}",
+                key.algorithm()
+            );
+            assert!(is_security_key(&certified(&key)), "{:?}", key.algorithm());
+            assert!(Held::Key(key.clone()).is_security_key());
+            assert!(Held::Certificate(Box::new(certify(&key))).is_security_key());
+        }
+        let software = software_key();
+        assert!(!is_security_key(&plain(software.clone())));
+        assert!(!is_security_key(&certified(&software)));
+        assert!(!Held::Key(software.clone()).is_security_key());
+        assert!(!Held::Certificate(Box::new(certify(&software))).is_security_key());
+    }
+
+    #[test]
+    fn a_security_key_waits_for_its_own_limit_and_any_other_for_the_prompt_limit() {
+        let touch = Duration::from_secs(60);
+        let prompt = Duration::from_secs(110);
+        assert_eq!(sign_limit(true, touch, prompt), touch);
+        assert_eq!(sign_limit(false, touch, prompt), prompt);
+    }
 
     #[test]
     fn the_preference_orders_the_openssh_agent_and_pageant_or_keeps_one_as_the_csharp() {

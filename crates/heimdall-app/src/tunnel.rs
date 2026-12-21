@@ -79,6 +79,8 @@ pub fn reconnect_retryable(error: &UiError) -> bool {
         | UiError::KnownHosts { .. }
         | UiError::AuthenticationFailed { .. }
         | UiError::AuthDisconnected { .. }
+        // An unattended touch request stops after its time: asking again would only wait again.
+        | UiError::AgentSignTimedOut { .. }
         | UiError::KeyFile { .. }
         | UiError::CertificateFile { .. }
         | UiError::Cancelled
@@ -595,6 +597,14 @@ mod tests {
             },
             UiError::Cancelled,
             UiError::PromptTimedOut,
+            UiError::AgentSignTimedOut { security_key: true },
+            UiError::AgentSignTimedOut {
+                security_key: false,
+            },
+            UiError::KeyFile {
+                problem: crate::KeyProblem::SecurityKey,
+                path: "/k/id_sk".to_owned(),
+            },
             UiError::OutboundProxy(ProxyReason::AuthRefused),
         ] {
             assert!(!reconnect_retryable(&stopped), "{stopped:?}");

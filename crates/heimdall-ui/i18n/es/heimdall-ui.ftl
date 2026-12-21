@@ -399,6 +399,7 @@ ui-tab-bell-badge = campana
 
 ui-connect-progress = Conectando con { $target }...
 ui-connect-cancel-button = Cancelar
+ui-connect-security-key-touch = Toca tu llave de seguridad para iniciar sesión en { $target }.
 
 ui-hostkey-title = Servidor desconocido
 ui-hostkey-body = Es la primera conexión a { $host } en el puerto { $port }. Comprueba que la huella siguiente es la del servidor antes de confiar en él.
@@ -446,6 +447,9 @@ ui-error-key-unknown-format = El archivo { $path } no es una clave privada en un
 ui-error-key-needs-passphrase = La clave { $path } está cifrada y no se dio ninguna frase de contraseña.
 ui-error-key-wrong-passphrase = La frase de contraseña no desbloqueó la clave { $path }.
 ui-error-key-invalid = No se pudo cargar la clave { $path }.
+ui-error-key-security-key = La clave { $path } está en una llave de seguridad. Cárgala en un agente SSH que use Heimdall (ssh-add o el agente OpenSSH de Windows), revisa el ajuste del agente SSH y vuelve a conectar.
+ui-error-security-key-timeout = No se tocó la llave de seguridad a tiempo. Vuelve a conectar y toca la llave cuando lo pida.
+ui-error-agent-sign-timeout = El agente SSH no respondió a tiempo. Comprueba que no esté esperando una confirmación y vuelve a conectar.
 ui-error-auth-failed = La autenticación falló. Métodos probados: { $methods }.
 ui-error-auth-failed-none = La autenticación falló: el servidor no aceptó ningún método que Heimdall pudiera ofrecer.
 ui-error-disconnected = El servidor cerró la conexión.

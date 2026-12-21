@@ -28,6 +28,12 @@ work can be followed. It is not usable yet and no official release is published.
   The profile form and the gateway dialog edit the path and show a chip saying what the
   certificate is worth; a certificate about to expire or not offered is told after a
   connection, and with the principals it does not name after a refused sign-in.
+- SSH security keys (FIDO/U2F): a key held on a security key signs in through an SSH agent,
+  with a fourth agent key offered when the first security key lies beyond the third. An agent
+  that does not sign ends the attempt with a message after 60 s for a security key's touch (the
+  prompt limit for any other agent), and cancelling ends the wait at once; an agent that never
+  lists its keys is left out after 5 s. A key file naming a security key is never signed with
+  locally and asks no passphrase when no agent holds it.
 - SFTP: a Files tab, local and remote panes, transfers and edits.
 - Copy output, secrets masked (Ctrl+Shift+M, the tab menu): the session text is masked by
   rule, reviewed in a preview and copied only on Copy. Best effort: the preview has to be read

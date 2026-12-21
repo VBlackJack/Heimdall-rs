@@ -36,16 +36,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use heimdall_core::import::trust::is_network_or_device_path;
 
+use russh::Signer;
 use russh::keys::agent::AgentIdentity;
 use russh::keys::signature::Signer as _;
 use russh::keys::ssh_encoding::Encode as _;
 use russh::keys::ssh_key::certificate::CertType;
 use russh::keys::ssh_key::private::KeypairData;
 use russh::keys::{Certificate, HashAlg, PrivateKey, PublicKey};
-use russh::{AgentAuthError, Signer};
 use thiserror::Error;
 
-use crate::agent::Agent;
 use crate::error::ConnectError;
 use crate::key_file::KeyFile;
 
@@ -464,42 +463,6 @@ impl Signer for LocalSigner {
         to_sign: Vec<u8>,
     ) -> impl Future<Output = Result<Vec<u8>, Self::Error>> + Send {
         future::ready(self.sign(hash_alg, to_sign).map_err(LocalSignError::from))
-    }
-}
-
-/// Signs a certificate authentication with the plain key an agent holds.
-///
-/// russh hands the signer the certificate as the identity, and an agent that holds only the
-/// key (OpenSSH's, `KeePassXC`, `1Password`, Pageant) refuses to sign for it. OpenSSH's client
-/// signs with the key's own identity, whatever it offers, and so does this.
-pub(crate) struct AgentKeySigner<'a> {
-    agent: &'a mut Agent,
-    key: PublicKey,
-}
-
-impl<'a> AgentKeySigner<'a> {
-    pub(crate) fn new(agent: &'a mut Agent, key: PublicKey) -> Self {
-        Self { agent, key }
-    }
-}
-
-impl Signer for AgentKeySigner<'_> {
-    type Error = AgentAuthError;
-
-    async fn auth_sign(
-        &mut self,
-        _identity: &AgentIdentity,
-        hash_alg: Option<HashAlg>,
-        to_sign: Vec<u8>,
-    ) -> Result<Vec<u8>, Self::Error> {
-        let identity = AgentIdentity::PublicKey {
-            key: self.key.clone(),
-            comment: String::new(),
-        };
-        Ok(self
-            .agent
-            .sign_request(&identity, hash_alg, to_sign)
-            .await?)
     }
 }
 
