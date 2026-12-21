@@ -534,3 +534,15 @@ fn the_row_ends_by_either_choice_and_forgets_what_it_remembered_both_ways() {
         assert_eq!(shown(&app), a1, "by_row {by_row}: the first one");
     }
 }
+
+#[test]
+fn the_tool_tabs_are_gathered_where_the_first_of_them_stands() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let hash = open_tool(&mut app, ToolId::Hash);
+    let (a1, _) = open(&mut app, "a");
+    let json = open_tool(&mut app, ToolId::JsonFormatter);
+    assert_eq!(strip(&app), [hash, a1, json], "in the order of opening");
+    menu(&mut app, TabMenuMessage::ToggleGroupByFolder);
+    assert_eq!(strip(&app), [hash, json, a1]);
+}
