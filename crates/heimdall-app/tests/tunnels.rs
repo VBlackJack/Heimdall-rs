@@ -366,7 +366,8 @@ fn a_pin_carried_over_while_the_gateway_s_key_is_asked_about_refuses_it_as_a_cha
             Some(Notice::TunnelFailed(UiError::HostKeyChanged {
                 target: Some(target),
                 recorded,
-                offered, ..
+                offered,
+                certificate: None,
             })) if target.host == "bastion.lab" && target.port == 22
                 && *recorded == pinned && *offered == heimdall_ssh::fingerprint(&key)
         ),

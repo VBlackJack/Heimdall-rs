@@ -434,7 +434,8 @@ fn a_pin_carried_over_while_the_question_is_open_refuses_acceptance_as_a_changed
             Phase::Failed(UiError::HostKeyChanged {
                 target: Some(target),
                 recorded,
-                offered: presented, ..
+                offered: presented,
+                certificate: None,
             }) if target.host == "a.lab" && target.port == 22
                 && *recorded == pinned && *presented == offered
         ),
