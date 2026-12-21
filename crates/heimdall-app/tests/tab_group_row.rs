@@ -313,6 +313,34 @@ fn leaving_the_row_unfolds_every_folder_and_forgets_what_it_remembered() {
 }
 
 #[test]
+fn leaving_the_row_forgets_the_folder_shown_last_too() {
+    for by_row in [true, false] {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut app = app(dir.path());
+        let (a1, _) = open(&mut app, "a");
+        let (b1, _) = open(&mut app, "b");
+        let (c1, _) = open(&mut app, "c");
+        on_own_row(&mut app);
+        select(&mut app, b1);
+        select(&mut app, c1);
+        assert!(!folded(&app, b1), "the folder shown last stays shown");
+        let toggle = if by_row {
+            TabMenuMessage::ToggleGroupsOnOwnRow
+        } else {
+            TabMenuMessage::ToggleGroupByFolder
+        };
+        menu(&mut app, toggle.clone());
+        assert!(!app.tab_group_row_active());
+        menu(&mut app, toggle);
+        assert!(app.tab_group_row_active());
+        // Back on the row with the tab shown in no folder: the folder shown before is not
+        // remembered, so every folder is folded.
+        assert_eq!(shown(&app), c1);
+        assert!(folded(&app, a1) && folded(&app, b1));
+    }
+}
+
+#[test]
 fn gathering_the_tabs_no_longer_ends_the_row_and_unfolds_too() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
