@@ -15332,6 +15332,12 @@ pub fn tree_add_id() -> iced::widget::Id {
     iced::widget::Id::new("tree-add")
 }
 
+/// Widget identifier of the button listing every tab, which shows a glyph alone.
+#[must_use]
+pub fn tab_list_id() -> iced::widget::Id {
+    iced::widget::Id::new("tab-list")
+}
+
 /// Widget identifier of tab `tab` on the strip.
 #[must_use]
 pub fn tab_id(tab: TabId) -> iced::widget::Id {

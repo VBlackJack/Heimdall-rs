@@ -100,6 +100,8 @@ work can be followed. It is not usable yet and no official release is published.
 - Session tree: the menu of its empty area offers "Sort top-level folders A to Z" where a
   folder at the top was placed by hand; sessions and deeper levels are left alone, and Undo
   puts the order back.
+- Tab strip: the buttons beside the tabs are as high as the tabs and level with them, as the
+  C#'s.
 - Appearance: 17 themes with accent colours, terminal colour schemes and font choice, high
   contrast, reduced motion.
 - Localisation: English, French and Spanish, every string a Fluent key.
