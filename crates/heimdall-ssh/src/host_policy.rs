@@ -263,17 +263,19 @@ impl PolicySnapshot {
             }
             match RuleKind::of(marker) {
                 Some(RuleKind::CertAuthority) => counts.authorities += 1,
-                Some(RuleKind::Revoked) => match parse_line(line) {
-                    // A fingerprint instead of a key is not OpenSSH's: not read from there.
-                    Some(Line::Rule(rule)) if rule.key.is_some() => {
-                        snapshot.lines.push(Line::Rule(rule));
+                Some(RuleKind::Revoked) => {
+                    match as_openssh_reads(line).as_deref().and_then(parse_line) {
+                        // A fingerprint instead of a key is not OpenSSH's: not read from there.
+                        Some(Line::Rule(rule)) if rule.key.is_some() => {
+                            snapshot.lines.push(Line::Rule(rule));
+                        }
+                        Some(Line::Inert(_)) => {
+                            snapshot.lines.push(Line::Inert(line.to_owned()));
+                            counts.inert += 1;
+                        }
+                        Some(Line::Rule(_) | Line::Plain(_)) | None => counts.refused += 1,
                     }
-                    Some(Line::Inert(_)) => {
-                        snapshot.lines.push(Line::Inert(line.to_owned()));
-                        counts.inert += 1;
-                    }
-                    Some(Line::Rule(_) | Line::Plain(_)) | None => counts.refused += 1,
-                },
+                }
                 None => counts.refused += 1,
             }
         }
@@ -563,6 +565,58 @@ impl HostPolicy {
 
 /// The end of the key type names of host and user certificates.
 const CERTIFICATE_SUFFIX: &str = "-cert-v01@openssh.com";
+
+/// The RSA signature names OpenSSH reads as the key type `ssh-rsa`, with that type
+/// (`sshkey.c`, `sshkey_type_from_name` as `sshkey_read` uses it).
+const RSA_NAMES: [(&str, &str); 4] = [
+    ("rsa-sha2-256", "ssh-rsa"),
+    ("rsa-sha2-512", "ssh-rsa"),
+    (
+        "rsa-sha2-256-cert-v01@openssh.com",
+        "ssh-rsa-cert-v01@openssh.com",
+    ),
+    (
+        "rsa-sha2-512-cert-v01@openssh.com",
+        "ssh-rsa-cert-v01@openssh.com",
+    ),
+];
+
+/// An `@revoked` line of a user's `known_hosts` rewritten as this file takes it, so that
+/// what OpenSSH enforces is enforced here too; `None` when nothing is left to name a server.
+/// For that file only: a line of the rules file is read as strictly as ever.
+///
+/// - An empty element of a pattern list, `!` alone included, matches no name in OpenSSH
+///   (`match.c`, `match_pattern_list`): dropped. A negation that has a pattern is never
+///   dropped.
+/// - Only a field that starts with `|` is a hashed name (`hostfile.c`,
+///   `match_maybe_hashed`); a later element starting with `|` matches no name: dropped.
+/// - The names of [`RSA_NAMES`] are read as `ssh-rsa`, and checked against the key as such.
+fn as_openssh_reads(line: &str) -> Option<String> {
+    let mut fields = line.split_whitespace();
+    let (marker, field, name) = (fields.next()?, fields.next()?, fields.next()?);
+    let field = if field.starts_with('|') {
+        field.to_owned()
+    } else {
+        field
+            .split(',')
+            .filter(|element| !(element.is_empty() || *element == "!" || element.starts_with('|')))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    if field.is_empty() {
+        return None;
+    }
+    let name = RSA_NAMES
+        .iter()
+        .find(|(written, _)| *written == name)
+        .map_or(name, |(_, read)| read);
+    let mut whole = format!("{marker} {field} {name}");
+    for rest in fields {
+        whole.push(' ');
+        whole.push_str(rest);
+    }
+    Some(whole)
+}
 
 /// One line of the file; `None` when it is not structurally sound.
 fn parse_line(raw: &str) -> Option<Line> {
@@ -1221,5 +1275,105 @@ mod tests {
                 .expect("removed")
         );
         assert!(!refuses(&policy));
+    }
+
+    /// Merges one `@revoked` line, and says whether `key` is then refused for `host`.
+    fn revokes(line: &str, host: &str, key: &PublicKey) -> bool {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        let done = merged(&policy, line);
+        assert_eq!(done.added + done.refused, 1, "{line}: {done:?}");
+        policy
+            .read()
+            .expect("the file written is sound")
+            .for_host(host, 22)
+            .revoked_key(key)
+            .is_some()
+    }
+
+    /// `match.c`, `match_pattern_list`: an empty element matches no name.
+    #[test]
+    fn empty_elements_of_a_pattern_list_are_dropped_as_openssh_ignores_them() {
+        let ed = key_text(ED25519);
+        for field in [
+            "web.lab,,db.lab",
+            "web.lab,",
+            ",web.lab",
+            "web.lab,!",
+            // `hostfile.c`, `match_maybe_hashed`: only a field starting with `|` is a hash.
+            "web.lab,|1|x|y",
+        ] {
+            assert!(
+                revokes(&format!("@revoked {field} {ed}"), "web.lab", &key(ED25519)),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_negation_that_has_a_pattern_is_never_dropped() {
+        let line = format!("@revoked *,,!bastion, {}", key_text(ED25519));
+        assert!(revokes(&line, "web.lab", &key(ED25519)));
+        assert!(!revokes(&line, "bastion", &key(ED25519)));
+    }
+
+    #[test]
+    fn a_field_with_nothing_left_is_refused() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        let done = merged(&policy, &format!("@revoked ,!, {}", key_text(ED25519)));
+        assert_eq!((done.added, done.refused), (0, 1));
+    }
+
+    /// `sshkey.c`: an RSA signature name names the key type `ssh-rsa`.
+    #[test]
+    fn an_rsa_signature_name_is_read_as_the_key_type_and_written_as_it() {
+        let rsa = include_str!("../tests/fixtures/hostkeys/host-rsa-2048.pub");
+        let blob = key_text(rsa);
+        let blob = blob.split_once(' ').expect("type and blob").1;
+        for name in ["rsa-sha2-256", "rsa-sha2-512"] {
+            let line = format!("@revoked web.lab {name} {blob}");
+            assert!(revokes(&line, "web.lab", &key(rsa)), "{name}");
+        }
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        merged(&policy, &format!("@revoked web.lab rsa-sha2-512 {blob}"));
+        let written = fs::read_to_string(policy.path()).expect("read");
+        assert_eq!(written, format!("@revoked web.lab ssh-rsa {blob}\n"));
+    }
+
+    #[test]
+    fn an_rsa_certificate_named_by_a_signature_name_revokes_the_key_it_certifies() {
+        use russh::keys::PrivateKey;
+        use russh::keys::ssh_key::certificate::{Builder, CertType};
+
+        let rsa = include_str!("../tests/fixtures/hostkeys/host-rsa-2048.pub");
+        let authority = PrivateKey::from_openssh(include_str!(
+            "../tests/fixtures/hostkeys/host-ed25519-other"
+        ))
+        .expect("authority");
+        let mut builder =
+            Builder::new([7; 16], key(rsa).key_data().clone(), 0, 1).expect("builder");
+        builder.cert_type(CertType::Host).expect("type");
+        builder.all_principals_valid().expect("principals");
+        let certificate = builder.sign(&authority).expect("signed");
+        let blob = BASE64.encode(&certificate.to_bytes().expect("bytes"));
+        for name in [
+            "rsa-sha2-256-cert-v01@openssh.com",
+            "rsa-sha2-512-cert-v01@openssh.com",
+        ] {
+            let line = format!("@revoked web.lab {name} {blob}");
+            assert!(revokes(&line, "web.lab", &key(rsa)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_signature_name_on_another_key_type_is_refused() {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        let ed = key_text(ED25519);
+        let blob = ed.split_once(' ').expect("type and blob").1;
+        let done = merged(&policy, &format!("@revoked web.lab rsa-sha2-512 {blob}"));
+        assert_eq!((done.added, done.refused), (0, 1));
     }
 }
