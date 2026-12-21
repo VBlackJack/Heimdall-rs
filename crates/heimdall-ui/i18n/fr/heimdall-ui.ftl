@@ -2286,7 +2286,7 @@ ui-status-known-hosts-export-skipped = { $count ->
 ui-status-known-hosts-export-failed = Échec de l'export known_hosts : { $detail }
 ui-startup-reading-known-hosts = Lecture de ~/.ssh/known_hosts en cours. Les connexions SSH démarrent dès qu'elle est terminée.
 ui-status-revocations-lines = { $count ->
-        [one] Une ligne @revoked de { $path } n'a pas pu être lue et n'est pas appliquée : ligne { $lines }.
+        [one] { $count } ligne @revoked de { $path } n'a pas pu être lue et n'est pas appliquée : ligne { $lines }.
        *[other] { $count } lignes @revoked de { $path } n'ont pas pu être lues et ne sont pas appliquées, dont les lignes { $lines }.
     }
 ui-status-revocations-source-unreadable = { $path } existe mais ne peut pas être lu : les révocations ajoutées depuis sa dernière lecture ne sont pas appliquées.
