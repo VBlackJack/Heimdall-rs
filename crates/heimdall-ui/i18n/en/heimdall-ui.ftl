@@ -331,6 +331,10 @@ ui-status-putty-key-file = The key file { $path } is missing or not named by an 
 ui-status-putty-host-key = PuTTY was not opened: { $reason }
 ui-status-putty-gateway = PuTTY was not opened, its SSH gateway not reached: { $reason }
 ui-status-putty-forward = PuTTY was not opened, no local port could be opened for its SSH gateway: { $reason }
+ui-status-putty-chosen-agent-key = PuTTY was not opened: this session uses one chosen agent key, and Heimdall cannot guarantee that PuTTY offers only that one. Open it in a tab, or clear the chosen key.
+ui-status-agent-key-refused = Signed in without the chosen SSH agent key: the server refused it, and another method was used.
+ui-status-agent-key-not-signed = Signed in without the chosen SSH agent key: the agent did not sign with it, and another method was used.
+ui-status-agent-key-at-gateway = At the gateway { $name }: { $reason }
 ui-status-putty-not-found = PuTTY not found. Set the path in Settings or install PuTTY in a folder of PATH.
 ui-status-putty-not-started = PuTTY did not start: { $reason }
 ui-status-x11-server-not-found = No X11 server found. Install VcXsrv or Xming for X11 forwarding support.
@@ -2129,7 +2133,7 @@ ui-error-too-many-auth-agent = { $count ->
    *[other] Too many authentication failures: { $count } SSH agent keys were offered and refused, each counting against the server's limit (MaxAuthTries). Give the session its own key file, or raise MaxAuthTries on the server.
 }
 ui-error-too-many-auth-at-gateway = At a gateway on the way: { $reason }
-ui-error-agent-key-not-loaded = The SSH agent key { $fingerprint } is not loaded in any agent. This session uses only that key, so no other agent key was tried. Load it in the agent, then connect again.
+ui-error-agent-key-not-loaded = The SSH agent key { $fingerprint } is not loaded in any agent. This session uses only that key, so no other agent key was tried. Load it in the agent, or choose another key in the settings of the session or gateway, then connect again.
 ui-error-agent-key-not-loaded-at-gateway = At a gateway on the way: { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
@@ -7053,3 +7057,13 @@ ui-ssh-certificate-file-too-large = The certificate file is too large to be a ce
 ui-ssh-certificate-file-not-a-certificate = The file is not an OpenSSH user certificate.
 ui-ssh-certificate-file-key-mismatch = The certificate is for another key than the key file.
 ui-error-auth-with-certificates = { $refused } { $certificates }
+
+ui-agent-key-label = Agent key
+ui-gateway-field-agent-key = SSH Agent Key
+ui-agent-key-any = Any key (default)
+ui-agent-key-item = { $comment } - { $kind } - { $fingerprint }
+ui-agent-key-no-comment = (no comment)
+ui-agent-key-not-loaded = Not loaded now: { $fingerprint }
+ui-agent-key-refresh = Refresh
+ui-agent-key-hint = Only this key is offered to the server. If it is not loaded in the agent, the connection is refused.
+ui-agent-key-forwarding-warning = Agent forwarding is on: the remote host can still use every key of the agent, not only the chosen one.

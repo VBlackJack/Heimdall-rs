@@ -15,12 +15,17 @@
  */
 
 //! The SSH agent chip of the profile form, as the C# dialog's: which agent answers and how
-//! many keys it holds, asked when an SSH form opens and again when the chip is clicked.
+//! many keys it holds, asked when an SSH form opens and again when the chip is clicked. The
+//! same question brings the keys themselves, which the "Agent key" list of the profile form
+//! and of the gateway dialog offers, and which "Refresh" asks again.
+//!
+//! The list is what the agents hold, never what a form chose: an answer changes no draft.
 
-use heimdall_ssh::AgentSurvey;
+use heimdall_ssh::{AgentKey, AgentSurvey};
 
 use super::{App, Dialog, Effect, Message};
 use crate::profile_draft::DraftProtocol;
+use crate::text::server_text;
 
 /// What the agent chip knows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,14 +43,17 @@ impl App {
     /// Applies a message about the profile form, then asks the agents when an SSH form
     /// opened and nothing is known of them yet.
     pub(super) fn profile_form_message(&mut self, message: Message) -> Vec<Effect> {
-        // A form opening asks again: an agent may have started, or a key been loaded.
-        if matches!(message, Message::NewProfile | Message::EditProfile(_)) {
-            self.agent_chip = AgentChip::Unknown;
+        // A form opening asks again: an agent may have started, or a key been loaded. The
+        // gateway dialog opened from a session's form shows what that form was told.
+        let gateway_opening = matches!(message, Message::NewGateway | Message::EditGateway(_))
+            && !matches!(self.dialog, Some(Dialog::EditProfile { .. }));
+        if gateway_opening || matches!(message, Message::NewProfile | Message::EditProfile(_)) {
+            self.forget_agents();
         }
         self.certificate_chip_form_opened(&message);
         self.profile_message(message);
         let mut effects = Vec::new();
-        if self.agent_chip == AgentChip::Unknown && self.ssh_form_open() {
+        if self.agent_chip == AgentChip::Unknown && self.agent_key_list_shown() {
             effects.extend(self.survey_agents());
         }
         effects
@@ -58,7 +66,12 @@ impl App {
                 self.survey_agents()
             }
             Message::AgentsSurveyed(found) => {
+                self.agent_surveys_pending = self.agent_surveys_pending.saturating_sub(1);
                 self.agent_chip = AgentChip::Found(found);
+                Vec::new()
+            }
+            Message::AgentKeysListed(keys) => {
+                self.agent_keys_listed(keys);
                 Vec::new()
             }
             _ => Vec::new(),
@@ -71,19 +84,54 @@ impl App {
         &self.agent_chip
     }
 
+    /// The keys the agents held when last asked.
+    #[must_use]
+    pub fn agent_keys(&self) -> &[AgentKey] {
+        &self.agent_keys
+    }
+
+    /// What the agents were asked is no longer so.
+    pub(super) fn forget_agents(&mut self) {
+        self.agent_chip = AgentChip::Unknown;
+        self.agent_keys.clear();
+    }
+
+    /// Takes the keys a survey brought, which comes before its [`Message::AgentsSurveyed`].
+    /// Dropped when the form that asked is closed, or when another survey was started since,
+    /// whose answer is the one to show.
+    fn agent_keys_listed(&mut self, keys: Vec<AgentKey>) {
+        let form_open = matches!(
+            self.dialog,
+            Some(Dialog::EditProfile { .. } | Dialog::EditGateway { .. })
+        );
+        if !form_open || self.agent_surveys_pending > 1 {
+            return;
+        }
+        self.agent_keys = keys
+            .into_iter()
+            .map(|key| AgentKey {
+                comment: server_text(&key.comment),
+                ..key
+            })
+            .collect();
+    }
+
     fn survey_agents(&mut self) -> Vec<Effect> {
         self.agent_chip = AgentChip::Surveying;
+        self.agent_surveys_pending = self.agent_surveys_pending.saturating_add(1);
         vec![Effect::SurveyAgents(self.ssh_options().agent)]
     }
 
-    /// Whether the profile form is open on an SSH or SFTP profile, whose sign-in an agent
-    /// can serve.
-    fn ssh_form_open(&self) -> bool {
-        matches!(
-            &self.dialog,
-            Some(Dialog::EditProfile { draft, .. })
-                if draft.protocol_chosen
+    /// Whether the open form signs in with SSH, which an agent can serve: the gateway
+    /// dialog, or the profile form on an SSH or SFTP profile.
+    fn agent_key_list_shown(&self) -> bool {
+        match &self.dialog {
+            Some(Dialog::EditGateway { .. }) => true,
+            Some(Dialog::EditProfile { draft, .. }) => {
+                draft.protocol_chosen
                     && matches!(draft.protocol, DraftProtocol::Ssh | DraftProtocol::Sftp)
-        )
+            }
+            _ => false,
+        }
     }
 }

@@ -888,6 +888,12 @@ pub enum Message {
     RefreshAgents,
     /// What the SSH agents answered.
     AgentsSurveyed(Vec<heimdall_ssh::AgentSurvey>),
+    /// The keys the agents hold, sent before the [`Self::AgentsSurveyed`] of the same
+    /// question.
+    AgentKeysListed(Vec<heimdall_ssh::AgentKey>),
+    /// The agent key chosen in the profile form or the gateway dialog, by its fingerprint;
+    /// `None` for any key of the agent.
+    ChooseAgentKey(Option<String>),
     /// What a form's SSH user certificate was found to be, for the question of this
     /// generation: dropped when the form asked again since.
     CertificateInspected {
@@ -1294,6 +1300,8 @@ impl fmt::Debug for Message {
             Self::RouteTestDone { run } => write!(f, "RouteTestDone({run})"),
             Self::RefreshAgents => f.write_str("RefreshAgents"),
             Self::AgentsSurveyed(found) => write!(f, "AgentsSurveyed({})", found.len()),
+            Self::AgentKeysListed(keys) => write!(f, "AgentKeysListed({})", keys.len()),
+            Self::ChooseAgentKey(_) => f.write_str("ChooseAgentKey"),
             Self::CertificateInspected { generation, .. } => {
                 write!(f, "CertificateInspected({generation})")
             }
@@ -3756,6 +3764,10 @@ pub struct App {
     next_route_test: u64,
     /// What the profile form's SSH agent chip knows.
     agent_chip: AgentChip,
+    /// The keys the agents held when last asked, for the "Agent key" lists.
+    agent_keys: Vec<heimdall_ssh::AgentKey>,
+    /// Surveys of the agents not yet answered.
+    agent_surveys_pending: u32,
     /// What the certificate chip of the profile form and the gateway dialog knows.
     certificate_chip: Box<certificate_chip::CertificateWatch>,
     /// The entries cut in a Files tab, waiting to be pasted.
@@ -4030,6 +4042,8 @@ impl App {
             route_test: None,
             next_route_test: 0,
             agent_chip: AgentChip::Unknown,
+            agent_keys: Vec::new(),
+            agent_surveys_pending: 0,
             certificate_chip: Box::default(),
             files_clipboard: None,
             local_copied: Vec::new(),
@@ -4455,6 +4469,7 @@ impl App {
             | Message::ProfileToggle { .. }
             | Message::PostConnectEdit(_)
             | Message::ProfileChoice(_)
+            | Message::ChooseAgentKey(_)
             | Message::NewGateway
             | Message::EditGateway(_)
             | Message::GatewayField { .. }
@@ -4463,9 +4478,9 @@ impl App {
             | Message::ClearGatewayPassphrase
             | Message::SaveGateway { .. }
             | Message::ChooseGateway(_)) => self.profile_form_message(message),
-            message @ (Message::RefreshAgents | Message::AgentsSurveyed(_)) => {
-                self.agent_chip_message(message)
-            }
+            message @ (Message::RefreshAgents
+            | Message::AgentsSurveyed(_)
+            | Message::AgentKeysListed(_)) => self.agent_chip_message(message),
             Message::CertificateInspected {
                 generation,
                 inspection,
@@ -5090,6 +5105,10 @@ impl App {
             }
             ConnectionEvent::X11ServerNotFound => {
                 self.tell(Notice::X11ServerNotFound);
+                Vec::new()
+            }
+            ConnectionEvent::ChosenKeyUnused(unused) => {
+                self.tell(Notice::ChosenKeyUnused(unused));
                 Vec::new()
             }
             ConnectionEvent::CertificateNotes(notes) => {

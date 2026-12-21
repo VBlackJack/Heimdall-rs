@@ -600,6 +600,8 @@ pub enum Notice {
     /// What is found of the SSH user certificates of a connection that opened: one about to
     /// expire, or one that was not offered.
     CertificateNotes(Vec<crate::certificate_notice::CertificateNote>),
+    /// The session opened without the agent key chosen for it, or for a gateway of it.
+    ChosenKeyUnused(Vec<heimdall_ssh::ChosenKeyUnused>),
     /// An RDP server sent what the built-in client could not read compressed: its tab
     /// connects without compression from now on.
     RdpCompressionOff,

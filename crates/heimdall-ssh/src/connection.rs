@@ -76,10 +76,30 @@ impl Drop for Inner {
     }
 }
 
+/// Why the chosen agent key of a hop did not sign it in, when another method then did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChosenKeyFailure {
+    /// The server refused it.
+    Refused,
+    /// The agent did not sign with it: nothing reached the server's check.
+    NotSigned,
+}
+
+/// A hop whose chosen agent key was passed over for another sign-in method.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChosenKeyUnused {
+    /// The gateway's name; `None` for the server itself.
+    pub gateway: Option<String>,
+    /// What became of the key.
+    pub failure: ChosenKeyFailure,
+}
+
 /// An authenticated connection. Cheap to clone; the last clone dropped disconnects.
 #[derive(Clone)]
 pub struct Connection {
     inner: Arc<Inner>,
+    /// The hops of this connection's route that signed in without their chosen key.
+    unused_keys: Vec<ChosenKeyUnused>,
 }
 
 impl std::fmt::Debug for Connection {
@@ -107,7 +127,10 @@ impl WeakConnection {
     /// The connection, while something else keeps it open.
     #[must_use]
     pub fn upgrade(&self) -> Option<Connection> {
-        self.inner.upgrade().map(|inner| Connection { inner })
+        self.inner.upgrade().map(|inner| Connection {
+            inner,
+            unused_keys: Vec::new(),
+        })
     }
 }
 
@@ -126,7 +149,21 @@ impl Connection {
                 handle: Some(handle),
                 routes,
             }),
+            unused_keys: Vec::new(),
         }
+    }
+
+    /// This connection, with the hops of its route that did not use their chosen key.
+    pub(crate) fn with_unused_keys(mut self, unused_keys: Vec<ChosenKeyUnused>) -> Self {
+        self.unused_keys = unused_keys;
+        self
+    }
+
+    /// The hops that signed in by another method than their chosen agent key, gateways
+    /// first. Known to the connection the route was walked for, not to one upgraded later.
+    #[must_use]
+    pub fn unused_chosen_keys(&self) -> &[ChosenKeyUnused] {
+        &self.unused_keys
     }
 
     pub(crate) fn routes(&self) -> &Routes {

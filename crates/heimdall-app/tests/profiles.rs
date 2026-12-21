@@ -310,3 +310,58 @@ fn the_metadata_is_saved_searched_offered_to_wake_the_server_and_checked() {
             .is_none()
     );
 }
+
+/// A file holding one SSH profile limited to the agent key `key`.
+fn limited(path: &Path, id: &ProfileId, key: &str) {
+    let mut draft = heimdall_app::profile_draft::ProfileDraft::new_for(DraftProtocol::Ssh);
+    draft.set(ProfileField::Name, "web".to_owned());
+    draft.set(ProfileField::Host, "web.lab".to_owned());
+    let mut store = ProfileStore::open(path).expect("store");
+    store.merge([draft.to_profile(id.clone()).expect("a valid form")]);
+    assert!(store.set_agent_key(id, Some(key.to_owned())));
+    store.save().expect("save");
+}
+
+const CHOSEN: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+
+#[test]
+fn a_duplicated_profile_keeps_the_chosen_agent_key() {
+    let dir = tempfile::tempdir().expect("dir");
+    let file = dir.path().join("profiles.toml");
+    let id = ProfileId::new("web");
+    limited(&file, &id, CHOSEN);
+    let mut app = App::new(config(file.clone(), dir.path()));
+    app.update(Message::DuplicateProfile {
+        id: id.clone(),
+        suffix: " (copy)".to_owned(),
+    });
+    let copy = app.selected_profile.clone().expect("the copy selected");
+    assert_ne!(copy, id);
+    let store = ProfileStore::open(&file).expect("readable");
+    assert_eq!(store.agent_key(&copy), Some(CHOSEN));
+    assert_eq!(store.agent_key(&id), Some(CHOSEN));
+}
+
+#[test]
+fn a_duplicate_that_cannot_be_saved_leaves_no_agent_key_behind() {
+    let dir = tempfile::tempdir().expect("dir");
+    let file = dir.path().join("profiles.toml");
+    let id = ProfileId::new("web");
+    limited(&file, &id, CHOSEN);
+    let mut app = App::new(config(file.clone(), dir.path()));
+    // Changed by someone else since it was read: the next save is refused.
+    let mut text = std::fs::read_to_string(&file).expect("read");
+    text.push_str("\n# elsewhere\n");
+    std::fs::write(&file, &text).expect("write");
+    app.update(Message::DuplicateProfile {
+        id: id.clone(),
+        suffix: " (copy)".to_owned(),
+    });
+    assert!(
+        matches!(app.dialog, Some(Dialog::StoreChanged { .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), text);
+    assert_eq!(app.profile_summaries().len(), 1);
+}
