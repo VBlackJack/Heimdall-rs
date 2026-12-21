@@ -5732,18 +5732,27 @@ impl Shell {
                     heimdall_app::ExternalToolMessage::Launched { name, result },
                 ))
             }),
-            Effect::LaunchPutty { name, launch } => Task::future(async move {
+            Effect::LaunchPutty {
+                name,
+                launch,
+                state,
+            } => Task::future(async move {
                 // Finding PuTTY, the X server and starting them wait on the system: off the
                 // UI thread, as Remote Desktop Connection.
-                let result =
-                    tokio::task::spawn_blocking(move || heimdall_app::putty::launch(&launch))
-                        .await
-                        .unwrap_or_else(|error| {
-                            Err(heimdall_app::putty::PuttyRefusal::NotStarted(
-                                error.to_string(),
-                            ))
-                        });
-                Message::App(AppMessage::PuttyLaunched { name, result })
+                tokio::task::spawn_blocking(move || heimdall_app::putty::launch(&launch, &state))
+                    .await
+                    .unwrap_or_else(|error| {
+                        Some(Err(heimdall_app::putty::PuttyRefusal::NotStarted(
+                            error.to_string(),
+                        )))
+                    })
+            })
+            // A launch given up before its program started says nothing.
+            .and_then(move |result| {
+                Task::done(Message::App(AppMessage::PuttyLaunched {
+                    name: name.clone(),
+                    result,
+                }))
             }),
             Effect::OpenPuttyRoute { id, request } => {
                 // Its end is PuTTY's: the stream ends once the forward is released.

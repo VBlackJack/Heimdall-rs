@@ -1734,6 +1734,8 @@ pub enum Effect {
         name: String,
         /// How it starts.
         launch: Box<crate::putty::PuttyLaunch>,
+        /// Given up by the application while the program has not started.
+        state: crate::launch_state::LaunchState,
     },
     /// Start `PuTTY` through a gateway, as
     /// [`putty_route_events`](crate::putty_driver::putty_route_events) does; answered with

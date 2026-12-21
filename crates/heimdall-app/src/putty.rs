@@ -39,6 +39,7 @@ use heimdall_ssh::{ConnectError, ConnectOptions, PublicKey, fingerprint, trusted
 use tokio_util::sync::CancellationToken;
 
 use crate::error::UiError;
+use crate::launch_state::LaunchState;
 use crate::x11_server::{self, X11Outcome, X11Settings};
 
 /// `PuTTY`'s program, looked for in the folders of `PATH` when no path is chosen.
@@ -283,13 +284,34 @@ pub fn command(program: &Path, launch: &PuttyLaunch, x11: bool) -> Command {
 }
 
 /// Starts `PuTTY` for `launch`: the X server counted on first when X11 is forwarded, then
-/// the program started; a thread waits for it to end, which the log says.
+/// the program started; a thread waits for it to end, which the log says. `None`, and
+/// nothing started, when the launch was given up in `state` before the program started, the
+/// wait for the X server included.
 ///
 /// # Errors
 ///
 /// [`PuttyRefusal`] when `PuTTY` was not started.
-pub fn launch(launch: &PuttyLaunch) -> Result<PuttyStarted, PuttyRefusal> {
-    let (mut command, x11, target) = prepare(launch)?;
+pub fn launch(
+    launch: &PuttyLaunch,
+    state: &LaunchState,
+) -> Option<Result<PuttyStarted, PuttyRefusal>> {
+    start_if_wanted(prepare(launch), state, spawn_watched)
+}
+
+/// `start` on what was `prepared`, the start claimed only now: preparing may wait for an X
+/// server, and a launch given up meanwhile starts nothing and says nothing.
+fn start_if_wanted<P, T>(
+    prepared: Result<P, PuttyRefusal>,
+    state: &LaunchState,
+    start: impl FnOnce(P) -> Result<T, PuttyRefusal>,
+) -> Option<Result<T, PuttyRefusal>> {
+    state.start().then(|| prepared.and_then(start))
+}
+
+/// Starts what [`prepare`] made, a thread waiting for its end.
+fn spawn_watched(
+    (mut command, x11, target): (Command, Option<X11Outcome>, String),
+) -> Result<PuttyStarted, PuttyRefusal> {
     let mut child = command
         .spawn()
         .map_err(|error| PuttyRefusal::NotStarted(error.to_string()))?;
@@ -690,5 +712,18 @@ mod tests {
             None,
             "a relative path chosen is not taken"
         );
+    }
+
+    #[test]
+    fn a_launch_given_up_while_it_was_prepared_starts_nothing() {
+        let state = LaunchState::default();
+        // What happens while the X server is waited for.
+        assert!(state.give_up());
+        let done = start_if_wanted(Ok(()), &state, |()| -> Result<(), PuttyRefusal> {
+            panic!("nothing starts")
+        });
+        assert!(done.is_none(), "{done:?}");
+        let done = start_if_wanted(Ok(1), &LaunchState::default(), Ok);
+        assert_eq!(done, Some(Ok(1)));
     }
 }

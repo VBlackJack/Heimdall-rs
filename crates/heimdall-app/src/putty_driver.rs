@@ -41,6 +41,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::driver::{AnswerRegistry, ChannelPrompter, report_failure};
 use crate::event::ConnectionEvent;
+use crate::launch_state::LaunchState;
 use crate::putty::{self, HostKeyProbe, PuttyLaunch, PuttyRefusal, PuttyStarted, Running};
 
 /// Events held while the application reads them: a launch reports a handful.
@@ -90,6 +91,8 @@ pub struct PuttyRouteRequest {
     pub ssh: ConnectOptions,
     /// Stops the attempt, then releases the forward and the gateway.
     pub cancel: CancellationToken,
+    /// Claimed just before `PuTTY` starts.
+    pub state: LaunchState,
 }
 
 /// What a launch through a gateway reports.
@@ -145,6 +148,7 @@ async fn run<S>(
         launch,
         ssh,
         cancel,
+        state,
     } = request;
     let target = heimdall_core::profile::display_address(&profile.host, profile.port);
     let prompter = Arc::new(ChannelPrompter {
@@ -185,7 +189,7 @@ async fn run<S>(
     let address = forward.address();
     let launch = PuttyLaunch { host_key, ..launch }.through(address);
     let Some(launch_result) =
-        start_unless_cancelled(cancel.clone(), move || starter(&launch)).await
+        start_unless_cancelled(cancel.clone(), state, move || starter(&launch)).await
     else {
         log::info!("the PuTTY launch to {target} was cancelled before it started");
         return;
@@ -216,12 +220,14 @@ async fn run<S>(
 }
 
 /// Runs `start`, which starts a program, off the async threads: `None`, and nothing run,
-/// when `cancel` fired first. It is checked there, just before the program starts.
+/// when `cancel` fired or the launch was given up first. Both are checked there, just before
+/// the program starts, and the start is claimed in `state`.
 pub(crate) async fn start_unless_cancelled<T: Send + 'static>(
     cancel: CancellationToken,
+    state: LaunchState,
     start: impl FnOnce() -> T + Send + 'static,
 ) -> Option<Result<T, tokio::task::JoinError>> {
-    tokio::task::spawn_blocking(move || (!cancel.is_cancelled()).then(start))
+    tokio::task::spawn_blocking(move || (!cancel.is_cancelled() && state.start()).then(start))
         .await
         .transpose()
 }
@@ -233,10 +239,18 @@ mod tests {
     #[tokio::test]
     async fn a_cancelled_launch_starts_nothing() {
         let cancel = CancellationToken::new();
-        let started = start_unless_cancelled(cancel.clone(), || "started").await;
+        let state = LaunchState::default();
+        let started = start_unless_cancelled(cancel.clone(), state.clone(), || "started").await;
         assert!(matches!(started, Some(Ok("started"))), "{started:?}");
+        assert!(!state.give_up(), "claimed as started");
+
+        let given_up = LaunchState::default();
+        assert!(given_up.give_up());
+        let started = start_unless_cancelled(cancel.clone(), given_up, || "started").await;
+        assert!(started.is_none(), "{started:?}");
+
         cancel.cancel();
-        let started = start_unless_cancelled(cancel, || "started").await;
+        let started = start_unless_cancelled(cancel, LaunchState::default(), || "started").await;
         assert!(started.is_none(), "{started:?}");
     }
 }

@@ -29,6 +29,7 @@ use super::tunnels::PendingTunnelKey;
 use super::{App, Dialog, Effect, Notice};
 use crate::error::UiError;
 use crate::event::ConnectionEvent;
+use crate::launch_state::LaunchState;
 use crate::mstsc_driver::{MstscRouteEvent, MstscRouteId, MstscRouteRequest};
 use crate::rdp_external::{self, ExternalRefusal};
 
@@ -48,8 +49,9 @@ pub(super) struct MstscRoute {
     cancel: CancellationToken,
     /// The gateways whose saved password this attempt gave.
     answered: Vec<ProfileId>,
-    /// Remote Desktop Connection started: a cancelled launch leaves its forward.
-    launched: bool,
+    /// Shared with the driver: once Remote Desktop Connection starts, the forward is its,
+    /// and a launch given up leaves it.
+    state: LaunchState,
 }
 
 /// The launches of Remote Desktop Connection through gateways, until their forwards are
@@ -144,6 +146,7 @@ impl App {
         let id = self.mstsc_routes.next;
         self.mstsc_routes.next = id.next();
         let cancel = CancellationToken::new();
+        let state = LaunchState::default();
         let request = MstscRouteRequest {
             before,
             gateway: last,
@@ -151,6 +154,7 @@ impl App {
             ssh: self.ssh_options_for(None, Some(&gateway)),
             cancel: cancel.clone(),
             default_size: self.settings.rdp_default_size(),
+            state: state.clone(),
         };
         self.mstsc_routes.runs.push(MstscRoute {
             id,
@@ -159,7 +163,7 @@ impl App {
             gateway_name,
             cancel,
             answered: Vec::new(),
-            launched: false,
+            state,
         });
         self.tell_startup_wait();
         vec![Effect::OpenMstscRoute {
@@ -235,8 +239,6 @@ impl App {
                 let (name, gateway) = (run.profile.name.clone(), run.gateway_name.clone());
                 if result.is_err() {
                     self.mstsc_routes.runs.remove(index);
-                } else {
-                    self.mstsc_routes.runs[index].launched = true;
                 }
                 self.tell(match result {
                     Ok(()) => Notice::RdpExternalLaunchedThrough { name, gateway },
@@ -255,7 +257,8 @@ impl App {
     /// Desktop Connection.
     pub(super) fn cancel_mstsc_launches(&mut self, profile: Option<&ProfileId>) {
         self.mstsc_routes.runs.retain(|run| {
-            let gone = !run.launched && profile.is_none_or(|profile| *profile == run.profile.id);
+            let gone =
+                profile.is_none_or(|profile| *profile == run.profile.id) && run.state.give_up();
             if gone {
                 run.cancel.cancel();
             }

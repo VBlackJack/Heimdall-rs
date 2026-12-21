@@ -38,6 +38,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::driver::{AnswerRegistry, ChannelPrompter, report_failure};
 use crate::event::ConnectionEvent;
+use crate::launch_state::LaunchState;
 use crate::putty_driver::start_unless_cancelled;
 use crate::rdp_external::{self, ExternalRefusal, Running};
 
@@ -89,6 +90,8 @@ pub struct MstscRouteRequest {
     pub cancel: CancellationToken,
     /// The settings' default resolution, for a profile that asks for it.
     pub default_size: (u16, u16),
+    /// Claimed just before Remote Desktop Connection starts.
+    pub state: LaunchState,
 }
 
 /// What a launch through a gateway reports.
@@ -142,6 +145,7 @@ async fn run<S>(
         ssh,
         cancel,
         default_size,
+        state,
     } = request;
     let target = heimdall_core::profile::display_address(&profile.host, profile.port);
     let prompter = Arc::new(ChannelPrompter {
@@ -182,7 +186,7 @@ async fn run<S>(
     }
     let content = rdp_external::rdp_file_through(&profile, address, default_size);
     let Some(launch_result) =
-        start_unless_cancelled(cancel.clone(), move || starter(&content)).await
+        start_unless_cancelled(cancel.clone(), state, move || starter(&content)).await
     else {
         log::info!("the Remote Desktop Connection to {target} was cancelled before it started");
         return;

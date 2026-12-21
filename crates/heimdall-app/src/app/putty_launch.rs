@@ -33,6 +33,7 @@ use super::{App, Dialog, Effect, Notice};
 use crate::driver::Purpose;
 use crate::error::UiError;
 use crate::event::ConnectionEvent;
+use crate::launch_state::LaunchState;
 use crate::putty::{self, HostKeyProbe, PuttyProbeId, PuttyRefusal, PuttyStarted};
 use crate::putty_driver::{PuttyRouteEvent, PuttyRouteId, PuttyRouteRequest};
 use crate::x11_server::X11Outcome;
@@ -42,6 +43,9 @@ use crate::x11_server::X11Outcome;
 pub(super) struct PuttyProbes {
     next: PuttyProbeId,
     pending: HashMap<PuttyProbeId, (ProfileId, CancellationToken)>,
+    /// The launches asked of the shell, one a profile at most: given up while their
+    /// program has not started.
+    starting: Vec<(ProfileId, LaunchState)>,
 }
 
 impl Default for PuttyProbes {
@@ -49,6 +53,7 @@ impl Default for PuttyProbes {
         Self {
             next: PuttyProbeId::first(),
             pending: HashMap::new(),
+            starting: Vec::new(),
         }
     }
 }
@@ -67,8 +72,9 @@ pub(super) struct PuttyRoute {
     cancel: CancellationToken,
     /// The gateways whose saved password this attempt gave.
     answered: Vec<ProfileId>,
-    /// `PuTTY` started: the forward is its, and a cancelled launch leaves it.
-    launched: bool,
+    /// Shared with the driver: once `PuTTY` starts, the forward is its, and a launch
+    /// given up leaves it.
+    state: LaunchState,
 }
 
 impl App {
@@ -140,6 +146,7 @@ impl App {
         let id = self.next_putty_route;
         self.next_putty_route = id.next();
         let cancel = CancellationToken::new();
+        let state = LaunchState::default();
         let request = PuttyRouteRequest {
             before,
             gateway: last,
@@ -147,6 +154,7 @@ impl App {
             profile: profile.clone(),
             ssh: self.ssh_options_for(None, Some(&gateway)),
             cancel: cancel.clone(),
+            state: state.clone(),
         };
         self.putty_routes.push(PuttyRoute {
             id,
@@ -155,7 +163,7 @@ impl App {
             gateway_name,
             cancel,
             answered: Vec::new(),
-            launched: false,
+            state,
         });
         self.tell_startup_wait();
         vec![Effect::OpenPuttyRoute {
@@ -224,8 +232,6 @@ impl App {
                 let (name, gateway) = (run.profile.name.clone(), run.gateway_name.clone());
                 if result.is_err() {
                     self.putty_routes.remove(index);
-                } else {
-                    self.putty_routes[index].launched = true;
                 }
                 self.say_launched(name, Some(gateway), result);
                 Vec::new()
@@ -249,8 +255,15 @@ impl App {
             }
             !gone
         });
+        self.putty_probes.starting.retain(|(id, state)| {
+            let gone = wanted(id);
+            if gone && state.give_up() {
+                log::info!("the PuTTY launch of {id} was given up before it started");
+            }
+            !gone
+        });
         self.putty_routes.retain(|run| {
-            let gone = !run.launched && wanted(&run.profile.id);
+            let gone = wanted(&run.profile.id) && run.state.give_up();
             if gone {
                 run.cancel.cancel();
             }
@@ -289,10 +302,17 @@ impl App {
         probe: HostKeyProbe,
     ) -> Vec<Effect> {
         match probe {
-            HostKeyProbe::Trusted(host_key) => vec![Effect::LaunchPutty {
-                name: profile.name.clone(),
-                launch: Box::new(putty::plan(&profile, &self.settings, host_key)),
-            }],
+            HostKeyProbe::Trusted(host_key) => {
+                let state = LaunchState::default();
+                self.putty_probes
+                    .starting
+                    .push((profile.id.clone(), state.clone()));
+                vec![Effect::LaunchPutty {
+                    name: profile.name.clone(),
+                    launch: Box::new(putty::plan(&profile, &self.settings, host_key)),
+                    state,
+                }]
+            }
             HostKeyProbe::Unknown {
                 host,
                 port,

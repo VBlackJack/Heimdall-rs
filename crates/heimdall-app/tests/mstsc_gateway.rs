@@ -27,6 +27,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc as std_mpsc;
 
+use heimdall_app::launch_state::LaunchState;
 use heimdall_app::mstsc_driver::{
     MSTSC_CLIENTS, MstscRouteEvent, MstscRouteId, MstscRouteRequest, mstsc_route_events,
 };
@@ -112,6 +113,7 @@ fn request(
         ssh: options,
         cancel,
         default_size: heimdall_core::profile::DEFAULT_FIXED_SIZE,
+        state: LaunchState::default(),
     }
 }
 
@@ -710,6 +712,10 @@ fn a_launch_given_up_is_cancelled_and_one_already_launched_is_left() {
     assert_eq!(app.notice(), None, "its late answer is ignored");
 
     let (id, request) = open_routed(&mut app);
+    assert!(
+        request.state.start(),
+        "as the driver does before the client"
+    );
     app.update(Message::MstscRoute {
         id,
         event: MstscRouteEvent::Launched(Ok(())),
@@ -758,4 +764,35 @@ async fn a_route_waiting_for_the_startup_merge_is_cancelled() {
     assert!(events.next().await.is_none());
     assert!(handed.try_recv().is_err(), "nothing started");
     drop(release);
+}
+
+#[tokio::test]
+async fn a_launch_given_up_while_the_client_starts_keeps_its_forward() {
+    let lab = lab().await;
+    let dir = tempfile::tempdir().expect("dir");
+    let registry = AnswerRegistry::default();
+    let cancel = CancellationToken::new();
+    let request = lab_request(&lab, dir.path(), cancel.clone());
+    let state = request.state.clone();
+    let token = cancel.clone();
+    let (_exit, exited) = oneshot::channel::<()>();
+    let start = move |_: &str| -> Result<Running, ExternalRefusal> {
+        // What the application does when the launch is given up now.
+        if state.give_up() {
+            token.cancel();
+        }
+        Ok(Running {
+            exited: Box::pin(async move {
+                let _ = exited.await;
+            }),
+        })
+    };
+    let mut events = Box::pin(mstsc_route_events(request, registry.clone(), start));
+    let launched = next(&mut events, &registry, ssh::PASSWORD).await;
+    assert!(
+        matches!(launched, Some(MstscRouteEvent::Launched(Ok(())))),
+        "{launched:?}"
+    );
+    let released = tokio::time::timeout(std::time::Duration::from_millis(500), events.next()).await;
+    assert!(released.is_err(), "the forward is kept: {released:?}");
 }

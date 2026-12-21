@@ -144,7 +144,7 @@ fn a_trusted_key_starts_putty_with_it_and_no_tab_opens() {
         profile: Box::new(profile),
         probe: HostKeyProbe::Trusted(FINGERPRINT.to_owned()),
     });
-    let [Effect::LaunchPutty { name, launch }] = effects.as_slice() else {
+    let [Effect::LaunchPutty { name, launch, .. }] = effects.as_slice() else {
         panic!("{effects:?}");
     };
     assert_eq!(name, "Web");
@@ -328,7 +328,7 @@ fn x11_brings_the_settings_x_server_and_without_one_the_csharp_notice_is_said() 
         profile: Box::new(profile),
         probe: HostKeyProbe::Trusted(FINGERPRINT.to_owned()),
     });
-    let [Effect::LaunchPutty { name, launch }] = effects.as_slice() else {
+    let [Effect::LaunchPutty { name, launch, .. }] = effects.as_slice() else {
         panic!("{effects:?}");
     };
     assert_eq!(launch.putty_path, "/opt/putty/putty");
@@ -749,6 +749,7 @@ fn a_route_given_up_is_cancelled_and_one_already_launched_is_left() {
     assert_eq!(app.dialog, None, "its late answer is ignored");
 
     let (id, request) = open_routed(&mut app);
+    assert!(request.state.start(), "as the driver does before PuTTY");
     app.update(Message::PuttyRoute {
         id,
         event: PuttyRouteEvent::Launched(Ok(PuttyStarted { x11: None })),
@@ -766,4 +767,30 @@ fn a_launch_asked_while_the_startup_merge_runs_says_that_it_waits() {
     app.update(web());
     assert_eq!(app.notice(), Some(&Notice::StartupStillReading));
     drop(effects);
+}
+
+/// The state of the direct launch `effects` asks for.
+fn launch_state(effects: &[Effect]) -> heimdall_app::launch_state::LaunchState {
+    match effects {
+        [Effect::LaunchPutty { state, .. }] => state.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_direct_launch_given_up_while_it_is_prepared_starts_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, _) = probe_of(&app.update(web()));
+    let given_up = launch_state(&app.update(trusted(id)));
+    app.update(Message::CancelExternalLaunch(ProfileId::new("web")));
+    assert!(!given_up.start(), "the program never starts");
+
+    let (id, _) = probe_of(&app.update(web()));
+    let replaced = launch_state(&app.update(trusted(id)));
+    let (id, _) = probe_of(&app.update(web()));
+    assert!(!replaced.start(), "replaced by the new launch");
+    let kept = launch_state(&app.update(trusted(id)));
+    app.update(Message::CancelExternalLaunch(ProfileId::new("other")));
+    assert!(kept.start());
 }
