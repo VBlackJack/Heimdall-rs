@@ -338,21 +338,27 @@ impl HostPolicy {
     /// a line of it is not structurally sound: [`KnownHostsError::PolicyUnreadable`] and
     /// [`KnownHostsError::PolicyCorrupt`], both naming the file.
     pub fn read(&self) -> Result<PolicySnapshot, KnownHostsError> {
-        let mut text = match fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(PolicySnapshot::default());
-            }
-            Err(source) => {
-                return Err(KnownHostsError::PolicyUnreadable {
-                    path: self.path.clone(),
-                    source,
-                });
-            }
-        };
-        if text.starts_with(BYTE_ORDER_MARK) {
-            text.drain(..BYTE_ORDER_MARK.len_utf8());
+        match self.text()? {
+            Some(text) => self.parse(&text),
+            None => Ok(PolicySnapshot::default()),
         }
+    }
+
+    /// The file as it is, a byte order mark included; `None` when there is none.
+    fn text(&self) -> Result<Option<String>, KnownHostsError> {
+        match fs::read_to_string(&self.path) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(KnownHostsError::PolicyUnreadable {
+                path: self.path.clone(),
+                source,
+            }),
+        }
+    }
+
+    /// The rules `text`, the whole file, holds.
+    fn parse(&self, text: &str) -> Result<PolicySnapshot, KnownHostsError> {
+        let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
         let mut lines = Vec::new();
         for (index, raw) in text.lines().enumerate() {
             let line = parse_line(raw).ok_or_else(|| KnownHostsError::PolicyCorrupt {
@@ -422,7 +428,9 @@ impl HostPolicy {
     pub fn merge_revoked(&self, text: &str) -> Result<RevocationMerge, KnownHostsError> {
         let (found, mut counts) = PolicySnapshot::of_revocations(text);
         let _lock = trust_files::lock();
-        let known = self.read()?;
+        // Read once: what is checked for the revocations held is what is appended to.
+        let mut whole = self.text()?.unwrap_or_default();
+        let known = self.parse(&whole)?;
         let mut appended = PolicySnapshot::default();
         for rule in found.rules() {
             let present = known
@@ -437,16 +445,6 @@ impl HostPolicy {
             }
         }
         if counts.added > 0 {
-            let mut whole = match fs::read_to_string(&self.path) {
-                Ok(held) => held,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-                Err(source) => {
-                    return Err(KnownHostsError::PolicyUnreadable {
-                        path: self.path.clone(),
-                        source,
-                    });
-                }
-            };
             if !whole.is_empty() && !whole.ends_with('\n') {
                 whole.push('\n');
             }
