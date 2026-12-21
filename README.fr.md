@@ -16,7 +16,7 @@ gestionnaire de connexions distantes multi-protocoles, pour Windows et Linux.
 Windows ; rien de cela n'est encore dans une version officielle.
 
 - **Protocoles :** SSH (terminal, tunnels, rebonds, agents dont Pageant et l'agent OpenSSH de
-  Windows, redirection X11) ; volets de fichiers SFTP et FTP/FTPS avec transferts, édition et
+  Windows, certificats utilisateur OpenSSH, redirection X11) ; volets de fichiers SFTP et FTP/FTPS avec transferts, édition et
   mode sudo ; RDP (un client intégré avec presse-papiers, lecteurs et son, et un repli sur
   `mstsc.exe` sous Windows pour les options qui lui manquent) ; VNC ; Telnet ; WinRM
   (PowerShell à distance dans un ConPTY local) ; shell local ; Citrix (lancé dans Citrix
@@ -69,6 +69,7 @@ embarqué.
 Vous venez du Heimdall C# ? Voir [Passer de Heimdall (C#) à Heimdall-rs](docs/fr/migration-from-csharp.md).
 Une équipe sur MobaXterm ? Voir [Sources de sessions partagées MobaXterm](docs/fr/MOBAXTERM-SHARED-SESSIONS.md).
 Partager la bibliothèque de commandes par Git ? Voir [Bibliothèque de commandes : synchronisation Git](docs/fr/command-library-git-sync.md).
+Se connecter en SSH avec un certificat ? Voir [Certificats utilisateur SSH](docs/fr/ssh-user-certificates.md).
 Alléger un poste Windows personnel ? Voir [Pack de nettoyage d'un poste Windows](docs/fr/windows-debloat-pack.md).
 
 ## Organisation
