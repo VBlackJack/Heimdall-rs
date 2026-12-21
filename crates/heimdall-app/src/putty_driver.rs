@@ -184,12 +184,14 @@ async fn run<S>(
     };
     let address = forward.address();
     let launch = PuttyLaunch { host_key, ..launch }.through(address);
-    let Some(started) = start_unless_cancelled(cancel.clone(), move || starter(&launch)).await
+    let Some(launch_result) =
+        start_unless_cancelled(cancel.clone(), move || starter(&launch)).await
     else {
         log::info!("the PuTTY launch to {target} was cancelled before it started");
         return;
     };
-    let outcome = started.unwrap_or_else(|error| Err(PuttyRefusal::NotStarted(error.to_string())));
+    let outcome =
+        launch_result.unwrap_or_else(|error| Err(PuttyRefusal::NotStarted(error.to_string())));
     let running = match outcome {
         Ok(running) => running,
         Err(refusal) => {

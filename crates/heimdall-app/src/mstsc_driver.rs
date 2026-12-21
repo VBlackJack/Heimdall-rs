@@ -181,13 +181,14 @@ async fn run<S>(
         log::info!("Using OS-assigned tunnel port: {address} for {target}");
     }
     let content = rdp_external::rdp_file_through(&profile, address, default_size);
-    let Some(started) = start_unless_cancelled(cancel.clone(), move || starter(&content)).await
+    let Some(launch_result) =
+        start_unless_cancelled(cancel.clone(), move || starter(&content)).await
     else {
         log::info!("the Remote Desktop Connection to {target} was cancelled before it started");
         return;
     };
     let outcome =
-        started.unwrap_or_else(|error| Err(ExternalRefusal::NotStarted(error.to_string())));
+        launch_result.unwrap_or_else(|error| Err(ExternalRefusal::NotStarted(error.to_string())));
     let running = match outcome {
         Ok(running) => running,
         Err(refusal) => {
