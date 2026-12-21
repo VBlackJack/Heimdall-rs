@@ -267,6 +267,7 @@ fn outcome(error: &ConnectError, declined: Option<Declined>, stopped: bool) -> O
         } if is_too_many_auth_message(message) => Outcome::Auth,
         ConnectError::AuthenticationFailed { .. }
         | ConnectError::TooManyAuthFailures { .. }
+        | ConnectError::AgentKeyNotLoaded { .. }
         | ConnectError::AgentSignTimedOut { .. }
         | ConnectError::KeyFile(_)
         | ConnectError::CertificateFile { .. } => Outcome::Auth,
@@ -380,6 +381,17 @@ mod tests {
             gateway: false,
         };
         assert_eq!(outcome(&error, None, false), Outcome::Auth);
+    }
+
+    #[test]
+    fn a_chosen_agent_key_that_is_not_loaded_is_a_sign_in_that_cannot_go_on() {
+        for gateway in [true, false] {
+            let error = ConnectError::AgentKeyNotLoaded {
+                fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s".to_owned(),
+                gateway,
+            };
+            assert_eq!(outcome(&error, None, false), Outcome::Auth);
+        }
     }
 
     #[test]
