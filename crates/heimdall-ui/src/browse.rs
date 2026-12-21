@@ -55,6 +55,9 @@ const SESSION_FILE_EXTENSIONS: &[&str] = &["mxtsessions", "ini"];
 const PPK_EXTENSIONS: &[&str] = &["ppk"];
 const PEM_EXTENSIONS: &[&str] = &["pem"];
 
+/// The extension of an OpenSSH certificate, `<key>-cert.pub`.
+const CERTIFICATE_EXTENSIONS: &[&str] = &["pub"];
+
 /// A path a "Browse..." button picks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BrowseTarget {
@@ -70,6 +73,8 @@ pub enum BrowseTarget {
     ProviderKeyFile,
     /// The SSH key of the gateway editor.
     GatewayKey,
+    /// The SSH user certificate of the gateway editor.
+    GatewayCertificate,
     /// The program of the external tool chosen in the Settings page, as the C#
     /// `OnExtToolBrowseClick`.
     ExternalToolProgram,
@@ -100,6 +105,7 @@ impl BrowseTarget {
             Self::ExternalEditor => Some(fl!("ui-settings-browse-editor-title")),
             Self::SessionLogDirectory => Some(fl!("ui-settings-browse-log-directory-title")),
             Self::GatewayKey => Some(fl!("ui-profile-browse-key-title")),
+            Self::GatewayCertificate => Some(fl!("ui-profile-browse-certificate-title")),
             Self::SharedSourcePath(_) => Some(fl!("ui-shared-sources-browse-title")),
             // The system's own, as the C# dialogs.
             Self::ProviderDatabase
@@ -157,12 +163,20 @@ impl BrowseTarget {
                 (fl!("ui-profile-browse-key-pem"), PEM_EXTENSIONS),
                 (fl!("ui-profile-browse-key-all"), ALL_FILES),
             ],
+            Self::GatewayCertificate => vec![
+                (
+                    fl!("ui-profile-browse-certificate-pub"),
+                    CERTIFICATE_EXTENSIONS,
+                ),
+                (fl!("ui-profile-browse-certificate-all"), ALL_FILES),
+            ],
         }
     }
 
     /// Where the dialog opens, from `current`, the path set now: the folder itself for a
     /// folder, the folder of the file for a file, as the C# handlers start, when it exists;
-    /// for a gateway key with none, `~/.ssh` when it exists, as the profile form's key.
+    /// for a gateway key or certificate with none, `~/.ssh` when it exists, as the profile form's
+    /// key.
     #[must_use]
     pub fn start(self, current: &Path) -> Option<PathBuf> {
         let folder = if self.picks_folder() {
@@ -174,7 +188,7 @@ impl BrowseTarget {
             .filter(|folder| !folder.as_os_str().is_empty() && folder.is_dir())
             .map(Path::to_path_buf)
             .or_else(|| {
-                (self == Self::GatewayKey)
+                matches!(self, Self::GatewayKey | Self::GatewayCertificate)
                     .then(paths::home_dir)
                     .flatten()
                     .map(|home| home.join(paths::OPENSSH_FOLDER))

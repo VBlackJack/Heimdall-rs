@@ -30,7 +30,8 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{Stream, StreamExt as _};
 use tokio_util::sync::CancellationToken;
 
-use crate::driver::{AnswerRegistry, ChannelPrompter, report_failure};
+use crate::certificate_notice;
+use crate::driver::{AnswerRegistry, ChannelPrompter, report_failure_for};
 use crate::error::UiError;
 use crate::event::ConnectionEvent;
 use crate::tunnel::TunnelEvent;
@@ -97,7 +98,10 @@ async fn run(
     {
         Ok(gateway) => Arc::new(gateway),
         // The tunnel's own end is a gateway: a refusal there is said as one.
-        Err(error) => return report_failure(at_gateway(error, true), &route, &target).await,
+        Err(error) => {
+            let hops = certificate_notice::tunnel_hops(&request.before, &request.gateway);
+            return report_failure_for(at_gateway(error, true), &route, &target, hops).await;
+        }
     };
     let mut listening = local_forward::start_at(
         Arc::clone(&gateway),

@@ -28,12 +28,13 @@ use crate::profile_draft::{DEFAULT_SSH_PORT, DraftError, ProfileField, SavedSecr
 use crate::proxy_draft::ProxyDraft;
 
 /// A field of the gateway dialog; the profile form's names, as the fields are the same.
-pub const GATEWAY_FIELDS: [ProfileField; 5] = [
+pub const GATEWAY_FIELDS: [ProfileField; 6] = [
     ProfileField::Name,
     ProfileField::Host,
     ProfileField::Port,
     ProfileField::Username,
     ProfileField::KeyPath,
+    ProfileField::CertificatePath,
 ];
 
 /// What the gateway dialog holds, as typed.
@@ -51,9 +52,8 @@ pub struct GatewayDraft {
     pub username: String,
     /// Private key file.
     pub key_path: String,
-    /// The user certificate of the gateway being edited, which the dialog does not show yet:
-    /// kept as it is, so that saving the dialog never drops it.
-    pub certificate_path: Option<PathBuf>,
+    /// User certificate file.
+    pub certificate_path: String,
     /// The gateway this one is reached through.
     pub parent: Option<ProfileId>,
     /// The outbound proxy this gateway is reached through, as typed.
@@ -124,7 +124,7 @@ impl Default for GatewayDraft {
             port: DEFAULT_SSH_PORT.to_string(),
             username: String::new(),
             key_path: String::new(),
-            certificate_path: None,
+            certificate_path: String::new(),
             parent: None,
             proxy: ProxyDraft::default(),
             password_saved: false,
@@ -153,7 +153,11 @@ impl GatewayDraft {
                 .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
-            certificate_path: gateway.certificate_path.clone(),
+            certificate_path: gateway
+                .certificate_path
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
             parent: gateway.parent.clone(),
             proxy: ProxyDraft::of(&gateway.proxy),
             ..Self::default()
@@ -169,6 +173,7 @@ impl GatewayDraft {
             ProfileField::Port => &self.port,
             ProfileField::Username => &self.username,
             ProfileField::KeyPath => &self.key_path,
+            ProfileField::CertificatePath => &self.certificate_path,
             ProfileField::ProxyHost
             | ProfileField::ProxyPort
             | ProfileField::ProxyUsername
@@ -207,6 +212,7 @@ impl GatewayDraft {
             ProfileField::Port => self.port = value,
             ProfileField::Username => self.username = value,
             ProfileField::KeyPath => self.key_path = value,
+            ProfileField::CertificatePath => self.certificate_path = value,
             ProfileField::ProxyHost
             | ProfileField::ProxyPort
             | ProfileField::ProxyUsername
@@ -284,7 +290,8 @@ impl GatewayDraft {
             return Err(DraftError::NameMissing);
         }
         let key_path = self.key_path.trim();
-        if [name, key_path]
+        let certificate_path = self.certificate_path.trim();
+        if [name, key_path, certificate_path]
             .iter()
             .any(|text| text.chars().any(char::is_control))
         {
@@ -312,7 +319,8 @@ impl GatewayDraft {
         // Reached through itself is no route; a longer loop is refused on save.
         let parent = self.parent.clone().filter(|parent| *parent != id);
         Ok(SshGateway {
-            certificate_path: self.certificate_path.clone(),
+            certificate_path: (!certificate_path.is_empty())
+                .then(|| PathBuf::from(certificate_path)),
             id,
             name: name.to_owned(),
             host,
@@ -366,15 +374,35 @@ mod tests {
     }
 
     #[test]
-    fn a_certificate_the_dialog_does_not_show_is_kept_when_the_gateway_is_saved() {
+    fn a_gateways_certificate_path_is_trimmed_saved_and_read_back() {
         let gateway = SshGateway {
             key_path: Some(PathBuf::from("/k")),
             certificate_path: Some(PathBuf::from("/k-cert.pub")),
             ..draft().to_gateway(ProfileId::new("g")).expect("valid")
         };
-        let form = GatewayDraft::from_gateway(&gateway);
-        assert_eq!(form.certificate_path, gateway.certificate_path);
+        let mut form = GatewayDraft::from_gateway(&gateway);
+        assert_eq!(form.value(ProfileField::CertificatePath), "/k-cert.pub");
         assert_eq!(form.to_gateway(ProfileId::new("g")), Ok(gateway));
+        form.set(ProfileField::CertificatePath, " /c.pub ".to_owned());
+        assert_eq!(
+            form.to_gateway(ProfileId::new("g"))
+                .expect("valid")
+                .certificate_path,
+            Some(PathBuf::from("/c.pub"))
+        );
+        form.set(ProfileField::CertificatePath, "  ".to_owned());
+        assert_eq!(
+            form.to_gateway(ProfileId::new("g"))
+                .expect("valid")
+                .certificate_path,
+            None
+        );
+        form.set(ProfileField::CertificatePath, "/c\n.pub".to_owned());
+        assert_eq!(
+            form.to_gateway(ProfileId::new("g")),
+            Err(DraftError::ControlCharacter)
+        );
+        assert!(GATEWAY_FIELDS.contains(&ProfileField::CertificatePath));
     }
 
     #[test]

@@ -2027,6 +2027,12 @@ impl Shell {
                 }
                 _ => PathBuf::new(),
             },
+            BrowseTarget::GatewayCertificate => match &self.app.dialog {
+                Some(Dialog::EditGateway { draft, .. }) => {
+                    PathBuf::from(draft.value(ProfileField::CertificatePath).trim())
+                }
+                _ => PathBuf::new(),
+            },
             BrowseTarget::ExternalToolProgram => PathBuf::from(
                 self.external_tools
                     .selected()
@@ -2081,6 +2087,10 @@ impl Shell {
             }
             BrowseTarget::GatewayKey => AppMessage::GatewayField {
                 field: ProfileField::KeyPath,
+                value: path,
+            },
+            BrowseTarget::GatewayCertificate => AppMessage::GatewayField {
+                field: ProfileField::CertificatePath,
                 value: path,
             },
             BrowseTarget::SharedSourcePath(at) => {

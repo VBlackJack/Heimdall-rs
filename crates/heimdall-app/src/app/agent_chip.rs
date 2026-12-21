@@ -42,11 +42,14 @@ impl App {
         if matches!(message, Message::NewProfile | Message::EditProfile(_)) {
             self.agent_chip = AgentChip::Unknown;
         }
+        self.certificate_chip_form_opened(&message);
         self.profile_message(message);
+        let mut effects = Vec::new();
         if self.agent_chip == AgentChip::Unknown && self.ssh_form_open() {
-            return self.survey_agents();
+            effects.extend(self.survey_agents());
         }
-        Vec::new()
+        effects.extend(self.watch_certificate());
+        effects
     }
 
     /// Applies a message about the agent chip.

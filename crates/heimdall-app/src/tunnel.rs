@@ -574,6 +574,7 @@ mod tests {
             UiError::AuthenticationFailed {
                 tried: Vec::new(),
                 agent_keys: None,
+                certificates: Vec::new(),
             },
             // The server hung up while signing in: retrying would offer the keys again.
             UiError::AuthDisconnected {

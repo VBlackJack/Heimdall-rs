@@ -540,6 +540,7 @@ fn a_password_the_server_did_not_accept_is_not_kept() {
         ConnectionEvent::Failed(UiError::AuthenticationFailed {
             tried: vec![AuthMethod::Password],
             agent_keys: None,
+            certificates: Vec::new(),
         }),
     );
     assert!(entries(&system).is_empty());
@@ -730,6 +731,7 @@ fn a_remembered_password_the_connection_refuses_is_forgotten_but_a_network_failu
         ConnectionEvent::Failed(UiError::AuthenticationFailed {
             tried: vec![AuthMethod::Password],
             agent_keys: None,
+            certificates: Vec::new(),
         }),
     );
     assert!(!store_holds(&system, PASSWORD));

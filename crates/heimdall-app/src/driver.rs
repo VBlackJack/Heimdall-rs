@@ -38,6 +38,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 
+use crate::certificate_notice::{self, HopCertificate, Moment};
 use crate::error::UiError;
 use crate::event::{Answer, ConnectionEvent, QuestionKind};
 use crate::ids::QuestionId;
@@ -292,13 +293,8 @@ async fn run(
             return;
         }
         Err(error) => {
-            let error = UiError::from(error);
-            if error == UiError::Cancelled {
-                log::info!("connection to {target} cancelled");
-            } else {
-                log::warn!("connection to {target} failed: {}", error.log_text());
-            }
-            let _ = events.send(ConnectionEvent::Failed(error)).await;
+            let hops = certificate_notice::hops(&request.route, &request.profile);
+            report_failure_for(error, &events, &target, hops).await;
             return;
         }
     };
@@ -320,6 +316,7 @@ async fn run(
     }
     // The server health panel asks over the session's own connection, never keeping it.
     let _ = events.send(ConnectionEvent::SshConnection(weak)).await;
+    tell_certificates(&request, &events).await;
     // The steps stop with the session: when this attempt returns, or when the tab asks.
     let steps = request.profile.post_connect.to_run();
     let stop = request.cancel.child_token();
@@ -465,11 +462,32 @@ const SFTP_SUBSYSTEM: &str = "sftp";
 /// Longest wait for the server to accept the SFTP subsystem.
 const SUBSYSTEM_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Tells what is found of the SSH user certificates of the route of a connection that opened,
+/// when anything is: a notice, never a question.
+async fn tell_certificates(request: &ConnectRequest, events: &mpsc::Sender<ConnectionEvent>) {
+    let hops = certificate_notice::hops(&request.route, &request.profile);
+    let notes = certificate_notice::notes(hops, Moment::Connected).await;
+    if !notes.is_empty() {
+        let _ = events.send(ConnectionEvent::CertificateNotes(notes)).await;
+    }
+}
+
 /// Reports how an attempt ended before its session opened.
 pub(crate) async fn report_failure(
     error: ConnectError,
     events: &mpsc::Sender<ConnectionEvent>,
     target: &str,
+) {
+    report_failure_for(error, events, target, Vec::new()).await;
+}
+
+/// [`report_failure`], a refused sign-in saying too what is found of the certificates of
+/// `hops`, the route and then the destination.
+pub(crate) async fn report_failure_for(
+    error: ConnectError,
+    events: &mpsc::Sender<ConnectionEvent>,
+    target: &str,
+    hops: Vec<HopCertificate>,
 ) {
     if let ConnectError::UnknownHostKey { host, port, key } = error {
         let fingerprint = fingerprint(&key);
@@ -490,6 +508,7 @@ pub(crate) async fn report_failure(
     } else {
         log::warn!("connection to {target} failed: {}", error.log_text());
     }
+    let error = certificate_notice::explain(error, hops).await;
     let _ = events.send(ConnectionEvent::Failed(error)).await;
 }
 
@@ -510,7 +529,10 @@ async fn open_files(
     .await
     {
         Ok(connection) => connection,
-        Err(error) => return report_failure(error, events, target).await,
+        Err(error) => {
+            let hops = certificate_notice::hops(&request.route, &request.profile);
+            return report_failure_for(error, events, target, hops).await;
+        }
     };
     let stream = match connection
         .open_subsystem(SFTP_SUBSYSTEM, SUBSYSTEM_TIMEOUT)
@@ -531,6 +553,7 @@ async fn open_files(
                     shell: Some(connection),
                 })
                 .await;
+            tell_certificates(request, events).await;
         }
         Err(error) => {
             log::warn!("SFTP session to {target} failed: {error:?}");

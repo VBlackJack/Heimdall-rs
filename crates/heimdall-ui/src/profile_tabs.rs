@@ -81,6 +81,7 @@ impl ProfileTab {
             | ProfileField::Username
             | ProfileField::Domain
             | ProfileField::KeyPath
+            | ProfileField::CertificatePath
             | ProfileField::LocalProgram
             | ProfileField::LocalArguments => Self::General,
         }

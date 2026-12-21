@@ -973,6 +973,8 @@ pub enum Message {
     GoToSetting(SettingRow),
     /// Pick the SSH key of the profile form in the system's open dialog.
     BrowseKeyFile,
+    /// Pick the SSH user certificate of the profile form in the system's open dialog.
+    BrowseCertificateFile,
     /// A "Browse..." button: the system's dialog for this path.
     Browse(crate::browse::BrowseTarget),
     /// The path picked in that dialog.
@@ -1367,6 +1369,7 @@ impl fmt::Debug for Message {
             Self::ResetSetting(row) => write!(f, "ResetSetting({row:?})"),
             Self::GoToSetting(row) => write!(f, "GoToSetting({row:?})"),
             Self::BrowseKeyFile => f.write_str("BrowseKeyFile"),
+            Self::BrowseCertificateFile => f.write_str("BrowseCertificateFile"),
             Self::Browse(target) => write!(f, "Browse({target:?})"),
             Self::Browsed(target, _) => write!(f, "Browsed({target:?}, ..)"),
             Self::GatewayPassword(_) => f.write_str("GatewayPassword(..)"),
@@ -3387,6 +3390,7 @@ impl Shell {
                 Vec::new()
             }
             Message::BrowseKeyFile => return pick_key_file(self.main_window),
+            Message::BrowseCertificateFile => return pick_certificate_file(self.main_window),
             Message::Browse(target) => return self.browse(target),
             Message::ExternalToolsEdit(edit) => self.external_tools_edit(edit),
             Message::MobaxtermVariablesEdit(edit) => self.mobaxterm_variables_edit(edit),
@@ -4051,6 +4055,7 @@ impl Shell {
             tunnel_problem: self.app.tunnel_problem(),
             share: self.app.share_info(),
             agent_chip: self.app.agent_chip(),
+            certificate_chip: self.app.certificate_chip(),
             bulk_password: &self.bulk_password,
             passwords: self.password_store(),
             profile_tab: self.profile_tab,
@@ -5407,7 +5412,8 @@ impl Shell {
             effect @ (Effect::TestReachability { .. }
             | Effect::WakeOnLan(_)
             | Effect::TestAddress { .. }
-            | Effect::SurveyAgents(_)) => probe_task(effect),
+            | Effect::SurveyAgents(_)
+            | Effect::InspectCertificate { .. }) => probe_task(effect),
             Effect::ListShareAddresses => Task::perform(
                 async {
                     tokio::task::spawn_blocking(heimdall_app::share::local_addresses)
@@ -11556,6 +11562,8 @@ struct Forms<'a> {
     share: Option<&'a heimdall_app::share::ShareInfo>,
     /// What the SSH agent chip knows.
     agent_chip: &'a heimdall_app::AgentChip,
+    /// What the certificate chip knows, and whether it is about the gateway dialog.
+    certificate_chip: (&'a heimdall_app::certificate_notice::CertificateChip, bool),
     /// Whether a password typed now can be saved.
     passwords: PasswordStore,
     /// This computer's screens, as last listed for the RDP profile form.
@@ -11856,7 +11864,7 @@ fn labelled_field(
             fl!("ui-profile-field-domain"),
             fl!("ui-profile-domain-placeholder"),
         ),
-        ProfileField::KeyPath => (fl!("ui-profile-field-key"), fl!("ui-profile-optional")),
+        ProfileField::KeyPath | ProfileField::CertificatePath => ssh_file_texts(field),
         ProfileField::FixedWidth => (fl!("ui-profile-resolution-width"), String::new()),
         ProfileField::FixedHeight => (fl!("ui-profile-resolution-height"), String::new()),
         ProfileField::ResizeDelay => (fl!("ui-profile-resize-delay"), String::new()),
@@ -11925,6 +11933,16 @@ fn from_folder_hint<'a>(
     })
 }
 
+/// The label and the placeholder of the key file or the certificate file field.
+fn ssh_file_texts(field: ProfileField) -> (String, String) {
+    let label = if field == ProfileField::CertificatePath {
+        fl!("ui-profile-field-certificate")
+    } else {
+        fl!("ui-profile-field-key")
+    };
+    (label, fl!("ui-profile-optional"))
+}
+
 /// The SSH key field, with the C# "Browse..." button beside it.
 fn key_field(draft: &ProfileDraft) -> Element<'_, Message> {
     let field = ProfileField::KeyPath;
@@ -11947,6 +11965,94 @@ fn key_field(draft: &ProfileDraft) -> Element<'_, Message> {
     .extend(from_folder_hint(draft, InheritedField::KeyPath))
     .spacing(spacing::XS)
     .into()
+}
+
+/// The SSH user certificate field, with "Browse..." beside it, what the field is for, what
+/// the certificate the form would offer is worth, and, with no key file named, that a
+/// certificate is used only together with one.
+fn certificate_field<'a>(draft: &'a ProfileDraft, forms: &Forms<'a>) -> Element<'a, Message> {
+    let field = ProfileField::CertificatePath;
+    let mut shown = column![
+        dialog_parts::label(fl!("ui-profile-field-certificate")),
+        row![
+            styles::field(&fl!("ui-profile-optional"), draft.value(field))
+                .style(styles::text_input)
+                .id(profile_field_id(field))
+                .on_input(move |value| Message::App(AppMessage::ProfileField { field, value }))
+                .on_submit(Message::SaveProfileForm),
+            button(text(fl!("ui-profile-browse-button")))
+                .padding(crate::tokens::BUTTON_PADDING)
+                .style(styles::secondary)
+                .on_press(Message::BrowseCertificateFile),
+        ]
+        .spacing(spacing::SM)
+        .align_y(iced::Alignment::Center),
+        dialog_parts::hint(fl!("ui-profile-certificate-hint")),
+    ]
+    .spacing(spacing::XS);
+    shown = shown.extend(certificate_notes(
+        draft.value(ProfileField::KeyPath),
+        draft.value(field),
+        forms,
+        false,
+    ));
+    shown.into()
+}
+
+/// What is said under a certificate field: that a certificate needs a key file, and what the
+/// certificate found is worth, when the chip asked is about this form (`gateway` or not).
+fn certificate_notes<'a>(
+    key: &str,
+    certificate: &str,
+    forms: &Forms<'a>,
+    gateway: bool,
+) -> Vec<Element<'a, Message>> {
+    let mut notes: Vec<Element<'a, Message>> = Vec::new();
+    if key.trim().is_empty() && !certificate.trim().is_empty() {
+        notes.push(dialog_parts::hint(fl!("ui-profile-certificate-needs-key")).into());
+    }
+    let (chip, for_gateway) = forms.certificate_chip;
+    if for_gateway == gateway
+        && let Some(chip) = crate::certificate_view::view(chip)
+    {
+        notes.push(chip);
+    }
+    notes
+}
+
+/// The open dialog of the profile form's SSH user certificate, held by the window, in
+/// `~/.ssh`: the `.pub` files first, then every file. The path picked fills the field;
+/// nothing when none is picked.
+fn pick_certificate_file(main: Option<window::Id>) -> Task<Message> {
+    let dialog = || {
+        let mut dialog = crate::file_dialog::FileDialog::new()
+            .set_title(fl!("ui-profile-browse-certificate-title"))
+            .add_filter(fl!("ui-profile-browse-certificate-pub"), &["pub"])
+            .add_filter(fl!("ui-profile-browse-certificate-all"), &["*"]);
+        if let Some(folder) = paths::home_dir()
+            .map(|home| home.join(paths::OPENSSH_FOLDER))
+            .filter(|folder| folder.is_dir())
+        {
+            dialog = dialog.set_directory(folder);
+        }
+        dialog
+    };
+    main_window_task(main).then(move |id| {
+        let pick = match id {
+            Some(id) => window::run(id, move |window| dialog().set_parent(window).pick_file()),
+            None => Task::done(dialog().pick_file()),
+        };
+        pick.then(|pick| {
+            Task::future(pick).then(|picked| match picked {
+                Ok(Some(path)) => Task::done(Message::App(AppMessage::ProfileField {
+                    field: ProfileField::CertificatePath,
+                    value: path.display().to_string(),
+                })),
+                Ok(None) => Task::none(),
+                Err(unavailable) => Task::done(crate::file_dialog::failed(&unavailable)),
+            })
+        })
+    })
 }
 
 /// The open dialog of the profile form's SSH key, held by the window, in `~/.ssh`: every
@@ -12093,6 +12199,20 @@ fn probe_task(effect: Effect) -> Task<Message> {
         Effect::SurveyAgents(source) => Task::perform(
             async move { heimdall_ssh::survey_agents(&source).await },
             |found| Message::App(AppMessage::AgentsSurveyed(found)),
+        ),
+        Effect::InspectCertificate {
+            generation,
+            key,
+            certificate,
+            user,
+        } => Task::perform(
+            heimdall_app::certificate_notice::inspect_off_thread(key, certificate, user),
+            move |inspection| {
+                Message::App(AppMessage::CertificateInspected {
+                    generation,
+                    inspection,
+                })
+            },
         ),
         Effect::WakeOnLan(mac) => Task::perform(heimdall_app::wake_on_lan::send(mac), |sent| {
             Message::App(AppMessage::ProfileMenu(ProfileMenuMessage::WakeOnLanSent(
@@ -12379,6 +12499,7 @@ fn gateway_dialog<'a>(
             ProfileField::Host => fl!("ui-gateway-field-host"),
             ProfileField::Port => fl!("ui-gateway-field-port"),
             ProfileField::Username => fl!("ui-gateway-field-username"),
+            ProfileField::CertificatePath => fl!("ui-gateway-field-certificate"),
             _ => fl!("ui-gateway-field-key"),
         };
         let input = styles::field("", draft.value(field))
@@ -12396,10 +12517,28 @@ fn gateway_dialog<'a>(
             .spacing(spacing::SM)
             .align_y(iced::Alignment::Center)
             .into()
+        } else if field == ProfileField::CertificatePath {
+            row![
+                input,
+                crate::browse::browse_button(crate::browse::BrowseTarget::GatewayCertificate)
+            ]
+            .spacing(spacing::SM)
+            .align_y(iced::Alignment::Center)
+            .into()
         } else {
             input.into()
         };
-        form = form.push(column![dialog_parts::dialog_label(label), input].spacing(spacing::XS));
+        let mut entry = column![dialog_parts::dialog_label(label), input].spacing(spacing::XS);
+        if field == ProfileField::CertificatePath {
+            entry = entry.push(dialog_parts::hint(fl!("ui-profile-certificate-hint")));
+            entry = entry.extend(certificate_notes(
+                draft.value(ProfileField::KeyPath),
+                draft.value(field),
+                forms,
+                true,
+            ));
+        }
+        form = form.push(entry);
     }
     form = form
         .push(gateway_password(draft, forms))
@@ -12729,6 +12868,12 @@ fn credentials_section<'a>(draft: &'a ProfileDraft, forms: &Forms<'a>) -> Column
     }
     if draft.shows(ProfileField::KeyPath) {
         form = form.push(key_field(draft));
+        if draft.shows(ProfileField::CertificatePath)
+            && (!draft.value(ProfileField::KeyPath).trim().is_empty()
+                || !draft.value(ProfileField::CertificatePath).trim().is_empty())
+        {
+            form = form.push(certificate_field(draft, forms));
+        }
         if matches!(draft.protocol, DraftProtocol::Ssh | DraftProtocol::Sftp)
             && let Some(chip) = crate::agent_chip_view::view(forms.agent_chip)
         {

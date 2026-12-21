@@ -366,7 +366,11 @@ pub fn error(error: &UiError) -> String {
         UiError::KnownHosts { detail } => fl!("ui-error-known-hosts", detail = server_text(detail)),
         UiError::KeyFile { problem, path } => key_problem(problem, path),
         UiError::CertificateFile { problem, path } => certificate_problem(problem, path),
-        UiError::AuthenticationFailed { tried, agent_keys } => {
+        UiError::AuthenticationFailed {
+            tried,
+            agent_keys,
+            certificates,
+        } => {
             let refused = if tried.is_empty() {
                 fl!("ui-error-auth-failed-none")
             } else {
@@ -380,13 +384,22 @@ pub fn error(error: &UiError) -> String {
                         .join(LIST_SEPARATOR)
                 )
             };
-            match agent_keys {
+            let refused = match agent_keys {
                 None => refused,
                 Some(count) => fl!(
                     "ui-error-auth-with-agent",
                     refused = refused,
                     agent = agent_context(*count)
                 ),
+            };
+            if certificates.is_empty() {
+                refused
+            } else {
+                fl!(
+                    "ui-error-auth-with-certificates",
+                    refused = refused,
+                    certificates = crate::certificate_view::notes_text(certificates)
+                )
             }
         }
         UiError::Disconnected {
@@ -1023,6 +1036,7 @@ mod tests {
             error(&UiError::AuthenticationFailed {
                 tried: vec![AuthMethod::Agent],
                 agent_keys,
+                certificates: Vec::new(),
             })
         };
         let plain = refused(None);
@@ -1032,6 +1046,40 @@ mod tests {
         assert!(none.contains("No key was loaded in an SSH agent"), "{none}");
         assert!(refused(Some(1)).contains("One key was loaded in an SSH agent"));
         assert!(refused(Some(3)).contains("3 keys were loaded in an SSH agent"));
+    }
+
+    #[test]
+    fn a_refused_sign_in_appends_what_is_found_of_the_certificates() {
+        use heimdall_app::certificate_notice::{CertificateFinding, CertificateNote};
+        let refused = |certificates| {
+            error(&UiError::AuthenticationFailed {
+                tried: vec![AuthMethod::KeyFile],
+                agent_keys: None,
+                certificates,
+            })
+        };
+        let plain = refused(Vec::new());
+        let noted = refused(vec![
+            CertificateNote {
+                gateway: Some("bastion".to_owned()),
+                finding: CertificateFinding::KeyMismatch,
+            },
+            CertificateNote {
+                gateway: None,
+                finding: CertificateFinding::PrincipalHint {
+                    user: "ops".to_owned(),
+                },
+            },
+        ]);
+        assert!(noted.starts_with(&plain), "the refusal first: {noted}");
+        assert!(
+            noted.ends_with(
+                "Gateway bastion: SSH user certificate is for another key: it is not offered. \
+                 SSH user certificate does not name the account ops: the server may refuse it."
+            ),
+            "{noted}"
+        );
+        assert!(!plain.contains("certificate"), "{plain}");
     }
 
     #[test]
@@ -1227,11 +1275,13 @@ mod tests {
         let text = error(&UiError::AuthenticationFailed {
             tried: vec![AuthMethod::Agent, AuthMethod::Password],
             agent_keys: None,
+            certificates: Vec::new(),
         });
         assert!(text.contains("SSH agent, password"), "{text}");
         let none = error(&UiError::AuthenticationFailed {
             tried: Vec::new(),
             agent_keys: None,
+            certificates: Vec::new(),
         });
         assert_ne!(none, text);
     }

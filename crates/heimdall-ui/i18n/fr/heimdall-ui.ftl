@@ -6992,3 +6992,33 @@ ui-tool-cmdlib-runbooks-run-err-values = Cette étape ne peut pas être envoyée
 ui-tool-cmdlib-runbooks-run-target-gone = Le terminal pour lequel cette exécution a démarré n'est plus ouvert. Choisissez un terminal ci-dessus pour continuer, ou arrêtez l'exécution.
 ui-tool-cmdlib-runbooks-run-session-changed = La session de la bibliothèque a changé pendant cette exécution. Les valeurs demandées au début gardent l'hôte et l'utilisateur de la première session. Choisissez un terminal ci-dessus pour continuer, ou arrêtez l'exécution.
 ui-tool-cmdlib-runbooks-run-pick-terminal = Aucun terminal n'était ouvert au début de cette exécution. Choisissez un terminal ci-dessus pour continuer, ou arrêtez l'exécution.
+
+## Le certificat utilisateur SSH d'un profil ou d'une passerelle : son champ, sa pastille et ce qui en est dit.
+ui-profile-field-certificate = Certificat SSH
+ui-profile-certificate-hint = Si vide, le fichier <clé>-cert.pub à côté de la clé est utilisé, puis un certificat détenu par un agent SSH.
+ui-profile-certificate-needs-key = Un certificat n'est utilisé qu'avec un fichier de clé.
+ui-gateway-field-certificate = Chemin du certificat
+ui-profile-browse-certificate-title = Sélectionner le certificat SSH
+ui-profile-browse-certificate-pub = Fichiers de certificat
+ui-profile-browse-certificate-all = Tous les fichiers
+ui-ssh-certificate-date = { $date } UTC
+ui-ssh-certificate-valid = Certificat utilisateur SSH valide jusqu'au { $date }.
+ui-ssh-certificate-no-expiry = Certificat utilisateur SSH sans date d'expiration.
+ui-ssh-certificate-expiring-soon = { $days ->
+    [one] Le certificat utilisateur SSH expire dans { $days } jour.
+   *[other] Le certificat utilisateur SSH expire dans { $days } jours.
+}
+ui-ssh-certificate-expired = Certificat utilisateur SSH expiré le { $date } : il n'est pas proposé.
+ui-ssh-certificate-not-yet-valid = Certificat utilisateur SSH valide à partir du { $date } : il n'est pas proposé.
+ui-ssh-certificate-key-mismatch = Le certificat utilisateur SSH est pour une autre clé : il n'est pas proposé.
+ui-ssh-certificate-host = Ce certificat SSH est un certificat d'hôte : les serveurs ne l'acceptent pas pour connecter un utilisateur.
+ui-ssh-certificate-principal = Le certificat utilisateur SSH ne nomme pas le compte { $user } : le serveur peut le refuser.
+ui-ssh-certificate-gateway = Passerelle { $gateway } : { $text }
+ui-ssh-certificate-file-not-absolute = Le chemin du certificat doit être absolu.
+ui-ssh-certificate-file-not-found = Le fichier de certificat est introuvable.
+ui-ssh-certificate-file-not-regular-file = Le chemin du certificat n'est pas un fichier ordinaire.
+ui-ssh-certificate-file-unreadable = Le fichier de certificat ne peut pas être lu.
+ui-ssh-certificate-file-too-large = Le fichier de certificat est trop volumineux pour être un certificat.
+ui-ssh-certificate-file-not-a-certificate = Ce fichier n'est pas un certificat utilisateur OpenSSH.
+ui-ssh-certificate-file-key-mismatch = Le certificat est pour une autre clé que le fichier de clé.
+ui-error-auth-with-certificates = { $refused } { $certificates }

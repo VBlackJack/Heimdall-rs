@@ -591,6 +591,9 @@ pub enum Notice {
     /// X11 forwarding was asked and no X server could be found or started: `PuTTY` started
     /// without it, as the C# `X11ServerNotFound` says.
     X11ServerNotFound,
+    /// What is found of the SSH user certificates of a connection that opened: one about to
+    /// expire, or one that was not offered.
+    CertificateNotes(Vec<crate::certificate_notice::CertificateNote>),
     /// An RDP server sent what the built-in client could not read compressed: its tab
     /// connects without compression from now on.
     RdpCompressionOff,
