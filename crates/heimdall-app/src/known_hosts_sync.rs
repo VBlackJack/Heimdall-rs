@@ -27,11 +27,11 @@ use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::Path;
 
-use heimdall_ssh::KnownHosts;
 use heimdall_ssh::KnownHostsError;
 use heimdall_ssh::known_hosts_import::{
     self, HostKeyDiagnostic, HostKeyNote, HostKeysSynced, MAX_FILE_BYTES, Malformed,
 };
+use heimdall_ssh::{HostPolicy, KnownHosts, RevocationMerge};
 
 use crate::text_codec;
 
@@ -82,6 +82,68 @@ pub fn read_source(path: &Path) -> Result<Option<String>, SourceProblem> {
         .map_err(|_| SourceProblem::Undecodable)
 }
 
+/// The text of the `known_hosts` at `source`, or nothing when there is none or it cannot be
+/// read: said in the log, prefixed with `what`, and never an error, so that a file that is
+/// missing or unreadable blocks nothing.
+fn text_or_nothing(source: &Path, what: &str) -> String {
+    let shown = source.display();
+    match read_source(source) {
+        Ok(Some(text)) => text,
+        Ok(None) => {
+            log::info!("{what}: '{shown}' does not exist");
+            String::new()
+        }
+        Err(problem) => {
+            match problem {
+                SourceProblem::NotAFile => {
+                    log::warn!("{what} skipped: '{shown}' is not a file");
+                }
+                SourceProblem::TooLarge => {
+                    log::warn!("{what} refused: file '{shown}' exceeds {MAX_FILE_BYTES} bytes.")
+                }
+                SourceProblem::Unreadable(error) => {
+                    log::warn!("{what} skipped: I/O error reading '{shown}': {error}");
+                }
+                SourceProblem::Undecodable => {
+                    log::warn!("{what} skipped: decoding error in '{shown}'");
+                }
+            }
+            String::new()
+        }
+    }
+}
+
+/// Copies the `@revoked` lines of the user's OpenSSH `known_hosts` at `source` into the trust
+/// rules beside `store`, at every start whatever the import's setting says: a key the user
+/// revoked for OpenSSH must not be trusted here either. A file that is missing or cannot be
+/// read gives nothing to copy, and is said in the log. `@cert-authority` lines are counted
+/// and said in the log, never trusted nor written. What it did is said in the log, counts
+/// only.
+///
+/// # Errors
+///
+/// [`KnownHostsError`] when the rules file cannot be read, is corrupt, or cannot be written:
+/// the revocations of `source` are then not enforced in this run.
+pub fn merge_revocations(source: &Path, store: &Path) -> Result<RevocationMerge, KnownHostsError> {
+    let text = text_or_nothing(source, "known_hosts revocations merge");
+    let done = HostPolicy::beside(store).merge_revoked(&text);
+    match &done {
+        Ok(merged) => log::info!(
+            "known_hosts revocations merged: added={}, already={}, inert={}, refused={}, \
+             cert-authority lines not trusted={}",
+            merged.added,
+            merged.already,
+            merged.inert,
+            merged.refused,
+            merged.authorities
+        ),
+        Err(error) => log::warn!(
+            "known_hosts revocations not merged, the revocations of the user's file are not enforced in this run: {error}"
+        ),
+    }
+    done
+}
+
 /// Imports the keys of the `known_hosts` at `source` into `store`, as the C# does at
 /// startup, and says in the log what it did, in the C# words: each line left out, each
 /// conflict with both fingerprints, then a summary. A file that cannot be read imports
@@ -92,33 +154,17 @@ pub fn read_source(path: &Path) -> Result<Option<String>, SourceProblem> {
 /// [`KnownHostsError`] when `store` or its pins cannot be read, or a key recorded: said in
 /// the log as well.
 pub fn run(source: &Path, store: &KnownHosts) -> Result<HostKeysSynced, KnownHostsError> {
-    let shown = source.display();
-    let text = match read_source(source) {
-        Ok(Some(text)) => text,
-        Ok(None) => String::new(),
-        Err(problem) => {
-            match problem {
-                SourceProblem::NotAFile => {
-                    log::warn!("known_hosts import skipped: '{shown}' is not a file");
-                }
-                SourceProblem::TooLarge => log::warn!(
-                    "known_hosts import refused: file '{shown}' exceeds {MAX_FILE_BYTES} bytes."
-                ),
-                SourceProblem::Unreadable(error) => {
-                    log::warn!("known_hosts import skipped: I/O error reading '{shown}': {error}");
-                }
-                SourceProblem::Undecodable => {
-                    log::warn!("known_hosts import skipped: decoding error in '{shown}'");
-                }
-            }
-            String::new()
-        }
-    };
+    let text = text_or_nothing(source, "known_hosts import");
     let parsed = known_hosts_import::parse(&text);
     for diagnostic in &parsed.diagnostics {
         log_diagnostic(diagnostic);
     }
-    match known_hosts_import::sync(&parsed.candidates, store) {
+    // A file that revokes a key does not also vouch for it.
+    let (candidates, revoked) = known_hosts_import::without_revoked(&text, parsed.candidates);
+    if revoked > 0 {
+        log::info!("known_hosts import left out {revoked} key(s) that the file itself revokes");
+    }
+    match known_hosts_import::sync(&candidates, store) {
         Ok(done) => {
             for conflict in &done.conflicts {
                 if conflict.within_file {

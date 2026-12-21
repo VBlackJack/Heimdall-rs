@@ -259,6 +259,10 @@ pub enum Notice {
     /// The keys trusted could not be written there, for this reason: a file and what the
     /// system said, or nothing when the home folder is not known.
     KnownHostsExportFailed(String),
+    /// The revocations of the user's OpenSSH `known_hosts` could not be copied to the trust
+    /// rules at startup, for this reason: a file and what went wrong. They are not
+    /// enforced in this run.
+    RevocationsNotMerged(String),
     /// A tab was not split further: it shows this many panes already, the most it can, as
     /// the C# `SplitMaxPanesReached`.
     SplitMaxPanesReached(usize),

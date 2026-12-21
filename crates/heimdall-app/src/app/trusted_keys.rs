@@ -212,6 +212,33 @@ impl App {
         }]
     }
 
+    /// The copy of the `@revoked` lines of the user's OpenSSH `known_hosts` into the trust
+    /// rules, at every start whatever the import's setting says: once a run. The SSH
+    /// connections wait for it: the gate they wait at is closed here and opened by the
+    /// effect's release, whatever the copy comes to.
+    pub fn merge_revocations_at_startup(&mut self) -> Vec<Effect> {
+        self.merge_revocations_from(heimdall_core::paths::openssh_known_hosts())
+    }
+
+    /// [`Self::merge_revocations_at_startup`], from the `known_hosts` at `source`; `None`
+    /// when the home folder is unknown, and nothing is copied.
+    pub fn merge_revocations_from(&mut self, source: Option<PathBuf>) -> Vec<Effect> {
+        if std::mem::replace(&mut self.revocations_merged, true) {
+            return Vec::new();
+        }
+        let Some(source) = source else {
+            log::warn!("known_hosts revocations not merged: the home folder is unknown");
+            return Vec::new();
+        };
+        let (gate, release) = heimdall_ssh::StartupGate::closed();
+        self.startup_gate = gate;
+        vec![Effect::MergeRevocations {
+            source,
+            store: self.config.known_hosts.clone(),
+            release,
+        }]
+    }
+
     /// Writes the keys trusted into `~/.ssh/known_hosts`, as the C# export: in place of
     /// their own lines there, every other line kept; and says how it went.
     fn export_known_hosts(&mut self) {
@@ -337,4 +364,55 @@ fn read_certificates(file: &Path, unreadable: &mut Vec<String>) -> Vec<KnownRdpH
         unreadable.push(format!("{}: {error}", file.display()));
         Vec::new()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use heimdall_ssh::AgentSource;
+    use heimdall_term::GridSize;
+
+    use crate::{App, AppConfig, SystemCredentials};
+
+    use super::Effect;
+
+    fn app(dir: &Path) -> App {
+        App::new(AppConfig {
+            profiles_file: dir.join("profiles.toml"),
+            known_hosts: dir.join("known_hosts"),
+            legacy_dir: None,
+            agent: AgentSource::Disabled,
+            initial_grid: GridSize { cols: 80, rows: 24 },
+            files_start: dir.to_owned(),
+            system_credentials: SystemCredentials::memory(),
+        })
+    }
+
+    #[test]
+    fn connections_wait_while_the_merge_runs_and_go_on_when_its_release_is_gone() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut app = app(dir.path());
+        assert!(
+            app.ssh_options().startup_gate.is_open(),
+            "nothing to wait for yet"
+        );
+        let mut effects = app.merge_revocations_from(Some(dir.path().join("user_known_hosts")));
+        assert!(
+            !app.ssh_options().startup_gate.is_open(),
+            "closed while the merge runs"
+        );
+        // The effect run, ended, or never run: the release is dropped.
+        let Some(Effect::MergeRevocations { release, .. }) = effects.pop() else {
+            panic!("one merge");
+        };
+        drop(release);
+        assert!(app.ssh_options().startup_gate.is_open());
+    }
+
+    #[test]
+    fn without_a_home_folder_the_gate_stays_open() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut app = app(dir.path());
+        assert!(app.merge_revocations_from(None).is_empty());
+        assert!(app.ssh_options().startup_gate.is_open());
+    }
 }
