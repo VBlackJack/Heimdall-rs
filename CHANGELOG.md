@@ -35,6 +35,10 @@ work can be followed. It is not usable yet and no official release is published.
   lists its keys is left out after 5 s. A key file naming a security key is never signed with
   locally and asks no passphrase when no agent holds it. The connecting card tells which
   server's key waits for a touch.
+- SSH too many authentication failures: a server that closes the connection for it is named as
+  such, with how many SSH agent keys were offered and refused (the keys sent, not those the
+  agents hold), at a gateway or at the server; it is never retried by itself. A gateway's
+  refusal counts the same offered keys.
 - SSH host certificates and trust rules (engine): a server's OpenSSH host certificate is
   trusted when an authority named for that server signed it (`@cert-authority` rules, patterns
   as in `known_hosts`: lists, `*`, `?`, `!`, `[host]:port`, hashed `|1|` names), and its key is

@@ -570,6 +570,82 @@ async fn without_a_profile_key_an_agent_certificate_signs_in_through_the_agent()
     );
 }
 
+/// How many refusals the server gives before it hangs up on the next request: three
+/// identities are refused, and the keyboard-interactive request after them is the one hung up
+/// on. The server's limit is one more than that: `none` costs one.
+const THREE_IDENTITIES_REFUSED: usize = 3;
+
+#[tokio::test]
+async fn a_key_and_its_certificate_count_as_one_key_offered() {
+    let private = fixture_private_key("ed25519-openssh");
+    let cert = valid(private.public_key());
+    // Nothing is authorised and no authority trusted: every identity is refused.
+    let server = start(Spec {
+        max_auth_attempts: THREE_IDENTITIES_REFUSED + 1,
+        ..Spec::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let agent = fake_agent::start(
+        dir.path(),
+        vec![
+            Entry::key(private.clone()),
+            Entry::certified(cert, private),
+            Entry::key(host_private_key(OTHER_CA)),
+        ],
+    );
+
+    let result = login(
+        server.port,
+        dir.path(),
+        None,
+        Some(agent.source.clone()),
+        &Arc::new(ScriptedPrompter::default()),
+    )
+    .await;
+    assert!(
+        matches!(
+            result,
+            Err(ConnectError::TooManyAuthFailures {
+                agent_keys: KEYS_OFFERED_AS_THREE_IDENTITIES,
+                gateway: false
+            })
+        ),
+        "{result:?}"
+    );
+}
+
+/// A key listed as itself and as its certificate, and another key: two keys.
+const KEYS_OFFERED_AS_THREE_IDENTITIES: usize = 2;
+
+#[tokio::test]
+async fn an_agent_signing_for_the_profile_s_own_key_file_is_not_counted_as_offered() {
+    let private = fixture_private_key("ed25519-openssh");
+    let server = start(Spec {
+        max_auth_attempts: TWO_REFUSALS,
+        ..Spec::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = install_key(dir.path(), "ed25519-openssh");
+    let agent = fake_agent::start(dir.path(), vec![Entry::key(private)]);
+
+    let result = login(
+        server.port,
+        dir.path(),
+        Some(&key),
+        Some(agent.source.clone()),
+        &Arc::new(ScriptedPrompter::passwords(&["one", "two"])),
+    )
+    .await;
+    // No agent key was offered in the sense of the advice "give it its own key file": the
+    // key file is its own.
+    assert!(
+        matches!(result, Err(ConnectError::AuthDisconnected { .. })),
+        "{result:?}"
+    );
+}
+
 #[tokio::test]
 async fn an_rsa_agent_certificate_is_signed_with_the_hash_the_server_announced() {
     let private = fixture_private_key("rsa-openssh");
