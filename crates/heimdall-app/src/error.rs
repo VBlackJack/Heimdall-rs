@@ -495,8 +495,8 @@ impl NetworkFailure {
 }
 
 impl UiError {
-    /// The error as a log line says it: as `Debug` does, except that a certificate file is
-    /// named by its problem alone, never by its path.
+    /// The error as a log line says it: as `Debug` does, except that a key or certificate file
+    /// is named by its problem alone, never by its path.
     #[must_use]
     pub(crate) fn log_text(&self) -> String {
         match self {

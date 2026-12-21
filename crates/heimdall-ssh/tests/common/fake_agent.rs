@@ -160,6 +160,21 @@ impl Entry {
         }
     }
 
+    /// A security key listed through `certificate`, which certifies its public key, signing
+    /// as a device does.
+    pub fn certified_security_key(
+        device: PrivateKey,
+        application: &str,
+        flags: u8,
+        counter: u32,
+        certificate: Certificate,
+    ) -> Self {
+        Self {
+            certificate: Some(Box::new(certificate)),
+            ..Self::security_key(device, application, flags, counter)
+        }
+    }
+
     /// The public key the agent lists for it, whatever lists it: what a server authorizes.
     pub fn public(&self) -> PublicKey {
         match &self.security_key {

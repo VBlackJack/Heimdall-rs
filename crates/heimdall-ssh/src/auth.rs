@@ -329,7 +329,7 @@ impl<P: Prompter> Attempts<'_, P> {
         let keys_tried =
             self.tried_method(AuthMethod::Agent) || self.tried_method(AuthMethod::KeyFile);
         if !keys_tried && self.allows(MethodKind::PublicKey) {
-            self.load_agents().await;
+            self.load_agents().await?;
             let accepted = match self.ctx.key_path {
                 Some(key_path) => self.key_file(key_path).await?,
                 None => self.other_agent_keys().await?,
@@ -353,25 +353,36 @@ impl<P: Prompter> Attempts<'_, P> {
         self.tried.contains(&method)
     }
 
-    /// Asks every agent for the keys it holds, once.
-    async fn load_agents(&mut self) {
+    /// Asks every agent for the keys it holds, once. Cancelling ends the wait at once: the
+    /// agents are each bounded, and still add up.
+    async fn load_agents(&mut self) -> Result<(), ConnectError> {
         if self.agents_loaded {
-            return;
+            return Ok(());
         }
         self.agents_loaded = true;
-        self.agents = agent::connect_all(&self.ctx.options.agent).await;
         let user = self.ctx.username;
-        let now = certificate::unix_now();
-        let mut held = Vec::with_capacity(self.agents.len());
-        for agent in &mut self.agents {
-            let mut identities = agent::held_identities(agent).await;
-            identities.retain(|identity| match identity {
-                Held::Key(_) => true,
-                Held::Certificate(cert) => certificate::offerable_from_agent(cert, user, now),
-            });
-            held.push(identities);
-        }
-        self.agent_identities = interleave_all(held);
+        let source = &self.ctx.options.agent;
+        let loading = async {
+            let mut agents = agent::connect_all(source).await;
+            let now = certificate::unix_now();
+            let mut held = Vec::with_capacity(agents.len());
+            for agent in &mut agents {
+                let mut identities = agent::held_identities(agent).await;
+                identities.retain(|identity| match identity {
+                    Held::Key(_) => true,
+                    Held::Certificate(cert) => certificate::offerable_from_agent(cert, user, now),
+                });
+                held.push(identities);
+            }
+            (agents, interleave_all(held))
+        };
+        let (agents, identities) = tokio::select! {
+            () = self.ctx.cancel.cancelled() => return Err(ConnectError::Cancelled),
+            loaded = loading => loaded,
+        };
+        self.agents = agents;
+        self.agent_identities = identities;
+        Ok(())
     }
 
     /// The agent holding `key` as a plain key.
@@ -619,6 +630,13 @@ impl<P: Prompter> Attempts<'_, P> {
             (Some(cert), Some((index, listed))) if certificate::same(&listed, &cert) => {
                 (cert, Some(index), None)
             }
+            // A security key's file never signs: the agent that listed another certificate
+            // for it, and holds no plain key, signs for that one.
+            (Some(_), Some((index, listed)))
+                if is_security_key_public(public) && self.agent_holding(public).is_none() =>
+            {
+                (listed, Some(index), None)
+            }
             (Some(cert), _) => (cert, self.agent_holding(public), Some(public)),
             (None, Some((index, listed))) => (listed, Some(index), None),
             (None, None) => return Ok(None),
@@ -698,16 +716,25 @@ impl<P: Prompter> Attempts<'_, P> {
     }
 
     async fn other_agent_keys(&mut self) -> Result<bool, ConnectError> {
+        // Security keys an agent did not sign for in this pass: a second identity of the same
+        // key (the key and its certificate) would ask for a second touch.
+        let mut unsigned = Vec::new();
         for (index, held) in offered(&self.agent_identities) {
             if !self.allows(MethodKind::PublicKey) {
                 break;
             }
-            let signed = match held {
-                Held::Key(key) => self.with_agent(index, &key).await?,
-                Held::Certificate(cert) => self.certificate_with_agent(index, &cert, None).await?,
+            if held.is_security_key() && unsigned.contains(held.key_data()) {
+                continue;
+            }
+            let signed = match &held {
+                Held::Key(key) => self.with_agent(index, key).await?,
+                Held::Certificate(cert) => self.certificate_with_agent(index, cert, None).await?,
             };
             if signed == Signed::Accepted {
                 return Ok(true);
+            }
+            if signed == Signed::Failed && held.is_security_key() {
+                unsigned.push(held.key_data().clone());
             }
             if self.partial {
                 // Accepted as one factor: no other key is offered for it.

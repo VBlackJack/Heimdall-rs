@@ -726,3 +726,228 @@ async fn an_agent_that_refuses_a_security_key_with_its_certificate_is_asked_once
     assert_eq!(agent.sign_requests().len(), 1, "one request, one touch");
     assert_eq!(prompter.asked(), vec!["password"]);
 }
+
+/// A server that logs in with a certificate from the authority it trusts.
+fn trusting_authority(public: &PublicKey) -> Spec {
+    Spec {
+        methods: vec![MethodKind::PublicKey, MethodKind::Password],
+        trusted_user_ca: Some(host_private_key(CA).public_key().clone()),
+        certified: vec![public.clone()],
+        authorized: vec![public.clone()],
+        ..Spec::default()
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_lists_only_the_certificate_of_a_security_key_file_and_refuses_is_asked_once()
+{
+    let device = ed25519_device(9);
+    let (public, file) = security_key_pair(&device, APPLICATION, FLAGS_USER_PRESENT);
+    let server = start(trusting_authority(&public)).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = write_key_file(dir.path(), &file, Some(FIXTURE_PASSPHRASE));
+    let agent = fake_agent::start_refusing(
+        dir.path(),
+        vec![Entry::certified_security_key(
+            device,
+            APPLICATION,
+            FLAGS_USER_PRESENT,
+            COUNTER,
+            certificate_for(&public),
+        )],
+    );
+    let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD]));
+
+    let result = login(
+        server.port,
+        dir.path(),
+        Some(&key),
+        agent.source.clone(),
+        &prompter,
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(agent.sign_requests().len(), 1);
+    assert_eq!(prompter.asked(), vec!["password"], "no passphrase question");
+}
+
+#[tokio::test]
+async fn an_agent_that_lists_only_the_certificate_of_a_security_key_file_signs_in_with_a_touch() {
+    let device = ed25519_device(9);
+    let (public, file) = security_key_pair(&device, APPLICATION, FLAGS_USER_PRESENT);
+    let server = start(trusting_authority(&public)).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = write_key_file(dir.path(), &file, Some(FIXTURE_PASSPHRASE));
+    let agent = fake_agent::start(
+        dir.path(),
+        vec![Entry::certified_security_key(
+            device,
+            APPLICATION,
+            FLAGS_USER_PRESENT,
+            COUNTER,
+            certificate_for(&public),
+        )],
+    );
+    let prompter = Arc::new(ScriptedPrompter::default());
+
+    let result = login(
+        server.port,
+        dir.path(),
+        Some(&key),
+        agent.source.clone(),
+        &prompter,
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert!(prompter.asked().is_empty(), "asked {:?}", prompter.asked());
+    let touches = prompter.touches();
+    assert_eq!(touches.len(), 2, "{touches:?}");
+    assert!(touches[0].is_some() && touches[1].is_none());
+}
+
+#[tokio::test]
+async fn a_security_key_asked_for_in_vain_is_not_asked_again_through_its_certificate() {
+    let device = ed25519_device(9);
+    let (public, _file) = security_key_pair(&device, APPLICATION, FLAGS_USER_PRESENT);
+    let server = start(trusting_authority(&public)).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let agent = fake_agent::start_refusing(
+        dir.path(),
+        vec![
+            Entry::security_key(device.clone(), APPLICATION, FLAGS_USER_PRESENT, COUNTER),
+            Entry::certified_security_key(
+                device,
+                APPLICATION,
+                FLAGS_USER_PRESENT,
+                COUNTER,
+                certificate_for(&public),
+            ),
+        ],
+    );
+    let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD]));
+
+    let result = login(
+        server.port,
+        dir.path(),
+        None,
+        agent.source.clone(),
+        &prompter,
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(agent.sign_requests().len(), 1, "one request, one touch");
+    assert_eq!(offers(&server).len(), 1, "the certificate was not offered");
+    assert_eq!(prompter.asked(), vec!["password"]);
+}
+
+#[tokio::test]
+async fn a_security_key_file_whose_certificate_differs_from_the_agents_signs_with_the_agents() {
+    let device = ed25519_device(9);
+    let (public, file) = security_key_pair(&device, APPLICATION, FLAGS_USER_PRESENT);
+    let server = start(trusting_authority(&public)).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = write_key_file(dir.path(), &file, Some(FIXTURE_PASSPHRASE));
+    // The certificate beside the file is not the one the agent lists.
+    let mut sibling = key.as_os_str().to_owned();
+    sibling.push("-cert.pub");
+    std::fs::write(
+        PathBuf::from(sibling),
+        certificate_for(&public)
+            .to_openssh()
+            .expect("certificate text"),
+    )
+    .expect("write certificate");
+    let listed = rekey(&public);
+    let agent = fake_agent::start(
+        dir.path(),
+        vec![Entry::certified_security_key(
+            device,
+            APPLICATION,
+            FLAGS_USER_PRESENT,
+            COUNTER,
+            listed,
+        )],
+    );
+    let prompter = Arc::new(ScriptedPrompter::default());
+
+    let result = login(
+        server.port,
+        dir.path(),
+        Some(&key),
+        agent.source.clone(),
+        &prompter,
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert!(prompter.asked().is_empty(), "asked {:?}", prompter.asked());
+    assert_eq!(
+        attempts(&server),
+        vec![Attempt::Cert {
+            key_id: OTHER_KEY_ID.to_owned()
+        }],
+        "the agent's certificate, not the file's"
+    );
+}
+
+/// Key identifier of the certificate an agent lists, told from the one beside a key file.
+const OTHER_KEY_ID: &str = "listed@example";
+
+/// A user certificate for `subject` under another key identifier.
+fn rekey(subject: &PublicKey) -> Certificate {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_secs();
+    let mut builder = Builder::new(
+        NONCE,
+        subject.key_data().clone(),
+        now - HOUR,
+        now + 30 * DAY,
+    )
+    .expect("builder");
+    builder.cert_type(CertType::User).expect("type");
+    builder.key_id(OTHER_KEY_ID).expect("key id");
+    builder.valid_principal(USER).expect("principal");
+    builder
+        .sign(&host_private_key(CA))
+        .expect("signed by the authority")
+}
+
+#[tokio::test]
+async fn cancelling_while_an_agent_lists_its_keys_ends_the_connection_at_once() {
+    let server = start(trusting(&[])).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let agent = fake_agent::start_with(
+        dir.path(),
+        vec![Entry::key(software(3))],
+        Behaviour {
+            silent_listing: true,
+            ..Behaviour::default()
+        },
+    );
+    let prompter = Arc::new(ScriptedPrompter::default());
+    let options = options(dir.path(), server.port, agent.source.clone());
+    let cancel = CancellationToken::new();
+    let stopper = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(CANCEL_AFTER).await;
+        stopper.cancel();
+    });
+
+    let started = Instant::now();
+    let result = tokio::time::timeout(
+        STEP_TIMEOUT,
+        connect(&profile(server.port, None), &options, prompter, cancel),
+    )
+    .await
+    .expect("connect finished in time");
+    assert!(
+        matches!(result, Err(ConnectError::Cancelled)),
+        "{:?}",
+        result.err()
+    );
+    assert!(started.elapsed() < LISTING_LIMIT, "{:?}", started.elapsed());
+}
+
+/// Under the time an agent is allowed to list its keys: a cancellation does not wait for it.
+const LISTING_LIMIT: Duration = Duration::from_secs(3);
