@@ -403,3 +403,150 @@ fn close_others_and_close_to_the_right_spare_a_folded_folder() {
         "close all names every tab, as the C# one"
     );
 }
+
+fn settings_file(dir: &Path) -> std::path::PathBuf {
+    heimdall_core::settings::settings_path(&dir.join("profiles.toml"))
+}
+
+/// Makes the next save of the settings fail: a folder is in the place of their file.
+fn break_settings_saves(dir: &Path) {
+    let file = settings_file(dir);
+    if file.exists() {
+        std::fs::remove_file(&file).expect("file");
+    }
+    std::fs::create_dir(&file).expect("folder");
+}
+
+#[test]
+fn the_folders_go_on_their_own_row_only_while_grouped_and_the_choice_is_kept() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut first = app(dir.path());
+    assert!(!first.groups_on_own_row_chosen(), "off, as the C# default");
+    assert!(!first.tab_group_row_active());
+    // Not offered, and not made, while the tabs are not gathered by folder.
+    menu(&mut first, TabMenuMessage::ToggleGroupsOnOwnRow);
+    assert!(!first.groups_on_own_row_chosen());
+    assert!(!first.tab_group_row_active());
+
+    group_by_folder(&mut first);
+    assert!(!first.tab_group_row_active(), "grouped, but not chosen");
+    menu(&mut first, TabMenuMessage::ToggleGroupsOnOwnRow);
+    assert!(first.groups_on_own_row_chosen());
+    assert!(first.tab_group_row_active());
+    // Grouping off again: the choice stays, with no effect.
+    group_by_folder(&mut first);
+    assert!(first.groups_on_own_row_chosen());
+    assert!(!first.tab_group_row_active());
+    drop(first);
+
+    let text = std::fs::read_to_string(settings_file(dir.path())).expect("saved");
+    assert!(
+        text.contains("session_tab_groups_on_own_row = true"),
+        "{text}"
+    );
+    let mut again = app(dir.path());
+    assert!(again.groups_on_own_row_chosen(), "as it was left");
+    group_by_folder(&mut again);
+    assert!(again.tab_group_row_active());
+    menu(&mut again, TabMenuMessage::ToggleGroupsOnOwnRow);
+    assert!(
+        !again.groups_on_own_row_chosen(),
+        "chosen again to leave it"
+    );
+    assert!(!again.tab_group_row_active());
+}
+
+#[test]
+fn a_choice_of_the_own_row_that_cannot_be_saved_is_said_and_not_made() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    group_by_folder(&mut app);
+    break_settings_saves(dir.path());
+    menu(&mut app, TabMenuMessage::ToggleGroupsOnOwnRow);
+    assert!(
+        matches!(app.dialog, Some(heimdall_app::Dialog::StoreError { .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert!(!app.groups_on_own_row_chosen(), "reverted");
+    assert!(!app.tab_group_row_active());
+}
+
+#[test]
+fn the_two_tree_checkboxes_are_saved_at_once_and_reverted_when_they_cannot_be() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    assert!(
+        !app.settings().compact_session_tree,
+        "off, as the C# default"
+    );
+    assert!(!app.settings().activate_open_session_on_tree_click);
+    app.update(Message::Settings(SettingsMessage::CompactSessionTree(true)));
+    app.update(Message::Settings(
+        SettingsMessage::ActivateOpenSessionOnTreeClick(true),
+    ));
+    assert!(app.settings().compact_session_tree);
+    assert!(app.settings().activate_open_session_on_tree_click);
+    let saved = heimdall_core::settings::Settings::load(&settings_file(dir.path())).expect("read");
+    assert!(saved.compact_session_tree && saved.activate_open_session_on_tree_click);
+
+    break_settings_saves(dir.path());
+    app.update(Message::Settings(SettingsMessage::CompactSessionTree(
+        false,
+    )));
+    assert!(
+        matches!(app.dialog, Some(heimdall_app::Dialog::StoreError { .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert!(app.settings().compact_session_tree, "reverted");
+    app.update(Message::DismissDialog);
+    app.update(Message::Settings(
+        SettingsMessage::ActivateOpenSessionOnTreeClick(false),
+    ));
+    assert!(
+        app.settings().activate_open_session_on_tree_click,
+        "reverted"
+    );
+}
+
+#[test]
+fn a_tab_belongs_to_its_folder_or_the_tool_tabs_and_to_no_group_when_pinned_or_loose() {
+    use heimdall_app::TabGroupKey;
+    use heimdall_app::tools::{ToolContext, ToolId};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let (a1, c1) = (open(&mut app, "a"), open(&mut app, "c"));
+    app.update(Message::Tools(heimdall_app::ToolsMessage::Open {
+        tool: ToolId::Hash,
+        title: "HASH".to_owned(),
+        context: ToolContext::default(),
+    }));
+    let tool = app.shown_tab().expect("the tool tab").id;
+    let group = |app: &App, tab: TabId| app.tab_group_of(app.tab(tab).expect("tab"));
+    assert_eq!(group(&app, a1), None, "grouping is off");
+    assert_eq!(group(&app, tool), None, "grouping is off");
+
+    group_by_folder(&mut app);
+    assert_eq!(
+        group(&app, a1),
+        Some(TabGroupKey::Folder("Lab/Web".to_owned()))
+    );
+    assert_eq!(group(&app, c1), None, "a session in no folder");
+    assert_eq!(group(&app, tool), Some(TabGroupKey::Tools));
+    app.update(Message::TabMenu(TabMenuMessage::Pin(tool)));
+    assert_eq!(group(&app, tool), None, "a pinned tab");
+}
+
+#[test]
+fn a_folder_nudge_is_a_message_the_app_takes_and_names_in_its_log() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let message = Message::NudgeFolder {
+        path: "Prod".to_owned(),
+        down: true,
+    };
+    assert_eq!(format!("{message:?}"), "NudgeFolder(Prod, true)");
+    assert!(app.update(message).is_empty());
+}

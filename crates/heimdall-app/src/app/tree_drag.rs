@@ -375,6 +375,10 @@ impl App {
         }
     }
 
+    /// Folder `path` moved one place up, or down, among its siblings, as the C# Alt+Up and
+    /// Alt+Down on a folder. Waits for the folder order to be kept.
+    pub(super) fn nudge_folder(_path: &str, _down: bool) {}
+
     /// Folder `path` dropped on `target`: moved into its folder, the top for no folder, as
     /// "Move to" moves it; the move kept to undo. A folder dropped into itself, or one of its
     /// own, does not move.

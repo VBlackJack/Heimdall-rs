@@ -8981,6 +8981,7 @@ impl Shell {
             folder: self.app.tab_folder(tab).map(|_| FolderEntries {
                 folded: self.app.folder_folded(tab),
                 other_folders: self.app.has_other_folder(id),
+                tools: false,
             }),
             others: !self.app.tab_group(id, TabGroup::Others).is_empty(),
             right: !self.app.tab_group(id, TabGroup::Right).is_empty(),
@@ -8989,6 +8990,7 @@ impl Shell {
             health: (tab.health.shown || tab.health.available()).then_some(tab.health.shown),
             pinned: tab.pinned,
             grouped: self.app.groups_tabs_by_folder(),
+            own_row: self.app.groups_on_own_row_chosen(),
             reopen_closed: self.app.reopen_closed_count(),
             saveable: self.app.can_save_as_profile(tab),
             macros: self.app.macro_menu(tab).is_some(),

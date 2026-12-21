@@ -1048,6 +1048,44 @@ prevent_sleep = true
 }
 
 #[test]
+fn the_tree_and_tab_choices_default_to_off_and_empty_and_are_kept_across_a_save() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(SETTINGS_FILE_NAME);
+    let mut settings = Settings::load(&path).expect("defaults");
+    assert!(!settings.compact_session_tree, "as the C# default");
+    assert!(
+        !settings.activate_open_session_on_tree_click,
+        "as the C# default"
+    );
+    assert!(!settings.session_tab_groups_on_own_row, "as the C# default");
+    assert!(settings.folder_order.is_empty(), "as the C# default");
+    let older = written(
+        dir.path(),
+        "version = 1
+[general]
+prevent_sleep = true
+",
+    );
+    assert!(
+        !older.compact_session_tree,
+        "a file written before the choice"
+    );
+    assert!(!older.activate_open_session_on_tree_click);
+    assert!(!older.session_tab_groups_on_own_row);
+    assert!(older.folder_order.is_empty());
+    settings.compact_session_tree = true;
+    settings.activate_open_session_on_tree_click = true;
+    settings.session_tab_groups_on_own_row = true;
+    settings.folder_order = vec!["Prod".to_owned(), "prod\\Web".to_owned()];
+    settings.save(&path).expect("save");
+    let back = Settings::load(&path).expect("load");
+    assert!(back.compact_session_tree);
+    assert!(back.activate_open_session_on_tree_click);
+    assert!(back.session_tab_groups_on_own_row);
+    assert_eq!(back.folder_order, ["Prod", "prod\\Web"]);
+}
+
+#[test]
 fn a_folder_shows_its_name_on_the_tabs_until_another_choice_is_made_and_kept() {
     use heimdall_core::settings::TabGroupNaming;
 
@@ -2025,6 +2063,11 @@ fn reset_all_puts_every_preference_back_and_keeps_what_the_csharp_keeps() {
         // Kept: the C# reset leaves the properties panel as it is.
         show_properties_panel: true,
         group_tabs_by_folder: true,
+        session_tab_groups_on_own_row: true,
+        folder_order: vec!["Prod".to_owned()],
+        // Reset: the tree's own settings.
+        compact_session_tree: true,
+        activate_open_session_on_tree_click: true,
         // Reset: preferences of every tab.
         color_scheme: ColorScheme::Nord,
         session_logging: true,
@@ -2064,6 +2107,8 @@ fn reset_all_puts_every_preference_back_and_keeps_what_the_csharp_keeps() {
         show_gateway_badge: before.show_gateway_badge,
         show_properties_panel: before.show_properties_panel,
         group_tabs_by_folder: before.group_tabs_by_folder,
+        session_tab_groups_on_own_row: before.session_tab_groups_on_own_row,
+        folder_order: before.folder_order.clone(),
         ..Settings::default()
     };
     assert_eq!(settings, kept);

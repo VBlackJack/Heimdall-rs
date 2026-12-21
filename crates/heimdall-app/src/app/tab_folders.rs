@@ -22,6 +22,24 @@
 use super::{App, Effect, Tab};
 use crate::ids::TabId;
 
+/// What the tab strip remembers while the folders are shown on a row of their own, as the C#
+/// `ConnectionViewModel` does: view state of this run, never saved.
+#[derive(Debug, Default)]
+pub(super) struct OwnRowMemory {
+    /// The tab last shown in each folder, by lowercase folder path.
+    pub(super) last_tab: std::collections::HashMap<String, TabId>,
+    /// The folder shown last, kept while the shown tab belongs to no folder.
+    pub(super) last_shown: Option<String>,
+}
+
+impl OwnRowMemory {
+    /// Forgets everything, as leaving the mode does.
+    pub(super) fn clear(&mut self) {
+        self.last_tab.clear();
+        self.last_shown.take();
+    }
+}
+
 impl App {
     /// The key a tab's folder is folded under: its folder path without case, as the tree and
     /// the strip's gathering compare folders. `None` for a tab in no group.

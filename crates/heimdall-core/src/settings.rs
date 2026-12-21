@@ -830,6 +830,22 @@ pub struct Settings {
     /// `GroupSessionTabsByFolder` (`AppSettings.cs:369`): off. Chosen from a tab's menu, kept
     /// across runs.
     pub group_tabs_by_folder: bool,
+    /// The session tree's rows packed tighter, as the C# `CompactSessionTree`
+    /// (`AppSettings.cs:438`): off. Chosen in the settings, kept across runs.
+    pub compact_session_tree: bool,
+    /// A single click on a session that has an open tab shows that tab, as the C#
+    /// `ActivateOpenSessionOnTreeClick` (`AppSettings.cs:445`): off. Chosen in the settings,
+    /// kept across runs.
+    pub activate_open_session_on_tree_click: bool,
+    /// The folders of the tab strip on a row of their own above it, as the C#
+    /// `SessionTabGroupsOnOwnRow` (`AppSettings.cs:464`): off, and with no effect while the
+    /// tabs are not gathered by folder. Chosen from a tab's menu, kept across runs.
+    pub session_tab_groups_on_own_row: bool,
+    /// The order of the folders in the session tree, as the C# `FolderOrder`
+    /// (`AppSettings.cs:548`): the folder paths listed come first in this order, the siblings
+    /// not listed follow alphabetically. Empty: all alphabetical. Paths are compared
+    /// case-sensitively, as the tree keeps "Prod" and "prod" apart.
+    pub folder_order: Vec<String>,
     /// What a folder without a name of its own shows on the tab strip while the tabs are
     /// gathered by folder, as the C# `SessionTabGroupNaming`: the folder name. Chosen from a
     /// tab's menu, kept across runs.
@@ -1611,6 +1627,10 @@ impl Default for Settings {
             show_gateway_badge: true,
             show_properties_panel: false,
             group_tabs_by_folder: false,
+            compact_session_tree: false,
+            activate_open_session_on_tree_click: false,
+            session_tab_groups_on_own_row: false,
+            folder_order: Vec::new(),
             session_tab_group_naming: TabGroupNaming::default(),
             updates: Updates::default(),
             update_check: UpdateCheck::default(),
@@ -2291,6 +2311,18 @@ struct GeneralSection {
     /// Absent, from a file written before it, is the C# default: off.
     #[serde(default)]
     group_tabs_by_folder: Option<bool>,
+    /// Absent, from a file written before it, is the C# default: off.
+    #[serde(default)]
+    compact_session_tree: Option<bool>,
+    /// Absent, from a file written before it, is the C# default: off.
+    #[serde(default)]
+    activate_open_session_on_tree_click: Option<bool>,
+    /// Absent, from a file written before it, is the C# default: off.
+    #[serde(default)]
+    session_tab_groups_on_own_row: Option<bool>,
+    /// Absent, from a file written before it, is the C# default: no order of its own.
+    #[serde(default)]
+    folder_order: Option<Vec<String>>,
     /// Absent, from a file written before it, is the C# default: the folder name.
     #[serde(default)]
     session_tab_group_naming: Option<String>,
@@ -2456,6 +2488,8 @@ impl Settings {
             show_gateway_badge: self.show_gateway_badge,
             show_properties_panel: self.show_properties_panel,
             group_tabs_by_folder: self.group_tabs_by_folder,
+            session_tab_groups_on_own_row: self.session_tab_groups_on_own_row,
+            folder_order: std::mem::take(&mut self.folder_order),
             session_tab_group_naming: self.session_tab_group_naming,
             update_check: std::mem::take(&mut self.update_check),
             last_used_gateway: self.last_used_gateway.take(),
@@ -2770,6 +2804,16 @@ impl Settings {
             show_gateway_badge: file.general.show_gateway_badge.unwrap_or(true),
             show_properties_panel: file.general.show_properties_panel.unwrap_or(false),
             group_tabs_by_folder: file.general.group_tabs_by_folder.unwrap_or(false),
+            compact_session_tree: file.general.compact_session_tree.unwrap_or(false),
+            activate_open_session_on_tree_click: file
+                .general
+                .activate_open_session_on_tree_click
+                .unwrap_or(false),
+            session_tab_groups_on_own_row: file
+                .general
+                .session_tab_groups_on_own_row
+                .unwrap_or(false),
+            folder_order: file.general.folder_order.unwrap_or_default(),
             session_tab_group_naming: file
                 .general
                 .session_tab_group_naming
@@ -2916,6 +2960,10 @@ impl Settings {
                 show_gateway_badge: Some(self.show_gateway_badge),
                 show_properties_panel: Some(self.show_properties_panel),
                 group_tabs_by_folder: Some(self.group_tabs_by_folder),
+                compact_session_tree: Some(self.compact_session_tree),
+                activate_open_session_on_tree_click: Some(self.activate_open_session_on_tree_click),
+                session_tab_groups_on_own_row: Some(self.session_tab_groups_on_own_row),
+                folder_order: Some(self.folder_order.clone()),
                 session_tab_group_naming: Some(self.session_tab_group_naming.name().to_owned()),
             },
             vault_unlock: VaultUnlockSection {

@@ -121,6 +121,10 @@ pub(super) const CLASSIFIED: &[(&str, Review)] = &[
     ("general.show_gateway_badge", PLAIN),
     ("general.show_properties_panel", PLAIN),
     ("general.group_tabs_by_folder", PLAIN),
+    ("general.compact_session_tree", PLAIN),
+    ("general.activate_open_session_on_tree_click", PLAIN),
+    ("general.session_tab_groups_on_own_row", PLAIN),
+    ("general.folder_order", PLAIN),
     ("general.session_tab_group_naming", PLAIN),
     // The workspace locks later, or never.
     (

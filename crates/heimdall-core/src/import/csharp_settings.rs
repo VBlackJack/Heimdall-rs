@@ -565,6 +565,26 @@ fn presets(value: &Value, settings: &mut Settings) -> Read {
     Read::Set
 }
 
+/// The C# `FolderOrder`: a list of folder paths, all of them read, or none taken. Empty is
+/// the C# default (alphabetical).
+fn folder_order(value: &Value, settings: &mut Settings) -> Read {
+    let Some(items) = value.as_array() else {
+        return Read::Invalid;
+    };
+    let mut paths = Vec::with_capacity(items.len());
+    for item in items {
+        match item.as_str() {
+            Some(path) => paths.push(path.to_owned()),
+            None => return Read::Invalid,
+        }
+    }
+    if paths.is_empty() {
+        return Read::CSharpDefault;
+    }
+    settings.folder_order = paths;
+    Read::Set
+}
+
 /// The C# `SharedSessionSources` (`SharedSessionSourceDto`: `Id`, `Name`, `Path`, `Enabled`):
 /// all of them read, or none taken. A source needs an identifier of the shared namespace, a
 /// path Windows reads as absolute (or starting with a variable), and no other source's
@@ -1140,6 +1160,30 @@ fn preferences_table() -> Vec<Preference> {
             "GroupSessionTabsByFolder",
             |value, settings| flag(value, false, &mut settings.group_tabs_by_folder),
             group_tabs_by_folder
+        ),
+        preference!(
+            "CompactSessionTree",
+            |value, settings| flag(value, false, &mut settings.compact_session_tree),
+            compact_session_tree
+        ),
+        preference!(
+            "ActivateOpenSessionOnTreeClick",
+            |value, settings| flag(
+                value,
+                false,
+                &mut settings.activate_open_session_on_tree_click
+            ),
+            activate_open_session_on_tree_click
+        ),
+        preference!(
+            "SessionTabGroupsOnOwnRow",
+            |value, settings| flag(value, false, &mut settings.session_tab_groups_on_own_row),
+            session_tab_groups_on_own_row
+        ),
+        preference!(
+            "FolderOrder",
+            |value, settings| folder_order(value, settings),
+            folder_order
         ),
         preference!(
             "SessionTabGroupNaming",

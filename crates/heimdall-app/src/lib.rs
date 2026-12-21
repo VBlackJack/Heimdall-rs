@@ -128,12 +128,12 @@ pub use app::{
     ScriptConfirmation, SelectionMessage, SendConfirmation, SendTarget, SentCommand, SessionState,
     SessionStatus, SessionsCounts, SessionsMessage, SessionsPreview, SessionsRow, SessionsSource,
     SettingsMessage, ShareMessage, ShareStatus, SudoAction, SystemCredentials, Tab, TabFolderLabel,
-    TabGroup, TabMenuMessage, TabProfile, ToolWords, TreeFilter, TreeRow, TrustedKey, TrustedKeys,
-    TrustedKeysMessage, TunnelMessage, UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus,
-    VAULT_FILE_NAME, VaultDialog, VaultHelloCard, VaultHelloMessage, VaultHelloStatus, VaultJob,
-    VaultMode, VaultProblem, VaultStatus, VaultTicket, WHEEL_LINES, bulk_password_refusal,
-    folder_label, local_date_time, master_password_problem, open_vault, search_folded,
-    should_auto_lock,
+    TabGroup, TabGroupKey, TabMenuMessage, TabProfile, ToolWords, TreeFilter, TreeRow, TrustedKey,
+    TrustedKeys, TrustedKeysMessage, TunnelMessage, UNLOCK_SECRET_ENTRY, UpdateMessage,
+    UpdateStatus, VAULT_FILE_NAME, VaultDialog, VaultHelloCard, VaultHelloMessage,
+    VaultHelloStatus, VaultJob, VaultMode, VaultProblem, VaultStatus, VaultTicket, WHEEL_LINES,
+    bulk_password_refusal, folder_label, local_date_time, master_password_problem, open_vault,
+    search_folded, should_auto_lock,
 };
 pub use app::{CapturedCommand, capture_platform, clean_selection, to_command_line};
 pub use app::{CarriedCertificates, ImportedPreferences};

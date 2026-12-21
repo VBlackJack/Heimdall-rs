@@ -50,6 +50,7 @@ use crate::name_first::NameFirst;
 use crate::press_tooltip::hide_on_press;
 use crate::shell::Message;
 use crate::styles;
+use crate::texts::{tab_group_close_entry, tab_group_fold_entry};
 use crate::tokens::{BORDER_WIDTH, font_size, radius, spacing};
 use crate::tree_row::{EDGE_WIDTH, Guided, Mark, RowChrome};
 
@@ -1853,6 +1854,9 @@ pub struct TabMenuState {
     pub pinned: bool,
     /// The tabs are gathered by the folder of their profile.
     pub grouped: bool,
+    /// The folders are chosen to be on a row of their own above the strip: it takes effect
+    /// while the tabs are `grouped`.
+    pub own_row: bool,
     /// What it offers of its folder group; `None` for a tab in no group, which the arrangement
     /// by folder never gathers.
     pub folder: Option<FolderEntries>,
@@ -1887,6 +1891,8 @@ pub struct FolderEntries {
     pub folded: bool,
     /// The strip holds another folder group: "Collapse the other folders" is offered.
     pub other_folders: bool,
+    /// The group is the tool tabs, which the entries name as such.
+    pub tools: bool,
 }
 
 /// What a tab's menu offers of a split, as the C# one.
@@ -2076,6 +2082,15 @@ fn checked_entry<'a>(label: String, checked: bool, message: AppMessage) -> Eleme
 
 /// A checked entry or not, sending `message` as it is.
 fn checked_message<'a>(label: String, checked: bool, message: Message) -> Element<'a, Message> {
+    checked_message_maybe(label, checked, Some(message))
+}
+
+/// A checked entry or not, greyed and pressing nothing when there is no `message`.
+fn checked_message_maybe<'a>(
+    label: String,
+    checked: bool,
+    message: Option<Message>,
+) -> Element<'a, Message> {
     button(
         row![
             text(if checked { CHECKED } else { "" })
@@ -2087,8 +2102,19 @@ fn checked_message<'a>(label: String, checked: bool, message: Message) -> Elemen
     )
     .width(Length::Fill)
     .style(menu_style)
-    .on_press(message)
+    .on_press_maybe(message)
     .menu_item()
+}
+
+/// What choosing "Show folders on their own row" sends: nothing while the tabs are not
+/// gathered by folder, where the choice has no effect.
+fn own_row_choice(grouped: bool) -> Option<AppMessage> {
+    grouped.then_some(AppMessage::TabMenu(TabMenuMessage::ToggleGroupsOnOwnRow))
+}
+
+/// The folders are on a row of their own: chosen, and the tabs gathered by folder.
+fn own_row_active(grouped: bool, own_row: bool) -> bool {
+    grouped && own_row
 }
 
 /// An RDP tab's "Resolution" menu, as the C# one: the active mode, "Match window", the
@@ -2287,13 +2313,18 @@ fn own_tab_entries<'a>(state: &TabMenuState) -> Vec<Element<'a, Message>> {
     } else {
         entry(fl!("ui-tab-menu-group-naming"), None)
     });
-    if let Some(folder) = state.folder {
+    own.push(checked_message_maybe(
+        fl!("ui-tab-menu-groups-own-row"),
+        state.own_row,
+        own_row_choice(state.grouped).map(Message::MenuChoice),
+    ));
+    // On a row of their own the folders fold by what is shown, never by hand, as the C#
+    // menu drops its fold entries then.
+    if let Some(folder) = state.folder
+        && !own_row_active(state.grouped, state.own_row)
+    {
         own.push(entry(
-            if folder.folded {
-                fl!("ui-tab-menu-expand-folder")
-            } else {
-                fl!("ui-tab-menu-collapse-folder")
-            },
+            tab_group_fold_entry(folder.tools, folder.folded),
             Some(AppMessage::TabMenu(TabMenuMessage::ToggleFolderFold(tab))),
         ));
         if folder.other_folders {
@@ -2396,7 +2427,7 @@ pub fn tab_menu_entries<'a>(state: &TabMenuState) -> Element<'a, Message> {
     // folder group only.
     if state.folder.is_some() {
         closing.push(entry(
-            fl!("ui-tab-menu-close-folder"),
+            tab_group_close_entry(state.folder.is_some_and(|folder| folder.tools)),
             close(TabGroup::Folder),
         ));
     }
@@ -3216,6 +3247,29 @@ mod tests {
             metadata: heimdall_core::metadata::ProfileMetadata::default(),
             tool,
         }
+    }
+
+    #[test]
+    fn the_own_row_choice_is_offered_only_while_the_tabs_are_gathered_by_folder() {
+        assert!(
+            matches!(
+                own_row_choice(true),
+                Some(AppMessage::TabMenu(TabMenuMessage::ToggleGroupsOnOwnRow))
+            ),
+            "enabled with the grouping on"
+        );
+        assert!(own_row_choice(false).is_none(), "greyed with it off");
+    }
+
+    #[test]
+    fn the_folders_are_on_their_own_row_only_when_chosen_and_the_tabs_are_gathered() {
+        assert!(own_row_active(true, true));
+        assert!(!own_row_active(true, false));
+        assert!(
+            !own_row_active(false, true),
+            "no effect while grouping is off"
+        );
+        assert!(!own_row_active(false, false));
     }
 
     #[test]

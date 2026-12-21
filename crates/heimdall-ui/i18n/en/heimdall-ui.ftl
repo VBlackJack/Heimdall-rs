@@ -2527,6 +2527,10 @@ ui-settings-show-properties-panel = Show properties panel
 ui-settings-show-properties-panel-hint = Docks a panel with the selected session's details under the tree. Also in the tree filter menu and on Ctrl+Shift+B.
 ui-settings-show-gateway-badge = Show gateway badge
 ui-settings-show-gateway-badge-hint = Shows on each session row the gateway it goes through. Also in the tree filter menu.
+ui-settings-compact-session-tree = Compact session tree
+ui-settings-compact-session-tree-hint = Tighter rows in the session tree, so more sessions fit on screen. Off by default.
+ui-settings-click-shows-open-tab = A click on an open session shows its tab
+ui-settings-click-shows-open-tab-hint = A single click on a session that already has a tab open brings that tab to the front. Double click and Enter still open a new tab. Off by default.
 ui-settings-prevent-sleep = Prevent system sleep during active sessions
 ui-settings-prevent-sleep-hint = Keeps Windows from sleeping while a session is connected; the screen may still turn off or lock.
 ui-settings-max-sessions = Warn above this many open sessions
@@ -6538,6 +6542,50 @@ ui-tab-folder-named = { $name } ({ $path })
 ui-tab-folder-chip-open = Tabs of folder { $folder }, expanded
 ui-tab-folder-chip-folded = Tabs of folder { $folder }, collapsed
 ui-tab-folder-chip-lone = Tabs of folder { $folder }, expanded; they are the only tabs open, so they cannot be folded away
+ui-tree-menu-move-up = Move up
+ui-tree-menu-move-down = Move down
+ui-menu-keys-move-up = Alt+Up
+ui-menu-keys-move-down = Alt+Down
+ui-tab-menu-groups-own-row = Show folders on their own row
+ui-tab-group-tools = Tools
+ui-tab-menu-collapse-tools = Collapse the tool tabs
+ui-tab-menu-expand-tools = Expand the tool tabs
+ui-tab-menu-close-tools = Close the tool tabs
+ui-tab-tools-chip-open = Tool tabs, expanded
+ui-tab-tools-chip-folded = Tool tabs, collapsed
+ui-tab-tools-chip-lone = Tool tabs, expanded; they are the only tabs open, so they cannot be folded away
+ui-tab-group-header-shown = { $count ->
+    [one] Folder { $folder }, { $count } tab, shown
+   *[other] Folder { $folder }, { $count } tabs, shown
+}
+ui-tab-group-header-hidden = { $count ->
+    [one] Folder { $folder }, { $count } tab, hidden; select to show it
+   *[other] Folder { $folder }, { $count } tabs, hidden; select to show them
+}
+ui-tab-group-header-hidden-failed = { $count ->
+    [one] Folder { $folder }, { $count } tab, hidden; it failed, select to show it
+   *[other] Folder { $folder }, { $count } tabs, hidden; at least one tab failed, select to show them
+}
+ui-tab-group-header-hidden-disconnected = { $count ->
+    [one] Folder { $folder }, { $count } tab, hidden; it is disconnected, select to show it
+   *[other] Folder { $folder }, { $count } tabs, hidden; at least one tab is disconnected, select to show them
+}
+ui-tab-tools-header-shown = { $count ->
+    [one] Tool tabs, { $count } tab, shown
+   *[other] Tool tabs, { $count } tabs, shown
+}
+ui-tab-tools-header-hidden = { $count ->
+    [one] Tool tabs, { $count } tab, hidden; select to show it
+   *[other] Tool tabs, { $count } tabs, hidden; select to show them
+}
+ui-tab-tools-header-hidden-failed = { $count ->
+    [one] Tool tabs, { $count } tab, hidden; it failed, select to show it
+   *[other] Tool tabs, { $count } tabs, hidden; at least one tab failed, select to show them
+}
+ui-tab-tools-header-hidden-disconnected = { $count ->
+    [one] Tool tabs, { $count } tab, hidden; it is disconnected, select to show it
+   *[other] Tool tabs, { $count } tabs, hidden; at least one tab is disconnected, select to show them
+}
 ui-tab-list-tooltip = All open tabs
 ui-tab-list-entry = { $name } - { $state }
 

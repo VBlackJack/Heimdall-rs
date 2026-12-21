@@ -251,7 +251,7 @@ pub use share::{ShareMessage, ShareStatus};
 pub use status::{
     ANNOUNCEMENTS_KEPT, Announced, Announcement, Notice, SessionState, SessionStatus,
 };
-pub use tab_menu::{TabFolderLabel, TabGroup, TabMenuMessage, folder_label};
+pub use tab_menu::{TabFolderLabel, TabGroup, TabGroupKey, TabMenuMessage, folder_label};
 pub use tool_entry::{ToolEntryEdit, ToolEntryForm};
 pub use tools::ToolsMessage;
 pub use tree::{GatewayBadge, ProfileCopy, ProfileKind, ProfileSummary, search_folded};
@@ -818,6 +818,14 @@ pub enum Message {
         /// Down, rather than up.
         down: bool,
     },
+    /// A folder moved one place up, or down, among its siblings, as the C# "Move up" and
+    /// "Move down" of a folder.
+    NudgeFolder {
+        /// The folder's path.
+        path: String,
+        /// Down, rather than up.
+        down: bool,
+    },
     /// A session of the restore dialog ticked or not; every one for `None`, its
     /// "Select all".
     RestoreChoose {
@@ -1252,6 +1260,7 @@ impl fmt::Debug for Message {
             Self::DropFolder { onto, .. } => write!(f, "DropFolder({onto:?})"),
             Self::UndoMove => f.write_str("UndoMove"),
             Self::NudgeProfile { id, down } => write!(f, "NudgeProfile({}, {down})", id.as_str()),
+            Self::NudgeFolder { path, down } => write!(f, "NudgeFolder({path}, {down})"),
             Self::RestoreChoose { index, chosen } => {
                 write!(f, "RestoreChoose({index:?}, {chosen})")
             }
@@ -3851,6 +3860,9 @@ pub struct App {
     /// The folder groups of the tab strip folded behind their chip, by lowercase folder path:
     /// a view state of this run, like the pin, as the C# `_collapsedTabGroups`.
     folded_tab_folders: std::collections::HashSet<String>,
+    /// What the folders on their own row remember of this run, as the C# does while the
+    /// folders are shown on a row of their own.
+    own_row_memory: tab_folders::OwnRowMemory,
     /// The tree's filters, beyond its search.
     tree_filter: TreeFilter,
     /// The tabs closed lately, to reopen: in memory alone, forgotten on lock and on quit.
@@ -4013,6 +4025,7 @@ impl App {
             desktop_sessions: session_events::DesktopSessions::default(),
             closed_folders: std::collections::HashSet::new(),
             folded_tab_folders: std::collections::HashSet::new(),
+            own_row_memory: tab_folders::OwnRowMemory::default(),
             tree_filter: TreeFilter::default(),
             recently_closed: RecentlyClosed::default(),
         };
@@ -4405,6 +4418,10 @@ impl App {
             }
             Message::NudgeProfile { id, down } => {
                 self.nudge_profile(&id, down);
+                Vec::new()
+            }
+            Message::NudgeFolder { path, down } => {
+                Self::nudge_folder(&path, down);
                 Vec::new()
             }
             Message::RestoreChoose { index, chosen } => {
