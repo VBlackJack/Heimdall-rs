@@ -2109,6 +2109,8 @@ ui-error-too-many-auth-agent = { $count ->
    *[other] Too many authentication failures: { $count } SSH agent keys were offered and refused, each counting against the server's limit (MaxAuthTries). Give the session its own key file, or raise MaxAuthTries on the server.
 }
 ui-error-too-many-auth-at-gateway = At a gateway on the way: { $reason }
+ui-error-agent-key-not-loaded = The SSH agent key { $fingerprint } is not loaded in any agent. This session uses only that key, so no other agent key was tried. Load it in the agent, then connect again.
+ui-error-agent-key-not-loaded-at-gateway = At a gateway on the way: { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
 ui-address-test-button = Test address

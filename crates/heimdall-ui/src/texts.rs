@@ -446,6 +446,20 @@ pub fn error(error: &UiError) -> String {
                 said
             }
         }
+        UiError::AgentKeyNotLoaded {
+            fingerprint,
+            gateway,
+        } => {
+            let said = fl!(
+                "ui-error-agent-key-not-loaded",
+                fingerprint = server_text(fingerprint)
+            );
+            if *gateway {
+                fl!("ui-error-agent-key-not-loaded-at-gateway", reason = said)
+            } else {
+                said
+            }
+        }
         UiError::ConnectionLost => fl!("ui-error-connection-lost"),
         UiError::Cancelled => fl!("ui-error-cancelled"),
         UiError::CertificateRefused => fl!("ui-rdp-certificate-refused"),
@@ -1130,6 +1144,27 @@ mod tests {
         );
         assert!(gateway.contains("2 SSH agent keys"), "{gateway}");
         assert!(said(0, true).starts_with("At a gateway on the way: "));
+    }
+
+    #[test]
+    fn a_chosen_agent_key_that_is_not_loaded_is_named_by_its_fingerprint_and_where() {
+        let fingerprint = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+        let said = |gateway| {
+            error(&UiError::AgentKeyNotLoaded {
+                fingerprint: fingerprint.to_owned(),
+                gateway,
+            })
+        };
+        let own = said(false);
+        assert!(own.contains(fingerprint), "{own}");
+        assert!(own.contains("only that key"), "{own}");
+        assert!(!own.starts_with("At a gateway"), "{own}");
+        let gateway = said(true);
+        assert!(
+            gateway.starts_with("At a gateway on the way: The SSH agent key"),
+            "{gateway}"
+        );
+        assert!(gateway.contains(fingerprint), "{gateway}");
     }
 
     #[test]

@@ -1934,6 +1934,8 @@ ui-error-too-many-auth-agent = { $count ->
    *[other] Trop d'échecs d'authentification : { $count } clés d'agent SSH ont été présentées et refusées, chacune comptant dans la limite du serveur (MaxAuthTries). Donnez à la session son propre fichier de clé, ou augmentez MaxAuthTries sur le serveur.
 }
 ui-error-too-many-auth-at-gateway = Sur une passerelle du chemin : { $reason }
+ui-error-agent-key-not-loaded = La clé d'agent SSH { $fingerprint } n'est chargée dans aucun agent. Cette session n'utilise que cette clé : aucune autre clé d'agent n'a été essayée. Chargez-la dans l'agent, puis reconnectez-vous.
+ui-error-agent-key-not-loaded-at-gateway = Sur une passerelle du chemin : { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
 ui-address-test-button = Tester l'adresse
