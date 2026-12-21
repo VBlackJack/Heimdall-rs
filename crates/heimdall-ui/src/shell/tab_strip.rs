@@ -39,10 +39,13 @@ use crate::i18n::fl;
 use crate::icons::{self, Icon, Tint};
 use crate::styles;
 use crate::texts;
+use crate::texts::{TabChipState, TabHeaderGroup, TabHeaderMark};
 use crate::tokens::{font_size, radius, spacing};
 use crate::tree_view::{self, TabListItem, TreeMenu};
 use heimdall_app::tab_group_labels::group_key;
-use heimdall_app::{TabFolderLabel, TabMenuMessage, folder_label};
+use heimdall_app::{
+    TabFolderLabel, TabGroupAttention, TabGroupHeader, TabGroupKey, TabMenuMessage, folder_label,
+};
 
 /// Room around the tab strip, as the C#'s: none below, where the tabs meet the session.
 const TAB_STRIP_PADDING: iced::Padding = iced::Padding {
@@ -51,6 +54,56 @@ const TAB_STRIP_PADDING: iced::Padding = iced::Padding {
     bottom: 0.0,
     left: 8.0,
 };
+
+/// Room around the tab strip under the row of folders, as the C# `SessionTabStripPaddingUnderGroupRow`:
+/// the row has the room above already.
+const TAB_STRIP_PADDING_UNDER_ROW: iced::Padding = iced::Padding {
+    top: 2.0,
+    right: 8.0,
+    bottom: 0.0,
+    left: 8.0,
+};
+
+/// Room around the row of folders, as the C# `SessionTabGroupRowPadding`.
+const TAB_GROUP_ROW_PADDING: iced::Padding = iced::Padding {
+    top: 4.0,
+    right: 8.0,
+    bottom: 0.0,
+    left: 8.0,
+};
+
+/// Room between the headers of the row of folders, across and down, as the C#
+/// `SessionTabGroupHeaderMargin` (`0,0,6,4`).
+const TAB_GROUP_HEADER_GAP: [f32; 2] = [6.0, 4.0];
+
+/// Room round a header's content, as the C# `SessionTabGroupHeaderPadding`.
+const TAB_GROUP_HEADER_PADDING: [f32; 2] = [2.0, 8.0];
+
+/// Least height of a header, as the C# `SessionTabPointerTargetSize`.
+const TAB_GROUP_HEADER_MIN_HEIGHT: f32 = 24.0;
+
+/// Side of the dot before a header's label, as the C# `SessionTabGroupDotSize`.
+const TAB_GROUP_DOT_SIDE: f32 = 8.0;
+
+/// Width of the outline of that dot on the shown header, as the C#
+/// `SessionTabGroupDotOutlineThickness`.
+const TAB_GROUP_DOT_OUTLINE: f32 = 1.0;
+
+/// What follows the parents of a folder in a header, as the C# `SessionTabGroupPrefixSeparator`.
+const TAB_GROUP_PREFIX_SEPARATOR: &str = " / ";
+
+/// Room between a header's dot and its text, as the C# `SessionTabGroupHeaderDotMargin`.
+const TAB_GROUP_DOT_GAP: f32 = 5.0;
+
+/// Room before a header's count and marks, as the C# `SessionTabGroupHeaderCountMargin`.
+const TAB_GROUP_COUNT_GAP: f32 = 6.0;
+
+/// Widest a header's label grows before it ends with an ellipsis, as the C#
+/// `SessionTabGroupLabelMaxWidth`.
+const TAB_GROUP_LABEL_MAX_WIDTH: f32 = 120.0;
+
+/// Widest the parents before a header's label grow, as the C# `SessionTabGroupPrefixMaxWidth`.
+const TAB_GROUP_PREFIX_MAX_WIDTH: f32 = 140.0;
 
 /// Room around a tab's heading, as the C# tab header's `10,6`.
 const TAB_HEADING_PADDING: [f32; 2] = [6.0, 10.0];
@@ -126,6 +179,39 @@ fn state_mark(state: SessionState) -> Option<StateMark> {
         SessionState::Connecting | SessionState::Reconnecting => Some(StateMark::Pulse),
         SessionState::Ended => Some(StateMark::Ring),
         SessionState::Failed => Some(StateMark::Warning),
+    }
+}
+
+/// The room round the strip: less above it with the row of folders over it, which has the
+/// room already.
+fn strip_padding(under_row: bool) -> iced::Padding {
+    if under_row {
+        TAB_STRIP_PADDING_UNDER_ROW
+    } else {
+        TAB_STRIP_PADDING
+    }
+}
+
+/// How a group's chip stands: its tabs folded behind it, open, or open because a click could
+/// not fold them (they are the only tabs reachable), which the chip says as the C# one does.
+fn chip_state(shut: bool, can_fold: bool) -> TabChipState {
+    if shut {
+        TabChipState::Folded
+    } else if can_fold {
+        TabChipState::Open
+    } else {
+        TabChipState::Lone
+    }
+}
+
+/// What a header's tooltip says of its group: shown, or hidden with the worst state among its
+/// tabs.
+fn header_mark(shown: bool, attention: TabGroupAttention) -> TabHeaderMark {
+    match (shown, attention) {
+        (true, _) => TabHeaderMark::Shown,
+        (false, TabGroupAttention::Failed) => TabHeaderMark::HiddenFailed,
+        (false, TabGroupAttention::Disconnected) => TabHeaderMark::HiddenDisconnected,
+        (false, TabGroupAttention::None) => TabHeaderMark::Hidden,
     }
 }
 
@@ -418,11 +504,12 @@ impl Shell {
                         None => name,
                     },
                     // As the C# list: what the chip shows, parents included.
-                    folder: self.app.tab_folder(tab).map(|folder| {
-                        labels.get(&group_key(&folder)).map_or_else(
+                    folder: self.app.tab_group_of(tab).map(|group| match group {
+                        TabGroupKey::Folder(folder) => labels.get(&group_key(&folder)).map_or_else(
                             || folder_label(&folder).to_owned(),
                             |label| label.label.text(),
-                        )
+                        ),
+                        TabGroupKey::Tools => texts::tab_group_tools_name(),
                     }),
                     active: shown == Some(tab.id),
                 }
@@ -431,29 +518,41 @@ impl Shell {
         (!items.is_empty()).then(|| tree_view::tab_list_entries(items))
     }
 
-    /// The chip heading a folder's tabs while they are gathered by folder, as the C# group
-    /// chip carrying the folder's name and a chevron: a click folds the tabs of the folder
+    /// The chip heading a group's tabs while they are gathered by folder, as the C# group
+    /// chip carrying the folder's name and a chevron: a click folds the tabs of the group
     /// into the chip alone, or unfolds them. Its tooltip names the folder by its full path and
-    /// the state, because two folders of one name in different branches would read the same.
+    /// the state, because two folders of one name in different branches would read the same;
+    /// the tool tabs' says so in words of their own.
     fn folder_chip(
         &self,
         head: &Tab,
-        folder: &str,
+        group: &TabGroupKey,
         label: Option<&TabFolderLabel>,
     ) -> Element<'static, Message> {
         let shut = self.app.folder_folded(head);
-        // The folder as the tooltip reads it: its path, a name of its own first when it has
-        // one, as the C# `FolderTextOf`.
-        let named = folder_text(folder, label);
-        let words = if shut {
-            fl!("ui-tab-folder-chip-folded", folder = named.as_str())
-        } else if self.app.can_fold_folder(head.id) {
-            fl!("ui-tab-folder-chip-open", folder = named.as_str())
-        } else {
-            // A click leaves it open: say why, as the C# chip does.
-            fl!("ui-tab-folder-chip-lone", folder = named.as_str())
+        let state = chip_state(shut, self.app.can_fold_folder(head.id));
+        let (words, shown) = match group {
+            TabGroupKey::Tools => (
+                texts::tab_tools_chip_text(state),
+                texts::tab_group_tools_name(),
+            ),
+            TabGroupKey::Folder(folder) => {
+                // The folder as the tooltip reads it: its path, a name of its own first when
+                // it has one, as the C# `FolderTextOf`.
+                let named = folder_text(folder, label);
+                let words = match state {
+                    TabChipState::Folded => {
+                        fl!("ui-tab-folder-chip-folded", folder = named.as_str())
+                    }
+                    TabChipState::Open => fl!("ui-tab-folder-chip-open", folder = named.as_str()),
+                    TabChipState::Lone => fl!("ui-tab-folder-chip-lone", folder = named.as_str()),
+                };
+                (
+                    words,
+                    label.map_or_else(|| folder_label(folder).to_owned(), |l| l.label.text()),
+                )
+            }
         };
-        let shown = label.map_or_else(|| folder_label(folder).to_owned(), |l| l.label.text());
         let chip = container(
             row![
                 icons::icon(
@@ -477,6 +576,140 @@ impl Shell {
                 .interaction(mouse::Interaction::Pointer)
                 .on_press(Message::App(AppMessage::TabMenu(
                     TabMenuMessage::ToggleFolderFold(head.id),
+                ))),
+            text(words).size(font_size::CAPTION),
+            tooltip::Position::Bottom,
+        )
+        .padding(styles::TOOLTIP_PADDING)
+        .style(styles::tooltip)
+        .into()
+    }
+
+    /// The row of folders above the strip while they are on a row of their own, as the C#
+    /// `Mw_SessionTabGroupRow`: one header per group in the strip's order, wrapping onto
+    /// further lines; `None` with no group on the strip, or off the mode.
+    fn tab_group_row(&self) -> Option<Element<'_, Message>> {
+        let headers = self.app.tab_group_headers();
+        if headers.is_empty() {
+            return None;
+        }
+        let labels = self.app.tab_folder_labels();
+        let row = headers
+            .iter()
+            .map(|header| self.tab_group_header(header, &labels))
+            .fold(
+                row![].spacing(TAB_GROUP_HEADER_GAP[0]),
+                iced::widget::Row::push,
+            )
+            .wrap()
+            .vertical_spacing(TAB_GROUP_HEADER_GAP[1]);
+        Some(
+            container(row)
+                .padding(TAB_GROUP_ROW_PADDING)
+                .width(Length::Fill)
+                .into(),
+        )
+    }
+
+    /// One header of the row of folders: the folder's colour as a dot, its label, how many tabs
+    /// it holds, and while hidden the worst state among them; a click shows it. The tooltip is
+    /// what a screen reader reads.
+    fn tab_group_header(
+        &self,
+        header: &TabGroupHeader,
+        labels: &std::collections::HashMap<String, TabFolderLabel>,
+    ) -> Element<'static, Message> {
+        let shown = header.shown;
+        let mut colour = None;
+        let mut prefix = String::new();
+        let name;
+        let folder_words;
+        let group = match &header.group {
+            TabGroupKey::Tools => {
+                name = texts::tab_group_tools_name();
+                TabHeaderGroup::Tools
+            }
+            TabGroupKey::Folder(path) => {
+                let label = labels.get(&group_key(path));
+                (prefix, name) = label.map_or_else(
+                    || (String::new(), folder_label(path).to_owned()),
+                    |label| (label.label.prefix.clone(), label.label.label.clone()),
+                );
+                colour = self.app.folder_color(path).map(|color| {
+                    let (red, green, blue) = color.rgb();
+                    Color::from_rgb8(red, green, blue)
+                });
+                // The folder as a screen reader has it: its path, a name of its own first.
+                folder_words = folder_text(path, label);
+                TabHeaderGroup::Folder(folder_words.as_str())
+            }
+        };
+        let words = texts::tab_group_header_tooltip(
+            group,
+            header_mark(shown, header.attention),
+            header.count,
+        );
+        let dot = container(iced::widget::space())
+            .width(TAB_GROUP_DOT_SIDE)
+            .height(TAB_GROUP_DOT_SIDE)
+            .style(styles::tab_group_dot(
+                colour,
+                shown,
+                (TAB_GROUP_DOT_SIDE, TAB_GROUP_DOT_OUTLINE),
+            ));
+        let mut label = row![].align_y(iced::Alignment::Center);
+        if !prefix.is_empty() {
+            label = label.push(
+                crate::ellipsis::text(format!("{prefix}{TAB_GROUP_PREFIX_SEPARATOR}"))
+                    .size(font_size::SMALL_CAPTION)
+                    .style(styles::tab_group_header_text(shown))
+                    .max_width(TAB_GROUP_PREFIX_MAX_WIDTH),
+            );
+        }
+        label = label.push(
+            crate::ellipsis::text(name)
+                .size(font_size::SMALL_CAPTION)
+                .font(if shown {
+                    styles::SEMIBOLD
+                } else {
+                    iced::Font::DEFAULT
+                })
+                .style(styles::tab_group_header_text(shown))
+                .max_width(TAB_GROUP_LABEL_MAX_WIDTH),
+        );
+        let mut counted = row![
+            text(header.count.to_string())
+                .size(font_size::SMALL_CAPTION)
+                .style(styles::tab_group_header_text(shown))
+        ]
+        .spacing(TAB_GROUP_COUNT_GAP)
+        .align_y(iced::Alignment::Center);
+        // A hidden group the strip cannot show: the same two marks as a tab's, the failure
+        // winning over the dropped session.
+        match header.attention {
+            TabGroupAttention::Failed => {
+                counted = counted.push(self.state_mark_view(StateMark::Warning));
+            }
+            TabGroupAttention::Disconnected => {
+                counted = counted.push(self.state_mark_view(StateMark::Ring));
+            }
+            TabGroupAttention::None => {}
+        }
+        let content = row![
+            row![dot, label]
+                .spacing(TAB_GROUP_DOT_GAP)
+                .align_y(iced::Alignment::Center),
+            counted
+        ]
+        .spacing(TAB_GROUP_COUNT_GAP)
+        .align_y(iced::Alignment::Center);
+        styles::tip(
+            button(content)
+                .padding(TAB_GROUP_HEADER_PADDING)
+                .height(TAB_GROUP_HEADER_MIN_HEIGHT)
+                .style(styles::tab_group_header(shown))
+                .on_press(Message::App(AppMessage::TabMenu(
+                    TabMenuMessage::ShowGroup(header.key.clone()),
                 ))),
             text(words).size(font_size::CAPTION),
             tooltip::Position::Bottom,
@@ -554,12 +787,46 @@ impl Shell {
         self.tab_title(tab, active).push(transcript_mark(tab))
     }
 
+    /// The close button inside a tab, at its right, as the C# tab's: a circled cross, faded
+    /// but on the tab selected or pointed at. It takes the press, which selecting the tab then
+    /// does not see.
+    fn tab_close_button(&self, tab: &Tab, active: bool) -> Element<'static, Message> {
+        let quiet = !active && self.tab_hover != Some(tab.id);
+        // Naming the tab it closes, as the C# button's accessible name, in a tooltip.
+        container(
+            styles::tip(
+                button(center(icons::faded(
+                    Icon::Close,
+                    Tint::Text,
+                    font_size::SMALL_CAPTION,
+                    if quiet {
+                        styles::CLOSE_REST_OPACITY
+                    } else {
+                        1.0
+                    },
+                )))
+                .width(TAB_CLOSE_SIDE)
+                .height(TAB_CLOSE_SIDE)
+                .padding(0.0)
+                .style(styles::close_mark(quiet))
+                .on_press(Message::App(AppMessage::RequestCloseTab(tab.id))),
+                text(close_label(&Self::tab_name(tab))).size(font_size::CAPTION),
+                tooltip::Position::Bottom,
+            )
+            .padding(styles::TOOLTIP_PADDING)
+            .style(styles::tooltip),
+        )
+        .id(tab_close_id(tab.id))
+        .into()
+    }
+
     /// The tabs' strip, as the C# one: on one row that scrolls sideways once the tabs pass
     /// its width, the tab shown kept in view.
     pub(super) fn tab_bar(&self) -> Element<'_, Message> {
+        let group_row = self.tab_group_row();
         let mut strip = row![]
             .spacing(TAB_GAP)
-            .padding(TAB_STRIP_PADDING)
+            .padding(strip_padding(group_row.is_some()))
             .align_y(iced::Alignment::Center);
         let mut tabs = row![].spacing(TAB_GAP).align_y(iced::Alignment::Center);
         // The sidebar hidden, a way to show it again, as the C# button where it was.
@@ -584,13 +851,19 @@ impl Shell {
         let labels = self.app.tab_folder_labels();
         for tab in self.app.strip() {
             let active = shown == Some(tab.id);
-            // A chip before the first tab of each folder, once the tabs are gathered.
-            let tab_folder = self.app.tab_folder(tab);
-            let key = tab_folder.as_ref().map(|name| name.to_lowercase());
+            // A chip before the first tab of each group, once the tabs are gathered; none on
+            // the row of folders, whose headers stand for the chips.
+            let group = self.app.tab_group_of(tab);
+            let key = group.as_ref().map(TabGroupKey::key);
             if key != folder
-                && let Some(name) = &tab_folder
+                && group_row.is_none()
+                && let Some(group) = &group
             {
-                tabs = tabs.push(self.folder_chip(tab, name, labels.get(&group_key(name))));
+                let label = match group {
+                    TabGroupKey::Folder(name) => labels.get(&group_key(name)),
+                    TabGroupKey::Tools => None,
+                };
+                tabs = tabs.push(self.folder_chip(tab, group, label));
             }
             folder = key;
             // The tabs of a folded folder leave the strip, the chip standing for them.
@@ -600,35 +873,7 @@ impl Shell {
             for mark in self.tab_marks(tab) {
                 tabs = tabs.push(mark);
             }
-            // The close button inside the tab, at its right, as the C# tab's: a circled cross,
-            // faded but on the tab selected or pointed at. It takes the press, which selecting
-            // the tab then does not see.
-            let quiet = !active && self.tab_hover != Some(tab.id);
-            // Naming the tab it closes, as the C# button's accessible name, in a tooltip.
-            let close = container(
-                styles::tip(
-                    button(center(icons::faded(
-                        Icon::Close,
-                        Tint::Text,
-                        font_size::SMALL_CAPTION,
-                        if quiet {
-                            styles::CLOSE_REST_OPACITY
-                        } else {
-                            1.0
-                        },
-                    )))
-                    .width(TAB_CLOSE_SIDE)
-                    .height(TAB_CLOSE_SIDE)
-                    .padding(0.0)
-                    .style(styles::close_mark(quiet))
-                    .on_press(Message::App(AppMessage::RequestCloseTab(tab.id))),
-                    text(close_label(&Self::tab_name(tab))).size(font_size::CAPTION),
-                    tooltip::Position::Bottom,
-                )
-                .padding(styles::TOOLTIP_PADDING)
-                .style(styles::tooltip),
-            )
-            .id(tab_close_id(tab.id));
+            let close = self.tab_close_button(tab, active);
             let label = self.tab_heading(tab, active).push(close);
             tabs = tabs.push(self.tab_button(tab.id, label, active));
         }
@@ -657,7 +902,10 @@ impl Shell {
                 .style(styles::tooltip),
             );
         }
-        strip.into()
+        match group_row {
+            Some(group_row) => column![group_row, strip].into(),
+            None => strip.into(),
+        }
     }
 }
 
@@ -815,9 +1063,11 @@ mod tests {
     use heimdall_core::profile::ProfileId;
 
     use super::{
-        PULSE_FAINTEST, PULSE_FRAME, PULSE_HALF, Pulse, StateMark, close_label, state_mark,
-        state_words, tooltip_lines,
+        PULSE_FAINTEST, PULSE_FRAME, PULSE_HALF, Pulse, StateMark, chip_state, close_label,
+        header_mark, state_mark, state_words, strip_padding, tooltip_lines,
     };
+    use crate::texts::{TabChipState, TabHeaderMark};
+    use heimdall_app::TabGroupAttention;
 
     fn summary(
         kind: ProfileKind,
@@ -841,6 +1091,53 @@ mod tests {
 
     fn opaque(pulse: &Pulse) -> bool {
         (pulse.opacity() - 1.0).abs() < 1e-3
+    }
+
+    #[test]
+    fn a_header_marks_the_worst_state_only_while_its_folder_is_hidden() {
+        let all = [
+            TabGroupAttention::None,
+            TabGroupAttention::Disconnected,
+            TabGroupAttention::Failed,
+        ];
+        for attention in all {
+            assert_eq!(
+                header_mark(true, attention),
+                TabHeaderMark::Shown,
+                "a folder shown has no mark, whatever its tabs"
+            );
+        }
+        assert_eq!(header_mark(false, all[0]), TabHeaderMark::Hidden);
+        assert_eq!(
+            header_mark(false, all[1]),
+            TabHeaderMark::HiddenDisconnected
+        );
+        assert_eq!(header_mark(false, all[2]), TabHeaderMark::HiddenFailed);
+        assert!(
+            TabGroupAttention::Failed > TabGroupAttention::Disconnected,
+            "the failure wins"
+        );
+    }
+
+    #[test]
+    fn the_strip_has_less_room_above_it_under_the_row_of_folders() {
+        let alone = strip_padding(false);
+        let under = strip_padding(true);
+        assert!(under.top < alone.top, "the row has the room above");
+        assert_eq!((under.top, under.bottom), (2.0, 0.0), "as the C# 8,2,8,0");
+        assert_eq!(
+            (under.left, under.right),
+            (alone.left, alone.right),
+            "the sides do not change"
+        );
+    }
+
+    #[test]
+    fn a_chip_is_folded_open_or_open_because_it_cannot_fold() {
+        assert_eq!(chip_state(true, true), TabChipState::Folded);
+        assert_eq!(chip_state(true, false), TabChipState::Folded);
+        assert_eq!(chip_state(false, true), TabChipState::Open);
+        assert_eq!(chip_state(false, false), TabChipState::Lone);
     }
 
     #[test]

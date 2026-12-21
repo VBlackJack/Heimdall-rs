@@ -251,7 +251,10 @@ pub use share::{ShareMessage, ShareStatus};
 pub use status::{
     ANNOUNCEMENTS_KEPT, Announced, Announcement, Notice, SessionState, SessionStatus,
 };
-pub use tab_menu::{TabFolderLabel, TabGroup, TabGroupKey, TabMenuMessage, folder_label};
+pub use tab_menu::{
+    TabFolderLabel, TabGroup, TabGroupAttention, TabGroupHeader, TabGroupKey, TabMenuMessage,
+    folder_label,
+};
 pub use tool_entry::{ToolEntryEdit, ToolEntryForm};
 pub use tools::ToolsMessage;
 pub use tree::{GatewayBadge, ProfileCopy, ProfileKind, ProfileSummary, search_folded};
@@ -2501,6 +2504,8 @@ pub struct Tab {
     tool_unsaved: Option<String>,
     /// For a tool's tab, what it opened on: the host or the argument it was given.
     tool_context: crate::tools::ToolContext,
+    /// For a tool's tab opened from a saved tool entry, the entry: its folder is the tab's.
+    tool_entry: Option<ProfileId>,
     /// Whether the tunnels panel was opened or closed while this tab was shown, as the C#
     /// `TunnelsPanelManualOverride`: it wins over its profile's choice.
     pub(crate) tunnels_panel: Option<bool>,
@@ -2704,6 +2709,7 @@ impl Tab {
             reopen: reconnect::Reopen::of(&profile),
             tool_unsaved: None,
             tool_context: crate::tools::ToolContext::default(),
+            tool_entry: None,
             post_connect: None,
             macro_recording: None,
             macro_playing: None,

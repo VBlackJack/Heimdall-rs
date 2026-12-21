@@ -8978,10 +8978,10 @@ impl Shell {
             can_reopen: self.app.can_reopen(tab),
             editable: profile.as_ref().is_some_and(|p| self.app.can_edit(&p.id)),
             profile,
-            folder: self.app.tab_folder(tab).map(|_| FolderEntries {
+            folder: self.app.tab_group_of(tab).map(|group| FolderEntries {
                 folded: self.app.folder_folded(tab),
                 other_folders: self.app.has_other_folder(id),
-                tools: false,
+                tools: matches!(group, heimdall_app::TabGroupKey::Tools),
             }),
             others: !self.app.tab_group(id, TabGroup::Others).is_empty(),
             right: !self.app.tab_group(id, TabGroup::Right).is_empty(),

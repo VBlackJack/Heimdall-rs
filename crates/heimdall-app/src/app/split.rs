@@ -494,7 +494,7 @@ impl App {
             .collect();
         // Gathered by folder when the user asked for it, as the C# `OrderForStrip`.
         if self.settings.group_tabs_by_folder {
-            super::tab_menu::gather_by_folder(tabs, |tab| tab.pinned, |tab| self.tab_folder(tab))
+            super::tab_menu::gather_by_folder(tabs, |tab| tab.pinned, |tab| self.tab_group_key(tab))
         } else {
             tabs
         }

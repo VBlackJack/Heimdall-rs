@@ -139,6 +139,13 @@ impl App {
             .and_then(checked_host)
             .map_or_else(ToolContext::default, |host| ToolContext::on_host(&host));
         context.port = entry.port.filter(|_| context.host.is_some());
-        self.open_tool(tool, entry.name, context)
+        let effects = self.open_tool(tool, entry.name, context);
+        // The tab shown is the entry's: it is grouped under the entry's folder.
+        if let Some(tab) = self.shown_tab().map(|tab| tab.id)
+            && let Some(tab) = self.tab_mut(tab).filter(|tab| tab.tool() == Some(tool))
+        {
+            tab.tool_entry = Some(entry.id);
+        }
+        effects
     }
 }
