@@ -1,0 +1,439 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+//! Every section that applies to a host is applied to it, as OpenSSH does: the lines before
+//! the first `Host`, `Host *`, wildcard sections, and the ones after an included file. The
+//! cases of the C# `OpenSshConfigFirstMatchTests`, `OpenSshConfigProxySlotTests`,
+//! `OpenSshConfigRemoteForwardConsentTests` and the hop cases of
+//! `OpenSshConfigParserFidelityTests`, then the patterns the C# does not merge.
+
+use std::sync::Arc;
+
+use heimdall_core::import::openssh::{
+    Candidate, Code, Diagnostic, Item, Level, Parsed, parse, parse_lines,
+};
+
+fn read(text: &str) -> Parsed {
+    parse(text, None)
+}
+
+fn host<'a>(parsed: &'a Parsed, alias: &str) -> &'a Candidate {
+    parsed
+        .candidates
+        .iter()
+        .find(|candidate| candidate.alias == alias)
+        .unwrap_or_else(|| panic!("{alias} in {:?}", parsed.candidates))
+}
+
+fn said(parsed: &Parsed, code: Code) -> Vec<&Diagnostic> {
+    parsed
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == code)
+        .collect()
+}
+
+fn account(candidate: &Candidate) -> (Option<&str>, u16) {
+    (candidate.user.as_deref(), candidate.port)
+}
+
+#[test]
+fn the_block_of_a_host_before_host_star_wins() {
+    let parsed = read(
+        "Host app\n  User alice\n  Port 2200\nHost *\n  User bob\n  Port 2300\n  HostName h.lab\n",
+    );
+    assert_eq!(account(host(&parsed, "app")), (Some("alice"), 2200));
+    assert_eq!(host(&parsed, "app").host_name, "h.lab", "only there");
+}
+
+#[test]
+fn host_star_before_the_block_of_a_host_wins() {
+    let parsed = read(
+        "Host *\n  User bob\n  Port 2300\nHost app\n  User alice\n  Port 2200\n  HostName 10.0.0.1\n",
+    );
+    assert_eq!(account(host(&parsed, "app")), (Some("bob"), 2300));
+    assert_eq!(host(&parsed, "app").host_name, "10.0.0.1");
+    assert!(said(&parsed, Code::WildcardAliasIgnored).is_empty());
+}
+
+#[test]
+fn the_lines_before_the_first_host_apply_to_every_host() {
+    let parsed = read(
+        "User carol\nPort 2022\nHost app\n  User alice\n  HostName 10.0.0.1\nHost db\n  HostName 10.0.0.2\n",
+    );
+    assert_eq!(account(host(&parsed, "app")), (Some("carol"), 2022));
+    assert_eq!(account(host(&parsed, "db")), (Some("carol"), 2022));
+    assert!(said(&parsed, Code::UnknownDirectiveIgnored).is_empty());
+}
+
+#[test]
+fn the_lines_after_an_included_file_apply_to_every_host_at_their_rank() {
+    let line = |line, text: &str| Item::Line {
+        file: None,
+        line,
+        text: text.to_owned(),
+    };
+    let parsed = parse_lines(
+        [
+            line(1, "Host app"),
+            line(2, "  HostName 10.0.0.1"),
+            line(3, "  Port 2200"),
+            Item::ScopeEnd,
+            line(4, "User carol"),
+            line(5, "Port 2300"),
+        ],
+        None,
+    );
+    assert_eq!(account(host(&parsed, "app")), (Some("carol"), 2200));
+}
+
+#[test]
+fn an_included_file_ranks_where_it_is_included() {
+    let root: Option<Arc<str>> = None;
+    let included: Arc<str> = Arc::from("inc.conf");
+    let at = |file: Option<Arc<str>>, line, text: &str| Item::Line {
+        file,
+        line,
+        text: text.to_owned(),
+    };
+    let parsed = parse_lines(
+        [
+            at(Some(included.clone()), 1, "User early"),
+            at(Some(included.clone()), 2, "Host app"),
+            at(Some(included.clone()), 3, "  RemoteForward 9000 5432"),
+            at(Some(included.clone()), 4, "  Port 2001"),
+            Item::ScopeEnd,
+            at(root.clone(), 2, "User late"),
+            at(root.clone(), 3, "Port 2002"),
+        ],
+        None,
+    );
+    assert_eq!(account(host(&parsed, "app")), (Some("early"), 2001));
+    let consent = said(&parsed, Code::RemoteForwardNeedsConsent);
+    assert_eq!(consent[0].file.as_deref(), Some("inc.conf"));
+    assert_eq!(consent[0].line, 3);
+}
+
+#[test]
+fn local_forwards_accumulate_across_sections_in_file_order() {
+    let parsed = read(
+        "Host app\n  LocalForward 8080 localhost:80\nHost *\n  LocalForward 8443 localhost:443\n",
+    );
+    assert_eq!(
+        host(&parsed, "app").local_forwards,
+        ["8080 localhost:80", "8443 localhost:443"]
+    );
+}
+
+#[test]
+fn a_wildcard_section_applies_to_the_hosts_it_matches_only() {
+    let parsed = read(
+        "Host web1\n  HostName 10.0.0.1\nHost db1\n  HostName 10.0.0.2\nHost web?\n  User www\n  DynamicForward 1080\nHost d*\n  Port 2200\n",
+    );
+    let web = host(&parsed, "web1");
+    assert_eq!(account(web), (Some("www"), 22));
+    assert_eq!(web.dynamic_forward, Some(1080));
+    let db = host(&parsed, "db1");
+    assert_eq!(account(db), (None, 2200));
+    assert_eq!(db.dynamic_forward, None);
+}
+
+#[test]
+fn a_question_mark_is_exactly_one_character() {
+    let parsed = read("Host web web1 web12\nHost web?\n  User www\n");
+    assert_eq!(host(&parsed, "web").user, None);
+    assert_eq!(host(&parsed, "web1").user.as_deref(), Some("www"));
+    assert_eq!(host(&parsed, "web12").user, None);
+}
+
+#[test]
+fn a_negated_pattern_takes_the_whole_line_out() {
+    let parsed =
+        read("Host app.corp bastion.corp app other\nHost !bastion.corp *.corp app\n  User staff\n");
+    assert_eq!(host(&parsed, "app.corp").user.as_deref(), Some("staff"));
+    assert_eq!(host(&parsed, "app").user.as_deref(), Some("staff"));
+    assert_eq!(host(&parsed, "bastion.corp").user, None, "negated first");
+    assert_eq!(host(&parsed, "other").user, None, "no pattern matches");
+}
+
+#[test]
+fn a_section_that_does_not_apply_leaks_nothing() {
+    let parsed = read(
+        "Host app\n  HostName app.lab\nHost *.corp\n  User a\n  Port 1\n  ProxyJump gw\n  LocalForward 8080 x.lab:80\n  DynamicForward 1080\nHost * !app\n  User b\n  IdentityFile /k\n  RemoteForward 9000 5432\n",
+    );
+    let app = host(&parsed, "app");
+    assert_eq!(account(app), (None, 22));
+    assert_eq!(app.identity_file, None);
+    assert!(app.proxy_jump.is_empty());
+    assert!(app.local_forwards.is_empty());
+    assert_eq!(app.dynamic_forward, None);
+    assert_eq!(app.remote_forward, None);
+    assert!(said(&parsed, Code::RemoteForwardNeedsConsent).is_empty());
+}
+
+#[test]
+fn a_pattern_is_compared_with_its_case_as_openssh_does() {
+    let parsed = read("Host App\n  HostName 10.0.0.1\nHost app*\n  User lower\n");
+    assert_eq!(host(&parsed, "App").user, None);
+}
+
+#[test]
+fn a_pattern_is_said_ignored_only_when_it_reaches_no_host() {
+    let parsed = read("Host app\nHost a* *.corp !old\n  User x\n");
+    assert_eq!(parsed.candidates.len(), 1);
+    let patterns: Vec<(Level, usize, &str)> = said(&parsed, Code::WildcardAliasIgnored)
+        .iter()
+        .map(|d| (d.level, d.line, d.context.as_deref().unwrap_or_default()))
+        .collect();
+    assert_eq!(patterns, [(Level::Warning, 2, "*.corp")]);
+}
+
+#[test]
+fn a_pattern_that_reaches_only_a_jump_host_is_not_ignored() {
+    let parsed = read("Host app\n  ProxyJump gw.corp\nHost *.corp\n  User x\n");
+    assert_eq!(
+        host(&parsed, "app").proxy_jump[0].user.as_deref(),
+        Some("x")
+    );
+    assert!(said(&parsed, Code::WildcardAliasIgnored).is_empty());
+}
+
+#[test]
+fn a_second_block_of_an_alias_is_merged_as_openssh_reads_it() {
+    let parsed = read(
+        "Host app\n  HostName a.lab\n  User first\nHost app db\n  User second\n  ProxyJump gw\n",
+    );
+    let aliases: Vec<&str> = parsed.candidates.iter().map(|c| c.alias.as_str()).collect();
+    assert_eq!(aliases, ["app", "db"], "one profile per alias");
+    let app = host(&parsed, "app");
+    assert_eq!(app.user.as_deref(), Some("first"));
+    assert_eq!(app.proxy_jump.len(), 1, "from the second block");
+    assert_eq!(app.line, 1);
+    assert!(said(&parsed, Code::DuplicateAlias).is_empty());
+}
+
+#[test]
+fn an_alias_spelled_with_another_case_is_said_and_not_merged() {
+    let parsed = read("Host app\nHost APP\n  User upper\n");
+    assert_eq!(parsed.candidates.len(), 1);
+    assert_eq!(parsed.candidates[0].user, None);
+    assert_eq!(said(&parsed, Code::DuplicateAlias).len(), 1);
+}
+
+#[test]
+fn a_jump_host_own_jump_is_not_chained_and_is_said() {
+    let parsed = read(
+        "Host target\n  HostName 10.0.0.9\n  ProxyJump bastion\nHost bastion\n  HostName 10.0.0.2\n  ProxyJump outer\n",
+    );
+    let chain = &host(&parsed, "target").proxy_jump;
+    assert_eq!(chain.len(), 1);
+    assert_eq!(chain[0].host, "bastion");
+    let nested = said(&parsed, Code::ProxyJumpNestedHopFlattened);
+    assert_eq!(nested.len(), 1);
+    assert_eq!(nested[0].level, Level::Warning);
+    assert_eq!(nested[0].line, 3);
+    assert_eq!(
+        nested[0].context.as_deref(),
+        Some("target -> bastion -> outer")
+    );
+}
+
+#[test]
+fn a_jump_host_whose_jump_is_none_says_nothing() {
+    let parsed = read(
+        "Host target\n  ProxyJump bastion\nHost bastion\n  ProxyJump none\nHost *\n  ProxyJump other\n",
+    );
+    assert_eq!(host(&parsed, "target").proxy_jump.len(), 1);
+    assert!(
+        said(&parsed, Code::ProxyJumpNestedHopFlattened)
+            .iter()
+            .all(|d| d.context.as_deref() != Some("target -> bastion -> other"))
+    );
+}
+
+#[test]
+fn a_jump_from_host_star_reaches_every_host_but_the_negated_jump_host() {
+    let parsed = read(
+        "Host app\n  HostName app.lab\nHost bastion\n  HostName 10.0.0.2\nHost * !bastion\n  ProxyJump bastion\n",
+    );
+    let chain = &host(&parsed, "app").proxy_jump;
+    assert_eq!(chain.len(), 1);
+    assert_eq!(chain[0].host_name, "10.0.0.2");
+    assert!(host(&parsed, "bastion").proxy_jump.is_empty());
+    assert!(said(&parsed, Code::ProxyJumpCycle).is_empty());
+    assert!(said(&parsed, Code::ProxyJumpNestedHopFlattened).is_empty());
+}
+
+#[test]
+fn a_jump_from_host_star_that_names_the_jump_host_itself_is_a_cycle_for_it_alone() {
+    let parsed = read(
+        "Host app\n  HostName app.lab\nHost bastion\n  HostName 10.0.0.2\nHost *\n  ProxyJump bastion\n",
+    );
+    assert_eq!(host(&parsed, "app").proxy_jump.len(), 1);
+    assert!(host(&parsed, "bastion").proxy_jump.is_empty());
+    let cycle = said(&parsed, Code::ProxyJumpCycle);
+    assert_eq!(cycle.len(), 1);
+    assert_eq!(cycle[0].context.as_deref(), Some("bastion"));
+}
+
+#[test]
+fn a_jump_host_named_after_itself_by_host_star_is_no_cycle() {
+    let parsed = read("Host app\n  ProxyJump a,b\nHost *\n  HostName %h\n");
+    let chain = &host(&parsed, "app").proxy_jump;
+    assert_eq!(chain.len(), 2, "{:?}", parsed.diagnostics);
+    assert!(said(&parsed, Code::ProxyJumpCycle).is_empty());
+}
+
+#[test]
+fn a_chain_back_to_the_host_through_a_wildcard_section_is_a_cycle() {
+    let parsed = read("Host app\n  ProxyJump gw.corp\nHost *.corp\n  ProxyJump app\n");
+    assert!(host(&parsed, "app").proxy_jump.is_empty());
+    assert_eq!(said(&parsed, Code::ProxyJumpCycle).len(), 1);
+}
+
+#[test]
+fn a_jump_in_a_block_beats_a_proxy_command_of_host_star() {
+    let parsed = read(
+        "Host db\n  HostName 10.0.0.5\n  ProxyJump gw\nHost gw\n  HostName 10.0.0.1\nHost *\n  ProxyCommand nc %h %p\n",
+    );
+    let chain = &host(&parsed, "db").proxy_jump;
+    assert_eq!(chain.len(), 1);
+    assert_eq!(chain[0].host, "gw");
+    assert!(said(&parsed, Code::ProxyJumpWithProxyCommand).is_empty());
+}
+
+#[test]
+fn proxy_command_none_takes_the_slot_without_a_word() {
+    let parsed = read(
+        "Host app\n  HostName 10.0.0.1\n  ProxyCommand none\nHost *\n  ProxyCommand nc %h %p\n  ProxyJump gw\n",
+    );
+    assert!(host(&parsed, "app").proxy_jump.is_empty());
+    assert!(said(&parsed, Code::ProxyCommandUnsupported).is_empty());
+    assert!(said(&parsed, Code::ProxyJumpWithProxyCommand).is_empty());
+}
+
+#[test]
+fn a_jump_beside_proxy_command_none_is_kept() {
+    let parsed = read("Host app\n  ProxyJump gw\n  ProxyCommand none\n");
+    assert_eq!(host(&parsed, "app").proxy_jump.len(), 1);
+}
+
+#[test]
+fn a_proxy_command_of_host_star_is_said_once() {
+    let parsed = read("Host a b\nHost *\n  ProxyCommand nc %h %p\n");
+    assert_eq!(said(&parsed, Code::ProxyCommandUnsupported).len(), 1);
+}
+
+#[test]
+fn a_jump_host_without_a_block_reads_the_sections_that_match_it() {
+    let parsed = read(
+        "Host db\n  ProxyJump rawjump\nHost *\n  HostName %h.corp\n  Port 2200\n  User deploy\n  IdentityFile /keys/all\n",
+    );
+    let hop = &host(&parsed, "db").proxy_jump[0];
+    assert_eq!(hop.host, "rawjump");
+    assert_eq!(hop.host_name, "rawjump.corp");
+    assert_eq!((hop.port, hop.user.as_deref()), (2200, Some("deploy")));
+    assert_eq!(hop.identity_file.as_deref(), Some("/keys/all"));
+}
+
+#[test]
+fn a_jump_host_keeps_its_own_values_and_the_written_ones_first() {
+    let parsed = read(
+        "Host app\n  ProxyJump bare,ported,explicit@writtenhop:2300\nHost bare\n  HostName bare.lab\nHost ported\n  HostName ported.lab\n  Port 2222\n  User own\nHost writtenhop\n  HostName written.lab\n  Port 2224\n  User blockuser\nHost * !app\n  Port 2200\n  User deploy\n",
+    );
+    let chain: Vec<(u16, Option<&str>)> = host(&parsed, "app")
+        .proxy_jump
+        .iter()
+        .map(|hop| (hop.port, hop.user.as_deref()))
+        .collect();
+    assert_eq!(
+        chain,
+        [
+            (2200, Some("deploy")),
+            (2222, Some("own")),
+            (2300, Some("explicit"))
+        ]
+    );
+}
+
+#[test]
+fn a_jump_host_with_nothing_anywhere_is_port_22_without_an_account() {
+    let parsed = read("Host app\n  ProxyJump rawjump\n");
+    let hop = &host(&parsed, "app").proxy_jump[0];
+    assert_eq!((hop.port, hop.user.as_deref()), (22, None));
+}
+
+#[test]
+fn a_jump_host_name_that_cannot_be_expanded_leaves_out_every_host_behind_it() {
+    let parsed = read(
+        "Host app other\n  ProxyJump jump\n  RemoteForward 9000 5432\nHost free\n  HostName f.lab\nHost jump\n  HostName %r.lab\n",
+    );
+    let aliases: Vec<&str> = parsed.candidates.iter().map(|c| c.alias.as_str()).collect();
+    assert_eq!(aliases, ["free"], "never imported to be dialled directly");
+    let skipped: Vec<(usize, &str)> = said(&parsed, Code::HostNameToken)
+        .iter()
+        .map(|d| (d.line, d.context.as_deref().unwrap_or_default()))
+        .collect();
+    assert_eq!(skipped, [(2, "app"), (2, "other"), (7, "%r.lab")]);
+    assert!(said(&parsed, Code::RemoteForwardNeedsConsent).is_empty());
+}
+
+#[test]
+fn a_remote_forward_of_host_star_gets_one_consent_line_per_host() {
+    let parsed = read(
+        "Host *\n  RemoteForward 2222 127.0.0.1:8080\nHost one\n  HostName 10.0.0.1\nHost two\n  HostName 10.0.0.2\n",
+    );
+    let lines: Vec<(Level, usize, &str)> = said(&parsed, Code::RemoteForwardNeedsConsent)
+        .iter()
+        .map(|d| (d.level, d.line, d.context.as_deref().unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (Level::Warning, 2, "one: 2222 -> 127.0.0.1:8080"),
+            (Level::Warning, 2, "two: 2222 -> 127.0.0.1:8080"),
+        ]
+    );
+}
+
+#[test]
+fn a_later_forward_of_another_section_is_extra_and_said_once() {
+    let parsed = read(
+        "Host a b\n  DynamicForward 1080\n  RemoteForward 9000 5432\nHost *\n  DynamicForward 1081\n  RemoteForward 9001 5432\n",
+    );
+    assert_eq!(host(&parsed, "a").dynamic_forward, Some(1080));
+    assert_eq!(host(&parsed, "b").remote_forward, Some((9000, 5432)));
+    let dynamic = said(&parsed, Code::DynamicForwardExtraIgnored);
+    assert_eq!(dynamic.len(), 1);
+    assert_eq!(
+        (dynamic[0].line, dynamic[0].context.as_deref()),
+        (5, Some("*: 1081"))
+    );
+    assert_eq!(said(&parsed, Code::RemoteForwardExtraIgnored).len(), 1);
+}
+
+#[test]
+fn a_certificate_and_a_key_come_from_the_first_section_that_names_one() {
+    let parsed = read(
+        "Host app db\nHost db\nHost app\nHost a*\n  IdentityFile /keys/a\n  CertificateFile relative-cert.pub\nHost *\n  IdentityFile /keys/all\n  CertificateFile //share/all-cert.pub\n",
+    );
+    let app = host(&parsed, "app");
+    assert_eq!(app.identity_file.as_deref(), Some("/keys/a"));
+    assert_eq!(app.certificate_file, None, "the first one decides");
+    let db = host(&parsed, "db");
+    assert_eq!(db.identity_file.as_deref(), Some("/keys/all"));
+    assert_eq!(db.certificate_file.as_deref(), Some("//share/all-cert.pub"));
+}

@@ -18,23 +18,36 @@
 //! it (`OpenSshConfigParser`, `OpenSshConfigImporter`).
 //!
 //! The subset read: `Host` blocks and, in them, `HostName`, `Port`, `User`, `IdentityFile`,
-//! `ProxyJump` and `ProxyCommand`, the first value of each kept, as OpenSSH keeps it. A
-//! `Host` line gives one profile per alias; a wildcard or negated alias is skipped, as is
-//! an alias seen before. `Match` blocks are not followed, and `Include` only by
+//! `CertificateFile`, `ProxyJump` and `ProxyCommand`. A `Host` line gives one profile per
+//! alias; a wildcard or negated pattern gives none, nor does an alias seen before, whose
+//! later block is merged, as OpenSSH reads it (the C# leaves it out).
+//!
+//! What a server is made of comes from every section that applies to its alias, in file
+//! order, the first value of each keyword kept, as OpenSSH keeps it: its own block, the
+//! `Host` lines whose patterns match it (`*`, `?` and `!`, with their case), `Host *`, and
+//! the lines before the first `Host` or after an included file ends. `ProxyJump` and
+//! `ProxyCommand` share one slot, `none` taking it. A jump host is read the same way under
+//! the name `ProxyJump` gives it.
+//!
+//! `Match` blocks are not followed, and `Include` only by
 //! [`expand_file`], at the top of a file. `HostName` expands
 //! `%h` and `%%`, the only tokens that need no running state. A `ProxyJump` of
-//! `[user@]host[:port]` hops becomes a chain of SSH gateways, a hop named by another
-//! `Host` block taking that block's settings. `LocalForward`, `DynamicForward` and
+//! `[user@]host[:port]` hops becomes a chain of SSH gateways. Only the hops written on the
+//! server's own `ProxyJump` are chained, a jump host's own one being said. A server whose
+//! jump host has a `HostName` that cannot be expanded is left out, never imported to be
+//! dialled directly. `LocalForward`, `DynamicForward` and
 //! `RemoteForward` are read as the C# reader does: every `-L` kept, the first `-D` and the
 //! first `-R` kept (a `-R` only to a loopback port). Everything left out is said, with its
 //! line.
 //!
-//! Beyond the C# reader: `Keyword=value` is read as OpenSSH reads it, and a gateway is
-//! reused only when its parent is the same, so one host reached two ways gets two gateways.
+//! Beyond the C# reader: `Keyword=value` is read as OpenSSH reads it, the wildcard sections
+//! other than `Host *` are applied too, and a gateway is reused only when its parent is the
+//! same, so one host reached two ways gets two gateways.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::local_forward::{LocalForward, dotnet_ip_address};
@@ -42,6 +55,9 @@ use crate::post_connect::PostConnect;
 use crate::profile::{DEFAULT_SSH_PORT, Forwards, ProfileId, SshGateway, SshProfile};
 
 mod include;
+mod sections;
+
+use sections::{At, Forward, Section, Values, merge};
 
 pub use include::{
     ExpandError, MAX_INCLUDE_DEPTH, MAX_INCLUDE_TOTAL_BYTES, MAX_INCLUDED_FILES, expand_file,
@@ -53,6 +69,9 @@ const TOKEN: char = '%';
 
 /// The `HostName` token standing for the alias.
 const ALIAS_TOKEN: char = 'h';
+
+/// The value that switches `ProxyJump` or `ProxyCommand` off, taking its slot.
+const NO_PROXY: &str = "none";
 
 /// Lowest port a forward directive may carry, as the C# `TryParseTrailingPort`.
 const FORWARD_PORT_MIN: u32 = 1;
@@ -87,7 +106,8 @@ pub enum Code {
     IncludeRefused,
     /// An `Include` that matches no file.
     IncludeNoMatch,
-    /// A wildcard or negated alias, not a server.
+    /// A wildcard or negated pattern whose lines apply to no server or jump host of the
+    /// file.
     WildcardAliasIgnored,
     /// A directive not read.
     UnknownDirectiveIgnored,
@@ -103,6 +123,8 @@ pub enum Code {
     ProxyJumpToken,
     /// A `ProxyJump` chain that comes back to itself.
     ProxyJumpCycle,
+    /// A jump host's own `ProxyJump`: not chained.
+    ProxyJumpNestedHopFlattened,
     /// A `ProxyJump` that is not `[user@]host[:port]` hops.
     ProxyJumpSyntax,
     /// `~` in `IdentityFile` replaced by the home folder.
@@ -197,34 +219,6 @@ pub struct Parsed {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// A `Host` block being read.
-#[derive(Debug)]
-struct Block {
-    /// The file it is in, `None` for the first one.
-    file: Option<Arc<str>>,
-    line: usize,
-    aliases: Vec<String>,
-    host_name: Option<(String, usize)>,
-    port: Option<u16>,
-    user: Option<String>,
-    identity_file: Option<String>,
-    certificate_file: Option<String>,
-    /// A `CertificateFile` was met: the first one decides, even when it is dropped.
-    certificate_seen: bool,
-    proxy_jump: Option<(String, usize, bool)>,
-    proxy_command: Option<(String, usize)>,
-    dynamic_forward: Option<u16>,
-    /// The gateway's port, the local port and the line of the `RemoteForward` kept.
-    remote_forward: Option<(u16, u16, usize)>,
-    local_forwards: Vec<String>,
-}
-
-impl Block {
-    fn port(&self) -> u16 {
-        self.port.unwrap_or(DEFAULT_SSH_PORT)
-    }
-}
-
 /// A `ProxyJump` hop as written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RawHop {
@@ -274,9 +268,9 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
     let mut reader = Reader {
         home,
         diagnostics: Vec::new(),
-        blocks: Vec::new(),
-        seen: HashSet::new(),
-        current: None,
+        sections: Vec::new(),
+        seen: HashMap::new(),
+        current: Some(Section::everywhere()),
         in_match: false,
     };
     // Where each line is in the stream, to say what was found in the order it was read.
@@ -284,7 +278,8 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
     for (position, item) in items.into_iter().enumerate() {
         match item {
             Item::ScopeEnd => {
-                reader.blocks.extend(reader.current.take());
+                reader.sections.extend(reader.current.take());
+                reader.current = Some(Section::everywhere());
                 reader.in_match = false;
             }
             Item::Diagnostic(diagnostic) => {
@@ -304,12 +299,12 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
     }
     let Reader {
         mut diagnostics,
-        mut blocks,
+        mut sections,
         current,
         ..
     } = reader;
-    blocks.extend(current);
-    let candidates = candidates(&blocks, &mut diagnostics);
+    sections.extend(current);
+    let candidates = candidates(&sections, &mut diagnostics);
     // Said in the order read, whenever each was found.
     diagnostics.sort_by_key(|diagnostic| {
         let key = (diagnostic.file.as_deref().map(Arc::from), diagnostic.line);
@@ -325,9 +320,10 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
 struct Reader<'a> {
     home: Option<&'a Path>,
     diagnostics: Vec<Diagnostic>,
-    blocks: Vec<Block>,
-    seen: HashSet<String>,
-    current: Option<Block>,
+    sections: Vec<Section>,
+    /// Each alias given a profile, lowercased, with its first spelling.
+    seen: HashMap<String, String>,
+    current: Option<Section>,
     in_match: bool,
 }
 
@@ -361,31 +357,37 @@ impl Reader<'_> {
         }
         match keyword.as_str() {
             "host" => {
-                self.blocks.extend(self.current.take());
-                self.current =
-                    host_block(&value, line, &mut self.diagnostics, &mut self.seen).map(|block| {
-                        Block {
-                            file: file.cloned(),
-                            ..block
-                        }
-                    });
+                self.sections.extend(self.current.take());
+                self.current = Some(host_section(
+                    &value,
+                    file,
+                    line,
+                    &mut self.diagnostics,
+                    &mut self.seen,
+                ));
             }
             "match" => {
-                self.blocks.extend(self.current.take());
+                self.sections.extend(self.current.take());
                 self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
                 self.in_match = true;
             }
             "include" => self.say(Level::Warning, line, Code::IncludeIgnored, Some(&value)),
             _ => match self.current.as_mut() {
-                Some(block) => apply(
-                    block,
-                    &directive,
-                    value,
-                    quoted,
-                    self.home,
-                    line,
-                    &mut self.diagnostics,
-                ),
+                Some(section) => {
+                    let at = At {
+                        value,
+                        file: file.cloned(),
+                        line,
+                    };
+                    apply(
+                        section,
+                        &directive,
+                        at,
+                        quoted,
+                        self.home,
+                        &mut self.diagnostics,
+                    );
+                }
                 None => self.say(
                     Level::Info,
                     line,
@@ -397,60 +399,54 @@ impl Reader<'_> {
     }
 }
 
-/// A `Host` line's block, `None` when none of its aliases is a server not seen before.
-fn host_block(
+/// A `Host` line's section. An alias seen before gets no second profile; the block is read
+/// all the same, as OpenSSH reads every block that matches. An alias spelled with another
+/// case is another name to OpenSSH and cannot be a second profile: that is said.
+fn host_section(
     value: &str,
+    file: Option<&Arc<str>>,
     line: usize,
     diagnostics: &mut Vec<Diagnostic>,
-    seen: &mut HashSet<String>,
-) -> Option<Block> {
+    seen: &mut HashMap<String, String>,
+) -> Section {
+    let patterns = split_tokens(value);
     let mut aliases = Vec::new();
-    for alias in split_tokens(value) {
-        let code = if is_wildcard(&alias) {
-            Code::WildcardAliasIgnored
-        } else if !seen.insert(alias.to_lowercase()) {
-            Code::DuplicateAlias
-        } else {
-            aliases.push(alias);
-            continue;
-        };
-        diagnostics.push(Diagnostic {
-            level: Level::Warning,
-            file: None,
-            line,
-            code,
-            context: Some(alias),
-        });
+    for token in patterns.iter().filter(|token| !is_wildcard(token)) {
+        match seen.get(&token.to_lowercase()) {
+            None => {
+                seen.insert(token.to_lowercase(), token.clone());
+                aliases.push(token.clone());
+            }
+            Some(first) if first == token => {}
+            Some(_) => diagnostics.push(Diagnostic {
+                level: Level::Warning,
+                file: None,
+                line,
+                code: Code::DuplicateAlias,
+                context: Some(token.clone()),
+            }),
+        }
     }
-    (!aliases.is_empty()).then_some(Block {
-        file: None,
+    Section {
+        file: file.cloned(),
         line,
+        patterns,
         aliases,
-        host_name: None,
-        port: None,
-        user: None,
-        identity_file: None,
-        certificate_file: None,
-        certificate_seen: false,
-        proxy_jump: None,
-        proxy_command: None,
-        dynamic_forward: None,
-        remote_forward: None,
-        local_forwards: Vec::new(),
-    })
+        values: Values::default(),
+    }
 }
 
-/// One directive of a block, as written: the first value of each is kept, as OpenSSH keeps
-/// it.
+/// One directive of a section, `at` being its value and where it is: the first value of
+/// each is kept, as OpenSSH keeps it.
 fn apply(
-    block: &mut Block,
+    section: &mut Section,
     directive: &str,
-    value: String,
+    at: At<String>,
     quoted: bool,
     home: Option<&Path>,
-    line: usize,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let line = at.line;
     let mut say = |level, code, context: String| {
         diagnostics.push(Diagnostic {
             level,
@@ -460,82 +456,49 @@ fn apply(
             context: Some(context),
         });
     };
-    match directive.to_ascii_lowercase().as_str() {
+    let keyword = directive.to_ascii_lowercase();
+    match keyword.as_str() {
         "hostname" => {
-            block.host_name.get_or_insert((value, line));
+            section.values.host_name.get_or_insert(at);
         }
-        "port" if block.port.is_none() => {
-            block.port = Some(match value.parse::<u16>() {
+        "port" if section.values.port.is_none() => {
+            section.values.port = Some(match at.value.parse::<u16>() {
                 Ok(port) if port != 0 => port,
                 _ => {
-                    say(Level::Warning, Code::InvalidPort, value);
+                    say(Level::Warning, Code::InvalidPort, at.value);
                     DEFAULT_SSH_PORT
                 }
             });
         }
         "user" => {
-            block.user.get_or_insert(value);
+            section.values.user.get_or_insert(at.value);
         }
-        "identityfile" if block.identity_file.is_none() => {
-            let expanded = expand_tilde(&value, home);
-            if expanded != value {
-                say(Level::Info, Code::IdentityFileTildeExpanded, value);
+        "identityfile" if section.values.identity_file.is_none() => {
+            let expanded = expand_tilde(&at.value, home);
+            if expanded != at.value {
+                say(Level::Info, Code::IdentityFileTildeExpanded, at.value);
             }
-            block.identity_file = Some(expanded);
+            section.values.identity_file = Some(expanded);
         }
-        "certificatefile" if !block.certificate_seen => {
-            block.certificate_seen = true;
-            match certificate_path(&value, home) {
-                Some(path) => block.certificate_file = Some(path),
-                None => say(Level::Warning, Code::CertificateFileDropped, value),
+        "certificatefile" if section.values.certificate_file.is_none() => {
+            let path = certificate_path(&at.value, home);
+            if path.is_none() {
+                say(Level::Warning, Code::CertificateFileDropped, at.value);
             }
+            section.values.certificate_file = Some(path);
         }
         "proxyjump" => {
-            block.proxy_jump.get_or_insert((value, line, quoted));
+            section.values.proxy.jump.get_or_insert(At {
+                value: (at.value, quoted),
+                file: at.file,
+                line,
+            });
         }
         "proxycommand" => {
-            block.proxy_command.get_or_insert((value, line));
+            section.values.proxy.command.get_or_insert(at);
         }
-        "dynamicforward" => {
-            let described = describe(block, &value);
-            // The slot is tested before the value, as the C#: once filled, any later line is extra.
-            if block.dynamic_forward.is_some() {
-                say(Level::Info, Code::DynamicForwardExtraIgnored, described);
-            } else if let Some(port) = first_token_port(&value) {
-                block.dynamic_forward = Some(port);
-                if has_non_loopback_bind(&value) {
-                    say(
-                        Level::Warning,
-                        Code::DynamicForwardBindAddressIgnored,
-                        described,
-                    );
-                }
-            } else {
-                say(Level::Warning, Code::DynamicForwardNotImported, described);
-            }
-        }
-        "remoteforward" => {
-            let described = describe(block, &value);
-            if block.remote_forward.is_some() {
-                say(Level::Info, Code::RemoteForwardExtraIgnored, described);
-            } else if let Some((bind, local)) = parse_remote_forward(&value) {
-                block.remote_forward = Some((bind, local, line));
-            } else {
-                say(Level::Warning, Code::RemoteForwardNotImported, described);
-            }
-        }
-        "localforward" => {
-            // A blank value adds nothing and says nothing, as the C#.
-            if !value.trim().is_empty() {
-                if LocalForward::parse(&value).is_err() {
-                    say(
-                        Level::Warning,
-                        Code::LocalForwardNotImported,
-                        describe(block, &value),
-                    );
-                }
-                block.local_forwards.push(value);
-            }
+        "dynamicforward" | "remoteforward" | "localforward" => {
+            apply_forward(section, &keyword, at, diagnostics);
         }
         "port" | "identityfile" | "certificatefile" => {}
         _ => say(
@@ -546,10 +509,72 @@ fn apply(
     }
 }
 
-/// `alias1, alias2: value`, how a diagnostic names a value of a block, as the C#
-/// `DescribeBlockValue`.
-fn describe(block: &Block, value: &str) -> String {
-    format!("{}: {value}", block.aliases.join(", "))
+/// A `LocalForward`, `DynamicForward` or `RemoteForward` of a section.
+fn apply_forward(
+    section: &mut Section,
+    keyword: &str,
+    at: At<String>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let described = section.describe(&at.value);
+    let line = at.line;
+    let mut say = |level, code, context: String| {
+        diagnostics.push(Diagnostic {
+            level,
+            file: None,
+            line,
+            code,
+            context: Some(context),
+        });
+    };
+    let value = at.value.as_str();
+    match keyword {
+        "dynamicforward" => {
+            // The slot is tested before the value, as the C#: once filled, any later line is extra.
+            if section.values.dynamic_forward.is_some() {
+                say(Level::Info, Code::DynamicForwardExtraIgnored, described);
+            } else if let Some(port) = first_token_port(value) {
+                if has_non_loopback_bind(value) {
+                    say(
+                        Level::Warning,
+                        Code::DynamicForwardBindAddressIgnored,
+                        described.clone(),
+                    );
+                }
+                section.values.dynamic_forward = Some(At {
+                    value: Forward {
+                        ports: port,
+                        described,
+                    },
+                    file: at.file,
+                    line,
+                });
+            } else {
+                say(Level::Warning, Code::DynamicForwardNotImported, described);
+            }
+        }
+        "remoteforward" => {
+            if section.values.remote_forward.is_some() {
+                say(Level::Info, Code::RemoteForwardExtraIgnored, described);
+            } else if let Some(ports) = parse_remote_forward(value) {
+                section.values.remote_forward = Some(At {
+                    value: Forward { ports, described },
+                    file: at.file,
+                    line,
+                });
+            } else {
+                say(Level::Warning, Code::RemoteForwardNotImported, described);
+            }
+        }
+        // A blank value adds nothing and says nothing, as the C#.
+        _ if !value.trim().is_empty() => {
+            if LocalForward::parse(value).is_err() {
+                say(Level::Warning, Code::LocalForwardNotImported, described);
+            }
+            section.values.local_forwards.push(at.value);
+        }
+        _ => {}
+    }
 }
 
 /// The port after the last colon of `spec` (or all of it), 1 to 65535, as the C#
@@ -670,89 +695,165 @@ fn expand_tilde(value: &str, home: Option<&Path>) -> String {
         .into_owned()
 }
 
-fn candidates(blocks: &[Block], diagnostics: &mut Vec<Diagnostic>) -> Vec<Candidate> {
-    let by_alias: HashMap<String, &Block> = blocks
-        .iter()
-        .flat_map(|block| {
-            block
-                .aliases
-                .iter()
-                .map(move |alias| (alias.to_lowercase(), block))
-        })
-        .collect();
+/// What each name reads from the sections, kept: a jump host is asked for once per chain.
+struct Resolver<'a> {
+    sections: &'a [Section],
+    known: HashMap<String, Rc<Values>>,
+}
+
+impl Resolver<'_> {
+    fn values(&mut self, name: &str) -> Rc<Values> {
+        if let Some(values) = self.known.get(name) {
+            return Rc::clone(values);
+        }
+        let values = Rc::new(merge(name, self.sections).0);
+        self.known.insert(name.to_owned(), Rc::clone(&values));
+        values
+    }
+}
+
+/// Says `diagnostic` unless it was: a value shared by several servers is told once.
+fn say_once(diagnostics: &mut Vec<Diagnostic>, diagnostic: Diagnostic) {
+    if !diagnostics.contains(&diagnostic) {
+        diagnostics.push(diagnostic);
+    }
+}
+
+/// A diagnostic about the value `at`.
+fn about<T>(at: &At<T>, level: Level, code: Code, context: &str) -> Diagnostic {
+    Diagnostic {
+        level,
+        file: at.file.as_deref().map(str::to_owned),
+        line: at.line,
+        code,
+        context: Some(context.to_owned()),
+    }
+}
+
+fn candidates(sections: &[Section], diagnostics: &mut Vec<Diagnostic>) -> Vec<Candidate> {
+    let mut resolver = Resolver {
+        sections,
+        known: HashMap::new(),
+    };
     let mut found = Vec::new();
-    for block in blocks {
-        for alias in &block.aliases {
-            let before = diagnostics.len();
-            let found_host = host_name(alias, block, diagnostics);
-            let proxy_jump = found_host
-                .as_ref()
-                .map(|host| chain(alias, host, block, &by_alias, diagnostics));
-            if found_host.is_some()
-                && let Some((bind, local, line)) = block.remote_forward
-            {
-                // Kept, but the first connection asks: say so, as the C# does.
-                diagnostics.push(Diagnostic {
-                    level: Level::Warning,
-                    file: None,
-                    line,
-                    code: Code::RemoteForwardNeedsConsent,
-                    context: Some(format!(
-                        "{alias}: {bind} -> {REMOTE_FORWARD_TARGET_HOST}:{local}"
-                    )),
-                });
+    for section in sections {
+        for alias in &section.aliases {
+            let (values, extras) = merge(alias, sections);
+            for extra in extras {
+                say_once(diagnostics, extra);
             }
-            // A block lies in one file, and so does everything said about it.
-            for diagnostic in &mut diagnostics[before..] {
-                diagnostic.file = block.file.as_deref().map(str::to_owned);
-            }
-            let (Some(host_name), Some(proxy_jump)) = (found_host, proxy_jump) else {
+            let block = At {
+                value: (),
+                file: section.file.clone(),
+                line: section.line,
+            };
+            let Some(host_name) = host_name(alias, &block, &values, diagnostics) else {
                 continue;
             };
+            let Some(proxy_jump) =
+                chain(alias, &host_name, &values.proxy, &mut resolver, diagnostics)
+            else {
+                continue;
+            };
+            let remote_forward = values.remote_forward.as_ref().map(|at| {
+                let (bind, local) = at.value.ports;
+                // Kept, but the first connection asks: say so, as the C# does.
+                diagnostics.push(about(
+                    at,
+                    Level::Warning,
+                    Code::RemoteForwardNeedsConsent,
+                    &format!("{alias}: {bind} -> {REMOTE_FORWARD_TARGET_HOST}:{local}"),
+                ));
+                (bind, local)
+            });
             found.push(Candidate {
                 alias: alias.clone(),
                 host_name,
-                port: block.port(),
-                user: block.user.clone(),
-                identity_file: block.identity_file.clone(),
-                certificate_file: block.certificate_file.clone(),
-                line: block.line,
+                port: values.port.unwrap_or(DEFAULT_SSH_PORT),
+                user: values.user.clone(),
+                identity_file: values.identity_file.clone(),
+                certificate_file: values.certificate_file.clone().flatten(),
+                line: section.line,
                 proxy_jump,
-                dynamic_forward: block.dynamic_forward,
-                remote_forward: block.remote_forward.map(|(bind, local, _)| (bind, local)),
-                local_forwards: block.local_forwards.clone(),
+                dynamic_forward: values.dynamic_forward.as_ref().map(|at| at.value.ports),
+                remote_forward,
+                local_forwards: values.local_forwards.clone(),
             });
         }
     }
+    say_unused_patterns(sections, &resolver, diagnostics);
     found
 }
 
-/// The host of `alias`: its block's `HostName`, `%h` expanded, or the alias itself; `None`
-/// when a token needs running state.
-fn host_name(alias: &str, block: &Block, diagnostics: &mut Vec<Diagnostic>) -> Option<String> {
-    let Some((value, line)) = block
+/// Says each wildcard or negated pattern whose lines apply to no name the file asks for: a
+/// server, or a jump host.
+fn say_unused_patterns(
+    sections: &[Section],
+    resolver: &Resolver<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let names: HashSet<&str> = sections
+        .iter()
+        .flat_map(|section| section.aliases.iter())
+        .chain(resolver.known.keys())
+        .map(String::as_str)
+        .collect();
+    // `Host *` on its own is the usual place for defaults: nothing to say about it, as the C#.
+    for section in sections
+        .iter()
+        .filter(|section| section.line > 0 && section.patterns != ["*"])
+    {
+        let reached: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| section.matches(name))
+            .collect();
+        for pattern in section.patterns.iter().filter(|p| is_wildcard(p)) {
+            let used = if pattern.starts_with('!') {
+                !reached.is_empty()
+            } else {
+                reached.iter().any(|name| sections::glob(pattern, name))
+            };
+            if !used {
+                diagnostics.push(Diagnostic {
+                    level: Level::Warning,
+                    file: section.file.as_deref().map(str::to_owned),
+                    line: section.line,
+                    code: Code::WildcardAliasIgnored,
+                    context: Some(pattern.clone()),
+                });
+            }
+        }
+    }
+}
+
+/// The host of `alias`: its `HostName`, `%h` expanded, or the alias itself; `None` when a
+/// token needs running state.
+fn host_name(
+    alias: &str,
+    block: &At<()>,
+    values: &Values,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<String> {
+    let Some(at) = values
         .host_name
         .as_ref()
-        .filter(|(value, _)| !value.trim().is_empty())
+        .filter(|at| !at.value.trim().is_empty())
     else {
-        diagnostics.push(Diagnostic {
-            level: Level::Info,
-            file: None,
-            line: block.line,
-            code: Code::HostNameFallbackToAlias,
-            context: Some(alias.to_owned()),
-        });
+        diagnostics.push(about(
+            block,
+            Level::Info,
+            Code::HostNameFallbackToAlias,
+            alias,
+        ));
         return Some(alias.to_owned());
     };
-    let expanded = expand_tokens(value, alias);
+    let expanded = expand_tokens(&at.value, alias);
     if expanded.is_none() {
-        diagnostics.push(Diagnostic {
-            level: Level::Warning,
-            file: None,
-            line: *line,
-            code: Code::HostNameToken,
-            context: Some(value.clone()),
-        });
+        say_once(
+            diagnostics,
+            about(at, Level::Warning, Code::HostNameToken, &at.value),
+        );
     }
     expanded
 }
@@ -775,149 +876,150 @@ fn expand_tokens(value: &str, alias: &str) -> Option<String> {
     Some(expanded)
 }
 
-/// The gateways on the way to `alias`, from its block's `ProxyJump`; none, said, when it
-/// cannot be imported.
+/// Whether a `ProxyJump` or `ProxyCommand` value names something: `none` does not.
+fn is_set(value: &str) -> bool {
+    !value.trim().is_empty() && !value.trim().eq_ignore_ascii_case(NO_PROXY)
+}
+
+/// What a server gets when the route it is given cannot be imported (`ProxyCommand`, alone
+/// or beside `ProxyJump`, a token or bad syntax in `ProxyJump`, a cycle): no gateway.
+fn without_route() -> Option<Vec<Hop>> {
+    Some(Vec::new())
+}
+
+/// The gateways on the way to `alias`, from the `ProxyJump` it reads; none, said, when the
+/// chain cannot be imported. `None`, said, when the server itself must not be: without a
+/// gateway it cannot reach it would be dialled directly.
 fn chain(
     alias: &str,
     host_name: &str,
-    block: &Block,
-    by_alias: &HashMap<String, &Block>,
+    proxy: &sections::Proxy,
+    resolver: &mut Resolver<'_>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Vec<Hop> {
-    let mut say = |line: usize, code, context: &str| {
-        diagnostics.push(Diagnostic {
-            level: Level::Warning,
-            file: None,
-            line,
-            code,
-            context: Some(context.to_owned()),
-        });
-    };
-    let jump = block
-        .proxy_jump
+) -> Option<Vec<Hop>> {
+    let command = proxy.command.as_ref().filter(|at| is_set(&at.value));
+    let Some(jump) = proxy
+        .jump
         .as_ref()
-        .filter(|(value, ..)| !value.trim().is_empty());
-    let Some((value, line, quoted)) = jump else {
-        if let Some((command, line)) = block
-            .proxy_command
-            .as_ref()
-            .filter(|(value, _)| !value.trim().is_empty())
-        {
-            say(*line, Code::ProxyCommandUnsupported, command);
+        .filter(|at| !at.value.0.trim().is_empty())
+    else {
+        if let Some(at) = command {
+            let said = about(at, Level::Warning, Code::ProxyCommandUnsupported, &at.value);
+            say_once(diagnostics, said);
         }
-        return Vec::new();
+        return without_route();
     };
-    if block
-        .proxy_command
-        .as_ref()
-        .is_some_and(|(value, _)| !value.trim().is_empty())
-    {
-        say(*line, Code::ProxyJumpWithProxyCommand, value);
-        return Vec::new();
+    let (value, quoted) = (&jump.value.0, jump.value.1);
+    let refused = |code, context: &str| about(jump, Level::Warning, code, context);
+    if command.is_some() {
+        say_once(diagnostics, refused(Code::ProxyJumpWithProxyCommand, value));
+        return without_route();
     }
-    if value.eq_ignore_ascii_case("none") {
-        return Vec::new();
+    if value.eq_ignore_ascii_case(NO_PROXY) {
+        return Some(Vec::new());
     }
     if value.contains(TOKEN) {
-        say(*line, Code::ProxyJumpToken, value);
-        return Vec::new();
+        say_once(diagnostics, refused(Code::ProxyJumpToken, value));
+        return without_route();
     }
-    let Some(raw) = parse_jump(value, *quoted) else {
-        say(*line, Code::ProxyJumpSyntax, value);
-        return Vec::new();
+    let Some(raw) = parse_jump(value, quoted) else {
+        say_once(diagnostics, refused(Code::ProxyJumpSyntax, value));
+        return without_route();
     };
-    if has_cycle(alias, host_name, &raw, by_alias) {
-        say(*line, Code::ProxyJumpCycle, alias);
-        return Vec::new();
+    if has_cycle(alias, host_name, &raw, resolver) {
+        diagnostics.push(refused(Code::ProxyJumpCycle, alias));
+        return without_route();
     }
-    raw.into_iter().map(|hop| resolve(hop, by_alias)).collect()
+    let mut hops = Vec::with_capacity(raw.len());
+    for hop in raw {
+        let values = resolver.values(&hop.host);
+        let named = hop.host.clone();
+        let Some(resolved) = resolve(hop, &values) else {
+            diagnostics.push(refused(Code::HostNameToken, alias));
+            return None;
+        };
+        if let Some(own) = values.proxy.jump.as_ref().filter(|at| is_set(&at.value.0)) {
+            // Only the hops of the server's own `ProxyJump` are chained: say so.
+            let route = format!("{alias} -> {named} -> {}", own.value.0);
+            diagnostics.push(refused(Code::ProxyJumpNestedHopFlattened, &route));
+        }
+        hops.push(resolved);
+    }
+    Some(hops)
 }
 
-/// A hop with the settings of the block its host names, when it names one.
-fn resolve(raw: RawHop, by_alias: &HashMap<String, &Block>) -> Hop {
-    let Some(block) = by_alias.get(&raw.host.to_lowercase()) else {
-        return Hop {
-            host_name: raw.host.clone(),
-            port: raw.port.unwrap_or(DEFAULT_SSH_PORT),
-            user: raw.user,
-            identity_file: None,
-            host: raw.host,
-        };
-    };
-    let host_name = match &block.host_name {
-        Some((value, _)) if !value.trim().is_empty() => {
-            expand_tokens(value, &raw.host).unwrap_or_else(|| value.clone())
-        }
+/// A hop with what its name reads from the sections; `None` when its `HostName` holds a
+/// token that needs running state.
+fn resolve(raw: RawHop, values: &Values) -> Option<Hop> {
+    let host_name = match &values.host_name {
+        Some(at) if !at.value.trim().is_empty() => expand_tokens(&at.value, &raw.host)?,
         _ => raw.host.clone(),
     };
-    Hop {
+    Some(Hop {
         host_name,
-        port: raw.port.unwrap_or_else(|| block.port()),
+        port: raw.port.or(values.port).unwrap_or(DEFAULT_SSH_PORT),
         user: raw
             .user
             .filter(|user| !user.trim().is_empty())
-            .or_else(|| block.user.clone()),
-        identity_file: block.identity_file.clone(),
+            .or_else(|| values.user.clone()),
+        identity_file: values.identity_file.clone(),
         host: raw.host,
-    }
+    })
 }
 
 /// Whether the chain of `alias` passes twice by the same host, or comes back to `alias`
-/// through the chains of the blocks it names.
-fn has_cycle(
-    alias: &str,
-    host_name: &str,
-    hops: &[RawHop],
-    by_alias: &HashMap<String, &Block>,
-) -> bool {
+/// through the chains of the hosts it names.
+fn has_cycle(alias: &str, host_name: &str, hops: &[RawHop], resolver: &mut Resolver<'_>) -> bool {
     let mut seen: HashSet<String> = [alias.to_lowercase(), host_name.to_lowercase()].into();
     for hop in hops {
-        if !seen.insert(hop.host.to_lowercase()) {
+        let name = hop.host.to_lowercase();
+        if !seen.insert(name.clone()) {
             return true;
         }
-        if let Some(block) = by_alias.get(&hop.host.to_lowercase()) {
-            let named = block
-                .host_name
-                .as_ref()
-                .filter(|(value, _)| !value.trim().is_empty());
-            if let Some((name, _)) = named
-                && !seen.insert(name.to_lowercase())
-            {
-                return true;
-            }
-            if comes_back(alias, block, by_alias, &mut Vec::new()) {
-                return true;
-            }
+        let values = resolver.values(&hop.host);
+        // The host behind the name, when it is another one: `HostName %h` names itself.
+        let reached = values
+            .host_name
+            .as_ref()
+            .filter(|at| !at.value.trim().is_empty())
+            .and_then(|at| expand_tokens(&at.value, &hop.host))
+            .map(|reached| reached.to_lowercase());
+        if let Some(reached) = reached
+            && reached != name
+            && !seen.insert(reached)
+        {
+            return true;
+        }
+        if comes_back(alias, &hop.host, resolver, &mut HashSet::new()) {
+            return true;
         }
     }
     false
 }
 
-/// Whether following `block`'s own chain reaches `root`.
-fn comes_back<'a>(
+/// Whether following the own chain of `name` reaches `root`.
+fn comes_back(
     root: &str,
-    block: &'a Block,
-    by_alias: &HashMap<String, &'a Block>,
-    visited: &mut Vec<&'a Block>,
+    name: &str,
+    resolver: &mut Resolver<'_>,
+    visited: &mut HashSet<String>,
 ) -> bool {
-    if visited.iter().any(|seen| std::ptr::eq(*seen, block)) {
+    if !visited.insert(name.to_owned()) {
         return false;
     }
-    visited.push(block);
-    let Some((value, _, quoted)) = &block.proxy_jump else {
+    let values = resolver.values(name);
+    let Some(jump) = &values.proxy.jump else {
         return false;
     };
-    if value.eq_ignore_ascii_case("none") {
+    let (value, quoted) = (&jump.value.0, jump.value.1);
+    if value.eq_ignore_ascii_case(NO_PROXY) {
         return false;
     }
-    let Some(hops) = parse_jump(value, *quoted) else {
+    let Some(hops) = parse_jump(value, quoted) else {
         return false;
     };
     hops.iter().any(|hop| {
-        hop.host.eq_ignore_ascii_case(root)
-            || by_alias
-                .get(&hop.host.to_lowercase())
-                .is_some_and(|next| comes_back(root, next, by_alias, visited))
+        hop.host.eq_ignore_ascii_case(root) || comes_back(root, &hop.host, resolver, visited)
     })
 }
 

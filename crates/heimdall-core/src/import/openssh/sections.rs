@@ -1,0 +1,211 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+//! The sections of a configuration and what they give a name, as OpenSSH reads them: every
+//! section whose patterns match, in file order, the first value of each keyword kept, as the
+//! C# `ResolveFirstMatch` merges them.
+//!
+//! A pattern knows `*` and `?` only, and is compared with its case, as OpenSSH's
+//! `match_pattern` compares a `Host` pattern with the name typed (`readconf.c`, `oHost`). A
+//! `!` pattern that matches takes the whole line out.
+
+use std::sync::Arc;
+
+use super::{Code, Diagnostic, Level};
+
+/// A value and where it was written.
+#[derive(Debug, Clone)]
+pub(super) struct At<T> {
+    pub(super) value: T,
+    /// The file it is in, `None` for the first one.
+    pub(super) file: Option<Arc<str>>,
+    pub(super) line: usize,
+}
+
+/// A forward kept, and `patterns: value` as a diagnostic names it.
+#[derive(Debug, Clone)]
+pub(super) struct Forward<T> {
+    pub(super) ports: T,
+    pub(super) described: String,
+}
+
+/// `ProxyJump` and `ProxyCommand`, which OpenSSH reads into one slot.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Proxy {
+    /// The value and whether it was quoted.
+    pub(super) jump: Option<At<(String, bool)>>,
+    pub(super) command: Option<At<String>>,
+}
+
+/// What a section, or the sections that match a name, set.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Values {
+    pub(super) host_name: Option<At<String>>,
+    pub(super) port: Option<u16>,
+    pub(super) user: Option<String>,
+    pub(super) identity_file: Option<String>,
+    /// The first `CertificateFile` decides, `None` inside when it is dropped.
+    pub(super) certificate_file: Option<Option<String>>,
+    pub(super) proxy: Proxy,
+    pub(super) dynamic_forward: Option<At<Forward<u16>>>,
+    /// The gateway's port and the local port.
+    pub(super) remote_forward: Option<At<Forward<(u16, u16)>>>,
+    pub(super) local_forwards: Vec<String>,
+}
+
+/// The lines under one `Host` line, or the lines that apply to every host.
+#[derive(Debug)]
+pub(super) struct Section {
+    /// The file of its `Host` line, `None` for the first one.
+    pub(super) file: Option<Arc<str>>,
+    /// The line of its `Host`, 0 for the lines that apply to every host.
+    pub(super) line: usize,
+    /// The patterns of its `Host` line, `!` kept.
+    pub(super) patterns: Vec<String>,
+    /// The servers it gives a profile.
+    pub(super) aliases: Vec<String>,
+    pub(super) values: Values,
+}
+
+impl Section {
+    /// The lines before the first `Host`, or after an included file ends: every host.
+    pub(super) fn everywhere() -> Self {
+        Self {
+            file: None,
+            line: 0,
+            patterns: vec!["*".to_owned()],
+            aliases: Vec::new(),
+            values: Values::default(),
+        }
+    }
+
+    /// Whether `name` reads this section.
+    pub(super) fn matches(&self, name: &str) -> bool {
+        let mut found = false;
+        for pattern in &self.patterns {
+            if let Some(negated) = pattern.strip_prefix('!') {
+                if glob(negated, name) {
+                    return false;
+                }
+            } else if !found {
+                found = glob(pattern, name);
+            }
+        }
+        found
+    }
+
+    /// `aliases: value`, how a diagnostic names a value of this section, as the C#
+    /// `DescribeBlockValue`; the patterns when it gives no server.
+    pub(super) fn describe(&self, value: &str) -> String {
+        let names = if self.aliases.is_empty() {
+            &self.patterns
+        } else {
+            &self.aliases
+        };
+        format!("{}: {value}", names.join(", "))
+    }
+}
+
+/// `pattern` against `text`: `*` is any run of characters, `?` one character, everything
+/// else itself. Iterative, so a pattern full of `*` cannot make it slow.
+pub(super) fn glob(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    let (mut p, mut t) = (0, 0);
+    let mut resume: Option<(usize, usize)> = None;
+    while t < text.len() {
+        if pattern.get(p) == Some(&'*') {
+            resume = Some((p, t));
+            p += 1;
+        } else if pattern.get(p).is_some_and(|c| *c == '?' || *c == text[t]) {
+            p += 1;
+            t += 1;
+        } else if let Some((star, matched)) = resume {
+            p = star + 1;
+            t = matched + 1;
+            resume = Some((star, matched + 1));
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|c| *c == '*')
+}
+
+/// What `name` reads from `sections`, and what to say about the forwards left aside.
+pub(super) fn merge(name: &str, sections: &[Section]) -> (Values, Vec<Diagnostic>) {
+    let mut merged = Values::default();
+    let mut extras = Vec::new();
+    for values in sections
+        .iter()
+        .filter(|section| section.matches(name))
+        .map(|section| &section.values)
+    {
+        first(&mut merged.host_name, values.host_name.as_ref());
+        first(&mut merged.port, values.port.as_ref());
+        first(&mut merged.user, values.user.as_ref());
+        first(&mut merged.identity_file, values.identity_file.as_ref());
+        first(&mut merged.certificate_file, values.certificate_file.as_ref());
+        if merged.proxy.jump.is_none() && merged.proxy.command.is_none() {
+            merged.proxy.clone_from(&values.proxy);
+        }
+        one_forward(
+            &mut merged.dynamic_forward,
+            values.dynamic_forward.as_ref(),
+            Code::DynamicForwardExtraIgnored,
+            &mut extras,
+        );
+        one_forward(
+            &mut merged.remote_forward,
+            values.remote_forward.as_ref(),
+            Code::RemoteForwardExtraIgnored,
+            &mut extras,
+        );
+        merged
+            .local_forwards
+            .extend_from_slice(&values.local_forwards);
+    }
+    (merged, extras)
+}
+
+/// Keeps the first value obtained.
+fn first<T: Clone>(slot: &mut Option<T>, value: Option<&T>) {
+    if slot.is_none() {
+        *slot = value.cloned();
+    }
+}
+
+/// Keeps the first forward, and says the next ones, as Heimdall keeps one per host.
+fn one_forward<T: Clone>(
+    slot: &mut Option<At<Forward<T>>>,
+    value: Option<&At<Forward<T>>>,
+    code: Code,
+    extras: &mut Vec<Diagnostic>,
+) {
+    let Some(value) = value else {
+        return;
+    };
+    if slot.is_none() {
+        *slot = Some(value.clone());
+    } else {
+        extras.push(Diagnostic {
+            level: Level::Info,
+            file: value.file.as_deref().map(str::to_owned),
+            line: value.line,
+            code,
+            context: Some(value.value.described.clone()),
+        });
+    }
+}

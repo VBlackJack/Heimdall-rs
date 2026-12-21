@@ -959,6 +959,7 @@ ui-openssh-diag-mixed = ProxyJump and ProxyCommand combined; use only ProxyJump 
 ui-openssh-diag-jump-token = ProxyJump with OpenSSH tokens (%h/%p/%r) is not supported: { $value }
 ui-openssh-diag-cycle = ProxyJump cycle detected in chain for Host { $value }
 ui-openssh-diag-syntax = Unrecognised ProxyJump syntax: { $value }
+ui-openssh-diag-nested-jump = ProxyJump chain imported flat: the jump host's own ProxyJump is not imported; add its parent gateway by hand ({ $value })
 ui-openssh-diag-tilde = IdentityFile ~ expanded to the home folder: { $value }
 ui-openssh-diag-fallback = HostName missing; falling back to alias: { $value }
 ui-openssh-diag-host-token = HostName uses an OpenSSH token Heimdall cannot expand (only %h is supported); host skipped: { $value }

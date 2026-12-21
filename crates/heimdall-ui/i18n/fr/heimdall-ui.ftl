@@ -824,6 +824,7 @@ ui-openssh-diag-mixed = ProxyJump et ProxyCommand sont combinés ; utilisez uniq
 ui-openssh-diag-jump-token = ProxyJump avec substitutions OpenSSH (%h/%p/%r) n'est pas pris en charge : { $value }
 ui-openssh-diag-cycle = Cycle ProxyJump détecté dans la chaîne pour Host { $value }
 ui-openssh-diag-syntax = Syntaxe ProxyJump non reconnue : { $value }
+ui-openssh-diag-nested-jump = Chaîne ProxyJump importée à plat : le ProxyJump propre au saut n'est pas importé ; ajoutez sa passerelle parente à la main ({ $value })
 ui-openssh-diag-tilde = IdentityFile ~ remplacé par le dossier personnel : { $value }
 ui-openssh-diag-fallback = HostName absent ; repli sur l'alias : { $value }
 ui-openssh-diag-host-token = HostName utilise une substitution OpenSSH que Heimdall ne peut pas développer (seul %h est pris en charge) ; hôte ignoré : { $value }
