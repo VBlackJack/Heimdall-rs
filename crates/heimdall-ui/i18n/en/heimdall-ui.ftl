@@ -2136,6 +2136,7 @@ ui-route-test-passed = Passed
 ui-route-test-trust-required = Not tested: no trusted host key. Verify and register it in SSH trusted keys first.
 ui-route-test-trust-changed = Host key differs. Verify the server identity before updating SSH trusted keys.
 ui-route-test-trust-revoked = A trusted host key of this server is revoked. It is not dialled.
+ui-route-test-trust-policy = Not tested: the trust rules file known_hosts.policy next to the SSH trusted keys cannot be read or is not valid. Repair or remove it first.
 ui-route-test-network = Connection unavailable. Check the host, port, VPN and firewall.
 ui-route-test-forwarding = Destination access was not confirmed. Check the address, port and TCP forwarding permissions on the gateway.
 ui-route-test-cancelled = Cancelled.

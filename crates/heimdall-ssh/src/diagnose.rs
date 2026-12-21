@@ -35,7 +35,7 @@ use tokio_util::sync::CancellationToken;
 use crate::client::{ClientHandler, ORIGINATOR_ADDRESS, Pinning, hop};
 use crate::error::ConnectError;
 use crate::host_policy::HostPolicy;
-use crate::known_hosts::{KnownHosts, validate_host};
+use crate::known_hosts::{KnownHosts, KnownHostsError, validate_host};
 use crate::options::ConnectOptions;
 use crate::pins::Pins;
 use crate::prompter::{
@@ -72,6 +72,9 @@ pub enum Outcome {
     TrustChanged,
     /// A key trusted for the gateway is revoked for it: it is not dialled.
     TrustRevoked,
+    /// The file of trust rules beside `known_hosts` cannot be read or is not valid: nothing
+    /// is dialled until it is repaired.
+    TrustPolicy,
     /// It took longer than the step's time.
     Timeout,
     /// The gateway could not be reached.
@@ -205,6 +208,9 @@ async fn gateway(
         Ok(true) => {}
         Ok(false) => return Err(Outcome::TrustRequired),
         Err(ConnectError::HostKeyRevoked { .. }) => return Err(Outcome::TrustRevoked),
+        Err(ConnectError::KnownHosts(
+            KnownHostsError::PolicyCorrupt { .. } | KnownHostsError::PolicyUnreadable { .. },
+        )) => return Err(Outcome::TrustPolicy),
         Err(_) => return Err(Outcome::Unavailable),
     }
     // A certificate that cannot be used is a sign-in that cannot go on, as for a key.

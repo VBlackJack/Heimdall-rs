@@ -1958,6 +1958,7 @@ ui-route-test-passed = Correcto
 ui-route-test-trust-required = No probado: no hay clave de host de confianza. Verifícala y regístrala antes en las claves de host SSH de confianza.
 ui-route-test-trust-changed = La clave de host es distinta. Verifica la identidad del servidor antes de actualizar las claves de host SSH de confianza.
 ui-route-test-trust-revoked = Una clave de host de confianza de este servidor está revocada. No se contacta.
+ui-route-test-trust-policy = No probado: el archivo de reglas de confianza known_hosts.policy, junto a las claves SSH de confianza, no se puede leer o no es válido. Repáralo o elimínalo antes.
 ui-route-test-network = Conexión no disponible. Comprueba el host, el puerto, la VPN y el cortafuegos.
 ui-route-test-forwarding = No se confirmó el acceso al destino. Comprueba la dirección, el puerto y los permisos de reenvío TCP en la pasarela.
 ui-route-test-cancelled = Cancelado.

@@ -692,7 +692,8 @@ async fn a_rules_file_that_is_corrupt_ends_every_connection_and_names_itself() {
     named(has_trusted_key(LOOPBACK, server.port, &options).expect_err("route test"));
     assert_eq!(
         outcomes(&[profile(server.port, None)], &options).await,
-        [(StepOf::Gateway(0), Outcome::Unavailable)]
+        [(StepOf::Gateway(0), Outcome::TrustPolicy)],
+        "the route test says the rules file is at fault, not that the gateway is unavailable"
     );
     assert!(
         server.observed.lock().expect("observed").password_attempts == 0,
@@ -786,4 +787,209 @@ fn a_hashed_rule_pattern_made_by_ssh_keygen_revokes_its_server_only() {
         key.fingerprint(HashAlg::Sha256).to_string(),
         rules.entries()[0].fingerprint
     );
+}
+
+// ---- a certificate in a rule: OpenSSH revokes the key it certifies ----------------------
+
+/// A certificate as a rule writes it: its type name and its base64.
+fn certificate_text(certificate: &Certificate) -> String {
+    certificate
+        .to_openssh()
+        .expect("openssh")
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[tokio::test]
+async fn a_revoked_line_holding_a_certificate_revokes_the_plain_key_it_certifies() {
+    let server = serve(Vec::new()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let options = options_trusting(dir.path(), server.port, SERVER_KEY);
+    let certificate = Template::default().sign(SERVER_KEY, AUTHORITY);
+    write_policy(
+        &options,
+        &[format!(
+            "@revoked [{LOOPBACK}]:{} {}",
+            server.port,
+            certificate_text(&certificate)
+        )],
+    );
+
+    let (_, port, revoked_fingerprint) =
+        revoked(login(server.port, &options).await.expect_err("revoked"));
+    assert_eq!(port, server.port);
+    assert_eq!(
+        revoked_fingerprint,
+        fingerprint(&host_public_key(SERVER_KEY)),
+        "the subject key is the one revoked"
+    );
+}
+
+#[tokio::test]
+async fn a_revoked_certificate_line_refuses_another_certificate_of_the_same_subject() {
+    let server = serve(vec![good(SERVER_KEY)]).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let options = options_empty(dir.path());
+    // The revoked certificate was signed by someone else, for the same subject key.
+    let other = Template::default().sign(SERVER_KEY, OTHER_AUTHORITY);
+    write_policy(
+        &options,
+        &[
+            authority_line(server.port, AUTHORITY),
+            format!(
+                "@revoked [{LOOPBACK}]:{} {}",
+                server.port,
+                certificate_text(&other)
+            ),
+        ],
+    );
+    revoked(login(server.port, &options).await.expect_err("revoked"));
+}
+
+#[tokio::test]
+async fn a_revoked_certificate_line_does_not_revoke_the_authority_that_signed_it() {
+    let server = serve(vec![good(SERVER_KEY)]).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let options = options_empty(dir.path());
+    // A certificate of another subject, signed by the very authority the server's
+    // certificate is signed by: only its subject is revoked.
+    let unrelated = Template::default().sign(OTHER_AUTHORITY, AUTHORITY);
+    write_policy(
+        &options,
+        &[
+            authority_line(server.port, AUTHORITY),
+            format!(
+                "@revoked [{LOOPBACK}]:{} {}",
+                server.port,
+                certificate_text(&unrelated)
+            ),
+        ],
+    );
+    let result = login(server.port, &options).await;
+    assert!(result.is_ok(), "{:?}", result.err());
+}
+
+#[tokio::test]
+async fn an_authority_line_holding_a_certificate_makes_the_file_corrupt() {
+    let server = serve(Vec::new()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let options = options_trusting(dir.path(), server.port, SERVER_KEY);
+    let certificate = Template::default().sign(AUTHORITY, OTHER_AUTHORITY);
+    write_policy(
+        &options,
+        &[format!(
+            "@cert-authority [{LOOPBACK}]:{} {}",
+            server.port,
+            certificate_text(&certificate)
+        )],
+    );
+
+    match login(server.port, &options).await.expect_err("refused") {
+        ConnectError::KnownHosts(KnownHostsError::PolicyCorrupt { line, .. }) => {
+            assert_eq!(line, 1);
+        }
+        other => panic!("expected PolicyCorrupt, got {other:?}"),
+    }
+}
+
+// ---- the export ---------------------------------------------------------------------------
+
+#[test]
+fn a_line_an_earlier_export_wrote_is_taken_out_once_its_key_is_revoked_for_every_server_it_names() {
+    let dir = tempfile::tempdir().expect("dir");
+    let options = options_empty(dir.path());
+    let hosts = KnownHosts::new(&options.known_hosts);
+    let (kept, revoked_key) = (
+        host_public_key(SERVER_KEY),
+        host_public_key("host-ed25519-other"),
+    );
+    hosts.learn("web.lab", 22, &kept).expect("learn");
+    hosts.learn("db.lab", 22, &revoked_key).expect("learn");
+    HostPolicy::beside(&options.known_hosts)
+        .add(RuleKind::Revoked, "db.lab", &key_text(&revoked_key))
+        .expect("revoked");
+    let target = dir.path().join("exported");
+    let theirs = key_text(&revoked_key);
+    std::fs::write(
+        &target,
+        format!(
+            "# mine\ndb.lab {theirs}\nmine.lab {theirs}\ndb.lab,mine.lab {theirs}\ndb.lab {}\nweb.lab {}\n",
+            key_text(&kept),
+            key_text(&kept)
+        ),
+    )
+    .expect("written");
+
+    let report = hosts.export_to(&target).expect("exported");
+    assert_eq!(report.revoked, 1);
+    let text = std::fs::read_to_string(&target).expect("read");
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        !lines.contains(&format!("db.lab {theirs}").as_str()),
+        "the revoked line an earlier export wrote is gone: {text}"
+    );
+    assert!(lines.contains(&"# mine"));
+    assert!(
+        lines.contains(&format!("mine.lab {theirs}").as_str()),
+        "a line of the user's own, for a server Heimdall does not know, stays"
+    );
+    assert!(
+        lines.contains(&format!("db.lab,mine.lab {theirs}").as_str()),
+        "a line that names a server the key is not revoked for stays"
+    );
+    assert!(text.contains(&format!("web.lab {}", key_text(&kept))));
+    assert_eq!(
+        text.matches(&format!("db.lab {}", key_text(&kept))).count(),
+        1,
+        "another key of the same server is not the revoked one: its line stays"
+    );
+}
+
+#[test]
+fn the_revoked_lines_are_taken_out_though_no_key_is_left_to_export() {
+    let dir = tempfile::tempdir().expect("dir");
+    let options = options_empty(dir.path());
+    let hosts = KnownHosts::new(&options.known_hosts);
+    let revoked_key = host_public_key("host-ed25519-other");
+    hosts.learn("db.lab", 22, &revoked_key).expect("learn");
+    HostPolicy::beside(&options.known_hosts)
+        .add(RuleKind::Revoked, "db.lab", &key_text(&revoked_key))
+        .expect("revoked");
+    let target = dir.path().join("exported");
+    std::fs::write(
+        &target,
+        format!("# mine\ndb.lab {}\n", key_text(&revoked_key)),
+    )
+    .expect("written");
+
+    let report = hosts.export_to(&target).expect("exported");
+    assert_eq!((report.written, report.revoked), (0, 1));
+    let text = std::fs::read_to_string(&target).expect("read");
+    assert!(!text.contains("db.lab"), "{text}");
+    assert!(text.contains("# mine"));
+}
+
+#[test]
+fn a_corrupt_rules_file_stops_the_export_and_leaves_the_target_as_it_was() {
+    let dir = tempfile::tempdir().expect("dir");
+    let options = options_empty(dir.path());
+    let hosts = KnownHosts::new(&options.known_hosts);
+    hosts
+        .learn("web.lab", 22, &host_public_key(SERVER_KEY))
+        .expect("learn");
+    let policy = HostPolicy::beside(&options.known_hosts);
+    std::fs::write(policy.path(), "@gibberish web.lab x\n").expect("written");
+    let target = dir.path().join("exported");
+    std::fs::write(&target, "# mine\n").expect("written");
+
+    match hosts.export_to(&target).expect_err("refused") {
+        KnownHostsError::PolicyCorrupt { path, line } => {
+            assert_eq!(path, policy.path());
+            assert_eq!(line, 1);
+        }
+        other => panic!("expected PolicyCorrupt, got {other:?}"),
+    }
+    assert_eq!(std::fs::read_to_string(&target).expect("read"), "# mine\n");
 }

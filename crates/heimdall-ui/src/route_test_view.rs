@@ -97,6 +97,7 @@ fn outcome(outcome: Outcome) -> String {
         Outcome::TrustRequired => fl!("ui-route-test-trust-required"),
         Outcome::TrustChanged => fl!("ui-route-test-trust-changed"),
         Outcome::TrustRevoked => fl!("ui-route-test-trust-revoked"),
+        Outcome::TrustPolicy => fl!("ui-route-test-trust-policy"),
         Outcome::Timeout => fl!("ui-route-test-timeout"),
         Outcome::Network => fl!("ui-route-test-network"),
         Outcome::Forwarding => fl!("ui-route-test-forwarding"),

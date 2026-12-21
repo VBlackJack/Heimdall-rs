@@ -48,8 +48,11 @@ work can be followed. It is not usable yet and no official release is published.
   that connected before can now be refused. The rules live in `known_hosts.policy` beside
   `known_hosts`, never inside it, and the file is read as a whole before every connection: one
   that cannot be read or has a line that is not valid refuses every SSH connection, naming the
-  file. The export to `~/.ssh/known_hosts` leaves out the keys the rules revoke. The screens
-  that manage the rules follow.
+  file. The export to `~/.ssh/known_hosts` leaves out the keys the rules revoke, and takes out of
+  that file the lines an earlier export wrote for them. A `@revoked` line may hold a host
+  certificate: the key it certifies is the one revoked, as in OpenSSH; a `@cert-authority`
+  line holding a certificate is not valid. The route test says when the rules file is at
+  fault. The screens that manage the rules follow.
 - SFTP: a Files tab, local and remote panes, transfers and edits.
 - Copy output, secrets masked (Ctrl+Shift+M, the tab menu): the session text is masked by
   rule, reviewed in a preview and copied only on Copy. Best effort: the preview has to be read

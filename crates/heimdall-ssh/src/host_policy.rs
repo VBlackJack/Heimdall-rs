@@ -42,7 +42,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use data_encoding::BASE64;
-use russh::keys::ssh_key::Fingerprint;
+use russh::keys::ssh_key::{Certificate, Fingerprint};
 use russh::keys::{Algorithm, HashAlg, PublicKey};
 
 use crate::host_pattern::HostPatterns;
@@ -400,6 +400,9 @@ impl HostPolicy {
     }
 }
 
+/// The end of the key type names of host and user certificates.
+const CERTIFICATE_SUFFIX: &str = "-cert-v01@openssh.com";
+
 /// One line of the file; `None` when it is not structurally sound.
 fn parse_line(raw: &str) -> Option<Line> {
     let trimmed = raw.trim();
@@ -423,6 +426,28 @@ fn parse_line(raw: &str) -> Option<Line> {
             return None;
         }
         let key = format!("{first} {}", BASE64.encode(&blob));
+        if first.ends_with(CERTIFICATE_SUFFIX) {
+            // OpenSSH revokes the key a certificate certifies, whatever wraps it, and an
+            // authority is a key, never a certificate.
+            if kind == RuleKind::CertAuthority {
+                return None;
+            }
+            let certificate = Certificate::from_bytes(&blob).ok()?;
+            let subject = certificate.public_key();
+            if subject.algorithm().to_certificate_type() != first {
+                return None;
+            }
+            if matches!(subject.algorithm(), Algorithm::Dsa | Algorithm::Other(_)) {
+                return Some(Line::Inert(trimmed.to_owned()));
+            }
+            return Some(Line::Rule(Box::new(Rule {
+                kind,
+                field: field.to_owned(),
+                patterns,
+                fingerprint: subject.fingerprint(HashAlg::Sha256),
+                key: Some(key),
+            })));
+        }
         match Algorithm::new(first) {
             Ok(Algorithm::Dsa | Algorithm::Other(_)) | Err(_) => {
                 return Some(Line::Inert(trimmed.to_owned()));

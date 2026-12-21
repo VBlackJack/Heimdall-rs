@@ -1961,6 +1961,7 @@ ui-route-test-passed = Réussi
 ui-route-test-trust-required = Non testé : aucune clé d'hôte de confiance. Vérifiez-la et enregistrez-la d'abord dans les clés SSH de confiance.
 ui-route-test-trust-changed = La clé d'hôte diffère. Vérifiez l'identité du serveur avant de modifier les clés SSH de confiance.
 ui-route-test-trust-revoked = Une clé d'hôte de confiance de ce serveur est révoquée. Il n'est pas contacté.
+ui-route-test-trust-policy = Non testé : le fichier de règles de confiance known_hosts.policy, à côté des clés SSH de confiance, est illisible ou invalide. Réparez-le ou supprimez-le d'abord.
 ui-route-test-network = Connexion indisponible. Vérifiez l'hôte, le port, le VPN et le pare-feu.
 ui-route-test-forwarding = Accès à la cible non confirmé. Vérifiez l'adresse, le port et les autorisations de transfert TCP sur la passerelle.
 ui-route-test-cancelled = Annulé.
