@@ -207,16 +207,13 @@ fn names_only_withheld(line: &str, withheld: &[Trusted]) -> bool {
     let Some(key) = key_text(rest) else {
         return false;
     };
-    patterns
-        .split(',')
-        .map(|pattern| {
-            plain_host(pattern).is_some_and(|(host, port)| {
-                withheld
-                    .iter()
-                    .any(|known| known.names(&host, port) && known.key == key)
-            })
+    patterns.split(',').all(|pattern| {
+        plain_host(pattern).is_some_and(|(host, port)| {
+            withheld
+                .iter()
+                .any(|known| known.names(&host, port) && known.key == key)
         })
-        .all(|named| named)
+    })
 }
 
 /// The key of a line, after its hosts: its algorithm and base64 when it reads as a key.
