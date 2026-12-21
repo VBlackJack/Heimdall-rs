@@ -654,3 +654,44 @@ fn closing_the_application_releases_every_forward() {
     );
     assert!(request.cancel.is_cancelled(), "released at exit");
 }
+
+#[test]
+fn why_no_certificate_was_trusted_stays_with_the_gateway_key_asked_about_for_mstsc() {
+    let problem = Some(heimdall_ssh::HostCertificateProblem::Expired);
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, _) = open_routed(&mut app);
+    app.update(Message::MstscRoute {
+        id,
+        event: MstscRouteEvent::Route(ConnectionEvent::UnknownHostKey {
+            host: "bastion.lab".to_owned(),
+            port: 22,
+            fingerprint: FINGERPRINT.to_owned(),
+            key: Arc::new(PublicKey::from_openssh(GATEWAY_KEY.trim()).expect("key")),
+            certificate: problem,
+        }),
+    });
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::TunnelHostKey { certificate, .. }) if *certificate == problem
+    ));
+    // Another key recorded meanwhile: the refusal still says why.
+    let other = PublicKey::from_openssh(
+        include_str!("../../heimdall-ssh/tests/fixtures/hostkeys/host-ed25519-other.pub").trim(),
+    )
+    .expect("key");
+    KnownHosts::new(dir.path().join("known_hosts"))
+        .learn("bastion.lab", 22, &other)
+        .expect("recorded");
+    assert!(app.update(Message::ConfirmDialog).is_empty());
+    assert!(
+        matches!(
+            app.notice(),
+            Some(Notice::RdpExternalRefused(ExternalRefusal::Gateway(
+                UiError::HostKeyChanged { certificate, .. }
+            ))) if *certificate == problem
+        ),
+        "{:?}",
+        app.notice()
+    );
+}

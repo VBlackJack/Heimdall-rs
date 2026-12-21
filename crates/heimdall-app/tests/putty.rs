@@ -526,3 +526,44 @@ fn closing_the_application_releases_every_forward() {
     );
     assert!(request.cancel.is_cancelled(), "released at exit");
 }
+
+#[test]
+fn why_no_certificate_was_trusted_stays_with_the_key_asked_about_for_putty() {
+    let problem = Some(heimdall_ssh::HostCertificateProblem::Expired);
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let profile = open(&mut app, dir.path());
+    app.update(Message::PuttyHostKey {
+        profile: Box::new(profile),
+        probe: HostKeyProbe::Unknown {
+            host: "web.lab".to_owned(),
+            port: 2222,
+            fingerprint: FINGERPRINT.to_owned(),
+            key: Arc::new(server_key()),
+            certificate: problem,
+        },
+    });
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::TunnelHostKey { certificate, .. }) if *certificate == problem
+    ));
+    // Another key recorded meanwhile: the refusal still says why.
+    let other = PublicKey::from_openssh(
+        include_str!("../../heimdall-ssh/tests/fixtures/hostkeys/host-ed25519-other.pub").trim(),
+    )
+    .expect("key");
+    KnownHosts::new(dir.path().join("known_hosts"))
+        .learn("web.lab", 2222, &other)
+        .expect("recorded");
+    assert!(app.update(Message::ConfirmDialog).is_empty());
+    assert!(
+        matches!(
+            app.notice(),
+            Some(Notice::PuttyRefused(PuttyRefusal::HostKey(
+                UiError::HostKeyChanged { certificate, .. }
+            ))) if *certificate == problem
+        ),
+        "{:?}",
+        app.notice()
+    );
+}

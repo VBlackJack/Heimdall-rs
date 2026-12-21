@@ -1089,3 +1089,45 @@ fn closing_a_tunnel_never_lets_it_reconnect() {
     assert!(event(&mut app, plain, TunnelEvent::Closed).is_empty());
     assert_eq!(status(&app, plain), TunnelStatus::Interrupted);
 }
+
+#[test]
+fn why_no_certificate_was_trusted_stays_with_the_gateway_key_asked_about_for_a_tunnel() {
+    let problem = Some(heimdall_ssh::HostCertificateProblem::Expired);
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    save_gateway(&mut app);
+    let id = open_tunnel(&mut app);
+    event(
+        &mut app,
+        id,
+        TunnelEvent::Route(ConnectionEvent::UnknownHostKey {
+            host: "bastion.lab".to_owned(),
+            port: 22,
+            fingerprint: "SHA256:fingerprint".to_owned(),
+            key: Arc::new(PublicKey::from_openssh(GATEWAY_KEY.trim()).expect("key")),
+            certificate: problem,
+        }),
+    );
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::TunnelHostKey { certificate, .. }) if *certificate == problem
+    ));
+    // Another key recorded meanwhile: the refusal still says why.
+    let other = PublicKey::from_openssh(
+        include_str!("../../heimdall-ssh/tests/fixtures/hostkeys/host-ed25519-other.pub").trim(),
+    )
+    .expect("key");
+    KnownHosts::new(dir.path().join("known_hosts"))
+        .learn("bastion.lab", 22, &other)
+        .expect("recorded");
+    assert!(app.update(Message::ConfirmDialog).is_empty());
+    assert!(
+        matches!(
+            app.notice(),
+            Some(Notice::TunnelFailed(UiError::HostKeyChanged { certificate, .. }))
+                if *certificate == problem
+        ),
+        "{:?}",
+        app.notice()
+    );
+}
