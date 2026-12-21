@@ -72,6 +72,7 @@ fn the_keys_trusted_replace_their_lines_in_place_and_every_other_line_stays() {
             written: 3,
             preserved: 6,
             skipped: 1,
+            revoked: 0,
         }
     );
     let after = std::fs::read_to_string(&target).expect("read");

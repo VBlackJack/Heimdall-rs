@@ -96,7 +96,10 @@ async fn first_contact_returns_the_key_without_asking_and_writes_nothing() {
     let error = run(server.port, None, &options, prompter.clone())
         .await
         .expect_err("unknown");
-    let ConnectError::UnknownHostKey { host, port, key } = error else {
+    let ConnectError::UnknownHostKey {
+        host, port, key, ..
+    } = error
+    else {
         panic!("expected UnknownHostKey, got {error:?}");
     };
     assert_eq!((host.as_str(), port), (LOOPBACK, server.port));
@@ -119,8 +122,9 @@ async fn a_learned_key_is_trusted_on_the_next_connection() {
     let options = options_empty(dir.path());
     let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD]));
 
-    let Err(ConnectError::UnknownHostKey { host, port, key }) =
-        run(server.port, None, &options, prompter.clone()).await
+    let Err(ConnectError::UnknownHostKey {
+        host, port, key, ..
+    }) = run(server.port, None, &options, prompter.clone()).await
     else {
         panic!("expected UnknownHostKey");
     };
@@ -168,8 +172,9 @@ async fn a_key_trusted_for_the_run_connects_and_is_never_written() {
     let mut options = options_empty(dir.path());
     let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD, PASSWORD]));
 
-    let Err(ConnectError::UnknownHostKey { host, port, key }) =
-        run(server.port, None, &options, prompter.clone()).await
+    let Err(ConnectError::UnknownHostKey {
+        host, port, key, ..
+    }) = run(server.port, None, &options, prompter.clone()).await
     else {
         panic!("expected UnknownHostKey");
     };

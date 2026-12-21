@@ -58,7 +58,10 @@ async fn an_unknown_key_is_returned_to_ask_about_and_nothing_is_written() {
     let options = options_empty(dir.path());
 
     let error = probe(server.port, &options).await.expect_err("unknown");
-    let ConnectError::UnknownHostKey { host, port, key } = error else {
+    let ConnectError::UnknownHostKey {
+        host, port, key, ..
+    } = error
+    else {
         panic!("expected UnknownHostKey, got {error:?}");
     };
     assert_eq!((host.as_str(), port), (LOOPBACK, server.port));

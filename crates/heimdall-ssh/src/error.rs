@@ -24,6 +24,7 @@ use russh::keys::PublicKey;
 use thiserror::Error;
 
 use crate::certificate::FileProblem;
+use crate::host_certificate::CertificateProblem;
 use crate::key_file::KeyFileError;
 use crate::known_hosts::KnownHostsError;
 
@@ -60,8 +61,12 @@ pub enum ConnectError {
         host: String,
         /// Port.
         port: u16,
-        /// Key the server presented.
+        /// Key the server presented; for a certificate that was not trusted, the key it
+        /// certifies.
         key: Box<PublicKey>,
+        /// Why no certificate was trusted when a certification authority is named for this
+        /// server, so that the question can say it.
+        certificate: Option<CertificateProblem>,
     },
     /// The server presented a different key of the algorithm recorded for it.
     #[error("host key changed")]
@@ -74,6 +79,9 @@ pub enum ConnectError {
         recorded: String,
         /// SHA-256 fingerprint of the presented key.
         offered: String,
+        /// Why no certificate was trusted, when a certification authority is named for this
+        /// server.
+        certificate: Option<CertificateProblem>,
     },
     /// The server no longer offers any algorithm recorded for it.
     #[error("host key algorithm mismatch")]
@@ -84,10 +92,21 @@ pub enum ConnectError {
         port: u16,
         /// Algorithms recorded in `known_hosts`.
         recorded: Vec<String>,
+        /// Why no certificate was trusted, when a certification authority is named for this
+        /// server.
+        certificate: Option<CertificateProblem>,
     },
-    /// The server presented a host certificate; certificate authorities are not supported.
-    #[error("host certificate refused")]
-    HostCertificateRefused,
+    /// The server's key, or the certification authority that signed its certificate, is
+    /// revoked for it: refused, however it is otherwise trusted.
+    #[error("host key revoked")]
+    HostKeyRevoked {
+        /// Host.
+        host: String,
+        /// Port.
+        port: u16,
+        /// SHA-256 fingerprint of the revoked key.
+        fingerprint: String,
+    },
     /// The `known_hosts` file could not be used.
     #[error(transparent)]
     KnownHosts(KnownHostsError),
