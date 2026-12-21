@@ -71,7 +71,7 @@ pub enum TabMenuMessage {
     ToggleGroupsOnOwnRow,
     /// Show the tabs of the group `key` on the strip while the folders are on their own row,
     /// as a click on a header of that row (`ConnectionViewModel.ShowTabGroup`).
-    ShowGroup(String),
+    ShowGroup(TabGroupKey),
     /// Choose what a folder without a name of its own shows on the strip, as the C# "Name
     /// shown for a folder" (`SessionTabContextMenuFactory.CreateTabGroupNamingMenu`).
     GroupNaming(TabGroupNaming),
@@ -560,8 +560,10 @@ impl App {
     }
 
     /// The group `tab` belongs to while the tabs are gathered by folder: its folder, else the
-    /// tool tabs together, as the C# `AssignTabGroup` (`ConnectionViewModel.TabGroups.cs:547`).
+    /// tool tabs together when it is a tool tab (`ConnectionViewModel.TabGroups.cs:547`).
     /// `None` for a pinned tab, a session saved in no folder and a tab with no saved profile.
+    /// Today a tool entry saved in a folder goes to the tool tabs, where the C# keeps it in
+    /// its folder; the tab strip lot corrects that.
     #[must_use]
     pub fn tab_group_of(&self, tab: &Tab) -> Option<TabGroupKey> {
         if !self.settings.group_tabs_by_folder || tab.pinned {

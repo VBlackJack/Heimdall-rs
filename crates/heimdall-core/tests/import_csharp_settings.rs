@@ -501,7 +501,7 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
     ("CompactSessionTree", "true"),
     ("ActivateOpenSessionOnTreeClick", "true"),
     ("SessionTabGroupsOnOwnRow", "true"),
-    ("FolderOrder", r#"["Prod", "Prod\\Web"]"#),
+    ("FolderOrder", r#"["Prod", "Prod/Web"]"#),
     ("SessionTabGroupNaming", r#""FullPath""#),
     ("UseExternalCredentialProvider", "true"),
     ("CredentialProviderType", "1"),
@@ -536,12 +536,12 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
 fn the_tree_and_tab_strip_preferences_are_carried_over_with_the_folder_order_in_its_order() {
     let read = read(&export_file(
         r#""CompactSessionTree": true, "ActivateOpenSessionOnTreeClick": true,
-           "SessionTabGroupsOnOwnRow": true, "FolderOrder": ["Prod", "prod", "Prod\\Web"]"#,
+           "SessionTabGroupsOnOwnRow": true, "FolderOrder": ["Prod", "", "  ", "prod", "Prod", "Prod/Web"]"#,
     ));
     assert!(read.settings.compact_session_tree);
     assert!(read.settings.activate_open_session_on_tree_click);
     assert!(read.settings.session_tab_groups_on_own_row);
-    assert_eq!(read.settings.folder_order, ["Prod", "prod", "Prod\\Web"]);
+    assert_eq!(read.settings.folder_order, ["Prod", "prod", "Prod/Web"]);
     assert_eq!(read.count(PreferenceOutcome::Taken), 4);
     let empty = self::read(&export_file(r#""FolderOrder": []"#));
     assert!(empty.settings.folder_order.is_empty());
