@@ -107,6 +107,10 @@ pub struct SshProfile {
     /// Private key file, OpenSSH or `PuTTY` format.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_path: Option<PathBuf>,
+    /// OpenSSH user certificate offered with the key, when it is not the `<key>-cert.pub`
+    /// beside it. Used only together with `key_path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate_path: Option<PathBuf>,
     /// The SSH gateway the server is reached through, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gateway: Option<ProfileId>,
@@ -373,6 +377,10 @@ pub struct SshGateway {
     /// Private key file, OpenSSH or `PuTTY` format.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_path: Option<PathBuf>,
+    /// OpenSSH user certificate offered with the key, when it is not the `<key>-cert.pub`
+    /// beside it. Used only together with `key_path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate_path: Option<PathBuf>,
     /// The gateway this one is reached through, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ProfileId>,
@@ -394,6 +402,7 @@ impl SshGateway {
             port: self.port,
             username: self.username.clone(),
             key_path: self.key_path.clone(),
+            certificate_path: self.certificate_path.clone(),
             gateway: None,
             local_tunnel_port: None,
             vault_entry: None,

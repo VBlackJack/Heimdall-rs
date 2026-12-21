@@ -40,6 +40,7 @@ const FINGERPRINT: &str = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU";
 
 fn profile() -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new("web"),
         name: "Web".to_owned(),
         group: None,
@@ -73,6 +74,7 @@ fn app_with(dir: &Path, change: impl FnOnce(&mut SshProfile)) -> App {
     change(&mut saved);
     store.merge([saved]);
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("jump"),
         name: "JUMP".to_owned(),
         host: "jump.lab".to_owned(),

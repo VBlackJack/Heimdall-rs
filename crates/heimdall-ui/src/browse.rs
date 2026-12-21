@@ -26,6 +26,7 @@
 
 use std::path::{Path, PathBuf};
 
+use heimdall_core::import::trust::is_network_or_device_path;
 use heimdall_core::paths;
 use iced::widget::{button, text};
 use iced::{Element, Task, window};
@@ -55,6 +56,15 @@ const SESSION_FILE_EXTENSIONS: &[&str] = &["mxtsessions", "ini"];
 const PPK_EXTENSIONS: &[&str] = &["ppk"];
 const PEM_EXTENSIONS: &[&str] = &["pem"];
 
+/// The extension of an OpenSSH certificate, `<key>-cert.pub`.
+const CERTIFICATE_EXTENSIONS: &[&str] = &["pub"];
+
+/// Whether the dialog may look at `folder` on the UI thread: not a network share or a device,
+/// where a typed path would make this computer reach out to whoever named it.
+fn may_probe(folder: &Path) -> bool {
+    !folder.as_os_str().is_empty() && !is_network_or_device_path(&folder.to_string_lossy())
+}
+
 /// A path a "Browse..." button picks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BrowseTarget {
@@ -70,6 +80,8 @@ pub enum BrowseTarget {
     ProviderKeyFile,
     /// The SSH key of the gateway editor.
     GatewayKey,
+    /// The SSH user certificate of the gateway editor.
+    GatewayCertificate,
     /// The program of the external tool chosen in the Settings page, as the C#
     /// `OnExtToolBrowseClick`.
     ExternalToolProgram,
@@ -100,6 +112,7 @@ impl BrowseTarget {
             Self::ExternalEditor => Some(fl!("ui-settings-browse-editor-title")),
             Self::SessionLogDirectory => Some(fl!("ui-settings-browse-log-directory-title")),
             Self::GatewayKey => Some(fl!("ui-profile-browse-key-title")),
+            Self::GatewayCertificate => Some(fl!("ui-profile-browse-certificate-title")),
             Self::SharedSourcePath(_) => Some(fl!("ui-shared-sources-browse-title")),
             // The system's own, as the C# dialogs.
             Self::ProviderDatabase
@@ -157,12 +170,20 @@ impl BrowseTarget {
                 (fl!("ui-profile-browse-key-pem"), PEM_EXTENSIONS),
                 (fl!("ui-profile-browse-key-all"), ALL_FILES),
             ],
+            Self::GatewayCertificate => vec![
+                (
+                    fl!("ui-profile-browse-certificate-pub"),
+                    CERTIFICATE_EXTENSIONS,
+                ),
+                (fl!("ui-profile-browse-certificate-all"), ALL_FILES),
+            ],
         }
     }
 
     /// Where the dialog opens, from `current`, the path set now: the folder itself for a
     /// folder, the folder of the file for a file, as the C# handlers start, when it exists;
-    /// for a gateway key with none, `~/.ssh` when it exists, as the profile form's key.
+    /// for a gateway key or certificate with none, `~/.ssh` when it exists, as the profile form's
+    /// key.
     #[must_use]
     pub fn start(self, current: &Path) -> Option<PathBuf> {
         let folder = if self.picks_folder() {
@@ -171,10 +192,10 @@ impl BrowseTarget {
             current.parent()
         };
         folder
-            .filter(|folder| !folder.as_os_str().is_empty() && folder.is_dir())
+            .filter(|folder| may_probe(folder) && folder.is_dir())
             .map(Path::to_path_buf)
             .or_else(|| {
-                (self == Self::GatewayKey)
+                matches!(self, Self::GatewayKey | Self::GatewayCertificate)
                     .then(paths::home_dir)
                     .flatten()
                     .map(|home| home.join(paths::OPENSSH_FOLDER))
@@ -243,4 +264,20 @@ pub fn pick(
             })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::may_probe;
+
+    #[test]
+    fn a_network_share_or_a_device_is_never_probed_by_the_dialog() {
+        assert!(!may_probe(Path::new(r"\\server\share\keys")));
+        assert!(!may_probe(Path::new(r"\\?\C:\keys")));
+        assert!(!may_probe(Path::new("")));
+        assert!(may_probe(Path::new("/home/me/.ssh")));
+        assert!(may_probe(Path::new(r"C:\Users\me\.ssh")));
+    }
 }

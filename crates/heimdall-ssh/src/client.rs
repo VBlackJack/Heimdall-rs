@@ -18,6 +18,7 @@
 
 use std::borrow::Cow;
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -31,10 +32,13 @@ use russh::{Preferred, cipher, compression, kex, mac};
 use tokio_util::sync::CancellationToken;
 
 use crate::auth::{self, AuthContext};
+use crate::certificate::Explicit;
 use crate::connection::Connection;
-use crate::error::{ConnectError, ProxyFailure};
+use crate::error::{ConnectError, ProxyFailure, is_too_many_auth_message};
 use crate::forward::{self, Routes};
+use crate::host_certificate::{Appraisal, CertificateProblem, appraise, unix_now};
 use crate::host_key_details::{self, Change};
+use crate::host_policy::{HostPolicy, HostRules};
 use crate::known_hosts::{
     KnownHosts, KnownHostsError, Verdict, fingerprint, validate_host, verdict,
 };
@@ -58,18 +62,27 @@ type PinnedKey = Arc<Mutex<Option<PublicKey>>>;
 /// Why the host key check stopped the key exchange.
 #[derive(Debug)]
 pub(crate) enum HostKeyRejection {
-    Unknown(Box<PublicKey>),
+    Unknown {
+        key: Box<PublicKey>,
+        certificate: Option<CertificateProblem>,
+    },
     Changed {
         recorded: Box<PublicKey>,
         offered: Box<PublicKey>,
+        certificate: Option<CertificateProblem>,
     },
     /// Only a fingerprint is pinned, and the key has another.
     PinChanged {
         pinned: String,
         offered: Box<PublicKey>,
+        certificate: Option<CertificateProblem>,
     },
-    OtherAlgorithm(Vec<Algorithm>),
-    Certificate,
+    OtherAlgorithm {
+        recorded: Vec<Algorithm>,
+        certificate: Option<CertificateProblem>,
+    },
+    /// The key, or the authority that signed its certificate, is revoked for the server.
+    Revoked { fingerprint: String },
 }
 
 /// Error type of the russh handler: a russh error, or a host key decision carried intact to
@@ -92,7 +105,17 @@ pub(crate) enum HandlerError {
 pub(crate) struct ClientHandler {
     /// The server, `host:port`, as the diagnostics log names it.
     target: String,
+    /// The server's name, as certificates are checked against it.
+    host: String,
     recorded: Vec<PublicKey>,
+    /// What the trust rules say of this server, read once for the connection.
+    rules: HostRules,
+    /// The algorithms the key exchange offered for host certificates: none unless a
+    /// certification authority is named for this server.
+    certificate_algorithms: Vec<Algorithm>,
+    /// Set once a certificate signed by an authority named for the server was trusted: the
+    /// key it certifies is then not learnt, and not recorded as seen.
+    through_authority: Arc<AtomicBool>,
     /// Fingerprints pinned for the server, consulted when nothing is recorded.
     pins: Vec<String>,
     /// The key that matched a pin, to record in full once the exchange is through.
@@ -108,15 +131,78 @@ pub(crate) struct ClientHandler {
 pub(crate) type Reached = (client::Handle<ClientHandler>, Routes);
 
 impl ClientHandler {
-    /// Decides about the server's key, and says so in the diagnostics log: a key trusted,
-    /// one that changed, one of another algorithm, a certificate. An unknown key is said by
-    /// whoever asks the user about it.
+    /// Decides about what the server presented, and says so in the diagnostics log: a key
+    /// trusted, one that changed, one of another algorithm, a certificate trusted or not, a
+    /// revocation. An unknown key is said by whoever asks the user about it.
+    ///
+    /// A certificate signed by an authority named for this server wins over whatever key is
+    /// recorded for it, and its key is not learnt. A certificate that is not trusted is
+    /// judged as the plain key it carries, which the key exchange proved the server holds,
+    /// as OpenSSH does; the reason travels with the refusal. A revoked key or authority is
+    /// refused before anything else is looked at.
     fn decide(&self, server_key: &PublicKeyOrCertificate) -> Result<bool, HandlerError> {
         let target = &self.target;
-        let PublicKeyOrCertificate::PublicKey { key, .. } = server_key else {
-            log::warn!("{target} presented a host certificate, which is not trusted: refused");
-            return Err(HandlerError::HostKey(HostKeyRejection::Certificate));
-        };
+        match server_key {
+            PublicKeyOrCertificate::PublicKey { key, .. } => {
+                // A server that does not present the certificate it is expected to is judged
+                // by its key, and says why in the question.
+                let missing = self
+                    .rules
+                    .has_authority()
+                    .then_some(CertificateProblem::NotPresented);
+                self.decide_key(key, missing)
+            }
+            PublicKeyOrCertificate::Certificate(certificate) => {
+                match appraise(
+                    certificate,
+                    &self.host,
+                    &self.rules,
+                    &self.certificate_algorithms,
+                    unix_now(),
+                ) {
+                    Appraisal::Revoked { fingerprint } => {
+                        log::warn!(
+                            "{target} presented a host certificate with the revoked key {fingerprint}: refused"
+                        );
+                        Err(HandlerError::HostKey(HostKeyRejection::Revoked {
+                            fingerprint,
+                        }))
+                    }
+                    Appraisal::Trusted(subject) => {
+                        log::info!(
+                            "the host certificate of {target} is signed by an authority named for it: {}",
+                            fingerprint(&subject)
+                        );
+                        self.keep_presented(&subject);
+                        self.through_authority.store(true, Ordering::SeqCst);
+                        Ok(true)
+                    }
+                    Appraisal::Unusable { problem, subject } => {
+                        log::warn!(
+                            "{target} presented a host certificate that is not trusted ({problem:?}): its key is judged alone"
+                        );
+                        self.decide_key(&subject, Some(problem))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Decides about a key presented alone, or carried by a certificate that was not trusted
+    /// for `certificate`.
+    fn decide_key(
+        &self,
+        key: &PublicKey,
+        certificate: Option<CertificateProblem>,
+    ) -> Result<bool, HandlerError> {
+        let target = &self.target;
+        // First of all, before any recorded, trusted or pinned key is consulted.
+        if let Some(fingerprint) = self.rules.revoked_key(key) {
+            log::warn!("the host key of {target} is revoked: {fingerprint}: refused");
+            return Err(HandlerError::HostKey(HostKeyRejection::Revoked {
+                fingerprint,
+            }));
+        }
         let rejection = match verdict(&self.recorded, key) {
             Verdict::Trusted => {
                 log::info!(
@@ -127,7 +213,10 @@ impl ClientHandler {
                 return Ok(true);
             }
             Verdict::Unknown => match pin_verdict(&self.pins, key) {
-                PinVerdict::None => HostKeyRejection::Unknown(Box::new(key.clone())),
+                PinVerdict::None => HostKeyRejection::Unknown {
+                    key: Box::new(key.clone()),
+                    certificate,
+                },
                 PinVerdict::Matches => {
                     log::info!(
                         "the host key of {target} has its pinned fingerprint {}",
@@ -147,6 +236,7 @@ impl ClientHandler {
                     HostKeyRejection::PinChanged {
                         pinned,
                         offered: Box::new(key.clone()),
+                        certificate,
                     }
                 }
             },
@@ -159,6 +249,7 @@ impl ClientHandler {
                 HostKeyRejection::Changed {
                     recorded,
                     offered: Box::new(key.clone()),
+                    certificate,
                 }
             }
             Verdict::OtherAlgorithm { recorded } => {
@@ -167,7 +258,10 @@ impl ClientHandler {
                     key.algorithm(),
                     algorithm_names(&recorded).join(", ")
                 );
-                HostKeyRejection::OtherAlgorithm(recorded)
+                HostKeyRejection::OtherAlgorithm {
+                    recorded,
+                    certificate,
+                }
             }
         };
         Err(HandlerError::HostKey(rejection))
@@ -406,6 +500,17 @@ pub(crate) fn preferred(recorded: &[PublicKey], compression: bool, legacy: bool)
     preferred
 }
 
+/// The algorithms to offer for host certificates: none, unless a certification authority is
+/// named for the server; then the modern families, those of the keys recorded for it when it has
+/// any, never `ssh-rsa`. The handler accepts a certificate of these families only.
+pub(crate) fn certificate_algorithms(recorded: &[PublicKey], rules: &HostRules) -> Vec<Algorithm> {
+    if rules.has_authority() {
+        preferred_host_key_algorithms(recorded)
+    } else {
+        Vec::new()
+    }
+}
+
 pub(crate) fn preferred_host_key_algorithms(recorded: &[PublicKey]) -> Vec<Algorithm> {
     let modern = |candidate: &Algorithm| !matches!(candidate, Algorithm::Rsa { hash: None });
     let recorded_family = |candidate: &Algorithm| {
@@ -453,34 +558,51 @@ fn map_handler_error(
 ) -> ConnectError {
     let host = host.to_owned();
     match error {
-        HandlerError::HostKey(HostKeyRejection::Unknown(key)) => {
-            ConnectError::UnknownHostKey { host, port, key }
-        }
-        HandlerError::HostKey(HostKeyRejection::Changed { recorded, offered }) => {
-            ConnectError::HostKeyChanged {
+        HandlerError::HostKey(HostKeyRejection::Unknown { key, certificate }) => {
+            ConnectError::UnknownHostKey {
                 host,
                 port,
-                recorded: fingerprint(&recorded),
-                offered: fingerprint(&offered),
+                key,
+                certificate,
             }
         }
-        HandlerError::HostKey(HostKeyRejection::PinChanged { pinned, offered }) => {
-            ConnectError::HostKeyChanged {
+        HandlerError::HostKey(HostKeyRejection::Changed {
+            recorded,
+            offered,
+            certificate,
+        }) => ConnectError::HostKeyChanged {
+            host,
+            port,
+            recorded: fingerprint(&recorded),
+            offered: fingerprint(&offered),
+            certificate,
+        },
+        HandlerError::HostKey(HostKeyRejection::PinChanged {
+            pinned,
+            offered,
+            certificate,
+        }) => ConnectError::HostKeyChanged {
+            host,
+            port,
+            recorded: pinned,
+            offered: fingerprint(&offered),
+            certificate,
+        },
+        HandlerError::HostKey(HostKeyRejection::OtherAlgorithm {
+            recorded,
+            certificate,
+        }) => ConnectError::HostKeyAlgorithmMismatch {
+            host,
+            port,
+            recorded: algorithm_names(&recorded),
+            certificate,
+        },
+        HandlerError::HostKey(HostKeyRejection::Revoked { fingerprint }) => {
+            ConnectError::HostKeyRevoked {
                 host,
                 port,
-                recorded: pinned,
-                offered: fingerprint(&offered),
+                fingerprint,
             }
-        }
-        HandlerError::HostKey(HostKeyRejection::OtherAlgorithm(algorithms)) => {
-            ConnectError::HostKeyAlgorithmMismatch {
-                host,
-                port,
-                recorded: algorithm_names(&algorithms),
-            }
-        }
-        HandlerError::HostKey(HostKeyRejection::Certificate) => {
-            ConnectError::HostCertificateRefused
         }
         HandlerError::Russh(russh::Error::NoCommonAlgo { .. }) if !recorded.is_empty() => {
             // Offered only the recorded algorithms and the server has none of them.
@@ -489,6 +611,7 @@ fn map_handler_error(
                 host,
                 port,
                 recorded: algorithm_names(&algorithms),
+                certificate: None,
             }
         }
         HandlerError::Refused => ConnectError::JumpRefused { host, port },
@@ -603,7 +726,9 @@ async fn walk<P: Prompter>(
     cancel: &CancellationToken,
 ) -> Result<(Reached, Option<Reached>), ConnectError> {
     // A key file that is not there, or named by a relative path, is said before anything is
-    // dialled, as the C# preflight.
+    // dialled, as the C# preflight. So is a user certificate the profile names, read once
+    // here and handed to the sign-in.
+    let mut certificates = Vec::new();
     for hop in route.iter().chain(std::iter::once(profile)) {
         if let Some(path) = &hop.key_path
             && !path.is_absolute()
@@ -621,6 +746,10 @@ async fn walk<P: Prompter>(
                 source: error,
             }));
         }
+        certificates.push(crate::certificate::preflight(
+            hop.key_path.as_deref(),
+            hop.certificate_path.as_deref(),
+        )?);
     }
     // Reached over TCP: the nearest gateway, or the server itself without one.
     let (first, onward): (&SshProfile, Vec<&SshProfile>) = match route.split_first() {
@@ -632,13 +761,25 @@ async fn walk<P: Prompter>(
     };
     // Every hop but the last is a gateway: a refusal there is the gateway's.
     let last = onward.len();
-    let mut reached = hop(first, None, options, prompter, cancel, Pinning::Record)
-        .await
-        .map_err(|error| at_gateway(error, last > 0))?;
+    let mut certificates = certificates.into_iter();
+    let first_certificate = certificates.next().flatten();
+    let mut reached = hop(
+        first,
+        first_certificate.as_ref(),
+        None,
+        options,
+        prompter,
+        cancel,
+        Pinning::Record,
+    )
+    .await
+    .map_err(|error| at_gateway(error, last > 0))?;
     let mut gateway = None;
     for (index, next) in onward.into_iter().enumerate() {
+        let next_certificate = certificates.next().flatten();
         let onward = hop(
             next,
+            next_certificate.as_ref(),
             Some(&reached.0),
             options,
             prompter,
@@ -663,9 +804,25 @@ pub fn at_gateway(error: ConnectError, gateway: bool) -> ConnectError {
             agent_keys,
             gateway: true,
         },
+        // The words alone, no agent key offered: still said of the gateway.
+        ConnectError::AuthDisconnected {
+            server_message: Some(message),
+        } if gateway && is_too_many_auth_message(&message) => ConnectError::TooManyAuthFailures {
+            agent_keys: NO_AGENT_KEYS,
+            gateway: true,
+        },
+        ConnectError::TooManyAuthFailures { agent_keys, .. } if gateway => {
+            ConnectError::TooManyAuthFailures {
+                agent_keys,
+                gateway: true,
+            }
+        }
         other => other,
     }
 }
+
+/// Agent identities said offered by a disconnect's words alone.
+const NO_AGENT_KEYS: usize = 0;
 
 /// Originator address reported to a gateway when it is asked to connect onward: the client
 /// has no address of its own to give inside the tunnel.
@@ -689,28 +846,40 @@ struct Dial {
     pins: Pins,
     /// The keys recorded for it, and those trusted for this run.
     recorded: Vec<PublicKey>,
+    /// What the trust rules say of it, read once here: the algorithms offered and every
+    /// decision about the server come from this one reading.
+    rules: HostRules,
     pinned: PinnedKey,
     presented: PinnedKey,
+    /// Set by the handler once a certificate from an authority named for the server was
+    /// trusted.
+    through_authority: Arc<AtomicBool>,
     server_message: ServerMessage,
     routes: Routes,
 }
 
 impl Dial {
-    /// Ready to dial `profile`: its host name checked, the keys trusted for it read.
+    /// Ready to dial `profile`: its host name checked, the keys trusted for it read, and the
+    /// trust rules read once: a file of them that cannot be read refuses the connection.
     fn new(profile: &SshProfile, options: &ConnectOptions) -> Result<Self, ConnectError> {
         let host = validate_host(&profile.host)?;
         let port = profile.port;
         let known_hosts = KnownHosts::new(&options.known_hosts);
         let mut recorded = known_hosts.recorded(&host, port)?;
         recorded.extend(options.run_trust.keys(&host, port));
+        let rules = HostPolicy::beside(&options.known_hosts)
+            .read()?
+            .for_host(&host, port);
         Ok(Self {
             host,
             port,
             known_hosts,
             pins: Pins::beside(&options.known_hosts),
             recorded,
+            rules,
             pinned: PinnedKey::default(),
             presented: PinnedKey::default(),
+            through_authority: Arc::default(),
             server_message: ServerMessage::default(),
             routes: Routes::default(),
         })
@@ -732,21 +901,28 @@ impl Dial {
         } else {
             Vec::new()
         };
+        let certificate_algorithms = certificate_algorithms(recorded, &self.rules);
         let handler = ClientHandler {
             target: heimdall_core::profile::display_address(host, port),
+            host: host.to_owned(),
             recorded: recorded.clone(),
+            rules: self.rules.clone(),
+            certificate_algorithms: certificate_algorithms.clone(),
+            through_authority: self.through_authority.clone(),
             pins,
             pinned: self.pinned.clone(),
             presented: self.presented.clone(),
             server_message: self.server_message.clone(),
             routes: self.routes.clone(),
         };
+        let mut preferred = preferred(recorded, options.compression, profile.legacy_algorithms);
+        preferred.host_key_certificates = Cow::Owned(certificate_algorithms);
         let config = Arc::new(client::Config {
             inactivity_timeout: None,
             keepalive_interval: Some(options.keepalive_interval),
             keepalive_max: options.keepalive_max,
             nodelay: true,
-            preferred: preferred(recorded, options.compression, profile.legacy_algorithms),
+            preferred,
             ..client::Config::default()
         });
         let connecting = async {
@@ -792,6 +968,11 @@ impl Dial {
     /// file trusts, that the server presented it now, later and off the connection's way.
     fn record(&self, pinning: Pinning) {
         if pinning != Pinning::Record {
+            return;
+        }
+        // A server trusted through its authority is not learnt, nor recorded as seen: its
+        // key is not the one trusted, its certificate is.
+        if self.through_authority.load(Ordering::SeqCst) {
             return;
         }
         if let Some(key) = self.pinned.lock().ok().and_then(|mut slot| slot.take()) {
@@ -913,6 +1094,7 @@ const PROBE_DISCONNECT_LANGUAGE: &str = "";
 /// connection it opens onward.
 pub(crate) async fn hop<P: Prompter>(
     profile: &SshProfile,
+    certificate: Option<&Explicit>,
     carrier: Option<&client::Handle<ClientHandler>>,
     options: &ConnectOptions,
     prompter: &P,
@@ -941,6 +1123,7 @@ pub(crate) async fn hop<P: Prompter>(
         port,
         username: &username,
         key_path: profile.key_path.as_deref(),
+        certificate,
         options,
         cancel,
         server_message: &dial.server_message,
@@ -996,8 +1179,9 @@ mod tests {
     use russh::compression;
 
     use super::{
-        LEGACY_CIPHERS, LEGACY_KEX, LEGACY_MACS, preferred, preferred_compression,
-        preferred_host_key_algorithms,
+        CertificateProblem, ConnectError, HandlerError, HostKeyRejection, HostPolicy, HostRules,
+        LEGACY_CIPHERS, LEGACY_KEX, LEGACY_MACS, certificate_algorithms, map_handler_error,
+        preferred, preferred_compression, preferred_host_key_algorithms,
     };
 
     #[test]
@@ -1071,5 +1255,134 @@ mod tests {
         .expect("key");
         let recorded = preferred(&[ed25519], false, true);
         assert!(!recorded.key.contains(&Algorithm::Rsa { hash: None }));
+    }
+
+    /// The rules of a server one authority is named for.
+    fn authority_rules() -> HostRules {
+        let dir = tempfile::tempdir().expect("dir");
+        let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+        let authority = ED25519
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        std::fs::write(policy.path(), format!("@cert-authority * {authority}\n")).expect("rules");
+        policy.read().expect("read").for_host("web.lab", 22)
+    }
+
+    #[test]
+    fn no_certificate_is_offered_to_a_server_no_authority_is_named_for() {
+        assert!(certificate_algorithms(&[], &HostRules::default()).is_empty());
+        assert!(certificate_algorithms(&[key(ED25519)], &HostRules::default()).is_empty());
+    }
+
+    #[test]
+    fn certificates_are_offered_for_the_modern_families_and_never_for_ssh_rsa() {
+        let offered = certificate_algorithms(&[], &authority_rules());
+        assert!(offered.contains(&Algorithm::Ed25519));
+        assert!(offered.contains(&Algorithm::Rsa {
+            hash: Some(HashAlg::Sha512)
+        }));
+        assert!(!offered.contains(&Algorithm::Rsa { hash: None }));
+        // Never SHA-1 RSA, even for a profile that allows legacy algorithms.
+        assert!(
+            !offered
+                .iter()
+                .any(|a| matches!(a, Algorithm::Rsa { hash: None }))
+        );
+    }
+
+    #[test]
+    fn a_server_with_recorded_keys_is_offered_the_certificate_families_of_those_keys_only() {
+        assert_eq!(
+            certificate_algorithms(&[key(ED25519)], &authority_rules()),
+            vec![Algorithm::Ed25519]
+        );
+    }
+
+    #[test]
+    fn the_certificate_reason_travels_in_every_error_a_fallback_ends_in() {
+        let reason = Some(CertificateProblem::Expired);
+        let rejected =
+            |rejection| map_handler_error(HandlerError::HostKey(rejection), "h", 22, &[]);
+        assert!(matches!(
+            rejected(HostKeyRejection::Unknown {
+                key: Box::new(key(ED25519)),
+                certificate: reason,
+            }),
+            ConnectError::UnknownHostKey { certificate, .. } if certificate == reason
+        ));
+        assert!(matches!(
+            rejected(HostKeyRejection::Changed {
+                recorded: Box::new(key(ED25519)),
+                offered: Box::new(key(ED25519)),
+                certificate: reason,
+            }),
+            ConnectError::HostKeyChanged { certificate, .. } if certificate == reason
+        ));
+        assert!(matches!(
+            rejected(HostKeyRejection::PinChanged {
+                pinned: String::new(),
+                offered: Box::new(key(ED25519)),
+                certificate: reason,
+            }),
+            ConnectError::HostKeyChanged { certificate, .. } if certificate == reason
+        ));
+        assert!(matches!(
+            rejected(HostKeyRejection::OtherAlgorithm {
+                recorded: vec![Algorithm::Ed25519],
+                certificate: reason,
+            }),
+            ConnectError::HostKeyAlgorithmMismatch { certificate, .. } if certificate == reason
+        ));
+    }
+
+    #[test]
+    fn a_gateway_s_plain_disconnect_for_too_many_failures_is_said_of_the_gateway() {
+        use crate::error::ConnectError;
+
+        let plain = |message: &str| ConnectError::AuthDisconnected {
+            server_message: Some(message.to_owned()),
+        };
+        assert!(matches!(
+            super::at_gateway(plain("Too many authentication failures"), true),
+            ConnectError::TooManyAuthFailures {
+                agent_keys: 0,
+                gateway: true
+            }
+        ));
+        // At the server itself, and any other words, it stays as it was.
+        assert!(matches!(
+            super::at_gateway(plain("Too many authentication failures"), false),
+            ConnectError::AuthDisconnected { .. }
+        ));
+        assert!(matches!(
+            super::at_gateway(plain("Connection closed by the administrator"), true),
+            ConnectError::AuthDisconnected { .. }
+        ));
+    }
+
+    #[test]
+    fn a_gateway_s_disconnect_for_too_many_failures_is_said_of_the_gateway() {
+        use crate::error::ConnectError;
+
+        let closed = || ConnectError::TooManyAuthFailures {
+            agent_keys: 2,
+            gateway: false,
+        };
+        assert!(matches!(
+            super::at_gateway(closed(), true),
+            ConnectError::TooManyAuthFailures {
+                agent_keys: 2,
+                gateway: true
+            }
+        ));
+        assert!(matches!(
+            super::at_gateway(closed(), false),
+            ConnectError::TooManyAuthFailures {
+                agent_keys: 2,
+                gateway: false
+            }
+        ));
     }
 }

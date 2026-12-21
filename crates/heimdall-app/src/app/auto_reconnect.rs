@@ -279,4 +279,22 @@ mod tests {
         assert_eq!(delay(3, delays), Duration::from_secs(600));
         assert_eq!(delay(9, delays), Duration::from_secs(600));
     }
+
+    #[test]
+    fn a_disconnect_for_too_many_failures_is_never_tried_again_by_itself() {
+        let too_many = UiError::TooManyAuthFailures {
+            agent_keys: 3,
+            gateway: false,
+        };
+        for purpose in [Purpose::Shell, Purpose::Files, Purpose::Rdp] {
+            assert!(!transient(purpose, &too_many), "{purpose:?}");
+        }
+        // The control: a plain disconnect of a shell is.
+        assert!(transient(
+            Purpose::Shell,
+            &UiError::Disconnected {
+                server_message: None
+            }
+        ));
+    }
 }

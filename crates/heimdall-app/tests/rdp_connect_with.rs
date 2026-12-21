@@ -63,6 +63,7 @@ fn profile(id: &str, mode: RdpMode, gateway: Option<&str>) -> RdpProfile {
 
 fn bastion() -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: ProfileId::new("bastion"),
         name: "Bastion".to_owned(),
         host: "bastion.lab".to_owned(),

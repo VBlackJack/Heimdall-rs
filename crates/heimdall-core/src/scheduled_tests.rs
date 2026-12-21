@@ -453,6 +453,7 @@ fn a_new_identifier_is_random_hexadecimal() {
 
 fn ssh_profile() -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new("web"),
         name: "web".to_owned(),
         group: None,

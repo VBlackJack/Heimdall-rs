@@ -37,6 +37,8 @@ use crate::profile::{
     WebProfile, WinRmProfile,
 };
 
+mod mobaxterm_merge;
+
 /// Format version written into the profile file.
 ///
 /// 2 added RDP profiles, 3 Telnet profiles, 4 VNC profiles, 5 local profiles, 6 SSH
@@ -104,12 +106,26 @@ struct ProfileFile {
     /// without it approves nothing.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     remote_forward_approved: BTreeMap<String, ForwardApproval>,
+    /// The SSH agent key each SSH profile or gateway is limited to, by identifier: the
+    /// fingerprint text. Machine-local, like the approvals above. A file without it limits
+    /// nothing.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    agent_key: BTreeMap<String, String>,
 }
 
 /// The remote forward approvals a file holds, as the store keeps them.
 fn forward_approvals(held: BTreeMap<String, ForwardApproval>) -> BTreeMap<ProfileId, (u16, u16)> {
     held.into_iter()
         .map(|(id, approval)| (ProfileId::new(id), (approval.bind, approval.local)))
+        .collect()
+}
+
+/// The agent keys a file holds, as the store keeps them.
+fn agent_keys_read(held: BTreeMap<String, String>) -> BTreeMap<ProfileId, String> {
+    held.into_iter()
+        // A blank value limits nothing, as `set_agent_key` takes it; a malformed one is kept.
+        .filter(|(_, key)| !key.trim().is_empty())
+        .map(|(id, key)| (ProfileId::new(id), key))
         .collect()
 }
 
@@ -290,6 +306,10 @@ pub struct ProfileStore {
     /// the same pair. Kept here, not on the profile, so that nothing a file brings, an
     /// import or a shared session included, can carry one.
     remote_forward_approved: BTreeMap<ProfileId, (u16, u16)>,
+    /// The SSH agent key (its fingerprint text, kept as typed) each SSH profile or own
+    /// gateway is limited to. Kept here, not on the profile, so that nothing a file brings,
+    /// an import, an export or a shared session included, can carry one.
+    agent_keys: BTreeMap<ProfileId, String>,
     /// What the file held when last read or written here, for a change made outside to be
     /// kept rather than overwritten.
     on_disk: OnDisk,
@@ -351,6 +371,7 @@ impl ProfileStore {
             folder_defaults: BTreeMap::new(),
             citrix_ica_approved: BTreeMap::new(),
             remote_forward_approved: BTreeMap::new(),
+            agent_keys: BTreeMap::new(),
             on_disk: OnDisk::Unknown,
             recovered: false,
         }
@@ -458,7 +479,9 @@ impl ProfileStore {
             recovered,
             citrix_ica_approved: BTreeMap::new(),
             remote_forward_approved: forward_approvals(file.remote_forward_approved),
+            agent_keys: agent_keys_read(file.agent_key),
         };
+        store.forget_stale_agent_keys();
         // A file without the table approves nothing: the profiles ask once.
         store.citrix_ica_approved = approved_ica
             .unwrap_or_default()
@@ -537,6 +560,69 @@ impl ProfileStore {
                 .insert(id.clone(), (bind, local));
         }
         holds
+    }
+
+    /// The SSH agent key profile or gateway `id` is limited to: its fingerprint text, as
+    /// typed (it may be malformed, and the engine refuses it at connect).
+    #[must_use]
+    pub fn agent_key(&self, id: &ProfileId) -> Option<&str> {
+        self.agent_keys.get(id).map(String::as_str)
+    }
+
+    /// Limits the SSH profile or own gateway `id` to the agent key `key`, trimmed; a blank
+    /// one, or `None`, takes the limit away. Whether the limit is held afterwards: `false`
+    /// for an identifier that is not an SSH profile or a gateway of this store, which keeps
+    /// nothing. A malformed value is kept: dropping it would widen the session to every key
+    /// the agent holds.
+    pub fn set_agent_key(&mut self, id: &ProfileId, key: Option<String>) -> bool {
+        let key = key
+            .map(|key| key.trim().to_owned())
+            .filter(|key| !key.is_empty());
+        match key {
+            Some(key) if self.holds_agent_key_owner(id) => {
+                self.agent_keys.insert(id.clone(), key);
+                true
+            }
+            _ => {
+                self.agent_keys.remove(id);
+                false
+            }
+        }
+    }
+
+    /// The agent keys as the file keeps them: only what still names an SSH profile or a
+    /// gateway.
+    fn agent_keys_to_save(&self) -> BTreeMap<String, String> {
+        self.agent_keys
+            .iter()
+            .filter(|(id, _)| self.holds_agent_key_owner(id))
+            .map(|(id, key)| (id.as_str().to_owned(), key.clone()))
+            .collect()
+    }
+
+    /// Forgets the agent key of `id`, if it had one.
+    pub fn forget_agent_key(&mut self, id: &ProfileId) {
+        self.agent_keys.remove(id);
+    }
+
+    /// Whether `id` is an SSH profile or an own gateway: what an agent key can limit.
+    fn holds_agent_key_owner(&self, id: &ProfileId) -> bool {
+        self.ssh.iter().any(|profile| profile.id == *id)
+            || self.gateways.iter().any(|gateway| gateway.id == *id)
+    }
+
+    /// Forgets the agent keys of identifiers that are no longer an SSH profile or a gateway:
+    /// one removed, or replaced by a profile of another protocol.
+    fn forget_stale_agent_keys(&mut self) {
+        let stale: Vec<ProfileId> = self
+            .agent_keys
+            .keys()
+            .filter(|id| !self.holds_agent_key_owner(id))
+            .cloned()
+            .collect();
+        for id in stale {
+            self.agent_keys.remove(&id);
+        }
     }
 
     /// Whether the file was unreadable when opened and its last good copy was read instead,
@@ -737,6 +823,7 @@ impl ProfileStore {
         self.folder_defaults
             .retain(|_, defaults| !defaults.is_empty());
         self.gateways.retain(|gateway| gateway.id != *id);
+        self.agent_keys.remove(id);
         Some(GatewayRemoval {
             servers,
             gateways,
@@ -749,7 +836,23 @@ impl ProfileStore {
         &mut self,
         incoming: impl IntoIterator<Item = SshGateway>,
     ) -> MergeReport {
-        merge_into(&mut self.gateways, incoming, |gateway| &gateway.id)
+        let report = merge_into(&mut self.gateways, incoming, |gateway| &gateway.id);
+        self.forget_stale_agent_keys();
+        report
+    }
+
+    /// As [`Self::merge_gateways`], for gateways that came from a file: whatever agent key
+    /// the store held for an identifier the file reuses is forgotten, so a file never
+    /// inherits one.
+    pub fn merge_gateways_imported(
+        &mut self,
+        incoming: impl IntoIterator<Item = SshGateway>,
+    ) -> MergeReport {
+        let incoming: Vec<SshGateway> = incoming.into_iter().collect();
+        for gateway in &incoming {
+            self.forget_agent_key(&gateway.id);
+        }
+        self.merge_gateways(incoming)
     }
 
     /// Adds or replaces SSH profiles by identifier; the order of existing profiles is kept.
@@ -771,6 +874,7 @@ impl ProfileStore {
             .collect();
         let report = merge_into(&mut self.ssh, incoming, |profile| &profile.id);
         self.forget_stale_remote_forward_approvals();
+        self.forget_stale_agent_keys();
         report
     }
 
@@ -819,6 +923,7 @@ impl ProfileStore {
     pub fn merge_rdp(&mut self, incoming: impl IntoIterator<Item = RdpProfile>) -> MergeReport {
         let report = merge_into(&mut self.rdp, incoming, |profile| &profile.id);
         self.forget_stale_remote_forward_approvals();
+        self.forget_stale_agent_keys();
         report
     }
 
@@ -832,6 +937,7 @@ impl ProfileStore {
         let incoming: Vec<SshProfile> = incoming.into_iter().collect();
         for profile in &incoming {
             self.forget_remote_forward_approval(&profile.id);
+            self.forget_agent_key(&profile.id);
         }
         self.merge(incoming)
     }
@@ -845,6 +951,7 @@ impl ProfileStore {
         let incoming: Vec<RdpProfile> = incoming.into_iter().collect();
         for profile in &incoming {
             self.forget_remote_forward_approval(&profile.id);
+            self.forget_agent_key(&profile.id);
         }
         self.merge_rdp(incoming)
     }
@@ -1041,6 +1148,7 @@ impl ProfileStore {
         self.metadata.remove(id);
         self.citrix_ica_approved.remove(id);
         self.remote_forward_approved.remove(id);
+        self.agent_keys.remove(id);
         let before = self.len();
         self.ssh.retain(|profile| profile.id != *id);
         self.rdp.retain(|profile| profile.id != *id);
@@ -1849,6 +1957,7 @@ impl ProfileStore {
                     )
                 })
                 .collect(),
+            agent_key: self.agent_keys_to_save(),
         })?;
         last_good_copy::write_keeping_copy(&self.path, &text)?;
         Ok(text)

@@ -27,7 +27,8 @@ use heimdall_core::winrm::CommandError;
 use heimdall_net::proxy::{ProxyError, Refusal};
 use heimdall_ssh::known_hosts_import::Contradiction;
 use heimdall_ssh::{
-    AuthMethod, ConnectError, KeyFileError, KnownHostsError, ProxyFailure, PublicKey, fingerprint,
+    AuthMethod, CertificateFileProblem, ConnectError, KeyFileError, KnownHostsError, ProxyFailure,
+    PublicKey, fingerprint,
 };
 use heimdall_tls::ValidationIssue;
 
@@ -132,6 +133,41 @@ pub enum KeyProblem {
     WrongPassphrase,
     /// Unencrypted and still did not load.
     Invalid,
+    /// Held on a security key that no SSH agent holds: a file cannot sign for it.
+    SecurityKey,
+}
+
+/// Why a user certificate file could not be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CertificateProblem {
+    /// Named by a relative path.
+    NotAbsolute,
+    /// Not there.
+    NotFound,
+    /// Not a regular file.
+    NotRegularFile,
+    /// Not readable.
+    Unreadable,
+    /// Larger than a certificate may be.
+    TooLarge,
+    /// Not an OpenSSH certificate.
+    NotACertificate,
+    /// Certifies another key than the profile's.
+    KeyMismatch,
+}
+
+impl From<CertificateFileProblem> for CertificateProblem {
+    fn from(problem: CertificateFileProblem) -> Self {
+        match problem {
+            CertificateFileProblem::NotAbsolute => Self::NotAbsolute,
+            CertificateFileProblem::NotFound => Self::NotFound,
+            CertificateFileProblem::NotRegularFile => Self::NotRegularFile,
+            CertificateFileProblem::Unreadable => Self::Unreadable,
+            CertificateFileProblem::TooLarge => Self::TooLarge,
+            CertificateFileProblem::NotACertificate => Self::NotACertificate,
+            CertificateFileProblem::KeyMismatch => Self::KeyMismatch,
+        }
+    }
 }
 
 /// Why a connection failed or ended.
@@ -272,7 +308,18 @@ pub enum UiError {
         recorded: Vec<String>,
     },
     /// The server presented a certificate; not supported.
+    ///
+    /// No longer produced: the engine trusts certificates signed by an authority the user
+    /// named, and judges the others by the key they carry. Kept until the interface lot
+    /// removes it with its text.
     HostCertificateRefused,
+    /// The server's key, or the authority that signed its certificate, is revoked for it.
+    HostKeyRevoked {
+        /// The SSH server concerned: the tab's own, or a gateway on the way.
+        target: ServerAddress,
+        /// SHA-256 fingerprint of the revoked key.
+        fingerprint: String,
+    },
     /// The `known_hosts` file could not be used.
     KnownHosts {
         /// What went wrong, technically.
@@ -285,6 +332,13 @@ pub enum UiError {
         /// The file.
         path: String,
     },
+    /// The user certificate the profile names could not be used.
+    CertificateFile {
+        /// What went wrong.
+        problem: CertificateProblem,
+        /// The file.
+        path: String,
+    },
     /// Every allowed method was refused.
     AuthenticationFailed {
         /// Methods tried.
@@ -292,6 +346,15 @@ pub enum UiError {
         /// How many keys the SSH agents offered, said when a gateway refused, as the C#
         /// does; `None` otherwise, or when no agent was used.
         agent_keys: Option<usize>,
+        /// What is found of the SSH user certificates of the route, as a hint of why: empty
+        /// when none is in use or nothing is amiss.
+        certificates: Vec<crate::certificate_notice::CertificateNote>,
+    },
+    /// The SSH agent did not sign in time: a security key not touched, or an agent waiting for
+    /// a confirmation.
+    AgentSignTimedOut {
+        /// It was a security key's touch that was awaited.
+        security_key: bool,
     },
     /// The server closed the connection.
     Disconnected {
@@ -304,6 +367,15 @@ pub enum UiError {
     AuthDisconnected {
         /// The server's own words, untrusted.
         server_message: Option<String>,
+    },
+    /// The server closed the connection for too many authentication failures: each refused
+    /// key or password counts against its limit. Never retried by itself.
+    TooManyAuthFailures {
+        /// How many SSH agent identities were offered and refused; none when no agent key
+        /// was.
+        agent_keys: usize,
+        /// Whether a gateway on the way closed the connection, rather than the server itself.
+        gateway: bool,
     },
     /// The connection went away under a live session that the server never closed: the
     /// network dropped, or keepalives went unanswered.
@@ -375,6 +447,7 @@ impl From<&KeyFileError> for UiError {
             KeyFileError::NeedsPassphrase { path } => (KeyProblem::NeedsPassphrase, path),
             KeyFileError::WrongPassphrase { path } => (KeyProblem::WrongPassphrase, path),
             KeyFileError::Invalid { path, .. } => (KeyProblem::Invalid, path),
+            KeyFileError::SecurityKeyWithoutAgent { path } => (KeyProblem::SecurityKey, path),
         };
         Self::KeyFile {
             problem,
@@ -411,6 +484,9 @@ pub enum NetworkFailure {
     Other,
 }
 
+/// Agent identities said offered by a server's disconnect alone: the engine names none.
+const NO_AGENT_KEYS: usize = 0;
+
 /// Windows' "no such host is known" and "no data record of the requested type".
 const WINDOWS_NAME_NOT_FOUND: [i32; 2] = [11001, 11004];
 
@@ -442,6 +518,19 @@ impl NetworkFailure {
 }
 
 impl UiError {
+    /// The error as a log line says it: as `Debug` does, except that a key or certificate file
+    /// is named by its problem alone, never by its path.
+    #[must_use]
+    pub(crate) fn log_text(&self) -> String {
+        match self {
+            Self::CertificateFile { problem, .. } => {
+                format!("CertificateFile {{ problem: {problem:?} }}")
+            }
+            Self::KeyFile { problem, .. } => format!("KeyFile {{ problem: {problem:?} }}"),
+            other => format!("{other:?}"),
+        }
+    }
+
     /// The error of a key the user accepted for `host` on `port` that a key recorded, or a
     /// fingerprint pinned, came to contradict while the question was open: said as a
     /// connection says it, a changed key or another algorithm.
@@ -494,6 +583,7 @@ impl From<ConnectError> for UiError {
                 port,
                 recorded,
                 offered,
+                ..
             } => Self::HostKeyChanged {
                 target: Some(ServerAddress { host, port }),
                 recorded,
@@ -502,9 +592,20 @@ impl From<ConnectError> for UiError {
             ConnectError::HostKeyAlgorithmMismatch { recorded, .. } => {
                 Self::HostKeyAlgorithmMismatch { recorded }
             }
-            ConnectError::HostCertificateRefused => Self::HostCertificateRefused,
+            ConnectError::HostKeyRevoked {
+                host,
+                port,
+                fingerprint,
+            } => Self::HostKeyRevoked {
+                target: ServerAddress { host, port },
+                fingerprint,
+            },
             ConnectError::KnownHosts(ref source) => source.into(),
             ConnectError::KeyFile(ref source) => source.into(),
+            ConnectError::CertificateFile { path, problem } => Self::CertificateFile {
+                problem: problem.into(),
+                path: path.display().to_string(),
+            },
             ConnectError::AuthenticationFailed {
                 tried,
                 agent_keys,
@@ -512,10 +613,33 @@ impl From<ConnectError> for UiError {
             } => Self::AuthenticationFailed {
                 tried,
                 agent_keys: agent_keys.filter(|_| gateway),
+                certificates: Vec::new(),
             },
             ConnectError::Disconnected { server_message } => Self::Disconnected { server_message },
+            // The words of a server that was offered no agent key: the engine leaves them as
+            // they are, the interface says what they mean.
+            ConnectError::AuthDisconnected { server_message }
+                if server_message
+                    .as_deref()
+                    .is_some_and(heimdall_ssh::is_too_many_auth_message) =>
+            {
+                Self::TooManyAuthFailures {
+                    agent_keys: NO_AGENT_KEYS,
+                    gateway: false,
+                }
+            }
             ConnectError::AuthDisconnected { server_message } => {
                 Self::AuthDisconnected { server_message }
+            }
+            ConnectError::TooManyAuthFailures {
+                agent_keys,
+                gateway,
+            } => Self::TooManyAuthFailures {
+                agent_keys,
+                gateway,
+            },
+            ConnectError::AgentSignTimedOut { security_key } => {
+                Self::AgentSignTimedOut { security_key }
             }
             ConnectError::Cancelled => Self::Cancelled,
             ConnectError::PromptTimedOut => Self::PromptTimedOut,
@@ -562,6 +686,7 @@ mod tests {
             UiError::AuthenticationFailed {
                 tried: Vec::new(),
                 agent_keys: Some(2),
+                certificates: Vec::new(),
             }
         );
         assert_eq!(
@@ -569,8 +694,85 @@ mod tests {
             UiError::AuthenticationFailed {
                 tried: Vec::new(),
                 agent_keys: None,
+                certificates: Vec::new(),
             }
         );
+    }
+
+    #[test]
+    fn too_many_failures_keeps_what_the_agents_offered_whether_or_not_a_gateway_closed() {
+        for gateway in [false, true] {
+            assert_eq!(
+                UiError::from(heimdall_ssh::ConnectError::TooManyAuthFailures {
+                    agent_keys: 2,
+                    gateway,
+                }),
+                UiError::TooManyAuthFailures {
+                    agent_keys: 2,
+                    gateway,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_disconnect_that_says_too_many_failures_is_told_apart_from_any_other() {
+        let disconnect = |message: &str| {
+            UiError::from(heimdall_ssh::ConnectError::AuthDisconnected {
+                server_message: Some(message.to_owned()),
+            })
+        };
+        let said = UiError::TooManyAuthFailures {
+            agent_keys: 0,
+            gateway: false,
+        };
+        assert_eq!(disconnect("Too many authentication failures"), said);
+        assert_eq!(disconnect("Too many authentication attempts"), said);
+        assert_eq!(
+            disconnect("TOO MANY AUTHENTICATION FAILURES for root"),
+            said
+        );
+        assert_eq!(
+            disconnect("Connection closed by the administrator"),
+            UiError::AuthDisconnected {
+                server_message: Some("Connection closed by the administrator".to_owned()),
+            }
+        );
+        assert_eq!(
+            UiError::from(heimdall_ssh::ConnectError::AuthDisconnected {
+                server_message: None,
+            }),
+            UiError::AuthDisconnected {
+                server_message: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_certificate_file_that_cannot_be_used_says_why_and_which_file() {
+        let refused = heimdall_ssh::ConnectError::CertificateFile {
+            path: "/k/id-cert.pub".into(),
+            problem: heimdall_ssh::CertificateFileProblem::KeyMismatch,
+        };
+        assert_eq!(
+            UiError::from(refused),
+            UiError::CertificateFile {
+                problem: super::CertificateProblem::KeyMismatch,
+                path: "/k/id-cert.pub".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_log_line_never_names_the_certificate_file() {
+        let error = UiError::CertificateFile {
+            problem: super::CertificateProblem::NotFound,
+            path: "/secret/dir/id-cert.pub".to_owned(),
+        };
+        let text = error.log_text();
+        assert!(!text.contains("secret"), "{text}");
+        assert!(text.contains("NotFound"), "{text}");
+        assert!(UiError::Cancelled.log_text().contains("Cancelled"));
     }
 
     #[test]
@@ -586,6 +788,28 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_security_key_that_no_agent_holds_and_a_signature_not_given_in_time_are_told_apart() {
+        let file = heimdall_ssh::KeyFileError::SecurityKeyWithoutAgent {
+            path: "/secret/dir/id_sk".into(),
+        };
+        let error = UiError::from(&file);
+        assert!(matches!(
+            error,
+            UiError::KeyFile {
+                problem: super::KeyProblem::SecurityKey,
+                ..
+            }
+        ));
+        assert!(!error.log_text().contains("secret"), "{}", error.log_text());
+        for security_key in [true, false] {
+            assert_eq!(
+                UiError::from(heimdall_ssh::ConnectError::AgentSignTimedOut { security_key }),
+                UiError::AgentSignTimedOut { security_key }
+            );
+        }
     }
 
     /// A port under 1024, which no test process can take: a port set free and asked again at

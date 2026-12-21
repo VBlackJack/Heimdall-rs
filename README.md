@@ -15,7 +15,7 @@ State on 2026-10-28. What follows is in place and tested automatically on Linux 
 Windows; none of it is in an official release yet.
 
 - **Protocols:** SSH (terminal, tunnels, jump hosts, agents including Pageant and the
-  Windows OpenSSH agent, X11 forwarding); SFTP and FTP/FTPS file panes with transfers, edits
+  Windows OpenSSH agent, OpenSSH user certificates, X11 forwarding); SFTP and FTP/FTPS file panes with transfers, edits
   and a sudo mode; RDP (a built-in client with clipboard, drives and audio, and an
   `mstsc.exe` fallback on Windows for the options it lacks); VNC; Telnet; WinRM (PowerShell
   remoting in a local ConPTY); local shell; Citrix (launched in Citrix Workspace, not
@@ -65,6 +65,7 @@ embedded web engine.
 Coming from the C# Heimdall? See [Moving from Heimdall (C#) to Heimdall-rs](docs/migration-from-csharp.md).
 Team on MobaXterm? See [MobaXterm shared session sources](docs/MOBAXTERM-SHARED-SESSIONS.md).
 Sharing the Command Library through Git? See [Command Library: Git synchronization](docs/command-library-git-sync.md).
+Signing in to SSH with a certificate? See [SSH user certificates](docs/ssh-user-certificates.md).
 Stripping a personal Windows workstation? See [Windows workstation debloat pack](docs/windows-debloat-pack.md).
 
 ## Layout

@@ -96,6 +96,8 @@ fn outcome(outcome: Outcome) -> String {
         Outcome::Passed => fl!("ui-route-test-passed"),
         Outcome::TrustRequired => fl!("ui-route-test-trust-required"),
         Outcome::TrustChanged => fl!("ui-route-test-trust-changed"),
+        Outcome::TrustRevoked => fl!("ui-route-test-trust-revoked"),
+        Outcome::TrustPolicy => fl!("ui-route-test-trust-policy"),
         Outcome::Timeout => fl!("ui-route-test-timeout"),
         Outcome::Network => fl!("ui-route-test-network"),
         Outcome::Forwarding => fl!("ui-route-test-forwarding"),
@@ -232,6 +234,7 @@ mod tests {
 
     fn gateway(id: &str, name: &str, parent: Option<&str>) -> SshGateway {
         SshGateway {
+            certificate_path: None,
             id: ProfileId::new(id),
             name: name.to_owned(),
             host: format!("{id}.lab"),

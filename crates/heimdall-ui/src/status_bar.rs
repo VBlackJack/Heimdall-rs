@@ -736,6 +736,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             ),
             Notice::WebRefused(refusal) => crate::texts::web_refusal(refusal),
             Notice::UnknownTool(tool) => fl!("ui-status-tool-unknown", tool = server_text(tool)),
+            Notice::CertificateNotes(notes) => crate::certificate_view::notes_text(notes),
             notice @ (Notice::PuttyLaunched(_)
             | Notice::PuttyLaunchedThrough { .. }
             | Notice::PuttyRefused(_)

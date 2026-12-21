@@ -36,6 +36,7 @@ const PASSWORD: &str = "s3cret!";
 
 fn profile(id: &str, host: &str, username: Option<&str>) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: format!("server {id}"),
         group: None,
@@ -499,6 +500,7 @@ fn a_saved_password_failing_the_connection_is_not_given_again() {
         UiError::AuthenticationFailed {
             tried: vec![AuthMethod::Password],
             agent_keys: None,
+            certificates: Vec::new(),
         },
         UiError::Disconnected {
             server_message: Some("Too many authentication failures".to_owned()),
@@ -1363,6 +1365,7 @@ fn a_gateways_key_passphrase_unlocks_the_gateways_key_on_the_way() {
     let profiles_file = dir.path().join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("jump"),
         name: "jump".to_owned(),
         host: "jump.lab".to_owned(),

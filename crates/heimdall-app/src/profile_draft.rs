@@ -84,6 +84,8 @@ pub enum ProfileField {
     Username,
     /// Private key file.
     KeyPath,
+    /// SSH: the user certificate offered with the key file; empty uses the one beside it.
+    CertificatePath,
     /// Windows domain of an RDP account.
     Domain,
     /// Width of a fixed RDP desktop.
@@ -132,7 +134,7 @@ pub enum ProfileField {
 
 impl ProfileField {
     /// Every field, in form order.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::Name,
         Self::Group,
         Self::Host,
@@ -144,6 +146,7 @@ impl ProfileField {
         Self::Username,
         Self::Domain,
         Self::KeyPath,
+        Self::CertificatePath,
         Self::FixedWidth,
         Self::FixedHeight,
         Self::ResizeDelay,
@@ -251,6 +254,7 @@ impl DraftProtocol {
             | ProfileField::RdGateway => self == Self::Rdp,
             // The C# "Outbound Proxy" group is SSH's and SFTP's, and their gateways'.
             ProfileField::KeyPath
+            | ProfileField::CertificatePath
             | ProfileField::ProxyHost
             | ProfileField::ProxyPort
             | ProfileField::ProxyUsername
@@ -550,6 +554,8 @@ pub struct ProfileDraft {
     pub username: String,
     /// Key file.
     pub key_path: String,
+    /// User certificate file.
+    pub certificate_path: String,
     /// The SSH gateway of the profile being edited, which the form does not show: kept as it
     /// is, so that saving the form never drops it.
     pub gateway: Option<ProfileId>,
@@ -695,6 +701,7 @@ struct Checked<'a> {
     port: u16,
     username: &'a str,
     key_path: &'a str,
+    certificate_path: &'a str,
     domain: &'a str,
     vault_entry: &'a str,
 }
@@ -810,6 +817,11 @@ impl ProfileDraft {
             username: profile.username.clone().unwrap_or_default(),
             key_path: profile
                 .key_path
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+            certificate_path: profile
+                .certificate_path
                 .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
@@ -1747,6 +1759,7 @@ impl ProfileDraft {
             &self.name,
             &self.group,
             &self.key_path,
+            &self.certificate_path,
             &self.domain,
             &self.vault_entry,
             &self.local_program,
@@ -1892,6 +1905,7 @@ impl ProfileDraft {
         }
         let group = self.group.trim();
         let key_path = self.key_path.trim();
+        let certificate_path = self.certificate_path.trim();
         let domain = self.domain.trim();
         let vault_entry = self.vault_entry.trim();
         if self.has_control_character() {
@@ -1921,6 +1935,7 @@ impl ProfileDraft {
             port,
             username,
             key_path,
+            certificate_path,
             domain,
             vault_entry,
         })
@@ -1942,12 +1957,14 @@ impl ProfileDraft {
             port,
             username,
             key_path,
+            certificate_path,
             domain,
             vault_entry,
         } = checked;
         let optional = |text: &str| (!text.is_empty()).then(|| text.to_owned());
         Ok(match self.protocol {
             DraftProtocol::Ssh | DraftProtocol::Sftp => DraftProfile::Ssh(SshProfile {
+                certificate_path: optional(certificate_path).map(PathBuf::from),
                 id,
                 name,
                 group,
@@ -2091,6 +2108,7 @@ impl ProfileDraft {
             ProfileField::WebPath => &self.web_path,
             ProfileField::Username => &self.username,
             ProfileField::KeyPath => &self.key_path,
+            ProfileField::CertificatePath => &self.certificate_path,
             ProfileField::Domain => &self.domain,
             ProfileField::FixedWidth => &self.fixed_width,
             ProfileField::FixedHeight => &self.fixed_height,
@@ -2227,6 +2245,7 @@ impl ProfileDraft {
             ProfileField::WebPath => &mut self.web_path,
             ProfileField::Username => &mut self.username,
             ProfileField::KeyPath => &mut self.key_path,
+            ProfileField::CertificatePath => &mut self.certificate_path,
             ProfileField::Domain => &mut self.domain,
             ProfileField::FixedWidth => &mut self.fixed_width,
             ProfileField::FixedHeight => &mut self.fixed_height,
@@ -2263,7 +2282,8 @@ impl ProfileDraft {
         }
         let group = self.group.trim();
         let key_path = self.key_path.trim();
-        if [name, group, key_path]
+        let certificate_path = self.certificate_path.trim();
+        if [name, group, key_path, certificate_path]
             .iter()
             .any(|text| text.chars().any(char::is_control))
         {
@@ -2287,6 +2307,7 @@ impl ProfileDraft {
         }
         let optional = |text: &str| (!text.is_empty()).then(|| text.to_owned());
         Ok(SshProfile {
+            certificate_path: optional(certificate_path).map(PathBuf::from),
             id,
             name: name.to_owned(),
             group: optional(group),
@@ -2443,6 +2464,70 @@ mod tests {
     }
 
     #[test]
+    fn a_certificate_path_is_trimmed_saved_read_back_and_blank_means_none() {
+        let mut profile = draft("host", "").to_profile(id()).expect("valid");
+        profile.key_path = Some(PathBuf::from("/k/id"));
+        profile.certificate_path = Some(PathBuf::from("/k/id-cert.pub"));
+        let form = ProfileDraft::from_profile(&profile);
+        assert_eq!(form.certificate_path, "/k/id-cert.pub");
+        assert_eq!(form.to_profile(id()), Ok(profile.clone()));
+        let mut form = ProfileDraft::from_profile(&profile);
+        form.set(ProfileField::CertificatePath, "  /c/other.pub ".to_owned());
+        assert_eq!(
+            form.to_profile(id()).expect("valid").certificate_path,
+            Some(PathBuf::from("/c/other.pub"))
+        );
+        form.set(ProfileField::CertificatePath, "   ".to_owned());
+        assert_eq!(form.to_profile(id()).expect("valid").certificate_path, None);
+        form.set(ProfileField::CertificatePath, "/c/a\tb.pub".to_owned());
+        assert_eq!(form.to_profile(id()), Err(DraftError::ControlCharacter));
+        assert_eq!(form.to_saved(id()), Err(DraftError::ControlCharacter));
+    }
+
+    #[test]
+    fn the_save_path_keeps_the_certificate_for_ssh_and_sftp_and_blank_means_none() {
+        for protocol in [DraftProtocol::Ssh, DraftProtocol::Sftp] {
+            let mut form = ProfileDraft::new_for(protocol);
+            form.set(ProfileField::Name, "web".to_owned());
+            form.set(ProfileField::Host, "web.lab".to_owned());
+            form.set(ProfileField::CertificatePath, " /k/id-cert.pub ".to_owned());
+            let Ok(DraftProfile::Ssh(saved)) = form.to_saved(id()) else {
+                panic!("an SSH profile for {protocol:?}");
+            };
+            assert_eq!(
+                saved.certificate_path,
+                Some(PathBuf::from("/k/id-cert.pub")),
+                "{protocol:?}"
+            );
+            form.set(ProfileField::CertificatePath, "  ".to_owned());
+            let Ok(DraftProfile::Ssh(blank)) = form.to_saved(id()) else {
+                panic!("an SSH profile for {protocol:?}");
+            };
+            assert_eq!(blank.certificate_path, None, "{protocol:?}");
+        }
+    }
+
+    #[test]
+    fn the_certificate_field_is_the_ssh_familys_and_sits_on_the_general_tab() {
+        for protocol in [
+            DraftProtocol::Ssh,
+            DraftProtocol::Sftp,
+            DraftProtocol::Rdp,
+            DraftProtocol::Ftp,
+            DraftProtocol::Vnc,
+            DraftProtocol::Web,
+            DraftProtocol::Local,
+        ] {
+            let shown = ProfileDraft::new_for(protocol).shows(ProfileField::CertificatePath);
+            assert_eq!(
+                shown,
+                matches!(protocol, DraftProtocol::Ssh | DraftProtocol::Sftp),
+                "{protocol:?}"
+            );
+        }
+    }
+
+    #[test]
     fn empty_optional_fields_are_absent_and_the_port_defaults() {
         let profile = draft("host", "").to_profile(id()).expect("valid");
         assert_eq!(profile.port, DEFAULT_SSH_PORT);
@@ -2492,6 +2577,7 @@ mod tests {
         let first = new_id(&[]);
         assert!(first.as_str().starts_with(ID_PREFIX));
         let taken = SshProfile {
+            certificate_path: None,
             id: first.clone(),
             name: "a".to_owned(),
             group: None,

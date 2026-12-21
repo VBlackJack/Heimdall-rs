@@ -54,6 +54,7 @@ fn forwards(bind: u16, local: u16) -> Forwards {
 
 fn ssh(name: &str, gateway: Option<&str>, forwards: Forwards) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: id(name),
         name: format!("server {name}"),
         group: None,
@@ -107,6 +108,7 @@ fn rdp(name: &str, gateway: Option<&str>, forwards: Forwards) -> RdpProfile {
 
 fn gateway() -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: id("gw"),
         name: "GW".to_owned(),
         host: "gw.lab".to_owned(),

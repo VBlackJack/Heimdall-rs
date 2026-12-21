@@ -591,6 +591,7 @@ mod tests {
     #[tokio::test]
     async fn only_the_gateways_own_secrets_are_given_to_its_endpoint() {
         let hop = SshGateway {
+            certificate_path: None,
             id: ProfileId::new("g"),
             name: "bastion".to_owned(),
             host: "bastion".to_owned(),

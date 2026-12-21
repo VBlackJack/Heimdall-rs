@@ -20,6 +20,43 @@ work can be followed. It is not usable yet and no official release is published.
 - SSH: terminal tabs from a saved profile, host key checks, password, key file (OpenSSH and
   PuTTY), agent and keyboard-interactive authentication, and a terminal with scrollback,
   selection, copy and paste, and mouse reporting.
+- SSH user certificates: an SSH profile or gateway can name the OpenSSH certificate to offer
+  with its key (a field kept in `profiles.toml`, read from the C# Heimdall's
+  `sshCertificatePath` and OpenSSH's `CertificateFile`); a file that is missing, not a
+  certificate or for another key stops the connection before any certificate is offered. A
+  version that predates the field drops it when it saves the profile.
+  The profile form and the gateway dialog edit the path and show a chip saying what the
+  certificate is worth; a certificate about to expire or not offered is told after a
+  connection, and with the principals it does not name after a refused sign-in.
+- SSH security keys (FIDO/U2F): a key held on a security key signs in through an SSH agent,
+  with a fourth agent key offered when the first security key lies beyond the third. An agent
+  that does not sign ends the attempt with a message after 60 s for a security key's touch (the
+  prompt limit for any other agent), and cancelling ends the wait at once; an agent that never
+  lists its keys is left out after 5 s. A key file naming a security key is never signed with
+  locally and asks no passphrase when no agent holds it. The connecting card tells which
+  server's key waits for a touch.
+- SSH too many authentication failures: a server that closes the connection for it is named as
+  such, with how many SSH agent keys were offered and refused (the keys sent, not those the
+  agents hold), at a gateway or at the server; it is never retried by itself. A gateway's
+  refusal counts the same offered keys.
+- SSH host certificates and trust rules (engine): a server's OpenSSH host certificate is
+  trusted when an authority named for that server signed it (`@cert-authority` rules, patterns
+  as in `known_hosts`: lists, `*`, `?`, `!`, `[host]:port`, hashed `|1|` names), and its key is
+  then neither asked about nor learnt. Certificate algorithms are offered only to a server an
+  authority is named for, never `ssh-rsa`; the certificate must be a host certificate with no
+  critical option, a validity covering now, a principal naming the server (a certificate with
+  no principal is refused), and an authority signature that is not `ssh-rsa` with SHA-1. A
+  certificate that fails any of these is judged as the key it carries, as OpenSSH does, and
+  the reason is carried with the question or refusal. `@revoked` rules now refuse the plain
+  keys they name too, even one recorded, pinned or trusted for the run: connections to hosts
+  that connected before can now be refused. The rules live in `known_hosts.policy` beside
+  `known_hosts`, never inside it, and the file is read as a whole before every connection: one
+  that cannot be read or has a line that is not valid refuses every SSH connection, naming the
+  file. The export to `~/.ssh/known_hosts` leaves out the keys the rules revoke, and takes out of
+  that file the lines an earlier export wrote for them. A `@revoked` line may hold a host
+  certificate: the key it certifies is the one revoked, as in OpenSSH; a `@cert-authority`
+  line holding a certificate is not valid. The route test says when the rules file is at
+  fault. The screens that manage the rules follow.
 - SFTP: a Files tab, local and remote panes, transfers and edits.
 - Copy output, secrets masked (Ctrl+Shift+M, the tab menu): the session text is masked by
   rule, reviewed in a preview and copied only on Copy. Best effort: the preview has to be read
@@ -83,6 +120,13 @@ work can be followed. It is not usable yet and no official release is published.
 - Default theme: Magellan, an intentional divergence from the C# default (Drakul). It applies
   when no theme is set or the name is unknown; a theme already chosen is kept, and an imported
   C# theme is kept as it is. Reset to defaults on the theme goes back to Magellan.
+- MobaXterm re-import (C# v2026.121401): a session is named by its folder and name (a hash, as
+  the C# `BuildId`), so importing the same file again merges into the saved sessions instead
+  of adding them again. A session found again takes only the name, host, port, account and
+  route from the file and keeps what the user set; its post-connect approval holds unless the
+  file brings another command; the saved password is forgotten when the destination changes.
+  A session missing from the file is not removed. mRemoteNG and RDCMan still give every
+  import new identifiers.
 - No official release is published until the build artifacts are signed (issue #454).
   Unsigned pre-release builds exist for personal testing only.
 - Not in place: signed release artifacts and a first official release (#454, #514); Citrix

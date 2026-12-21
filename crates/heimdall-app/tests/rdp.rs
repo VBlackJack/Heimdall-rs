@@ -970,6 +970,7 @@ fn the_certificate_question_counts_the_other_certificates_and_names_the_route() 
     // Reached through a bastion, itself behind an edge gateway.
     let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
     let gateway = |id: &str, name: &str, parent: Option<&str>| SshGateway {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: name.to_owned(),
         host: format!("{id}.lab"),

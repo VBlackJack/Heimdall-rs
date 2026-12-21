@@ -150,6 +150,9 @@ pub enum ConnectionEvent {
         /// FTPS prompt shows them; for an RDP server only when its certificate is renewed.
         details: Option<Box<CertificateDetails>>,
     },
+    /// A security key waits for a touch, to sign in to the hop being connected to (`Some`),
+    /// or no longer does (`None`).
+    SecurityKeyTouch(Option<heimdall_ssh::SecurityKeyTouch>),
     /// The RDP connection came this far, before its session opened.
     RdpStep(heimdall_rdp::Step),
     /// The RDP server compressed what this side could not read: the tab's connections go
@@ -182,6 +185,9 @@ pub enum ConnectionEvent {
     /// The shell's profile forwards X11 and no X server could be found or started: the
     /// shell opens without X11 forwarding.
     X11ServerNotFound,
+    /// The connection opened, and a certificate of its route is about to expire or was not
+    /// offered: the notice to tell.
+    CertificateNotes(Vec<crate::certificate_notice::CertificateNote>),
     /// The files copied on this side were not offered to the RDP server.
     RdpFilesRefused(CopyRefusal),
     /// The RDP server's clipboard holds files to save here, or no longer.
@@ -314,6 +320,10 @@ impl fmt::Debug for ConnectionEvent {
                 .field("port", port)
                 .field("fingerprint", &fingerprint.to_string())
                 .finish(),
+            // Names no host, no path and no agent: only whether a touch is awaited.
+            Self::SecurityKeyTouch(touch) => {
+                write!(f, "SecurityKeyTouch({})", touch.is_some())
+            }
             Self::RdpStep(step) => f.debug_tuple("RdpStep").field(step).finish(),
             Self::RdpCompressionOff { reconnect } => f
                 .debug_struct("RdpCompressionOff")
@@ -325,6 +335,8 @@ impl fmt::Debug for ConnectionEvent {
             Self::RemoteImage(image) => write!(f, "RemoteImage({})", image.len()),
             Self::SshConnection(_) => f.write_str("SshConnection"),
             Self::X11ServerNotFound => f.write_str("X11ServerNotFound"),
+            // Names no path, no account and no gateway.
+            Self::CertificateNotes(notes) => write!(f, "CertificateNotes({})", notes.len()),
             Self::RdpFilesRefused(refusal) => write!(f, "RdpFilesRefused({refusal:?})"),
             Self::RdpRemoteFiles(available) => write!(f, "RdpRemoteFiles({available})"),
             Self::RdpSaveProgress { saved, total } => {

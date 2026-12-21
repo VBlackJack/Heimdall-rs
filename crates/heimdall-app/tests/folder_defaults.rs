@@ -32,6 +32,7 @@ use heimdall_term::GridSize;
 
 fn profile(id: &str, group: Option<&str>) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_owned(),
         group: group.map(str::to_owned),
@@ -63,6 +64,7 @@ fn app(dir: &Path) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("edge"),
         name: "Edge".to_owned(),
         host: "edge.lab".to_owned(),

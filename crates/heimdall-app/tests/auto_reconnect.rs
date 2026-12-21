@@ -79,6 +79,7 @@ fn app(dir: &Path) -> App {
         },
     ]);
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("web"),
         name: "web".to_owned(),
         group: None,
@@ -279,6 +280,7 @@ fn only_a_live_desktop_that_dropped_for_a_passing_reason_comes_back() {
     let refused = ConnectionEvent::Failed(UiError::AuthenticationFailed {
         tried: Vec::new(),
         agent_keys: None,
+        certificates: Vec::new(),
     });
     assert!(event(&mut app, tab, attempt, refused).is_empty());
     assert_eq!(app.tab(tab).expect("tab").retry, None);
@@ -540,6 +542,7 @@ fn a_shell_back_ends_its_chain_and_a_clean_end_or_a_refusal_never_starts_one() {
     let refused = ConnectionEvent::Failed(UiError::AuthenticationFailed {
         tried: Vec::new(),
         agent_keys: None,
+        certificates: Vec::new(),
     });
     assert!(event(&mut app, tab, attempt, refused).is_empty());
     assert_eq!(app.tab(tab).expect("tab").retry, None);

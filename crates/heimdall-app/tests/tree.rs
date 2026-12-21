@@ -40,6 +40,7 @@ fn id(value: &str) -> ProfileId {
 /// The SSH profile of [`app`].
 fn web() -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: id("ssh"),
         name: "web".to_owned(),
         group: Some("Prod".to_owned()),

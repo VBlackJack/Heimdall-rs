@@ -325,6 +325,7 @@ mod tests {
             let profiles_file = dir.path().join("profiles.toml");
             let mut store = ProfileStore::open(&profiles_file).expect("store");
             store.merge_gateways(vec![SshGateway {
+                certificate_path: None,
                 id: ProfileId::new("edge"),
                 name: "Edge".to_owned(),
                 host: "127.0.0.1".to_owned(),

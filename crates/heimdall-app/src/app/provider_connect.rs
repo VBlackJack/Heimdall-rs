@@ -289,6 +289,7 @@ mod tests {
 
     fn ssh(vault_entry: Option<&str>) -> TabProfile {
         TabProfile::Ssh(SshProfile {
+            certificate_path: None,
             id: ProfileId::new("p"),
             name: "Bank login".to_owned(),
             group: None,

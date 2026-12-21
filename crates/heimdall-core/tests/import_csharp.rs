@@ -439,6 +439,7 @@ fn a_profile_naming_a_gateway_already_saved_resolves_to_it_and_is_no_orphan() {
     );
     let mut report = import(&json, None).expect("valid JSON");
     let saved = SshGateway {
+        certificate_path: None,
         id: ProfileId::new("saved"),
         name: "Bastion".to_owned(),
         host: "bastion.lab".to_owned(),

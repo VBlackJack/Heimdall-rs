@@ -53,6 +53,7 @@ fn app(dir: &Path) -> App {
         auto_reconnect: true,
     }]);
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("web"),
         name: "web".to_owned(),
         group: None,

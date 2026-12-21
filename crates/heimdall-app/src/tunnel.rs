@@ -75,11 +75,16 @@ pub fn reconnect_retryable(error: &UiError) -> bool {
         UiError::HostKeyChanged { .. }
         | UiError::HostKeyAlgorithmMismatch { .. }
         | UiError::HostCertificateRefused
+        | UiError::HostKeyRevoked { .. }
         | UiError::PinnedCertificateInvalid { .. }
         | UiError::KnownHosts { .. }
         | UiError::AuthenticationFailed { .. }
         | UiError::AuthDisconnected { .. }
+        | UiError::TooManyAuthFailures { .. }
+        // An unattended touch request stops after its time: asking again would only wait again.
+        | UiError::AgentSignTimedOut { .. }
         | UiError::KeyFile { .. }
+        | UiError::CertificateFile { .. }
         | UiError::Cancelled
         | UiError::PromptTimedOut
         | UiError::InvalidHost
@@ -464,6 +469,8 @@ pub enum TunnelEvent {
     /// Right after [`TunnelEvent::Opened`]: the count of the clients the tunnel takes, which
     /// the panel reads as it draws.
     Counting(Arc<AtomicU64>),
+    /// After the tunnel opened: what is found of the certificates of its gateways, to tell.
+    Certificates(Vec<crate::certificate_notice::CertificateNote>),
     /// The tunnel ended by itself: its gateway connection is gone. Last event.
     Closed,
 }
@@ -573,10 +580,16 @@ mod tests {
             UiError::AuthenticationFailed {
                 tried: Vec::new(),
                 agent_keys: None,
+                certificates: Vec::new(),
             },
             // The server hung up while signing in: retrying would offer the keys again.
             UiError::AuthDisconnected {
                 server_message: Some("Too many authentication failures".to_owned()),
+            },
+            // Every retry would offer the same keys and count them again.
+            UiError::TooManyAuthFailures {
+                agent_keys: 3,
+                gateway: false,
             },
             UiError::HostKeyChanged {
                 target: None,
@@ -584,8 +597,21 @@ mod tests {
                 offered: String::new(),
             },
             UiError::HostCertificateRefused,
+            // A certificate file that cannot be used stays so on the next try.
+            UiError::CertificateFile {
+                problem: crate::CertificateProblem::NotFound,
+                path: "/k/id-cert.pub".to_owned(),
+            },
             UiError::Cancelled,
             UiError::PromptTimedOut,
+            UiError::AgentSignTimedOut { security_key: true },
+            UiError::AgentSignTimedOut {
+                security_key: false,
+            },
+            UiError::KeyFile {
+                problem: crate::KeyProblem::SecurityKey,
+                path: "/k/id_sk".to_owned(),
+            },
             UiError::OutboundProxy(ProxyReason::AuthRefused),
         ] {
             assert!(!reconnect_retryable(&stopped), "{stopped:?}");

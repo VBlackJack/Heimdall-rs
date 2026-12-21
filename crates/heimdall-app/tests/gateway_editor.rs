@@ -37,6 +37,7 @@ fn id(value: &str) -> ProfileId {
 
 fn gateway(gateway_id: &str, parent: Option<&str>) -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: id(gateway_id),
         name: format!("{gateway_id} gateway"),
         host: format!("{gateway_id}.lab"),
@@ -54,6 +55,7 @@ fn app(dir: &Path, route: Option<&str>, gateways: Vec<SshGateway>) -> App {
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge_gateways(gateways);
     store.merge([SshProfile {
+        certificate_path: None,
         id: id("web"),
         name: "web".to_owned(),
         group: None,
@@ -532,6 +534,7 @@ fn a_failed_attempt_takes_every_saved_password_it_gave_as_refused() {
         event: ConnectionEvent::Failed(UiError::AuthenticationFailed {
             tried: vec![AuthMethod::Password],
             agent_keys: None,
+            certificates: Vec::new(),
         }),
     });
     let (tab, attempt) = open(&mut app);

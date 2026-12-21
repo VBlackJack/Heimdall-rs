@@ -179,6 +179,7 @@ mod tests {
 
     fn gateway(id: &str, parent: Option<&str>) -> SshGateway {
         SshGateway {
+            certificate_path: None,
             id: ProfileId::new(id),
             name: id.to_uppercase(),
             host: format!("{id}.lab"),

@@ -28,6 +28,7 @@ use heimdall_term::GridSize;
 
 fn ssh(id: &str, gateway: Option<&str>) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_owned(),
         group: None,

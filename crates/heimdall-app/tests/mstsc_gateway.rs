@@ -445,6 +445,7 @@ fn app_with(dir: &Path, change: impl FnOnce(&mut RdpProfile)) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge_gateways(vec![SshGateway {
+        certificate_path: None,
         id: ProfileId::new("bastion"),
         name: "Bastion".to_owned(),
         host: "bastion.lab".to_owned(),

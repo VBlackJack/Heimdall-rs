@@ -22,6 +22,7 @@ pub mod agent_chip_view;
 pub mod browse;
 pub mod build_date;
 mod cast_export;
+pub mod certificate_view;
 pub mod citrix_form;
 pub mod citrix_import_view;
 pub mod citrix_view;

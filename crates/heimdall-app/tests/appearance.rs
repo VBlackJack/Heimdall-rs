@@ -30,6 +30,7 @@ fn app(dir: &Path) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("web"),
         name: "web".to_owned(),
         group: None,
@@ -236,6 +237,7 @@ fn reset_all_asks_first_then_puts_every_setting_back_but_the_language_theme_and_
     let dir = tempfile::tempdir().expect("dir");
     let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("bastion"),
         name: "Bastion".to_owned(),
         host: "bastion.lab".to_owned(),

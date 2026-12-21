@@ -68,6 +68,7 @@ const OWNER: &str = "This question belongs to the tab \"DC\".";
 
 fn profile(id: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: format!("server {id}"),
         group: None,

@@ -144,6 +144,7 @@ fn transient(profile: &ProfileSummary, protocol: ConnectAs) -> Option<(TabProfil
     let ssh = |purpose| {
         (
             TabProfile::Ssh(SshProfile {
+                certificate_path: None,
                 id: transient_id(),
                 name: name.clone(),
                 group: None,

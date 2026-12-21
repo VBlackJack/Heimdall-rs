@@ -489,6 +489,7 @@ struct LegacyServer {
     ssh_username: Option<String>,
     ssh_port: Option<i64>,
     ssh_key_path: Option<String>,
+    ssh_certificate_path: Option<String>,
     /// A name or a number, as the C# converter accepts both; absent is no proxy.
     ssh_proxy_type: Option<serde_json::Value>,
     ssh_proxy_host: Option<String>,
@@ -1232,6 +1233,7 @@ struct LegacyGateway {
     port: Option<i64>,
     user: Option<String>,
     key_path: Option<String>,
+    ssh_certificate_path: Option<String>,
     parent_gateway_id: Option<String>,
     /// The gateway's host key, pinned by fingerprint in its own settings.
     host_key_fingerprint: Option<String>,
@@ -1471,6 +1473,7 @@ fn convert_gateways(legacy: &[LegacyGateway]) -> (Vec<SshGateway>, Vec<Skipped>)
         let checked = checked.and_then(|port| proxy.map(|proxy| (port, proxy)));
         match checked {
             Ok((port, proxy)) => kept.push(SshGateway {
+                certificate_path: trimmed_path(gateway.ssh_certificate_path.as_ref()),
                 id: ProfileId::new(gateway.id.clone()),
                 name: if gateway.name.is_empty() {
                     gateway.host.trim().to_owned()
@@ -1611,6 +1614,14 @@ fn non_empty(value: Option<&String>) -> Option<String> {
     value.filter(|value| !value.is_empty()).cloned()
 }
 
+/// A path the C# trims and treats a blank one as unset (`IsNullOrWhiteSpace`, then `Trim`).
+fn trimmed_path(value: Option<&String>) -> Option<PathBuf> {
+    value
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
 /// An SSH or SFTP profile, through the gateway [`routed_gateway`] decides. One the file does
 /// not hold is kept, as the C# keeps it (`GatewayImportReconciler.cs:123-139`): the import is
 /// not refused for it, [`super::gateways::reconcile`] counts it, and connecting says it is
@@ -1637,6 +1648,7 @@ fn convert(server: &LegacyServer, suggested_tunnel_port: u16) -> Result<SshProfi
         },
     };
     Ok(SshProfile {
+        certificate_path: trimmed_path(server.ssh_certificate_path.as_ref()),
         id: ProfileId::new(server.id.clone()),
         name: if server.display_name.is_empty() {
             server.remote_server.clone()

@@ -78,6 +78,7 @@ mod broadcast;
 mod bulk_edit;
 mod bulk_password;
 mod cast_recording;
+mod certificate_chip;
 mod citrix_import;
 mod citrix_launch;
 mod command_capture;
@@ -866,6 +867,14 @@ pub enum Message {
     RefreshAgents,
     /// What the SSH agents answered.
     AgentsSurveyed(Vec<heimdall_ssh::AgentSurvey>),
+    /// What a form's SSH user certificate was found to be, for the question of this
+    /// generation: dropped when the form asked again since.
+    CertificateInspected {
+        /// Which question it answers.
+        generation: u64,
+        /// What was found; none when there is nothing to say.
+        inspection: Option<heimdall_ssh::CertificateInspection>,
+    },
     /// Test whether the profile form's address answers.
     TestAddress,
     /// Stop the address test running.
@@ -1258,6 +1267,9 @@ impl fmt::Debug for Message {
             Self::RouteTestDone { run } => write!(f, "RouteTestDone({run})"),
             Self::RefreshAgents => f.write_str("RefreshAgents"),
             Self::AgentsSurveyed(found) => write!(f, "AgentsSurveyed({})", found.len()),
+            Self::CertificateInspected { generation, .. } => {
+                write!(f, "CertificateInspected({generation})")
+            }
             Self::CancelAddressTest => f.write_str("CancelAddressTest"),
             Self::AddressTested { test, .. } => write!(f, "AddressTested({test})"),
             Self::SaveProfile { .. } => f.write_str("SaveProfile(..)"),
@@ -1413,6 +1425,19 @@ pub enum Effect {
     },
     /// Ask the SSH agents of `0` what they hold, and say it as [`Message::AgentsSurveyed`].
     SurveyAgents(AgentSource),
+    /// Judge, off the UI thread, the SSH user certificate a form would offer with `key`: the
+    /// one at `certificate`, else the one beside the key, for the account `user`; say it as
+    /// [`Message::CertificateInspected`] under `generation`.
+    InspectCertificate {
+        /// Which question it is.
+        generation: u64,
+        /// The key file.
+        key: PathBuf,
+        /// The certificate file typed.
+        certificate: Option<PathBuf>,
+        /// The account typed.
+        user: Option<String>,
+    },
     /// Send the Wake-on-LAN magic packet for this card, and say how it went as
     /// [`ProfileMenuMessage::WakeOnLanSent`].
     WakeOnLan(heimdall_core::metadata::MacAddress),
@@ -2126,6 +2151,10 @@ impl fmt::Debug for Effect {
                 write!(f, "CheckReachability({})", probes.len())
             }
             Self::SurveyAgents(_) => f.write_str("SurveyAgents"),
+            // Names no path and no account.
+            Self::InspectCertificate { generation, .. } => {
+                write!(f, "InspectCertificate({generation})")
+            }
             Self::ConnectWinRm { tab, attempt, .. } => {
                 write!(f, "ConnectWinRm({}, {})", tab.value(), attempt.value())
             }
@@ -2378,6 +2407,8 @@ pub struct Tab {
     pub end_reason: Option<heimdall_rdp::Ending>,
     /// How far an RDP connection on its way has come, as it last said.
     pub rdp_step: Option<heimdall_rdp::Step>,
+    /// The hop whose security key waits for a touch, while the connection signs in.
+    pub security_key_touch: Option<heimdall_ssh::SecurityKeyTouch>,
     /// The session waiting to open again by itself, after it dropped.
     pub retry: Option<Retry>,
     /// The desktop size the user chose from the tab's "Resolution" menu, kept for the
@@ -2639,6 +2670,7 @@ impl Tab {
             custom_title: None,
             end_reason: None,
             rdp_step: None,
+            security_key_touch: None,
             retry: None,
             desktop_sizing: None,
             desktop_area: None,
@@ -3657,6 +3689,8 @@ pub struct App {
     next_route_test: u64,
     /// What the profile form's SSH agent chip knows.
     agent_chip: AgentChip,
+    /// What the certificate chip of the profile form and the gateway dialog knows.
+    certificate_chip: Box<certificate_chip::CertificateWatch>,
     /// The entries cut in a Files tab, waiting to be pasted.
     files_clipboard: Option<FilesClipboard>,
     /// The files of this computer copied in the local file browser, waiting to be pasted,
@@ -3917,6 +3951,7 @@ impl App {
             route_test: None,
             next_route_test: 0,
             agent_chip: AgentChip::Unknown,
+            certificate_chip: Box::default(),
             files_clipboard: None,
             local_copied: Vec::new(),
             edit_dir: heimdall_core::paths::edit_dir(),
@@ -4083,6 +4118,9 @@ impl App {
     pub fn update(&mut self, message: Message) -> Vec<Effect> {
         let outermost = self.begin_batch();
         let mut effects = self.apply(message);
+        // Whatever opened, closed or changed a form: the certificate chip asks again when its
+        // question changed.
+        effects.extend(self.watch_certificate());
         effects.extend(self.prune_floating());
         // The copies of editors closed, saved or discarded go; those of copies waiting for
         // their tab to connect start.
@@ -4341,6 +4379,13 @@ impl App {
             | Message::ChooseGateway(_)) => self.profile_form_message(message),
             message @ (Message::RefreshAgents | Message::AgentsSurveyed(_)) => {
                 self.agent_chip_message(message)
+            }
+            Message::CertificateInspected {
+                generation,
+                inspection,
+            } => {
+                self.certificate_inspected(generation, inspection);
+                Vec::new()
             }
             Message::PropertiesEdit(message) => {
                 self.properties_edit_message(message);
@@ -4864,7 +4909,21 @@ impl App {
         let Some(tab) = self.tab_mut(tab_id) else {
             return Vec::new();
         };
+        // The touch is over, or a later step shows the key was never what the attempt waits
+        // for: the line leaves the card.
+        if matches!(
+            event,
+            ConnectionEvent::Question { .. }
+                | ConnectionEvent::Connected { .. }
+                | ConnectionEvent::Failed(_)
+        ) {
+            tab.security_key_touch = None;
+        }
         match event {
+            ConnectionEvent::SecurityKeyTouch(touch) => {
+                tab.security_key_touch = touch;
+                Vec::new()
+            }
             ConnectionEvent::Question { question, kind } => {
                 tab.retry = None;
                 tab.prompts.push_back(Prompt {
@@ -4925,6 +4984,10 @@ impl App {
             }
             ConnectionEvent::X11ServerNotFound => {
                 self.tell(Notice::X11ServerNotFound);
+                Vec::new()
+            }
+            ConnectionEvent::CertificateNotes(notes) => {
+                self.tell(Notice::CertificateNotes(notes));
                 Vec::new()
             }
             event @ (ConnectionEvent::RdpFilesRefused(_)

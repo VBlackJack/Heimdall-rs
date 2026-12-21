@@ -29,6 +29,7 @@ Importing again is safe: a profile with the same ID is updated, not duplicated.
 | Folders and colours | Folder paths and the colours of the C# palette. |
 | Folder defaults | Copied into each profile at import (see below). |
 | SSH gateways | Created or merged; a profile that referenced a missing gateway is reported. |
+| SSH user certificate path | The certificate path of a profile and of a gateway is carried over (see [SSH user certificates](ssh-user-certificates.md)). |
 | Trusted SSH host keys | Keys and fingerprints are carried over, so known servers do not ask again. |
 | Scheduled connections | Carried over with their schedule. |
 | C# preferences | Shown for review first, and applied only when you confirm. A preference you already changed in Heimdall-rs is kept. |
@@ -41,10 +42,41 @@ not change the profiles already imported; import again to take it over.
 Importing a file you picked, your own C# export or `servers.json` included, resets the
 switches that give a remote host a reach into this computer: SSH agent forwarding, X11
 forwarding, and RDP drive, USB, webcam and serial port redirection are turned off, and a
-key or ICA file path on a network share or a device is cleared. Re-importing your own
+key, certificate or ICA file path on a network share or a device is cleared. Re-importing your own
 export therefore resets these switches; the import summary lists them per profile, and you
 turn them back on in the profile. The automatic **Import Connections** of this computer's
 own C# data on Windows keeps them.
+
+### Importing a MobaXterm file again
+
+As in the C# Heimdall, a MobaXterm session is named by its folder and its name: the same file
+read again is the same sessions, so a second import merges into the first instead of adding
+every session once more. A session found again takes from the file only what the file owns
+(its name, host, port, account and route through a gateway; for SSH also the SFTP flag, for
+RDP also the RD Gateway) and keeps everything you set since: its folder, key file,
+compression, agent forwarding, favorite mark, tags and order. Its post-connect commands stay
+as saved, and their approval holds unless the file brings a different command, which then
+asks again. A session that is not in the file is never removed, and the summary counts what
+was added, updated and left as it was.
+
+When a re-import moves a session to another host, port, account or route, the password saved
+for it is forgotten, since it was typed for the old destination. If the vault is locked and the
+password cannot be checked, the summary says so and you clear it yourself.
+
+Some cases still add a session:
+
+- A session renamed or moved to another folder in MobaXterm is a new session here (the
+  identifier comes from the folder and the name).
+- Sessions imported from MobaXterm by earlier builds of Heimdall-rs have random identifiers:
+  they are added once more by the first re-import, and you can delete the old ones.
+- Two sessions with the same folder and name in one file come in once: the first is kept and
+  the summary names the other.
+- A UTF-8 file without a byte order mark that the C# Heimdall imported: the C# read it as
+  Windows-1252, Heimdall-rs reads it as UTF-8. A session whose folder or name has accented
+  letters therefore gets another identifier here and comes in once more.
+
+mRemoteNG and RDCMan files are different: each import gives every session a new identifier,
+as the C# does, so importing the same file twice adds its sessions twice.
 
 ### What is not imported
 
@@ -88,6 +120,8 @@ own C# data on Windows keeps them.
 | Timing settings | The time limits, delays and retry counts the C# exposes as close to thirty settings (`ExternalToolTimeoutMs`, `HostKeyProbeTimeoutMs`, `TelnetConnectTimeoutMs`, `TunnelRetryDelayMs`, `SftpUploadDebounceMs`, `SharedSourceReloadRetryCount`, `ProcessKillTimeoutMs`, `SleepPreventionIntervalSeconds` and the like) are fixed values in Heimdall-rs. A C# settings import does not read them: the review of a C# **Export settings** file lists each as having no equivalent here, and from `settings.json` they are left out without a line. | Not exposed yet: issue #499 decides which become settings. |
 | Command Library sync, deletes | Deleting an action or a runbook is remembered in a `_deleted.json` file at the root of the Git repository, in the shape the C# writes, so the delete reaches the other computers. The file is merged by union and entries never expire by age; an item edited after its delete is kept and withdraws the delete at the next push. The two apps do not share a sync layout (the C# writes a folder tree, Heimdall-rs one `command-library.json`): use one repository for one app, and upgrade every Heimdall-rs client that shares a library. See [Command Library: Git synchronization](command-library-git-sync.md#deletes). | A delete made on one computer is not undone by the next sync of another. |
 | Log lines | Every line of the log passes through a scrubber that masks secrets (passwords, tokens, keys, URL credentials) and personal folders; the C# masks personal folders only. In the RDP, file transfer and TLS parts, a line names a connection by a short id and a kind, as the C#, never by host, path or error text. The other parts of the application are not converted yet. | A log you attach to a report must not leak a host, a path or a secret. |
+| SSH user certificates | A certificate expiring in 7 days or fewer is reported as expiring soon; the C# says so at 30 days. The profile and gateway forms show a chip with what was found in the certificate. A certificate that an SSH agent holds for the key is offered too, and a certificate named on the profile for another key stops the connection. See [SSH user certificates](ssh-user-certificates.md). | A certificate whose whole window is 7 days or less is never warned about as expiring. |
+| SSH engine | SSH always goes through the built-in engine. The C# can also run the external `ssh.exe` (OpenSSH for Windows); that engine is not ported, and the features of an enterprise setup (user certificates, and later FIDO keys) are built into the built-in one. | One engine to secure and to test, the same on Windows and Linux. |
 
 ## Not ported yet
 

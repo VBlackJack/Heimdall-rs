@@ -78,6 +78,18 @@ pub fn reconcile(
     existing: &[SshGateway],
     fresh_id: &mut dyn FnMut() -> ProfileId,
 ) -> Reconciliation {
+    reconcile_avoiding(report, existing, &HashSet::new(), fresh_id)
+}
+
+/// As [`reconcile`], and a gateway of the file never takes an identifier in `taken` (the
+/// identifiers of the saved profiles): it is given a fresh one, so it cannot inherit what is
+/// kept by the identifier of a profile, such as its agent key.
+pub fn reconcile_avoiding<S: std::hash::BuildHasher>(
+    report: &mut ImportReport,
+    existing: &[SshGateway],
+    taken: &HashSet<ProfileId, S>,
+    fresh_id: &mut dyn FnMut() -> ProfileId,
+) -> Reconciliation {
     let mut saved: HashMap<Identity, ProfileId> = HashMap::new();
     for gateway in existing {
         saved
@@ -97,7 +109,7 @@ pub fn reconcile(
             continue;
         }
         let mut id = gateway.id.clone();
-        while used.contains(&id) {
+        while used.contains(&id) || taken.contains(&id) {
             id = fresh_id();
         }
         used.insert(id.clone());
@@ -173,6 +185,7 @@ mod tests {
 
     fn gateway(id: &str, host: &str, parent: Option<&str>) -> SshGateway {
         SshGateway {
+            certificate_path: None,
             id: ProfileId::new(id),
             name: id.to_owned(),
             host: host.to_owned(),

@@ -22,7 +22,9 @@
 use heimdall_app::citrix::CitrixRefusal;
 use heimdall_app::files::FilesError;
 use heimdall_app::profile_draft::DraftError;
-use heimdall_app::{KeyProblem, NetworkFailure, ProxyReason, StepStatus, UiError, server_text};
+use heimdall_app::{
+    CertificateProblem, KeyProblem, NetworkFailure, ProxyReason, StepStatus, UiError, server_text,
+};
 use heimdall_core::import::csharp::{Dropped, LegacyElevation, SkipReason};
 use heimdall_core::import::trust::{PathField, TrustSwitch};
 use heimdall_core::profile::{FIXED_HEIGHT_MAX, FIXED_SIDE_MIN, FIXED_WIDTH_MAX, display_address};
@@ -222,6 +224,19 @@ pub fn winrm_diagnostic(found: heimdall_core::winrm_diagnostic::Diagnostic) -> S
     }
 }
 
+/// Agent identities said offered when a disconnect names none.
+const NO_AGENT_KEYS: usize = 0;
+
+/// The sentence for a server that closed the connection for too many failures after
+/// `agent_keys` agent keys were offered.
+fn too_many_auth(agent_keys: usize) -> String {
+    if agent_keys == NO_AGENT_KEYS {
+        fl!("ui-error-too-many-auth")
+    } else {
+        fl!("ui-error-too-many-auth-agent", count = agent_keys)
+    }
+}
+
 /// What the SSH agents offered a gateway that refused, as the C# says it after the refusal.
 fn agent_context(count: usize) -> String {
     match count {
@@ -361,9 +376,22 @@ pub fn error(error: &UiError) -> String {
             recorded = recorded.join(LIST_SEPARATOR)
         ),
         UiError::HostCertificateRefused => fl!("ui-error-host-certificate"),
+        UiError::HostKeyRevoked {
+            target,
+            fingerprint,
+        } => fl!(
+            "ui-error-hostkey-revoked",
+            target = server_text(&target.to_string()),
+            fingerprint = fingerprint.as_str()
+        ),
         UiError::KnownHosts { detail } => fl!("ui-error-known-hosts", detail = server_text(detail)),
         UiError::KeyFile { problem, path } => key_problem(problem, path),
-        UiError::AuthenticationFailed { tried, agent_keys } => {
+        UiError::CertificateFile { problem, path } => certificate_problem(problem, path),
+        UiError::AuthenticationFailed {
+            tried,
+            agent_keys,
+            certificates,
+        } => {
             let refused = if tried.is_empty() {
                 fl!("ui-error-auth-failed-none")
             } else {
@@ -377,13 +405,22 @@ pub fn error(error: &UiError) -> String {
                         .join(LIST_SEPARATOR)
                 )
             };
-            match agent_keys {
+            let refused = match agent_keys {
                 None => refused,
                 Some(count) => fl!(
                     "ui-error-auth-with-agent",
                     refused = refused,
                     agent = agent_context(*count)
                 ),
+            };
+            if certificates.is_empty() {
+                refused
+            } else {
+                fl!(
+                    "ui-error-auth-with-certificates",
+                    refused = refused,
+                    certificates = crate::certificate_view::notes_text(certificates)
+                )
             }
         }
         UiError::Disconnected {
@@ -398,10 +435,27 @@ pub fn error(error: &UiError) -> String {
         UiError::Disconnected { .. } | UiError::AuthDisconnected { .. } => {
             fl!("ui-error-disconnected")
         }
+        UiError::TooManyAuthFailures {
+            agent_keys,
+            gateway,
+        } => {
+            let said = too_many_auth(*agent_keys);
+            if *gateway {
+                fl!("ui-error-too-many-auth-at-gateway", reason = said)
+            } else {
+                said
+            }
+        }
         UiError::ConnectionLost => fl!("ui-error-connection-lost"),
         UiError::Cancelled => fl!("ui-error-cancelled"),
         UiError::CertificateRefused => fl!("ui-rdp-certificate-refused"),
         UiError::PromptTimedOut => fl!("ui-error-prompt-timeout"),
+        UiError::AgentSignTimedOut { security_key: true } => {
+            fl!("ui-error-security-key-timeout")
+        }
+        UiError::AgentSignTimedOut {
+            security_key: false,
+        } => fl!("ui-error-agent-sign-timeout"),
         UiError::PtyRefused => fl!("ui-error-pty-refused"),
         UiError::ShellRefused => fl!("ui-error-shell-refused"),
         UiError::JumpRefused { host, port } => fl!(
@@ -426,6 +480,22 @@ pub fn error(error: &UiError) -> String {
     }
 }
 
+fn certificate_problem(problem: &CertificateProblem, path: &str) -> String {
+    match problem {
+        CertificateProblem::NotAbsolute => fl!("ui-error-certificate-not-absolute", path = path),
+        CertificateProblem::NotFound => fl!("ui-error-certificate-not-found", path = path),
+        CertificateProblem::NotRegularFile => {
+            fl!("ui-error-certificate-not-regular-file", path = path)
+        }
+        CertificateProblem::Unreadable => fl!("ui-error-certificate-unreadable", path = path),
+        CertificateProblem::TooLarge => fl!("ui-error-certificate-too-large", path = path),
+        CertificateProblem::NotACertificate => {
+            fl!("ui-error-certificate-not-a-certificate", path = path)
+        }
+        CertificateProblem::KeyMismatch => fl!("ui-error-certificate-key-mismatch", path = path),
+    }
+}
+
 fn key_problem(problem: &KeyProblem, path: &str) -> String {
     match problem {
         KeyProblem::NotFound => fl!("ui-error-key-not-found", path = path),
@@ -435,7 +505,18 @@ fn key_problem(problem: &KeyProblem, path: &str) -> String {
         KeyProblem::NeedsPassphrase => fl!("ui-error-key-needs-passphrase", path = path),
         KeyProblem::WrongPassphrase => fl!("ui-error-key-wrong-passphrase", path = path),
         KeyProblem::Invalid => fl!("ui-error-key-invalid", path = path),
+        KeyProblem::SecurityKey => fl!("ui-error-key-security-key", path = path),
     }
+}
+
+/// What the connecting card says while a security key waits for a touch, to sign in to
+/// `host` on `port`.
+#[must_use]
+pub fn security_key_touch(host: &str, port: u16) -> String {
+    fl!(
+        "ui-connect-security-key-touch",
+        target = display_address(&server_text(host), port)
+    )
 }
 
 /// The name of an authentication method.
@@ -544,7 +625,9 @@ pub fn trust_switches(switches: &[TrustSwitch]) -> String {
 pub fn path_field(field: PathField) -> String {
     match field {
         PathField::SshKey => fl!("ui-import-path-ssh-key"),
+        PathField::SshCertificate => fl!("ui-import-path-ssh-certificate"),
         PathField::GatewayKey => fl!("ui-import-path-gateway-key"),
+        PathField::GatewayCertificate => fl!("ui-import-path-gateway-certificate"),
         PathField::IcaFile => fl!("ui-import-path-ica-file"),
         PathField::FolderKey => fl!("ui-import-path-folder-key"),
     }
@@ -985,7 +1068,7 @@ fn describe_failure(family: FileFailure, error: &std::io::Error) -> String {
 
 #[cfg(test)]
 mod tests {
-    use heimdall_app::{KeyProblem, UiError};
+    use heimdall_app::{CertificateProblem, KeyProblem, UiError};
     use heimdall_core::import::csharp::SkipReason;
     use heimdall_ssh::AuthMethod;
 
@@ -1002,15 +1085,94 @@ mod tests {
             error(&UiError::AuthenticationFailed {
                 tried: vec![AuthMethod::Agent],
                 agent_keys,
+                certificates: Vec::new(),
             })
         };
         let plain = refused(None);
-        assert!(!plain.contains("loaded in an SSH agent"), "{plain}");
+        assert!(!plain.contains("SSH agent key"), "{plain}");
         let none = refused(Some(0));
         assert!(none.starts_with(&plain), "the refusal first: {none}");
-        assert!(none.contains("No key was loaded in an SSH agent"), "{none}");
-        assert!(refused(Some(1)).contains("One key was loaded in an SSH agent"));
-        assert!(refused(Some(3)).contains("3 keys were loaded in an SSH agent"));
+        assert!(
+            none.contains("No SSH agent key was offered to this gateway."),
+            "{none}"
+        );
+        assert!(
+            refused(Some(1)).contains("One SSH agent key was offered to this gateway and refused.")
+        );
+        assert!(
+            refused(Some(3))
+                .contains("3 SSH agent keys were offered to this gateway; none was accepted.")
+        );
+    }
+
+    #[test]
+    fn too_many_failures_names_how_many_agent_keys_were_offered_and_where() {
+        let said = |agent_keys, gateway| {
+            error(&UiError::TooManyAuthFailures {
+                agent_keys,
+                gateway,
+            })
+        };
+        let none = said(0, false);
+        assert!(
+            none.starts_with("Too many authentication failures"),
+            "{none}"
+        );
+        assert!(!none.contains("SSH agent"), "{none}");
+        let one = said(1, false);
+        assert!(one.contains("1 SSH agent key was offered"), "{one}");
+        let many = said(3, false);
+        assert!(many.contains("3 SSH agent keys were offered"), "{many}");
+        let gateway = said(2, true);
+        assert!(
+            gateway.starts_with("At a gateway on the way: Too many authentication failures"),
+            "{gateway}"
+        );
+        assert!(gateway.contains("2 SSH agent keys"), "{gateway}");
+        assert!(said(0, true).starts_with("At a gateway on the way: "));
+    }
+
+    #[test]
+    fn a_disconnect_that_says_something_else_keeps_the_generic_text() {
+        let disconnected = error(&UiError::AuthDisconnected {
+            server_message: Some("Connection closed by the administrator".to_owned()),
+        });
+        assert!(disconnected.contains("Connection closed by the administrator"));
+        assert!(!disconnected.contains("Too many"), "{disconnected}");
+    }
+
+    #[test]
+    fn a_refused_sign_in_appends_what_is_found_of_the_certificates() {
+        use heimdall_app::certificate_notice::{CertificateFinding, CertificateNote};
+        let refused = |certificates| {
+            error(&UiError::AuthenticationFailed {
+                tried: vec![AuthMethod::KeyFile],
+                agent_keys: None,
+                certificates,
+            })
+        };
+        let plain = refused(Vec::new());
+        let noted = refused(vec![
+            CertificateNote {
+                gateway: Some("bastion".to_owned()),
+                finding: CertificateFinding::KeyMismatch,
+            },
+            CertificateNote {
+                gateway: None,
+                finding: CertificateFinding::PrincipalHint {
+                    user: "ops".to_owned(),
+                },
+            },
+        ]);
+        assert!(noted.starts_with(&plain), "the refusal first: {noted}");
+        assert!(
+            noted.ends_with(
+                "Gateway bastion: SSH user certificate is for another key: it is not offered. \
+                 SSH user certificate does not name the account ops: the server may refuse it."
+            ),
+            "{noted}"
+        );
+        assert!(!plain.contains("certificate"), "{plain}");
     }
 
     #[test]
@@ -1164,6 +1326,30 @@ mod tests {
     }
 
     #[test]
+    fn each_certificate_problem_has_its_own_words_and_names_the_file() {
+        let problems = [
+            CertificateProblem::NotAbsolute,
+            CertificateProblem::NotFound,
+            CertificateProblem::NotRegularFile,
+            CertificateProblem::Unreadable,
+            CertificateProblem::TooLarge,
+            CertificateProblem::NotACertificate,
+            CertificateProblem::KeyMismatch,
+        ];
+        let texts: std::collections::HashSet<String> = problems
+            .iter()
+            .map(|problem| {
+                error(&UiError::CertificateFile {
+                    problem: problem.clone(),
+                    path: "/k/id-cert.pub".to_owned(),
+                })
+            })
+            .collect();
+        assert_eq!(texts.len(), problems.len());
+        assert!(texts.iter().all(|text| text.contains("/k/id-cert.pub")));
+    }
+
+    #[test]
     fn values_are_placed_in_the_sentence() {
         let text = error(&UiError::KeyFile {
             problem: KeyProblem::WrongPassphrase,
@@ -1178,15 +1364,45 @@ mod tests {
     }
 
     #[test]
+    fn a_security_key_that_was_not_touched_and_an_agent_that_did_not_answer_are_told_apart() {
+        let touched = error(&UiError::AgentSignTimedOut { security_key: true });
+        let answered = error(&UiError::AgentSignTimedOut {
+            security_key: false,
+        });
+        assert!(touched.contains("security key"), "{touched}");
+        assert!(answered.contains("SSH agent"), "{answered}");
+        assert_ne!(touched, answered);
+        let held = error(&UiError::KeyFile {
+            problem: KeyProblem::SecurityKey,
+            path: "/home/u/.ssh/id_ed25519_sk".to_owned(),
+        });
+        assert!(held.contains("/home/u/.ssh/id_ed25519_sk"), "{held}");
+        assert!(held.contains("SSH agent"), "{held}");
+    }
+
+    #[test]
+    fn the_touch_notice_names_the_server_and_its_port() {
+        let text = super::security_key_touch("srv.example", 2222);
+        assert!(text.contains("srv.example:2222"), "{text}");
+        assert!(text.contains("security key"), "{text}");
+        assert!(
+            !text.contains('\u{2068}'),
+            "no bidi isolation marks: {text:?}"
+        );
+    }
+
+    #[test]
     fn tried_methods_are_named_in_the_language() {
         let text = error(&UiError::AuthenticationFailed {
             tried: vec![AuthMethod::Agent, AuthMethod::Password],
             agent_keys: None,
+            certificates: Vec::new(),
         });
         assert!(text.contains("SSH agent, password"), "{text}");
         let none = error(&UiError::AuthenticationFailed {
             tried: Vec::new(),
             agent_keys: None,
+            certificates: Vec::new(),
         });
         assert_ne!(none, text);
     }
@@ -1256,7 +1472,9 @@ mod tests {
         );
         for field in [
             PathField::SshKey,
+            PathField::SshCertificate,
             PathField::GatewayKey,
+            PathField::GatewayCertificate,
             PathField::IcaFile,
             PathField::FolderKey,
         ] {

@@ -33,8 +33,9 @@ use russh::client;
 use tokio_util::sync::CancellationToken;
 
 use crate::client::{ClientHandler, ORIGINATOR_ADDRESS, Pinning, hop};
-use crate::error::ConnectError;
-use crate::known_hosts::{KnownHosts, validate_host};
+use crate::error::{ConnectError, is_too_many_auth_message};
+use crate::host_policy::HostPolicy;
+use crate::known_hosts::{KnownHosts, KnownHostsError, validate_host};
 use crate::options::ConnectOptions;
 use crate::pins::Pins;
 use crate::prompter::{
@@ -69,6 +70,11 @@ pub enum Outcome {
     TrustRequired,
     /// The gateway presented another key than the one trusted.
     TrustChanged,
+    /// A key trusted for the gateway is revoked for it: it is not dialled.
+    TrustRevoked,
+    /// The file of trust rules beside `known_hosts` cannot be read or is not valid: nothing
+    /// is dialled until it is repaired.
+    TrustPolicy,
     /// It took longer than the step's time.
     Timeout,
     /// The gateway could not be reached.
@@ -96,22 +102,33 @@ pub struct Step {
     pub elapsed: Duration,
 }
 
-/// Whether a key is trusted for `host:port`: recorded, trusted for the run, or pinned.
+/// Whether a key is trusted for `host:port`: recorded, trusted for the run, pinned, or a
+/// certification authority is named for it, whose certificate it will present.
 ///
 /// # Errors
 ///
-/// The host name cannot be used, or the files cannot be read.
+/// The host name cannot be used, or the files, the file of trust rules included, cannot be
+/// read: [`ConnectError::KnownHosts`] names the file. [`ConnectError::HostKeyRevoked`] when a
+/// key trusted for it, recorded or trusted for the run, is revoked for it.
 pub fn has_trusted_key(
     host: &str,
     port: u16,
     options: &ConnectOptions,
 ) -> Result<bool, ConnectError> {
     let host = validate_host(host)?;
-    if !KnownHosts::new(&options.known_hosts)
-        .recorded(&host, port)?
-        .is_empty()
-        || !options.run_trust.keys(&host, port).is_empty()
-    {
+    let rules = HostPolicy::beside(&options.known_hosts)
+        .read()?
+        .for_host(&host, port);
+    let mut keys = KnownHosts::new(&options.known_hosts).recorded(&host, port)?;
+    keys.extend(options.run_trust.keys(&host, port));
+    if let Some(fingerprint) = keys.iter().find_map(|key| rules.revoked_key(key)) {
+        return Err(ConnectError::HostKeyRevoked {
+            host,
+            port,
+            fingerprint,
+        });
+    }
+    if !keys.is_empty() || rules.has_authority() {
         return Ok(true);
     }
     Ok(!Pins::beside(&options.known_hosts)
@@ -190,10 +207,29 @@ async fn gateway(
     match has_trusted_key(&profile.host, profile.port, options) {
         Ok(true) => {}
         Ok(false) => return Err(Outcome::TrustRequired),
+        Err(ConnectError::HostKeyRevoked { .. }) => return Err(Outcome::TrustRevoked),
+        Err(ConnectError::KnownHosts(
+            KnownHostsError::PolicyCorrupt { .. } | KnownHostsError::PolicyUnreadable { .. },
+        )) => return Err(Outcome::TrustPolicy),
         Err(_) => return Err(Outcome::Unavailable),
     }
+    // A certificate that cannot be used is a sign-in that cannot go on, as for a key.
+    let Ok(certificate) = crate::certificate::preflight(
+        profile.key_path.as_deref(),
+        profile.certificate_path.as_deref(),
+    ) else {
+        return Err(Outcome::Auth);
+    };
     let prompter = Answering::new(given);
-    let connecting = hop(profile, carrier, options, &prompter, cancel, Pinning::Leave);
+    let connecting = hop(
+        profile,
+        certificate.as_ref(),
+        carrier,
+        options,
+        &prompter,
+        cancel,
+        Pinning::Leave,
+    );
     let result = tokio::select! {
         biased;
         () = cancel.cancelled() => return Err(Outcome::Cancelled),
@@ -222,9 +258,18 @@ fn outcome(error: &ConnectError, declined: Option<Declined>, stopped: bool) -> O
         ConnectError::HostKeyChanged { .. } | ConnectError::HostKeyAlgorithmMismatch { .. } => {
             Outcome::TrustChanged
         }
+        ConnectError::HostKeyRevoked { .. } => Outcome::TrustRevoked,
         ConnectError::Timeout => Outcome::Timeout,
         ConnectError::Network(_) | ConnectError::JumpRefused { .. } => Outcome::Network,
-        ConnectError::AuthenticationFailed { .. } | ConnectError::KeyFile(_) => Outcome::Auth,
+        // The server's words alone: no agent key was offered, so the engine left it plain.
+        ConnectError::AuthDisconnected {
+            server_message: Some(message),
+        } if is_too_many_auth_message(message) => Outcome::Auth,
+        ConnectError::AuthenticationFailed { .. }
+        | ConnectError::TooManyAuthFailures { .. }
+        | ConnectError::AgentSignTimedOut { .. }
+        | ConnectError::KeyFile(_)
+        | ConnectError::CertificateFile { .. } => Outcome::Auth,
         _ => Outcome::Unavailable,
     }
 }
@@ -303,6 +348,47 @@ impl Prompter for Answering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_certificate_that_cannot_be_used_is_a_sign_in_that_cannot_go_on() {
+        let error = ConnectError::CertificateFile {
+            path: "/c/x.pub".into(),
+            problem: crate::certificate::FileProblem::NotFound,
+        };
+        assert_eq!(outcome(&error, None, false), Outcome::Auth);
+    }
+
+    #[test]
+    fn a_plain_disconnect_for_too_many_failures_is_a_sign_in_that_cannot_go_on() {
+        let said = |message: &str| ConnectError::AuthDisconnected {
+            server_message: Some(message.to_owned()),
+        };
+        assert_eq!(
+            outcome(&said("Too many authentication failures"), None, false),
+            Outcome::Auth
+        );
+        assert_eq!(
+            outcome(&said("Connection closed by the administrator"), None, false),
+            Outcome::Unavailable
+        );
+    }
+
+    #[test]
+    fn too_many_failures_is_a_sign_in_that_cannot_go_on() {
+        let error = ConnectError::TooManyAuthFailures {
+            agent_keys: 3,
+            gateway: false,
+        };
+        assert_eq!(outcome(&error, None, false), Outcome::Auth);
+    }
+
+    #[test]
+    fn an_agent_that_did_not_sign_in_time_is_a_sign_in_that_cannot_go_on() {
+        for security_key in [true, false] {
+            let error = ConnectError::AgentSignTimedOut { security_key };
+            assert_eq!(outcome(&error, None, false), Outcome::Auth);
+        }
+    }
 
     #[test]
     fn a_declined_question_is_told_apart_from_a_stop() {

@@ -360,6 +360,7 @@ fn the_profile_form_has_the_vault_entry_name_and_takes_typing() {
     let dir = tempfile::tempdir().expect("dir");
     let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("a"),
         name: "Web server".to_owned(),
         group: None,

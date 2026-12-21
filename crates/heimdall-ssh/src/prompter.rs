@@ -82,6 +82,15 @@ pub struct KeyboardInteractiveQuestion {
     pub prompts: Vec<KeyboardInteractivePrompt>,
 }
 
+/// A security key waits for the user's touch, to sign in to a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecurityKeyTouch {
+    /// Host being connected to.
+    pub host: String,
+    /// Its port.
+    pub port: u16,
+}
+
 /// Asks the user. Returning `None` means the user cancelled, which ends the connection.
 ///
 /// Every question is raced against the connection's cancellation and a deadline, so an
@@ -104,4 +113,9 @@ pub trait Prompter: Send + Sync + 'static {
         &self,
         question: KeyboardInteractiveQuestion,
     ) -> impl Future<Output = Option<Vec<Secret>>> + Send;
+
+    /// Tells that a security key waits for a touch (`Some`), then that it no longer does
+    /// (`None`), however the wait ended. Not a question: it returns at once and is never
+    /// answered. The default says nothing.
+    fn security_key_touch(&self, _touch: Option<SecurityKeyTouch>) {}
 }

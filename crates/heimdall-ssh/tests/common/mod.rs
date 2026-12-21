@@ -30,13 +30,16 @@ use std::time::Duration;
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_ssh::{
     ConnectOptions, KeyboardInteractiveQuestion, PassphraseQuestion, PasswordQuestion, Prompter,
-    Secret, UsernameQuestion,
+    Secret, SecurityKeyTouch, UsernameQuestion,
 };
-use russh::keys::{Algorithm, PrivateKey, PublicKey};
+use russh::keys::ssh_key::certificate::CertType;
+use russh::keys::{Algorithm, Certificate, PrivateKey, PublicKey};
 use russh::server::{self, Auth, Msg, PublicKeyOffer, Response, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId, MethodKind, MethodSet, Preferred};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
+
+pub mod fake_agent;
 
 pub const USER: &str = "tester";
 pub const PASSWORD: &str = "correct horse";
@@ -148,6 +151,17 @@ pub struct Spec {
     pub x11_opens: Vec<X11Open>,
     /// Opens them once the client closed the shell instead.
     pub x11_on_close: bool,
+    /// The certification authority whose user certificates it accepts: none, none accepted.
+    pub trusted_user_ca: Option<PublicKey>,
+    /// Keys it lets reach the signature check without authorizing them: the probe of a
+    /// certificate names the certified key, which a server trusting only a CA does not list.
+    /// What follows is told apart by [`Observed::attempts`].
+    pub certified: Vec<PublicKey>,
+    /// What a valid certificate is worth.
+    pub certificates: CertificateMode,
+    /// Host certificates it presents to a client that advertises their algorithms, for the
+    /// host keys it holds. `key_algorithms`, when set, must include the families of these.
+    pub host_certificates: Vec<Certificate>,
 }
 
 impl Default for Spec {
@@ -171,6 +185,40 @@ impl Default for Spec {
             legacy_only: false,
             x11_opens: Vec::new(),
             x11_on_close: false,
+            trusted_user_ca: None,
+            certified: Vec::new(),
+            certificates: CertificateMode::Login,
+            host_certificates: Vec::new(),
+        }
+    }
+}
+
+/// What a valid user certificate from the trusted authority is worth to the test server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CertificateMode {
+    /// A login.
+    Login,
+    /// The first factor only: the other methods come next.
+    FirstFactor,
+}
+
+/// A public key authentication that reached the signature check, in the order they came.
+#[derive(Debug, Clone)]
+pub enum Attempt {
+    /// A certificate, by its key identifier.
+    Cert { key_id: String },
+    /// A plain key.
+    Key(PublicKey),
+}
+
+/// Keys are compared by their material: russh's `PublicKey` equality includes the comment,
+/// which the fixtures carry and the wire does not.
+impl PartialEq for Attempt {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Cert { key_id: left }, Self::Cert { key_id: right }) => left == right,
+            (Self::Key(left), Self::Key(right)) => left.key_data() == right.key_data(),
+            _ => false,
         }
     }
 }
@@ -326,6 +374,10 @@ pub struct Observed {
     pub publickey_offers: Vec<PublicKey>,
     /// Keys whose signature the server checked.
     pub publickey_checks: Vec<PublicKey>,
+    /// The algorithm named by each offer of `publickey_offers`, in the same order.
+    pub offered_algorithms: Vec<Algorithm>,
+    /// Keys and certificates whose signature was valid and that the server judged, in order.
+    pub attempts: Vec<Attempt>,
     pub kbd_answers: Vec<Vec<String>>,
     pub pty: Option<(String, u32, u32)>,
     pub resizes: Vec<(u32, u32)>,
@@ -400,6 +452,7 @@ pub async fn start(spec: Spec) -> TestServer {
             .map(|name| host_private_key(name))
             .collect(),
         methods: MethodSet::from(spec.methods.as_slice()),
+        certificates: spec.host_certificates.clone(),
         auth_rejection_time: AUTH_REJECTION_TIME,
         auth_rejection_time_initial: Some(Duration::ZERO),
         max_auth_attempts: spec.max_auth_attempts,
@@ -489,6 +542,46 @@ impl Connection {
                 .authorized
                 .iter()
                 .any(|authorized| authorized.key_data() == key.key_data())
+    }
+
+    /// Whether the key may reach the signature check.
+    fn may_sign(&self, user: &str, key: &PublicKey) -> bool {
+        self.is_authorized(user, key)
+            || (user == USER
+                && self
+                    .spec
+                    .certified
+                    .iter()
+                    .any(|certified| certified.key_data() == key.key_data()))
+    }
+
+    /// Judges a certificate whose signature and window russh already checked: a user
+    /// certificate from the trusted authority, naming the user among its principals.
+    fn check_certificate(&self, user: &str, cert: &Certificate) -> Auth {
+        self.observe(|o| {
+            o.attempts.push(Attempt::Cert {
+                key_id: cert.key_id().to_owned(),
+            });
+        });
+        let trusted = self
+            .spec
+            .trusted_user_ca
+            .as_ref()
+            .is_some_and(|ca| ca.key_data() == cert.signature_key());
+        let named = cert
+            .valid_principals()
+            .iter()
+            .any(|principal| principal == user);
+        if user != USER || !trusted || cert.cert_type() != CertType::User || !named {
+            return reject();
+        }
+        if self.spec.certificates == CertificateMode::FirstFactor {
+            return Auth::Reject {
+                proceed_with_methods: Some(MethodSet::from(self.spec.methods.as_slice())),
+                partial_success: true,
+            };
+        }
+        Auth::Accept
     }
 
     fn check_key(&self, user: &str, key: &PublicKey) -> Auth {
@@ -643,8 +736,11 @@ impl server::Handler for Connection {
         offer: PublicKeyOffer<'_>,
     ) -> Result<Auth, Self::Error> {
         let key = offer.public_key;
-        self.observe(|o| o.publickey_offers.push(key.clone()));
-        Ok(if self.is_authorized(user, key) {
+        self.observe(|o| {
+            o.publickey_offers.push(key.clone());
+            o.offered_algorithms.push(offer.algorithm.clone());
+        });
+        Ok(if self.may_sign(user, key) {
             Auth::Accept
         } else {
             reject()
@@ -656,7 +752,16 @@ impl server::Handler for Connection {
         user: &str,
         key: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
+        self.observe(|o| o.attempts.push(Attempt::Key(key.public_key.clone())));
         Ok(self.check_key(user, key.public_key))
+    }
+
+    async fn auth_openssh_certificate(
+        &mut self,
+        user: &str,
+        certificate: &Certificate,
+    ) -> Result<Auth, Self::Error> {
+        Ok(self.check_certificate(user, certificate))
     }
 
     async fn auth_keyboard_interactive<'a>(
@@ -1026,6 +1131,12 @@ pub struct ScriptedPrompter {
     pub hang: bool,
     /// Wait this long before each answer, as a user slow to type.
     pub delay: Duration,
+    /// Every touch notice, in order: `Some` when a security key waits, `None` when it no
+    /// longer does.
+    pub touches: Mutex<Vec<Option<SecurityKeyTouch>>>,
+    /// Where "touch" and "touch-done" are written as the notices come, to be put in order
+    /// with what an agent saw.
+    pub events: Option<fake_agent::EventLog>,
 }
 
 impl ScriptedPrompter {
@@ -1045,6 +1156,17 @@ impl ScriptedPrompter {
 
     pub fn asked(&self) -> Vec<&'static str> {
         self.asked.lock().expect("asked").clone()
+    }
+
+    /// Writes the touch notices to `events`.
+    pub fn logging_to(mut self, events: fake_agent::EventLog) -> Self {
+        self.events = Some(events);
+        self
+    }
+
+    /// The touch notices so far.
+    pub fn touches(&self) -> Vec<Option<SecurityKeyTouch>> {
+        self.touches.lock().expect("touches").clone()
     }
 
     async fn answer<T>(&self, kind: &'static str, next: Option<T>) -> Option<T> {
@@ -1088,10 +1210,22 @@ impl Prompter for ScriptedPrompter {
         let next = pop(&self.kbd).map(|answers| answers.into_iter().map(Secret::new).collect());
         self.answer("kbd", next).await
     }
+
+    fn security_key_touch(&self, touch: Option<SecurityKeyTouch>) {
+        if let Some(events) = &self.events {
+            events.lock().expect("events").push(if touch.is_some() {
+                "touch"
+            } else {
+                "touch-done"
+            });
+        }
+        self.touches.lock().expect("touches").push(touch);
+    }
 }
 
 pub fn profile(port: u16, key: Option<&str>) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new("test"),
         name: "test".to_owned(),
         group: None,

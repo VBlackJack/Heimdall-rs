@@ -685,6 +685,7 @@ impl App {
                 port,
             } => (
                 TabProfile::Ssh(SshProfile {
+                    certificate_path: None,
                     id: super::connect_as::transient_id(),
                     name: host.clone(),
                     group: None,

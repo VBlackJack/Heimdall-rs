@@ -31,13 +31,14 @@ use heimdall_ssh::RemoteForward;
 use heimdall_ssh::socks::{self, Proxy};
 use heimdall_ssh::{
     ConnectError, ConnectOptions, Connection, KeyboardInteractiveQuestion, PassphraseQuestion,
-    PasswordQuestion, Prompter, Routed, Secret, SessionEvent, ShellSession, UsernameQuestion,
-    X11Display, establish_via, establish_via_keeping_gateway, fingerprint,
+    PasswordQuestion, Prompter, Routed, Secret, SecurityKeyTouch, SessionEvent, ShellSession,
+    UsernameQuestion, X11Display, establish_via, establish_via_keeping_gateway, fingerprint,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 
+use crate::certificate_notice::{self, HopCertificate, Moment};
 use crate::error::UiError;
 use crate::event::{Answer, ConnectionEvent, QuestionKind};
 use crate::ids::QuestionId;
@@ -171,6 +172,13 @@ impl Prompter for ChannelPrompter {
             Answer::Text(_) | Answer::Secret(_) => None,
         }
     }
+
+    fn security_key_touch(&self, touch: Option<SecurityKeyTouch>) {
+        // Never waits: a full queue drops a notice, never delays the signature.
+        let _ = self
+            .events
+            .try_send(ConnectionEvent::SecurityKeyTouch(touch));
+    }
 }
 
 /// What a connection is for.
@@ -278,7 +286,9 @@ async fn run(
     // over it, last as long as the session: they go when this attempt returns.
     let (session, _forwards, _gateway, weak) = match result {
         Ok(opened) => opened,
-        Err(ConnectError::UnknownHostKey { host, port, key }) => {
+        Err(ConnectError::UnknownHostKey {
+            host, port, key, ..
+        }) => {
             let fingerprint = fingerprint(&key);
             log::info!("{target} presented an unknown host key {fingerprint}");
             let _ = events
@@ -292,13 +302,8 @@ async fn run(
             return;
         }
         Err(error) => {
-            let error = UiError::from(error);
-            if error == UiError::Cancelled {
-                log::info!("connection to {target} cancelled");
-            } else {
-                log::warn!("connection to {target} failed: {error:?}");
-            }
-            let _ = events.send(ConnectionEvent::Failed(error)).await;
+            let hops = certificate_notice::hops(&request.route, &request.profile);
+            report_failure_for(error, &events, &target, hops).await;
             return;
         }
     };
@@ -320,6 +325,11 @@ async fn run(
     }
     // The server health panel asks over the session's own connection, never keeping it.
     let _ = events.send(ConnectionEvent::SshConnection(weak)).await;
+    // Off the session's way: its files are read while the shell starts.
+    tokio::spawn(tell_certificates(
+        certificate_notice::hops(&request.route, &request.profile),
+        events.clone(),
+    ));
     // The steps stop with the session: when this attempt returns, or when the tab asks.
     let steps = request.profile.post_connect.to_run();
     let stop = request.cancel.child_token();
@@ -465,13 +475,39 @@ const SFTP_SUBSYSTEM: &str = "sftp";
 /// Longest wait for the server to accept the SFTP subsystem.
 const SUBSYSTEM_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Tells what is found of the SSH user certificates of the route of a connection that opened,
+/// when anything is: a notice, never a question.
+pub(crate) async fn tell_certificates(
+    hops: Vec<HopCertificate>,
+    events: mpsc::Sender<ConnectionEvent>,
+) {
+    let notes = certificate_notice::notes(hops, Moment::Connected).await;
+    if !notes.is_empty() {
+        let _ = events.send(ConnectionEvent::CertificateNotes(notes)).await;
+    }
+}
+
 /// Reports how an attempt ended before its session opened.
 pub(crate) async fn report_failure(
     error: ConnectError,
     events: &mpsc::Sender<ConnectionEvent>,
     target: &str,
 ) {
-    if let ConnectError::UnknownHostKey { host, port, key } = error {
+    report_failure_for(error, events, target, Vec::new()).await;
+}
+
+/// [`report_failure`], a refused sign-in saying too what is found of the certificates of
+/// `hops`, the route and then the destination.
+pub(crate) async fn report_failure_for(
+    error: ConnectError,
+    events: &mpsc::Sender<ConnectionEvent>,
+    target: &str,
+    hops: Vec<HopCertificate>,
+) {
+    if let ConnectError::UnknownHostKey {
+        host, port, key, ..
+    } = error
+    {
         let fingerprint = fingerprint(&key);
         log::info!("{target} presented an unknown host key {fingerprint}");
         let _ = events
@@ -484,12 +520,17 @@ pub(crate) async fn report_failure(
             .await;
         return;
     }
+    let gateway_refused = matches!(
+        &error,
+        ConnectError::AuthenticationFailed { gateway: true, .. }
+    );
     let error = UiError::from(error);
     if error == UiError::Cancelled {
         log::info!("connection to {target} cancelled");
     } else {
-        log::warn!("connection to {target} failed: {error:?}");
+        log::warn!("connection to {target} failed: {}", error.log_text());
     }
+    let error = certificate_notice::explain(error, hops, gateway_refused).await;
     let _ = events.send(ConnectionEvent::Failed(error)).await;
 }
 
@@ -510,7 +551,10 @@ async fn open_files(
     .await
     {
         Ok(connection) => connection,
-        Err(error) => return report_failure(error, events, target).await,
+        Err(error) => {
+            let hops = certificate_notice::hops(&request.route, &request.profile);
+            return report_failure_for(error, events, target, hops).await;
+        }
     };
     let stream = match connection
         .open_subsystem(SFTP_SUBSYSTEM, SUBSYSTEM_TIMEOUT)
@@ -531,6 +575,10 @@ async fn open_files(
                     shell: Some(connection),
                 })
                 .await;
+            tokio::spawn(tell_certificates(
+                certificate_notice::hops(&request.route, &request.profile),
+                events.clone(),
+            ));
         }
         Err(error) => {
             log::warn!("SFTP session to {target} failed: {error:?}");

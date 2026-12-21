@@ -38,6 +38,7 @@ fn app(dir: &Path) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("a"),
         name: "a".to_owned(),
         group: None,

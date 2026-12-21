@@ -41,6 +41,7 @@ fn steps() -> Vec<PostConnectStep> {
 
 fn profile(id: &str, post_connect: PostConnect) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: format!("server {id}"),
         group: None,

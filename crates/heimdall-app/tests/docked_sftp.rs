@@ -59,6 +59,7 @@ impl InputSink for Sink {
 
 fn profile(id: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: format!("server {id}"),
         group: None,
@@ -101,6 +102,7 @@ fn app(dir: &Path) -> App {
         },
     ]);
     store.merge_gateways(vec![SshGateway {
+        certificate_path: None,
         id: ProfileId::new("jump"),
         name: "JUMP".to_owned(),
         host: "jump.lab".to_owned(),

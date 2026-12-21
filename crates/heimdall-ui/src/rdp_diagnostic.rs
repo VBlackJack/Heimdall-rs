@@ -124,9 +124,12 @@ pub fn of(error: &UiError, dropped: bool) -> Option<Details> {
         UiError::Route(_)
         | UiError::AuthenticationFailed { .. }
         | UiError::KeyFile { .. }
+        | UiError::CertificateFile { .. }
         | UiError::HostKeyAlgorithmMismatch { .. }
         | UiError::Disconnected { .. }
-        | UiError::AuthDisconnected { .. } => (Stage::Tunnel, None, None),
+        | UiError::AgentSignTimedOut { .. }
+        | UiError::AuthDisconnected { .. }
+        | UiError::TooManyAuthFailures { .. } => (Stage::Tunnel, None, None),
         _ => return None,
     };
     Some(Details {
@@ -174,6 +177,20 @@ mod tests {
     const DENIED: u32 = 0x07;
     /// Set Error Info `ERRINFO_LICENSE_NO_LICENSE_SERVER`.
     const NO_LICENSE_SERVER: u32 = 0x101;
+
+    #[test]
+    fn too_many_authentication_failures_is_a_tunnel_stage_failure() {
+        let details = of(
+            &UiError::TooManyAuthFailures {
+                agent_keys: 3,
+                gateway: false,
+            },
+            false,
+        )
+        .expect("details");
+        assert_eq!(details.stage, Stage::Tunnel);
+        assert_eq!(details.code, None);
+    }
 
     #[test]
     fn each_cause_has_its_stage_code_and_detail() {
@@ -259,6 +276,16 @@ mod tests {
         .expect("details");
         assert_eq!(tunnel.stage, Stage::Tunnel);
         assert_eq!(tunnel.detail.as_deref(), Some("dc.lab:3389"));
+
+        let certificate = of(
+            &UiError::CertificateFile {
+                problem: heimdall_app::CertificateProblem::NotFound,
+                path: "/k/id-cert.pub".to_owned(),
+            },
+            false,
+        )
+        .expect("details");
+        assert_eq!(certificate.stage, Stage::Tunnel);
 
         assert_eq!(
             of(&UiError::Timeout, false).map(|details| details.stage),

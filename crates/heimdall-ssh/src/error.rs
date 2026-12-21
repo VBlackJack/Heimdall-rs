@@ -23,6 +23,8 @@ use std::io;
 use russh::keys::PublicKey;
 use thiserror::Error;
 
+use crate::certificate::FileProblem;
+use crate::host_certificate::CertificateProblem;
 use crate::key_file::KeyFileError;
 use crate::known_hosts::KnownHostsError;
 
@@ -59,8 +61,12 @@ pub enum ConnectError {
         host: String,
         /// Port.
         port: u16,
-        /// Key the server presented.
+        /// Key the server presented; for a certificate that was not trusted, the key it
+        /// certifies.
         key: Box<PublicKey>,
+        /// Why no certificate was trusted when a certification authority is named for this
+        /// server, so that the question can say it.
+        certificate: Option<CertificateProblem>,
     },
     /// The server presented a different key of the algorithm recorded for it.
     #[error("host key changed")]
@@ -73,6 +79,9 @@ pub enum ConnectError {
         recorded: String,
         /// SHA-256 fingerprint of the presented key.
         offered: String,
+        /// Why no certificate was trusted, when a certification authority is named for this
+        /// server.
+        certificate: Option<CertificateProblem>,
     },
     /// The server no longer offers any algorithm recorded for it.
     #[error("host key algorithm mismatch")]
@@ -83,16 +92,36 @@ pub enum ConnectError {
         port: u16,
         /// Algorithms recorded in `known_hosts`.
         recorded: Vec<String>,
+        /// Why no certificate was trusted, when a certification authority is named for this
+        /// server.
+        certificate: Option<CertificateProblem>,
     },
-    /// The server presented a host certificate; certificate authorities are not supported.
-    #[error("host certificate refused")]
-    HostCertificateRefused,
+    /// The server's key, or the certification authority that signed its certificate, is
+    /// revoked for it: refused, however it is otherwise trusted.
+    #[error("host key revoked")]
+    HostKeyRevoked {
+        /// Host.
+        host: String,
+        /// Port.
+        port: u16,
+        /// SHA-256 fingerprint of the revoked key.
+        fingerprint: String,
+    },
     /// The `known_hosts` file could not be used.
     #[error(transparent)]
     KnownHosts(KnownHostsError),
     /// The profile's key file could not be used.
     #[error(transparent)]
     KeyFile(#[from] KeyFileError),
+    /// The user certificate the profile names cannot be used. Said before anything is dialled
+    /// where the file can be checked then, and never worked around by signing in without it.
+    #[error("the user certificate cannot be used: {problem}")]
+    CertificateFile {
+        /// The file the profile names.
+        path: std::path::PathBuf,
+        /// Why it cannot be used.
+        problem: FileProblem,
+    },
     /// Every method the server allows was tried and refused.
     #[error("authentication failed")]
     AuthenticationFailed {
@@ -117,6 +146,24 @@ pub enum ConnectError {
     AuthDisconnected {
         /// Message the server sent with its disconnect, if any.
         server_message: Option<String>,
+    },
+    /// The server closed the connection for too many authentication failures after SSH agent
+    /// identities were offered to it: every refused one counts against its limit (OpenSSH
+    /// `MaxAuthTries`). Never retried by itself, as [`ConnectError::AuthDisconnected`].
+    #[error("too many authentication failures")]
+    TooManyAuthFailures {
+        /// How many agent identities reached the server's signature check, accepted or
+        /// refused.
+        agent_keys: usize,
+        /// Whether a gateway on the way closed the connection, rather than the server itself.
+        gateway: bool,
+    },
+    /// The SSH agent did not sign in time. The attempt ends: the agent may answer late, and
+    /// whatever it said next would be read as the answer to the wrong request.
+    #[error("the agent did not sign in time")]
+    AgentSignTimedOut {
+        /// It was a security key's touch that was awaited.
+        security_key: bool,
     },
     /// The user cancelled, or the connection was closed while waiting for the user.
     #[error("cancelled")]
@@ -174,6 +221,18 @@ pub enum ConnectError {
     Protocol(#[source] russh::Error),
 }
 
+/// What a server's disconnect says when it closes the connection for too many authentication
+/// failures: OpenSSH "Too many authentication failures", russh "Too many authentication
+/// attempts".
+const TOO_MANY_AUTH_MARKER: &str = "too many authentication";
+
+/// Whether a server's disconnect message says it closed the connection for too many
+/// authentication failures, whatever the case. The one rule the engine and the interface share.
+#[must_use]
+pub fn is_too_many_auth_message(message: &str) -> bool {
+    message.to_ascii_lowercase().contains(TOO_MANY_AUTH_MARKER)
+}
+
 /// Why an outbound proxy did not carry a connection.
 #[derive(Debug)]
 pub enum ProxyFailure {
@@ -190,5 +249,28 @@ impl std::fmt::Display for ProxyFailure {
             Self::Incomplete => f.write_str("the proxy has no host or port"),
             Self::Failed(error) => error.fmt(f),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_too_many_auth_message;
+
+    #[test]
+    fn the_wording_of_openssh_and_of_russh_both_say_too_many_failures() {
+        assert!(is_too_many_auth_message("Too many authentication failures"));
+        assert!(is_too_many_auth_message("Too many authentication attempts"));
+        assert!(is_too_many_auth_message(
+            "Disconnected: TOO MANY AUTHENTICATION FAILURES for root"
+        ));
+    }
+
+    #[test]
+    fn another_disconnect_does_not() {
+        assert!(!is_too_many_auth_message(""));
+        assert!(!is_too_many_auth_message(
+            "Connection closed by the administrator"
+        ));
+        assert!(!is_too_many_auth_message("Too many open sessions"));
     }
 }

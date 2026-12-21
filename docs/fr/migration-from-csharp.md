@@ -31,6 +31,7 @@ dupliqué.
 | Dossiers et couleurs | Chemins des dossiers et couleurs de la palette du C#. |
 | Valeurs par défaut des dossiers | Copiées dans chaque profil à l'import (voir plus bas). |
 | Passerelles SSH | Créées ou fusionnées ; un profil qui référençait une passerelle absente est signalé. |
+| Chemin du certificat utilisateur SSH | Le chemin du certificat d'un profil et d'une passerelle est repris (voir [Certificats utilisateur SSH](ssh-user-certificates.md)). |
 | Clés d'hôte SSH de confiance | Clés et empreintes sont reprises : les serveurs connus ne redemandent rien. |
 | Connexions planifiées | Reprises avec leur planning. |
 | Préférences du C# | Présentées d'abord pour relecture, appliquées seulement si vous confirmez. Une préférence que vous avez déjà changée dans Heimdall-rs est conservée. |
@@ -44,11 +45,46 @@ nouveau pour la reprendre.
 Importer un fichier que vous avez choisi, y compris votre propre export C# ou `servers.json`,
 réinitialise les réglages qui donnent à un hôte distant une prise sur cet ordinateur : le
 transfert de l'agent SSH, le transfert X11 et la redirection RDP des lecteurs, de l'USB, de
-la webcam et des ports série sont désactivés, et un chemin de clé ou de fichier ICA sur un
+la webcam et des ports série sont désactivés, et un chemin de clé, de certificat ou de fichier ICA sur un
 partage réseau ou un périphérique est effacé. Réimporter votre propre export réinitialise donc
 ces réglages ; le résumé d'import les liste par profil, et vous les réactivez dans le profil.
 L'**Import des connexions** automatique des données C# de cet ordinateur sous Windows les
 conserve.
+
+### Réimporter un fichier MobaXterm
+
+Comme dans le Heimdall C#, une session MobaXterm est désignée par son dossier et son nom : le
+même fichier relu donne les mêmes sessions, donc un second import fusionne dans le premier au
+lieu d'ajouter chaque session une fois de plus. Une session retrouvée ne prend du fichier que ce
+qui lui appartient (son nom, son hôte, son port, son compte et sa route par une passerelle ; en
+SSH aussi l'indicateur SFTP, en RDP aussi la passerelle RD) et garde tout ce que vous avez réglé
+depuis : son dossier, son fichier de clé, la compression, le transfert d'agent, le marquage en
+favori, les étiquettes et l'ordre. Ses commandes après connexion restent telles qu'enregistrées,
+et leur approbation tient tant que le fichier n'apporte pas une autre commande, qui redemande
+alors l'accord. Une session absente du fichier n'est jamais supprimée, et le récapitulatif
+compte ce qui a été ajouté, mis à jour et laissé tel quel.
+
+Quand un réimport déplace une session vers un autre hôte, port, compte ou route, le mot de passe
+enregistré pour elle est oublié, puisqu'il avait été saisi pour l'ancienne destination. Si le
+coffre est verrouillé et que le mot de passe ne peut pas être vérifié, le récapitulatif le dit
+et vous l'effacez vous-même.
+
+Certains cas ajoutent encore une session :
+
+- Une session renommée ou déplacée dans un autre dossier dans MobaXterm est une nouvelle
+  session ici (l'identifiant vient du dossier et du nom).
+- Les sessions importées de MobaXterm par les versions précédentes de Heimdall-rs ont des
+  identifiants aléatoires : le premier réimport les ajoute une fois de plus, et vous pouvez
+  supprimer les anciennes.
+- Deux sessions de même dossier et de même nom dans un fichier n'entrent qu'une fois : la
+  première est gardée et le récapitulatif nomme l'autre.
+- Un fichier UTF-8 sans marque d'ordre des octets que le Heimdall C# a importé : le C# l'a lu
+  en Windows-1252, Heimdall-rs le lit en UTF-8. Une session dont le dossier ou le nom contient
+  des lettres accentuées reçoit donc un autre identifiant ici et entre une fois de plus.
+
+Les fichiers mRemoteNG et RDCMan sont différents : chaque import donne un nouvel identifiant à
+chaque session, comme le C#, donc importer deux fois le même fichier ajoute ses sessions deux
+fois.
 
 ### Ce qui n'est pas importé
 
@@ -92,6 +128,8 @@ conserve.
 | Paramètres de temporisation | Les délais, attentes et nombres de tentatives que le C# expose en près de trente paramètres (`ExternalToolTimeoutMs`, `HostKeyProbeTimeoutMs`, `TelnetConnectTimeoutMs`, `TunnelRetryDelayMs`, `SftpUploadDebounceMs`, `SharedSourceReloadRetryCount`, `ProcessKillTimeoutMs`, `SleepPreventionIntervalSeconds` et autres) sont des valeurs fixes dans Heimdall-rs. Un import de paramètres C# ne les lit pas : la relecture d'un fichier **Export settings** du C# liste chacun comme sans équivalent ici, et depuis `settings.json` ils sont laissés de côté sans ligne. | Pas encore exposés : l'issue #499 décide lesquels deviennent des paramètres. |
 | Bibliothèque de commandes, suppressions | Supprimer une action ou un runbook est mémorisé dans un fichier `_deleted.json` à la racine du dépôt Git, dans la forme qu'écrit le C#, pour que la suppression atteigne les autres ordinateurs. Le fichier est fusionné par union et ses entrées n'expirent jamais avec l'âge ; un élément modifié après sa suppression est conservé et retire la suppression au push suivant. Les deux applications ne partagent pas la même disposition de synchronisation (le C# écrit une arborescence de dossiers, Heimdall-rs un seul `command-library.json`) : un dépôt par application, et mettez à jour tous les clients Heimdall-rs qui partagent une bibliothèque. Voir [Bibliothèque de commandes : synchronisation Git](command-library-git-sync.md#suppressions). | Une suppression faite sur un ordinateur n'est pas défaite par la synchronisation suivante d'un autre. |
 | Lignes de journal | Chaque ligne du journal passe par un filtre qui masque les secrets (mots de passe, jetons, clés, identifiants dans une URL) et les dossiers personnels ; le C# ne masque que les dossiers personnels. Dans les parties RDP, transfert de fichiers et TLS, une ligne désigne une connexion par un identifiant court et un genre, comme le C#, jamais par l'hôte, un chemin ou le texte d'une erreur. Les autres parties de l'application ne sont pas encore converties. | Un journal joint à un rapport ne doit révéler ni hôte, ni chemin, ni secret. |
+| Certificats utilisateur SSH | Un certificat qui expire dans 7 jours ou moins est signalé comme bientôt expiré ; le C# le dit à 30 jours. Les formulaires de profil et de passerelle montrent une pastille avec ce qui a été trouvé dans le certificat. Un certificat qu'un agent SSH détient pour la clé est aussi proposé, et un certificat nommé sur le profil pour une autre clé arrête la connexion. Voir [Certificats utilisateur SSH](ssh-user-certificates.md). | Un certificat dont toute la fenêtre fait 7 jours ou moins n'est jamais signalé comme bientôt expiré. |
+| Moteur SSH | SSH passe toujours par le moteur intégré. Le C# peut aussi lancer le `ssh.exe` externe (OpenSSH pour Windows) ; ce moteur n'est pas porté, et les fonctions d'un environnement d'entreprise (certificats utilisateur, puis clés FIDO) sont intégrées au moteur intégré. | Un seul moteur à sécuriser et à tester, le même sous Windows et sous Linux. |
 
 ## Pas encore porté
 

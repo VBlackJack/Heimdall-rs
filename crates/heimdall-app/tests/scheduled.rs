@@ -75,6 +75,7 @@ impl heimdall_app::InputSink for NullSink {
 
 fn ssh(id: &str, name: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: name.to_owned(),
         group: None,

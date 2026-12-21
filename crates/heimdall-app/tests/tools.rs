@@ -376,6 +376,7 @@ fn a_network_tool_would_inherit_the_selected_session_host() {
     let mut store =
         heimdall_core::store::ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("web"),
         name: "web".to_owned(),
         group: None,
@@ -591,6 +592,7 @@ fn ssh_declaring(
 ) -> heimdall_core::profile::SshProfile {
     use heimdall_core::profile::{ProfileId, SshProfile};
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_owned(),
         group: None,

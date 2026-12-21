@@ -24,12 +24,16 @@
 
 mod agent;
 mod auth;
+mod certificate;
 mod client;
 mod connection;
 mod diagnose;
 mod error;
 mod forward;
+mod host_certificate;
 mod host_key_details;
+mod host_pattern;
+mod host_policy;
 pub mod kex_probe;
 mod key_file;
 mod known_hosts;
@@ -51,6 +55,12 @@ mod x11;
 mod xauthority;
 
 pub use agent::{AgentSurvey, survey as survey_agents};
+pub use certificate::{
+    Assessment as CertificateAssessment, EXPIRING_SOON_DAYS as CERTIFICATE_EXPIRING_SOON_DAYS,
+    FileProblem as CertificateFileProblem, Inspection as CertificateInspection,
+    SECONDS_PER_DAY as CERTIFICATE_SECONDS_PER_DAY, Status as CertificateStatus,
+    assess as assess_certificate, inspect as inspect_certificate,
+};
 pub use client::{
     Routed, at_gateway, connect, establish, establish_via, establish_via_keeping_gateway,
     trusted_host_key, trusted_host_key_via,
@@ -59,9 +69,11 @@ pub use connection::{
     ChannelBytes, CommandEnd, Connection, OUTPUT_LIMIT, SubsystemStream, Tunnel, WeakConnection,
 };
 pub use diagnose::{HopSecrets, Outcome, Step, StepOf, diagnose_route, has_trusted_key};
-pub use error::{AuthMethod, ConnectError, ProxyFailure};
+pub use error::{AuthMethod, ConnectError, ProxyFailure, is_too_many_auth_message};
 pub use forward::RemoteForward;
+pub use host_certificate::CertificateProblem as HostCertificateProblem;
 pub use host_key_details::{HostKeyDetails, HostKeySource, LAST_SEEN_RESOLUTION};
+pub use host_policy::{HostPolicy, HostRules, PolicyEntry, PolicySnapshot, RuleKind};
 pub use key_file::{KeyFile, KeyFileError, KeyFormat};
 pub use known_hosts::{
     KnownHostEntry, KnownHosts, KnownHostsError, Verdict, fingerprint, validate_host, verdict,
@@ -72,7 +84,7 @@ pub use password_prompt::asks_for_the_account_password;
 pub use pins::{Carried, PinVerdict, Pins, carry_over, is_fingerprint, pin_verdict};
 pub use prompter::{
     KeyboardInteractivePrompt, KeyboardInteractiveQuestion, PassphraseQuestion, PasswordQuestion,
-    Prompter, UsernameQuestion,
+    Prompter, SecurityKeyTouch, UsernameQuestion,
 };
 pub use run_trust::RunTrust;
 pub use russh::keys::{Algorithm, PublicKey};

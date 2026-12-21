@@ -1047,7 +1047,7 @@ fn sanitize(
 /// no usable host, its RD Gateway has none or is signed in to in a way Heimdall does not
 /// reproduce (a smart card), it goes through a jump host or a proxy its protocol cannot follow
 /// (taking any of these direct would go around the route), it is a WSL distribution, or it is of
-/// a type Heimdall does not take.
+/// a type Heimdall does not take, or it repeats the folder and name of an earlier one.
 fn refused_by_reader(warning: &FileWarning) -> Option<Refused> {
     let no_detail = String::new();
     let (session, folder, host, reason) = match warning {
@@ -1083,6 +1083,9 @@ fn refused_by_reader(warning: &FileWarning) -> Option<Refused> {
         } => (session, folder, type_code, SkipReason::OtherProtocol),
         FileWarning::FtpNotSupported { session, folder } => {
             (session, folder, &no_detail, SkipReason::FtpNotSupported)
+        }
+        FileWarning::DuplicateSession { session, folder } => {
+            (session, folder, &no_detail, SkipReason::DuplicateSession)
         }
         FileWarning::WslNotSupported { session, folder } => {
             (session, folder, &no_detail, SkipReason::WslNotSupported)
@@ -1144,6 +1147,7 @@ fn shared_gateway(
         username.unwrap_or_default(),
     ));
     Some(SshGateway {
+        certificate_path: None,
         id,
         name: name.and_then(clean).unwrap_or(host).to_owned(),
         host: host.to_owned(),
@@ -1243,6 +1247,7 @@ fn ssh_profile(
     steps: Vec<PostConnectStep>,
 ) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: id.clone(),
         name: name.to_owned(),
         group: None,

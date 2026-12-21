@@ -399,6 +399,7 @@ ui-tab-bell-badge = cloche
 
 ui-connect-progress = Connexion à { $target }...
 ui-connect-cancel-button = Annuler
+ui-connect-security-key-touch = Touchez votre clé de sécurité pour vous connecter à { $target }.
 
 ui-hostkey-title = Hôte SSH inconnu
 ui-hostkey-body = C'est la première connexion à { $host } sur le port { $port }. Vérifiez que l'empreinte ci-dessous est bien celle du serveur avant de lui faire confiance.
@@ -446,6 +447,9 @@ ui-error-key-unknown-format = Le fichier { $path } n'est pas une clé privée da
 ui-error-key-needs-passphrase = La clé { $path } est chiffrée et aucune phrase de passe n'a été donnée.
 ui-error-key-wrong-passphrase = La phrase de passe n'a pas déverrouillé la clé { $path }.
 ui-error-key-invalid = La clé { $path } n'a pas pu être chargée.
+ui-error-key-security-key = La clé { $path } est conservée sur une clé de sécurité. Chargez-la dans un agent SSH utilisé par Heimdall (ssh-add, ou l'agent OpenSSH de Windows), vérifiez le réglage de l'agent SSH, puis reconnectez-vous.
+ui-error-security-key-timeout = La clé de sécurité n'a pas été touchée à temps. Reconnectez-vous et touchez la clé quand elle le demande.
+ui-error-agent-sign-timeout = L'agent SSH n'a pas répondu à temps. Vérifiez qu'il n'attend pas une confirmation, puis reconnectez-vous.
 ui-error-auth-failed = L'authentification a échoué. Méthodes essayées : { $methods }.
 ui-error-auth-failed-none = L'authentification a échoué : le serveur n'a accepté aucune méthode que Heimdall pouvait proposer.
 ui-error-disconnected = Le serveur a fermé la connexion.
@@ -555,6 +559,8 @@ ui-import-mobaxterm-wsl = La session "{ $session }" n'a pas été importée : c'
 ui-import-mobaxterm-jump-host = La session "{ $session }" n'a pas été importée : elle passe par l'hôte de rebond SSH "{ $host }" ; Heimdall n'achemine pas ce protocole par un hôte de rebond, et une connexion directe le contournerait.
 ui-import-mobaxterm-proxy = La session "{ $session }" n'a pas été importée : elle passe par le proxy "{ $host }" ; Heimdall n'utilise pas de proxy pour ce protocole, et une connexion directe le contournerait.
 ui-import-mobaxterm-proxy-no-host = La session "{ $session }" n'a pas été importée : elle passe par un proxy ; Heimdall n'utilise pas de proxy pour ce protocole, et une connexion directe le contournerait.
+ui-import-mobaxterm-duplicate = La session "{ $session }" n'a pas été importée : une autre session du fichier a le même dossier et le même nom, et la première est conservée.
+ui-import-mobaxterm-password-kept = Le mot de passe enregistré pour "{ $profile }" n'a pas pu être effacé, et la session pointe maintenant vers un autre hôte, compte ou chemin : effacez-le dans les réglages de la session.
 ui-import-file-too-large = Le fichier est trop volumineux pour être importé ({ $size } octets).
 ui-import-mobaxterm-passwords = Les mots de passe MobaXterm sont chiffrés avec un algorithme propriétaire et n'ont pas pu être importés. Veuillez ressaisir les identifiants pour chaque session.
 ui-import-mobaxterm-passwords-detected = { $count ->
@@ -587,7 +593,9 @@ ui-import-trust-usb = redirection USB
 ui-import-trust-webcam = redirection de la webcam
 ui-import-trust-com-ports = redirection des ports série
 ui-import-path-ssh-key = de la clé privée
+ui-import-path-ssh-certificate = du certificat utilisateur
 ui-import-path-gateway-key = de la clé privée de la passerelle
+ui-import-path-gateway-certificate = du certificat utilisateur de la passerelle
 ui-import-path-folder-key = de la clé privée par défaut du dossier
 ui-import-path-ica-file = du fichier ICA
 
@@ -738,6 +746,7 @@ ui-import-skip-missing-username = se connecte avec un compte qu'il ne nomme pas
 ui-import-skip-unknown-identity = se connecte avec un mode d'identité que Heimdall ne connaît pas
 ui-import-skip-unknown-proxy = utilise un type de proxy sortant que Heimdall ne connaît pas
 ui-error-hostkey-changed-at = La clé d'hôte de { $target } n'est pas celle enregistrée : la connexion est peut-être interceptée. Enregistrée : { $recorded }. Présentée : { $offered }.
+ui-error-hostkey-revoked = La clé d'hôte de { $target } est révoquée : la connexion a été refusée. Clé : { $fingerprint }.
 ui-error-gateway-missing = La passerelle SSH { $id } par laquelle passe ce profil n'est pas dans les profils.
 ui-error-gateway-loop = La passerelle SSH { $id } est atteinte par elle-même, via ses parents.
 ui-error-gateway-too-deep = Profondeur maximale de la chaîne de passerelles dépassée. Réduisez le nombre de passerelles chaînées.
@@ -825,6 +834,7 @@ ui-openssh-diag-lforward-not-imported = LocalForward non importé (la valeur n'e
 ui-openssh-diag-dforward-not-imported = DynamicForward non importé (la valeur n'a pas de port valide) : { $value }
 ui-openssh-diag-dforward-bind = Adresse d'écoute de DynamicForward ignorée (Heimdall écoute toujours sur l'adresse de bouclage) : { $value }
 ui-openssh-diag-dforward-extra = DynamicForward supplémentaire ignoré (Heimdall conserve un seul port SOCKS par hôte) : { $value }
+ui-openssh-diag-certificate-dropped = CertificateFile n'est pas un chemin absolu ou utilise une substitution OpenSSH ; certificat non importé : { $value }
 ui-openssh-import-button = Importer
 ui-openssh-done = { $imported ->
     [one] { $imported } importé
@@ -1921,10 +1931,16 @@ ui-forward-status-save-unavailable = Ce tunnel ne peut pas être enregistré en 
 
 ## An SSH key file not there, and what the agents offered a gateway that refused, as the C# says them.
 ui-error-key-not-found = Fichier de clé SSH introuvable : { $path }
-ui-error-auth-agent-none = Aucune clé n'était chargée dans un agent SSH au moment de l'appel de cette passerelle, aucune clé d'agent n'a donc été présentée. Si cette passerelle se connecte avec une clé d'agent, chargez-la dans Pageant ou dans l'agent OpenSSH de Windows puis reconnectez-vous ; sinon, vérifiez les identifiants enregistrés pour cette passerelle.
-ui-error-auth-agent-one = Une clé était chargée dans un agent SSH et a été présentée à cette passerelle ; elle n'a pas été acceptée. Si cette passerelle attend une autre clé, chargez celle-là puis reconnectez-vous.
-ui-error-auth-agent-many = { $count } clés étaient chargées dans un agent SSH et ont été présentées à cette passerelle ; aucune n'a été acceptée. Si cette passerelle attend une autre clé, chargez celle-là puis reconnectez-vous.
+ui-error-auth-agent-none = Aucune clé d'agent SSH n'a été présentée à cette passerelle.
+ui-error-auth-agent-one = Une clé d'agent SSH a été présentée à cette passerelle et refusée.
+ui-error-auth-agent-many = { $count } clés d'agent SSH ont été présentées à cette passerelle ; aucune n'a été acceptée.
 ui-error-auth-with-agent = { $refused } { $agent }
+ui-error-too-many-auth = Trop d'échecs d'authentification : le serveur a fermé la connexion avant qu'une méthode qu'il accepte ne soit essayée. Chaque clé ou mot de passe refusé compte dans sa limite (MaxAuthTries).
+ui-error-too-many-auth-agent = { $count ->
+    [one] Trop d'échecs d'authentification : { $count } clé d'agent SSH a été présentée et refusée, et compte dans la limite du serveur (MaxAuthTries). Donnez à la session son propre fichier de clé, ou augmentez MaxAuthTries sur le serveur.
+   *[other] Trop d'échecs d'authentification : { $count } clés d'agent SSH ont été présentées et refusées, chacune comptant dans la limite du serveur (MaxAuthTries). Donnez à la session son propre fichier de clé, ou augmentez MaxAuthTries sur le serveur.
+}
+ui-error-too-many-auth-at-gateway = Sur une passerelle du chemin : { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
 ui-address-test-button = Tester l'adresse
@@ -1957,6 +1973,8 @@ ui-route-test-target-step = Accès TCP à la cible
 ui-route-test-passed = Réussi
 ui-route-test-trust-required = Non testé : aucune clé d'hôte de confiance. Vérifiez-la et enregistrez-la d'abord dans les clés SSH de confiance.
 ui-route-test-trust-changed = La clé d'hôte diffère. Vérifiez l'identité du serveur avant de modifier les clés SSH de confiance.
+ui-route-test-trust-revoked = Une clé d'hôte de confiance de ce serveur est révoquée. Il n'est pas contacté.
+ui-route-test-trust-policy = Non testé : le fichier de règles de confiance known_hosts.policy, à côté des clés SSH de confiance, est illisible ou invalide. Réparez-le ou supprimez-le d'abord.
 ui-route-test-network = Connexion indisponible. Vérifiez l'hôte, le port, le VPN et le pare-feu.
 ui-route-test-forwarding = Accès à la cible non confirmé. Vérifiez l'adresse, le port et les autorisations de transfert TCP sur la passerelle.
 ui-route-test-cancelled = Annulé.
@@ -2025,6 +2043,13 @@ ui-files-error-copy-refused = Copie refusée : ce serveur n'a pas effectué la c
 ui-files-error-paste-into-itself = Impossible de coller { $name } dans lui-même ou dans son propre sous-dossier.
 ui-files-error-paste-link = Impossible de coller { $name } : les liens et les jonctions ne sont pas copiés à travers. Collez plutôt ce vers quoi ils pointent.
 ui-error-key-not-absolute = Le chemin de la clé SSH doit être absolu : { $path }
+ui-error-certificate-not-absolute = Le chemin du certificat utilisateur doit être absolu : { $path }
+ui-error-certificate-not-found = Le fichier de certificat utilisateur est introuvable : { $path }
+ui-error-certificate-not-regular-file = Le chemin du certificat utilisateur n'est pas un fichier ordinaire : { $path }
+ui-error-certificate-unreadable = Le fichier de certificat utilisateur { $path } n'a pas pu être lu.
+ui-error-certificate-too-large = Le fichier de certificat utilisateur { $path } est trop volumineux pour être un certificat.
+ui-error-certificate-not-a-certificate = Le fichier { $path } n'est pas un certificat utilisateur OpenSSH.
+ui-error-certificate-key-mismatch = Le certificat utilisateur { $path } a été émis pour une autre clé que celle de cette session.
 ui-files-error-changed-on-server = Le fichier a changé sur le serveur depuis son ouverture : il a été laissé tel quel.
 ui-files-error-changed-since-confirmed = L'élément a changé sur le serveur depuis la confirmation de la suppression : il a été laissé tel quel.
 ui-files-error-file-too-large = Les fichiers de plus de 16 Mio doivent être téléchargés.
@@ -6987,3 +7012,33 @@ ui-tool-cmdlib-runbooks-run-err-values = Cette étape ne peut pas être envoyée
 ui-tool-cmdlib-runbooks-run-target-gone = Le terminal pour lequel cette exécution a démarré n'est plus ouvert. Choisissez un terminal ci-dessus pour continuer, ou arrêtez l'exécution.
 ui-tool-cmdlib-runbooks-run-session-changed = La session de la bibliothèque a changé pendant cette exécution. Les valeurs demandées au début gardent l'hôte et l'utilisateur de la première session. Choisissez un terminal ci-dessus pour continuer, ou arrêtez l'exécution.
 ui-tool-cmdlib-runbooks-run-pick-terminal = Aucun terminal n'était ouvert au début de cette exécution. Choisissez un terminal ci-dessus pour continuer, ou arrêtez l'exécution.
+
+## Le certificat utilisateur SSH d'un profil ou d'une passerelle : son champ, sa pastille et ce qui en est dit.
+ui-profile-field-certificate = Certificat SSH
+ui-profile-certificate-hint = Si vide, le fichier <clé>-cert.pub à côté de la clé est utilisé, puis un certificat détenu par un agent SSH.
+ui-profile-certificate-needs-key = Un certificat n'est utilisé qu'avec un fichier de clé.
+ui-gateway-field-certificate = Chemin du certificat
+ui-profile-browse-certificate-title = Sélectionner le certificat SSH
+ui-profile-browse-certificate-pub = Fichiers de certificat
+ui-profile-browse-certificate-all = Tous les fichiers
+ui-ssh-certificate-date = { $date } UTC
+ui-ssh-certificate-valid = Certificat utilisateur SSH valide jusqu'au { $date }.
+ui-ssh-certificate-no-expiry = Certificat utilisateur SSH sans date d'expiration.
+ui-ssh-certificate-expiring-soon = { $days ->
+    [one] Le certificat utilisateur SSH expire dans { $days } jour.
+   *[other] Le certificat utilisateur SSH expire dans { $days } jours.
+}
+ui-ssh-certificate-expired = Certificat utilisateur SSH expiré le { $date } : il n'est pas proposé.
+ui-ssh-certificate-not-yet-valid = Certificat utilisateur SSH valide à partir du { $date } : il n'est pas proposé.
+ui-ssh-certificate-key-mismatch = Le certificat utilisateur SSH est pour une autre clé : il n'est pas proposé.
+ui-ssh-certificate-host = Ce certificat SSH est un certificat d'hôte : les serveurs ne l'acceptent pas pour connecter un utilisateur.
+ui-ssh-certificate-principal = Le certificat utilisateur SSH ne nomme pas le compte { $user } : le serveur peut le refuser.
+ui-ssh-certificate-gateway = Passerelle { $gateway } : { $text }
+ui-ssh-certificate-file-not-absolute = Le chemin du certificat doit être absolu.
+ui-ssh-certificate-file-not-found = Le fichier de certificat est introuvable.
+ui-ssh-certificate-file-not-regular-file = Le chemin du certificat n'est pas un fichier ordinaire.
+ui-ssh-certificate-file-unreadable = Le fichier de certificat ne peut pas être lu.
+ui-ssh-certificate-file-too-large = Le fichier de certificat est trop volumineux pour être un certificat.
+ui-ssh-certificate-file-not-a-certificate = Ce fichier n'est pas un certificat utilisateur OpenSSH.
+ui-ssh-certificate-file-key-mismatch = Le certificat est pour une autre clé que le fichier de clé.
+ui-error-auth-with-certificates = { $refused } { $certificates }

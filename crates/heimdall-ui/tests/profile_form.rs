@@ -112,6 +112,7 @@ fn the_add_menu_opens_an_empty_form_and_typing_reaches_its_field() {
     let mut store =
         heimdall_core::store::ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
     store.merge([heimdall_core::profile::SshProfile {
+        certificate_path: None,
         id: heimdall_core::profile::ProfileId::new("saved"),
         name: "saved".to_owned(),
         group: None,
@@ -841,6 +842,68 @@ fn the_ssh_key_is_browsed_for_and_the_folder_separator_is_taught_as_the_csharp_f
 }
 
 #[test]
+fn the_certificate_field_shows_with_a_key_or_a_certificate_and_says_what_the_chip_found() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = shell(dir.path());
+    let _ = shell.update(app(AppMessage::NewProfile));
+    let _ = shell.update(app(AppMessage::ChooseProtocol(DraftProtocol::Ssh)));
+    {
+        let mut ui = tall_simulator(&shell);
+        assert!(
+            ui.find("SSH certificate").is_err(),
+            "nothing to attach a certificate to yet"
+        );
+    }
+    let _ = shell.update(app(AppMessage::ProfileField {
+        field: ProfileField::KeyPath,
+        value: "/home/me/.ssh/id_ed25519".to_owned(),
+    }));
+    {
+        let mut ui = tall_simulator(&shell);
+        ui.find("SSH certificate")
+            .expect("shown once a key is named");
+        ui.find("If empty, the <key>-cert.pub file next to the key is used, then a certificate held by an SSH agent.")
+            .expect("what an empty field does");
+        assert!(
+            ui.find("A certificate is used only together with a key file.")
+                .is_err(),
+            "a key is named"
+        );
+    }
+    // A certificate with no key: the field stays, and says it is not used.
+    let _ = shell.update(app(AppMessage::ProfileField {
+        field: ProfileField::KeyPath,
+        value: String::new(),
+    }));
+    let _ = shell.update(app(AppMessage::ProfileField {
+        field: ProfileField::CertificatePath,
+        value: "/home/me/.ssh/other-cert.pub".to_owned(),
+    }));
+    {
+        let mut ui = tall_simulator(&shell);
+        ui.find("/home/me/.ssh/other-cert.pub")
+            .expect("the certificate path shown");
+        ui.find("A certificate is used only together with a key file.")
+            .expect("the hint");
+    }
+    // What the chip found is said under the field.
+    let _ = shell.update(app(AppMessage::ProfileField {
+        field: ProfileField::KeyPath,
+        value: "/home/me/.ssh/id_ed25519".to_owned(),
+    }));
+    let generation = shell.app().certificate_generation();
+    let _ = shell.update(app(AppMessage::CertificateInspected {
+        generation,
+        inspection: Some(heimdall_ssh::CertificateInspection::Unreadable(
+            heimdall_ssh::CertificateFileProblem::NotFound,
+        )),
+    }));
+    let mut ui = tall_simulator(&shell);
+    ui.find("The certificate file was not found.")
+        .expect("the chip");
+}
+
+#[test]
 fn a_new_rdp_form_follows_the_global_defaults_and_says_its_own_options_are_not_in_effect() {
     let dir = tempfile::tempdir().expect("dir");
     let mut shell = shell(dir.path());
@@ -1439,6 +1502,7 @@ fn the_tunnel_port_card_shows_through_a_gateway_and_its_box_frees_the_field() {
 /// A gateway `id`, named as it is, at `host`, reached through `parent`.
 fn gateway(id: &str, host: &str, parent: Option<&str>) -> heimdall_core::profile::SshGateway {
     heimdall_core::profile::SshGateway {
+        certificate_path: None,
         id: heimdall_core::profile::ProfileId::new(id),
         name: id.to_owned(),
         host: host.to_owned(),

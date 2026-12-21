@@ -115,6 +115,8 @@ struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     ssh_key_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_certificate_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     session_logging_override: Option<bool>,
     /// The C# `SshProxyType` by number, written only for a proxy that is on. The password
     /// is never written: the C# keeps its own, encrypted for one machine.
@@ -305,6 +307,8 @@ struct Gateway {
     #[serde(skip_serializing_if = "Option::is_none")]
     key_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    ssh_certificate_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     parent_gateway_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ssh_proxy_type: Option<i64>,
@@ -435,6 +439,10 @@ fn ssh(profile: &SshProfile) -> Entry {
         ssh_username: profile.username.clone(),
         ssh_key_path: profile
             .key_path
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        ssh_certificate_path: profile
+            .certificate_path
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
         ssh_agent_forwarding: profile.forward_agent,
@@ -731,6 +739,10 @@ fn gateway(gateway: &SshGateway) -> Gateway {
         user: gateway.username.clone(),
         key_path: gateway
             .key_path
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        ssh_certificate_path: gateway
+            .certificate_path
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
         parent_gateway_id: gateway.parent.as_ref().map(|id| id.as_str().to_owned()),

@@ -308,6 +308,7 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         Code::ProxyJumpCycle => fl!("ui-openssh-diag-cycle", value = value),
         Code::ProxyJumpSyntax => fl!("ui-openssh-diag-syntax", value = value),
         Code::IdentityFileTildeExpanded => fl!("ui-openssh-diag-tilde", value = value),
+        Code::CertificateFileDropped => fl!("ui-openssh-diag-certificate-dropped", value = value),
         Code::HostNameFallbackToAlias => fl!("ui-openssh-diag-fallback", value = value),
         Code::HostNameToken => fl!("ui-openssh-diag-host-token", value = value),
         Code::RemoteForwardNotImported => {
