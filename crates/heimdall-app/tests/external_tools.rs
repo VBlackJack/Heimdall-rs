@@ -43,6 +43,7 @@ fn present() -> String {
 
 fn ssh(id: &str, name: &str, host: &str, username: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: name.to_owned(),
         group: None,
@@ -73,6 +74,7 @@ fn app_with(dir: &Path, profiles: Vec<SshProfile>) -> App {
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge(profiles);
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("jump"),
         name: "Bastion".to_owned(),
         host: "jump.lab".to_owned(),

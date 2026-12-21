@@ -246,6 +246,7 @@ pub fn parse(sessions: &[RawSession]) -> Parsed {
             port,
             user: session.text("UserName"),
             identity_file: key,
+            certificate_file: None,
             line: 0,
             proxy_jump: Vec::new(),
         });

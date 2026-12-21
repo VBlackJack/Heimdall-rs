@@ -66,6 +66,7 @@ fn tunnel(message: TunnelMessage) -> Message {
 
 fn bastion() -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: ProfileId::new("bastion"),
         name: "Bastion".to_owned(),
         host: "bastion.lab".to_owned(),
@@ -356,6 +357,7 @@ fn a_session_through_a_gateway_says_so_on_its_tab_and_is_a_row_of_its_own_in_the
     let profiles_file = dir.path().join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge([heimdall_core::profile::SshProfile {
+        certificate_path: None,
         id: ProfileId::new("inner"),
         name: "Inner".to_owned(),
         group: None,
@@ -500,6 +502,7 @@ fn the_tunnels_page_lists_the_forwards_of_sessions_with_their_tab_and_a_close_bu
     let profiles_file = dir.path().join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge([heimdall_core::profile::SshProfile {
+        certificate_path: None,
         id: ProfileId::new("inner"),
         name: "Inner".to_owned(),
         group: None,
@@ -578,6 +581,7 @@ fn a_remote_forward_row_names_its_kind_and_ports_and_only_a_savable_one_offers_t
     let profiles_file = dir.path().join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge([heimdall_core::profile::SshProfile {
+        certificate_path: None,
         id: ProfileId::new("inner"),
         name: "Inner".to_owned(),
         group: None,

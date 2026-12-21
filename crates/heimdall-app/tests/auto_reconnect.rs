@@ -79,6 +79,7 @@ fn app(dir: &Path) -> App {
         },
     ]);
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("web"),
         name: "web".to_owned(),
         group: None,

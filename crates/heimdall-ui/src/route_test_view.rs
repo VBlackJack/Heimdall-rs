@@ -232,6 +232,7 @@ mod tests {
 
     fn gateway(id: &str, name: &str, parent: Option<&str>) -> SshGateway {
         SshGateway {
+            certificate_path: None,
             id: ProfileId::new(id),
             name: name.to_owned(),
             host: format!("{id}.lab"),

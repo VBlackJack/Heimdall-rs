@@ -23,6 +23,7 @@ use std::io;
 use russh::keys::PublicKey;
 use thiserror::Error;
 
+use crate::certificate::FileProblem;
 use crate::key_file::KeyFileError;
 use crate::known_hosts::KnownHostsError;
 
@@ -93,6 +94,15 @@ pub enum ConnectError {
     /// The profile's key file could not be used.
     #[error(transparent)]
     KeyFile(#[from] KeyFileError),
+    /// The user certificate the profile names cannot be used. Said before anything is dialled
+    /// where the file can be checked then, and never worked around by signing in without it.
+    #[error("the user certificate cannot be used: {problem}")]
+    CertificateFile {
+        /// The file the profile names.
+        path: std::path::PathBuf,
+        /// Why it cannot be used.
+        problem: FileProblem,
+    },
     /// Every method the server allows was tried and refused.
     #[error("authentication failed")]
     AuthenticationFailed {

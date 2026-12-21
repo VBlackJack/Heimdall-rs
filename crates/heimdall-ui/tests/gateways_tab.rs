@@ -41,6 +41,7 @@ fn shell(dir: &Path) -> Shell {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("edge"),
         name: "Edge".to_owned(),
         host: "edge.example".to_owned(),
@@ -51,6 +52,7 @@ fn shell(dir: &Path) -> Shell {
         proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
     let ssh = |id: &str, gateway: &str| SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_owned(),
         group: None,

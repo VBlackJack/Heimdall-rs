@@ -20,6 +20,11 @@ work can be followed. It is not usable yet and no official release is published.
 - SSH: terminal tabs from a saved profile, host key checks, password, key file (OpenSSH and
   PuTTY), agent and keyboard-interactive authentication, and a terminal with scrollback,
   selection, copy and paste, and mouse reporting.
+- SSH user certificates: an SSH profile or gateway can name the OpenSSH certificate to offer
+  with its key (a field kept in `profiles.toml`, read from the C# Heimdall's
+  `sshCertificatePath` and OpenSSH's `CertificateFile`); a file that is missing, not a
+  certificate or for another key stops the connection before any certificate is offered. A
+  version that predates the field drops it when it saves the profile.
 - SFTP: a Files tab, local and remote panes, transfers and edits.
 - Copy output, secrets masked (Ctrl+Shift+M, the tab menu): the session text is masked by
   rule, reviewed in a preview and copied only on Copy. Best effort: the preview has to be read

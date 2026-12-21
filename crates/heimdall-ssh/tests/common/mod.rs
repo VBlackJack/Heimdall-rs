@@ -1192,6 +1192,7 @@ impl Prompter for ScriptedPrompter {
 
 pub fn profile(port: u16, key: Option<&str>) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new("test"),
         name: "test".to_owned(),
         group: None,

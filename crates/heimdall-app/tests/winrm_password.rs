@@ -48,6 +48,7 @@ fn id(value: &str) -> ProfileId {
 
 fn bastion() -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: id("bastion"),
         name: "Bastion".to_owned(),
         host: "bastion.example.org".to_owned(),

@@ -22,7 +22,9 @@
 use heimdall_app::citrix::CitrixRefusal;
 use heimdall_app::files::FilesError;
 use heimdall_app::profile_draft::DraftError;
-use heimdall_app::{KeyProblem, NetworkFailure, ProxyReason, StepStatus, UiError, server_text};
+use heimdall_app::{
+    CertificateProblem, KeyProblem, NetworkFailure, ProxyReason, StepStatus, UiError, server_text,
+};
 use heimdall_core::import::csharp::{Dropped, LegacyElevation, SkipReason};
 use heimdall_core::import::trust::{PathField, TrustSwitch};
 use heimdall_core::profile::{FIXED_HEIGHT_MAX, FIXED_SIDE_MIN, FIXED_WIDTH_MAX, display_address};
@@ -363,6 +365,7 @@ pub fn error(error: &UiError) -> String {
         UiError::HostCertificateRefused => fl!("ui-error-host-certificate"),
         UiError::KnownHosts { detail } => fl!("ui-error-known-hosts", detail = server_text(detail)),
         UiError::KeyFile { problem, path } => key_problem(problem, path),
+        UiError::CertificateFile { problem, path } => certificate_problem(problem, path),
         UiError::AuthenticationFailed { tried, agent_keys } => {
             let refused = if tried.is_empty() {
                 fl!("ui-error-auth-failed-none")
@@ -423,6 +426,22 @@ pub fn error(error: &UiError) -> String {
             fl!("ui-error-subsystem-refused", name = server_text(name))
         }
         UiError::Protocol { detail } => fl!("ui-error-protocol", detail = server_text(detail)),
+    }
+}
+
+fn certificate_problem(problem: &CertificateProblem, path: &str) -> String {
+    match problem {
+        CertificateProblem::NotAbsolute => fl!("ui-error-certificate-not-absolute", path = path),
+        CertificateProblem::NotFound => fl!("ui-error-certificate-not-found", path = path),
+        CertificateProblem::NotRegularFile => {
+            fl!("ui-error-certificate-not-regular-file", path = path)
+        }
+        CertificateProblem::Unreadable => fl!("ui-error-certificate-unreadable", path = path),
+        CertificateProblem::TooLarge => fl!("ui-error-certificate-too-large", path = path),
+        CertificateProblem::NotACertificate => {
+            fl!("ui-error-certificate-not-a-certificate", path = path)
+        }
+        CertificateProblem::KeyMismatch => fl!("ui-error-certificate-key-mismatch", path = path),
     }
 }
 
@@ -544,7 +563,9 @@ pub fn trust_switches(switches: &[TrustSwitch]) -> String {
 pub fn path_field(field: PathField) -> String {
     match field {
         PathField::SshKey => fl!("ui-import-path-ssh-key"),
+        PathField::SshCertificate => fl!("ui-import-path-ssh-certificate"),
         PathField::GatewayKey => fl!("ui-import-path-gateway-key"),
+        PathField::GatewayCertificate => fl!("ui-import-path-gateway-certificate"),
         PathField::IcaFile => fl!("ui-import-path-ica-file"),
         PathField::FolderKey => fl!("ui-import-path-folder-key"),
     }
@@ -985,7 +1006,7 @@ fn describe_failure(family: FileFailure, error: &std::io::Error) -> String {
 
 #[cfg(test)]
 mod tests {
-    use heimdall_app::{KeyProblem, UiError};
+    use heimdall_app::{CertificateProblem, KeyProblem, UiError};
     use heimdall_core::import::csharp::SkipReason;
     use heimdall_ssh::AuthMethod;
 
@@ -1164,6 +1185,30 @@ mod tests {
     }
 
     #[test]
+    fn each_certificate_problem_has_its_own_words_and_names_the_file() {
+        let problems = [
+            CertificateProblem::NotAbsolute,
+            CertificateProblem::NotFound,
+            CertificateProblem::NotRegularFile,
+            CertificateProblem::Unreadable,
+            CertificateProblem::TooLarge,
+            CertificateProblem::NotACertificate,
+            CertificateProblem::KeyMismatch,
+        ];
+        let texts: std::collections::HashSet<String> = problems
+            .iter()
+            .map(|problem| {
+                error(&UiError::CertificateFile {
+                    problem: problem.clone(),
+                    path: "/k/id-cert.pub".to_owned(),
+                })
+            })
+            .collect();
+        assert_eq!(texts.len(), problems.len());
+        assert!(texts.iter().all(|text| text.contains("/k/id-cert.pub")));
+    }
+
+    #[test]
     fn values_are_placed_in_the_sentence() {
         let text = error(&UiError::KeyFile {
             problem: KeyProblem::WrongPassphrase,
@@ -1256,7 +1301,9 @@ mod tests {
         );
         for field in [
             PathField::SshKey,
+            PathField::SshCertificate,
             PathField::GatewayKey,
+            PathField::GatewayCertificate,
             PathField::IcaFile,
             PathField::FolderKey,
         ] {

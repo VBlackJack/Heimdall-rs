@@ -27,6 +27,7 @@ use heimdall_term::GridSize;
 
 fn ssh(id: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_owned(),
         group: None,
@@ -238,6 +239,7 @@ fn set_gateway_routes_those_selected_that_can_be_through_one_or_directly() {
     drop(app(dir.path()));
     let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: id("edge"),
         name: "Edge".to_owned(),
         host: "edge.lab".to_owned(),

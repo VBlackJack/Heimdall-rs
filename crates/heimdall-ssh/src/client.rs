@@ -31,6 +31,7 @@ use russh::{Preferred, cipher, compression, kex, mac};
 use tokio_util::sync::CancellationToken;
 
 use crate::auth::{self, AuthContext};
+use crate::certificate::Explicit;
 use crate::connection::Connection;
 use crate::error::{ConnectError, ProxyFailure};
 use crate::forward::{self, Routes};
@@ -603,7 +604,9 @@ async fn walk<P: Prompter>(
     cancel: &CancellationToken,
 ) -> Result<(Reached, Option<Reached>), ConnectError> {
     // A key file that is not there, or named by a relative path, is said before anything is
-    // dialled, as the C# preflight.
+    // dialled, as the C# preflight. So is a user certificate the profile names, read once
+    // here and handed to the sign-in.
+    let mut certificates = Vec::new();
     for hop in route.iter().chain(std::iter::once(profile)) {
         if let Some(path) = &hop.key_path
             && !path.is_absolute()
@@ -621,6 +624,10 @@ async fn walk<P: Prompter>(
                 source: error,
             }));
         }
+        certificates.push(crate::certificate::preflight(
+            hop.key_path.as_deref(),
+            hop.certificate_path.as_deref(),
+        )?);
     }
     // Reached over TCP: the nearest gateway, or the server itself without one.
     let (first, onward): (&SshProfile, Vec<&SshProfile>) = match route.split_first() {
@@ -632,13 +639,25 @@ async fn walk<P: Prompter>(
     };
     // Every hop but the last is a gateway: a refusal there is the gateway's.
     let last = onward.len();
-    let mut reached = hop(first, None, options, prompter, cancel, Pinning::Record)
-        .await
-        .map_err(|error| at_gateway(error, last > 0))?;
+    let mut certificates = certificates.into_iter();
+    let first_certificate = certificates.next().flatten();
+    let mut reached = hop(
+        first,
+        first_certificate.as_ref(),
+        None,
+        options,
+        prompter,
+        cancel,
+        Pinning::Record,
+    )
+    .await
+    .map_err(|error| at_gateway(error, last > 0))?;
     let mut gateway = None;
     for (index, next) in onward.into_iter().enumerate() {
+        let next_certificate = certificates.next().flatten();
         let onward = hop(
             next,
+            next_certificate.as_ref(),
             Some(&reached.0),
             options,
             prompter,
@@ -913,6 +932,7 @@ const PROBE_DISCONNECT_LANGUAGE: &str = "";
 /// connection it opens onward.
 pub(crate) async fn hop<P: Prompter>(
     profile: &SshProfile,
+    certificate: Option<&Explicit>,
     carrier: Option<&client::Handle<ClientHandler>>,
     options: &ConnectOptions,
     prompter: &P,
@@ -941,6 +961,7 @@ pub(crate) async fn hop<P: Prompter>(
         port,
         username: &username,
         key_path: profile.key_path.as_deref(),
+        certificate,
         options,
         cancel,
         server_message: &dial.server_message,

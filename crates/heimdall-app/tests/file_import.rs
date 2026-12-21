@@ -670,6 +670,7 @@ fn an_imported_gateway_with_the_address_of_a_saved_one_is_that_one_its_profiles_
     let profiles_file = dir.path().join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("saved"),
         name: "Bastion".to_owned(),
         // The host in other case: the same machine, as the C# compares it.
@@ -755,6 +756,7 @@ fn an_imported_gateway_whose_identifier_names_another_saved_one_gets_one_of_its_
     let profiles_file = dir.path().join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     let elsewhere = SshGateway {
+        certificate_path: None,
         id: ProfileId::new("theirs"),
         name: "Elsewhere".to_owned(),
         host: "elsewhere.lab".to_owned(),
@@ -804,6 +806,7 @@ fn a_profile_whose_gateway_is_missing_is_imported_naming_it_and_counted_as_the_c
     let profiles_file = dir.path().join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("saved"),
         name: "Bastion".to_owned(),
         host: "bastion.lab".to_owned(),
@@ -901,6 +904,7 @@ fn a_mobaxterm_gateway_is_created_linked_and_counted_and_a_saved_one_is_reused()
     let profiles_file = dir.path().join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("saved"),
         name: "Bastion".to_owned(),
         host: "bastion.lab".to_owned(),

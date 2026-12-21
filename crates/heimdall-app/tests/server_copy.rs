@@ -114,6 +114,7 @@ fn tab(dir: &Path, client: RemoteSession, shell: Option<Connection>) -> (App, Ta
     let profiles_file = dir.join("profiles.toml");
     let mut store = heimdall_core::store::ProfileStore::open(&profiles_file).expect("store");
     store.merge([SshProfile {
+        certificate_path: None,
         id: ProfileId::new("a"),
         name: "server a".to_owned(),
         group: None,

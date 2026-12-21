@@ -31,6 +31,7 @@ use heimdall_core::store::{
 
 fn profile(id: &str, host: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_uppercase(),
         group: None,
@@ -547,6 +548,7 @@ fn a_reimport_keeps_the_approval_and_never_brings_one() {
 
 fn gateway(id: &str, parent: Option<&str>) -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_uppercase(),
         host: format!("{id}.lab"),
@@ -1222,6 +1224,7 @@ fn a_web_console_goes_direct_once_its_gateway_is_removed() {
     let path = dir.path().join(PROFILES_FILE_NAME);
     let mut store = ProfileStore::open(&path).expect("opens");
     store.merge_gateways([SshGateway {
+        certificate_path: None,
         id: ProfileId::new("bastion"),
         name: "Bastion".to_owned(),
         host: "bastion.lab".to_owned(),

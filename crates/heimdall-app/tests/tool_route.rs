@@ -28,6 +28,7 @@ use heimdall_term::GridSize;
 
 fn gateway(id: &str, parent: Option<&str>) -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: format!("{id} gateway"),
         host: format!("{id}.lab"),

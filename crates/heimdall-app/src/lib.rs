@@ -155,7 +155,9 @@ pub use desktop::{
     Aspect, DesktopFramebuffer, DesktopInput, DesktopPane, PointerButton, SaveState, SpecialKeys,
 };
 pub use driver::{AnswerRegistry, ConnectRequest, Purpose, connection_events};
-pub use error::{KeyProblem, NetworkFailure, ProxyReason, ServerAddress, UiError};
+pub use error::{
+    CertificateProblem, KeyProblem, NetworkFailure, ProxyReason, ServerAddress, UiError,
+};
 pub use event::{
     Answer, CertificateDetails, ConnectionEvent, PostConnectProgress, QuestionKind, Renewal,
     ServerPasswordQuestion, StepStatus,

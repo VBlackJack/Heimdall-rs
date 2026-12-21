@@ -847,6 +847,7 @@ mod tests {
 
     fn gateway(username: Option<&str>) -> SshGateway {
         SshGateway {
+            certificate_path: None,
             id: ProfileId::new("bastion"),
             name: "Bastion".to_owned(),
             host: "bastion.lab".to_owned(),

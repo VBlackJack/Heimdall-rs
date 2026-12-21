@@ -54,6 +54,7 @@ impl heimdall_app::InputSink for NullSink {
 /// A profile of server `id`, with no account: its shell gets no SFTP pane docked by itself.
 fn profile(id: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: format!("server {id}"),
         group: None,

@@ -26,12 +26,15 @@
 //! refuses SHA-1 and does not offer SHA-512 for certificates.
 
 use std::ffi::OsString;
+use std::fmt;
 use std::fs::File;
 use std::future::{self, Future};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use heimdall_core::import::trust::is_network_or_device_path;
 
 use russh::keys::agent::AgentIdentity;
 use russh::keys::signature::Signer as _;
@@ -43,10 +46,16 @@ use russh::{AgentAuthError, Signer};
 use thiserror::Error;
 
 use crate::agent::Agent;
+use crate::error::ConnectError;
+use crate::key_file::KeyFile;
 
-/// Most bytes read from a certificate file: a certificate with a long list of principals and
-/// extensions stays well under it, and a file that is not one is not read to its end.
-const MAX_CERTIFICATE_BYTES: usize = 16 * 1024;
+/// Most bytes read from a certificate file, as the C# reads at most: a certificate with a
+/// long list of principals and extensions stays well under it, and a file that is not one
+/// is not read to its end.
+const MAX_CERTIFICATE_BYTES: usize = 64 * 1024;
+
+/// What a UTF-8 byte order mark looks like once decoded, which some editors put first.
+const BYTE_ORDER_MARK: char = '\u{feff}';
 
 /// Appended to a key file's name to name the certificate OpenSSH looks for next to it.
 const CERTIFICATE_SUFFIX: &str = "-cert.pub";
@@ -171,25 +180,239 @@ pub(crate) fn sibling(key_path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Why the file a certificate path names cannot be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileProblem {
+    /// The path is not absolute.
+    NotAbsolute,
+    /// There is nothing at the path.
+    NotFound,
+    /// The path names something that is not a regular file (a folder, a pipe, a device).
+    NotRegularFile,
+    /// The file could not be read.
+    Unreadable,
+    /// The file is larger than a certificate may be.
+    TooLarge,
+    /// The file is not an OpenSSH certificate.
+    NotACertificate,
+    /// The certificate certifies another key than the profile's.
+    KeyMismatch,
+}
+
+impl fmt::Display for FileProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotAbsolute => "the path is not absolute",
+            Self::NotFound => "the file does not exist",
+            Self::NotRegularFile => "the path is not a regular file",
+            Self::Unreadable => "the file cannot be read",
+            Self::TooLarge => "the file is too large",
+            Self::NotACertificate => "the file is not an OpenSSH certificate",
+            Self::KeyMismatch => "the certificate is for another key",
+        })
+    }
+}
+
+/// Reads the certificate at `path`.
+///
+/// # Errors
+///
+/// Why the file is not a certificate that can be used: [`FileProblem::NotFound`],
+/// [`FileProblem::NotRegularFile`], [`FileProblem::Unreadable`], [`FileProblem::TooLarge`] or
+/// [`FileProblem::NotACertificate`].
+pub(crate) fn read(path: &Path) -> Result<Certificate, FileProblem> {
+    let found = |error: &std::io::Error| match error.kind() {
+        std::io::ErrorKind::NotFound => FileProblem::NotFound,
+        _ => FileProblem::Unreadable,
+    };
+    let metadata = std::fs::metadata(path).map_err(|error| found(&error))?;
+    // A named pipe or a device would block the read: only a regular file is one.
+    if !metadata.is_file() {
+        return Err(FileProblem::NotRegularFile);
+    }
+    let limit = u64::try_from(MAX_CERTIFICATE_BYTES)
+        .ok()
+        .and_then(|limit| limit.checked_add(1))
+        .ok_or(FileProblem::TooLarge)?;
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(|error| found(&error))?
+        .take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(|_| FileProblem::Unreadable)?;
+    if bytes.len() > MAX_CERTIFICATE_BYTES {
+        return Err(FileProblem::TooLarge);
+    }
+    let text = String::from_utf8(bytes).map_err(|_| FileProblem::NotACertificate)?;
+    let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(&text);
+    Certificate::from_openssh(text.trim()).map_err(|_| FileProblem::NotACertificate)
+}
+
 /// Reads the certificate at `path`, or `None` when there is none, it is larger than
 /// [`MAX_CERTIFICATE_BYTES`] or it is not a certificate: a file beside a key is a convenience
 /// and never stops a connection.
 pub(crate) fn load(path: &Path) -> Option<Certificate> {
-    // A named pipe or a device would block the read: only a regular file is one.
-    if !std::fs::metadata(path).ok()?.is_file() {
+    read(path).ok()
+}
+
+/// A certificate the profile names, read before anything is dialled.
+#[derive(Debug, Clone)]
+pub(crate) struct Explicit {
+    /// Where it was read, for the error that names it.
+    path: PathBuf,
+    /// What it holds.
+    cert: Certificate,
+}
+
+impl Explicit {
+    /// The certificate.
+    pub(crate) fn certificate(&self) -> &Certificate {
+        &self.cert
+    }
+
+    /// Fails when the certificate certifies another key than `key`: the profile asked for
+    /// this very file, so offering the key alone would hide the mistake.
+    pub(crate) fn ensure_for(&self, key: &PublicKey) -> Result<(), ConnectError> {
+        if self.cert.public_key() == key.key_data() {
+            Ok(())
+        } else {
+            Err(self.refusal(FileProblem::KeyMismatch))
+        }
+    }
+
+    fn refusal(&self, problem: FileProblem) -> ConnectError {
+        ConnectError::CertificateFile {
+            path: self.path.clone(),
+            problem,
+        }
+    }
+}
+
+/// Reads, once and before dialling, the certificate a hop names, when it names a key too: a
+/// certificate without a key is not used. `Ok(None)` when it names none.
+///
+/// # Errors
+///
+/// [`ConnectError::CertificateFile`] when the path is not absolute, the file cannot be read
+/// or is not a user's certificate file, or it is for another key than the one whose public
+/// part the key file shows without a passphrase.
+pub(crate) fn preflight(
+    key_path: Option<&Path>,
+    certificate_path: Option<&Path>,
+) -> Result<Option<Explicit>, ConnectError> {
+    let (Some(key_path), Some(path)) = (key_path, certificate_path) else {
+        return Ok(None);
+    };
+    let refused = |problem| ConnectError::CertificateFile {
+        path: path.to_owned(),
+        problem,
+    };
+    if !path.is_absolute() {
+        return Err(refused(FileProblem::NotAbsolute));
+    }
+    let cert = read(path).map_err(refused)?;
+    let explicit = Explicit {
+        path: path.to_owned(),
+        cert,
+    };
+    // An encrypted key without a public part is matched once it is decrypted.
+    if let Some(public) = KeyFile::read(key_path)
+        .ok()
+        .and_then(|file| file.public_key().cloned())
+    {
+        explicit.ensure_for(&public)?;
+    }
+    Ok(Some(explicit))
+}
+
+/// What [`inspect`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inspection {
+    /// The certificate the profile names cannot be used.
+    Unreadable(FileProblem),
+    /// A certificate was read.
+    Found {
+        /// Its standing for the user and the key.
+        assessment: Assessment,
+        /// First second it is valid, seconds since the Unix epoch.
+        valid_after: u64,
+        /// First second it is no longer valid, `u64::MAX` for no end.
+        valid_before: u64,
+    },
+}
+
+/// What to read for [`inspect`]: the key file, then the certificate file, `explicit` when the
+/// profile named the latter.
+#[derive(Debug, PartialEq, Eq)]
+struct Reading {
+    key: PathBuf,
+    certificate: PathBuf,
+    explicit: bool,
+}
+
+/// The files [`inspect`] reads, or `None` when it reads nothing: no key, a key or certificate
+/// on a network share or a device (reading it would send this computer's credentials to
+/// whoever named it), or a relative key. Pure: no file is touched.
+fn readings(key_path: Option<&Path>, certificate_path: Option<&Path>) -> Option<Reading> {
+    let key = key_path?;
+    let remote = |path: &Path| is_network_or_device_path(&path.to_string_lossy());
+    if remote(key) || certificate_path.is_some_and(remote) || !key.is_absolute() {
         return None;
     }
-    let mut text = String::new();
-    let limit = u64::try_from(MAX_CERTIFICATE_BYTES).ok()?.checked_add(1)?;
-    File::open(path)
-        .ok()?
-        .take(limit)
-        .read_to_string(&mut text)
-        .ok()?;
-    if text.len() > MAX_CERTIFICATE_BYTES {
-        return None;
+    Some(match certificate_path {
+        Some(path) => Reading {
+            key: key.to_owned(),
+            certificate: path.to_owned(),
+            explicit: true,
+        },
+        None => Reading {
+            key: key.to_owned(),
+            certificate: sibling(key),
+            explicit: false,
+        },
+    })
+}
+
+/// Judges, for a form or a notice, the certificate a profile would offer: the one it names,
+/// else the one beside its key. Reads at most two small local files and writes nothing.
+///
+/// `None` when nothing is configured or found, when a sibling is not a certificate, and for
+/// any key or certificate on a network share or a device. `user` of `None` gives no
+/// principal hint. A certificate whose key cannot be known without a passphrase is not
+/// judged a mismatch.
+#[must_use]
+pub fn inspect(
+    key_path: Option<&Path>,
+    certificate_path: Option<&Path>,
+    user: Option<&str>,
+    now: u64,
+) -> Option<Inspection> {
+    if let Some(path) = certificate_path
+        && key_path.is_some()
+        && !path.is_absolute()
+        && !is_network_or_device_path(&path.to_string_lossy())
+    {
+        return Some(Inspection::Unreadable(FileProblem::NotAbsolute));
     }
-    Certificate::from_openssh(text.trim()).ok()
+    let reading = readings(key_path, certificate_path)?;
+    let cert = match read(&reading.certificate) {
+        Ok(cert) => cert,
+        Err(problem) if reading.explicit => return Some(Inspection::Unreadable(problem)),
+        Err(_) => return None,
+    };
+    let key = KeyFile::read(&reading.key)
+        .ok()
+        .and_then(|file| file.public_key().cloned())
+        .unwrap_or_else(|| PublicKey::from(cert.public_key().clone()));
+    let mut assessment = assess(&cert, &key, user.unwrap_or_default(), now);
+    if user.is_none() {
+        assessment.principal_hint = false;
+    }
+    Some(Inspection::Found {
+        assessment,
+        valid_after: cert.valid_after(),
+        valid_before: cert.valid_before(),
+    })
 }
 
 /// Why a [`LocalSigner`] could not answer.
@@ -289,7 +512,8 @@ mod tests {
     use russh::keys::{Certificate, PrivateKey, PublicKey};
 
     use super::{
-        EXPIRING_SOON_DAYS, MAX_CERTIFICATE_BYTES, SECONDS_PER_DAY, Status, assess, load, sibling,
+        EXPIRING_SOON_DAYS, FileProblem, Inspection, MAX_CERTIFICATE_BYTES, Reading,
+        SECONDS_PER_DAY, Status, assess, inspect, load, read, readings, sibling,
     };
 
     fn status_of(cert: &Certificate, key: &PublicKey, user: &str, now: u64) -> Status {
@@ -428,5 +652,204 @@ mod tests {
         assert_eq!(load(&huge), None);
 
         assert_eq!(load(&dir.path().join("missing-cert.pub")), None);
+    }
+
+    fn write_certificate(path: &Path, cert: &Certificate) {
+        std::fs::write(path, cert.to_openssh().expect("text")).expect("write");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_used_says_why_while_a_sibling_is_simply_absent() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (cert, _) = user_cert(0, u64::MAX);
+        let good = dir.path().join("good.pub");
+        write_certificate(&good, &cert);
+        assert_eq!(read(&good), Ok(cert.clone()));
+
+        let cases = [
+            (dir.path().join("missing.pub"), FileProblem::NotFound),
+            (dir.path().to_owned(), FileProblem::NotRegularFile),
+        ];
+        for (path, problem) in cases {
+            assert_eq!(read(&path), Err(problem));
+            assert_eq!(load(&path), None);
+        }
+        let garbage = dir.path().join("garbage.pub");
+        std::fs::write(&garbage, "not a certificate").expect("write");
+        assert_eq!(read(&garbage), Err(FileProblem::NotACertificate));
+        assert_eq!(load(&garbage), None);
+
+        let binary = dir.path().join("binary.pub");
+        std::fs::write(&binary, [0xff_u8, 0xfe, 0x00, 0x80]).expect("write");
+        assert_eq!(
+            read(&binary),
+            Err(FileProblem::NotACertificate),
+            "text that is not UTF-8 is not a certificate, not an I/O failure"
+        );
+    }
+
+    #[test]
+    fn a_certificate_file_may_be_64_kib_and_not_a_byte_more() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (cert, _) = user_cert(0, u64::MAX);
+        let text = cert.to_openssh().expect("text");
+        let padded = |total: usize| {
+            let mut content = text.clone();
+            content.push_str(&" ".repeat(total - text.len()));
+            content
+        };
+        let at_limit = dir.path().join("at-limit.pub");
+        std::fs::write(&at_limit, padded(MAX_CERTIFICATE_BYTES)).expect("write");
+        assert_eq!(read(&at_limit), Ok(cert));
+        let over = dir.path().join("over.pub");
+        std::fs::write(&over, padded(MAX_CERTIFICATE_BYTES + 1)).expect("write");
+        assert_eq!(read(&over), Err(FileProblem::TooLarge));
+        assert_eq!(MAX_CERTIFICATE_BYTES, 64 * 1024);
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_hide_a_certificate() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (cert, _) = user_cert(0, u64::MAX);
+        let path = dir.path().join("bom.pub");
+        std::fs::write(
+            &path,
+            format!("\u{feff}{}", cert.to_openssh().expect("text")),
+        )
+        .expect("write");
+        assert_eq!(read(&path), Ok(cert));
+    }
+
+    #[test]
+    fn nothing_is_read_for_a_network_a_device_or_a_missing_key() {
+        // Absolute on the platform the test runs on: a drive is needed on Windows.
+        let (key_text, cert_text) = if cfg!(windows) {
+            (r"C:\home\a\.ssh\id", r"C:\certs\x.pub")
+        } else {
+            ("/home/a/.ssh/id", "/certs/x.pub")
+        };
+        let local = Path::new(key_text);
+        let reading = |key: Option<&str>, cert: Option<&str>| {
+            readings(key.map(Path::new), cert.map(Path::new))
+        };
+        assert_eq!(
+            reading(None, Some(cert_text)),
+            None,
+            "a certificate needs a key"
+        );
+        for network in [
+            r"\\evil\share\x",
+            "//evil/share/x",
+            r"\\?\C:\x",
+            r"\\.\pipe\x",
+            r"\??\C:\x",
+        ] {
+            assert_eq!(reading(Some(network), None), None, "key {network}");
+            assert_eq!(
+                reading(Some(key_text), Some(network)),
+                None,
+                "cert {network}"
+            );
+        }
+        assert_eq!(reading(Some("relative/id"), None), None);
+        assert_eq!(
+            reading(Some(key_text), None),
+            Some(Reading {
+                key: local.to_owned(),
+                certificate: sibling(local),
+                explicit: false,
+            })
+        );
+        assert_eq!(
+            reading(Some(key_text), Some(cert_text)),
+            Some(Reading {
+                key: local.to_owned(),
+                certificate: cert_text.into(),
+                explicit: true,
+            })
+        );
+    }
+
+    #[test]
+    fn the_certificate_a_profile_names_beats_the_one_beside_its_key() {
+        let dir = tempfile::tempdir().expect("dir");
+        let key = dir.path().join("id");
+        let (beside, _) = user_cert(0, NOW + 100 * SECONDS_PER_DAY);
+        write_certificate(&sibling(&key), &beside);
+        let (named, _) = user_cert(0, NOW + 2 * SECONDS_PER_DAY);
+        let path = dir.path().join("named.pub");
+        write_certificate(&path, &named);
+        let expiring = |found: Option<Inspection>| match found {
+            Some(Inspection::Found { assessment, .. }) => assessment.status,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            expiring(inspect(Some(&key), Some(&path), Some(USER), NOW)),
+            Status::ExpiringSoon(2)
+        );
+        assert_eq!(
+            expiring(inspect(Some(&key), None, Some(USER), NOW)),
+            Status::Valid
+        );
+    }
+
+    #[test]
+    fn an_inspection_says_what_is_wrong_with_a_named_file_and_nothing_of_a_missing_sibling() {
+        let dir = tempfile::tempdir().expect("dir");
+        let key = dir.path().join("id");
+        assert_eq!(inspect(Some(&key), None, Some(USER), NOW), None);
+        assert_eq!(
+            inspect(
+                Some(&key),
+                Some(&dir.path().join("none.pub")),
+                Some(USER),
+                NOW
+            ),
+            Some(Inspection::Unreadable(FileProblem::NotFound))
+        );
+        assert_eq!(
+            inspect(Some(&key), Some(Path::new("relative.pub")), Some(USER), NOW),
+            Some(Inspection::Unreadable(FileProblem::NotAbsolute))
+        );
+        assert_eq!(
+            inspect(None, Some(&dir.path().join("none.pub")), Some(USER), NOW),
+            None
+        );
+        std::fs::write(sibling(&key), "not a certificate").expect("write");
+        assert_eq!(inspect(Some(&key), None, Some(USER), NOW), None);
+    }
+
+    #[test]
+    fn an_inspection_judges_the_key_and_the_user() {
+        let dir = tempfile::tempdir().expect("dir");
+        let key = dir.path().join("id");
+        // A key file whose public half is known: the OpenSSH format shows it.
+        let private = private(1);
+        std::fs::write(
+            &key,
+            private
+                .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+                .expect("key text")
+                .as_str(),
+        )
+        .expect("write");
+        let other = private_key_subject(2);
+        let cert = mint(&other, CertType::User, &["bob"], 0, u64::MAX);
+        let path = dir.path().join("named.pub");
+        write_certificate(&path, &cert);
+        let judged = |user: Option<&str>| match inspect(Some(&key), Some(&path), user, NOW) {
+            Some(Inspection::Found { assessment, .. }) => assessment,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(judged(Some(USER)).status, Status::KeyMismatch);
+        assert!(judged(Some(USER)).principal_hint);
+        assert!(
+            !judged(None).principal_hint,
+            "no user, no hint about the user"
+        );
+    }
+
+    fn private_key_subject(seed: u8) -> PublicKey {
+        private(seed).public_key().clone()
     }
 }

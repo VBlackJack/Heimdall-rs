@@ -39,6 +39,7 @@ fn proxy(kind: ProxyType) -> ProxySettings {
 
 fn profile(proxy: ProxySettings) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new("web"),
         name: "Web".to_owned(),
         group: None,
@@ -66,6 +67,7 @@ fn profile(proxy: ProxySettings) -> SshProfile {
 
 fn gateway(proxy: ProxySettings) -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: ProfileId::new("edge"),
         name: "Edge".to_owned(),
         host: "edge.lab".to_owned(),

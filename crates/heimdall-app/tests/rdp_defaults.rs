@@ -67,6 +67,7 @@ fn app(dir: &Path) -> App {
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge_rdp([profile("following", true), profile("own", false)]);
     store.merge([heimdall_core::profile::SshProfile {
+        certificate_path: None,
         id: ProfileId::new("web"),
         name: "web".to_owned(),
         group: None,

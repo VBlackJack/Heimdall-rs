@@ -38,6 +38,7 @@ const WINDOW: Size = Size::new(1200.0, 720.0);
 
 fn ssh(id: &str, name: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: name.to_owned(),
         group: None,

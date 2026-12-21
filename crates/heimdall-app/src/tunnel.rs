@@ -80,6 +80,7 @@ pub fn reconnect_retryable(error: &UiError) -> bool {
         | UiError::AuthenticationFailed { .. }
         | UiError::AuthDisconnected { .. }
         | UiError::KeyFile { .. }
+        | UiError::CertificateFile { .. }
         | UiError::Cancelled
         | UiError::PromptTimedOut
         | UiError::InvalidHost
@@ -584,6 +585,11 @@ mod tests {
                 offered: String::new(),
             },
             UiError::HostCertificateRefused,
+            // A certificate file that cannot be used stays so on the next try.
+            UiError::CertificateFile {
+                problem: crate::CertificateProblem::NotFound,
+                path: "/k/id-cert.pub".to_owned(),
+            },
             UiError::Cancelled,
             UiError::PromptTimedOut,
             UiError::OutboundProxy(ProxyReason::AuthRefused),

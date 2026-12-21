@@ -27,6 +27,7 @@ use heimdall_core::store::ProfileStore;
 
 fn ssh(id: &str, group: Option<&str>) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_owned(),
         group: group.map(str::to_owned),
@@ -54,6 +55,7 @@ fn ssh(id: &str, group: Option<&str>) -> SshProfile {
 
 fn gateway(id: &str) -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_uppercase(),
         host: format!("{id}.lab"),

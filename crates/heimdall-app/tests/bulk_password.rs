@@ -45,6 +45,7 @@ fn id(value: &str) -> ProfileId {
 
 fn ssh(name: &str, host: &str, port: u16, username: Option<&str>) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: id(name),
         name: name.to_owned(),
         group: None,

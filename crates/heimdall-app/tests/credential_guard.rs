@@ -70,6 +70,7 @@ fn rdp(id: &str, external: bool, rd_gateway: Option<&str>) -> RdpProfile {
 
 fn ssh(id: &str) -> SshProfile {
     SshProfile {
+        certificate_path: None,
         id: ProfileId::new(id),
         name: id.to_owned(),
         group: None,
@@ -102,6 +103,7 @@ fn app(dir: &Path) -> App {
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge([ssh("b")]);
     store.merge_gateways(vec![SshGateway {
+        certificate_path: None,
         id: ProfileId::new("gw"),
         name: "Gateway".to_owned(),
         host: "gw.lab".to_owned(),

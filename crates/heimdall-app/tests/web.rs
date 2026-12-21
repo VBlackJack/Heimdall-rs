@@ -52,6 +52,7 @@ fn ilo(gateway: Option<&str>) -> WebProfile {
 
 fn bastion() -> SshGateway {
     SshGateway {
+        certificate_path: None,
         id: ProfileId::new("bastion"),
         name: "Bastion".to_owned(),
         host: "127.0.0.1".to_owned(),

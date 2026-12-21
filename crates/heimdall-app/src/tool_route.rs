@@ -205,6 +205,7 @@ mod tests {
     #[test]
     fn a_choice_is_named_as_the_csharp_lists_it() {
         let gateway = SshGateway {
+            certificate_path: None,
             id: ProfileId::new("g"),
             name: "Bastion".to_owned(),
             host: "10.0.0.1".to_owned(),

@@ -124,6 +124,7 @@ pub fn of(error: &UiError, dropped: bool) -> Option<Details> {
         UiError::Route(_)
         | UiError::AuthenticationFailed { .. }
         | UiError::KeyFile { .. }
+        | UiError::CertificateFile { .. }
         | UiError::HostKeyAlgorithmMismatch { .. }
         | UiError::Disconnected { .. }
         | UiError::AuthDisconnected { .. } => (Stage::Tunnel, None, None),
@@ -259,6 +260,16 @@ mod tests {
         .expect("details");
         assert_eq!(tunnel.stage, Stage::Tunnel);
         assert_eq!(tunnel.detail.as_deref(), Some("dc.lab:3389"));
+
+        let certificate = of(
+            &UiError::CertificateFile {
+                problem: heimdall_app::CertificateProblem::NotFound,
+                path: "/k/id-cert.pub".to_owned(),
+            },
+            false,
+        )
+        .expect("details");
+        assert_eq!(certificate.stage, Stage::Tunnel);
 
         assert_eq!(
             of(&UiError::Timeout, false).map(|details| details.stage),

@@ -566,6 +566,7 @@ fn a_gateway_s_key_trusted_once_opens_the_tunnel_and_is_never_written_and_its_fi
 /// An SSH profile `id`, saved nowhere yet.
 fn ssh_profile(id: &str) -> heimdall_core::profile::SshProfile {
     heimdall_core::profile::SshProfile {
+        certificate_path: None,
         id: heimdall_core::profile::ProfileId::new(id),
         name: format!("server {id}"),
         group: None,

@@ -345,6 +345,7 @@ mod tests {
 
     fn profile(name: &str, key: &str) -> SshProfile {
         SshProfile {
+            certificate_path: None,
             id: ProfileId::new(name),
             name: name.to_owned(),
             group: None,
@@ -376,6 +377,7 @@ mod tests {
         plan.profiles.push(profile("share", r"\\evil\share\k"));
         plan.profiles.push(profile("local", "C:/keys/k"));
         plan.gateways.push(SshGateway {
+            certificate_path: None,
             id: ProfileId::new("hop"),
             name: "hop".to_owned(),
             host: "hop.lab".to_owned(),
@@ -414,5 +416,34 @@ mod tests {
             value: "//evil/share/hop".to_owned(),
         }));
         assert_eq!(reset.len(), 2);
+    }
+
+    #[test]
+    fn a_certificate_on_a_share_is_cleared_and_never_probed() {
+        let mut plan = Plan::default();
+        let mut shared = profile("share", "C:/keys/k");
+        shared.certificate_path = Some(PathBuf::from(r"\\evil\s\c-cert.pub"));
+        let mut local = profile("local", "C:/keys/k2");
+        local.certificate_path = Some(PathBuf::from("C:/keys/k2-cert.pub"));
+        plan.profiles.push(shared);
+        plan.profiles.push(local);
+        let exists = |path: &Path| {
+            assert!(
+                !trust::is_network_or_device_path(&path.to_string_lossy()),
+                "probed {path:?}"
+            );
+            true
+        };
+        let (_, reset) = distrust_plan(&mut plan, &exists);
+        assert_eq!(plan.profiles[0].certificate_path, None);
+        assert_eq!(
+            plan.profiles[1].certificate_path.as_deref(),
+            Some(Path::new("C:/keys/k2-cert.pub"))
+        );
+        assert!(reset.contains(&FileWarning::PathCleared {
+            profile: "share".to_owned(),
+            field: PathField::SshCertificate,
+            value: r"\\evil\s\c-cert.pub".to_owned(),
+        }));
     }
 }
