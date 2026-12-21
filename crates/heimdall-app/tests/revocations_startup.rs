@@ -20,8 +20,10 @@
 
 use std::path::{Path, PathBuf};
 
-use heimdall_app::known_hosts_sync::{merge_revocations, run};
-use heimdall_app::{App, AppConfig, Effect, SystemCredentials};
+use heimdall_app::known_hosts_sync::{
+    MergeFailure, merge_revocations, merge_revocations_releasing, run,
+};
+use heimdall_app::{App, AppConfig, Effect, Message, Notice, SystemCredentials};
 use heimdall_ssh::{
     AgentSource, HostPolicy, KnownHosts, KnownHostsError, RevocationMerge, RuleKind,
 };
@@ -218,4 +220,37 @@ fn the_merge_is_asked_once_a_run_and_without_a_home_folder_nothing() {
             .is_empty(),
         "no home folder, no merge"
     );
+}
+
+#[test]
+fn a_merge_that_could_not_be_applied_says_so_in_the_notice_that_fits_what_it_means() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    app.update(Message::RevocationsMerged(Ok(())));
+    assert!(app.notice().is_none(), "a merge that worked says nothing");
+    app.update(Message::RevocationsMerged(Err(MergeFailure::NotWritten(
+        "disk full".to_owned(),
+    ))));
+    assert!(
+        matches!(app.notice(), Some(Notice::RevocationsNotMerged(text)) if text == "disk full")
+    );
+    app.update(Message::RevocationsMerged(Err(MergeFailure::Unusable(
+        "known_hosts.policy line 3".to_owned(),
+    ))));
+    assert!(matches!(
+        app.notice(),
+        Some(Notice::RevocationsPolicyUnusable(text)) if text.contains("known_hosts.policy")
+    ));
+}
+
+#[test]
+fn a_corrupt_rules_file_is_told_apart_from_one_that_cannot_be_written() {
+    let dir = tempfile::tempdir().expect("dir");
+    let source = dir.path().join("source");
+    std::fs::write(&source, users_file()).expect("source");
+    let store = dir.path().join("known_hosts");
+    std::fs::write(dir.path().join("known_hosts.policy"), "@revoked broken\n").expect("policy");
+    let (_gate, release) = heimdall_ssh::StartupGate::closed();
+    let failure = merge_revocations_releasing(&source, &store, release).expect_err("corrupt");
+    assert!(matches!(failure, MergeFailure::Unusable(text) if text.contains("known_hosts.policy")));
 }

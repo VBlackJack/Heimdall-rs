@@ -263,6 +263,9 @@ pub enum Notice {
     /// rules at startup, for this reason: a file and what went wrong. They are not
     /// enforced in this run.
     RevocationsNotMerged(String),
+    /// The trust rules file cannot be read or is corrupt, so no SSH connection is made until it
+    /// is fixed: a file and what went wrong.
+    RevocationsPolicyUnusable(String),
     /// A tab was not split further: it shows this many panes already, the most it can, as
     /// the C# `SplitMaxPanesReached`.
     SplitMaxPanesReached(usize),

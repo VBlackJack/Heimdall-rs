@@ -2282,6 +2282,7 @@ ui-status-known-hosts-export-skipped = { $count ->
 }
 ui-status-known-hosts-export-failed = Falló la exportación de known_hosts: { $detail }
 ui-status-revocations-not-merged = No se pudieron aplicar las revocaciones de su known_hosts de OpenSSH, por lo que no se respetan en esta sesión: { $detail }
+ui-status-revocations-policy-unusable = El archivo de reglas de confianza no se puede usar, por lo que no se establece ninguna conexión SSH hasta que se repare: { $detail }
 ui-status-known-hosts-export-no-home = Falló la exportación de known_hosts: no se conoce la carpeta personal.
 ui-tree-favorite-add = Añadir a favoritos
 ui-tree-favorite-remove = Quitar de favoritos

@@ -31,7 +31,7 @@ use heimdall_ssh::KnownHostsError;
 use heimdall_ssh::known_hosts_import::{
     self, HostKeyDiagnostic, HostKeyNote, HostKeysSynced, MAX_FILE_BYTES, Malformed,
 };
-use heimdall_ssh::{HostPolicy, KnownHosts, RevocationMerge};
+use heimdall_ssh::{GateRelease, HostPolicy, KnownHosts, RevocationMerge};
 
 use crate::text_codec;
 
@@ -99,7 +99,7 @@ fn text_or_nothing(source: &Path, what: &str) -> String {
                     log::warn!("{what} skipped: '{shown}' is not a file");
                 }
                 SourceProblem::TooLarge => {
-                    log::warn!("{what} refused: file '{shown}' exceeds {MAX_FILE_BYTES} bytes.")
+                    log::warn!("{what} refused: file '{shown}' exceeds {MAX_FILE_BYTES} bytes.");
                 }
                 SourceProblem::Unreadable(error) => {
                     log::warn!("{what} skipped: I/O error reading '{shown}': {error}");
@@ -111,6 +111,54 @@ fn text_or_nothing(source: &Path, what: &str) -> String {
             String::new()
         }
     }
+}
+
+/// Why the revocations of the user's file could not be applied at startup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeFailure {
+    /// The rules file could not be written: connections go on, and the revocations of the
+    /// user's file are not enforced in this run. Carries what went wrong.
+    NotWritten(String),
+    /// The rules file cannot be read or is corrupt: every SSH connection is refused until it
+    /// is fixed. Carries what went wrong, which names the file.
+    Unusable(String),
+}
+
+impl MergeFailure {
+    /// What `error` of [`merge_revocations`] means for the connections.
+    #[must_use]
+    pub fn of(error: &KnownHostsError) -> Self {
+        match error {
+            KnownHostsError::PolicyUnreadable { .. } | KnownHostsError::PolicyCorrupt { .. } => {
+                Self::Unusable(error.to_string())
+            }
+            _ => Self::NotWritten(error.to_string()),
+        }
+    }
+}
+
+/// [`merge_revocations`] as the startup runs it: the connections waiting at `release`'s gate
+/// go on once it ended, however it ended, and never before.
+///
+/// # Errors
+///
+/// [`MergeFailure`] when the revocations could not be applied.
+pub fn merge_revocations_releasing(
+    source: &Path,
+    store: &Path,
+    release: GateRelease,
+) -> Result<(), MergeFailure> {
+    releasing(release, || {
+        merge_revocations(source, store)
+            .map(|_| ())
+            .map_err(|error| MergeFailure::of(&error))
+    })
+}
+
+/// Runs `work`, and only then opens the gate `release` belongs to.
+fn releasing<T>(release: GateRelease, work: impl FnOnce() -> T) -> T {
+    let _release = release;
+    work()
 }
 
 /// Copies the `@revoked` lines of the user's OpenSSH `known_hosts` at `source` into the trust
@@ -233,6 +281,31 @@ fn log_diagnostic(diagnostic: &HostKeyDiagnostic) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gate_opens_after_the_work_and_never_before() {
+        let (gate, release) = heimdall_ssh::StartupGate::closed();
+        let seen_closed = releasing(release, || !gate.is_open());
+        assert!(seen_closed, "closed while the work ran");
+        assert!(gate.is_open(), "open once it ended");
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_told_apart_from_what_cannot_be_written() {
+        let path = std::path::PathBuf::from("known_hosts.policy");
+        let unusable = KnownHostsError::PolicyCorrupt {
+            path: path.clone(),
+            line: 3,
+        };
+        let not_written = KnownHostsError::PolicyWriteFailed { path };
+        assert!(
+            matches!(MergeFailure::of(&unusable), MergeFailure::Unusable(text) if text.contains("known_hosts.policy"))
+        );
+        assert!(matches!(
+            MergeFailure::of(&not_written),
+            MergeFailure::NotWritten(_)
+        ));
+    }
 
     #[test]
     fn a_missing_file_is_nothing_and_a_folder_is_no_file() {

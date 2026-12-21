@@ -220,6 +220,13 @@ impl App {
         self.merge_revocations_from(heimdall_core::paths::openssh_known_hosts())
     }
 
+    /// Whether the SSH connections still wait for the startup merge of the user's revocations:
+    /// closed from the moment it is asked until its effect ended, or was dropped unrun.
+    #[must_use]
+    pub fn connections_wait_for_startup(&self) -> bool {
+        !self.startup_gate.is_open()
+    }
+
     /// [`Self::merge_revocations_at_startup`], from the `known_hosts` at `source`; `None`
     /// when the home folder is unknown, and nothing is copied.
     pub fn merge_revocations_from(&mut self, source: Option<PathBuf>) -> Vec<Effect> {

@@ -57,6 +57,7 @@ use crate::files::{FileOperation, FilesPane, Side, TransferId, TransferRequest};
 use crate::ftp_driver::FtpRequest;
 use crate::gateway_draft::GatewayDraft;
 use crate::ids::{AttemptId, QuestionId, TabId};
+use crate::known_hosts_sync::MergeFailure;
 use crate::local_driver::{LocalRequest, LocalShell};
 use crate::profile_draft::{
     DraftError, DraftProtocol, ProfileChoice, ProfileDraft, ProfileField, ProfileToggle,
@@ -1019,7 +1020,7 @@ pub enum Message {
     WindowsHello(Result<(), crate::windows_hello::HelloRefusal>),
     /// The startup merge of [`Effect::MergeRevocations`] ended: the reason when the
     /// revocations of the user's `known_hosts` could not be written to the trust rules.
-    RevocationsMerged(Result<(), String>),
+    RevocationsMerged(Result<(), crate::known_hosts_sync::MergeFailure>),
     /// The Credential Guard check of [`Effect::CheckCredentialGuard`] answered: the embedded
     /// RDP sessions waiting open, or are refused.
     CredentialGuard(crate::credential_guard::Status),
@@ -4483,8 +4484,14 @@ impl App {
             Message::CredentialProvided(answer) => self.provider_answered(*answer),
             Message::WindowsHello(answer) => self.hello_answered(answer),
             Message::RevocationsMerged(done) => {
-                if let Err(detail) = done {
-                    self.tell(Notice::RevocationsNotMerged(detail));
+                match done {
+                    Ok(()) => {}
+                    Err(MergeFailure::NotWritten(detail)) => {
+                        self.tell(Notice::RevocationsNotMerged(detail));
+                    }
+                    Err(MergeFailure::Unusable(detail)) => {
+                        self.tell(Notice::RevocationsPolicyUnusable(detail));
+                    }
                 }
                 Vec::new()
             }
@@ -5147,8 +5154,15 @@ impl App {
         let Some(tab) = self.tab_mut(tab_id) else {
             return Vec::new();
         };
-        let (Phase::HostKey { host, port, .. }, Some(key)) =
-            (tab.phase.clone(), tab.pending_host_key.take())
+        let (
+            Phase::HostKey {
+                host,
+                port,
+                certificate,
+                ..
+            },
+            Some(key),
+        ) = (tab.phase.clone(), tab.pending_host_key.take())
         else {
             return Vec::new();
         };
@@ -5192,6 +5206,7 @@ impl App {
                     &host,
                     port,
                     &key,
+                    certificate,
                 )),
                 Err(error) => Err(UiError::from(&error)),
             },

@@ -5616,17 +5616,18 @@ impl Shell {
                 release,
             } => Task::future(async move {
                 // Files read and written: off the UI thread, the window never waiting.
+                // The connections go on once it ended, however it ended.
                 let merged = tokio::task::spawn_blocking(move || {
-                    // Dropped when this ends, however it ends: the connections go on.
-                    let _release = release;
-                    heimdall_app::known_hosts_sync::merge_revocations(&source, &store)
+                    heimdall_app::known_hosts_sync::merge_revocations_releasing(
+                        &source, &store, release,
+                    )
                 })
                 .await;
-                let done = match merged {
-                    Ok(Ok(_)) => Ok(()),
-                    Ok(Err(error)) => Err(error.to_string()),
-                    Err(error) => Err(error.to_string()),
-                };
+                let done = merged.unwrap_or_else(|error| {
+                    Err(heimdall_app::known_hosts_sync::MergeFailure::NotWritten(
+                        error.to_string(),
+                    ))
+                });
                 Message::App(AppMessage::RevocationsMerged(done))
             }),
             Effect::FindLegacyInstallation(start) => Task::future(async move {
