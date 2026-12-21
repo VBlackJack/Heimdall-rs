@@ -4200,6 +4200,7 @@ ui-status-putty-forward = PuTTY n'a pas été ouvert, aucun port local n'a pu ê
 ui-status-putty-chosen-agent-key = PuTTY n'a pas été ouvert : cette session utilise une seule clé d'agent, et Heimdall ne peut pas garantir que PuTTY ne propose que celle-ci. Ouvrez-la dans un onglet, ou retirez le choix de clé.
 ui-status-agent-key-refused = Connexion ouverte sans la clé d'agent SSH choisie : le serveur l'a refusée, et une autre méthode a été utilisée.
 ui-status-agent-key-not-signed = Connexion ouverte sans la clé d'agent SSH choisie : l'agent n'a pas signé avec elle, et une autre méthode a été utilisée.
+ui-status-agent-key-not-accepted = Connexion ouverte sans la clé d'agent SSH choisie : ce serveur n'accepte pas les clés, et une autre méthode a été utilisée.
 ui-status-agent-key-at-gateway = Sur la passerelle { $name } : { $reason }
 ui-status-putty-not-found = PuTTY introuvable. Configurez le chemin dans les paramètres ou installez PuTTY dans un dossier du PATH.
 ui-status-putty-not-started = PuTTY n'a pas démarré : { $reason }
