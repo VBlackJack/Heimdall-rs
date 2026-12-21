@@ -76,6 +76,9 @@ pub(super) struct Organization {
     sort_order: Option<i32>,
 }
 
+/// Sessions, each with what places it in the tree.
+pub(super) type Placements = Vec<(ProfileId, Organization)>;
+
 /// The last change of the tree's organization, to undo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum UndoMove {
@@ -85,9 +88,9 @@ pub(super) enum UndoMove {
         /// What it was.
         change: OrganizationChange,
         /// The sessions before.
-        before: Vec<(ProfileId, Organization)>,
+        before: Placements,
         /// The same sessions after.
-        after: Vec<(ProfileId, Organization)>,
+        after: Placements,
         /// The entries of the folder order a "Sort A to Z" cleared, put back by the undo.
         folder_order: Vec<String>,
     },
@@ -142,20 +145,14 @@ impl App {
     }
 
     /// Each of `ids` as it is placed now.
-    pub(super) fn organizations(&self, ids: &[ProfileId]) -> Vec<(ProfileId, Organization)> {
+    pub(super) fn organizations(&self, ids: &[ProfileId]) -> Placements {
         ids.iter()
             .filter_map(|id| Some((id.clone(), self.organization(id)?)))
             .collect()
     }
 
     /// The sessions of `before` that changed, as they were and as they are now.
-    fn changed_sessions(
-        &self,
-        before: Vec<(ProfileId, Organization)>,
-    ) -> (
-        Vec<(ProfileId, Organization)>,
-        Vec<(ProfileId, Organization)>,
-    ) {
+    fn changed_sessions(&self, before: Placements) -> (Placements, Placements) {
         before
             .into_iter()
             .filter_map(|(id, was)| {
@@ -167,11 +164,7 @@ impl App {
 
     /// Keeps `change` to undo: the sessions `before` it, and as they are now; nothing when
     /// none changed, the change kept before staying.
-    pub(super) fn record_organization(
-        &mut self,
-        change: OrganizationChange,
-        before: Vec<(ProfileId, Organization)>,
-    ) {
+    pub(super) fn record_organization(&mut self, change: OrganizationChange, before: Placements) {
         self.record_with_order(change, before, Vec::new());
     }
 
@@ -180,7 +173,7 @@ impl App {
     fn record_with_order(
         &mut self,
         change: OrganizationChange,
-        before: Vec<(ProfileId, Organization)>,
+        before: Placements,
         folder_order: Vec<String>,
     ) {
         let (before, after) = self.changed_sessions(before);
