@@ -2109,7 +2109,7 @@ ui-error-too-many-auth-agent = { $count ->
    *[other] Too many authentication failures: { $count } SSH agent keys were offered and refused, each counting against the server's limit (MaxAuthTries). Give the session its own key file, or raise MaxAuthTries on the server.
 }
 ui-error-too-many-auth-at-gateway = At a gateway on the way: { $reason }
-ui-error-agent-key-not-loaded = The SSH agent key { $fingerprint } is not loaded in any agent. This session uses only that key, so no other agent key was tried. Load it in the agent, then connect again.
+ui-error-agent-key-not-loaded = The SSH agent key { $fingerprint } is not loaded in any agent. This session uses only that key, so no other agent key was tried. Load it in the agent, or choose another key in the settings of the session or gateway, then connect again.
 ui-error-agent-key-not-loaded-at-gateway = At a gateway on the way: { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
@@ -6978,3 +6978,13 @@ ui-ssh-certificate-file-too-large = The certificate file is too large to be a ce
 ui-ssh-certificate-file-not-a-certificate = The file is not an OpenSSH user certificate.
 ui-ssh-certificate-file-key-mismatch = The certificate is for another key than the key file.
 ui-error-auth-with-certificates = { $refused } { $certificates }
+
+ui-agent-key-label = Agent key
+ui-gateway-field-agent-key = SSH Agent Key
+ui-agent-key-any = Any key (default)
+ui-agent-key-item = { $comment } - { $kind } - { $fingerprint }
+ui-agent-key-no-comment = (no comment)
+ui-agent-key-not-loaded = Not loaded now: { $fingerprint }
+ui-agent-key-refresh = Refresh
+ui-agent-key-hint = Only this key is offered to the server. If it is not loaded in the agent, the connection is refused.
+ui-agent-key-forwarding-warning = Agent forwarding is on: the remote host can still use every key of the agent, not only the chosen one.

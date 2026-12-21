@@ -1931,7 +1931,7 @@ ui-error-too-many-auth-agent = { $count ->
    *[other] Demasiados fallos de autenticación: se ofrecieron y se rechazaron { $count } claves del agente SSH, cada una contando para el límite del servidor (MaxAuthTries). Dale a la sesión su propio archivo de clave, o aumenta MaxAuthTries en el servidor.
 }
 ui-error-too-many-auth-at-gateway = En una pasarela del camino: { $reason }
-ui-error-agent-key-not-loaded = La clave del agente SSH { $fingerprint } no está cargada en ningún agente. Esta sesión usa solo esa clave, así que no se probó ninguna otra clave del agente. Cárgala en el agente y vuelve a conectar.
+ui-error-agent-key-not-loaded = La clave del agente SSH { $fingerprint } no está cargada en ningún agente. Esta sesión usa solo esa clave, así que no se probó ninguna otra clave del agente. Cárgala en el agente o elige otra clave en los ajustes de la sesión o de la pasarela y vuelve a conectar.
 ui-error-agent-key-not-loaded-at-gateway = En una pasarela del camino: { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
@@ -7026,3 +7026,13 @@ ui-ssh-certificate-file-too-large = El archivo del certificado es demasiado gran
 ui-ssh-certificate-file-not-a-certificate = El archivo no es un certificado de usuario OpenSSH.
 ui-ssh-certificate-file-key-mismatch = El certificado es de otra clave distinta del archivo de clave.
 ui-error-auth-with-certificates = { $refused } { $certificates }
+
+ui-agent-key-label = Clave de agente
+ui-gateway-field-agent-key = Clave del agente SSH
+ui-agent-key-any = Cualquier clave (predeterminado)
+ui-agent-key-item = { $comment } - { $kind } - { $fingerprint }
+ui-agent-key-no-comment = (sin comentario)
+ui-agent-key-not-loaded = No cargada actualmente: { $fingerprint }
+ui-agent-key-refresh = Actualizar
+ui-agent-key-hint = Solo se ofrece esta clave al servidor. Si no está cargada en el agente, se rechaza la conexión.
+ui-agent-key-forwarding-warning = El reenvío de agente está activado: el host remoto aún puede usar todas las claves del agente, no solo la elegida.

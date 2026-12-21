@@ -1934,7 +1934,7 @@ ui-error-too-many-auth-agent = { $count ->
    *[other] Trop d'échecs d'authentification : { $count } clés d'agent SSH ont été présentées et refusées, chacune comptant dans la limite du serveur (MaxAuthTries). Donnez à la session son propre fichier de clé, ou augmentez MaxAuthTries sur le serveur.
 }
 ui-error-too-many-auth-at-gateway = Sur une passerelle du chemin : { $reason }
-ui-error-agent-key-not-loaded = La clé d'agent SSH { $fingerprint } n'est chargée dans aucun agent. Cette session n'utilise que cette clé : aucune autre clé d'agent n'a été essayée. Chargez-la dans l'agent, puis reconnectez-vous.
+ui-error-agent-key-not-loaded = La clé d'agent SSH { $fingerprint } n'est chargée dans aucun agent. Cette session n'utilise que cette clé : aucune autre clé d'agent n'a été essayée. Chargez-la dans l'agent, ou choisissez une autre clé dans les paramètres de la session ou de la passerelle, puis reconnectez-vous.
 ui-error-agent-key-not-loaded-at-gateway = Sur une passerelle du chemin : { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
@@ -7037,3 +7037,13 @@ ui-ssh-certificate-file-too-large = Le fichier de certificat est trop volumineux
 ui-ssh-certificate-file-not-a-certificate = Ce fichier n'est pas un certificat utilisateur OpenSSH.
 ui-ssh-certificate-file-key-mismatch = Le certificat est pour une autre clé que le fichier de clé.
 ui-error-auth-with-certificates = { $refused } { $certificates }
+
+ui-agent-key-label = Clé d'agent
+ui-gateway-field-agent-key = Clé d'agent SSH
+ui-agent-key-any = N'importe quelle clé (par défaut)
+ui-agent-key-item = { $comment } - { $kind } - { $fingerprint }
+ui-agent-key-no-comment = (sans commentaire)
+ui-agent-key-not-loaded = Non chargée actuellement : { $fingerprint }
+ui-agent-key-refresh = Actualiser
+ui-agent-key-hint = Seule cette clé est proposée au serveur. Si elle n'est pas chargée dans l'agent, la connexion est refusée.
+ui-agent-key-forwarding-warning = Le transfert d'agent est activé : l'hôte distant peut quand même utiliser toutes les clés de l'agent, pas seulement celle choisie.
