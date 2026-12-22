@@ -968,6 +968,7 @@ ui-openssh-diag-identity-token = Key path keeps an OpenSSH token Heimdall does n
 ui-openssh-diag-jump-certificate = The certificate of a jump host is not imported: name it on its SSH gateway.
 ui-openssh-diag-fallback = HostName missing; falling back to alias: { $value }
 ui-openssh-diag-host-token = HostName uses an OpenSSH token Heimdall cannot expand (only %h is supported); host skipped: { $value }
+ui-openssh-diag-host-long = HostName is too long once expanded; host skipped: { $value }
 ui-openssh-diag-rforward-not-imported = RemoteForward not imported (Heimdall remote forwards always target a local loopback port; other hosts, sockets and dynamic forwards are not supported): { $value }
 ui-openssh-diag-rforward-extra = Extra RemoteForward ignored (Heimdall keeps one remote forward per host): { $value }
 ui-openssh-diag-rforward-bind = RemoteForward bind address ignored (the server decides where it listens): { $value }

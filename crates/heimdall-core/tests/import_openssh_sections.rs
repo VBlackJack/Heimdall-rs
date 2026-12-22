@@ -935,7 +935,8 @@ fn a_host_name_longer_than_a_name_leaves_the_host_out() {
         "a".repeat(256)
     ));
     assert!(parsed.candidates.is_empty(), "{:?}", aliases(&parsed));
-    assert!(!said(&parsed, Code::HostNameToken).is_empty());
+    assert!(!said(&parsed, Code::HostNameTooLong).is_empty());
+    assert!(said(&parsed, Code::HostNameToken).is_empty());
 }
 
 #[test]

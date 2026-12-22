@@ -160,6 +160,9 @@ pub enum Code {
     HostNameFallbackToAlias,
     /// A token in `HostName` other than `%h` and `%%`: the alias is not imported.
     HostNameToken,
+    /// A `HostName` longer than a host name can be, once expanded: the server, or the one
+    /// behind the jump host, is left out.
+    HostNameTooLong,
     /// A `RemoteForward` that is not a listener port and a loopback target: not imported.
     RemoteForwardNotImported,
     /// A `RemoteForward` after the one kept: Heimdall keeps one per host.
@@ -1234,20 +1237,17 @@ fn host_name(
         ));
         return Some(alias.to_owned());
     };
-    let expanded = expand_tokens(&at.value, alias);
-    if expanded.is_none() {
-        say_once(
-            diagnostics,
-            about(at, Level::Warning, Code::HostNameToken, &at.value),
-        );
-    }
-    expanded
+    expand_tokens(&at.value, alias)
+        .map_err(|code| {
+            say_once(diagnostics, about(at, Level::Warning, code, &at.value));
+        })
+        .ok()
 }
 
-/// `value` with `%h` as `alias` and `%%` as `%`; `None` for any other token, and for a result
-/// longer than a name can be, stopped as soon as it is: `%h` repeated on a line makes a
+/// `value` with `%h` as `alias` and `%%` as `%`. Refused with what to say: any other token,
+/// or a result longer than a name can be, stopped as soon as it is: `%h` repeated on a line makes a
 /// megabyte for each server.
-fn expand_tokens(value: &str, alias: &str) -> Option<String> {
+fn expand_tokens(value: &str, alias: &str) -> Result<String, Code> {
     let mut expanded = String::new();
     let mut chars = value.chars();
     while let Some(c) = chars.next() {
@@ -1255,16 +1255,16 @@ fn expand_tokens(value: &str, alias: &str) -> Option<String> {
             match chars.next() {
                 Some(TOKEN) => expanded.push(TOKEN),
                 Some(ALIAS_TOKEN) => expanded.push_str(alias),
-                _ => return None,
+                _ => return Err(Code::HostNameToken),
             }
         } else {
             expanded.push(c);
         }
         if expanded.len() > limits::MAX_NAME_BYTES {
-            return None;
+            return Err(Code::HostNameTooLong);
         }
     }
-    Some(expanded)
+    Ok(expanded)
 }
 
 /// Whether a `ProxyJump` or `ProxyCommand` value asks for a route: everything but `none`,
@@ -1374,9 +1374,12 @@ fn chain(
         for hop in next {
             let values = resolver.values(&hop.host);
             let name = hop.host.to_lowercase();
-            let Some(gateway) = resolve(hop, &values) else {
-                diagnostics.push(refused(Code::HostNameToken, alias));
-                return None;
+            let gateway = match resolve(hop, &values) {
+                Ok(gateway) => gateway,
+                Err(code) => {
+                    diagnostics.push(refused(code, alias));
+                    return None;
+                }
             };
             // The host behind the name, when it is another one: `HostName %h` names itself.
             let reached = gateway.host_name.to_lowercase();
@@ -1436,14 +1439,14 @@ fn missed_certificate(values: &Values) -> Option<&At<String>> {
     (!beside_key).then_some(at)
 }
 
-/// A hop with what its name reads from the sections; `None` when its `HostName` holds a
-/// token that needs running state.
-fn resolve(raw: RawHop, values: &Values) -> Option<Hop> {
+/// A hop with what its name reads from the sections; refused as [`expand_tokens`] refuses
+/// its `HostName`.
+fn resolve(raw: RawHop, values: &Values) -> Result<Hop, Code> {
     let host_name = match &values.host_name {
         Some(at) if !at.value.trim().is_empty() => expand_tokens(&at.value, &raw.host)?,
         _ => raw.host.clone(),
     };
-    Some(Hop {
+    Ok(Hop {
         host_name,
         port: raw.port.or(values.port).unwrap_or(DEFAULT_SSH_PORT),
         user: raw

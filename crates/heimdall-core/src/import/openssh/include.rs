@@ -400,6 +400,52 @@ impl Expander {
         }));
     }
 
+    /// Where `pattern` leads, `unified` being it with `/` alone, and the folder it has to stay
+    /// in; `None` when it is refused.
+    fn placed(&self, pattern: &str, unified: &str) -> Option<(PathBuf, PathBuf)> {
+        // A backslash is a separator on Windows only.
+        let home_rest = if cfg!(windows) {
+            unified.strip_prefix(HOME_PREFIX)
+        } else {
+            pattern.strip_prefix(HOME_PREFIX)
+        };
+        // Another user's home, which OpenSSH would read: not looked for.
+        if home_rest.is_none() && pattern.starts_with('~') {
+            return None;
+        }
+        let placed = if let Some(rest) = home_rest {
+            let Some(home) = &self.home else {
+                return None;
+            };
+            (home.join(rest), home.clone())
+        } else {
+            let given = Path::new(pattern);
+            if given.has_root() || given.is_absolute() {
+                // A root without a drive, on Windows, is not a place.
+                if !given.is_absolute() {
+                    return None;
+                }
+                let given = normalize(given);
+                let allowed = if under(&given, &self.root_dir) {
+                    self.root_dir.clone()
+                } else if let Some(home) = self.home.as_ref().filter(|home| under(&given, home)) {
+                    home.clone()
+                } else {
+                    return None;
+                };
+                (given, allowed)
+            } else if given
+                .components()
+                .any(|component| matches!(component, Component::Prefix(_)))
+            {
+                return None;
+            } else {
+                (self.root_dir.join(given), self.root_dir.clone())
+            }
+        };
+        Some(placed)
+    }
+
     /// The files `pattern` names, or why none.
     fn resolve(&self, pattern: &str) -> Resolved {
         let pattern = pattern.trim();
@@ -416,45 +462,8 @@ impl Expander {
         if cfg!(windows) && unified.split('/').any(is_device_name) {
             return Resolved::Refused;
         }
-        // A backslash is a separator on Windows only.
-        let home_rest = if cfg!(windows) {
-            unified.strip_prefix(HOME_PREFIX)
-        } else {
-            pattern.strip_prefix(HOME_PREFIX)
-        };
-        // Another user's home, which OpenSSH would read: not looked for.
-        if home_rest.is_none() && pattern.starts_with('~') {
+        let Some((path, allowed)) = self.placed(pattern, &unified) else {
             return Resolved::Refused;
-        }
-        let (path, allowed) = if let Some(rest) = home_rest {
-            let Some(home) = &self.home else {
-                return Resolved::Refused;
-            };
-            (home.join(rest), home.clone())
-        } else {
-            let given = Path::new(pattern);
-            if given.has_root() || given.is_absolute() {
-                // A root without a drive, on Windows, is not a place.
-                if !given.is_absolute() {
-                    return Resolved::Refused;
-                }
-                let given = normalize(given);
-                let allowed = if under(&given, &self.root_dir) {
-                    self.root_dir.clone()
-                } else if let Some(home) = self.home.as_ref().filter(|home| under(&given, home)) {
-                    home.clone()
-                } else {
-                    return Resolved::Refused;
-                };
-                (given, allowed)
-            } else if given
-                .components()
-                .any(|component| matches!(component, Component::Prefix(_)))
-            {
-                return Resolved::Refused;
-            } else {
-                (self.root_dir.join(given), self.root_dir.clone())
-            }
         };
         let path = normalize(&path);
         let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
