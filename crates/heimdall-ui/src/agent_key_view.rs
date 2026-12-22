@@ -70,13 +70,16 @@ fn short(value: &str) -> String {
     }
 }
 
-/// The type of a key as `ssh-keygen` names it, from its algorithm `key_type`.
+/// The type of a key as `ssh-keygen` names it, from its algorithm `key_type`, with the curve
+/// of an ECDSA key.
 fn short_kind(key_type: &str) -> String {
     let kind = match key_type {
         "ssh-ed25519" => "ED25519",
         "ssh-rsa" => "RSA",
         "ssh-dss" => "DSA",
-        "ecdsa-sha2-nistp256" | "ecdsa-sha2-nistp384" | "ecdsa-sha2-nistp521" => "ECDSA",
+        "ecdsa-sha2-nistp256" => "ECDSA-256",
+        "ecdsa-sha2-nistp384" => "ECDSA-384",
+        "ecdsa-sha2-nistp521" => "ECDSA-521",
         "sk-ssh-ed25519@openssh.com" => "ED25519-SK",
         "sk-ecdsa-sha2-nistp256@openssh.com" => "ECDSA-SK",
         other => return short(other),
@@ -154,8 +157,8 @@ pub(crate) struct AgentKeyList<'a> {
     pub forwarding: bool,
 }
 
-/// The list with "Refresh", then, while a key is chosen, its whole comment and fingerprint,
-/// whether no agent holds it, what choosing it does and, with agent forwarding, what it does
+/// The list with "Refresh", then, while a key is chosen, its whole fingerprint and comment,
+/// or that no agent holds it, what choosing it does and, with agent forwarding, what it does
 /// not.
 pub(crate) fn view(list: AgentKeyList<'_>) -> Element<'_, Message> {
     let (entries, selected) = choices(list.keys, list.chosen);
@@ -178,13 +181,12 @@ pub(crate) fn view(list: AgentKeyList<'_>) -> Element<'_, Message> {
     .spacing(spacing::XS);
     if let Some(chosen) = list.chosen {
         let held = list.keys.iter().find(|key| key.fingerprint == chosen);
-        if let Some(key) = held {
-            field = field.push(detail(comment_of(key)));
-        }
+        // The fingerprint first: a comment written as one must not stand where it is read.
         field = field.push(detail(chosen.to_owned()));
-        if held.is_none() {
-            field = field.push(detail(fl!("ui-agent-key-not-loaded")));
-        }
+        field = field.push(detail(match held {
+            Some(key) => comment_of(key),
+            None => fl!("ui-agent-key-not-loaded"),
+        }));
         field = field.push(dialog_parts::hint(fl!("ui-agent-key-hint")));
         if list.forwarding {
             field = field.push(
