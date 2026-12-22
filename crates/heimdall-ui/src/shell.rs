@@ -2382,7 +2382,10 @@ impl Shell {
     /// The title of the window `window`, as [`Self::window_title`] says it before a test
     /// data folder.
     fn own_window_title(&self, window: window::Id) -> String {
-        if let Some(tab) = self.floating_tab_of(window) {
+        // Behind the lock screen, no session is named.
+        if !self.gated()
+            && let Some(tab) = self.floating_tab_of(window)
+        {
             return fl!("ui-window-title-detached", tab = tab.display_title());
         }
         if from_main(self.main_window, window) {
@@ -4957,6 +4960,10 @@ impl Shell {
             } else {
                 FilesKey::CancelLoad
             });
+        }
+        // A dialog just put back by an unlock: Enter neither agrees to it nor declines it.
+        if confirm && self.app.enter_waits() {
+            return Vec::new();
         }
         let enter_confirms = self
             .app

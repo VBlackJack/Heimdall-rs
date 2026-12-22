@@ -500,6 +500,8 @@ struct LockState {
     screen: Option<VaultDialog>,
     /// The last dialog raised meanwhile, shown once unlocked.
     held: Option<Dialog>,
+    /// That dialog as the unlock showed it, while the user has changed nothing in it.
+    released: Option<Dialog>,
 }
 
 impl VaultState {
@@ -1434,6 +1436,9 @@ impl App {
         let Some(screen) = &self.vault.lock.screen else {
             if self.dialog.is_none() {
                 self.dialog = self.vault.lock.held.take();
+                self.vault.lock.released.clone_from(&self.dialog);
+            } else if self.vault.lock.released != self.dialog {
+                self.vault.lock.released = None;
             }
             return;
         };
@@ -1451,6 +1456,20 @@ impl App {
             // nothing is left of it after the unlock.
             None | Some(Dialog::Vault(_)) => {}
             raised => self.vault.lock.held = raised,
+        }
+    }
+
+    /// Whether the dialog shown was put back by an unlock and nothing in it changed since:
+    /// Enter, which may be one more meant for the master password, must not answer it.
+    #[must_use]
+    pub fn enter_waits(&self) -> bool {
+        self.dialog.is_some() && self.dialog == self.vault.lock.released
+    }
+
+    /// Drops the card of a share that ended while kept aside: it has nothing left to show.
+    pub(super) fn drop_held_share_card(&mut self) {
+        if matches!(self.vault.lock.held, Some(Dialog::ShareStarted)) {
+            self.vault.lock.held = None;
         }
     }
 

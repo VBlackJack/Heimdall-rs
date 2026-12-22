@@ -7224,3 +7224,49 @@ fn the_connecting_card_tells_which_hop_waits_for_a_security_key_touch() {
         "the touch is over"
     );
 }
+
+#[test]
+fn enter_does_not_answer_a_dialog_put_back_by_the_unlock() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    create_vault(&mut core);
+    core.update(AppMessage::LockVault);
+    core.update(AppMessage::ExportFinished(
+        heimdall_app::ExportOutcome::Failed("access denied".to_owned()),
+    ));
+    unlock_vault(&mut core);
+    assert!(core.dialog.is_some(), "put back");
+    let mut shell = Shell::with_app(core);
+    let _ = shell.update(Message::DialogKey { confirm: true });
+    assert!(shell.app().dialog.is_some(), "Enter does nothing");
+    let _ = shell.update(Message::DialogKey { confirm: false });
+    assert!(shell.app().dialog.is_none(), "Escape still cancels");
+}
+
+/// Answers the lock screen of `core` with the master password of [`create_vault`].
+fn unlock_vault(core: &mut App) {
+    use heimdall_app::{Effect, open_vault};
+    use heimdall_ssh::Secret;
+
+    let effects = core.update(AppMessage::SubmitVault {
+        password: Secret::new("correct horse battery staple".to_owned()),
+        new: None,
+        confirm: None,
+    });
+    let Ok(
+        [
+            Effect::OpenVault {
+                path,
+                password,
+                job,
+                ticket,
+            },
+        ],
+    ) = <[Effect; 1]>::try_from(effects)
+    else {
+        panic!("expected OpenVault");
+    };
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let result = runtime.block_on(open_vault(path, password, job));
+    core.update(AppMessage::VaultOpened(ticket, result));
+}

@@ -574,3 +574,73 @@ async fn the_unlock_at_start_still_quits_after_a_late_dialog() {
     assert!(matches!(effects.as_slice(), [Effect::Exit]), "{effects:?}");
     assert!(app.dialog.is_none(), "{:?}", app.dialog);
 }
+
+#[tokio::test]
+async fn a_dialog_put_back_by_the_unlock_waits_for_more_than_enter() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    app.update(Message::LockVault);
+    hosts_file_read(&mut app);
+    assert!(!app.enter_waits(), "the lock screen itself");
+
+    submit(&mut app, MASTER, false).await;
+    assert!(app.enter_waits(), "{:?}", app.dialog);
+    // Something the user does in it.
+    app.update(Message::Settings(SettingsMessage::TrustedKeys(
+        TrustedKeysMessage::Import(HostKeysMessage::ChooseAll(false)),
+    )));
+    assert!(!app.enter_waits(), "touched: {:?}", app.dialog);
+    app.update(Message::DismissDialog);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+
+    // A dialog raised by the user's own action is not one put back.
+    hosts_file_read(&mut app);
+    assert!(!app.enter_waits(), "{:?}", app.dialog);
+}
+
+#[derive(Debug, Default)]
+struct PasteSink(std::sync::Mutex<Vec<u8>>);
+
+impl heimdall_app::InputSink for PasteSink {
+    fn write(&self, bytes: Vec<u8>) -> Result<(), heimdall_ssh::SessionClosed> {
+        self.0.lock().expect("sink").extend(bytes);
+        Ok(())
+    }
+    fn resize(&self, _size: heimdall_ssh::TerminalSize) -> Result<(), heimdall_ssh::SessionClosed> {
+        Ok(())
+    }
+    fn close(&self) {}
+}
+
+#[tokio::test]
+async fn cancelling_the_quit_question_while_locked_keeps_the_paste_asked_about() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    let effects = app.update(Message::OpenProfile(ProfileId::new("a")));
+    let [Effect::Connect { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let (tab, attempt) = (*tab, *attempt);
+    let sink = Arc::new(PasteSink::default());
+    app.update(Message::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::Connected {
+            input: sink.clone(),
+        },
+    });
+    app.update(Message::ClipboardText {
+        tab,
+        text: Some("one\ntwo\n".to_owned()),
+    });
+    assert!(matches!(app.dialog, Some(Dialog::ConfirmPaste { .. })));
+
+    app.update(Message::LockVault);
+    app.update(Message::WindowCloseRequested);
+    app.update(Message::DismissDialog);
+    lock_screen(&app);
+
+    submit(&mut app, MASTER, false).await;
+    app.update(Message::ConfirmDialog);
+    assert_eq!(sink.0.lock().expect("sink").as_slice(), b"one\rtwo\r");
+}
