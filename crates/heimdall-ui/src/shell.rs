@@ -11301,6 +11301,23 @@ fn save_export(document: String, count: usize, main: Option<window::Id>) -> Task
     })
 }
 
+/// How loud the report of `dialog` is.
+fn report_severity(dialog: &Dialog) -> Severity {
+    match dialog {
+        Dialog::ExportFailed { .. }
+        | Dialog::ImportFailed { .. }
+        | Dialog::PasswordSaveFailed { .. }
+        | Dialog::PasswordForgetFailed { .. }
+        | Dialog::PasswordPurgeUnrecorded
+        | Dialog::StoreUnreadable { .. }
+        | Dialog::StoreError { .. }
+        | Dialog::HostKeysRulesFailed { .. }
+        | Dialog::HostKeysNotRecorded { .. } => Severity::Error,
+        Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
+        _ => Severity::Info,
+    }
+}
+
 /// A report under its title, closed by OK: how the export went, as the C# message box
 /// says it, or why the import or a password save failed, with the technical detail.
 fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element<'a, Message> {
@@ -11387,19 +11404,8 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
             (title, lines.into_iter().map(text).collect())
         }
     };
-    let severity = match dialog {
-        Dialog::ExportFailed { .. }
-        | Dialog::ImportFailed { .. }
-        | Dialog::PasswordSaveFailed { .. }
-        | Dialog::PasswordForgetFailed { .. }
-        | Dialog::PasswordPurgeUnrecorded
-        | Dialog::StoreUnreadable { .. }
-        | Dialog::StoreError { .. } => Severity::Error,
-        Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
-        _ => Severity::Info,
-    };
     dialog_parts::message(
-        severity,
+        report_severity(dialog),
         title,
         Column::with_children(lines.into_iter().map(Element::from)).spacing(spacing::SM),
         dialog_parts::buttons([ok]),
@@ -11438,7 +11444,7 @@ fn import_preview(dialog: &Dialog, room: f32) -> Element<'_, Message> {
         Dialog::SessionsPreview(preview) => crate::sessions_view::preview(preview, room),
         Dialog::RdpPreview(preview) => crate::rdp_view::preview(preview),
         Dialog::ProfileImportPreview(preview) => crate::profile_import_view::preview(preview),
-        Dialog::HostKeysPreview(preview) => crate::hostkeys_view::preview(preview),
+        Dialog::HostKeysPreview(preview) => crate::hostkeys_view::preview(preview, room),
         Dialog::ConfirmImportFile(_) | Dialog::ConfirmCitrixImport(_) => {
             let (title, body, action) = match dialog {
                 Dialog::ConfirmImportFile(pending) => crate::file_import_view::question(pending),
@@ -16035,6 +16041,13 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         Dialog::ConfirmRemoteForward(confirmation) => remote_forward_dialog(confirmation),
         Dialog::ForgetTrustedKey(key) => crate::trusted_keys_view::forget_question(key),
         Dialog::TrustedHostKeyDetails(entry) => crate::trusted_keys_view::details(entry),
+        Dialog::RemoveTrustRule {
+            rule,
+            authority_returns,
+            still_trusted,
+        } => {
+            crate::trusted_keys_view::remove_rule_question(rule, *authority_returns, still_trusted)
+        }
         Dialog::ForgetTrustedServer { key, count } => {
             crate::trusted_keys_view::forget_server_question(key, *count)
         }
@@ -16073,6 +16086,8 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::RdpDone(_)
         | Dialog::HostKeysUnreadable { .. }
         | Dialog::HostKeysEmpty
+        | Dialog::HostKeysRulesFailed { .. }
+        | Dialog::HostKeysNotRecorded { .. }
         | Dialog::HostKeysDone { .. }
         | Dialog::ImportNothing { .. }
         | Dialog::CitrixImportNothing { .. }

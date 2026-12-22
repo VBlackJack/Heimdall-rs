@@ -50,6 +50,12 @@ pub(crate) fn lock() -> TrustLock {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread replaced a trust file: what a test counts writes by.
+    pub(crate) static REPLACED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Name a file beside its target takes, before it is moved over it, when the target has
 /// none of its own.
 const FALLBACK_NAME: &str = "known_hosts";
@@ -63,6 +69,8 @@ const FALLBACK_NAME: &str = "known_hosts";
 ///
 /// The folder cannot be created, the file is read-only, or the system refused a step.
 pub(crate) fn replace(path: &Path, text: &str) -> io::Result<()> {
+    #[cfg(test)]
+    REPLACED.with(|count| count.set(count.get() + 1));
     replace_with(path, text, File::write_all)
 }
 

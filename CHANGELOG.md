@@ -14,6 +14,12 @@ meant for users is published separately.
 Heimdall-rs is a rewrite of the C# Heimdall in Rust, for Windows and Linux, published so its
 work can be followed. It is not usable yet and no official release is published.
 
+- SSH certificate authorities and revoked keys: "Import known_hosts" offers the file's
+  `@cert-authority` and `@revoked` lines. No authority is ticked, each says what trusting it
+  does, and Enter imports nothing while one is; an authority or key revoked for any server
+  cannot be chosen.
+  The Trusted keys page lists the rules and removes them after a question.
+
 - Core: server profiles in `profiles.toml`, imported from the C# Heimdall, their secrets in
   the encrypted vault (`sealvault`) or the system's credential store, with the settings,
   folder layout and defaults mirrored from the C#.
@@ -87,7 +93,7 @@ work can be followed. It is not usable yet and no official release is published.
   that file the lines an earlier export wrote for them. A `@revoked` line may hold a host
   certificate: the key it certifies is the one revoked, as in OpenSSH; a `@cert-authority`
   line holding a certificate is not valid. The route test says when the rules file is at
-  fault. The screens that manage the rules follow.
+  fault.
 - SSH host certificates, startup (L2): at every start, whatever the import's setting says, the
   `@revoked` lines of `~/.ssh/known_hosts` are copied into `known_hosts.policy`; the file's own
   text is kept byte for byte and only the new lines are appended, a revocation already held is
@@ -100,8 +106,8 @@ work can be followed. It is not usable yet and no official release is published.
   keys the same file revokes. Revocations stay enforced in the run even when the rules file
   cannot be written, and the `@revoked` lines are read as OpenSSH reads their pattern lists and
   RSA and WebAuthn signature names. One startup notice says what was not saved or not applied, with the
-  first line numbers, or that the rules file is unusable and connections are refused, or that
-  the user's file exists and cannot be read. The unknown-key question and the host key errors
+  first line numbers, or that the rules file is unusable and connections are refused, that
+  the user's file exists and cannot be read, or that the home folder is not known. The unknown-key question and the host key errors
   now say why no host certificate was trusted (English, French, Spanish).
 - SFTP: a Files tab, local and remote panes, transfers and edits.
 - Copy output, secrets masked (Ctrl+Shift+M, the tab menu): the session text is masked by
