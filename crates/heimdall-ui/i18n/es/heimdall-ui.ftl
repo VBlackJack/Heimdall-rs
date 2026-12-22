@@ -1048,6 +1048,22 @@ ui-hostkeys-import-and-trust = { $count ->
    *[other] Importar y confiar en { $count } autoridades
 }
 ui-hostkeys-done-rules = Reglas de confianza añadidas: autoridades de certificación { $authorities }, claves revocadas { $revocations }.
+ui-hostkeys-summary-revoked = { $count ->
+    [one] { $count } revocada: nunca se confía en ella
+   *[other] { $count } revocadas: nunca se confía en ellas
+}
+ui-hostkeys-rules-more-unusable = { $count ->
+    [one] y { $count } clave revocada más que nunca se usaría
+   *[other] y { $count } claves revocadas más que nunca se usarían
+}
+ui-hostkeys-done-revoked = { $count ->
+    [one] { $count } clave omitida (revocada)
+   *[other] { $count } claves omitidas (revocadas)
+}
+ui-hostkeys-done-unwritten = { $count ->
+    [one] No se escribió { $count } elemento marcado: revocado, registrado o contradicho desde la vista previa.
+   *[other] No se escribieron { $count } elementos marcados: revocados, registrados o contradichos desde la vista previa.
+}
 ui-hostkeys-rules-failed = No se importó nada: el archivo de reglas de confianza no se puede usar. { $detail }
 ui-hostkeys-keys-not-recorded = Las claves no se registraron. No se pudo leer el archivo: { $detail }
 ui-hostkeys-keys-not-recorded-rules = Las claves no se registraron: el archivo de reglas de confianza no se puede usar. { $detail }
@@ -1868,9 +1884,14 @@ ui-trust-rules-authorities-not-imported = { $count ->
    *[other] ~/.ssh/known_hosts nombra { $count } autoridades de certificación que no se importaron. Para revisarlas, use "Importar known_hosts" y elija ese archivo.
 }
 ui-dialog-remove-authority-title = ¿Dejar de confiar en esta autoridad?
-ui-dialog-remove-authority-body = Avala a { $servers }. Huella: { $fingerprint }. Heimdall volverá a comprobar la clave propia de cada servidor y le preguntará por las que no conozca. Las sesiones abiertas siguen abiertas.
 ui-dialog-remove-revocation-title = ¿Dejar de rechazar esta clave?
-ui-dialog-remove-revocation-body = Estaba marcada como no segura para { $servers }. Huella: { $fingerprint }. Se podrá volver a confiar en un servidor que la use, sin preguntar si su clave sigue en su lista.
+ui-dialog-remove-authority-body = Heimdall volverá a comprobar la clave propia de cada servidor y le preguntará por los que no conozca. Las sesiones abiertas siguen abiertas.
+ui-dialog-remove-authority-servers = Avala estos servidores:
+ui-dialog-remove-authority-still = Otra regla sigue confiando en esta autoridad para { $servers }.
+ui-dialog-remove-revocation-body = Se podrá volver a confiar en un servidor que use esta clave, sin preguntar si su clave sigue en su lista.
+ui-dialog-remove-revocation-servers = Estaba marcada como no segura para estos servidores:
+ui-dialog-remove-rule-every-server = Esta regla abarca todos los servidores.
+ui-dialog-remove-fingerprint = Huella: { $fingerprint }
 ui-dialog-remove-revocation-authority = Se volverá a confiar en la autoridad de certificación que tiene la misma clave.
 ui-dialog-remove-revocation-returns = Si la línea sigue en ~/.ssh/known_hosts, esta regla volverá en el próximo inicio: bórrela allí también.
 ui-dialog-forget-host-key-title = Quitar clave de host de confianza

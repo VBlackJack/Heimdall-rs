@@ -258,9 +258,22 @@ impl App {
             && self.trusted_keys.rules.iter().any(|other| {
                 other.kind == RuleKind::CertAuthority && other.fingerprint == rule.fingerprint
             });
+        let still_trusted = self
+            .trusted_keys
+            .rules
+            .iter()
+            .filter(|other| {
+                rule.kind == RuleKind::CertAuthority
+                    && other.kind == RuleKind::CertAuthority
+                    && other.fingerprint == rule.fingerprint
+                    && other.patterns != rule.patterns
+            })
+            .map(|other| other.patterns.clone())
+            .collect();
         self.dialog = Some(Dialog::RemoveTrustRule {
             rule: rule.clone(),
             authority_returns,
+            still_trusted,
         });
     }
 

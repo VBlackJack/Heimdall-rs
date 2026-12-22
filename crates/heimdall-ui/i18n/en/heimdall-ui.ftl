@@ -1147,6 +1147,22 @@ ui-hostkeys-import-and-trust = { $count ->
    *[other] Import and trust { $count } authorities
 }
 ui-hostkeys-done-rules = Trust rules added: certificate authorities { $authorities }, revoked keys { $revocations }.
+ui-hostkeys-summary-revoked = { $count ->
+    [one] { $count } revoked: never trusted
+   *[other] { $count } revoked: never trusted
+}
+ui-hostkeys-rules-more-unusable = { $count ->
+    [one] and { $count } more revoked key that would never be used
+   *[other] and { $count } more revoked keys that would never be used
+}
+ui-hostkeys-done-revoked = { $count ->
+    [one] { $count } key skipped (revoked)
+   *[other] { $count } keys skipped (revoked)
+}
+ui-hostkeys-done-unwritten = { $count ->
+    [one] { $count } ticked entry was not written: revoked, recorded or contradicted since the preview.
+   *[other] { $count } ticked entries were not written: revoked, recorded or contradicted since the preview.
+}
 ui-hostkeys-rules-failed = Nothing was imported: the trust rules file cannot be used. { $detail }
 ui-hostkeys-keys-not-recorded = The keys were not recorded. The file could not be read: { $detail }
 ui-hostkeys-keys-not-recorded-rules = The keys were not recorded: the trust rules file cannot be used. { $detail }
@@ -2046,9 +2062,14 @@ ui-trust-rules-authorities-not-imported = { $count ->
    *[other] ~/.ssh/known_hosts names { $count } certificate authorities that were not imported. To review them, use "Import known_hosts" and pick that file.
 }
 ui-dialog-remove-authority-title = Stop trusting this authority?
-ui-dialog-remove-authority-body = It vouches for { $servers }. Fingerprint: { $fingerprint }. Heimdall will check each server's own key again, and ask you about those it does not know. Open sessions stay open.
 ui-dialog-remove-revocation-title = Stop refusing this key?
-ui-dialog-remove-revocation-body = It was marked as unsafe for { $servers }. Fingerprint: { $fingerprint }. A server using it can be trusted again, without a question if its key is still in your list.
+ui-dialog-remove-authority-body = Heimdall will check each server's own key again, and ask you about those it does not know. Open sessions stay open.
+ui-dialog-remove-authority-servers = It vouches for these servers:
+ui-dialog-remove-authority-still = Another rule still trusts this authority for { $servers }.
+ui-dialog-remove-revocation-body = A server using this key can be trusted again, without a question if its key is still in your list.
+ui-dialog-remove-revocation-servers = It was marked as unsafe for these servers:
+ui-dialog-remove-rule-every-server = This rule covers every server.
+ui-dialog-remove-fingerprint = Fingerprint: { $fingerprint }
 ui-dialog-remove-revocation-authority = The certificate authority with the same key will be trusted again.
 ui-dialog-remove-revocation-returns = If the line is still in ~/.ssh/known_hosts, this rule comes back at the next start: delete it there too.
 ui-dialog-forget-host-key-title = Remove trusted host key

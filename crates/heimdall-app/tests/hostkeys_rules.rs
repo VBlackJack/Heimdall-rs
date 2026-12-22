@@ -237,3 +237,27 @@ fn a_key_revoked_in_memory_after_the_preview_is_not_recorded() {
     app.update(Message::ConfirmDialog);
     assert_eq!(recorded(dir.path(), "web.lab"), 0);
 }
+
+#[test]
+fn what_was_ticked_and_not_written_is_counted() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = previewing(dir.path(), file());
+    import(&mut app, HostKeysMessage::ChooseRule(0));
+    // The authority and web.lab, of one key, revoked since the preview.
+    HostPolicy::beside(&dir.path().join("known_hosts"))
+        .add(RuleKind::Revoked, "gone.lab", &key("host-ed25519-other"))
+        .expect("revoked");
+    import(&mut app, HostKeysMessage::Import { authorities: 1 });
+    assert!(
+        matches!(
+            app.dialog,
+            Some(Dialog::HostKeysDone {
+                revoked: 1,
+                unwritten: 2,
+                ..
+            })
+        ),
+        "{:?}",
+        app.dialog
+    );
+}

@@ -3440,6 +3440,10 @@ pub enum Dialog {
         done: HostKeysOutcome,
         /// The trust rules added.
         rules: heimdall_ssh::RulesImported,
+        /// Keys of the file left out as revoked.
+        revoked: usize,
+        /// Ticked rules and keys that were not written.
+        unwritten: usize,
         /// Lines the file could not be read at.
         warnings: usize,
     },
@@ -3483,6 +3487,8 @@ pub enum Dialog {
         /// An authority of the rules has the revoked key: removing the revocation trusts it
         /// again.
         authority_returns: bool,
+        /// The patterns of the other rules that trust the authority removed.
+        still_trusted: Vec<String>,
     },
     /// All that is known of an SSH host key, as the C# "Trusted host key details".
     TrustedHostKeyDetails(Box<heimdall_ssh::KnownHostEntry>),

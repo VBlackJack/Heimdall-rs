@@ -153,6 +153,17 @@ pub fn preview(preview: &HostKeysPreview, room: f32) -> Element<'_, Message> {
             existing = existing,
             conflicts = conflicts
         )));
+        let revoked = preview
+            .rows
+            .iter()
+            .filter(|row| row.status == HostKeyStatus::Revoked)
+            .count();
+        if revoked > 0 {
+            content = content.push(crate::dialog_parts::note(fl!(
+                "ui-hostkeys-summary-revoked",
+                count = revoked
+            )));
+        }
     }
     let mut list = Column::new().spacing(spacing::SM);
     if let Some(rules) = rules_section(preview) {
@@ -302,6 +313,14 @@ fn rules_section(preview: &HostKeysPreview) -> Option<Element<'_, Message>> {
     for (index, row) in of(RuleKind::Revoked, RuleStatus::Unusable).take(REVOCATIONS_SHOWN) {
         section = section.push(rule_row(index, row));
     }
+    let unusable = of(RuleKind::Revoked, RuleStatus::Unusable).count();
+    if unusable > REVOCATIONS_SHOWN {
+        let more: usize = unusable - REVOCATIONS_SHOWN;
+        section = section.push(whole(
+            fl!("ui-hostkeys-rules-more-unusable", count = more),
+            font_size::BODY,
+        ));
+    }
     let existing = of(RuleKind::Revoked, RuleStatus::Existing).count();
     if existing > 0 {
         section = section.push(whole(
@@ -337,11 +356,16 @@ fn rule_row(index: usize, row: &RuleRow) -> Element<'_, Message> {
     let tick = checkbox(row.chosen)
         .style(styles::checkbox)
         .on_toggle_maybe(new.then_some(move |_| app(HostKeysMessage::ChooseRule(index))));
-    let mut block = column![
-        whole(heading, font_size::BODY),
-        whole(ascii_text(rule.key_type()), font_size::CAPTION),
-    ]
-    .spacing(spacing::XS);
+    let mut block = column![].spacing(spacing::XS);
+    // As the C#: what covers every server is said before anything else of the row.
+    if authority && new && is_broad(rule.patterns()) {
+        block = block.push(
+            whole(fl!("ui-hostkeys-rule-broad"), font_size::CAPTION).style(styles::error_text),
+        );
+    }
+    block = block
+        .push(whole(heading, font_size::BODY))
+        .push(whole(ascii_text(rule.key_type()), font_size::CAPTION));
     if let Some(fingerprint) = rule.fingerprint() {
         block = block.push(whole(fingerprint.to_owned(), font_size::CAPTION));
     }
@@ -354,11 +378,6 @@ fn rule_row(index: usize, row: &RuleRow) -> Element<'_, Message> {
             )
             .style(styles::warning_text),
         );
-        if is_broad(rule.patterns()) {
-            block = block.push(
-                whole(fl!("ui-hostkeys-rule-broad"), font_size::CAPTION).style(styles::error_text),
-            );
-        }
     }
     row![container(tick).width(TICK_WIDTH), block.width(Length::Fill)]
         .spacing(spacing::XS)
@@ -490,6 +509,8 @@ pub fn report_lines(dialog: &Dialog) -> Option<(String, Vec<String>)> {
             done,
             warnings,
             rules,
+            revoked,
+            unwritten,
         } => {
             let mut lines = vec![fl!(
                 "ui-hostkeys-done",
@@ -500,6 +521,13 @@ pub fn report_lines(dialog: &Dialog) -> Option<(String, Vec<String>)> {
             )];
             if *rules != RulesImported::default() {
                 lines.push(rules_added(*rules));
+            }
+            let (revoked, unwritten) = (*revoked, *unwritten);
+            if revoked > 0 {
+                lines.push(fl!("ui-hostkeys-done-revoked", count = revoked));
+            }
+            if unwritten > 0 {
+                lines.push(fl!("ui-hostkeys-done-unwritten", count = unwritten));
             }
             return Some((fl!("ui-hostkeys-title"), lines));
         }

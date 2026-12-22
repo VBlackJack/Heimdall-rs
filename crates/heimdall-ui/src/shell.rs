@@ -15879,7 +15879,10 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         Dialog::RemoveTrustRule {
             rule,
             authority_returns,
-        } => crate::trusted_keys_view::remove_rule_question(rule, *authority_returns),
+            still_trusted,
+        } => {
+            crate::trusted_keys_view::remove_rule_question(rule, *authority_returns, still_trusted)
+        }
         Dialog::ForgetTrustedServer { key, count } => {
             crate::trusted_keys_view::forget_server_question(key, *count)
         }

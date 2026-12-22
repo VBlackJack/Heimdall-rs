@@ -19,6 +19,7 @@
 //! rules first. A key that contradicts one trusted is shown and never written; a certification
 //! authority is never chosen unless a person ticks it.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use heimdall_ssh::known_hosts_import::{
@@ -299,6 +300,9 @@ impl App {
             .map(|row| row.candidate.clone())
             .collect();
         let mut done = known_hosts_import::import(&chosen, &self.known_hosts());
+        let unwritten = done
+            .as_ref()
+            .map_or(0, |done| unwritten(preview, added, done.imported));
         if let Ok(done) = &mut done {
             // What was not chosen is counted as the C# counts it.
             done.existing += preview
@@ -318,6 +322,12 @@ impl App {
             Ok(done) => Dialog::HostKeysDone {
                 done,
                 rules: added,
+                revoked: preview
+                    .rows
+                    .iter()
+                    .filter(|row| row.status == HostKeyStatus::Revoked)
+                    .count(),
+                unwritten,
                 warnings: preview
                     .diagnostics
                     .iter()
@@ -328,6 +338,33 @@ impl App {
             Err(error) => failed(&error, added),
         });
     }
+}
+
+/// How many ticked rules and keys of `preview` were not written: revoked, recorded or
+/// contradicted since it was shown. A line the file repeats is written once, and counted once.
+fn unwritten(preview: &HostKeysPreview, rules: RulesImported, keys: usize) -> usize {
+    let ticked_rules: HashSet<_> = preview
+        .rules
+        .iter()
+        .filter(|row| row.chosen)
+        .map(|row| {
+            let rule = &row.rule;
+            (rule.kind(), rule.patterns(), rule.fingerprint())
+        })
+        .collect();
+    let ticked_keys: HashSet<_> = preview
+        .rows
+        .iter()
+        .filter(|row| row.chosen)
+        .map(|row| {
+            let key = &row.candidate;
+            (key.host.as_str(), key.port, row.fingerprint.as_str())
+        })
+        .collect();
+    ticked_rules
+        .len()
+        .saturating_sub(rules.authorities + rules.revocations)
+        + ticked_keys.len().saturating_sub(keys)
 }
 
 /// What to say when the preview or the import failed: the trust rules named when they are

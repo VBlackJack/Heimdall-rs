@@ -19,13 +19,14 @@
 mod common;
 
 use heimdall_app::{
-    App, AppConfig, Dialog, HostKeysMessage, Message, SettingsMessage, SystemCredentials,
-    TrustedKeysMessage,
+    App, AppConfig, Dialog, HostKeysMessage, HostKeysOutcome, Message, SettingsMessage,
+    SystemCredentials, TrustedKeysMessage,
 };
-use heimdall_ssh::{AgentSource, RulesImported};
+use heimdall_ssh::{AgentSource, PolicyEntry, RuleKind, RulesImported};
 use heimdall_term::GridSize;
 use heimdall_ui::hostkeys_view::{preview, read_file, report_lines};
-use heimdall_ui::trusted_keys_view::servers_text;
+use heimdall_ui::shell::Message as Shown;
+use heimdall_ui::trusted_keys_view::{remove_rule_question, servers_text};
 use iced::{Settings, Size};
 
 #[test]
@@ -78,6 +79,16 @@ fn the_preview_warns_on_a_broad_authority_and_its_button_names_the_act() {
         Size::new(800.0, 600.0),
         preview(shown, 600.0),
     );
+    // The broad warning comes before the row's heading.
+    let broad = ui
+        .find("This covers every server you connect to. Whoever holds this key can pose as any of them.")
+        .expect("broad")
+        .bounds();
+    let heading = ui
+        .find("Certificate authority for *.corp,*")
+        .expect("heading")
+        .bounds();
+    assert!(broad.y < heading.y);
     for said in [
         "Certificate authority for *.corp,*",
         "This covers every server you connect to. Whoever holds this key can pose as any of them.",
@@ -133,10 +144,15 @@ fn unread_revocations_are_said_above_the_authorities_and_further_revocations_cou
 
     let authority = fixture("host-ed25519-other");
     let revoked = fixture("host-ed25519");
+    // `ssh-dss`, a key type never negotiated: unusable.
+    let dss = "ssh-dss AAAAB3NzaC1kc3M=";
     let text = (0..103).fold(
         format!("@cert-authority *.corp {authority}\n@revoked broken.lab\n"),
         |mut text, index| {
             let _ = writeln!(text, "@revoked h{index}.lab {revoked}");
+            if index < 102 {
+                let _ = writeln!(text, "@revoked d{index}.lab {dss}");
+            }
             text
         },
     );
@@ -172,6 +188,8 @@ fn unread_revocations_are_said_above_the_authorities_and_further_revocations_cou
     assert!(unread.y < heading.y);
     ui.find("and 3 more revoked keys, imported too")
         .expect("counted");
+    ui.find("and 2 more revoked keys that would never be used")
+        .expect("counted too");
 }
 
 #[tokio::test]
@@ -187,4 +205,53 @@ async fn a_picked_file_is_decoded_by_its_byte_order_mark() {
         std::fs::write(&path, bytes).expect("written");
         assert_eq!(read_file(&path).await.as_deref(), Ok(text));
     }
+}
+
+#[test]
+fn the_done_report_names_the_revoked_keys_and_what_was_not_written() {
+    let dialog = Dialog::HostKeysDone {
+        done: HostKeysOutcome::default(),
+        warnings: 0,
+        rules: RulesImported::default(),
+        revoked: 1,
+        unwritten: 2,
+    };
+    let (_, lines) = report_lines(&dialog).expect("a report");
+    assert_eq!(
+        lines[1..],
+        [
+            "1 key skipped (revoked)",
+            "2 ticked entries were not written: revoked, recorded or contradicted since the preview.",
+        ]
+    );
+}
+
+#[test]
+fn the_removal_question_warns_first_and_keeps_its_buttons_in_a_low_window() {
+    let rule = PolicyEntry {
+        kind: RuleKind::CertAuthority,
+        patterns: format!("{}*", "host.corp,".repeat(2000)),
+        algorithm: Some("ssh-ed25519".to_owned()),
+        fingerprint: "SHA256:abc".to_owned(),
+    };
+    let mut ui = common::simulator(
+        Settings::default(),
+        Size::new(800.0, 600.0),
+        remove_rule_question(&rule, false, &["*.lab".to_owned()]),
+    );
+    let broad = ui
+        .find("This rule covers every server.")
+        .expect("broad")
+        .bounds();
+    let still = ui
+        .find("Another rule still trusts this authority for *.lab.")
+        .expect("still trusted")
+        .bounds();
+    assert!(broad.y < still.y);
+    ui.find("It vouches for these servers:").expect("intro");
+    ui.click("Remove").expect("in the window");
+    assert!(
+        ui.into_messages()
+            .any(|message| matches!(message, Shown::App(Message::ConfirmDialog)))
+    );
 }

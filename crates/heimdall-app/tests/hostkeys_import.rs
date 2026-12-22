@@ -189,6 +189,8 @@ fn confirming_trusts_the_chosen_keys_and_says_what_it_did_as_the_csharp() {
             },
             warnings: 1,
             rules: heimdall_ssh::RulesImported::default(),
+            revoked: 0,
+            unwritten: 0,
         }),
         "the short line is a warning; the hashed host is information"
     );
