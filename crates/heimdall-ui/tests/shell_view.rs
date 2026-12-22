@@ -4382,6 +4382,7 @@ fn a_migration_says_how_many_scheduled_connections_it_carried_over() {
         certificates: None,
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
+        unlimited: 0,
         dropped: vec![("web".to_owned(), vec![Dropped::ScheduledTime])],
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -4418,6 +4419,7 @@ fn the_network_scanner_report_has_a_title_of_its_own() {
         preferences: None,
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
+        unlimited: 0,
         dropped: Vec::new(),
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -4450,6 +4452,7 @@ fn an_import_says_which_settings_it_left_out_of_which_profile() {
         certificates: None,
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
+        unlimited: 0,
         dropped: vec![(
             "desk".to_owned(),
             vec![Dropped::RdpPrinters, Dropped::RdpSmartCards],
@@ -4493,6 +4496,7 @@ fn an_import_counts_the_gateways_it_created_and_merged_as_the_csharp_summary() {
         },
         dropped: Vec::new(),
         actions: None,
+        unlimited: 0,
     }));
     let shell = Shell::with_app(core);
     let mut ui = simulator(&shell);
@@ -4532,6 +4536,7 @@ fn an_import_with_orphan_gateway_references_counts_them_and_says_what_to_do_as_t
         },
         dropped: Vec::new(),
         actions: None,
+        unlimited: 0,
     }));
     let shell = Shell::with_app(core);
     let mut ui = simulator(&shell);
@@ -6720,6 +6725,7 @@ fn a_migration_says_which_csharp_preferences_it_carried_over_and_offers_their_re
         certificates: None,
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
+        unlimited: 0,
         dropped: Vec::new(),
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -6777,6 +6783,7 @@ fn a_migration_says_how_many_csharp_certificates_it_carried_over_or_why_not() {
         certificates: Some(certificates),
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
+        unlimited: 0,
         dropped: Vec::new(),
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -7222,4 +7229,33 @@ fn the_connecting_card_tells_which_hop_waits_for_a_security_key_touch() {
         simulator(&shell).find(TOUCH_LINE).is_err(),
         "the touch is over"
     );
+}
+
+#[test]
+fn an_import_says_how_many_sessions_lost_their_agent_key_limit() {
+    for (unlimited, line) in [
+        (1, "1 session is no longer limited to one agent key."),
+        (2, "2 sessions are no longer limited to one agent key."),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut core = app(dir.path());
+        core.dialog = Some(Dialog::ImportDone(heimdall_app::ImportSummary {
+            merged: heimdall_core::store::MergeReport::default(),
+            skipped: Vec::new(),
+            warnings: Vec::new(),
+            stored_credentials: None,
+            dropped: Vec::new(),
+            host_keys: None,
+            scheduled: None,
+            settings_unreadable: None,
+            preferences: None,
+            certificates: None,
+            gateways: heimdall_core::import::gateways::Reconciliation::default(),
+            actions: None,
+            unlimited,
+        }));
+        let shell = Shell::with_app(core);
+        let mut ui = simulator(&shell);
+        ui.find(line).expect("said");
+    }
 }

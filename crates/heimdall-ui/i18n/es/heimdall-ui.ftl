@@ -521,6 +521,11 @@ ui-dialog-import-actions = { $imported ->
     [one] { $skipped } omitido
    *[other] { $skipped } omitidos
 }.
+ui-dialog-import-agent-key-unlimited =
+    { $count ->
+        [one] { $count } sesión ya no está limitada a una sola clave de agente.
+       *[other] { $count } sesiones ya no están limitadas a una sola clave de agente.
+    }
 ui-dialog-import-gateways = Pasarelas SSH: { $created ->
     [one] { $created } creada
    *[other] { $created } creadas
@@ -2067,7 +2072,7 @@ ui-error-too-many-auth-agent = { $count ->
    *[other] Demasiados fallos de autenticación: se ofrecieron y se rechazaron { $count } claves del agente SSH, cada una contando para el límite del servidor (MaxAuthTries). Dale a la sesión su propio archivo de clave, o aumenta MaxAuthTries en el servidor.
 }
 ui-error-too-many-auth-at-gateway = En una pasarela del camino: { $reason }
-ui-error-agent-key-not-loaded = La clave del agente SSH { $fingerprint } no está cargada en ningún agente. Esta sesión usa solo esa clave, así que no se probó ninguna otra clave del agente. Cárgala en el agente y vuelve a conectar.
+ui-error-agent-key-not-loaded = La clave del agente SSH { $fingerprint } no está cargada en ningún agente. Esta sesión usa solo esa clave, así que no se probó ninguna otra clave del agente. Cárgala en el agente o elige otra clave en los ajustes de la sesión o de la pasarela y vuelve a conectar.
 ui-error-agent-key-not-loaded-at-gateway = En una pasarela del camino: { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
@@ -4341,6 +4346,11 @@ ui-status-putty-key-file = El archivo de clave { $path } no existe o no se indic
 ui-status-putty-host-key = PuTTY no se abrió: { $reason }
 ui-status-putty-gateway = PuTTY no se abrió, no se alcanzó su puerta de enlace SSH: { $reason }
 ui-status-putty-forward = PuTTY no se abrió, no se pudo abrir ningún puerto local para su puerta de enlace SSH: { $reason }
+ui-status-putty-chosen-agent-key = No se abrió PuTTY: esta sesión usa una sola clave de agente elegida, y Heimdall no puede garantizar que PuTTY ofrezca solo esa. Ábrala en una pestaña o quite la clave elegida.
+ui-status-agent-key-refused = Sesión abierta sin la clave de agente SSH elegida: el servidor la rechazó y se usó otro método.
+ui-status-agent-key-not-signed = Sesión abierta sin la clave de agente SSH elegida: el agente no firmó con ella y se usó otro método.
+ui-status-agent-key-not-accepted = Sesión abierta sin la clave de agente SSH elegida: este servidor no acepta claves y se usó otro método.
+ui-status-agent-key-at-gateway = En la pasarela { $name }: { $reason }
 ui-status-putty-not-found = No se encontró PuTTY. Establece la ruta en Ajustes o instala PuTTY en una carpeta del PATH.
 ui-status-putty-not-started = PuTTY no se inició: { $reason }
 ui-status-x11-server-not-found = No se encontró ningún servidor X11. Instala VcXsrv o Xming para el reenvío X11.
@@ -7220,3 +7230,14 @@ ui-ssh-certificate-file-too-large = El archivo del certificado es demasiado gran
 ui-ssh-certificate-file-not-a-certificate = El archivo no es un certificado de usuario OpenSSH.
 ui-ssh-certificate-file-key-mismatch = El certificado es de otra clave distinta del archivo de clave.
 ui-error-auth-with-certificates = { $refused } { $certificates }
+
+ui-agent-key-label = Clave de agente
+ui-gateway-field-agent-key = Clave del agente SSH
+ui-agent-key-any = Cualquier clave (predeterminado)
+ui-agent-key-item = { $fingerprint } - { $kind } - { $comment }
+ui-agent-key-item-short = { $fingerprint } - { $kind }
+ui-agent-key-no-comment = (sin comentario)
+ui-agent-key-not-loaded = No cargada actualmente
+ui-agent-key-refresh = Actualizar
+ui-agent-key-hint = Es la única clave de agente que se ofrece al servidor. Si no está cargada en el agente, se rechaza la conexión.
+ui-agent-key-forwarding-warning = El reenvío de agente está activado: el host remoto aún puede usar todas las claves del agente, no solo la elegida.

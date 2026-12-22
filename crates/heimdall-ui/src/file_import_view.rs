@@ -166,6 +166,12 @@ pub fn with_sessions_reset(
     (title, lines)
 }
 
+/// How many sessions the import no longer limits to one agent key; `None` when none.
+#[must_use]
+pub(crate) fn unlimited_line(unlimited: usize) -> Option<String> {
+    (unlimited > 0).then(|| fl!("ui-dialog-import-agent-key-unlimited", count = unlimited))
+}
+
 /// What a file said as a whole, a line each.
 #[must_use]
 pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {

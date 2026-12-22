@@ -4116,6 +4116,7 @@ impl Shell {
             tunnel_problem: self.app.tunnel_problem(),
             share: self.app.share_info(),
             agent_chip: self.app.agent_chip(),
+            agent_keys: self.app.agent_keys(),
             certificate_chip: self.app.certificate_chip(),
             bulk_password: &self.bulk_password,
             passwords: self.password_store(),
@@ -5473,7 +5474,7 @@ impl Shell {
             effect @ (Effect::TestReachability { .. }
             | Effect::WakeOnLan(_)
             | Effect::TestAddress { .. }
-            | Effect::SurveyAgents(_)
+            | Effect::SurveyAgents(..)
             | Effect::InspectCertificate { .. }) => probe_task(effect),
             Effect::ListShareAddresses => Task::perform(
                 async {
@@ -11659,6 +11660,9 @@ fn import_report_titled<'a>(
     ok: iced::widget::Button<'a, Message>,
 ) -> Element<'a, Message> {
     let mut content = import_counts(summary);
+    if let Some(line) = crate::file_import_view::unlimited_line(summary.unlimited) {
+        content = content.push(text(line).style(styles::warning_text));
+    }
     // The file's gateways on a line of their own, as the C# summary says them, then what to
     // do about the references none resolves (`ProfileImportService.cs:446-476`).
     let gateways = summary.gateways;
@@ -11773,6 +11777,8 @@ struct Forms<'a> {
     share: Option<&'a heimdall_app::share::ShareInfo>,
     /// What the SSH agent chip knows.
     agent_chip: &'a heimdall_app::AgentChip,
+    /// The keys the agents held when last asked.
+    agent_keys: &'a [heimdall_ssh::AgentKey],
     /// What the certificate chip knows, and whether it is about the gateway dialog.
     certificate_chip: (&'a heimdall_app::certificate_notice::CertificateChip, bool),
     /// Whether a password typed now can be saved.
@@ -12407,10 +12413,16 @@ fn note_labels() -> heimdall_app::notes::NoteLabels {
 /// agents, for the form's chip.
 fn probe_task(effect: Effect) -> Task<Message> {
     match effect {
-        Effect::SurveyAgents(source) => Task::perform(
-            async move { heimdall_ssh::survey_agents(&source).await },
-            |found| Message::App(AppMessage::AgentsSurveyed(found)),
-        ),
+        // Asked once: the keys first, then the agents, which ends the question.
+        Effect::SurveyAgents(source, generation) => {
+            Task::future(async move { heimdall_ssh::probe_agents(&source).await }).then(
+                move |(found, keys)| {
+                    Task::done(Message::App(AppMessage::AgentKeysListed(generation, keys))).chain(
+                        Task::done(Message::App(AppMessage::AgentsSurveyed(generation, found))),
+                    )
+                },
+            )
+        }
         Effect::InspectCertificate {
             generation,
             key,
@@ -12764,6 +12776,7 @@ fn gateway_dialog<'a>(
             },
             forms,
         ))
+        .push(gateway_agent_key(draft, forms))
         .push(parent_gateway(draft, forms))
         .push(crate::proxy_form::card(
             &draft.proxy,
@@ -12797,6 +12810,46 @@ fn gateway_dialog<'a>(
             ),
         ]),
     )
+}
+
+/// The "Agent key" list of a form signing in with SSH, under `label`.
+fn agent_key_list<'a>(
+    label: iced::widget::Text<'a>,
+    chosen: Option<&'a str>,
+    forwarding: bool,
+    forms: &Forms<'a>,
+) -> Element<'a, Message> {
+    crate::agent_key_view::view(crate::agent_key_view::AgentKeyList {
+        label,
+        keys: forms.agent_keys,
+        chosen,
+        asking: *forms.agent_chip == heimdall_app::AgentChip::Surveying,
+        forwarding,
+    })
+}
+
+/// The gateway dialog's "Agent key" list. A gateway forwards no agent.
+fn gateway_agent_key<'a>(draft: &'a GatewayDraft, forms: &Forms<'a>) -> Element<'a, Message> {
+    agent_key_list(
+        dialog_parts::dialog_label(fl!("ui-gateway-field-agent-key")),
+        draft.agent_key.as_deref(),
+        false,
+        forms,
+    )
+}
+
+/// What an SSH profile form says of the SSH agents: the chip, then the "Agent key" list.
+fn agent_fields<'a>(draft: &'a ProfileDraft, forms: &Forms<'a>) -> Column<'a, Message> {
+    let mut fields = Column::new().spacing(spacing::MD);
+    if let Some(chip) = crate::agent_chip_view::view(forms.agent_chip) {
+        fields = fields.push(chip);
+    }
+    fields.push(agent_key_list(
+        dialog_parts::label(fl!("ui-agent-key-label")),
+        draft.agent_key.as_deref(),
+        draft.is_on(ProfileToggle::ForwardAgent),
+        forms,
+    ))
 }
 
 /// The height the gateway form may take in a window `room` high: what the window leaves once
@@ -13085,10 +13138,8 @@ fn credentials_section<'a>(draft: &'a ProfileDraft, forms: &Forms<'a>) -> Column
         {
             form = form.push(certificate_field(draft, forms));
         }
-        if matches!(draft.protocol, DraftProtocol::Ssh | DraftProtocol::Sftp)
-            && let Some(chip) = crate::agent_chip_view::view(forms.agent_chip)
-        {
-            form = form.push(chip);
+        if matches!(draft.protocol, DraftProtocol::Ssh | DraftProtocol::Sftp) {
+            form = form.push(agent_fields(draft, forms));
         }
         if draft.protocol.has_key_file() {
             form = form.push(passphrase_field(
@@ -13307,8 +13358,8 @@ fn rdp_sub_tabs<'a>(
 }
 
 /// What the options chosen in `draft` weaken, each said under them: the legacy algorithms,
-/// X11 forwarding, which lets the server's X clients reach this computer's display, and
-/// NLA turned off.
+/// X11 forwarding, which lets the server's X clients reach this computer's display, agent
+/// forwarding beside a chosen agent key, and NLA turned off.
 fn option_warnings(draft: &ProfileDraft) -> Vec<String> {
     let mut warnings = Vec::new();
     if matches!(draft.protocol, DraftProtocol::Ssh | DraftProtocol::Sftp)
@@ -13318,6 +13369,12 @@ fn option_warnings(draft: &ProfileDraft) -> Vec<String> {
     }
     if draft.warns_x11() {
         warnings.push(fl!("ui-profile-x11-warning"));
+    }
+    if draft.protocol == DraftProtocol::Ssh
+        && draft.is_on(ProfileToggle::ForwardAgent)
+        && draft.agent_key.is_some()
+    {
+        warnings.push(fl!("ui-agent-key-forwarding-warning"));
     }
     if draft.protocol == DraftProtocol::Rdp && !draft.is_on(ProfileToggle::Nla) {
         warnings.push(fl!("ui-profile-nla-off-hint"));

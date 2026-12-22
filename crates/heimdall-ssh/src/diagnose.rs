@@ -285,7 +285,7 @@ async fn gateway(
     };
     match result {
         Err(_) => Err(Outcome::Timeout),
-        Ok(Ok((handle, _routes))) => Ok(handle),
+        Ok(Ok(((handle, _routes), _))) => Ok(handle),
         Ok(Err(error)) => Err(outcome(&error, prompter.declined(), cancel.is_cancelled())),
     }
 }

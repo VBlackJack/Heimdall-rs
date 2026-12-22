@@ -24,6 +24,7 @@
 //! about a server's key or certificate exactly as a saved one does: the file cannot trust
 //! anything for the person who reads it.
 
+use std::collections::HashSet;
 use std::time::SystemTime;
 
 use heimdall_core::post_connect::{PostConnect, PostConnectStep};
@@ -199,7 +200,7 @@ impl App {
         let origin = SharedOrigin::of(&session, source_path);
         let source_id = session.source_id.clone();
         let shared_id = session.id.clone();
-        let (profile, purpose) = opened(session);
+        let (profile, purpose) = opened(session, &self.taken_ids());
         // Whatever its protocol, the credential provider never gets its display name.
         if let Some(id) = shared_profile_id(&profile) {
             self.note_shared_open(id.clone());
@@ -332,27 +333,27 @@ pub(super) fn shared_profile_id(profile: &TabProfile) -> Option<&ProfileId> {
 
 /// What a shared session opens, under an identifier of this run so that nothing saved
 /// answers to it.
-fn opened(session: SharedSession) -> (TabProfile, Purpose) {
+fn opened(session: SharedSession, taken: &HashSet<ProfileId>) -> (TabProfile, Purpose) {
     match session.target {
         SharedTarget::Ssh(mut profile) => {
-            profile.id = transient_id();
+            profile.id = transient_id(taken);
             (TabProfile::Ssh(profile), Purpose::Shell)
         }
         // Its files, as the C# SFTP connection type opens them.
         SharedTarget::Sftp(mut profile) => {
-            profile.id = transient_id();
+            profile.id = transient_id(taken);
             (TabProfile::Ssh(profile), Purpose::Files)
         }
         SharedTarget::Rdp(mut profile) => {
-            profile.id = transient_id();
+            profile.id = transient_id(taken);
             (TabProfile::Rdp(profile), Purpose::Rdp)
         }
         SharedTarget::Telnet(mut profile) => {
-            profile.id = transient_id();
+            profile.id = transient_id(taken);
             (TabProfile::Telnet(profile), Purpose::Shell)
         }
         SharedTarget::Vnc(mut profile) => {
-            profile.id = transient_id();
+            profile.id = transient_id(taken);
             (TabProfile::Vnc(profile), Purpose::Vnc)
         }
     }

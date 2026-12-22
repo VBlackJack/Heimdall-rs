@@ -521,6 +521,11 @@ ui-dialog-import-actions = { $imported ->
     [one] { $skipped } ignoré
    *[other] { $skipped } ignorés
 }.
+ui-dialog-import-agent-key-unlimited =
+    { $count ->
+        [one] { $count } session n'est plus limitée à une seule clé d'agent.
+       *[other] { $count } sessions ne sont plus limitées à une seule clé d'agent.
+    }
 ui-dialog-import-gateways = Passerelles SSH : { $created ->
     [one] { $created } créée
    *[other] { $created } créées
@@ -2073,7 +2078,7 @@ ui-error-too-many-auth-agent = { $count ->
    *[other] Trop d'échecs d'authentification : { $count } clés d'agent SSH ont été présentées et refusées, chacune comptant dans la limite du serveur (MaxAuthTries). Donnez à la session son propre fichier de clé, ou augmentez MaxAuthTries sur le serveur.
 }
 ui-error-too-many-auth-at-gateway = Sur une passerelle du chemin : { $reason }
-ui-error-agent-key-not-loaded = La clé d'agent SSH { $fingerprint } n'est chargée dans aucun agent. Cette session n'utilise que cette clé : aucune autre clé d'agent n'a été essayée. Chargez-la dans l'agent, puis reconnectez-vous.
+ui-error-agent-key-not-loaded = La clé d'agent SSH { $fingerprint } n'est chargée dans aucun agent. Cette session n'utilise que cette clé : aucune autre clé d'agent n'a été essayée. Chargez-la dans l'agent, ou choisissez une autre clé dans les paramètres de la session ou de la passerelle, puis reconnectez-vous.
 ui-error-agent-key-not-loaded-at-gateway = Sur une passerelle du chemin : { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
@@ -4350,6 +4355,11 @@ ui-status-putty-key-file = Le fichier de clé { $path } est introuvable ou n'est
 ui-status-putty-host-key = PuTTY n'a pas été ouvert : { $reason }
 ui-status-putty-gateway = PuTTY n'a pas été ouvert, sa passerelle SSH n'a pas été atteinte : { $reason }
 ui-status-putty-forward = PuTTY n'a pas été ouvert, aucun port local n'a pu être ouvert pour sa passerelle SSH : { $reason }
+ui-status-putty-chosen-agent-key = PuTTY n'a pas été ouvert : cette session utilise une seule clé d'agent, et Heimdall ne peut pas garantir que PuTTY ne propose que celle-ci. Ouvrez-la dans un onglet, ou retirez le choix de clé.
+ui-status-agent-key-refused = Connexion ouverte sans la clé d'agent SSH choisie : le serveur l'a refusée, et une autre méthode a été utilisée.
+ui-status-agent-key-not-signed = Connexion ouverte sans la clé d'agent SSH choisie : l'agent n'a pas signé avec elle, et une autre méthode a été utilisée.
+ui-status-agent-key-not-accepted = Connexion ouverte sans la clé d'agent SSH choisie : ce serveur n'accepte pas les clés, et une autre méthode a été utilisée.
+ui-status-agent-key-at-gateway = Sur la passerelle { $name } : { $reason }
 ui-status-putty-not-found = PuTTY introuvable. Configurez le chemin dans les paramètres ou installez PuTTY dans un dossier du PATH.
 ui-status-putty-not-started = PuTTY n'a pas démarré : { $reason }
 ui-status-x11-server-not-found = Aucun serveur X11 trouvé. Installez VcXsrv ou Xming pour le transfert X11.
@@ -7234,3 +7244,14 @@ ui-ssh-certificate-file-too-large = Le fichier de certificat est trop volumineux
 ui-ssh-certificate-file-not-a-certificate = Ce fichier n'est pas un certificat utilisateur OpenSSH.
 ui-ssh-certificate-file-key-mismatch = Le certificat est pour une autre clé que le fichier de clé.
 ui-error-auth-with-certificates = { $refused } { $certificates }
+
+ui-agent-key-label = Clé d'agent
+ui-gateway-field-agent-key = Clé d'agent SSH
+ui-agent-key-any = N'importe quelle clé (par défaut)
+ui-agent-key-item = { $fingerprint } - { $kind } - { $comment }
+ui-agent-key-item-short = { $fingerprint } - { $kind }
+ui-agent-key-no-comment = (sans commentaire)
+ui-agent-key-not-loaded = Non chargée actuellement
+ui-agent-key-refresh = Actualiser
+ui-agent-key-hint = C'est la seule clé d'agent proposée au serveur. Si elle n'est pas chargée dans l'agent, la connexion est refusée.
+ui-agent-key-forwarding-warning = Le transfert d'agent est activé : l'hôte distant peut quand même utiliser toutes les clés de l'agent, pas seulement celle choisie.

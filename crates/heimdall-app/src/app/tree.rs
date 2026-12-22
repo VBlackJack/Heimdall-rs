@@ -639,6 +639,10 @@ impl App {
             }
             // What it says of its server comes along, as the C# copy carries it.
             store.set_metadata(&copy, source.metadata.clone());
+            // And the agent key it is limited to, as the C# copy carries its fingerprint.
+            if let Some(key) = store.agent_key(id).map(str::to_owned) {
+                store.set_agent_key(&copy, Some(key));
+            }
         });
         if let Err(error) = result {
             self.dialog = Some(Dialog::save_failed(&error));

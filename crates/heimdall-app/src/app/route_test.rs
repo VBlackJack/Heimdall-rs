@@ -143,6 +143,7 @@ impl App {
             .to_gateway(id.clone())
             .and_then(|gateway| self.without_loop(gateway));
         let target = draft.target();
+        let chosen = draft.agent_key.clone();
         let route = checked
             .as_ref()
             .ok()
@@ -178,10 +179,10 @@ impl App {
             &gateway,
             &draft.proxy,
         );
-        // The gateway under test is no part of the route its parents make: its own chosen
-        // key, when it is saved with one, limits its hop as it will limit a connection.
-        if let Some(key) = self.store.agent_key(&id) {
-            options.agent_keys.insert(id, key.to_owned());
+        // The gateway under test is no part of the route its parents make: the key chosen in
+        // the dialog limits its hop, as it will limit a connection once saved.
+        if let Some(key) = chosen {
+            options.agent_keys.insert(id, key);
         }
         let run = self.next_route_test;
         self.next_route_test += 1;

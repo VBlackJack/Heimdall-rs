@@ -663,3 +663,84 @@ fn a_file_that_reuses_an_id_inherits_no_remote_forward_approval() {
         "the forward itself is imported"
     );
 }
+
+#[test]
+fn a_heimdall_session_never_takes_a_saved_gateway_s_identifier_whatever_its_case() {
+    use heimdall_core::profile::SshGateway;
+    use heimdall_core::store::ProfileStore;
+
+    const KEY: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+    let dir = tempfile::tempdir().expect("dir");
+    let profiles_file = dir.path().join("profiles.toml");
+    let gateway = ProfileId::new("Theirs");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge_gateways([SshGateway {
+        certificate_path: None,
+        id: gateway.clone(),
+        name: "Edge".to_owned(),
+        host: "edge.lab".to_owned(),
+        port: 22,
+        username: Some("ops".to_owned()),
+        key_path: None,
+        parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
+    assert!(store.set_agent_key(&gateway, Some(KEY.to_owned())));
+    store.save().expect("save");
+
+    let mut app = app(dir.path());
+    read(
+        &mut app,
+        &document(&[server("theirs", "Front", "front.lab", "SSH")]),
+    );
+    message(&mut app, ProfileImportMessage::ChooseAll(true));
+    app.update(Message::ConfirmDialog);
+
+    let kept = saved(dir.path());
+    assert_eq!(kept.ssh_profiles().len(), 1, "imported all the same");
+    assert!(
+        !kept.ssh_profiles()[0]
+            .id
+            .as_str()
+            .eq_ignore_ascii_case(gateway.as_str())
+    );
+    assert_eq!(
+        kept.agent_key(&gateway),
+        Some(KEY),
+        "the gateway keeps its key"
+    );
+}
+
+#[test]
+fn replacing_a_session_limited_to_one_agent_key_is_counted() {
+    const KEY: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+    let dir = tempfile::tempdir().expect("dir");
+    seed(
+        dir.path(),
+        &[
+            server("a1", "Web", "web.lab", "SSH"),
+            server("b1", "Db", "db.lab", "SSH"),
+        ],
+        |store| {
+            for id in ["a1", "b1"] {
+                assert!(store.set_agent_key(&ProfileId::new(id), Some(KEY.to_owned())));
+            }
+        },
+    );
+    let mut app = app(dir.path());
+    read(
+        &mut app,
+        &document(&[server("a1", "Web", "new-web.lab", "SSH")]),
+    );
+    message(
+        &mut app,
+        ProfileImportMessage::Conflict(0, Conflict::Replace),
+    );
+    app.update(Message::ConfirmDialog);
+
+    assert_eq!(
+        done(&app).unlimited,
+        1,
+        "the one replaced, not the one left"
+    );
+}

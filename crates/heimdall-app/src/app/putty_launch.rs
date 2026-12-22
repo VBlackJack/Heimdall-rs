@@ -103,6 +103,11 @@ impl App {
     /// Checks `profile` as the C# does before launching, then probes its server's host key:
     /// directly, or through its gateway.
     pub(super) fn probe_for_putty(&mut self, profile: SshProfile) -> Vec<Effect> {
+        // As the C#: PuTTY cannot be held to one agent key. A malformed value refuses too.
+        if self.store.agent_key(&profile.id).is_some() {
+            self.tell(Notice::PuttyRefused(PuttyRefusal::ChosenAgentKey));
+            return Vec::new();
+        }
         if let Err(refusal) = putty::check(&profile) {
             log::warn!("{} is not opened in PuTTY: {refusal:?}", profile.id);
             self.tell(Notice::PuttyRefused(refusal));
@@ -339,6 +344,11 @@ impl App {
         probe: HostKeyProbe,
     ) -> Vec<Effect> {
         match probe {
+            // A key chosen while the probe ran refuses as one chosen before it.
+            HostKeyProbe::Trusted(_) if self.store.agent_key(&profile.id).is_some() => {
+                self.tell(Notice::PuttyRefused(PuttyRefusal::ChosenAgentKey));
+                Vec::new()
+            }
             HostKeyProbe::Trusted(host_key) => {
                 let state = LaunchState::default();
                 self.putty_probes
