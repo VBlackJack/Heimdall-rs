@@ -26,6 +26,7 @@ use heimdall_app::{App, AppConfig, SystemCredentials};
 use heimdall_core::settings::Language;
 use heimdall_ssh::{AgentSource, KnownHosts, PublicKey};
 use heimdall_term::GridSize;
+use heimdall_ui::floating_view::MIN_WINDOW_SIZE;
 use heimdall_ui::settings_rows::SettingsSection;
 use heimdall_ui::shell::{Message, Shell};
 use heimdall_ui::terminal_view::FONTS;
@@ -190,22 +191,26 @@ fn every_button_of_the_trusted_tables_holds_its_text_and_stays_inside_its_table(
                 }
             }
         }
-        // The fingerprint of a certificate is one long word: broken inside its cell.
+        // The fingerprint of a certificate is one long word: broken inside its cell, in the
+        // smallest window the application takes too.
         let _ = shell.update(Message::SettingsSection(SettingsSection::RdpCertificates));
         let natural = common::all_bounds(&mut simulator(&shell, WIDE_WINDOW), PIN_SHOWN)[0].width;
-        let mut ui = simulator(&shell, WINDOW);
         let subject = match language {
             Language::French => "Sujet",
             Language::Spanish => "Sujeto",
             _ => "Subject",
         };
-        let next = ui.find(subject).expect("the next column").bounds();
-        let fingerprint = common::all_bounds(&mut ui, PIN_SHOWN)[0];
-        let lines = (fingerprint.height / LINE).round();
-        assert!(
-            fingerprint.x + fingerprint.width <= next.x
-                && fingerprint.width * lines >= natural - 1.0,
-            "{language:?}: {fingerprint:?} on {lines} lines for {natural}, next column {next:?}"
-        );
+        for size in [WINDOW, MIN_WINDOW_SIZE] {
+            let mut ui = simulator(&shell, size);
+            let next = ui.find(subject).expect("the next column").bounds();
+            let fingerprint = common::all_bounds(&mut ui, PIN_SHOWN)[0];
+            let lines = (fingerprint.height / LINE).round();
+            assert!(
+                fingerprint.x + fingerprint.width <= next.x
+                    && fingerprint.width * lines >= natural - 1.0,
+                "{language:?} {size:?}: {fingerprint:?} on {lines} lines for {natural}, \
+                 next column {next:?}"
+            );
+        }
     }
 }
