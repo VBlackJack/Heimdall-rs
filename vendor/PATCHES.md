@@ -264,3 +264,22 @@ answer in `DriveBackend::answer`, and run the gates.
 Checked: `git diff --no-index` against the published package shows only `src/pdu/efs.rs`
 (39 lines added, 2 removed); builds for `x86_64-unknown-linux-gnu` and
 `x86_64-pc-windows-gnu`.
+
+## two-face 0.4.5 and 0.5.2: acknowledgements
+
+Not a crate and not a patch: the texts of the licences of the syntax definitions and themes
+that `two-face` embeds in the executable, kept here so that the release archives carry them.
+Both versions are linked, 0.4.5 through iced's highlighter and 0.5.2 by the application.
+
+- `two-face/acknowledgements-0.4.5.md`: two-face 0.4.5,
+  `https://github.com/CosmicHorrorDev/two-face`, tag `v0.4.5`.
+- `two-face/acknowledgements-0.5.2.md`: two-face 0.5.2+bat-0.26.1,
+  `https://codeberg.org/CosmicHarper/two-face`, tag `v0.5.2+bat-0.26.1`.
+
+Both are rebuilt from the crate's own data: `generated/acknowledgements_full.bin` of the
+published crate, written as Markdown the way its `Acknowledgements::to_md` does. They are
+not byte copies of `generated/acknowledgements_full.md` in the repositories above: the
+data holds no entry of a licence the crate marks as asking no acknowledgement (Sublime,
+Unlicense, WTFPL). Line ends are LF, as everywhere in this repository.
+
+Update both, and the version in their names, when `two-face` changes in `Cargo.lock`.
