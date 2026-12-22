@@ -362,14 +362,20 @@ impl App {
         gateways::reconcile_avoiding(report, existing, &saved, &mut || self.fresh_id())
     }
 
-    /// The saved SSH sessions limited to one agent key.
-    fn limited_sessions(&self) -> Vec<ProfileId> {
-        self.store
+    /// The saved SSH sessions limited to one agent key, each key kept: the import may
+    /// remove a session whose tab is still open.
+    fn limited_sessions(&mut self) -> Vec<ProfileId> {
+        let limited: Vec<ProfileId> = self
+            .store
             .ssh_profiles()
             .iter()
             .map(|profile| profile.id.clone())
             .filter(|id| self.store.agent_key(id).is_some())
-            .collect()
+            .collect();
+        for id in &limited {
+            self.keep_agent_key(id);
+        }
+        limited
     }
 
     /// Merges `report` into the store, saved before it is kept, its gateways reconciled with
