@@ -388,6 +388,28 @@ async fn the_lock_screen_offers_windows_hello_and_it_unlocks_the_workspace() {
 }
 
 #[tokio::test]
+async fn windows_hello_at_the_lock_screen_shows_what_was_kept_aside() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let fake = Fake::available();
+    let mut app = open_vault_in(dir.path(), &system, &fake).await;
+    hello(&mut app, &fake, VaultHelloMessage::Enable).await;
+
+    app.update(Message::LockVault);
+    app.update(Message::ExportFinished(
+        heimdall_app::ExportOutcome::Failed("access denied".to_owned()),
+    ));
+    assert!(hello_offered(&app), "the lock screen: {:?}", app.dialog);
+    hello(&mut app, &fake, VaultHelloMessage::Unlock).await;
+    assert!(!app.is_locked());
+    assert!(
+        matches!(app.dialog, Some(Dialog::ExportFailed { .. })),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[tokio::test]
 async fn without_an_enrolment_nothing_is_offered_and_unlock_does_nothing() {
     let dir = tempfile::tempdir().expect("dir");
     let system = SystemCredentials::memory();

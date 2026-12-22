@@ -384,7 +384,11 @@ async fn with_a_master_password_passwords_go_to_the_vault_which_must_be_open() {
     );
     assert_eq!(first_answer(&mut app, "a.lab").as_deref(), Some(PASSWORD));
 
-    app.update(Message::LockVault);
+    // The vault closed without the lock screen, which takes every dialog: started again, the
+    // start's unlock left aside.
+    drop(app);
+    let mut app = self::app(dir.path(), "a.lab", &system);
+    app.dialog = None;
     assert!(!app.can_save_passwords());
     assert!(
         !editor_says_saved(&mut app),
