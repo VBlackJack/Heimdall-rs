@@ -39,6 +39,7 @@ use heimdall_ssh::{ConnectError, ConnectOptions, PublicKey, fingerprint, trusted
 use tokio_util::sync::CancellationToken;
 
 use crate::error::UiError;
+use crate::launch_state::LaunchState;
 use crate::x11_server::{self, X11Outcome, X11Settings};
 
 /// `PuTTY`'s program, looked for in the folders of `PATH` when no path is chosen.
@@ -102,6 +103,9 @@ pub enum HostKeyProbe {
         fingerprint: String,
         /// The key, recorded if the user accepts it.
         key: Arc<PublicKey>,
+        /// Why no host certificate was trusted, when a certification authority is named
+        /// for the server.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// The key changed, or the server could not be reached: why.
     Failed(UiError),
@@ -280,13 +284,34 @@ pub fn command(program: &Path, launch: &PuttyLaunch, x11: bool) -> Command {
 }
 
 /// Starts `PuTTY` for `launch`: the X server counted on first when X11 is forwarded, then
-/// the program started; a thread waits for it to end, which the log says.
+/// the program started; a thread waits for it to end, which the log says. `None`, and
+/// nothing started, when the launch was given up in `state` before the program started, the
+/// wait for the X server included.
 ///
 /// # Errors
 ///
 /// [`PuttyRefusal`] when `PuTTY` was not started.
-pub fn launch(launch: &PuttyLaunch) -> Result<PuttyStarted, PuttyRefusal> {
-    let (mut command, x11, target) = prepare(launch)?;
+pub fn launch(
+    launch: &PuttyLaunch,
+    state: &LaunchState,
+) -> Option<Result<PuttyStarted, PuttyRefusal>> {
+    start_if_wanted(prepare(launch), state, spawn_watched)
+}
+
+/// `start` on what was `prepared`, the start claimed only now: preparing may wait for an X
+/// server, and a launch given up meanwhile starts nothing and says nothing.
+fn start_if_wanted<P, T>(
+    prepared: Result<P, PuttyRefusal>,
+    state: &LaunchState,
+    start: impl FnOnce(P) -> Result<T, PuttyRefusal>,
+) -> Option<Result<T, PuttyRefusal>> {
+    state.start().then(|| prepared.and_then(start))
+}
+
+/// Starts what [`prepare`] made, a thread waiting for its end.
+fn spawn_watched(
+    (mut command, x11, target): (Command, Option<X11Outcome>, String),
+) -> Result<PuttyStarted, PuttyRefusal> {
     let mut child = command
         .spawn()
         .map_err(|error| PuttyRefusal::NotStarted(error.to_string()))?;
@@ -299,13 +324,21 @@ pub fn launch(launch: &PuttyLaunch) -> Result<PuttyStarted, PuttyRefusal> {
 }
 
 /// Starts `PuTTY` for `launch` as [`launch`] does, its end handed back to wait for: a task
-/// waits on it, nothing polls. Called within a tokio runtime.
+/// waits on it, nothing polls. Called within a tokio runtime. `None`, and nothing started,
+/// when the launch was given up in `state` before the program started, the wait for the X
+/// server included.
 ///
 /// # Errors
 ///
 /// [`PuttyRefusal`] when `PuTTY` was not started.
-pub fn start(launch: &PuttyLaunch) -> Result<Running, PuttyRefusal> {
-    let (command, x11, target) = prepare(launch)?;
+pub fn start(launch: &PuttyLaunch, state: &LaunchState) -> Option<Result<Running, PuttyRefusal>> {
+    start_if_wanted(prepare(launch), state, spawn_awaited)
+}
+
+/// Starts what [`prepare`] made, its end handed back to wait for.
+fn spawn_awaited(
+    (command, x11, target): (Command, Option<X11Outcome>, String),
+) -> Result<Running, PuttyRefusal> {
     let mut child = tokio::process::Command::from(command)
         .spawn()
         .map_err(|error| PuttyRefusal::NotStarted(error.to_string()))?;
@@ -347,10 +380,31 @@ fn prepare(launch: &PuttyLaunch) -> Result<(Command, Option<X11Outcome>, String)
     Ok((command(&program, launch, forwarded), x11, target))
 }
 
+/// One probe of a host key before a launch, so that only the launch still wanted starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PuttyProbeId(u64);
+
+impl PuttyProbeId {
+    /// The first probe.
+    pub(crate) const fn first() -> Self {
+        Self(0)
+    }
+
+    /// The probe after this one.
+    pub(crate) const fn next(self) -> Self {
+        Self(self.0 + 1)
+    }
+}
+
 /// Probes `profile`'s server for its host key, checked against the application's own
-/// `known_hosts`, with `options`; nobody signs in.
-pub async fn probe_host_key(profile: SshProfile, options: ConnectOptions) -> HostKeyProbe {
-    let probed = trusted_host_key(&profile, &options, &CancellationToken::new()).await;
+/// `known_hosts`, with `options`; nobody signs in. `cancel` ends it, the wait for the
+/// startup merge of the revocations included.
+pub async fn probe_host_key(
+    profile: SshProfile,
+    options: ConnectOptions,
+    cancel: CancellationToken,
+) -> HostKeyProbe {
+    let probed = trusted_host_key(&profile, &options, &cancel).await;
     host_key_probe(&profile, probed)
 }
 
@@ -363,7 +417,10 @@ pub(crate) fn host_key_probe(
     match probed {
         Ok(key) => HostKeyProbe::Trusted(fingerprint(&key)),
         Err(ConnectError::UnknownHostKey {
-            host, port, key, ..
+            host,
+            port,
+            key,
+            certificate,
         }) => {
             let fingerprint = fingerprint(&key);
             log::info!("{target} presented an unknown host key {fingerprint}");
@@ -372,6 +429,7 @@ pub(crate) fn host_key_probe(
                 port,
                 fingerprint,
                 key: Arc::from(key),
+                certificate,
             }
         }
         Err(error) => {
@@ -662,5 +720,18 @@ mod tests {
             None,
             "a relative path chosen is not taken"
         );
+    }
+
+    #[test]
+    fn a_launch_given_up_while_it_was_prepared_starts_nothing() {
+        let state = LaunchState::default();
+        // What happens while the X server is waited for.
+        assert!(state.give_up());
+        let done = start_if_wanted(Ok(()), &state, |()| -> Result<(), PuttyRefusal> {
+            panic!("nothing starts")
+        });
+        assert!(done.is_none(), "{done:?}");
+        let done = start_if_wanted(Ok(1), &LaunchState::default(), Ok);
+        assert_eq!(done, Some(Ok(1)));
     }
 }

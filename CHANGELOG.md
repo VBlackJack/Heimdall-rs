@@ -14,6 +14,12 @@ meant for users is published separately.
 Heimdall-rs is a rewrite of the C# Heimdall in Rust, for Windows and Linux, published so its
 work can be followed. It is not usable yet and no official release is published.
 
+- SSH certificate authorities and revoked keys: "Import known_hosts" offers the file's
+  `@cert-authority` and `@revoked` lines. No authority is ticked, each says what trusting it
+  does, and Enter imports nothing while one is; an authority or key revoked for any server
+  cannot be chosen.
+  The Trusted keys page lists the rules and removes them after a question.
+
 - Core: server profiles in `profiles.toml`, imported from the C# Heimdall, their secrets in
   the encrypted vault (`sealvault`) or the system's credential store, with the settings,
   folder layout and defaults mirrored from the C#.
@@ -28,6 +34,37 @@ work can be followed. It is not usable yet and no official release is published.
   The profile form and the gateway dialog edit the path and show a chip saying what the
   certificate is worth; a certificate about to expire or not offered is told after a
   connection, and with the principals it does not name after a refused sign-in.
+- OpenSSH config import: `LocalForward`, `DynamicForward` and `RemoteForward` of a `Host` block
+  are carried onto the imported profile, as the C# importer does (every valid `-L`, duplicates once, the
+  first `-D` and the first `-R` to a loopback port); what cannot be kept is reported with its
+  line, and an imported remote forward still asks for consent at its first connection.
+- OpenSSH config import: each host gets every section that applies to it, as OpenSSH reads the
+  file: its own block, the `Host` lines whose patterns match it (`*`, `?`, `!`, with their
+  case), `Host *` and the lines before the first `Host`, the first value of each setting kept,
+  `LocalForward` added up. `User`, `Port`, `IdentityFile`, `ProxyJump` and the forwards of
+  `Host *` or a wildcard block are no longer lost, and jump hosts are read the same way. A
+  host whose jump host has a `HostName` that cannot be expanded is left out rather than
+  imported to be dialled directly. The own `ProxyJump` of the first jump host is chained
+  before it, as OpenSSH opens it, up to the five gateways a chain takes. A `LocalForward`
+  bind address that is not loopback is reported: Heimdall listens on loopback only.
+- OpenSSH config import: a host whose route cannot be imported (`ProxyCommand`, a `ProxyJump`
+  with a token or bad syntax, a cycle, more than five gateways, or one of these on the first
+  jump host) is listed unticked,
+  marked **Route not imported: would connect directly**, and **Import all** leaves it. The C#
+  ticks it.
+- OpenSSH config import: a `LocalForward` or `DynamicForward` of a `Host *` or wildcard block is
+  said once with the number of hosts that will listen, and a file with an excessive number of
+  hosts, patterns, forwards or chained jumps is refused.
+- OpenSSH config import: a byte order mark no longer spreads the first block to every host,
+  the names on `Host` and `Include` lines are split and unquoted as OpenSSH splits them, a
+  jump host written `ssh://[user@]host[:port]` or in brackets is read, and an `Include` with
+  `%` or `${...}` is reported instead of being silently missed.
+- OpenSSH config import: a host is also listed unticked when part of its route may be hidden
+  from the import (a `Match` block, an `Include` not followed, `CanonicalizeHostname`),
+  marked **Route may be incomplete: check your file**.
+- OpenSSH config import: the `CertificateFile` of a jump host, not given to its gateway, is
+  reported, `LocalForward *:port` is accepted on loopback, and a dropped `RemoteForward` bind address or an unexpanded token in
+  `IdentityFile` is reported.
 - SSH security keys (FIDO/U2F): a key held on a security key signs in through an SSH agent,
   with a fourth agent key offered when the first security key lies beyond the third. An agent
   that does not sign ends the attempt with a message after 60 s for a security key's touch (the
@@ -56,7 +93,22 @@ work can be followed. It is not usable yet and no official release is published.
   that file the lines an earlier export wrote for them. A `@revoked` line may hold a host
   certificate: the key it certifies is the one revoked, as in OpenSSH; a `@cert-authority`
   line holding a certificate is not valid. The route test says when the rules file is at
-  fault. The screens that manage the rules follow.
+  fault.
+- SSH host certificates, startup (L2): at every start, whatever the import's setting says, the
+  `@revoked` lines of `~/.ssh/known_hosts` are copied into `known_hosts.policy`; the file's own
+  text is kept byte for byte and only the new lines are appended, a revocation already held is
+  not written again, and `@cert-authority` lines are counted and never trusted. Every SSH
+  connection, key probe and route test waits for that copy to end; after three seconds the
+  connecting card says so, a PuTTY or Remote Desktop launch asked meanwhile says it at once,
+  and such a launch is given up when a new launch replaces it, when its session is saved from
+  the form or deleted (the status bar then says it was not opened), with the vault lock and at
+  the exit. A copy that hangs does not keep the process alive. The plain-key import skips the
+  keys the same file revokes. Revocations stay enforced in the run even when the rules file
+  cannot be written, and the `@revoked` lines are read as OpenSSH reads their pattern lists and
+  RSA and WebAuthn signature names. One startup notice says what was not saved or not applied, with the
+  first line numbers, or that the rules file is unusable and connections are refused, that
+  the user's file exists and cannot be read, or that the home folder is not known. The unknown-key question and the host key errors
+  now say why no host certificate was trusted (English, French, Spanish).
 - SFTP: a Files tab, local and remote panes, transfers and edits.
 - Copy output, secrets masked (Ctrl+Shift+M, the tab menu): the session text is masked by
   rule, reviewed in a preview and copied only on Copy. Best effort: the preview has to be read
@@ -97,6 +149,13 @@ work can be followed. It is not usable yet and no official release is published.
   reachability; split panes, floating windows, tab drag; macros with expect steps; scheduled
   connections; session logs and transcripts; screenshot; quick connect (Ctrl+K); HTTP file
   share.
+- Session tree: the menu of its empty area offers "Sort top-level folders A to Z" where a
+  folder at the top was placed by hand; sessions and deeper levels are left alone, and Undo
+  puts the order back.
+- Tab strip: the tab list button is 32 wide and as high as the tabs, as the C#'s; the button
+  showing the sidebar takes the same size beside them, by choice.
+- Session tree: a folder sorted, or moved up or down, takes the tree's cursor and is scrolled
+  into view, as the C#.
 - Appearance: 17 themes with accent colours, terminal colour schemes and font choice, high
   contrast, reduced motion.
 - Localisation: English, French and Spanish, every string a Fluent key.

@@ -440,8 +440,20 @@ ui-error-timeout = El servidor no respondió a tiempo.
 ui-error-hostkey-changed = La clave del servidor no es la registrada. Alguien podría estar interceptando la conexión. Registrada: { $recorded }. Presentada: { $offered }. Si el cambio es esperado, olvide este servidor: su nueva clave se le preguntará entonces.
 ui-error-hostkey-algorithm = El servidor ya no ofrece el tipo de clave registrado ({ $recorded }).
 ui-error-pinned-certificate-invalid = El certificado de confianza para { $target } ya no es válido: conexión rechazada. { $issue } Válido hasta: { $until }. Clave: { $fingerprint }. Si el servidor tiene un certificado nuevo, olvide este servidor: entonces se le preguntará por su certificado.
-ui-error-host-certificate = El servidor presentó un certificado de host; los certificados aún no están soportados.
+ui-hostcert-reason = Certificado de host no aprobado: { $reason }.
+ui-hostcert-reason-not-presented = se ha designado una autoridad para este servidor, pero presentó una clave y no un certificado
+ui-hostcert-reason-unknown-authority = su certificado no está firmado por una autoridad designada para este servidor
+ui-hostcert-reason-not-host = su certificado no es un certificado de host
+ui-hostcert-reason-critical-options = su certificado lleva opciones críticas
+ui-hostcert-reason-weak-signature = su certificado está firmado con un algoritmo débil o desconocido
+ui-hostcert-reason-bad-signature = la firma de su certificado no se verifica
+ui-hostcert-reason-not-yet-valid = su certificado todavía no es válido
+ui-hostcert-reason-expired = su certificado ha caducado
+ui-hostcert-reason-no-principals = su certificado no nombra a ningún principal
+ui-hostcert-reason-principal-mismatch = su certificado no nombra a este servidor
+ui-hostcert-reason-key-not-offered = la clave que lleva su certificado es de un tipo que no se ofreció
 ui-error-known-hosts = No se pudo usar el archivo de hosts conocidos: { $detail }
+ui-error-trust-rules = No se pudo usar el archivo de reglas de confianza: { $detail }. Si una línea no es válida, corríjala. Apartar el archivo quita también todas las autoridades y todas las claves revocadas que contiene.
 ui-error-key-unreadable = No se pudo leer el archivo de clave { $path }.
 ui-error-key-unknown-format = El archivo { $path } no es una clave privada en un formato soportado.
 ui-error-key-needs-passphrase = La clave { $path } está cifrada y no se dio ninguna frase de contraseña.
@@ -764,6 +776,8 @@ ui-tree-copy-username = Copiar usuario
 ui-tree-copy-address = Copiar dirección
 ui-tree-copy-ssh-command = Copiar comando SSH
 ui-tree-delete = Eliminar
+ui-tree-menu-move-up = Subir
+ui-tree-menu-move-down = Bajar
 ui-tree-add-session = Añadir sesión
 ui-tree-add-tool = Añadir herramienta
 ui-tree-tool-open = Abrir en una pestaña
@@ -804,6 +818,8 @@ ui-openssh-column-port = Puerto
 ui-openssh-column-user = Usuario
 ui-openssh-column-key = IdentityFile
 ui-openssh-column-chain = Cadena de pasarelas
+ui-openssh-route-lost = Ruta no importada: conexión directa
+ui-openssh-route-hidden = La ruta puede estar incompleta: compruebe su archivo
 ui-openssh-column-status = Estado
 ui-openssh-status-new = Nuevo
 ui-openssh-status-duplicate = Duplicado
@@ -812,6 +828,7 @@ ui-openssh-diagnostics = Diagnóstico ({ $count })
 ui-openssh-diag-line = Línea { $line }: { $said }
 ui-openssh-diag-match = Bloque Match no leído
 ui-openssh-diag-include = Directiva Include no seguida: { $value }
+ui-openssh-diag-quote = Línea no leída, una comilla no está cerrada: { $value }
 ui-openssh-diag-include-refused = Include rechazado (fuera de las carpetas permitidas, ruta de red, enlace, archivo de otro usuario o modificable por otros, o límite alcanzado): { $value }
 ui-openssh-diag-include-nomatch = Ningún archivo coincide con el Include: { $value }
 ui-openssh-diag-file-line = { $file }, línea { $line }: { $said }
@@ -824,9 +841,31 @@ ui-openssh-diag-mixed = ProxyJump y ProxyCommand combinados; usa solo ProxyJump 
 ui-openssh-diag-jump-token = ProxyJump con tokens de OpenSSH (%h/%p/%r) no es compatible: { $value }
 ui-openssh-diag-cycle = Se detectó un ciclo de ProxyJump en la cadena del host { $value }
 ui-openssh-diag-syntax = Sintaxis de ProxyJump no reconocida: { $value }
+ui-openssh-diag-jump-long = La cadena ProxyJump tiene más pasarelas de las que admite Heimdall-rs; ruta no importada: { $value }
 ui-openssh-diag-tilde = El ~ de IdentityFile se expandió a la carpeta personal: { $value }
+ui-openssh-diag-identity-token = La ruta de clave conserva un token de OpenSSH que Heimdall no expande (como %d o %u); revise la ruta importada: { $value }
+ui-openssh-diag-jump-certificate = El certificado de un host de salto no se importa: indíquelo en su pasarela SSH.
 ui-openssh-diag-fallback = Falta HostName; se usará el alias en su lugar: { $value }
 ui-openssh-diag-host-token = HostName usa un token de OpenSSH que Heimdall no puede expandir (solo se admite %h); host omitido: { $value }
+ui-openssh-diag-host-long = HostName es demasiado largo una vez expandido; host omitido: { $value }
+ui-openssh-diag-rforward-not-imported = RemoteForward no importado (los reenvíos remotos de Heimdall siempre apuntan a un puerto de bucle local; no se admiten otros hosts, sockets ni reenvíos dinámicos): { $value }
+ui-openssh-diag-rforward-extra = RemoteForward adicional omitido (Heimdall conserva un solo reenvío remoto por host): { $value }
+ui-openssh-diag-rforward-bind = Dirección de escucha de RemoteForward omitida (el servidor decide dónde escucha): { $value }
+ui-openssh-diag-rforward-consent = RemoteForward importado; se le preguntará antes de abrirlo, en la primera conexión ({ $value })
+ui-openssh-diag-lforward-not-imported = LocalForward no importado (el valor no es un puerto de escucha y un destino válidos): { $value }
+ui-openssh-diag-lforward-bind = Dirección de escucha de LocalForward omitida (Heimdall siempre escucha en la dirección de bucle local): { $value }
+ui-openssh-diag-dforward-not-imported = DynamicForward no importado (el valor no tiene un puerto válido): { $value }
+ui-openssh-diag-dforward-bind = Dirección de escucha de DynamicForward omitida (Heimdall siempre escucha en la dirección de bucle local): { $value }
+ui-openssh-diag-dforward-extra = DynamicForward adicional omitido (Heimdall conserva un solo puerto SOCKS por host): { $value }
+ui-openssh-diag-shared-forward = { $value } se aplica a { $count ->
+    [one] { $count } host
+   *[other] { $count } hosts
+}: cada una de sus sesiones abre esta escucha
+ui-openssh-diag-too-large = Este archivo supera un límite de la importación (líneas, nombres o su longitud, hosts, patrones, redirecciones o cadenas de pasarelas): no se importa nada de él
+ui-openssh-diag-more = { $count ->
+    [one] { $count } nota más no se muestra
+   *[other] { $count } notas más no se muestran
+}
 ui-openssh-diag-certificate-dropped = CertificateFile no es una ruta absoluta o usa un token de OpenSSH; certificado no importado: { $value }
 ui-openssh-import-button = Importar
 ui-openssh-done = { $imported ->
@@ -985,12 +1024,12 @@ ui-hostkeys-column-notes = Notas
 ui-hostkeys-status-new = Nuevo
 ui-hostkeys-status-existing = Ya es de confianza
 ui-hostkeys-status-conflict = Conflicto
+ui-hostkeys-status-revoked = Revocada
 ui-hostkeys-note-existing = La misma huella ya es de confianza
 ui-hostkeys-note-conflict-store = Conflicto con la huella que ya es de confianza
 ui-hostkeys-note-conflict-file = Varias huellas distintas para este host en el archivo de origen
+ui-hostkeys-note-revoked = Esta clave está revocada: no se importa
 ui-hostkeys-diag-hashed = La entrada de known_hosts con hash no es compatible (línea { $line }).
-ui-hostkeys-diag-cert-authority = El marcador @cert-authority no es compatible (línea { $line }).
-ui-hostkeys-diag-revoked = El marcador @revoked no es compatible (línea { $line }).
 ui-hostkeys-diag-pattern = Patrón de host no compatible en la línea { $line }: { $value }
 ui-hostkeys-diag-key-type = Tipo de clave no compatible en la línea { $line }: { $value }
 ui-hostkeys-diag-malformed = Línea { $line } mal formada: { $value }
@@ -1017,6 +1056,62 @@ ui-hostkeys-done = { $imported ->
 ui-hostkeys-empty = No se encontraron entradas utilizables en el archivo known_hosts seleccionado.
 ui-hostkeys-unreadable = No se pudo leer el archivo: { $detail }
 ui-hostkeys-too-large = El archivo es demasiado grande para importar ({ $size } bytes).
+ui-hostkeys-undecodable = su marca de orden de bytes no coincide con su contenido
+ui-hostkeys-choose-all = Importar todas las claves nuevas
+ui-hostkeys-rules-title = Reglas de confianza del archivo
+ui-hostkeys-rules-intro = Una autoridad de certificación es una clave que avala servidores: Heimdall acepta los servidores que firmó sin preguntarle. Ninguna está marcada. Las claves revocadas están marcadas: Heimdall las rechaza.
+ui-hostkeys-rules-too-many = Este archivo tiene más de { $max } reglas de confianza: no se ofrece ninguna.
+ui-hostkeys-rules-unread-revoked = { $count ->
+    [one] No se pudo leer { $count } línea @revoked de este archivo: lo que revoca no se rechaza.
+   *[other] No se pudieron leer { $count } líneas @revoked de este archivo: lo que revocan no se rechaza.
+}
+ui-hostkeys-rules-unread-authorities = { $count ->
+    [one] No se pudo leer { $count } línea @cert-authority de este archivo y no se ofrece.
+   *[other] No se pudieron leer { $count } líneas @cert-authority de este archivo y no se ofrecen.
+}
+ui-hostkeys-rules-more-revoked = { $count ->
+    [one] y { $count } clave revocada más, también importada
+   *[other] y { $count } claves revocadas más, también importadas
+}
+ui-hostkeys-rules-existing = { $count ->
+    [one] { $count } clave revocada ya está en sus reglas.
+   *[other] { $count } claves revocadas ya están en sus reglas.
+}
+ui-hostkeys-rule-existing = Ya está en sus reglas
+ui-hostkeys-rule-revoked = Revocada: no se puede confiar en ella
+ui-hostkeys-rule-key-type = El tipo de clave { $kind } no es compatible: nunca se usaría
+ui-hostkeys-rule-small-key = Esta clave RSA tiene menos de 1024 bits: nunca se usaría
+ui-hostkeys-rule-warning = Si marca esto, Heimdall aceptará cualquier servidor indicado aquí que esta clave haya firmado, aunque la clave propia del servidor haya cambiado. Compare la huella con la que le dio su administrador. Servidores indicados: { $servers }.
+ui-hostkeys-rule-broad = Esto abarca todos los servidores a los que se conecta. Quien tenga esta clave puede hacerse pasar por cualquiera de ellos.
+ui-hostkeys-import-and-trust = { $count ->
+    [one] Importar y confiar en { $count } autoridad
+   *[other] Importar y confiar en { $count } autoridades
+}
+ui-hostkeys-done-rules = Reglas de confianza añadidas: autoridades de certificación { $authorities }, claves revocadas { $revocations }.
+ui-hostkeys-summary-revoked = { $count ->
+    [one] { $count } revocada: no se importa
+   *[other] { $count } revocadas: no se importan
+}
+ui-hostkeys-rules-more-unusable = { $count ->
+    [one] y { $count } clave revocada más que nunca se usaría
+   *[other] y { $count } claves revocadas más que nunca se usarían
+}
+ui-hostkeys-done-revoked = { $count ->
+    [one] { $count } clave omitida (revocada)
+   *[other] { $count } claves omitidas (revocadas)
+}
+ui-hostkeys-done-unwritten = { $count ->
+    [one] No se escribió { $count } elemento marcado: revocado, registrado o contradicho desde la vista previa.
+   *[other] No se escribieron { $count } elementos marcados: revocados, registrados o contradichos desde la vista previa.
+}
+ui-hostkeys-rules-failed = No se importó nada: el archivo de reglas de confianza no se puede usar. { $detail }. Si una línea no es válida, corríjala. Apartar el archivo quita también todas las autoridades y todas las claves revocadas que contiene.
+ui-hostkeys-keys-not-recorded = Las claves no se registraron. No se pudo leer el archivo: { $detail }
+ui-hostkeys-keys-not-recorded-rules = Las claves no se registraron: el archivo de reglas de confianza no se puede usar. { $detail }
+ui-hostkeys-keys-not-saved = Las claves no se registraron: { $detail }
+ui-hostkeys-keys-partly-recorded = { $count ->
+    [one] Se registró { $count } clave antes del fallo, las demás no: { $detail }
+   *[other] Se registraron { $count } claves antes del fallo, las demás no: { $detail }
+}
 ui-trusted-host-keys-import = Importar known_hosts
 ui-tree-add-tooltip = Añadir sesión
 ui-tree-more-tooltip = Más acciones
@@ -1451,6 +1546,7 @@ ui-session-reconnecting-cancel = Cancelar
 ui-folder-connect-all = Conectar todo ({ $count })
 ui-folder-new = Nueva carpeta
 ui-folder-sort = Ordenar de la A a la Z
+ui-folder-sort-top-level = Ordenar las carpetas de primer nivel de la A a la Z
 ui-folder-rename = Renombrar
 ui-folder-move-to = Mover a
 ui-folder-move-top = Nivel superior
@@ -1816,6 +1912,34 @@ ui-trusted-vnc-certificates-hint = Certificados aceptados para un servidor VNC q
 ui-trusted-vnc-certificates-empty-title = No hay certificados VNC de confianza
 ui-trusted-vnc-certificates-empty-body = Aquí se listan los certificados que aceptas al conectar a un servidor VNC sobre TLS, y pueden revocarse desde aquí.
 ui-trusted-keys-unreadable = No se pudieron leer todas las claves de confianza: { $detail }
+ui-trust-rules-title = Autoridades de certificación y claves revocadas
+ui-trust-rules-hint = Una autoridad avala servidores, así no se le pregunta por cada uno. Una clave revocada se rechaza para los servidores indicados.
+ui-trust-rules-authority = Autoridad de certificación para { $servers }
+ui-trust-rules-revoked = Clave revocada para { $servers }
+ui-trust-rules-every-server = todos los servidores (*)
+ui-trust-rules-hidden-server = un servidor, cuyo nombre está oculto en el archivo
+ui-trust-rules-authority-also-revoked = Su clave también está revocada: no se confía en ella para los servidores que esa revocación indica.
+ui-trust-rules-more = { $count ->
+    [one] { $count } clave revocada más
+   *[other] { $count } claves revocadas más
+}
+ui-trust-rules-empty-title = No hay ninguna autoridad de confianza ni ninguna clave revocada
+ui-trust-rules-empty-body = La mayoría de las personas no necesita ninguna: si su empresa firma las claves de sus servidores, importe el archivo known_hosts que le entregó, el que contiene una línea que empieza por @cert-authority.
+ui-trust-rules-authorities-not-imported = { $count ->
+    [one] ~/.ssh/known_hosts nombra { $count } autoridad de certificación que no se importó. Para revisarla, use "Importar known_hosts" y elija ese archivo.
+   *[other] ~/.ssh/known_hosts nombra { $count } autoridades de certificación que no se importaron. Para revisarlas, use "Importar known_hosts" y elija ese archivo.
+}
+ui-dialog-remove-authority-title = ¿Dejar de confiar en esta autoridad?
+ui-dialog-remove-revocation-title = ¿Dejar de rechazar esta clave?
+ui-dialog-remove-authority-body = Heimdall volverá a comprobar la clave propia de cada servidor y le preguntará por los que no conozca. Las sesiones abiertas siguen abiertas.
+ui-dialog-remove-authority-servers = Avala estos servidores:
+ui-dialog-remove-authority-still = Otra regla sigue confiando en esta autoridad para { $servers }.
+ui-dialog-remove-revocation-body = Se podrá volver a confiar en un servidor que use esta clave, sin preguntar si su clave sigue en su lista.
+ui-dialog-remove-revocation-servers = Estaba marcada como no segura para estos servidores:
+ui-dialog-remove-rule-every-server = Esta regla abarca todos los servidores.
+ui-dialog-remove-fingerprint = Huella: { $fingerprint }
+ui-dialog-remove-revocation-authority = Se volverá a confiar en la autoridad de certificación que tiene la misma clave.
+ui-dialog-remove-revocation-returns = Si la línea sigue en ~/.ssh/known_hosts, esta regla volverá en el próximo inicio: bórrela allí también.
 ui-dialog-forget-host-key-title = Quitar clave de host de confianza
 ui-dialog-forget-host-key-body = ¿Quitar la clave de host de confianza de { $server }?
 ui-dialog-forget-host-key-fingerprint = Huella: { $fingerprint }
@@ -2282,6 +2406,16 @@ ui-status-known-hosts-export-skipped = { $count ->
    *[other] { $count } entradas omitidas (sin clave pública capturada; vuelve a conectar para habilitar la exportación).
 }
 ui-status-known-hosts-export-failed = Falló la exportación de known_hosts: { $detail }
+ui-startup-reading-known-hosts = Aún se está leyendo ~/.ssh/known_hosts. Las conexiones SSH comienzan cuando termina.
+ui-status-revocations-lines = { $count ->
+        [one] No se pudo leer { $count } línea @revoked de { $path }, que no se aplica: línea { $lines }.
+       *[other] No se pudieron leer { $count } líneas @revoked de { $path }, que no se aplican, entre ellas las líneas { $lines }.
+    }
+ui-status-revocations-source-unreadable = { $path } existe pero no se puede leer, por lo que sus revocaciones solo se aplican tal como se leyeron la última vez, si es que llegaron a leerse.
+ui-status-revocations-home-unknown = No se conoce la carpeta personal: ~/.ssh/known_hosts no se leyó en este inicio, así que una revocación nueva que contenga no se aplica.
+ui-status-revocations-not-saved = Las revocaciones de su known_hosts de OpenSSH se respetan en esta sesión, pero no se pudieron guardar: { $detail }
+ui-status-revocations-not-merged = No se pudieron aplicar las revocaciones de su known_hosts de OpenSSH, por lo que puede que no se respeten en esta sesión: { $detail }
+ui-status-revocations-policy-unusable = El archivo de reglas de confianza no se puede usar, por lo que no se establece ninguna conexión SSH hasta que se repare: { $detail }. Si una línea no es válida, corríjala. Apartar el archivo quita también todas las autoridades y todas las claves revocadas que contiene.
 ui-status-known-hosts-export-no-home = Falló la exportación de known_hosts: no se conoce la carpeta personal.
 ui-tree-favorite-add = Añadir a favoritos
 ui-tree-favorite-remove = Quitar de favoritos
@@ -2370,6 +2504,10 @@ ui-settings-show-properties-panel = Mostrar el panel de propiedades
 ui-settings-show-properties-panel-hint = Acopla bajo el árbol un panel con los detalles de la sesión seleccionada. También en el menú de filtro del árbol y con Ctrl+Mayús+B.
 ui-settings-show-gateway-badge = Mostrar insignia de pasarela
 ui-settings-show-gateway-badge-hint = Muestra en cada fila de sesión la pasarela por la que pasa. También en el menú de filtro del árbol.
+ui-settings-compact-session-tree = Árbol de sesiones compacto
+ui-settings-compact-session-tree-hint = Filas más juntas en el árbol de sesiones, para que quepan más sesiones en pantalla. Desactivado de forma predeterminada.
+ui-settings-click-shows-open-tab = Un clic en una sesión abierta muestra su pestaña
+ui-settings-click-shows-open-tab-hint = Un solo clic en una sesión que ya tiene una pestaña abierta trae esa pestaña al frente. El doble clic e Intro siguen abriendo una pestaña nueva. Desactivado de forma predeterminada.
 ui-settings-prevent-sleep = Evitar la suspensión del sistema durante sesiones activas
 ui-settings-prevent-sleep-hint = Evita que Windows se suspenda mientras haya una sesión conectada; la pantalla puede seguir apagándose o bloqueándose.
 ui-settings-max-sessions = Avisar a partir de este número de sesiones abiertas
@@ -4304,6 +4442,8 @@ ui-tree-undo = Deshacer
 ui-status-reordered-one = Se movió { $name } dentro de { $folder }
 ui-status-reordered = Se movieron { $count } sesiones dentro de { $folder }
 ui-status-folder-sorted = Se ordenó { $folder } de la A a la Z
+ui-status-top-level-sorted = Carpetas de primer nivel ordenadas de la A a la Z
+ui-status-top-level-sort-failed = No se pudieron ordenar las carpetas de primer nivel.
 ui-status-undo-conflict = No se puede deshacer: las sesiones o carpetas afectadas han cambiado desde esta acción.
 ui-tree-no-folder-zone = Suelta aquí para sacarlo de su carpeta
 ui-tree-no-folder-zone-tooltip = Suelta una sesión o una carpeta aquí para sacarla de su carpeta.
@@ -6466,6 +6606,8 @@ ui-tree-copy-username-disabled = Esta sesión no tiene un nombre de usuario guar
 ui-tree-folder-count-filtered = { $shown }/{ $total }
 ## The keys said at the right of a menu's entries, as the C# InputGestureText.
 ui-menu-keys-rename = F2
+ui-menu-keys-move-up = Alt+Flecha arriba
+ui-menu-keys-move-down = Alt+Flecha abajo
 ui-menu-keys-edit = Ctrl+E
 ui-menu-keys-delete = Supr
 ui-menu-keys-fullscreen = F11
@@ -6607,6 +6749,46 @@ ui-tab-folder-named = { $name } ({ $path })
 ui-tab-folder-chip-open = Pestañas de la carpeta { $folder }, expandidas
 ui-tab-folder-chip-folded = Pestañas de la carpeta { $folder }, contraídas
 ui-tab-folder-chip-lone = Pestañas de la carpeta { $folder }, expandidas; son las únicas pestañas abiertas, no se pueden contraer
+ui-tab-menu-groups-own-row = Mostrar las carpetas en su propia fila
+ui-tab-group-tools = Herramientas
+ui-tab-menu-collapse-tools = Contraer las pestañas de herramientas
+ui-tab-menu-expand-tools = Expandir las pestañas de herramientas
+ui-tab-menu-close-tools = Cerrar las pestañas de herramientas
+ui-tab-tools-chip-open = Pestañas de herramientas, expandidas
+ui-tab-tools-chip-folded = Pestañas de herramientas, contraídas
+ui-tab-tools-chip-lone = Pestañas de herramientas, expandidas; son las únicas pestañas abiertas, no se pueden contraer
+ui-tab-group-header-shown = { $count ->
+    [one] Carpeta { $folder }, { $count } pestaña, visible
+   *[other] Carpeta { $folder }, { $count } pestañas, visibles
+}
+ui-tab-group-header-hidden = { $count ->
+    [one] Carpeta { $folder }, { $count } pestaña, oculta; seleccionar para mostrarla
+   *[other] Carpeta { $folder }, { $count } pestañas, ocultas; seleccionar para mostrarlas
+}
+ui-tab-group-header-hidden-failed = { $count ->
+    [one] Carpeta { $folder }, { $count } pestaña, oculta; ha fallado, seleccionar para mostrarla
+   *[other] Carpeta { $folder }, { $count } pestañas, ocultas; al menos una pestaña ha fallado, seleccionar para mostrarlas
+}
+ui-tab-group-header-hidden-disconnected = { $count ->
+    [one] Carpeta { $folder }, { $count } pestaña, oculta; está desconectada, seleccionar para mostrarla
+   *[other] Carpeta { $folder }, { $count } pestañas, ocultas; al menos una pestaña está desconectada, seleccionar para mostrarlas
+}
+ui-tab-tools-header-shown = { $count ->
+    [one] Pestañas de herramientas, { $count } pestaña, visible
+   *[other] Pestañas de herramientas, { $count } pestañas, visibles
+}
+ui-tab-tools-header-hidden = { $count ->
+    [one] Pestañas de herramientas, { $count } pestaña, oculta; seleccionar para mostrarla
+   *[other] Pestañas de herramientas, { $count } pestañas, ocultas; seleccionar para mostrarlas
+}
+ui-tab-tools-header-hidden-failed = { $count ->
+    [one] Pestañas de herramientas, { $count } pestaña, oculta; ha fallado, seleccionar para mostrarla
+   *[other] Pestañas de herramientas, { $count } pestañas, ocultas; al menos una pestaña ha fallado, seleccionar para mostrarlas
+}
+ui-tab-tools-header-hidden-disconnected = { $count ->
+    [one] Pestañas de herramientas, { $count } pestaña, oculta; está desconectada, seleccionar para mostrarla
+   *[other] Pestañas de herramientas, { $count } pestañas, ocultas; al menos una pestaña está desconectada, seleccionar para mostrarlas
+}
 ui-tab-list-tooltip = Todas las pestañas abiertas
 ui-tab-list-entry = { $name } - { $state }
 

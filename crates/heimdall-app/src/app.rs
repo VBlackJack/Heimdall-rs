@@ -206,7 +206,7 @@ pub use folders::{NO_FOLDER, TreeRow};
 pub use gateway_overview::{
     GatewayEntry, GatewayOverview, GatewaysMessage, MissingGateway, RoutedSession,
 };
-pub use hostkeys_import::{HostKeyRow, HostKeysMessage, HostKeysOutcome, HostKeysPreview};
+pub use hostkeys_import::{HostKeyRow, HostKeysMessage, HostKeysOutcome, HostKeysPreview, RuleRow};
 pub use idle_lock::{IDLE_POLL, should_auto_lock};
 pub use legacy_migration::{LegacyMigrationDone, LegacyMigrationMessage};
 pub use local_tab::{ElevatedPane, ElevatedState, LocalConfirmation};
@@ -251,7 +251,10 @@ pub use share::{ShareMessage, ShareStatus};
 pub use status::{
     ANNOUNCEMENTS_KEPT, Announced, Announcement, Notice, SessionState, SessionStatus,
 };
-pub use tab_menu::{TabFolderLabel, TabGroup, TabMenuMessage, folder_label};
+pub use tab_menu::{
+    TabFolderLabel, TabGroup, TabGroupAttention, TabGroupHeader, TabGroupKey, TabMenuMessage,
+    folder_label,
+};
 pub use tool_entry::{ToolEntryEdit, ToolEntryForm};
 pub use tools::ToolsMessage;
 pub use tree::{GatewayBadge, ProfileCopy, ProfileKind, ProfileSummary, search_folded};
@@ -267,6 +270,10 @@ pub use vault::{
     VaultProblem, VaultStatus, VaultTicket, master_password_problem, open_vault,
 };
 pub use vault_hello::{VaultHelloCard, VaultHelloMessage, VaultHelloStatus};
+
+/// How long the startup merge of the user's revocations runs before the connections waiting
+/// for it say so.
+pub const STARTUP_SLOW_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// History lines scrolled per wheel notch when the wheel scrolls locally.
 pub const WHEEL_LINES: i32 = 3;
@@ -434,11 +441,17 @@ pub enum Message {
     },
     /// The host key of an SSH profile to open in `PuTTY` was probed.
     PuttyHostKey {
+        /// The probe answering, from [`Effect::ProbePuttyHostKey`]; one no longer wanted
+        /// launches nothing.
+        id: crate::putty::PuttyProbeId,
         /// The profile, as it was to open.
         profile: Box<SshProfile>,
         /// What the probe found.
         probe: crate::putty::HostKeyProbe,
     },
+    /// Give up the launches of this profile in `PuTTY` or Remote Desktop Connection that
+    /// have not started their program yet.
+    CancelExternalLaunch(ProfileId),
     /// `PuTTY` was started for an SSH profile, or why not.
     PuttyLaunched {
         /// The profile's name.
@@ -818,6 +831,14 @@ pub enum Message {
         /// Down, rather than up.
         down: bool,
     },
+    /// A folder moved one place up, or down, among its siblings, as the C# "Move up" and
+    /// "Move down" of a folder.
+    NudgeFolder {
+        /// The folder's path.
+        path: String,
+        /// Down, rather than up.
+        down: bool,
+    },
     /// A session of the restore dialog ticked or not; every one for `None`, its
     /// "Select all".
     RestoreChoose {
@@ -1017,6 +1038,10 @@ pub enum Message {
     /// Windows Hello answered [`Effect::VerifyWindowsHello`]: the sessions waiting open, or
     /// why they do not.
     WindowsHello(Result<(), crate::windows_hello::HelloRefusal>),
+    /// [`STARTUP_SLOW_AFTER`] passed since the startup merge was started.
+    StartupMergeSlow,
+    /// The startup merge of [`Effect::MergeRevocations`] ended: what it has to tell.
+    RevocationsMerged(Box<crate::known_hosts_sync::MergeReport>),
     /// The Credential Guard check of [`Effect::CheckCredentialGuard`] answered: the embedded
     /// RDP sessions waiting open, or are refused.
     CredentialGuard(crate::credential_guard::Status),
@@ -1095,6 +1120,7 @@ impl fmt::Debug for Message {
             }
             Self::MstscRoute { id, .. } => write!(f, "MstscRoute({})", id.value()),
             Self::PuttyHostKey { profile, .. } => write!(f, "PuttyHostKey({})", profile.id),
+            Self::CancelExternalLaunch(id) => write!(f, "CancelExternalLaunch({id})"),
             Self::PuttyLaunched { result, .. } => {
                 write!(f, "PuttyLaunched({})", result.is_ok())
             }
@@ -1252,6 +1278,7 @@ impl fmt::Debug for Message {
             Self::DropFolder { onto, .. } => write!(f, "DropFolder({onto:?})"),
             Self::UndoMove => f.write_str("UndoMove"),
             Self::NudgeProfile { id, down } => write!(f, "NudgeProfile({}, {down})", id.as_str()),
+            Self::NudgeFolder { path, down } => write!(f, "NudgeFolder({path}, {down})"),
             Self::RestoreChoose { index, chosen } => {
                 write!(f, "RestoreChoose({index:?}, {chosen})")
             }
@@ -1324,6 +1351,10 @@ impl fmt::Debug for Message {
                 )
             }
             Self::WindowsHello(answer) => write!(f, "WindowsHello({answer:?})"),
+            Self::StartupMergeSlow => f.write_str("StartupMergeSlow"),
+            Self::RevocationsMerged(report) => {
+                write!(f, "RevocationsMerged({})", report.is_quiet())
+            }
             Self::CredentialGuard(status) => write!(f, "CredentialGuard({status:?})"),
             Self::LegacyMigration(LegacyMigrationMessage::Found(offer)) => {
                 write!(f, "LegacyMigration(Found({}))", offer.is_some())
@@ -1621,6 +1652,19 @@ pub enum Effect {
         /// Heimdall-rs's own.
         store: PathBuf,
     },
+    /// Copy the `@revoked` lines of the user's OpenSSH `known_hosts` into the trust rules
+    /// beside Heimdall-rs's own, off the UI thread, with
+    /// [`crate::known_hosts_sync::merge_revocations`]; answered with
+    /// [`Message::RevocationsMerged`]. SSH connections wait for it: `release` opens them
+    /// once it ended, and also if it never ran or panicked, when it is dropped.
+    MergeRevocations {
+        /// The user's OpenSSH `known_hosts`.
+        source: PathBuf,
+        /// Heimdall-rs's own.
+        store: PathBuf,
+        /// Opens the gate the connections wait at.
+        release: heimdall_ssh::GateRelease,
+    },
     /// Look for the legacy PowerShell Heimdall walking up from this folder, the program's,
     /// off the UI thread, with [`crate::rdpmanager::detect`]; answered with
     /// [`LegacyMigrationMessage::Found`].
@@ -1678,6 +1722,10 @@ pub enum Effect {
     /// Probe an SSH profile's host key before it opens in `PuTTY`, off the UI thread;
     /// answered with [`Message::PuttyHostKey`].
     ProbePuttyHostKey {
+        /// Given back with the answer.
+        id: crate::putty::PuttyProbeId,
+        /// Fires when the launch is no longer wanted.
+        cancel: CancellationToken,
         /// The profile.
         profile: Box<SshProfile>,
         /// What every SSH connection shares, `known_hosts` among it.
@@ -1698,6 +1746,8 @@ pub enum Effect {
         name: String,
         /// How it starts.
         launch: Box<crate::putty::PuttyLaunch>,
+        /// Given up by the application while the program has not started.
+        state: crate::launch_state::LaunchState,
     },
     /// Start `PuTTY` through a gateway, as
     /// [`putty_route_events`](crate::putty_driver::putty_route_events) does; answered with
@@ -2183,6 +2233,7 @@ impl fmt::Debug for Effect {
             Self::VerifyWindowsHello => f.write_str("VerifyWindowsHello"),
             Self::CheckCredentialGuard(_) => f.write_str("CheckCredentialGuard"),
             Self::SyncKnownHosts { .. } => f.write_str("SyncKnownHosts(..)"),
+            Self::MergeRevocations { .. } => f.write_str("MergeRevocations(..)"),
             Self::FindLegacyInstallation(_) => f.write_str("FindLegacyInstallation(..)"),
             Self::LaunchCitrix { tab, .. } => write!(f, "LaunchCitrix({}, ..)", tab.value()),
             Self::ProbeCitrix { tab, lists, .. } => {
@@ -2350,6 +2401,9 @@ pub enum Phase {
         port: u16,
         /// SHA-256 fingerprint.
         fingerprint: String,
+        /// Why no host certificate was trusted, when a certification authority is named for
+        /// the server: the question says it.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// The shell is open.
     Connected,
@@ -2492,6 +2546,8 @@ pub struct Tab {
     tool_unsaved: Option<String>,
     /// For a tool's tab, what it opened on: the host or the argument it was given.
     tool_context: crate::tools::ToolContext,
+    /// For a tool's tab opened from a saved tool entry, the entry: its folder is the tab's.
+    tool_entry: Option<ProfileId>,
     /// Whether the tunnels panel was opened or closed while this tab was shown, as the C#
     /// `TunnelsPanelManualOverride`: it wins over its profile's choice.
     pub(crate) tunnels_panel: Option<bool>,
@@ -2695,6 +2751,7 @@ impl Tab {
             reopen: reconnect::Reopen::of(&profile),
             tool_unsaved: None,
             tool_context: crate::tools::ToolContext::default(),
+            tool_entry: None,
             post_connect: None,
             macro_recording: None,
             macro_playing: None,
@@ -2829,6 +2886,13 @@ pub enum TabProfile {
 }
 
 impl TabProfile {
+    /// Whether its connection waits for the startup merge of the user's revocations: an SSH
+    /// session, or any session through an SSH gateway.
+    #[must_use]
+    pub fn waits_for_startup(&self) -> bool {
+        matches!(self, Self::Ssh(_)) || self.gateway().is_some()
+    }
+
     /// The SSH gateway its connection goes through, when it goes through one.
     #[must_use]
     pub fn gateway(&self) -> Option<&ProfileId> {
@@ -3033,6 +3097,9 @@ pub enum Dialog {
         fingerprint: String,
         /// The key's algorithm, as the C# prompt's "Algorithm" row.
         algorithm: String,
+        /// Why no host certificate was trusted, when a certification authority is named for
+        /// the server: the question says it.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// Close a tab whose session is live.
     ConfirmCloseTab(TabId),
@@ -3370,13 +3437,37 @@ pub enum Dialog {
     HostKeysUnreadable {
         /// Technical detail.
         detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
     },
     /// The `known_hosts` file picked gives no key.
     HostKeysEmpty,
+    /// Keys of the import could not be written: how many were before the failure.
+    HostKeysNotRecorded {
+        /// Keys written before it failed: they stay.
+        recorded: usize,
+        /// Technical detail.
+        detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
+    },
+    /// The trust rules cannot be used: nothing was imported.
+    HostKeysRulesFailed {
+        /// Technical detail, naming the rules file.
+        detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
+    },
     /// What the `known_hosts` import did.
     HostKeysDone {
         /// Keys imported, trusted already, in conflict.
         done: HostKeysOutcome,
+        /// The trust rules added.
+        rules: heimdall_ssh::RulesImported,
+        /// Keys of the file left out as revoked.
+        revoked: usize,
+        /// Ticked rules and keys that were not written.
+        unwritten: usize,
         /// Lines the file could not be read at.
         warnings: usize,
     },
@@ -3413,6 +3504,16 @@ pub enum Dialog {
     },
     /// Forget a key trusted for a server?
     ForgetTrustedKey(TrustedKey),
+    /// Remove a certification authority or a revocation from the trust rules?
+    RemoveTrustRule {
+        /// The rule.
+        rule: heimdall_ssh::PolicyEntry,
+        /// An authority of the rules has the revoked key: removing the revocation trusts it
+        /// again.
+        authority_returns: bool,
+        /// The patterns of the other rules that trust the authority removed.
+        still_trusted: Vec<String>,
+    },
     /// All that is known of an SSH host key, as the C# "Trusted host key details".
     TrustedHostKeyDetails(Box<heimdall_ssh::KnownHostEntry>),
     /// Forget every certificate trusted for the server of this one?
@@ -3576,6 +3677,8 @@ impl Dialog {
     pub fn confirms_on_enter(&self) -> bool {
         // The vault's and the PIN's fields submit themselves.
         !self.declines_on_enter()
+            // An authority is trusted by a click on the button that says so, never by Enter.
+            && !matches!(self, Self::HostKeysPreview(preview) if preview.chosen_authorities() > 0)
             && !matches!(
                 self,
                 Self::ConfirmLocalCommand(_)
@@ -3622,6 +3725,7 @@ impl Dialog {
                 | Self::ConfirmDeleteScheduled { .. }
                 | Self::ForgetTrustedKey(_)
                 | Self::ForgetTrustedServer { .. }
+                | Self::RemoveTrustRule { .. }
                 | Self::ConfirmResetAllSettings
                 | Self::ConfirmResetRdpDefaults
                 | Self::ConfirmSendCommand(_)
@@ -3753,6 +3857,15 @@ pub struct App {
     /// The user's OpenSSH `known_hosts` was looked at for an import at startup: never
     /// again in this run.
     known_hosts_synced: bool,
+    /// The revocations of the user's OpenSSH `known_hosts` were looked at at startup: never
+    /// again in this run.
+    revocations_merge: trusted_keys::MergeAsked,
+    /// Closed while that merge runs: the SSH connections wait at it.
+    startup_gate: heimdall_ssh::StartupGate,
+    /// What the startup merge reported, once it ended.
+    merge_report: Option<Box<crate::known_hosts_sync::MergeReport>>,
+    /// Whether the startup merge has run for [`STARTUP_SLOW_AFTER`].
+    merge_pace: trusted_keys::MergePace,
     /// The migration from the legacy PowerShell Heimdall offered at start.
     legacy_migration: legacy_migration::LegacyMigrationState,
     /// Windows Hello asked before a connection.
@@ -3774,6 +3887,8 @@ pub struct App {
     pending_tunnel_key: Option<tunnels::PendingTunnelKey>,
     /// Launches of `PuTTY` through gateways, until their forwards are released.
     putty_routes: Vec<putty_launch::PuttyRoute>,
+    /// The probes of host keys waiting to launch `PuTTY`.
+    putty_probes: putty_launch::PuttyProbes,
     /// The identifier of the next launch of `PuTTY` through a gateway.
     next_putty_route: crate::putty_driver::PuttyRouteId,
     /// Launches of Remote Desktop Connection through gateways, until their forwards are
@@ -3784,6 +3899,10 @@ pub struct App {
     pub selected_profile: Option<ProfileId>,
     /// The folder selected in the tree, by its path; a profile selected unselects it.
     pub selected_folder: Option<String>,
+    /// The folder row the tree is to bring into view, `None` once that folder is renamed,
+    /// moved or deleted, and the count of those requests, so that the same folder is asked
+    /// for again.
+    folder_reveal: (Option<String>, u64),
     /// The profiles selected together, when more than one is.
     selection: std::collections::BTreeSet<ProfileId>,
     /// What the Settings page changes, and the file it is saved to.
@@ -3851,6 +3970,9 @@ pub struct App {
     /// The folder groups of the tab strip folded behind their chip, by lowercase folder path:
     /// a view state of this run, like the pin, as the C# `_collapsedTabGroups`.
     folded_tab_folders: std::collections::HashSet<String>,
+    /// What the folders on their own row remember of this run, as the C# does while the
+    /// folders are shown on a row of their own.
+    own_row_memory: tab_folders::OwnRowMemory,
     /// The tree's filters, beyond its search.
     tree_filter: TreeFilter,
     /// The tabs closed lately, to reopen: in memory alone, forgotten on lock and on quit.
@@ -3980,6 +4102,10 @@ impl App {
             updates: updates::Updates::new(crate::update_check::running_release()),
             credential_guard: credential_guard_gate::CredentialGuardGate::default(),
             known_hosts_synced: false,
+            revocations_merge: trusted_keys::MergeAsked::default(),
+            startup_gate: heimdall_ssh::StartupGate::default(),
+            merge_report: None,
+            merge_pace: trusted_keys::MergePace::default(),
             legacy_migration: legacy_migration::LegacyMigrationState::default(),
             hello: hello_gate::HelloGate::default(),
             tunnel_runs: Vec::new(),
@@ -3990,10 +4116,12 @@ impl App {
             next_masked_copy: 0,
             pending_tunnel_key: None,
             putty_routes: Vec::new(),
+            putty_probes: putty_launch::PuttyProbes::default(),
             next_putty_route: crate::putty_driver::PuttyRouteId::default(),
             mstsc_routes: mstsc_launch::MstscRoutes::default(),
             selected_profile: None,
             selected_folder: None,
+            folder_reveal: (None, 0),
             selection: std::collections::BTreeSet::new(),
             notice: None,
             announcements: status::Announcements::default(),
@@ -4013,6 +4141,7 @@ impl App {
             desktop_sessions: session_events::DesktopSessions::default(),
             closed_folders: std::collections::HashSet::new(),
             folded_tab_folders: std::collections::HashSet::new(),
+            own_row_memory: tab_folders::OwnRowMemory::default(),
             tree_filter: TreeFilter::default(),
             recently_closed: RecentlyClosed::default(),
         };
@@ -4141,6 +4270,7 @@ impl App {
             self.stop_share();
             self.recently_closed.clear();
             self.close_session_logs();
+            self.cancel_external_launches(None);
             self.release_putty_routes();
             self.release_mstsc_routes();
         }
@@ -4184,6 +4314,7 @@ impl App {
             | Message::RdpExternalLaunched { .. }
             | Message::MstscRoute { .. }
             | Message::PuttyHostKey { .. }
+            | Message::CancelExternalLaunch(_)
             | Message::PuttyLaunched { .. }
             | Message::PuttyRoute { .. }
             | Message::ReconnectTab(_)
@@ -4407,6 +4538,10 @@ impl App {
                 self.nudge_profile(&id, down);
                 Vec::new()
             }
+            Message::NudgeFolder { path, down } => {
+                self.nudge_folder(&path, down);
+                Vec::new()
+            }
             Message::RestoreChoose { index, chosen } => {
                 self.choose_restored(index, chosen);
                 Vec::new()
@@ -4451,6 +4586,25 @@ impl App {
             Message::CredentialProvider(message) => self.provider_message(message),
             Message::CredentialProvided(answer) => self.provider_answered(*answer),
             Message::WindowsHello(answer) => self.hello_answered(answer),
+            Message::StartupMergeSlow => {
+                self.merge_pace = trusted_keys::MergePace::Slow;
+                Vec::new()
+            }
+            Message::RevocationsMerged(report) => {
+                // Kept for the Trusted keys page, whatever it says; its rules may be new.
+                self.merge_report = Some(report.clone());
+                self.read_trusted_keys();
+                if let Some(Dialog::HostKeysPreview(preview)) = &mut self.dialog {
+                    preview.waits_for_startup = false;
+                }
+                if !report.is_quiet() {
+                    self.tell(Notice::Revocations(report));
+                } else if matches!(self.notice, Some((Notice::StartupStillReading, _))) {
+                    // Nothing is read any more, and there is nothing to say instead.
+                    self.notice = None;
+                }
+                Vec::new()
+            }
             Message::CredentialGuard(status) => self.credential_guard_answered(status),
             Message::LegacyMigration(message) => self.legacy_migration_message(message),
         }
@@ -4605,7 +4759,11 @@ impl App {
                 result,
             } => self.rdp_external_launched(name, gateway, result),
             Message::MstscRoute { id, event } => self.mstsc_route_event(id, event),
-            Message::PuttyHostKey { profile, probe } => self.putty_host_key(*profile, probe),
+            Message::PuttyHostKey { id, profile, probe } => self.putty_probed(id, *profile, probe),
+            Message::CancelExternalLaunch(id) => {
+                self.cancel_external_launches(Some(&id));
+                Vec::new()
+            }
             Message::PuttyLaunched { name, result } => self.putty_launched(name, result),
             Message::PuttyRoute { id, event } => self.putty_route_event(id, event),
             Message::ReconnectTab(tab) => self.reconnect_tab(tab),
@@ -4938,6 +5096,7 @@ impl App {
                 port,
                 fingerprint,
                 key,
+                certificate,
             } => {
                 tab.retry = None;
                 tab.prompts.clear();
@@ -4946,6 +5105,7 @@ impl App {
                     host,
                     port,
                     fingerprint,
+                    certificate,
                 };
                 Vec::new()
             }
@@ -5087,6 +5247,7 @@ impl App {
             host,
             port,
             fingerprint,
+            ..
         }) = self.tab(tab_id).map(|tab| &tab.phase)
         else {
             return Vec::new();
@@ -5107,8 +5268,15 @@ impl App {
         let Some(tab) = self.tab_mut(tab_id) else {
             return Vec::new();
         };
-        let (Phase::HostKey { host, port, .. }, Some(key)) =
-            (tab.phase.clone(), tab.pending_host_key.take())
+        let (
+            Phase::HostKey {
+                host,
+                port,
+                certificate,
+                ..
+            },
+            Some(key),
+        ) = (tab.phase.clone(), tab.pending_host_key.take())
         else {
             return Vec::new();
         };
@@ -5152,6 +5320,7 @@ impl App {
                     &host,
                     port,
                     &key,
+                    certificate,
                 )),
                 Err(error) => Err(UiError::from(&error)),
             },
@@ -5772,6 +5941,10 @@ impl App {
                 self.forget_trusted_key(&key);
                 Vec::new()
             }
+            Some(Dialog::RemoveTrustRule { rule, .. }) => {
+                self.remove_trust_rule(&rule);
+                Vec::new()
+            }
             Some(Dialog::ForgetTrustedServer { key, .. }) => {
                 self.forget_server_of(&key);
                 Vec::new()
@@ -5853,6 +6026,8 @@ impl App {
                 | Dialog::CitrixImportDone(_)
                 | Dialog::HostKeysUnreadable { .. }
                 | Dialog::HostKeysEmpty
+                | Dialog::HostKeysRulesFailed { .. }
+                | Dialog::HostKeysNotRecorded { .. }
                 | Dialog::HostKeysDone { .. }
                 | Dialog::StoreUnreadable { .. }
                 | Dialog::StoreError { .. }

@@ -74,10 +74,10 @@ pub fn reconnect_retryable(error: &UiError) -> bool {
     match error {
         UiError::HostKeyChanged { .. }
         | UiError::HostKeyAlgorithmMismatch { .. }
-        | UiError::HostCertificateRefused
         | UiError::HostKeyRevoked { .. }
         | UiError::PinnedCertificateInvalid { .. }
         | UiError::KnownHosts { .. }
+        | UiError::TrustRules { .. }
         | UiError::AuthenticationFailed { .. }
         | UiError::AuthDisconnected { .. }
         | UiError::TooManyAuthFailures { .. }
@@ -595,8 +595,8 @@ mod tests {
                 target: None,
                 recorded: String::new(),
                 offered: String::new(),
+                certificate: None,
             },
-            UiError::HostCertificateRefused,
             // A certificate file that cannot be used stays so on the next try.
             UiError::CertificateFile {
                 problem: crate::CertificateProblem::NotFound,

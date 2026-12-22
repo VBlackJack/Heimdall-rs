@@ -22,12 +22,14 @@
 use std::cmp::Ordering;
 use std::time::SystemTime;
 
+use heimdall_app::known_hosts_sync::{MergeFailure, MergeReport};
 use heimdall_app::{
-    Message as AppMessage, SettingsMessage, TrustedKey, TrustedKeysMessage, local_date_time,
+    Message as AppMessage, SettingsMessage, TrustedKey, TrustedKeys, TrustedKeysMessage,
+    ascii_text, local_date_time,
 };
 use heimdall_core::profile::display_address;
 use heimdall_rdp::KnownRdpHost;
-use heimdall_ssh::{HostKeySource, KnownHostEntry};
+use heimdall_ssh::{HostKeySource, KnownHostEntry, PolicyEntry, RuleKind, is_broad};
 use iced::widget::{self, Column, button, column, container, row, text, tooltip};
 use iced::{Alignment, Element, Length};
 
@@ -57,6 +59,12 @@ const NAME_PORTION: u16 = 3;
 const TRUSTED_PORTION: u16 = 2;
 /// Share of a certificate row the forget column had, now the fingerprint's.
 const FORGET_PORTION: u16 = 2;
+/// Most revocations listed at once: the others are counted.
+const REVOCATIONS_SHOWN: usize = 100;
+/// The pattern that names every server.
+const EVERY_SERVER: &str = "*";
+/// How a hashed host pattern starts.
+const HASHED_PATTERN: &str = "|1|";
 /// What stands for the rest of a fingerprint cut short.
 const ELLIPSIS: &str = "...";
 
@@ -431,6 +439,228 @@ pub fn host_keys<'a>(
             fl!("ui-trusted-host-keys-search"),
         ),
         body,
+    )
+}
+
+/// The servers a rule names, as a person reads them: written in full, every character
+/// outside ASCII escaped.
+#[must_use]
+pub fn servers_text(patterns: &str) -> String {
+    if patterns == EVERY_SERVER {
+        fl!("ui-trust-rules-every-server")
+    } else if patterns.starts_with(HASHED_PATTERN) {
+        fl!("ui-trust-rules-hidden-server")
+    } else {
+        ascii_text(patterns)
+    }
+}
+
+/// What the page says of the trust rules and of the startup merge: that the rules read for
+/// the page cannot be used, while they cannot; then, until the next start, what `report` says
+/// of the rest, and how many authorities `~/.ssh/known_hosts` names that were not imported.
+#[must_use]
+pub fn trust_rule_notes(
+    keys: &TrustedKeys,
+    report: Option<&MergeReport>,
+    unimported: usize,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(detail) = keys.rules_unusable.as_deref() {
+        notes.push(fl!(
+            "ui-status-revocations-policy-unusable",
+            detail = detail
+        ));
+    }
+    if let Some(report) = report {
+        let mut said = report.clone();
+        // What the start found unusable may have been repaired since: only the read above
+        // says whether it still is.
+        if matches!(said.failure, Some(MergeFailure::Unusable(_))) {
+            said.failure = None;
+        }
+        if !said.is_quiet() {
+            notes.push(crate::status_bar::revocations_text(&said));
+        }
+    }
+    if unimported > 0 {
+        notes.push(fl!(
+            "ui-trust-rules-authorities-not-imported",
+            count = unimported
+        ));
+    }
+    notes
+}
+
+/// The certification authorities and revoked keys: every authority, then the revocations
+/// `search` finds, the first [`REVOCATIONS_SHOWN`] of them.
+pub fn trust_rules<'a>(
+    keys: &'a TrustedKeys,
+    search: &str,
+    notes: Vec<String>,
+) -> Element<'a, Message> {
+    let mut body = column![
+        text(fl!("ui-trust-rules-title")).size(font_size::SUBTITLE),
+        text(fl!("ui-trust-rules-hint")).size(font_size::CAPTION),
+    ]
+    .spacing(spacing::SM);
+    for note in notes {
+        body = body.push(
+            text(note)
+                .size(font_size::CAPTION)
+                .style(styles::error_text),
+        );
+    }
+    if keys.rules.is_empty() && keys.rules_unusable.is_none() {
+        body = body.push(empty(
+            fl!("ui-trust-rules-empty-title"),
+            fl!("ui-trust-rules-empty-body"),
+        ));
+    }
+    let of_kind = |kind: RuleKind| keys.rules.iter().filter(move |rule| rule.kind == kind);
+    for rule in of_kind(RuleKind::CertAuthority) {
+        body = body.push(rule_block(rule, keys.is_revoked_authority(rule)));
+    }
+    let found: Vec<&PolicyEntry> = of_kind(RuleKind::Revoked)
+        .filter(|rule| {
+            matches(&servers_text(&rule.patterns), search) || matches(&rule.fingerprint, search)
+        })
+        .collect();
+    for rule in found.iter().take(REVOCATIONS_SHOWN) {
+        body = body.push(rule_block(rule, false));
+    }
+    if found.len() > REVOCATIONS_SHOWN {
+        let more: usize = found.len() - REVOCATIONS_SHOWN;
+        body = body.push(text(fl!("ui-trust-rules-more", count = more)).size(font_size::CAPTION));
+    }
+    container(body)
+        .padding(spacing::MD)
+        .width(Length::Fill)
+        .style(styles::panel)
+        .into()
+}
+
+/// A line of a rule's block, wrapped, never cut.
+fn whole<'a>(value: String, size: f32) -> iced::widget::Text<'a> {
+    text(value)
+        .size(size)
+        .width(Length::Fill)
+        .wrapping(text::Wrapping::WordOrGlyph)
+}
+
+/// One rule, a block and not a row of a table: nothing of it is cut.
+fn rule_block<'a>(rule: &PolicyEntry, key_revoked: bool) -> Element<'a, Message> {
+    let servers = servers_text(&rule.patterns);
+    let heading = match rule.kind {
+        RuleKind::CertAuthority => fl!("ui-trust-rules-authority", servers = servers),
+        RuleKind::Revoked => fl!("ui-trust-rules-revoked", servers = servers),
+    };
+    let mut block = column![whole(heading, font_size::BODY)].spacing(spacing::XS);
+    if let Some(key_type) = &rule.algorithm {
+        block = block.push(whole(ascii_text(key_type), font_size::CAPTION));
+    }
+    block = block.push(whole(rule.fingerprint.clone(), font_size::CAPTION));
+    if key_revoked {
+        block = block.push(
+            whole(
+                fl!("ui-trust-rules-authority-also-revoked"),
+                font_size::CAPTION,
+            )
+            .style(styles::error_text),
+        );
+    }
+    block
+        .push(
+            row![
+                small_button(
+                    fl!("ui-trusted-host-keys-copy"),
+                    trusted(TrustedKeysMessage::CopyRuleFingerprint(rule.clone())),
+                    styles::secondary,
+                ),
+                small_button(
+                    fl!("ui-trusted-host-keys-remove"),
+                    trusted(TrustedKeysMessage::RequestRemoveRule(rule.clone())),
+                    styles::danger,
+                ),
+            ]
+            .spacing(spacing::XS),
+        )
+        .into()
+}
+
+/// Tallest the servers and the fingerprint of the removal question grow before they scroll:
+/// its buttons stay in a low window.
+const REMOVAL_LIST_HEIGHT: f32 = 130.0;
+
+/// The question before removing `rule`: what warns first, then the servers and the key, in a
+/// list that scrolls. Removing a revocation widens trust, and says so; `authority_returns`
+/// when an authority of the rules has the revoked key, `still_trusted` the patterns of the
+/// other rules trusting the authority removed.
+pub fn remove_rule_question<'a>(
+    rule: &PolicyEntry,
+    authority_returns: bool,
+    still_trusted: &[String],
+) -> Element<'a, Message> {
+    let mut warnings = Vec::new();
+    if is_broad(&rule.patterns) {
+        warnings.push(fl!("ui-dialog-remove-rule-every-server"));
+    }
+    let (title, intro) = match rule.kind {
+        RuleKind::CertAuthority => {
+            warnings.push(fl!("ui-dialog-remove-authority-body"));
+            (
+                fl!("ui-dialog-remove-authority-title"),
+                fl!("ui-dialog-remove-authority-servers"),
+            )
+        }
+        RuleKind::Revoked => {
+            warnings.push(fl!("ui-dialog-remove-revocation-body"));
+            if authority_returns {
+                warnings.push(fl!("ui-dialog-remove-revocation-authority"));
+            }
+            warnings.push(fl!("ui-dialog-remove-revocation-returns"));
+            (
+                fl!("ui-dialog-remove-revocation-title"),
+                fl!("ui-dialog-remove-revocation-servers"),
+            )
+        }
+    };
+    let mut list = column![].spacing(spacing::XS);
+    if !still_trusted.is_empty() {
+        let others = still_trusted
+            .iter()
+            .map(|patterns| servers_text(patterns))
+            .collect::<Vec<_>>()
+            .join(", ");
+        list = list.push(whole(
+            fl!("ui-dialog-remove-authority-still", servers = others),
+            font_size::BODY,
+        ));
+    }
+    let fingerprint = rule.fingerprint.as_str();
+    let list = list
+        .push(whole(intro, font_size::BODY))
+        .push(whole(servers_text(&rule.patterns), font_size::BODY))
+        .push(whole(
+            fl!("ui-dialog-remove-fingerprint", fingerprint = fingerprint),
+            font_size::CAPTION,
+        ));
+    let body = column![
+        crate::dialog_parts::body(warnings.join("\n\n")),
+        // The scroll bar's width kept free on the right, so nothing is drawn under the bar.
+        container(styles::scroll(container(list).padding(iced::Padding {
+            right: styles::SCROLLBAR_WIDTH,
+            ..iced::Padding::ZERO
+        })))
+        .max_height(REMOVAL_LIST_HEIGHT),
+    ]
+    .spacing(spacing::SM);
+    crate::dialog_parts::choice_defaulting(
+        crate::dialog_parts::Severity::Danger,
+        title,
+        body,
+        fl!("ui-dialog-cancel-button"),
+        fl!("ui-trusted-host-keys-remove"),
+        true,
     )
 }
 

@@ -287,6 +287,7 @@ fn a_changed_ssh_key_is_forgotten_then_the_new_one_is_asked_about() {
             }),
             recorded: "SHA256:old".to_owned(),
             offered: "SHA256:new".to_owned(),
+            certificate: None,
         },
     );
     let (again, attempt, _) = connect(&app.update(Message::ForgetServer(tab)));
@@ -304,6 +305,7 @@ fn a_changed_ssh_key_is_forgotten_then_the_new_one_is_asked_about() {
             port: 22,
             fingerprint: "SHA256:new".to_owned(),
             key,
+            certificate: None,
         },
     });
     assert!(matches!(

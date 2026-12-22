@@ -45,6 +45,7 @@ mod ids;
 pub mod integrated_edit;
 pub mod keyboard_layout;
 pub mod known_hosts_sync;
+pub mod launch_state;
 pub mod local_draft;
 pub mod local_driver;
 pub mod local_open;
@@ -103,6 +104,7 @@ pub mod winrm_preflight;
 pub mod x11_server;
 
 pub use app::ExternalToolMessage;
+pub use app::STARTUP_SLOW_AFTER;
 pub use app::SavedCredentials;
 pub use app::SessionLoadNotice;
 pub use app::SettingsTransferMessage;
@@ -125,15 +127,15 @@ pub use app::{
     QuickGroup, QuickResult, QuickRow, RDP_EXTENSION, RECENTLY_CLOSED_CAPACITY, RdpMessage,
     RdpNames, RdpOutcome, RdpPreview, RdpRow, RecentlyClosed, RecoveredBlock, RecoveredDialog,
     RecoveredRow, RemoteForwardConfirmation, ResolutionChoice, RestoreDialog, RestoreRow, Retry,
-    ScriptConfirmation, SelectionMessage, SendConfirmation, SendTarget, SentCommand, SessionState,
-    SessionStatus, SessionsCounts, SessionsMessage, SessionsPreview, SessionsRow, SessionsSource,
-    SettingsMessage, ShareMessage, ShareStatus, SudoAction, SystemCredentials, Tab, TabFolderLabel,
-    TabGroup, TabMenuMessage, TabProfile, ToolWords, TreeFilter, TreeRow, TrustedKey, TrustedKeys,
-    TrustedKeysMessage, TunnelMessage, UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus,
-    VAULT_FILE_NAME, VaultDialog, VaultHelloCard, VaultHelloMessage, VaultHelloStatus, VaultJob,
-    VaultMode, VaultProblem, VaultStatus, VaultTicket, WHEEL_LINES, bulk_password_refusal,
-    folder_label, local_date_time, master_password_problem, open_vault, search_folded,
-    should_auto_lock,
+    RuleRow, ScriptConfirmation, SelectionMessage, SendConfirmation, SendTarget, SentCommand,
+    SessionState, SessionStatus, SessionsCounts, SessionsMessage, SessionsPreview, SessionsRow,
+    SessionsSource, SettingsMessage, ShareMessage, ShareStatus, SudoAction, SystemCredentials, Tab,
+    TabFolderLabel, TabGroup, TabGroupAttention, TabGroupHeader, TabGroupKey, TabMenuMessage,
+    TabProfile, ToolWords, TreeFilter, TreeRow, TrustedKey, TrustedKeys, TrustedKeysMessage,
+    TunnelMessage, UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus, VAULT_FILE_NAME, VaultDialog,
+    VaultHelloCard, VaultHelloMessage, VaultHelloStatus, VaultJob, VaultMode, VaultProblem,
+    VaultStatus, VaultTicket, WHEEL_LINES, bulk_password_refusal, folder_label, local_date_time,
+    master_password_problem, open_vault, search_folded, should_auto_lock,
 };
 pub use app::{CapturedCommand, capture_platform, clean_selection, to_command_line};
 pub use app::{CarriedCertificates, ImportedPreferences};
@@ -168,5 +170,6 @@ pub use heimdall_remote::vnc::Quality as VncQuality;
 pub use ids::{AttemptId, EditorId, FloatId, QuestionId, TabId};
 pub use paste_guard::{PastePreview, dangerous_command};
 pub use sink::InputSink;
+pub use text::ascii_text;
 pub use text::visible_line;
 pub use text::{MAX_SERVER_TEXT_CHARS, server_report_text, server_text, visible_text};

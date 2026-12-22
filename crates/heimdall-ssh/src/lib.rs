@@ -49,6 +49,7 @@ mod run_trust;
 mod secret;
 mod session;
 pub mod socks;
+mod startup_gate;
 pub mod tool_route;
 mod trust_files;
 mod x11;
@@ -73,7 +74,11 @@ pub use error::{AuthMethod, ConnectError, ProxyFailure, is_too_many_auth_message
 pub use forward::RemoteForward;
 pub use host_certificate::CertificateProblem as HostCertificateProblem;
 pub use host_key_details::{HostKeyDetails, HostKeySource, LAST_SEEN_RESOLUTION};
-pub use host_policy::{HostPolicy, HostRules, PolicyEntry, PolicySnapshot, RuleKind};
+pub use host_policy::{
+    FileRule, FileRules, HostPolicy, HostRules, MAX_FILE_RULES, PolicyEntry, PolicySnapshot,
+    RevocationMerge, RuleKind, RuleStatus, RulesImported, UNREAD_LINES_KEPT, UnreadRevocations,
+    is_broad,
+};
 pub use key_file::{KeyFile, KeyFileError, KeyFormat};
 pub use known_hosts::{
     KnownHostEntry, KnownHosts, KnownHostsError, Verdict, fingerprint, validate_host, verdict,
@@ -90,4 +95,5 @@ pub use run_trust::RunTrust;
 pub use russh::keys::{Algorithm, PublicKey};
 pub use secret::Secret;
 pub use session::{SessionClosed, SessionEvent, SessionInput, ShellSession};
+pub use startup_gate::{GateRelease, StartupGate};
 pub use x11::X11Display;

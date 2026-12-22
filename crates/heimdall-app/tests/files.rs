@@ -850,6 +850,7 @@ async fn a_host_key_question_keeps_the_tab_a_files_tab() {
             port: 22,
             fingerprint: "SHA256:x".to_owned(),
             key: std::sync::Arc::new(key),
+            certificate: None,
         },
     });
     let reconnect = app.update(Message::HostKeyDecision { tab, accept: true });

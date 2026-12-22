@@ -330,7 +330,7 @@ fn diagnostics_of_an_included_file_name_it() {
 }
 
 #[test]
-fn a_block_of_an_included_file_does_not_take_the_lines_that_follow_the_include() {
+fn the_lines_that_follow_an_include_apply_to_every_host() {
     let home = Home::new();
     home.file(
         "config",
@@ -339,10 +339,32 @@ fn a_block_of_an_included_file_does_not_take_the_lines_that_follow_the_include()
     home.file("inc.conf", "Host inc\n    HostName i\n");
     let parsed = home.parse();
     let by = |alias: &str| parsed.candidates.iter().find(|c| c.alias == alias).unwrap();
-    assert_eq!(by("inc").user, None);
-    assert_eq!(by("root").user.as_deref(), Some("kept"));
-    let unknown = with_code(&parsed, Code::UnknownDirectiveIgnored);
-    assert_eq!((unknown[0].file.as_deref(), unknown[0].line), (None, 2));
+    // Ranked before the block of `root`, so read first, for it as for the included host.
+    assert_eq!(by("inc").user.as_deref(), Some("leaked"));
+    assert_eq!(by("root").user.as_deref(), Some("leaked"));
+    assert!(with_code(&parsed, Code::UnknownDirectiveIgnored).is_empty());
+}
+
+#[test]
+fn a_value_inside_an_included_block_reaches_no_other_host() {
+    let home = Home::new();
+    home.file(
+        "config",
+        "Include first.conf\nInclude inc.conf\nHost root\n    HostName r\n",
+    );
+    home.file("first.conf", "Host early\n    HostName e\n");
+    home.file(
+        "inc.conf",
+        "Host inc\n    HostName i\n    User inside\n    Port 99\n",
+    );
+    let parsed = home.parse();
+    let by = |alias: &str| parsed.candidates.iter().find(|c| c.alias == alias).unwrap();
+    assert_eq!(
+        (by("inc").user.as_deref(), by("inc").port),
+        (Some("inside"), 99)
+    );
+    assert_eq!((by("early").user.as_deref(), by("early").port), (None, 22));
+    assert_eq!((by("root").user.as_deref(), by("root").port), (None, 22));
 }
 
 #[test]
@@ -376,7 +398,7 @@ fn an_include_after_the_first_host_of_an_included_file_is_not_followed_either() 
 }
 
 #[test]
-fn parse_lines_ends_the_scope_of_a_block_at_a_scope_end() {
+fn after_a_scope_end_the_lines_apply_to_every_host_not_to_the_block_it_ended() {
     let line = |number: usize, text: &str| Item::Line {
         file: None,
         line: number,
@@ -391,9 +413,9 @@ fn parse_lines_ends_the_scope_of_a_block_at_a_scope_end() {
         ],
         None,
     );
-    assert_eq!(parsed.candidates[0].user, None);
-    assert_eq!(parsed.diagnostics.len(), 1);
-    assert_eq!(parsed.diagnostics[0].code, Code::UnknownDirectiveIgnored);
+    assert_eq!(parsed.candidates.len(), 1);
+    assert_eq!(parsed.candidates[0].user.as_deref(), Some("late"));
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
 }
 
 #[test]
@@ -587,4 +609,81 @@ mod unix {
         home.file("c\\d.conf", &host("relative"));
         assert_eq!(aliases(&home.parse()), ["tilde", "relative"]);
     }
+}
+
+#[test]
+fn the_quoted_names_of_an_include_are_read_one_by_one_past_a_byte_order_mark() {
+    let home = Home::new();
+    home.file("config", "\u{feff}Include \"a.conf\" 'b.conf' # c.conf\n");
+    home.file("a.conf", &format!("\u{feff}{}", host("a")));
+    home.file("b.conf", &host("b"));
+    assert_eq!(aliases(&home.parse()), ["a", "b"]);
+}
+
+#[test]
+fn an_include_that_openssh_would_expand_is_refused_and_said() {
+    let home = Home::new();
+    home.file(
+        "config",
+        "Include %d/a.conf ${HOME}/b.conf\nInclude \"c.conf\n",
+    );
+    let parsed = home.parse();
+    let refused: Vec<Option<&str>> = with_code(&parsed, Code::IncludeRefused)
+        .iter()
+        .map(|d| d.context.as_deref())
+        .collect();
+    assert_eq!(refused, [Some("%d/a.conf"), Some("${HOME}/b.conf")]);
+    assert_eq!(with_code(&parsed, Code::QuoteNotClosed).len(), 1);
+}
+
+#[test]
+fn a_refused_include_marks_every_host_and_a_missing_one_none() {
+    let home = Home::new();
+    home.file("config", &format!("Include %h.conf\n{}", host("app")));
+    assert!(home.parse().candidates[0].route_hidden);
+    home.file("config", &format!("Include absent.conf\n{}", host("app")));
+    assert!(!home.parse().candidates[0].route_hidden);
+}
+
+#[test]
+fn what_cannot_be_read_as_a_file_is_refused_not_ignored() {
+    let home = Home::new();
+    std::fs::create_dir_all(home.ssh.join("folder")).expect("folder");
+    home.file(
+        "config",
+        &format!("Include folder\nInclude ~other/x.conf\n{}", host("app")),
+    );
+    let parsed = home.parse();
+    assert_eq!(with_code(&parsed, Code::IncludeRefused).len(), 2);
+    assert!(parsed.candidates[0].route_hidden);
+}
+
+#[test]
+fn a_lone_carriage_return_does_not_end_a_line() {
+    let home = Home::new();
+    home.file("config", "Host app\n  User a\rHost other\n");
+    let parsed = home.parse();
+    assert_eq!(aliases(&parsed), ["app"]);
+}
+
+#[test]
+fn patterns_that_match_nothing_are_counted_and_refused_once() {
+    let home = Home::new();
+    home.file(
+        "config",
+        &format!("{}{}", "Include nothing*\n".repeat(100), host("app")),
+    );
+    let parsed = home.parse();
+    assert_eq!(with_code(&parsed, Code::IncludeRefused).len(), 1);
+    assert!(with_code(&parsed, Code::IncludeNoMatch).len() <= MAX_INCLUDED_FILES);
+}
+
+#[test]
+fn no_line_is_kept_past_the_most_read() {
+    let home = Home::new();
+    let path = home.file("config", &"\n".repeat(150_000));
+    let items = expand_file(&path, Some(&home.folder)).expect("expand");
+    assert_eq!(items.len(), 100_001);
+    let parsed = parse_lines(items, Some(&home.folder));
+    assert_eq!(parsed.diagnostics[0].code, Code::TooLarge);
 }

@@ -83,7 +83,7 @@ pub enum KnownHostsError {
         source: io::Error,
     },
     /// A line of the file of trust rules is not valid. Every connection is refused.
-    #[error("{path}: line {line} of the trust rules is not valid: edit or remove the file")]
+    #[error("{path}: line {line} of the trust rules is not valid")]
     PolicyCorrupt {
         /// File concerned.
         path: PathBuf,

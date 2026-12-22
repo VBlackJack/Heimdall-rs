@@ -555,6 +555,8 @@ fn row_label(row: SettingRow) -> String {
         SettingRow::CollapseTunnelsPanel => fl!("ui-settings-collapse-tunnels-panel"),
         SettingRow::ShowPropertiesPanel => fl!("ui-settings-show-properties-panel"),
         SettingRow::ShowGatewayBadge => fl!("ui-settings-show-gateway-badge"),
+        SettingRow::CompactSessionTree => fl!("ui-settings-compact-session-tree"),
+        SettingRow::ActivateOpenSessionOnTreeClick => fl!("ui-settings-click-shows-open-tab"),
         SettingRow::PreventSleep => fl!("ui-settings-prevent-sleep"),
         SettingRow::MaxSessions => fl!("ui-settings-max-sessions"),
         SettingRow::UpdateChecks => fl!("ui-settings-updates-enabled"),
@@ -632,6 +634,8 @@ fn row_hint(row: SettingRow) -> Option<String> {
         SettingRow::CollapseTunnelsPanel => fl!("ui-settings-collapse-tunnels-panel-hint"),
         SettingRow::ShowPropertiesPanel => fl!("ui-settings-show-properties-panel-hint"),
         SettingRow::ShowGatewayBadge => fl!("ui-settings-show-gateway-badge-hint"),
+        SettingRow::CompactSessionTree => fl!("ui-settings-compact-session-tree-hint"),
+        SettingRow::ActivateOpenSessionOnTreeClick => fl!("ui-settings-click-shows-open-tab-hint"),
         SettingRow::PreventSleep => fl!("ui-settings-prevent-sleep-hint"),
         SettingRow::TerminalHighlights => fl!("ui-settings-terminal-highlights-hint"),
         SettingRow::TerminalHighlightRules => {
@@ -2330,13 +2334,26 @@ impl Shell {
     fn list_card_row(&self, row: SettingRow) -> Element<'_, Message> {
         let keys = self.app.trusted_keys();
         match row {
-            SettingRow::HostKeys => container(crate::trusted_keys_view::host_keys(
-                keys,
-                &self.host_key_search,
-                self.host_key_sort,
-            ))
-            .max_width(SETTINGS_WIDTH)
-            .into(),
+            SettingRow::HostKeys => {
+                let notes = crate::trusted_keys_view::trust_rule_notes(
+                    keys,
+                    self.app.startup_report(),
+                    self.app.unimported_authorities(),
+                );
+                container(
+                    column![
+                        crate::trusted_keys_view::host_keys(
+                            keys,
+                            &self.host_key_search,
+                            self.host_key_sort,
+                        ),
+                        crate::trusted_keys_view::trust_rules(keys, &self.host_key_search, notes),
+                    ]
+                    .spacing(spacing::MD),
+                )
+                .max_width(SETTINGS_WIDTH)
+                .into()
+            }
             SettingRow::FtpsCertificates => container(crate::trusted_keys_view::ftps_certificates(
                 keys,
                 &self.ftps_certificate_search,
