@@ -835,22 +835,32 @@ impl App {
     }
 
     /// Forgets the key asked about for a launch of `profile`, or of any profile, and closes
-    /// its question: nothing is learnt for a launch given up.
-    pub(super) fn forget_launch_key(&mut self, profile: Option<&ProfileId>) {
+    /// its question: nothing is learnt for a launch given up. What says that the launch was
+    /// cancelled, `None` when no question was one of these.
+    pub(super) fn forget_launch_key(&mut self, profile: Option<&ProfileId>) -> Option<Notice> {
         let launch = self
             .pending_tunnel_key
             .as_ref()
             .and_then(|pending| match &pending.then {
                 KeyFor::Tunnel(_) => None,
-                KeyFor::Putty(putty) => Some(&putty.id),
-                KeyFor::Mstsc(rdp) => Some(&rdp.id),
+                KeyFor::Putty(putty) => Some((&putty.id, true)),
+                KeyFor::Mstsc(rdp) => Some((&rdp.id, false)),
             });
-        if launch.is_some_and(|id| profile.is_none_or(|profile| profile == id)) {
-            self.pending_tunnel_key = None;
-            if matches!(self.dialog, Some(Dialog::TunnelHostKey { .. })) {
-                self.dialog = None;
-            }
+        let (id, putty) = launch?;
+        if profile.is_some_and(|profile| profile != id) {
+            return None;
         }
+        self.pending_tunnel_key = None;
+        if matches!(self.dialog, Some(Dialog::TunnelHostKey { .. })) {
+            self.dialog = None;
+        }
+        Some(if putty {
+            Notice::PuttyRefused(crate::putty::PuttyRefusal::HostKey(UiError::Cancelled))
+        } else {
+            Notice::RdpExternalRefused(crate::rdp_external::ExternalRefusal::Gateway(
+                UiError::Cancelled,
+            ))
+        })
     }
 
     /// Goes on with what waited on a key now trusted.

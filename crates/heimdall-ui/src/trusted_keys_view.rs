@@ -631,7 +631,12 @@ pub fn remove_rule_question<'a>(
         ));
     let body = column![
         crate::dialog_parts::body(warnings.join("\n\n")),
-        container(styles::scroll(list)).max_height(REMOVAL_LIST_HEIGHT),
+        // The scroll bar's width kept free on the right, so nothing is drawn under the bar.
+        container(styles::scroll(container(list).padding(iced::Padding {
+            right: styles::SCROLLBAR_WIDTH,
+            ..iced::Padding::ZERO
+        })))
+        .max_height(REMOVAL_LIST_HEIGHT),
     ]
     .spacing(spacing::SM);
     crate::dialog_parts::choice_defaulting(

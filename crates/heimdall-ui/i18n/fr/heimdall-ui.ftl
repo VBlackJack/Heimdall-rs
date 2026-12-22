@@ -776,6 +776,8 @@ ui-tree-copy-username = Copier l'identifiant
 ui-tree-copy-address = Copier l'adresse
 ui-tree-copy-ssh-command = Copier la commande SSH
 ui-tree-delete = Supprimer
+ui-tree-menu-move-up = Monter
+ui-tree-menu-move-down = Descendre
 ui-tree-add-session = Ajouter une session
 ui-tree-add-tool = Ajouter un outil
 ui-tree-tool-open = Ouvrir dans un onglet
@@ -816,6 +818,8 @@ ui-openssh-column-port = Port
 ui-openssh-column-user = Utilisateur
 ui-openssh-column-key = IdentityFile
 ui-openssh-column-chain = Chaîne de passerelles
+ui-openssh-route-lost = Route non importée : connexion directe
+ui-openssh-route-hidden = Route peut-être incomplète : vérifiez votre fichier
 ui-openssh-column-status = Statut
 ui-openssh-status-new = Nouveau
 ui-openssh-status-duplicate = Doublon
@@ -824,6 +828,7 @@ ui-openssh-diagnostics = Diagnostics ({ $count })
 ui-openssh-diag-line = Ligne { $line } : { $said }
 ui-openssh-diag-match = Bloc Match non lu
 ui-openssh-diag-include = Directive Include non suivie : { $value }
+ui-openssh-diag-quote = Ligne non lue, un guillemet n'est pas fermé : { $value }
 ui-openssh-diag-include-refused = Include refusé (hors des dossiers autorisés, chemin réseau, lien, fichier d'un autre utilisateur ou modifiable par d'autres, ou limite atteinte) : { $value }
 ui-openssh-diag-include-nomatch = Aucun fichier ne correspond à l'Include : { $value }
 ui-openssh-diag-file-line = { $file }, ligne { $line } : { $said }
@@ -836,9 +841,31 @@ ui-openssh-diag-mixed = ProxyJump et ProxyCommand sont combinés ; utilisez uniq
 ui-openssh-diag-jump-token = ProxyJump avec substitutions OpenSSH (%h/%p/%r) n'est pas pris en charge : { $value }
 ui-openssh-diag-cycle = Cycle ProxyJump détecté dans la chaîne pour Host { $value }
 ui-openssh-diag-syntax = Syntaxe ProxyJump non reconnue : { $value }
+ui-openssh-diag-jump-long = La chaîne ProxyJump compte plus de passerelles que Heimdall-rs n'en accepte ; route non importée : { $value }
 ui-openssh-diag-tilde = IdentityFile ~ remplacé par le dossier personnel : { $value }
+ui-openssh-diag-identity-token = Le chemin de clé garde un jeton OpenSSH que Heimdall ne développe pas (comme %d ou %u) ; vérifier le chemin importé : { $value }
+ui-openssh-diag-jump-certificate = Le certificat d'un serveur de rebond n'est pas importé : indiquez-le sur sa passerelle SSH.
 ui-openssh-diag-fallback = HostName absent ; repli sur l'alias : { $value }
 ui-openssh-diag-host-token = HostName utilise une substitution OpenSSH que Heimdall ne peut pas développer (seul %h est pris en charge) ; hôte ignoré : { $value }
+ui-openssh-diag-host-long = HostName est trop long une fois développé ; hôte ignoré : { $value }
+ui-openssh-diag-rforward-not-imported = RemoteForward non importé (les redirections distantes de Heimdall visent toujours un port de bouclage local ; les autres hôtes, sockets et redirections dynamiques ne sont pas pris en charge) : { $value }
+ui-openssh-diag-rforward-extra = RemoteForward supplémentaire ignoré (Heimdall conserve une seule redirection distante par hôte) : { $value }
+ui-openssh-diag-rforward-bind = Adresse d'écoute de RemoteForward ignorée (le serveur décide où il écoute) : { $value }
+ui-openssh-diag-rforward-consent = RemoteForward importé ; une confirmation vous sera demandée avant son ouverture, à la première connexion ({ $value })
+ui-openssh-diag-lforward-not-imported = LocalForward non importé (la valeur n'est pas un port d'écoute et une cible valides) : { $value }
+ui-openssh-diag-lforward-bind = Adresse d'écoute de LocalForward ignorée (Heimdall écoute toujours sur l'adresse de bouclage) : { $value }
+ui-openssh-diag-dforward-not-imported = DynamicForward non importé (la valeur n'a pas de port valide) : { $value }
+ui-openssh-diag-dforward-bind = Adresse d'écoute de DynamicForward ignorée (Heimdall écoute toujours sur l'adresse de bouclage) : { $value }
+ui-openssh-diag-dforward-extra = DynamicForward supplémentaire ignoré (Heimdall conserve un seul port SOCKS par hôte) : { $value }
+ui-openssh-diag-shared-forward = { $value } s'applique à { $count ->
+    [one] { $count } hôte
+   *[other] { $count } hôtes
+} : chacune de leurs sessions ouvre cette écoute
+ui-openssh-diag-too-large = Ce fichier dépasse une limite de l'import (lignes, noms ou leur longueur, hôtes, motifs, redirections ou chaînes de passerelles) : rien n'en est importé
+ui-openssh-diag-more = { $count ->
+    [one] { $count } autre remarque n'est pas affichée
+   *[other] { $count } autres remarques ne sont pas affichées
+}
 ui-openssh-diag-certificate-dropped = CertificateFile n'est pas un chemin absolu ou utilise une substitution OpenSSH ; certificat non importé : { $value }
 ui-openssh-import-button = Importer
 ui-openssh-done = { $imported ->
@@ -1042,7 +1069,7 @@ ui-hostkeys-rule-existing = Déjà dans vos règles
 ui-hostkeys-rule-revoked = Révoquée : ne peut pas être approuvée
 ui-hostkeys-rule-key-type = Le type de clé { $kind } n'est pas pris en charge : elle ne servirait jamais
 ui-hostkeys-rule-small-key = Cette clé RSA fait moins de 1024 bits : elle ne servirait jamais
-ui-hostkeys-rule-warning = Si vous cochez ceci, Heimdall acceptera tout serveur correspondant à { $servers } que cette clé a signé, même si la clé propre du serveur a changé. Comparez l'empreinte avec celle que votre administrateur vous a donnée.
+ui-hostkeys-rule-warning = Si vous cochez ceci, Heimdall acceptera tout serveur nommé ici que cette clé a signé, même si la clé propre du serveur a changé. Comparez l'empreinte avec celle que votre administrateur vous a donnée. Serveurs nommés : { $servers }.
 ui-hostkeys-rule-broad = Ceci couvre tous les serveurs auxquels vous vous connectez. Le détenteur de cette clé peut se faire passer pour n'importe lequel d'entre eux.
 ui-hostkeys-import-and-trust = { $count ->
     [one] Importer et approuver { $count } autorité
@@ -1507,6 +1534,7 @@ ui-session-reconnecting-cancel = Annuler
 ui-folder-connect-all = Tout connecter ({ $count })
 ui-folder-new = Nouveau dossier
 ui-folder-sort = Trier de A à Z
+ui-folder-sort-top-level = Trier les dossiers de premier niveau de A à Z
 ui-folder-rename = Renommer
 ui-folder-move-to = Déplacer vers
 ui-folder-move-top = Premier niveau
@@ -2467,6 +2495,10 @@ ui-settings-show-properties-panel = Afficher le panneau des propriétés
 ui-settings-show-properties-panel-hint = Ancre sous l'arbre un panneau avec les détails de la session sélectionnée. Aussi dans le menu de filtre de l'arbre et sur Ctrl+Maj+B.
 ui-settings-show-gateway-badge = Afficher le badge passerelle
 ui-settings-show-gateway-badge-hint = Affiche sur chaque ligne de session la passerelle par laquelle elle passe. Aussi dans le menu de filtre de l'arbre.
+ui-settings-compact-session-tree = Arbre des sessions compact
+ui-settings-compact-session-tree-hint = Lignes plus serrées dans l'arbre des sessions, pour afficher davantage de sessions à l'écran. Désactivé par défaut.
+ui-settings-click-shows-open-tab = Un clic sur une session ouverte affiche son onglet
+ui-settings-click-shows-open-tab-hint = Un simple clic sur une session dont un onglet est déjà ouvert amène cet onglet au premier plan. Le double-clic et Entrée ouvrent toujours un nouvel onglet. Désactivé par défaut.
 ui-settings-prevent-sleep = Empêcher la mise en veille pendant les sessions actives
 ui-settings-prevent-sleep-hint = Empêche Windows de se mettre en veille tant qu'une session est connectée ; l'écran peut toujours s'éteindre ou se verrouiller.
 ui-settings-max-sessions = Avertir au-delà de ce nombre de sessions ouvertes
@@ -4404,6 +4436,8 @@ ui-tree-undo = Annuler
 ui-status-reordered-one = { $name } déplacé dans { $folder }
 ui-status-reordered = { $count } sessions déplacées dans { $folder }
 ui-status-folder-sorted = { $folder } trié de A à Z
+ui-status-top-level-sorted = Dossiers de premier niveau triés de A à Z
+ui-status-top-level-sort-failed = Impossible de trier les dossiers de premier niveau.
 ui-status-undo-conflict = Annulation impossible : les sessions ou dossiers concernés ont changé depuis cette action.
 ui-tree-no-folder-zone = Déposer ici pour le sortir de son dossier
 ui-tree-no-folder-zone-tooltip = Déposez une session ou un dossier ici pour le sortir de son dossier.
@@ -6571,6 +6605,8 @@ ui-tree-copy-username-disabled = Cette session n'a pas d'identifiant enregistré
 ui-tree-folder-count-filtered = { $shown }/{ $total }
 ## The keys said at the right of a menu's entries, as the C# InputGestureText.
 ui-menu-keys-rename = F2
+ui-menu-keys-move-up = Alt+Haut
+ui-menu-keys-move-down = Alt+Bas
 ui-menu-keys-edit = Ctrl+E
 ui-menu-keys-delete = Suppr
 ui-menu-keys-fullscreen = F11
@@ -6712,6 +6748,46 @@ ui-tab-folder-named = { $name } ({ $path })
 ui-tab-folder-chip-open = Onglets du dossier { $folder }, dépliés
 ui-tab-folder-chip-folded = Onglets du dossier { $folder }, repliés
 ui-tab-folder-chip-lone = Onglets du dossier { $folder }, dépliés ; ce sont les seuls onglets ouverts, ils ne peuvent pas être repliés
+ui-tab-menu-groups-own-row = Afficher les dossiers sur leur propre ligne
+ui-tab-group-tools = Outils
+ui-tab-menu-collapse-tools = Replier les onglets d'outils
+ui-tab-menu-expand-tools = Déplier les onglets d'outils
+ui-tab-menu-close-tools = Fermer les onglets d'outils
+ui-tab-tools-chip-open = Onglets d'outils, dépliés
+ui-tab-tools-chip-folded = Onglets d'outils, repliés
+ui-tab-tools-chip-lone = Onglets d'outils, dépliés ; ce sont les seuls onglets ouverts, ils ne peuvent pas être repliés
+ui-tab-group-header-shown = { $count ->
+    [one] Dossier { $folder }, { $count } onglet, affiché
+   *[other] Dossier { $folder }, { $count } onglets, affichés
+}
+ui-tab-group-header-hidden = { $count ->
+    [one] Dossier { $folder }, { $count } onglet, masqué ; sélectionner pour l'afficher
+   *[other] Dossier { $folder }, { $count } onglets, masqués ; sélectionner pour les afficher
+}
+ui-tab-group-header-hidden-failed = { $count ->
+    [one] Dossier { $folder }, { $count } onglet, masqué ; il a échoué, sélectionner pour l'afficher
+   *[other] Dossier { $folder }, { $count } onglets, masqués ; au moins un onglet a échoué, sélectionner pour les afficher
+}
+ui-tab-group-header-hidden-disconnected = { $count ->
+    [one] Dossier { $folder }, { $count } onglet, masqué ; il est déconnecté, sélectionner pour l'afficher
+   *[other] Dossier { $folder }, { $count } onglets, masqués ; au moins un onglet est déconnecté, sélectionner pour les afficher
+}
+ui-tab-tools-header-shown = { $count ->
+    [one] Onglets d'outils, { $count } onglet, affiché
+   *[other] Onglets d'outils, { $count } onglets, affichés
+}
+ui-tab-tools-header-hidden = { $count ->
+    [one] Onglets d'outils, { $count } onglet, masqué ; sélectionner pour l'afficher
+   *[other] Onglets d'outils, { $count } onglets, masqués ; sélectionner pour les afficher
+}
+ui-tab-tools-header-hidden-failed = { $count ->
+    [one] Onglets d'outils, { $count } onglet, masqué ; il a échoué, sélectionner pour l'afficher
+   *[other] Onglets d'outils, { $count } onglets, masqués ; au moins un onglet a échoué, sélectionner pour les afficher
+}
+ui-tab-tools-header-hidden-disconnected = { $count ->
+    [one] Onglets d'outils, { $count } onglet, masqué ; il est déconnecté, sélectionner pour l'afficher
+   *[other] Onglets d'outils, { $count } onglets, masqués ; au moins un onglet est déconnecté, sélectionner pour les afficher
+}
 ui-tab-list-tooltip = Tous les onglets ouverts
 ui-tab-list-entry = { $name } - { $state }
 

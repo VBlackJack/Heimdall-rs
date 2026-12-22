@@ -254,8 +254,9 @@ impl App {
     }
 
     /// Cancels the routes of `profile`, or all of them, that have not started Remote
-    /// Desktop Connection.
-    pub(super) fn cancel_mstsc_launches(&mut self, profile: Option<&ProfileId>) {
+    /// Desktop Connection; whether there was one.
+    pub(super) fn cancel_mstsc_launches(&mut self, profile: Option<&ProfileId>) -> bool {
+        let before = self.mstsc_routes.runs.len();
         self.mstsc_routes.runs.retain(|run| {
             let gone =
                 profile.is_none_or(|profile| *profile == run.profile.id) && run.state.give_up();
@@ -264,6 +265,7 @@ impl App {
             }
             !gone
         });
+        self.mstsc_routes.runs.len() < before
     }
 
     /// Releases every forward of Remote Desktop Connection through a gateway, as the

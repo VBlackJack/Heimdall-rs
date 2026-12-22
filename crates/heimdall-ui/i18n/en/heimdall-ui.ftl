@@ -914,6 +914,8 @@ ui-tree-copy-username = Copy username
 ui-tree-copy-address = Copy address
 ui-tree-copy-ssh-command = Copy SSH command
 ui-tree-delete = Delete
+ui-tree-menu-move-up = Move up
+ui-tree-menu-move-down = Move down
 ui-tree-add-session = Add Session
 ui-tree-add-tool = Add Tool
 ui-tree-tool-open = Open in tab
@@ -951,6 +953,8 @@ ui-openssh-column-port = Port
 ui-openssh-column-user = User
 ui-openssh-column-key = IdentityFile
 ui-openssh-column-chain = Gateway chain
+ui-openssh-route-lost = Route not imported: would connect directly
+ui-openssh-route-hidden = Route may be incomplete: check your file
 ui-openssh-column-status = Status
 ui-openssh-status-new = New
 ui-openssh-status-duplicate = Duplicate
@@ -959,6 +963,7 @@ ui-openssh-diagnostics = Diagnostics ({ $count })
 ui-openssh-diag-line = Line { $line }: { $said }
 ui-openssh-diag-match = Match block not read
 ui-openssh-diag-include = Include directive not followed: { $value }
+ui-openssh-diag-quote = Line not read, a quote is not closed: { $value }
 ui-openssh-diag-include-refused = Include refused (outside the allowed folders, a network path, a link, a file another user owns or others can write, or a limit reached): { $value }
 ui-openssh-diag-include-nomatch = No file matches the Include: { $value }
 ui-openssh-diag-file-line = { $file }, line { $line }: { $said }
@@ -971,9 +976,31 @@ ui-openssh-diag-mixed = ProxyJump and ProxyCommand combined; use only ProxyJump 
 ui-openssh-diag-jump-token = ProxyJump with OpenSSH tokens (%h/%p/%r) is not supported: { $value }
 ui-openssh-diag-cycle = ProxyJump cycle detected in chain for Host { $value }
 ui-openssh-diag-syntax = Unrecognised ProxyJump syntax: { $value }
+ui-openssh-diag-jump-long = ProxyJump chain has more gateways than Heimdall-rs takes; route not imported: { $value }
 ui-openssh-diag-tilde = IdentityFile ~ expanded to the home folder: { $value }
+ui-openssh-diag-identity-token = Key path keeps an OpenSSH token Heimdall does not expand (such as %d or %u); check the imported path: { $value }
+ui-openssh-diag-jump-certificate = The certificate of a jump host is not imported: name it on its SSH gateway.
 ui-openssh-diag-fallback = HostName missing; falling back to alias: { $value }
 ui-openssh-diag-host-token = HostName uses an OpenSSH token Heimdall cannot expand (only %h is supported); host skipped: { $value }
+ui-openssh-diag-host-long = HostName is too long once expanded; host skipped: { $value }
+ui-openssh-diag-rforward-not-imported = RemoteForward not imported (Heimdall remote forwards always target a local loopback port; other hosts, sockets and dynamic forwards are not supported): { $value }
+ui-openssh-diag-rforward-extra = Extra RemoteForward ignored (Heimdall keeps one remote forward per host): { $value }
+ui-openssh-diag-rforward-bind = RemoteForward bind address ignored (the server decides where it listens): { $value }
+ui-openssh-diag-rforward-consent = RemoteForward imported; you will be asked before it opens, at the first connection ({ $value })
+ui-openssh-diag-lforward-not-imported = LocalForward not imported (the value is not a valid listener and target): { $value }
+ui-openssh-diag-lforward-bind = LocalForward bind address ignored (Heimdall always listens on the loopback address): { $value }
+ui-openssh-diag-dforward-not-imported = DynamicForward not imported (the value has no valid port): { $value }
+ui-openssh-diag-dforward-bind = DynamicForward bind address ignored (Heimdall always listens on the loopback address): { $value }
+ui-openssh-diag-dforward-extra = Extra DynamicForward ignored (Heimdall keeps one SOCKS port per host): { $value }
+ui-openssh-diag-shared-forward = { $value } applies to { $count ->
+    [one] { $count } host
+   *[other] { $count } hosts
+}: each of their sessions listens on it
+ui-openssh-diag-too-large = This file is past a limit of the import (lines, names or their length, hosts, patterns, forwards or gateway chains): nothing of it is imported
+ui-openssh-diag-more = { $count ->
+    [one] { $count } more note is not shown
+   *[other] { $count } more notes are not shown
+}
 ui-openssh-diag-certificate-dropped = CertificateFile is not an absolute path or uses an OpenSSH token; certificate not imported: { $value }
 ui-openssh-import-button = Import
 ui-openssh-done = { $imported } imported, { $duplicates } skipped (duplicates), { $warnings ->
@@ -1141,7 +1168,7 @@ ui-hostkeys-rule-existing = Already in your rules
 ui-hostkeys-rule-revoked = Revoked: cannot be trusted
 ui-hostkeys-rule-key-type = Key type { $kind } is not supported: it would never be used
 ui-hostkeys-rule-small-key = This RSA key is under 1024 bits: it would never be used
-ui-hostkeys-rule-warning = If you tick this, Heimdall accepts any server matching { $servers } that this key signed, even if the server's own key changed. Compare the fingerprint with the one your administrator gave you.
+ui-hostkeys-rule-warning = If you tick this, Heimdall accepts any server named here that this key signed, even if the server's own key changed. Compare the fingerprint with the one your administrator gave you. Servers named: { $servers }.
 ui-hostkeys-rule-broad = This covers every server you connect to. Whoever holds this key can pose as any of them.
 ui-hostkeys-import-and-trust = { $count ->
     [one] Import and trust { $count } authority
@@ -1641,6 +1668,7 @@ ui-session-reconnecting-cancel = Cancel
 ui-folder-connect-all = Connect all ({ $count })
 ui-folder-new = New folder
 ui-folder-sort = Sort A to Z
+ui-folder-sort-top-level = Sort top-level folders A to Z
 ui-folder-rename = Rename
 ui-folder-move-to = Move to
 ui-folder-move-top = Top level
@@ -2642,6 +2670,10 @@ ui-settings-show-properties-panel = Show properties panel
 ui-settings-show-properties-panel-hint = Docks a panel with the selected session's details under the tree. Also in the tree filter menu and on Ctrl+Shift+B.
 ui-settings-show-gateway-badge = Show gateway badge
 ui-settings-show-gateway-badge-hint = Shows on each session row the gateway it goes through. Also in the tree filter menu.
+ui-settings-compact-session-tree = Compact session tree
+ui-settings-compact-session-tree-hint = Tighter rows in the session tree, so more sessions fit on screen. Off by default.
+ui-settings-click-shows-open-tab = A click on an open session shows its tab
+ui-settings-click-shows-open-tab-hint = A single click on a session that already has a tab open brings that tab to the front. Double click and Enter still open a new tab. Off by default.
 ui-settings-prevent-sleep = Prevent system sleep during active sessions
 ui-settings-prevent-sleep-hint = Keeps Windows from sleeping while a session is connected; the screen may still turn off or lock.
 ui-settings-max-sessions = Warn above this many open sessions
@@ -4304,6 +4336,8 @@ ui-tree-undo = Undo
 ui-status-reordered-one = Moved { $name } within { $folder }
 ui-status-reordered = Moved { $count } sessions within { $folder }
 ui-status-folder-sorted = Sorted { $folder } from A to Z
+ui-status-top-level-sorted = Top-level folders sorted from A to Z
+ui-status-top-level-sort-failed = Could not sort the top-level folders.
 ui-status-undo-conflict = Cannot undo: the affected sessions or folders have changed since this action.
 ui-tree-no-folder-zone = Drop here to take it out of its folder
 ui-tree-no-folder-zone-tooltip = Drop a session or a folder here to take it out of its folder.
@@ -6512,6 +6546,8 @@ ui-tree-copy-username-disabled = This session has no saved username.
 ui-tree-folder-count-filtered = { $shown }/{ $total }
 ## The keys said at the right of a menu's entries, as the C# InputGestureText.
 ui-menu-keys-rename = F2
+ui-menu-keys-move-up = Alt+Up
+ui-menu-keys-move-down = Alt+Down
 ui-menu-keys-edit = Ctrl+E
 ui-menu-keys-delete = Del
 ui-menu-keys-fullscreen = F11
@@ -6653,6 +6689,46 @@ ui-tab-folder-named = { $name } ({ $path })
 ui-tab-folder-chip-open = Tabs of folder { $folder }, expanded
 ui-tab-folder-chip-folded = Tabs of folder { $folder }, collapsed
 ui-tab-folder-chip-lone = Tabs of folder { $folder }, expanded; they are the only tabs open, so they cannot be folded away
+ui-tab-menu-groups-own-row = Show folders on their own row
+ui-tab-group-tools = Tools
+ui-tab-menu-collapse-tools = Collapse the tool tabs
+ui-tab-menu-expand-tools = Expand the tool tabs
+ui-tab-menu-close-tools = Close the tool tabs
+ui-tab-tools-chip-open = Tool tabs, expanded
+ui-tab-tools-chip-folded = Tool tabs, collapsed
+ui-tab-tools-chip-lone = Tool tabs, expanded; they are the only tabs open, so they cannot be folded away
+ui-tab-group-header-shown = { $count ->
+    [one] Folder { $folder }, { $count } tab, shown
+   *[other] Folder { $folder }, { $count } tabs, shown
+}
+ui-tab-group-header-hidden = { $count ->
+    [one] Folder { $folder }, { $count } tab, hidden; select to show it
+   *[other] Folder { $folder }, { $count } tabs, hidden; select to show them
+}
+ui-tab-group-header-hidden-failed = { $count ->
+    [one] Folder { $folder }, { $count } tab, hidden; it failed, select to show it
+   *[other] Folder { $folder }, { $count } tabs, hidden; at least one tab failed, select to show them
+}
+ui-tab-group-header-hidden-disconnected = { $count ->
+    [one] Folder { $folder }, { $count } tab, hidden; it is disconnected, select to show it
+   *[other] Folder { $folder }, { $count } tabs, hidden; at least one tab is disconnected, select to show them
+}
+ui-tab-tools-header-shown = { $count ->
+    [one] Tool tabs, { $count } tab, shown
+   *[other] Tool tabs, { $count } tabs, shown
+}
+ui-tab-tools-header-hidden = { $count ->
+    [one] Tool tabs, { $count } tab, hidden; select to show it
+   *[other] Tool tabs, { $count } tabs, hidden; select to show them
+}
+ui-tab-tools-header-hidden-failed = { $count ->
+    [one] Tool tabs, { $count } tab, hidden; it failed, select to show it
+   *[other] Tool tabs, { $count } tabs, hidden; at least one tab failed, select to show them
+}
+ui-tab-tools-header-hidden-disconnected = { $count ->
+    [one] Tool tabs, { $count } tab, hidden; it is disconnected, select to show it
+   *[other] Tool tabs, { $count } tabs, hidden; at least one tab is disconnected, select to show them
+}
 ui-tab-list-tooltip = All open tabs
 ui-tab-list-entry = { $name } - { $state }
 
