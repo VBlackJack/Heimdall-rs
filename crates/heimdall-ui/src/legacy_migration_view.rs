@@ -73,6 +73,9 @@ pub fn done(done: &LegacyMigrationDone) -> (String, Vec<String>, bool) {
             orphans = gateways.orphans
         ));
     }
+    lines.extend(crate::file_import_view::unlimited_line(
+        done.summary.unlimited,
+    ));
     lines.extend(done.summary.skipped.iter().map(|(name, reason)| {
         fl!(
             "ui-dialog-import-skipped-item",

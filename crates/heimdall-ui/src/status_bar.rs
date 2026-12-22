@@ -329,6 +329,9 @@ fn unused_keys_text(unused: &[heimdall_ssh::ChosenKeyUnused]) -> String {
                 heimdall_ssh::ChosenKeyFailure::NotSigned => {
                     fl!("ui-status-agent-key-not-signed")
                 }
+                heimdall_ssh::ChosenKeyFailure::NotAccepted => {
+                    fl!("ui-status-agent-key-not-accepted")
+                }
             };
             match &unused.gateway {
                 Some(name) => fl!(
@@ -1184,6 +1187,8 @@ mod tests {
         assert!(refused.contains("the server refused it"), "{refused}");
         let unsigned = said(None, ChosenKeyFailure::NotSigned);
         assert!(unsigned.contains("the agent did not sign"), "{unsigned}");
+        let unaccepted = said(None, ChosenKeyFailure::NotAccepted);
+        assert!(unaccepted.contains("does not accept keys"), "{unaccepted}");
         let gateway = said(Some("JUMP"), ChosenKeyFailure::Refused);
         assert!(gateway.starts_with("At the gateway JUMP: "), "{gateway}");
     }

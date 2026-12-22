@@ -334,6 +334,7 @@ ui-status-putty-forward = PuTTY was not opened, no local port could be opened fo
 ui-status-putty-chosen-agent-key = PuTTY was not opened: this session uses one chosen agent key, and Heimdall cannot guarantee that PuTTY offers only that one. Open it in a tab, or clear the chosen key.
 ui-status-agent-key-refused = Signed in without the chosen SSH agent key: the server refused it, and another method was used.
 ui-status-agent-key-not-signed = Signed in without the chosen SSH agent key: the agent did not sign with it, and another method was used.
+ui-status-agent-key-not-accepted = Signed in without the chosen SSH agent key: this server does not accept keys, and another method was used.
 ui-status-agent-key-at-gateway = At the gateway { $name }: { $reason }
 ui-status-putty-not-found = PuTTY not found. Set the path in Settings or install PuTTY in a folder of PATH.
 ui-status-putty-not-started = PuTTY did not start: { $reason }
@@ -590,6 +591,11 @@ ui-dialog-import-title = Import finished
 ui-dialog-scan-added-title = Sessions added
 ui-dialog-import-counts = Added: { $added }. Updated: { $updated }. Unchanged: { $unchanged }.
 ui-dialog-import-actions = { $imported } imported, { $replaced } replaced, { $renamed } auto-renamed, { $skipped } skipped.
+ui-dialog-import-agent-key-unlimited =
+    { $count ->
+        [one] { $count } session is no longer limited to one agent key.
+       *[other] { $count } sessions are no longer limited to one agent key.
+    }
 ui-dialog-import-gateways = SSH gateways: { $created } created, { $merged } merged, { $orphans ->
     [one] { $orphans } orphan reference
    *[other] { $orphans } orphan references
@@ -6990,5 +6996,5 @@ ui-agent-key-item = { $comment } - { $kind } - { $fingerprint }
 ui-agent-key-no-comment = (no comment)
 ui-agent-key-not-loaded = Not loaded now: { $fingerprint }
 ui-agent-key-refresh = Refresh
-ui-agent-key-hint = Only this key is offered to the server. If it is not loaded in the agent, the connection is refused.
+ui-agent-key-hint = This is the only agent key offered to the server. If it is not loaded in the agent, the connection is refused.
 ui-agent-key-forwarding-warning = Agent forwarding is on: the remote host can still use every key of the agent, not only the chosen one.

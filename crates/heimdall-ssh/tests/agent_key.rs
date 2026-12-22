@@ -1049,3 +1049,54 @@ async fn a_chosen_key_that_signs_in_says_nothing_and_a_gateway_s_refused_one_is_
         }]
     );
 }
+
+#[tokio::test]
+async fn a_server_that_accepts_no_key_is_said_when_another_method_signs_in() {
+    let chosen = fixture_private_key("ed25519-openssh");
+    let server = start(Spec {
+        methods: vec![MethodKind::Password],
+        ..server_for(Vec::new())
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let agent = fake_agent::start(dir.path(), vec![Entry::key(chosen)]);
+    assert_eq!(
+        unused_after_password(&agent, &server, dir.path()).await,
+        [ChosenKeyUnused {
+            gateway: None,
+            failure: ChosenKeyFailure::NotAccepted,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_said_when_the_profiles_own_key_file_signs_in() {
+    let file_key = client_public_key("ed25519-openssh");
+    let chosen = fixture_private_key("ed25519-openssh-encrypted");
+    let server = start(server_for(vec![file_key])).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let agent = fake_agent::start(dir.path(), vec![Entry::key(chosen)]);
+    let options = limited(
+        dir.path(),
+        server.port,
+        agent.source.clone(),
+        PROFILE_ID,
+        ED25519_OTHER,
+    );
+
+    let connection = tokio::time::timeout(
+        STEP_TIMEOUT,
+        establish_via(
+            &[],
+            &profile(server.port, Some("ed25519-openssh")),
+            &options,
+            Arc::new(ScriptedPrompter::default()),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("connected in time")
+    .expect("the key file signs in");
+
+    assert!(connection.unused_chosen_keys().is_empty());
+}

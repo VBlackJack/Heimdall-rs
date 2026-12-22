@@ -113,6 +113,12 @@ impl App {
         let Some((transient, purpose)) = transient(&profile, protocol) else {
             return Vec::new();
         };
+        // The same host under an identifier never saved: limited as the profile it comes from.
+        if let TabProfile::Ssh(session) = &transient
+            && let Some(key) = self.store.agent_key(id).map(str::to_owned)
+        {
+            self.kept_agent_keys.insert(session.id.clone(), key);
+        }
         let effects = self.open_transient(transient.clone(), purpose);
         self.reopened_by(Reopen::Transient(Box::new(transient), purpose, None));
         effects

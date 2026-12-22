@@ -509,6 +509,11 @@ ui-dialog-import-actions = { $imported ->
     [one] { $skipped } ignoré
    *[other] { $skipped } ignorés
 }.
+ui-dialog-import-agent-key-unlimited =
+    { $count ->
+        [one] { $count } session n'est plus limitée à une seule clé d'agent.
+       *[other] { $count } sessions ne sont plus limitées à une seule clé d'agent.
+    }
 ui-dialog-import-gateways = Passerelles SSH : { $created ->
     [one] { $created } créée
    *[other] { $created } créées
@@ -4200,6 +4205,7 @@ ui-status-putty-forward = PuTTY n'a pas été ouvert, aucun port local n'a pu ê
 ui-status-putty-chosen-agent-key = PuTTY n'a pas été ouvert : cette session utilise une seule clé d'agent, et Heimdall ne peut pas garantir que PuTTY ne propose que celle-ci. Ouvrez-la dans un onglet, ou retirez le choix de clé.
 ui-status-agent-key-refused = Connexion ouverte sans la clé d'agent SSH choisie : le serveur l'a refusée, et une autre méthode a été utilisée.
 ui-status-agent-key-not-signed = Connexion ouverte sans la clé d'agent SSH choisie : l'agent n'a pas signé avec elle, et une autre méthode a été utilisée.
+ui-status-agent-key-not-accepted = Connexion ouverte sans la clé d'agent SSH choisie : ce serveur n'accepte pas les clés, et une autre méthode a été utilisée.
 ui-status-agent-key-at-gateway = Sur la passerelle { $name } : { $reason }
 ui-status-putty-not-found = PuTTY introuvable. Configurez le chemin dans les paramètres ou installez PuTTY dans un dossier du PATH.
 ui-status-putty-not-started = PuTTY n'a pas démarré : { $reason }
@@ -7049,5 +7055,5 @@ ui-agent-key-item = { $comment } - { $kind } - { $fingerprint }
 ui-agent-key-no-comment = (sans commentaire)
 ui-agent-key-not-loaded = Non chargée actuellement : { $fingerprint }
 ui-agent-key-refresh = Actualiser
-ui-agent-key-hint = Seule cette clé est proposée au serveur. Si elle n'est pas chargée dans l'agent, la connexion est refusée.
+ui-agent-key-hint = C'est la seule clé d'agent proposée au serveur. Si elle n'est pas chargée dans l'agent, la connexion est refusée.
 ui-agent-key-forwarding-warning = Le transfert d'agent est activé : l'hôte distant peut quand même utiliser toutes les clés de l'agent, pas seulement celle choisie.

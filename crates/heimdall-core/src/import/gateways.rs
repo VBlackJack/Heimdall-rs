@@ -30,6 +30,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::csharp::ImportReport;
+use super::trust::ResetSubject;
 use crate::profile::{ProfileId, SshGateway};
 
 /// What reconciling an import's gateways did, as the C# import counts it.
@@ -81,9 +82,73 @@ pub fn reconcile(
     reconcile_avoiding(report, existing, &HashSet::new(), fresh_id)
 }
 
-/// As [`reconcile`], and a gateway of the file never takes an identifier in `taken` (the
-/// identifiers of the saved profiles): it is given a fresh one, so it cannot inherit what is
-/// kept by the identifier of a profile, such as its agent key.
+/// An identifier compared without case, as the C# compares them.
+fn folded(id: &ProfileId) -> String {
+    id.as_str().trim().to_lowercase()
+}
+
+/// The identifier of every session of `report`.
+fn session_ids(report: &mut ImportReport) -> impl Iterator<Item = &mut ProfileId> {
+    report
+        .profiles
+        .iter_mut()
+        .map(|session| &mut session.id)
+        .chain(report.rdp.iter_mut().map(|session| &mut session.id))
+        .chain(report.telnet.iter_mut().map(|session| &mut session.id))
+        .chain(report.vnc.iter_mut().map(|session| &mut session.id))
+        .chain(report.local.iter_mut().map(|session| &mut session.id))
+        .chain(report.winrm.iter_mut().map(|session| &mut session.id))
+        .chain(report.ftp.iter_mut().map(|session| &mut session.id))
+        .chain(report.citrix.iter_mut().map(|session| &mut session.id))
+        .chain(report.web.iter_mut().map(|session| &mut session.id))
+        .chain(report.tools.iter_mut().map(|session| &mut session.id))
+}
+
+/// Gives each session of `report` that comes under the identifier of a gateway of `existing`
+/// a fresh one from `fresh_id`, with what the report keeps by it: written under the
+/// gateway's, it would take what is kept by that identifier, such as its agent key. A session
+/// whose identifier is one of `saved`, the saved sessions, keeps it: it is found again.
+pub fn keep_sessions_off<S: std::hash::BuildHasher>(
+    report: &mut ImportReport,
+    existing: &[SshGateway],
+    saved: &HashSet<ProfileId, S>,
+    fresh_id: &mut dyn FnMut() -> ProfileId,
+) {
+    let gateways: HashSet<String> = existing.iter().map(|gateway| folded(&gateway.id)).collect();
+    let mut renamed: HashMap<ProfileId, ProfileId> = HashMap::new();
+    for id in session_ids(report) {
+        if gateways.contains(&folded(id)) && !saved.contains(id) {
+            let fresh = fresh_id();
+            renamed.insert(std::mem::replace(id, fresh.clone()), fresh);
+        }
+    }
+    let rewire = |id: &mut ProfileId| {
+        if let Some(fresh) = renamed.get(id) {
+            id.clone_from(fresh);
+        }
+    };
+    for id in &mut report.favorites {
+        rewire(id);
+    }
+    for (id, _) in &mut report.metadata {
+        rewire(id);
+    }
+    for task in &mut report.scheduled {
+        if let Some(id) = task.server_id.as_mut() {
+            rewire(id);
+        }
+    }
+    for reset in &mut report.trust_reset {
+        if let ResetSubject::Profile(id) = &mut reset.subject {
+            rewire(id);
+        }
+    }
+}
+
+/// As [`reconcile`], and a gateway of the file never takes the identifier of a session of
+/// the file, nor one in `taken` (the identifiers of the saved profiles), without case: it is
+/// given a fresh one, so it cannot share what is kept by the identifier of a session, such
+/// as its agent key.
 pub fn reconcile_avoiding<S: std::hash::BuildHasher>(
     report: &mut ImportReport,
     existing: &[SshGateway],
@@ -97,6 +162,10 @@ pub fn reconcile_avoiding<S: std::hash::BuildHasher>(
             .or_insert_with(|| gateway.id.clone());
     }
     let mut used: HashSet<ProfileId> = existing.iter().map(|gateway| gateway.id.clone()).collect();
+    // What no gateway of the file may be written under, whatever its case.
+    let mut blocked: HashSet<String> = session_ids(report).map(|id| folded(id)).collect();
+    blocked.extend(taken.iter().map(folded));
+    blocked.extend(used.iter().map(folded));
     let mut batch: HashMap<Identity, ProfileId> = HashMap::new();
     let mut renamed: HashMap<ProfileId, ProfileId> = HashMap::new();
     let mut counts = Reconciliation::default();
@@ -109,9 +178,10 @@ pub fn reconcile_avoiding<S: std::hash::BuildHasher>(
             continue;
         }
         let mut id = gateway.id.clone();
-        while used.contains(&id) || taken.contains(&id) {
+        while blocked.contains(&folded(&id)) {
             id = fresh_id();
         }
+        blocked.insert(folded(&id));
         used.insert(id.clone());
         batch.insert(identity, id.clone());
         renamed.insert(std::mem::replace(&mut gateway.id, id.clone()), id);
@@ -182,6 +252,7 @@ fn break_loops(added: &mut [SshGateway]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::SshProfile;
 
     fn gateway(id: &str, host: &str, parent: Option<&str>) -> SshGateway {
         SshGateway {
@@ -220,5 +291,39 @@ mod tests {
         assert_eq!(report.gateways.len(), 1);
         assert_eq!(report.gateways[0].id, ProfileId::new("inner"));
         assert_eq!(report.gateways[0].parent, None, "through itself no more");
+    }
+
+    #[test]
+    fn a_session_and_a_gateway_never_end_up_under_one_identifier() {
+        let session = |id: &str| SshProfile {
+            id: ProfileId::new(id),
+            ..gateway(id, "web.lab", None).as_hop()
+        };
+        let mut next = 0;
+        let mut fresh = || {
+            next += 1;
+            ProfileId::new(format!("fresh-{next}"))
+        };
+
+        // A file's session under the identifier of a saved gateway, in another case.
+        let mut report = ImportReport {
+            profiles: vec![session("Edge")],
+            favorites: vec![ProfileId::new("Edge")],
+            ..ImportReport::default()
+        };
+        let saved = [gateway("edge", "edge.lab", None)];
+        keep_sessions_off(&mut report, &saved, &HashSet::new(), &mut fresh);
+        assert_eq!(report.profiles[0].id, ProfileId::new("fresh-1"));
+        assert_eq!(report.favorites, [ProfileId::new("fresh-1")]);
+
+        // A file's gateway under the identifier of a session of the same file.
+        let mut report = ImportReport {
+            profiles: vec![session("both")],
+            gateways: vec![gateway("BOTH", "jump.lab", None)],
+            ..ImportReport::default()
+        };
+        reconcile(&mut report, &[], &mut fresh);
+        assert_eq!(report.profiles[0].id, ProfileId::new("both"));
+        assert_eq!(report.gateways[0].id, ProfileId::new("fresh-2"));
     }
 }

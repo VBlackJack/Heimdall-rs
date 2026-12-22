@@ -73,7 +73,7 @@ fn key(fingerprint: &str, comment: &str) -> AgentKey {
 }
 
 fn surveys(effects: &[Effect]) -> bool {
-    matches!(effects, [Effect::SurveyAgents(_)])
+    matches!(effects, [Effect::SurveyAgents(..)])
 }
 
 fn new_ssh_form(app: &mut App) -> Vec<Effect> {
@@ -198,16 +198,19 @@ fn a_refresh_lists_the_agents_again_and_leaves_the_choice_alone() {
     let mut app = app(dir.path());
     assert!(surveys(&new_ssh_form(&mut app)));
     app.update(Message::ChooseAgentKey(Some(CHOSEN.to_owned())));
-    app.update(Message::AgentKeysListed(vec![key(OTHER, "a\u{202e}b")]));
-    app.update(Message::AgentsSurveyed(Vec::new()));
+    app.update(Message::AgentKeysListed(
+        app.agent_generation(),
+        vec![key(OTHER, "a\u{202e}b")],
+    ));
+    app.update(Message::AgentsSurveyed(app.agent_generation(), Vec::new()));
     assert_eq!(app.agent_keys().len(), 1);
     assert!(
         !app.agent_keys()[0].comment.contains('\u{202e}'),
         "the agent's text is made safe to show"
     );
     assert!(surveys(&app.update(Message::RefreshAgents)));
-    app.update(Message::AgentKeysListed(Vec::new()));
-    app.update(Message::AgentsSurveyed(Vec::new()));
+    app.update(Message::AgentKeysListed(app.agent_generation(), Vec::new()));
+    app.update(Message::AgentsSurveyed(app.agent_generation(), Vec::new()));
     assert!(app.agent_keys().is_empty());
     assert_eq!(chosen(&app).as_deref(), Some(CHOSEN));
 }
@@ -217,16 +220,43 @@ fn a_late_answer_for_a_closed_or_earlier_form_is_dropped() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
     new_ssh_form(&mut app);
+    let first = app.agent_generation();
     app.update(Message::DismissDialog);
-    app.update(Message::AgentKeysListed(vec![key(CHOSEN, "closed")]));
+    app.update(Message::AgentKeysListed(first, vec![key(CHOSEN, "closed")]));
     assert!(app.agent_keys().is_empty(), "no form asks any more");
 
     // The first question is still unanswered when another form asks.
     new_ssh_form(&mut app);
-    app.update(Message::AgentKeysListed(vec![key(CHOSEN, "earlier")]));
+    let second = app.agent_generation();
+    app.update(Message::AgentKeysListed(
+        first,
+        vec![key(CHOSEN, "earlier")],
+    ));
     assert!(app.agent_keys().is_empty(), "not the answer to this form");
-    app.update(Message::AgentsSurveyed(Vec::new()));
-    app.update(Message::AgentKeysListed(vec![key(OTHER, "its own")]));
-    app.update(Message::AgentsSurveyed(Vec::new()));
+    app.update(Message::AgentsSurveyed(first, Vec::new()));
+    app.update(Message::AgentKeysListed(
+        second,
+        vec![key(OTHER, "its own")],
+    ));
+    app.update(Message::AgentsSurveyed(second, Vec::new()));
+    assert_eq!(app.agent_keys()[0].comment, "its own");
+}
+
+#[test]
+fn an_earlier_survey_answering_after_the_later_one_changes_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    new_ssh_form(&mut app);
+    let first = app.agent_generation();
+    app.update(Message::DismissDialog);
+    new_ssh_form(&mut app);
+    let second = app.agent_generation();
+    app.update(Message::AgentKeysListed(
+        second,
+        vec![key(OTHER, "its own")],
+    ));
+    app.update(Message::AgentsSurveyed(second, Vec::new()));
+    app.update(Message::AgentKeysListed(first, vec![key(CHOSEN, "stale")]));
+    app.update(Message::AgentsSurveyed(first, Vec::new()));
     assert_eq!(app.agent_keys()[0].comment, "its own");
 }

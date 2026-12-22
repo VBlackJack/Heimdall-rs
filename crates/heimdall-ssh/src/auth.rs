@@ -341,7 +341,13 @@ pub(crate) async fn authenticate<P: Prompter>(
     };
     attempts.ensure_open()?;
     attempts.run().await?;
-    Ok(attempts.chosen_failure)
+    // A limited hop offers a key as soon as the server lists keys: none offered, it never did.
+    let not_accepted = attempts.ctx.agent_key.is_some()
+        && !attempts.tried_method(AuthMethod::Agent)
+        && !attempts.tried_method(AuthMethod::KeyFile);
+    Ok(attempts
+        .chosen_failure
+        .or(not_accepted.then_some(ChosenKeyFailure::NotAccepted)))
 }
 
 impl<P: Prompter> Attempts<'_, P> {
@@ -667,6 +673,10 @@ impl<P: Prompter> Attempts<'_, P> {
                     Signed::Accepted => return Ok(true),
                     // The server saw the agent's signature and refused it.
                     Signed::Refused => return Ok(false),
+                    // A security key's file never signs: nothing reached the server's check.
+                    Signed::Failed if is_security_key_public(public) => {
+                        self.file_key_failure = Some(ChosenKeyFailure::NotSigned);
+                    }
                     Signed::Failed => {}
                 }
             }

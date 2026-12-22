@@ -638,11 +638,15 @@ impl App {
     }
 
     /// The identifier a profile of the file is written under: its own when no profile held
-    /// has it, else a fresh one, as the C# `BuildUniqueId`.
+    /// and no saved gateway has it, else a fresh one, as the C# `BuildUniqueId`. A gateway's
+    /// identifier keeps what a session written under it would take, its agent key among it.
     fn unique_import_id(&self, id: &ProfileId, held: &[Held]) -> ProfileId {
         let taken = |id: &ProfileId| {
+            let wanted = fold(id.as_str());
             held.iter()
-                .any(|other| fold(other.id.as_str()) == fold(id.as_str()))
+                .map(|other| &other.id)
+                .chain(self.store.gateways().iter().map(|gateway| &gateway.id))
+                .any(|other| fold(other.as_str()) == wanted)
         };
         if !id.as_str().trim().is_empty() && !taken(id) {
             return id.clone();

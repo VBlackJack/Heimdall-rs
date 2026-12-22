@@ -175,10 +175,7 @@ impl App {
                 }
                 Vec::new()
             }
-            TabMenuMessage::SaveAsProfile(tab) => {
-                self.save_tab_as_profile(tab);
-                Vec::new()
-            }
+            TabMenuMessage::SaveAsProfile(tab) => self.save_tab_as_profile(tab),
             TabMenuMessage::RevealInTree(tab) => {
                 self.reveal_in_tree(tab);
                 Vec::new()
@@ -299,12 +296,12 @@ impl App {
 
     /// The form of a new profile, filled from `tab_id`'s session when it is saved nowhere: a
     /// session typed in Quick Connect, or opened with "Connect as".
-    fn save_tab_as_profile(&mut self, tab_id: TabId) {
+    fn save_tab_as_profile(&mut self, tab_id: TabId) -> Vec<Effect> {
         let Some(tab) = self.tab(tab_id) else {
-            return;
+            return Vec::new();
         };
         let Reopen::Transient(profile, purpose, _) = &tab.reopen else {
-            return;
+            return Vec::new();
         };
         let mut draft = match profile.as_ref() {
             TabProfile::Ssh(profile) => {
@@ -320,7 +317,7 @@ impl App {
             TabProfile::Ftp(profile) => ProfileDraft::from_ftp(profile),
             TabProfile::WinRm(profile) => ProfileDraft::from_winrm(profile),
             TabProfile::Citrix(profile) => ProfileDraft::from_citrix(profile),
-            TabProfile::Local(_) | TabProfile::Tool(_) => return,
+            TabProfile::Local(_) | TabProfile::Tool(_) => return Vec::new(),
         };
         // A new profile: saved under an identifier of its own.
         draft.editing = None;
@@ -328,6 +325,7 @@ impl App {
             draft: Box::new(draft),
             error: None,
         });
+        self.agent_form_opened()
     }
 
     /// Selects the profile `tab_id` was opened from in the tree, every folder on the way to

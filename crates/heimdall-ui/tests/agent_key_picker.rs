@@ -33,8 +33,8 @@ use iced::{Settings, Size};
 const WINDOW: Size = Size::new(1200.0, 3000.0);
 
 const CHOSEN: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
-const HINT: &str = "Only this key is offered to the server. If it is not loaded in the agent, \
-                    the connection is refused.";
+const HINT: &str = "This is the only agent key offered to the server. If it is not loaded in the \
+                    agent, the connection is refused.";
 const WARNING: &str = "Agent forwarding is on: the remote host can still use every key of the \
                        agent, not only the chosen one.";
 

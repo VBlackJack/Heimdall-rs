@@ -866,10 +866,10 @@ pub enum Message {
     /// Ask the SSH agents again what they hold, for the profile form's chip.
     RefreshAgents,
     /// What the SSH agents answered.
-    AgentsSurveyed(Vec<heimdall_ssh::AgentSurvey>),
+    AgentsSurveyed(u64, Vec<heimdall_ssh::AgentSurvey>),
     /// The keys the agents hold, sent before the [`Self::AgentsSurveyed`] of the same
     /// question.
-    AgentKeysListed(Vec<heimdall_ssh::AgentKey>),
+    AgentKeysListed(u64, Vec<heimdall_ssh::AgentKey>),
     /// The agent key chosen in the profile form or the gateway dialog, by its fingerprint;
     /// `None` for any key of the agent.
     ChooseAgentKey(Option<String>),
@@ -1272,8 +1272,8 @@ impl fmt::Debug for Message {
             Self::RouteStep { run, step } => write!(f, "RouteStep({run}, {step:?})"),
             Self::RouteTestDone { run } => write!(f, "RouteTestDone({run})"),
             Self::RefreshAgents => f.write_str("RefreshAgents"),
-            Self::AgentsSurveyed(found) => write!(f, "AgentsSurveyed({})", found.len()),
-            Self::AgentKeysListed(keys) => write!(f, "AgentKeysListed({})", keys.len()),
+            Self::AgentsSurveyed(_, found) => write!(f, "AgentsSurveyed({})", found.len()),
+            Self::AgentKeysListed(_, keys) => write!(f, "AgentKeysListed({})", keys.len()),
             Self::ChooseAgentKey(_) => f.write_str("ChooseAgentKey"),
             Self::CertificateInspected { generation, .. } => {
                 write!(f, "CertificateInspected({generation})")
@@ -1432,7 +1432,7 @@ pub enum Effect {
         request: Box<crate::route_test::RouteTestRequest>,
     },
     /// Ask the SSH agents of `0` what they hold, and say it as [`Message::AgentsSurveyed`].
-    SurveyAgents(AgentSource),
+    SurveyAgents(AgentSource, u64),
     /// Judge, off the UI thread, the SSH user certificate a form would offer with `key`: the
     /// one at `certificate`, else the one beside the key, for the account `user`; say it as
     /// [`Message::CertificateInspected`] under `generation`.
@@ -2158,7 +2158,7 @@ impl fmt::Debug for Effect {
             Self::CheckReachability { probes, .. } => {
                 write!(f, "CheckReachability({})", probes.len())
             }
-            Self::SurveyAgents(_) => f.write_str("SurveyAgents"),
+            Self::SurveyAgents(..) => f.write_str("SurveyAgents"),
             // Names no path and no account.
             Self::InspectCertificate { generation, .. } => {
                 write!(f, "InspectCertificate({generation})")
@@ -2975,6 +2975,9 @@ pub struct ImportSummary {
     /// For a Heimdall session document previewed, what each choice did, as the C# summary
     /// counts it.
     pub actions: Option<ImportActions>,
+    /// Saved sessions that were limited to one agent key and no longer are: the import
+    /// wrote its own session over them.
+    pub unlimited: usize,
 }
 
 /// One destination in a transfer's way, and the answer picked for it.
@@ -3699,8 +3702,12 @@ pub struct App {
     agent_chip: AgentChip,
     /// The keys the agents held when last asked, for the "Agent key" lists.
     agent_keys: Vec<heimdall_ssh::AgentKey>,
-    /// Surveys of the agents not yet answered.
-    agent_surveys_pending: u32,
+    /// The agent key each session opened this run was limited to, by the identifier it was
+    /// opened under: what its tabs connect again with once its profile is saved no more,
+    /// and what a session "Connect as..." opens is given.
+    kept_agent_keys: std::collections::HashMap<ProfileId, String>,
+    /// The survey of the agents now awaited: an answer carrying another number is dropped.
+    agent_survey_generation: u64,
     /// What the certificate chip of the profile form and the gateway dialog knows.
     certificate_chip: Box<certificate_chip::CertificateWatch>,
     /// The entries cut in a Files tab, waiting to be pasted.
@@ -3964,7 +3971,8 @@ impl App {
             next_route_test: 0,
             agent_chip: AgentChip::Unknown,
             agent_keys: Vec::new(),
-            agent_surveys_pending: 0,
+            kept_agent_keys: std::collections::HashMap::new(),
+            agent_survey_generation: 0,
             certificate_chip: Box::default(),
             files_clipboard: None,
             local_copied: Vec::new(),
@@ -4393,8 +4401,8 @@ impl App {
             | Message::SaveGateway { .. }
             | Message::ChooseGateway(_)) => self.profile_form_message(message),
             message @ (Message::RefreshAgents
-            | Message::AgentsSurveyed(_)
-            | Message::AgentKeysListed(_)) => self.agent_chip_message(message),
+            | Message::AgentsSurveyed(..)
+            | Message::AgentKeysListed(..)) => self.agent_chip_message(message),
             Message::CertificateInspected {
                 generation,
                 inspection,
@@ -4693,6 +4701,7 @@ impl App {
         // X11 programs.
         let x11 = (purpose == Purpose::Shell && profile.x11_forwarding)
             .then(|| X11Settings::of(&self.settings));
+        self.give_kept_agent_key(&mut options, &profile.id);
         Ok(ConnectRequest {
             profile: profile.clone(),
             route: route.iter().map(SshGateway::as_hop).collect(),
@@ -4746,6 +4755,7 @@ impl App {
         let tab_id = TabId::fresh();
         let attempt = AttemptId::fresh();
         let cancel = CancellationToken::new();
+        self.keep_agent_key(&profile.id);
         let request = self.connect_request(&profile, grid, cancel.clone(), purpose);
         let mut tab = Tab::new(
             self.terminal_palette(),
@@ -5196,6 +5206,7 @@ impl App {
         tab.phase = Phase::Connecting;
         tab.connect_grid = grid;
         let purpose = tab.purpose;
+        self.keep_agent_key(&profile.id);
         match self.connect_request(&profile, grid, cancel, purpose) {
             Ok(request) => vec![Effect::Connect {
                 tab: tab_id,
