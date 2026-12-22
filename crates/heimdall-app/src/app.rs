@@ -4117,7 +4117,15 @@ impl App {
     /// desktops it connected or ended go to the session events log.
     pub fn update(&mut self, message: Message) -> Vec<Effect> {
         let outermost = self.begin_batch();
+        // The lock screen is looked after around the whole message, what it applies in turn
+        // included.
+        if outermost {
+            self.note_lock_screen(&message);
+        }
         let mut effects = self.apply(message);
+        if outermost {
+            self.keep_lock_screen();
+        }
         // Whatever opened, closed or changed a form: the certificate chip asks again when its
         // question changed.
         effects.extend(self.watch_certificate());

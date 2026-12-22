@@ -24,8 +24,9 @@ use std::time::Duration;
 
 use heimdall_app::split::{Axis, Placement, SplitMessage};
 use heimdall_app::{
-    App, AppConfig, AttemptId, ConnectionEvent, Effect, FloatMessage, Message, Phase,
-    SettingsMessage, SystemCredentials, TabId, UiError, VaultStatus, open_vault,
+    App, AppConfig, AttemptId, ConnectionEvent, Dialog, Effect, ExportOutcome, FloatMessage,
+    HostKeysMessage, Message, Phase, SessionsMessage, SettingsMessage, SystemCredentials, TabId,
+    TrustedKeysMessage, UiError, VaultMode, VaultProblem, VaultStatus, open_vault,
 };
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
@@ -335,4 +336,206 @@ async fn an_auto_reconnect_due_while_locked_waits_for_the_unlock() {
     // Attempted once only.
     app.update(Message::LockVault);
     assert!(submit(&mut app, MASTER, false).await.is_empty());
+}
+
+/// The lock screen, when it is the dialog shown.
+fn lock_screen(app: &App) -> &heimdall_app::VaultDialog {
+    match &app.dialog {
+        Some(Dialog::Vault(dialog)) if dialog.mode == VaultMode::Locked => dialog,
+        other => panic!("not the lock screen: {other:?}"),
+    }
+}
+
+/// A `known_hosts` file picked before the lock, read now.
+fn hosts_file_read(app: &mut App) {
+    let text = include_str!("../../heimdall-ssh/tests/fixtures/hostkeys/host-ed25519.pub");
+    app.update(Message::Settings(SettingsMessage::TrustedKeys(
+        TrustedKeysMessage::Import(HostKeysMessage::Read(Ok(format!("web.lab {text}")))),
+    )));
+}
+
+/// An export that failed, told late.
+fn export_failed(app: &mut App) {
+    app.update(Message::ExportFinished(ExportOutcome::Failed(
+        "access denied".to_owned(),
+    )));
+}
+
+/// Enter and Escape reach the lock screen alone, which neither changes.
+fn keys_change_nothing(app: &mut App) {
+    let shown = app.dialog.clone();
+    for message in [Message::ConfirmDialog, Message::DismissDialog] {
+        let effects = app.update(message);
+        assert!(effects.is_empty(), "{effects:?}");
+        assert!(app.is_locked());
+        assert_eq!(app.dialog, shown);
+    }
+}
+
+#[tokio::test]
+async fn a_hosts_file_read_while_locked_is_kept_behind_the_lock_screen() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    app.update(Message::LockVault);
+    let shown = app.dialog.clone();
+
+    hosts_file_read(&mut app);
+    assert!(app.is_locked());
+    assert_eq!(app.dialog, shown, "the lock screen as it was");
+    keys_change_nothing(&mut app);
+    assert!(!dir.path().join("known_hosts").exists(), "nothing imported");
+
+    submit(&mut app, MASTER, false).await;
+    assert!(!app.is_locked());
+    assert!(
+        matches!(app.dialog, Some(Dialog::HostKeysPreview(_))),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[tokio::test]
+async fn sessions_read_while_locked_are_previewed_after_the_unlock() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    app.update(Message::LockVault);
+
+    app.update(Message::Sessions(SessionsMessage::Read(Ok(
+        "Host late\n  HostName late.lab\n".to_owned(),
+    ))));
+    lock_screen(&app);
+    keys_change_nothing(&mut app);
+    assert_eq!(app.profiles().len(), 3, "nothing imported");
+
+    submit(&mut app, MASTER, false).await;
+    assert!(
+        matches!(app.dialog, Some(Dialog::SessionsPreview(_))),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[tokio::test]
+async fn the_latest_dialog_raised_while_locked_is_the_one_shown() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    app.update(Message::LockVault);
+
+    hosts_file_read(&mut app);
+    export_failed(&mut app);
+    lock_screen(&app);
+    // A vault's own dialog is nothing to show after the unlock.
+    app.update(Message::ShowVault);
+    lock_screen(&app);
+
+    submit(&mut app, MASTER, false).await;
+    assert!(
+        matches!(app.dialog, Some(Dialog::ExportFailed { .. })),
+        "{:?}",
+        app.dialog
+    );
+    app.update(Message::DismissDialog);
+    assert!(app.dialog.is_none(), "shown once: {:?}", app.dialog);
+}
+
+#[tokio::test]
+async fn a_wrong_password_is_said_on_the_lock_screen_with_a_dialog_kept_aside() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    app.update(Message::LockVault);
+    export_failed(&mut app);
+
+    submit(&mut app, "not the master", false).await;
+    assert_eq!(lock_screen(&app).problem, Some(VaultProblem::Unreadable));
+    // One more arriving late keeps what the lock screen says.
+    hosts_file_read(&mut app);
+    assert_eq!(lock_screen(&app).problem, Some(VaultProblem::Unreadable));
+    assert!(app.is_locked());
+}
+
+/// A master password submitted on the lock screen, its job not run yet.
+fn submitted(app: &mut App) -> Vec<Effect> {
+    app.update(Message::SubmitVault {
+        password: Secret::new(MASTER.to_owned()),
+        new: None,
+        confirm: None,
+    })
+}
+
+/// Runs the job [`submitted`] asked for, and tells the application its result.
+async fn answer(app: &mut App, effects: Vec<Effect>) {
+    let Ok(
+        [
+            Effect::OpenVault {
+                path,
+                password,
+                job,
+                ticket,
+            },
+        ],
+    ) = <[Effect; 1]>::try_from(effects)
+    else {
+        panic!("no vault job");
+    };
+    let result = open_vault(path, password, job).await;
+    app.update(Message::VaultOpened(ticket, result));
+}
+
+#[tokio::test]
+async fn a_try_under_way_is_answered_whatever_is_raised_meanwhile() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    app.update(Message::LockVault);
+    let job = submitted(&mut app);
+
+    export_failed(&mut app);
+    assert!(lock_screen(&app).busy, "still checking");
+
+    answer(&mut app, job).await;
+    assert!(!app.is_locked(), "{:?}", app.dialog);
+    assert!(
+        matches!(app.dialog, Some(Dialog::ExportFailed { .. })),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[tokio::test]
+async fn quitting_asked_while_locked_then_cancelled_stays_locked() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    live(&mut app, "a");
+    app.update(Message::LockVault);
+
+    app.update(Message::WindowCloseRequested);
+    assert!(
+        matches!(app.dialog, Some(Dialog::ConfirmExit { live: 1, .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert!(app.is_locked(), "asked over the lock");
+    app.update(Message::DismissDialog);
+    assert!(app.is_locked());
+    lock_screen(&app);
+
+    app.update(Message::WindowCloseRequested);
+    let effects = app.update(Message::ConfirmDialog);
+    assert!(
+        effects.iter().any(|effect| matches!(effect, Effect::Exit)),
+        "{effects:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_try_answered_under_the_quit_question_unlocks() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    live(&mut app, "a");
+    app.update(Message::LockVault);
+    let job = submitted(&mut app);
+    app.update(Message::WindowCloseRequested);
+
+    answer(&mut app, job).await;
+    assert!(!app.is_locked(), "{:?}", app.dialog);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
 }
