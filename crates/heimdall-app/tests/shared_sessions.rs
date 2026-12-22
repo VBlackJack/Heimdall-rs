@@ -26,8 +26,11 @@ use heimdall_app::shared_sessions::{
     SharedSessions, SharedTarget, SourceProblem, SourceStatus, Variables, expand,
 };
 use heimdall_app::{App, AppConfig, Message};
+use heimdall_core::import::csharp;
+use heimdall_core::profile::ProfileId;
 use heimdall_core::settings::{Settings, settings_path};
 use heimdall_core::shared_sessions::{MAX_SOURCE_FILE_BYTES, SharedSource, is_shared};
+use heimdall_core::store::ProfileStore;
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
 
@@ -2061,4 +2064,47 @@ fn two_entries_of_one_folder_and_name_give_one_session_and_one_duplicate_refusal
         .map(|entry| (entry.session.as_str(), entry.reason))
         .collect();
     assert_eq!(skipped, [("web", Some(SkipReason::DuplicateSession))]);
+}
+
+#[test]
+fn a_shared_session_never_takes_the_key_limit_of_a_saved_one() {
+    const KEY: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+    let dir = tempfile::tempdir().expect("dir");
+    // Saved, each limited to an agent key, under the identifiers a session never saved
+    // would be given. Taking one, the shared session would be limited to another's key.
+    let servers: Vec<String> = (1..=200)
+        .map(|number| {
+            format!(
+                r#"{{"id":"connect-as:{number}","displayName":"s{number}","remoteServer":"saved.lab","connectionType":"SSH"}}"#
+            )
+        })
+        .collect();
+    let report = csharp::import(&format!("[{}]", servers.join(",")), None).expect("document");
+    let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
+    store.merge(report.profiles);
+    for number in 1..=200 {
+        let id = ProfileId::new(format!("connect-as:{number}"));
+        assert!(store.set_agent_key(&id, Some(KEY.to_owned())));
+    }
+    store.save().expect("save");
+    let mut app = app_with_source(dir.path());
+    let id = id_of(&app, "web01");
+
+    let effects = app.update(Message::ConnectShared(id));
+
+    let [heimdall_app::Effect::Connect { request, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert!(
+        app.profiles()
+            .iter()
+            .all(|profile| profile.id != request.profile.id),
+        "{}",
+        request.profile.id
+    );
+    assert!(
+        request.options.agent_keys.is_empty(),
+        "{:?}",
+        request.options.agent_keys
+    );
 }

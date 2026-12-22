@@ -164,6 +164,9 @@ pub struct Spec {
     pub host_certificates: Vec<Certificate>,
     /// Makes keyboard-interactive a first factor only, these methods listed after it.
     pub after_keyboard: Option<Vec<MethodKind>>,
+    /// The methods listed once keyboard-interactive answers were refused, without partial
+    /// success, when they are not the ones listed before.
+    pub after_refused_keyboard: Option<Vec<MethodKind>>,
     /// The methods listed once a key reached the signature check and was refused, when
     /// they are not the ones listed before.
     pub after_refused_key: Option<Vec<MethodKind>>,
@@ -195,6 +198,7 @@ impl Default for Spec {
             certificates: CertificateMode::Login,
             host_certificates: Vec::new(),
             after_keyboard: None,
+            after_refused_keyboard: None,
             after_refused_key: None,
         }
     }
@@ -797,6 +801,12 @@ impl server::Handler for Connection {
             .collect();
         self.observe(|o| o.kbd_answers.push(answers.clone()));
         if answers != self.spec.kbd_rounds[self.kbd_round].expected {
+            if let Some(methods) = &self.spec.after_refused_keyboard {
+                return Ok(Auth::Reject {
+                    proceed_with_methods: Some(MethodSet::from(methods.as_slice())),
+                    partial_success: false,
+                });
+            }
             return Ok(reject());
         }
         self.kbd_round += 1;
