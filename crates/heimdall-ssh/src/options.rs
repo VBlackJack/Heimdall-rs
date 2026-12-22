@@ -18,6 +18,7 @@
 
 use crate::run_trust::RunTrust;
 use crate::secret::Secret;
+use crate::startup_gate::StartupGate;
 use crate::x11::X11Display;
 use heimdall_core::profile::ProfileId;
 use heimdall_core::settings::AgentPreference;
@@ -119,6 +120,9 @@ pub struct ConnectOptions {
     pub proxy_passwords: HashMap<ProfileId, Secret>,
     /// Time allowed to an outbound proxy for its handshake, once connected to it.
     pub proxy_handshake_timeout: Duration,
+    /// Closed while the startup merge of the user's revocations runs: every dial waits for it
+    /// to open first. Open unless the application closed it.
+    pub startup_gate: StartupGate,
 }
 
 impl ConnectOptions {
@@ -141,6 +145,7 @@ impl ConnectOptions {
             x11: None,
             proxy_passwords: HashMap::new(),
             proxy_handshake_timeout: heimdall_net::proxy::DEFAULT_HANDSHAKE_TIMEOUT,
+            startup_gate: StartupGate::default(),
         }
     }
 }

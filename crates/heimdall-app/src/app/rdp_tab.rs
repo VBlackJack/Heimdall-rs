@@ -82,6 +82,7 @@ pub(super) fn apply(tab: &mut Tab, event: ConnectionEvent) {
                 host,
                 port,
                 fingerprint: certificate.thumbprint(),
+                certificate: None,
             };
         }
         ConnectionEvent::RdpReady {

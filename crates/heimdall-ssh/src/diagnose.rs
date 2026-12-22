@@ -199,6 +199,13 @@ async fn gateway(
     options: &ConnectOptions,
     cancel: &CancellationToken,
 ) -> Result<client::Handle<ClientHandler>, Outcome> {
+    // The trust rules are read after the startup merge of the revocations, never before.
+    if crate::client::startup_merge_finished(options, cancel)
+        .await
+        .is_err()
+    {
+        return Err(Outcome::Cancelled);
+    }
     if let Some(path) = &profile.key_path
         && std::fs::metadata(path).is_err()
     {

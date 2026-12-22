@@ -88,6 +88,21 @@ work can be followed. It is not usable yet and no official release is published.
   certificate: the key it certifies is the one revoked, as in OpenSSH; a `@cert-authority`
   line holding a certificate is not valid. The route test says when the rules file is at
   fault. The screens that manage the rules follow.
+- SSH host certificates, startup (L2): at every start, whatever the import's setting says, the
+  `@revoked` lines of `~/.ssh/known_hosts` are copied into `known_hosts.policy`; the file's own
+  text is kept byte for byte and only the new lines are appended, a revocation already held is
+  not written again, and `@cert-authority` lines are counted and never trusted. Every SSH
+  connection, key probe and route test waits for that copy to end; after three seconds the
+  connecting card says so, a PuTTY or Remote Desktop launch asked meanwhile says it at once,
+  and such a launch is given up when a new launch replaces it, when its session is saved from
+  the form or deleted (the status bar then says it was not opened), with the vault lock and at
+  the exit. A copy that hangs does not keep the process alive. The plain-key import skips the
+  keys the same file revokes. Revocations stay enforced in the run even when the rules file
+  cannot be written, and the `@revoked` lines are read as OpenSSH reads their pattern lists and
+  RSA and WebAuthn signature names. One startup notice says what was not saved or not applied, with the
+  first line numbers, or that the rules file is unusable and connections are refused, or that
+  the user's file exists and cannot be read. The unknown-key question and the host key errors
+  now say why no host certificate was trusted (English, French, Spanish).
 - SFTP: a Files tab, local and remote panes, transfers and edits.
 - Copy output, secrets masked (Ctrl+Shift+M, the tab menu): the session text is masked by
   rule, reviewed in a preview and copied only on Copy. Best effort: the preview has to be read

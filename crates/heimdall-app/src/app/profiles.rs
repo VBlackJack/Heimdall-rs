@@ -465,6 +465,8 @@ impl App {
             self.dialog = Some(Dialog::save_failed(&error));
             return;
         }
+        // A launch still waiting holds the settings from before this save.
+        self.give_up_changed_launches(&id);
         self.remember_gateway(gateway);
         if let Some(endpoint) = endpoint
             && self.can_save_passwords()
@@ -512,7 +514,10 @@ impl App {
     /// Deletes a profile. Its open tabs keep their own copy and stay as they are.
     pub(super) fn delete_profile(&mut self, id: &ProfileId) {
         match self.store.apply(|store| store.remove(id)) {
-            Ok(_) => self.forget_password(id),
+            Ok(_) => {
+                self.give_up_changed_launches(id);
+                self.forget_password(id);
+            }
             Err(error) => {
                 self.dialog = Some(Dialog::save_failed(&error));
             }

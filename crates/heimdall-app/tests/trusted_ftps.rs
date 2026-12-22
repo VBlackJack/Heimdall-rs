@@ -364,6 +364,7 @@ fn an_ftp_tab_whose_certificate_changed_forgets_its_server_and_asks_again() {
             target: None,
             recorded: PIN.to_owned(),
             offered: other_pin().to_string(),
+            certificate: None,
         }),
     });
     let (again, _, request) = attempt_of(&app.update(Message::ForgetServer(tab)));

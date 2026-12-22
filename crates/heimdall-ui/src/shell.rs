@@ -2455,6 +2455,7 @@ impl Shell {
     /// saved.
     pub fn start_tasks(&mut self) -> Task<Message> {
         let mut effects = self.app.warm_credential_guard();
+        effects.extend(self.app.merge_revocations_at_startup());
         effects.extend(self.app.sync_known_hosts_at_startup());
         effects.extend(self.app.look_for_legacy_installation(paths::program_dir()));
         let tasks: Vec<Task<Message>> =
@@ -5658,17 +5659,31 @@ impl Shell {
                 // The check runs on a blocking thread of the runtime, bounded in time.
                 Message::App(AppMessage::CredentialGuard(detector.status().await))
             }),
-            Effect::SyncKnownHosts { source, store } => Task::future(async move {
+            Effect::SyncKnownHosts { source, store } => Task::future(
                 // Files read and written: off the UI thread, the window never waiting.
-                let _ = tokio::task::spawn_blocking(move || {
-                    heimdall_app::known_hosts_sync::run(
-                        &source,
-                        &heimdall_ssh::KnownHosts::new(store),
-                    )
-                })
-                .await;
-            })
+                heimdall_app::known_hosts_sync::run_detached(source, store),
+            )
             .discard(),
+            Effect::MergeRevocations {
+                source,
+                store,
+                release,
+            } => Task::batch([
+                // Files read and written: off the UI thread, the window never waiting.
+                // The connections go on once it ended, however it ended.
+                Task::future(async move {
+                    let report = heimdall_app::known_hosts_sync::merge_revocations_detached(
+                        source, store, release,
+                    )
+                    .await;
+                    Message::App(AppMessage::RevocationsMerged(Box::new(report)))
+                }),
+                // A merge that takes long is said on the cards waiting for it.
+                Task::future(async {
+                    tokio::time::sleep(heimdall_app::STARTUP_SLOW_AFTER).await;
+                    Message::App(AppMessage::StartupMergeSlow)
+                }),
+            ]),
             Effect::FindLegacyInstallation(start) => Task::future(async move {
                 // Folders walked and files read: off the UI thread.
                 let found =
@@ -5745,10 +5760,17 @@ impl Shell {
                 });
                 Message::App(AppMessage::ElevatedLaunched { tab, outcome })
             }),
-            Effect::ProbePuttyHostKey { profile, options } => Task::future(async move {
+            Effect::ProbePuttyHostKey {
+                id,
+                cancel,
+                profile,
+                options,
+            } => Task::future(async move {
                 let profile = *profile;
-                let probe = heimdall_app::putty::probe_host_key(profile.clone(), *options).await;
+                let probe =
+                    heimdall_app::putty::probe_host_key(profile.clone(), *options, cancel).await;
                 Message::App(AppMessage::PuttyHostKey {
+                    id,
                     profile: Box::new(profile),
                     probe,
                 })
@@ -5770,18 +5792,27 @@ impl Shell {
                     heimdall_app::ExternalToolMessage::Launched { name, result },
                 ))
             }),
-            Effect::LaunchPutty { name, launch } => Task::future(async move {
+            Effect::LaunchPutty {
+                name,
+                launch,
+                state,
+            } => Task::future(async move {
                 // Finding PuTTY, the X server and starting them wait on the system: off the
                 // UI thread, as Remote Desktop Connection.
-                let result =
-                    tokio::task::spawn_blocking(move || heimdall_app::putty::launch(&launch))
-                        .await
-                        .unwrap_or_else(|error| {
-                            Err(heimdall_app::putty::PuttyRefusal::NotStarted(
-                                error.to_string(),
-                            ))
-                        });
-                Message::App(AppMessage::PuttyLaunched { name, result })
+                tokio::task::spawn_blocking(move || heimdall_app::putty::launch(&launch, &state))
+                    .await
+                    .unwrap_or_else(|error| {
+                        Some(Err(heimdall_app::putty::PuttyRefusal::NotStarted(
+                            error.to_string(),
+                        )))
+                    })
+            })
+            // A launch given up before its program started says nothing.
+            .and_then(move |result| {
+                Task::done(Message::App(AppMessage::PuttyLaunched {
+                    name: name.clone(),
+                    result,
+                }))
             }),
             Effect::OpenPuttyRoute { id, request } => {
                 // Its end is PuTTY's: the stream ends once the forward is released.
@@ -6938,6 +6969,12 @@ impl Shell {
                         ))
                         .size(font_size::CAPTION)
                         .style(text::secondary)),
+                    // The startup merge takes long: why nothing happens yet.
+                    self.app.says_startup_wait(&tab.profile).then(|| text(fl!(
+                        "ui-startup-reading-known-hosts"
+                    ))
+                    .size(font_size::CAPTION)
+                    .style(text::secondary)),
                     // A security key waits for its user: which hop, never a path or a key.
                     tab.security_key_touch
                         .as_ref()
@@ -9376,10 +9413,12 @@ impl Shell {
                 host,
                 port,
                 fingerprint,
+                certificate,
             } => host_key_card(
                 tab.id,
                 (host, *port),
                 (fingerprint, tab.host_key_algorithm()),
+                certificate.map(crate::texts::host_certificate_note),
                 tab.asks_about_certificate().then(|| CertificateAsked {
                     name: tab.profile.name(),
                     context: tab.certificate_context.as_ref(),
@@ -10313,6 +10352,7 @@ fn host_key_card<'a>(
     tab: TabId,
     (host, port): (&'a str, u16),
     (fingerprint, algorithm): (&'a str, Option<String>),
+    certificate_note: Option<String>,
     certificate: Option<CertificateAsked<'a>>,
     owner: Option<String>,
 ) -> Element<'a, Message> {
@@ -10350,7 +10390,9 @@ fn host_key_card<'a>(
             // The key's algorithm, as the C# prompt's row.
             .push(algorithm.map(|algorithm| {
                 text(fl!("ui-hostkey-algorithm", algorithm = algorithm)).font(iced::Font::MONOSPACE)
-            })),
+            }))
+            // Why no host certificate was trusted, when an authority is named for the server.
+            .push(certificate_note.map(text)),
             fl!("ui-hostkey-fingerprint", fingerprint = fingerprint),
             [
                 fl!("ui-hostkey-reject-button"),
@@ -15968,7 +16010,14 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
             port,
             fingerprint,
             algorithm,
-        } => crate::tunnels_view::host_key(host, *port, fingerprint, algorithm),
+            certificate,
+        } => crate::tunnels_view::host_key(
+            host,
+            *port,
+            fingerprint,
+            algorithm,
+            certificate.map(crate::texts::host_certificate_note),
+        ),
         Dialog::ShareFolder(form) => crate::share_view::dialog(form),
         Dialog::MaskedCopy(state) => crate::masked_copy_view::dialog(state),
         Dialog::CastExport(state) => crate::cast_export::dialog(state),

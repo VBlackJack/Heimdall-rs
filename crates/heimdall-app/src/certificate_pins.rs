@@ -329,6 +329,7 @@ impl CertificatePins {
                     target: None,
                     recorded: recorded.to_string(),
                     offered: presented.to_string(),
+                    certificate: None,
                 });
             }
             // Carried over from the C# Heimdall without its key: a renewal cannot be told
@@ -344,6 +345,7 @@ impl CertificatePins {
                     target: None,
                     recorded: recorded.thumbprint(),
                     offered: seen.hash.thumbprint(),
+                    certificate: None,
                 });
             }
             CertificateVerdict::Renewed { recorded } => {
