@@ -31,6 +31,7 @@ use heimdall_app::launch_state::LaunchState;
 use heimdall_app::mstsc_driver::{
     MSTSC_CLIENTS, MstscRouteEvent, MstscRouteId, MstscRouteRequest, mstsc_route_events,
 };
+use heimdall_app::profile_draft::ProfileField;
 use heimdall_app::rdp_external::{ExternalRefusal, Running};
 use heimdall_app::{
     AnswerRegistry, App, AppConfig, ConnectionEvent, Dialog, Effect, Message, Notice, QuestionKind,
@@ -795,4 +796,54 @@ async fn a_launch_given_up_while_the_client_starts_keeps_its_forward() {
     );
     let released = tokio::time::timeout(std::time::Duration::from_millis(500), events.next()).await;
     assert!(released.is_err(), "the forward is kept: {released:?}");
+}
+
+/// The form of "far" saved under another user name.
+fn save_far(app: &mut App) {
+    app.update(Message::EditProfile(ProfileId::new("far")));
+    app.update(Message::ProfileField {
+        field: ProfileField::Username,
+        value: "other".to_owned(),
+    });
+    app.update(Message::SaveProfile {
+        password: None,
+        passphrase: None,
+    });
+    assert_eq!(app.dialog, None, "saved");
+}
+
+/// What says that a launch in Remote Desktop Connection was given up.
+fn mstsc_cancelled() -> Notice {
+    Notice::RdpExternalRefused(ExternalRefusal::Gateway(UiError::Cancelled))
+}
+
+#[test]
+fn saving_or_deleting_a_session_gives_up_its_waiting_remote_desktop_launch() {
+    let delete = |app: &mut App| {
+        app.update(Message::RequestDeleteProfile(ProfileId::new("far")));
+        app.update(Message::ConfirmDialog);
+    };
+    for change in [save_far as fn(&mut App), delete] {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut app = app_with(dir.path(), |_| {});
+        let (_, request) = open_routed(&mut app);
+        change(&mut app);
+        assert!(request.cancel.is_cancelled());
+        assert!(!request.state.start(), "the client never starts");
+        assert_eq!(app.notice(), Some(&mstsc_cancelled()));
+    }
+}
+
+#[test]
+fn saving_a_session_leaves_a_remote_desktop_client_already_started() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (_, request) = open_routed(&mut app);
+    assert!(
+        request.state.start(),
+        "as the driver does before the client"
+    );
+    save_far(&mut app);
+    assert!(!request.cancel.is_cancelled(), "it keeps its forward");
+    assert_eq!(app.notice(), None, "nothing was given up");
 }
