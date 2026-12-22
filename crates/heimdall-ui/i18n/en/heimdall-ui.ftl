@@ -2550,6 +2550,7 @@ ui-status-revocations-lines = { $count ->
        *[other] { $count } @revoked lines of { $path } could not be read and are not applied, among them lines { $lines }.
     }
 ui-status-revocations-source-unreadable = { $path } exists but cannot be read, so its revocations apply only as they were last read, if they ever were.
+ui-status-revocations-home-unknown = The home folder is not known, so ~/.ssh/known_hosts was not read at this start: a new revocation in it is not applied.
 ui-status-revocations-not-saved = The revocations of your OpenSSH known_hosts are enforced for this session, but could not be saved: { $detail }
 ui-status-revocations-not-merged = The revocations of your OpenSSH known_hosts could not be applied, so they may not be enforced in this session: { $detail }
 ui-status-revocations-policy-unusable = The trust rules file cannot be used, so no SSH connection is made until it is fixed: { $detail }. If a line is not valid, correct it. Moving the file away also removes every authority and every revoked key it holds.

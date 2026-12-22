@@ -2372,6 +2372,7 @@ ui-status-revocations-lines = { $count ->
        *[other] No se pudieron leer { $count } líneas @revoked de { $path }, que no se aplican, entre ellas las líneas { $lines }.
     }
 ui-status-revocations-source-unreadable = { $path } existe pero no se puede leer, por lo que sus revocaciones solo se aplican tal como se leyeron la última vez, si es que llegaron a leerse.
+ui-status-revocations-home-unknown = No se conoce la carpeta personal: ~/.ssh/known_hosts no se leyó en este inicio, así que una revocación nueva que contenga no se aplica.
 ui-status-revocations-not-saved = Las revocaciones de su known_hosts de OpenSSH se respetan en esta sesión, pero no se pudieron guardar: { $detail }
 ui-status-revocations-not-merged = No se pudieron aplicar las revocaciones de su known_hosts de OpenSSH, por lo que puede que no se respeten en esta sesión: { $detail }
 ui-status-revocations-policy-unusable = El archivo de reglas de confianza no se puede usar, por lo que no se establece ninguna conexión SSH hasta que se repare: { $detail }. Si una línea no es válida, corríjala. Apartar el archivo quita también todas las autoridades y todas las claves revocadas que contiene.
