@@ -555,6 +555,8 @@ fn row_label(row: SettingRow) -> String {
         SettingRow::CollapseTunnelsPanel => fl!("ui-settings-collapse-tunnels-panel"),
         SettingRow::ShowPropertiesPanel => fl!("ui-settings-show-properties-panel"),
         SettingRow::ShowGatewayBadge => fl!("ui-settings-show-gateway-badge"),
+        SettingRow::CompactSessionTree => fl!("ui-settings-compact-session-tree"),
+        SettingRow::ActivateOpenSessionOnTreeClick => fl!("ui-settings-click-shows-open-tab"),
         SettingRow::PreventSleep => fl!("ui-settings-prevent-sleep"),
         SettingRow::MaxSessions => fl!("ui-settings-max-sessions"),
         SettingRow::UpdateChecks => fl!("ui-settings-updates-enabled"),
@@ -632,6 +634,8 @@ fn row_hint(row: SettingRow) -> Option<String> {
         SettingRow::CollapseTunnelsPanel => fl!("ui-settings-collapse-tunnels-panel-hint"),
         SettingRow::ShowPropertiesPanel => fl!("ui-settings-show-properties-panel-hint"),
         SettingRow::ShowGatewayBadge => fl!("ui-settings-show-gateway-badge-hint"),
+        SettingRow::CompactSessionTree => fl!("ui-settings-compact-session-tree-hint"),
+        SettingRow::ActivateOpenSessionOnTreeClick => fl!("ui-settings-click-shows-open-tab-hint"),
         SettingRow::PreventSleep => fl!("ui-settings-prevent-sleep-hint"),
         SettingRow::TerminalHighlights => fl!("ui-settings-terminal-highlights-hint"),
         SettingRow::TerminalHighlightRules => {

@@ -498,6 +498,10 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
     ("CollapseTunnelsPanelByDefault", "false"),
     ("ShowGatewayBadge", "false"),
     ("GroupSessionTabsByFolder", "true"),
+    ("CompactSessionTree", "true"),
+    ("ActivateOpenSessionOnTreeClick", "true"),
+    ("SessionTabGroupsOnOwnRow", "true"),
+    ("FolderOrder", r#"["Prod", "Prod/Web"]"#),
     ("SessionTabGroupNaming", r#""FullPath""#),
     ("UseExternalCredentialProvider", "true"),
     ("CredentialProviderType", "1"),
@@ -527,6 +531,26 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
     ("RdpConfirmDisconnect", "false"),
     ("RdpRedirectionIndicatorsAlwaysExpanded", "true"),
 ];
+
+#[test]
+fn the_tree_and_tab_strip_preferences_are_carried_over_with_the_folder_order_in_its_order() {
+    let read = read(&export_file(
+        r#""CompactSessionTree": true, "ActivateOpenSessionOnTreeClick": true,
+           "SessionTabGroupsOnOwnRow": true, "FolderOrder": ["Prod", "", "  ", "prod", "Prod", "Prod/Web"]"#,
+    ));
+    assert!(read.settings.compact_session_tree);
+    assert!(read.settings.activate_open_session_on_tree_click);
+    assert!(read.settings.session_tab_groups_on_own_row);
+    assert_eq!(read.settings.folder_order, ["Prod", "prod", "Prod/Web"]);
+    assert_eq!(read.count(PreferenceOutcome::Taken), 4);
+    let empty = self::read(&export_file(r#""FolderOrder": []"#));
+    assert!(empty.settings.folder_order.is_empty());
+    assert_eq!(
+        outcome(&empty, "FolderOrder"),
+        None,
+        "the C# default is not listed"
+    );
+}
 
 #[test]
 fn every_preference_carried_over_is_shown_as_a_change_before_it_is_taken() {

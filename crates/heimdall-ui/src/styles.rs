@@ -482,6 +482,81 @@ pub fn folder_chip(theme: &Theme) -> BoxStyle {
     }
 }
 
+/// The header of a folder on the strip's own row, as the C# header button: a card edged
+/// quietly, the accent's fill and frame while the folder is `shown`, so that the state is not
+/// carried by the text weight alone; the edge strengthens under the pointer.
+pub fn tab_group_header(shown: bool) -> impl Fn(&Theme, ButtonStatus) -> ButtonStyle {
+    move |theme, status| {
+        let brushes = Brushes::of(theme);
+        let (fill, edge, text) = if shown {
+            (brushes.accent_hover, brushes.line, None)
+        } else {
+            let hovered = matches!(status, ButtonStatus::Hovered | ButtonStatus::Pressed);
+            (
+                brushes.card,
+                if hovered {
+                    crate::themes::derived(theme, crate::themes::Derived::BorderStrong)
+                } else {
+                    brushes.edge
+                },
+                Some(brushes.secondary_text),
+            )
+        };
+        ButtonStyle {
+            background: Some(Background::Color(fill)),
+            text_color: text.unwrap_or_else(|| brushes.label_on(fill)),
+            border: Border {
+                color: edge,
+                width: brushes.width,
+                radius: radius::SM.into(),
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+/// The text of a header of the strip's own row: the secondary colour, the label on the
+/// accent's fill while the folder is `shown`.
+pub fn tab_group_header_text(shown: bool) -> impl Fn(&Theme) -> TextStyle {
+    move |theme| {
+        let brushes = Brushes::of(theme);
+        colored(if shown {
+            brushes.label_on(brushes.accent_hover)
+        } else {
+            brushes.secondary_text
+        })
+    }
+}
+
+/// The dot before a header's label: the folder's colour, else the info colour as a folder
+/// without one; on the accent's fill of the shown header it is outlined in the label's colour,
+/// the box being fixed so that nothing shifts. `side` of the dot, `outline` its width.
+pub fn tab_group_dot(
+    color: Option<Color>,
+    shown: bool,
+    (side, outline): (f32, f32),
+) -> impl Fn(&Theme) -> BoxStyle {
+    move |theme| {
+        let brushes = Brushes::of(theme);
+        BoxStyle {
+            background: Some(Background::Color(
+                color.unwrap_or_else(|| crate::themes::colors_of(theme).cyan),
+            )),
+            border: Border {
+                color: if shown {
+                    brushes.label_on(brushes.accent_hover)
+                } else {
+                    Color::TRANSPARENT
+                },
+                width: if shown { outline } else { 0.0 },
+                radius: (side / 2.0).into(),
+            },
+            ..BoxStyle::default()
+        }
+    }
+}
+
 /// The bar under a selected tab, in the accent, as the C#'s; `lit` false, it keeps its
 /// place unseen.
 pub fn underline(lit: bool) -> impl Fn(&Theme) -> BoxStyle {
