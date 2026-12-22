@@ -493,7 +493,7 @@ pub(super) struct VaultState {
 
 /// The master password asked, on the lock screen or at start: a state of its own, which no
 /// dialog raised over it ends.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct LockState {
     /// The lock screen, or the start's unlock, as it was last shown, to be put back; `Some`
     /// while the workspace is locked or the start waits for the master password.
