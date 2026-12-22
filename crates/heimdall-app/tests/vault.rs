@@ -802,6 +802,20 @@ fn save_gateway(app: &mut App) {
     assert!(app.dialog.is_none(), "{:?}", app.dialog);
 }
 
+#[test]
+fn deleting_a_profile_with_nothing_saved_asks_the_store_to_delete_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (system, faults) = SystemCredentials::memory_faulty();
+    let mut app = app(dir.path(), "a.lab", &system);
+    // A deletion asked of the store would fail, and be said.
+    faults.fail_removals(true);
+    app.update(Message::EditProfile(ProfileId::new("a")));
+    app.update(Message::DeleteProfile);
+    app.update(Message::ConfirmDialog);
+    assert!(app.profiles().is_empty(), "{:?}", app.dialog);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+}
+
 fn system_entries(system: &SystemCredentials) -> usize {
     let SystemCredentials::Memory(entries) = system else {
         unreachable!()
@@ -1090,6 +1104,34 @@ async fn five_wrong_master_passwords_at_start_lock_the_tries_out_even_after_a_re
     app.update(Message::ShowVault);
     assert!(!wrong_try(&mut app), "still locked out after a restart");
     assert!(locked_out(&app));
+}
+
+#[tokio::test]
+async fn a_damaged_secret_is_not_counted_as_a_wrong_master_password() {
+    use heimdall_core::lockout::MAX_FAILED_ATTEMPTS;
+
+    let damaged = VaultProblem::from(&sealvault::VaultError::SecretDamaged);
+    assert_eq!(damaged, VaultProblem::SecretDamaged);
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let mut app = app(dir.path(), "a.lab", &system);
+    unlock(&mut app, MASTER).await;
+    drop(app);
+
+    let mut app = self::app(dir.path(), "a.lab", &system);
+    app.update(Message::ShowVault);
+    for attempt in 0..=MAX_FAILED_ATTEMPTS {
+        let effects = app.update(Message::SubmitVault {
+            password: Secret::new(MASTER.to_owned()),
+            new: None,
+            confirm: None,
+        });
+        app.update(Message::VaultOpened(
+            ticket_of(&effects),
+            Err(damaged.clone()),
+        ));
+        assert_eq!(vault_problem(&app), Some(damaged.clone()), "try {attempt}");
+    }
 }
 
 #[tokio::test]

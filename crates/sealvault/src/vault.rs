@@ -509,7 +509,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use super::{KdfParams, Vault, VaultError, backup_path};
+    use super::{DATA_KEY_LEN, KdfParams, Vault, VaultError, backup_path};
 
     const PASSWORD: &[u8] = b"correct horse battery staple";
 
@@ -612,6 +612,20 @@ mod tests {
             Vault::open(&path, b"pw"),
             Err(VaultError::Unreadable)
         ));
+    }
+
+    #[test]
+    fn the_memory_key_is_drawn_at_each_opening() {
+        let dir = tempfile::tempdir().expect("dir");
+        let created = holding(dir.path(), &[("a", b"first")]);
+        let first = Vault::open(&created.path, PASSWORD).expect("opens");
+        let second = Vault::open(&created.path, PASSWORD).expect("opens again");
+        for vault in [&created, &first, &second] {
+            assert_ne!(vault.memory_key.as_bytes(), vault.data_key.as_bytes());
+            assert_ne!(vault.memory_key.as_bytes(), &[0; DATA_KEY_LEN]);
+        }
+        assert_ne!(first.memory_key.as_bytes(), second.memory_key.as_bytes());
+        assert_ne!(first.memory_key.as_bytes(), created.memory_key.as_bytes());
     }
 
     #[test]
