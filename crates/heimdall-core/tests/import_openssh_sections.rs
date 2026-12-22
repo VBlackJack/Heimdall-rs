@@ -26,7 +26,8 @@ use std::sync::Arc;
 use heimdall_core::import::openssh::{
     Candidate, Code, Diagnostic, Item, Level, Parsed, parse, parse_lines, plan,
 };
-use heimdall_core::profile::ProfileId;
+use heimdall_core::profile::{ProfileId, SshGateway};
+use heimdall_core::proxy::ProxySettings;
 
 fn read(text: &str) -> Parsed {
     parse(text, None)
@@ -922,9 +923,55 @@ fn jump_aliases_with_different_keys_get_a_gateway_each() {
 }
 
 #[test]
-fn identity_file_none_is_no_key_and_takes_the_slot() {
-    let parsed = read("Host app\n  IdentityFile none\nHost *\n  IdentityFile /keys/all\n");
-    assert_eq!(host(&parsed, "app").identity_file, None);
+fn identity_file_none_is_no_key_and_leaves_the_slot_free() {
+    let parsed = read(
+        "Host app\n  IdentityFile none\nHost db\n  IdentityFile none\nHost app\n  IdentityFile /keys/a\n",
+    );
+    assert_eq!(
+        host(&parsed, "app").identity_file.as_deref(),
+        Some("/keys/a")
+    );
+    assert_eq!(host(&parsed, "db").identity_file, None);
+    let jump =
+        read("Host app\n  ProxyJump gw\nHost gw\n  IdentityFile none\n  IdentityFile /keys/g\n");
+    assert_eq!(
+        host(&jump, "app").proxy_jump[0].identity_file.as_deref(),
+        Some("/keys/g")
+    );
+}
+
+#[test]
+fn the_saved_gateway_with_the_same_key_is_reused_first() {
+    let gateway = |id: &str, key: &str| SshGateway {
+        id: ProfileId::new(id.to_owned()),
+        name: id.to_owned(),
+        host: "gw".to_owned(),
+        port: 22,
+        username: None,
+        key_path: Some(key.into()),
+        certificate_path: None,
+        parent: None,
+        proxy: ProxySettings::default(),
+    };
+    let saved = [gateway("first", "/keys/1"), gateway("second", "/keys/2")];
+    for (key, reused) in [("/keys/2", "second"), ("/keys/3", "first")] {
+        let parsed = read(&format!(
+            "Host app\n  ProxyJump gw\nHost gw\n  IdentityFile {key}\n"
+        ));
+        let planned = plan(&parsed.candidates, &HashSet::new(), &saved, &mut || {
+            ProfileId::new("new".to_owned())
+        });
+        assert!(planned.gateways.is_empty());
+        assert_eq!(
+            planned
+                .profiles
+                .iter()
+                .find(|one| one.name == "app")
+                .and_then(|one| one.gateway.clone()),
+            Some(ProfileId::new(reused.to_owned())),
+            "{key}"
+        );
+    }
 }
 
 #[test]

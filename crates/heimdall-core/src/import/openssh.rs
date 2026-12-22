@@ -726,12 +726,11 @@ fn apply(
         "user" => {
             section.values.user.get_or_insert(at.value);
         }
-        "identityfile" if section.values.identity_file.is_none() => {
-            // `none` is no identity file, and no later line gives one.
-            if at.value.eq_ignore_ascii_case(NO_PROXY) {
-                section.values.identity_file = Some(String::new());
-                return;
-            }
+        // `none` names no key; a later line still gives one, as `ssh -G` lists both.
+        "identityfile"
+            if section.values.identity_file.is_none()
+                && !at.value.eq_ignore_ascii_case(NO_PROXY) =>
+        {
             let expanded = expand_tilde(&at.value, home);
             if expanded != at.value {
                 say(Level::Info, Code::IdentityFileTildeExpanded, at.value);
@@ -1132,7 +1131,7 @@ fn candidates(
                 host_name,
                 port: values.port.unwrap_or(DEFAULT_SSH_PORT),
                 user: values.user.clone(),
-                identity_file: named_key(&values),
+                identity_file: values.identity_file.clone(),
                 certificate_file: match &values.certificate_file {
                     Some(Certificate::Named(at)) => Some(at.value.clone()),
                     Some(Certificate::Dropped) | None => None,
@@ -1453,11 +1452,6 @@ fn chain(
     Some(Route { hops, lost: false })
 }
 
-/// The key file of what a name reads; `IdentityFile none` gives none.
-fn named_key(values: &Values) -> Option<String> {
-    values.identity_file.clone().filter(|path| !path.is_empty())
-}
-
 /// The certificate a jump host's sections give, when its gateway would miss it: not the one
 /// found by itself beside the key.
 fn missed_certificate(values: &Values) -> Option<&At<String>> {
@@ -1485,7 +1479,7 @@ fn resolve(raw: RawHop, values: &Values) -> Result<Hop, Code> {
             .user
             .filter(|user| !user.trim().is_empty())
             .or_else(|| values.user.clone()),
-        identity_file: named_key(values),
+        identity_file: values.identity_file.clone(),
         host: raw.host,
     })
 }
@@ -1793,8 +1787,10 @@ pub struct Plan {
 struct Gateways {
     /// The saved gateways by what makes one the one a hop asks for, with their names.
     saved: HashMap<GatewayKey, (ProfileId, String)>,
+    /// The saved gateways by their key file too: the one a hop's key asks for is reused first.
+    keyed: HashMap<(GatewayKey, Option<PathBuf>), (ProfileId, String)>,
     /// The gateways made here, told apart by their key file too.
-    new: HashMap<(GatewayKey, Option<String>), ProfileId>,
+    new: HashMap<(GatewayKey, Option<PathBuf>), ProfileId>,
     made: Vec<SshGateway>,
     names: HashSet<String>,
     /// The next number to try after a name already taken.
@@ -1807,6 +1803,7 @@ type GatewayKey = (String, u16, Option<String>, Option<ProfileId>);
 impl Gateways {
     fn new(saved: &[SshGateway]) -> Self {
         let mut reusable = HashMap::new();
+        let mut keyed = HashMap::new();
         for gateway in saved {
             let user = gateway
                 .username
@@ -1815,12 +1812,16 @@ impl Gateways {
                 .filter(|user| !user.is_empty());
             let key = gateway_key(&gateway.host, gateway.port, user, gateway.parent.clone());
             // The first saved one is the one reused.
+            keyed
+                .entry((key.clone(), gateway.key_path.clone()))
+                .or_insert_with(|| (gateway.id.clone(), gateway.name.clone()));
             reusable
                 .entry(key)
                 .or_insert_with(|| (gateway.id.clone(), gateway.name.clone()));
         }
         Self {
             saved: reusable,
+            keyed,
             new: HashMap::new(),
             made: Vec::new(),
             suffixes: HashMap::new(),
@@ -1846,8 +1847,9 @@ impl Gateways {
                 .map(str::trim)
                 .filter(|user| !user.is_empty());
             let key = gateway_key(&hop.host_name, hop.port, user, parent.clone());
-            let own = (key, hop.identity_file.clone());
-            let (id, reused) = if let Some((id, name)) = self.saved.get(&own.0) {
+            let own = (key, hop.identity_file.as_ref().map(PathBuf::from));
+            let found = self.keyed.get(&own).or_else(|| self.saved.get(&own.0));
+            let (id, reused) = if let Some((id, name)) = found {
                 (id.clone(), Some(name.clone()))
             } else if let Some(id) = self.new.get(&own) {
                 (id.clone(), None)
