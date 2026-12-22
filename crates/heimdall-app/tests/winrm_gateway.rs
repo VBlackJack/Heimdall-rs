@@ -184,6 +184,7 @@ fn a_gateways_key_is_learnt_in_the_tab_and_the_attempt_starts_again() {
             port: 2222,
             fingerprint: "SHA256:x".to_owned(),
             key: Arc::new(PublicKey::from_openssh(GATEWAY_KEY.trim()).expect("key")),
+            certificate: None,
         },
     });
     assert!(matches!(

@@ -1044,6 +1044,7 @@ fn a_failed_session_offers_reconnect_and_a_changed_ssh_key_its_way_past() {
             }),
             recorded: "SHA256:old".to_owned(),
             offered: "SHA256:new".to_owned(),
+            certificate: None,
         }),
     });
     let shell = Shell::with_app(core);
@@ -1277,6 +1278,7 @@ fn an_unknown_ssh_host_is_asked_about_as_the_csharp_one_with_trust_this_session(
             port: 22,
             fingerprint: "SHA256:x".to_owned(),
             key: Arc::new(PublicKey::from_openssh(key.trim()).expect("key")),
+            certificate: None,
         },
     });
     let shell = Shell::with_app(core);
@@ -2130,6 +2132,7 @@ fn reconnect_over_another_page_shows_the_session_reopened_on_the_sessions_page()
             }),
             recorded: "SHA256:old".to_owned(),
             offered: "SHA256:new".to_owned(),
+            certificate: None,
         }),
     });
     let mut shell = Shell::with_app(core);

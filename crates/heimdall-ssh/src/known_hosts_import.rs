@@ -37,6 +37,7 @@ use std::net::Ipv6Addr;
 use russh::keys::{Algorithm, PublicKey};
 
 use crate::host_key_details::{self, Change, HostKeySource};
+use crate::host_policy::PolicySnapshot;
 use crate::known_hosts::{
     KnownHosts, KnownHostsError, Verdict, fingerprint, validate_host, verdict,
 };
@@ -503,6 +504,31 @@ pub struct HostKeysSynced {
     pub matched: usize,
     /// Keys left out, never written over the trust the user gave.
     pub conflicts: Vec<HostKeyConflict>,
+}
+
+/// `candidates` without the keys that `text`, the file they were read from, revokes for their
+/// server with an `@revoked` line, and how many were left out: a file that revokes a key
+/// does not also vouch for it. The line is read as the rules file reads one, so a revocation
+/// of a certificate revokes the key it certifies, and a hashed or wildcard pattern revokes
+/// what it matches.
+#[must_use]
+pub fn without_revoked(
+    text: &str,
+    candidates: Vec<HostKeyCandidate>,
+) -> (Vec<HostKeyCandidate>, usize) {
+    let (revocations, _) = PolicySnapshot::of_revocations(text);
+    let before = candidates.len();
+    let kept: Vec<HostKeyCandidate> = candidates
+        .into_iter()
+        .filter(|candidate| {
+            revocations
+                .for_host(&candidate.host, candidate.port)
+                .revoked_key(&candidate.key)
+                .is_none()
+        })
+        .collect();
+    let left_out = before - kept.len();
+    (kept, left_out)
 }
 
 /// Trusts the keys `candidates` give, as the C# `KnownHostsImporter` does at startup, with

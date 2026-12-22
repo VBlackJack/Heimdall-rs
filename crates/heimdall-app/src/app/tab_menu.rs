@@ -65,6 +65,13 @@ pub enum TabMenuMessage {
     /// Gather the tabs by the folder of their profile, or no longer, as the C# "Arrange tabs
     /// by folder" (`SessionTabContextMenuFactory.cs:286`).
     ToggleGroupByFolder,
+    /// Show the folders of the strip on a row of their own, or no longer, as the C# "Show
+    /// folders on their own row" (`SessionTabContextMenuFactory.cs:326`); with no effect, and
+    /// not offered, while the tabs are not gathered by folder.
+    ToggleGroupsOnOwnRow,
+    /// Show the tabs of the group on the strip while the folders are on their own row,
+    /// as a click on a header of that row (`ConnectionViewModel.ShowTabGroup`).
+    ShowGroup(TabGroupKey),
     /// Choose what a folder without a name of its own shows on the strip, as the C# "Name
     /// shown for a folder" (`SessionTabContextMenuFactory.CreateTabGroupNamingMenu`).
     GroupNaming(TabGroupNaming),
@@ -103,6 +110,59 @@ pub struct TabFolderLabel {
     pub own_name: Option<String>,
     /// The folder's path.
     pub path: String,
+}
+
+/// The group of tabs on the strip while the tabs are gathered by folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabGroupKey {
+    /// The tabs of a folder, by its path.
+    Folder(String),
+    /// The tool tabs left in no folder, as the C# `/tools` group.
+    Tools,
+}
+
+/// The key the tool tabs' group is folded and remembered under, as the tree's `NO_FOLDER` is
+/// its own: a folder path never starts with it.
+pub(super) const TOOLS_GROUP_KEY: &str = "::tools";
+
+impl TabGroupKey {
+    /// The key the group is folded, remembered and shown under: a folder's path without case,
+    /// as the tree and the strip's gathering compare folders, else [`TOOLS_GROUP_KEY`].
+    #[must_use]
+    pub fn key(&self) -> String {
+        match self {
+            Self::Folder(path) => group_key(path),
+            Self::Tools => TOOLS_GROUP_KEY.to_owned(),
+        }
+    }
+}
+
+/// How much a hidden group's header has to say of its tabs, the worst state among them, as
+/// the C# `SessionTabGroupAttention`: a dropped session, then a failed one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum TabGroupAttention {
+    /// Nothing to look at.
+    #[default]
+    None,
+    /// A tab ended and was left open.
+    Disconnected,
+    /// A tab failed.
+    Failed,
+}
+
+/// The header of a group on the strip's own row, as the C# `SessionTabGroupHeaderViewModel`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabGroupHeader {
+    /// The key the group is folded and remembered under, [`TabGroupKey::key`].
+    pub key: String,
+    /// The group, its folder's path as its first tab carries it.
+    pub group: TabGroupKey,
+    /// How many tabs the group holds.
+    pub count: usize,
+    /// Its tabs are on the strip.
+    pub shown: bool,
+    /// The worst state among its tabs while they are hidden; none while they are shown.
+    pub attention: TabGroupAttention,
 }
 
 /// Tabs closed together from a tab's menu.
@@ -161,6 +221,11 @@ impl App {
                 self.toggle_group_tabs_by_folder();
                 Vec::new()
             }
+            TabMenuMessage::ToggleGroupsOnOwnRow => {
+                self.toggle_groups_on_own_row();
+                Vec::new()
+            }
+            TabMenuMessage::ShowGroup(key) => self.show_group(&key),
             TabMenuMessage::GroupNaming(naming) => {
                 self.choose_group_naming(naming);
                 Vec::new()
@@ -215,15 +280,12 @@ impl App {
             return Vec::new();
         };
         if group == TabGroup::Folder {
-            let Some(folder) = self.tab_folder(strip[index]).map(|f| f.to_lowercase()) else {
+            let Some(group) = self.tab_group_key(strip[index]) else {
                 return Vec::new();
             };
             return strip
                 .iter()
-                .filter(|tab| {
-                    self.tab_folder(tab)
-                        .is_some_and(|f| f.to_lowercase() == folder)
-                })
+                .filter(|tab| self.tab_group_key(tab).as_ref() == Some(&group))
                 .map(|tab| tab.id)
                 .collect();
         }
@@ -419,7 +481,41 @@ impl App {
         if let Err(error) = self.settings.save(&self.settings_file) {
             self.settings.group_tabs_by_folder = !self.settings.group_tabs_by_folder;
             self.dialog = Some(Dialog::save_failed(&error));
+            return;
         }
+        self.leave_own_row_if_ended();
+    }
+
+    /// Whether the folders of the strip are on a row of their own: the choice is made and the
+    /// tabs are gathered by folder, as the C# `TabGroupsOnOwnRow`.
+    #[must_use]
+    pub fn tab_group_row_active(&self) -> bool {
+        self.settings.group_tabs_by_folder && self.settings.session_tab_groups_on_own_row
+    }
+
+    /// Whether the folders were chosen to be on a row of their own, whether or not the tabs
+    /// are gathered by folder: the state of the menu's checkbox.
+    #[must_use]
+    pub fn groups_on_own_row_chosen(&self) -> bool {
+        self.settings.session_tab_groups_on_own_row
+    }
+
+    /// The folders on a row of their own or no longer, saved at once as the C# saves
+    /// `SessionTabGroupsOnOwnRow`; refused while the tabs are not gathered by folder, and a
+    /// choice that cannot be saved is said and not made. Leaving the mode forgets what the
+    /// row remembered.
+    fn toggle_groups_on_own_row(&mut self) {
+        if !self.settings.group_tabs_by_folder {
+            return;
+        }
+        self.settings.session_tab_groups_on_own_row = !self.settings.session_tab_groups_on_own_row;
+        if let Err(error) = self.settings.save(&self.settings_file) {
+            self.settings.session_tab_groups_on_own_row =
+                !self.settings.session_tab_groups_on_own_row;
+            self.dialog = Some(Dialog::save_failed(&error));
+            return;
+        }
+        self.leave_own_row_if_ended();
     }
 
     /// What a folder without a name of its own shows on the strip.
@@ -453,7 +549,8 @@ impl App {
         let mut inputs = Vec::new();
         let mut details = HashMap::new();
         for tab in self.strip() {
-            let Some(path) = self.tab_folder(tab) else {
+            // The tool tabs are named by the wording, not by the folder naming choice.
+            let Some(TabGroupKey::Folder(path)) = self.tab_group_of(tab) else {
                 continue;
             };
             let key = group_key(&path);
@@ -501,10 +598,41 @@ impl App {
         if !self.settings.group_tabs_by_folder || tab.pinned {
             return None;
         }
-        self.tab_profile(tab)?
-            .group
+        let group = match &tab.tool_entry {
+            // A tool entry saved in a folder stays in it, as the C# resolves the folder first.
+            Some(entry) => self
+                .store
+                .tool_profiles()
+                .iter()
+                .find(|each| &each.id == entry)
+                .and_then(|each| each.group.clone()),
+            None => self.tab_profile(tab)?.group,
+        };
+        group
             .map(|folder| folder.trim().to_owned())
             .filter(|folder| !folder.is_empty())
+    }
+
+    /// The group `tab` belongs to while the tabs are gathered by folder: its folder, else the
+    /// tool tabs together when it is a tool tab (`ConnectionViewModel.TabGroups.cs:547`).
+    /// `None` for a pinned tab, a session saved in no folder and a tab with no saved profile.
+    /// A tab opened for a tool entry saved in a folder stays in that folder, as the C# resolves
+    /// the folder first; only a tool tab left in no folder is in the tool tabs.
+    #[must_use]
+    pub fn tab_group_of(&self, tab: &Tab) -> Option<TabGroupKey> {
+        if !self.settings.group_tabs_by_folder || tab.pinned {
+            return None;
+        }
+        if let Some(folder) = self.tab_folder(tab) {
+            return Some(TabGroupKey::Folder(folder));
+        }
+        matches!(tab.reopen, Reopen::Tool).then_some(TabGroupKey::Tools)
+    }
+
+    /// The key of the group of `tab`, as [`TabGroupKey::key`] spells it.
+    #[must_use]
+    pub fn tab_group_key(&self, tab: &Tab) -> Option<String> {
+        self.tab_group_of(tab).map(|group| group.key())
     }
 
     /// The protocol of `tab`: its saved profile's, else that of what it runs.

@@ -92,6 +92,16 @@ impl LocalForward {
     ///
     /// The [`LocalForwardError`] that says what is wrong.
     pub fn parse(raw: &str) -> Result<Self, LocalForwardError> {
+        Self::parse_noting_bind(raw).map(|(forward, _)| forward)
+    }
+
+    /// [`Self::parse`], and whether the rule asked to listen on another address than the one
+    /// the forward keeps.
+    ///
+    /// # Errors
+    ///
+    /// The [`LocalForwardError`] that says what is wrong.
+    pub fn parse_noting_bind(raw: &str) -> Result<(Self, bool), LocalForwardError> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return Err(LocalForwardError::Blank);
@@ -111,14 +121,15 @@ impl LocalForward {
             }
             _ => return Err(LocalForwardError::Shape),
         };
-        let (bind, local_port) = parse_bind_and_port(&local)?;
+        let (bind, local_port, bind_dropped) = parse_bind_and_port(&local)?;
         let (remote_host, remote_port) = parse_host_and_port(&remote)?;
-        Ok(Self {
+        let forward = Self {
             bind,
             local_port,
             remote_host,
             remote_port,
-        })
+        };
+        Ok((forward, bind_dropped))
     }
 
     /// The compact rule, as the C# `ToCanonicalString`: `local:host:port`, with the bind
@@ -188,11 +199,12 @@ fn parse_port(text: &str) -> Option<u16> {
     }
 }
 
-/// The bind address and port of the local part, as the C# `TryParseBindAndPort`.
-fn parse_bind_and_port(value: &str) -> Result<(LoopbackBind, u16), LocalForwardError> {
+/// The bind address and port of the local part, as the C# `TryParseBindAndPort`, and whether
+/// the address kept is not the one written.
+fn parse_bind_and_port(value: &str) -> Result<(LoopbackBind, u16, bool), LocalForwardError> {
     let Some(colon) = value.rfind(':') else {
         return parse_port(value)
-            .map(|port| (LoopbackBind::V4, port))
+            .map(|port| (LoopbackBind::V4, port, false))
             .ok_or(LocalForwardError::Port);
     };
     let host = value[..colon].trim_matches(['[', ']']);
@@ -208,12 +220,13 @@ fn parse_bind_and_port(value: &str) -> Result<(LoopbackBind, u16), LocalForwardE
         } else {
             LoopbackBind::V4
         };
-        return Ok((bind, port));
+        // A blank address listens on every interface.
+        return Ok((bind, port, host.trim().is_empty()));
     }
     if !is_valid_ssh_host(host) {
         return Err(LocalForwardError::Host);
     }
-    Ok((LoopbackBind::V4, port))
+    Ok((LoopbackBind::V4, port, true))
 }
 
 /// The host and port of the remote part, as the C# `TryParseHostAndPort`.
@@ -234,7 +247,7 @@ fn parse_host_and_port(value: &str) -> Result<(String, u16), LocalForwardError> 
 /// name or an IPv4 address by the `Address` pattern, or anything `IPAddress.TryParse` reads.
 #[must_use]
 pub fn is_valid_ssh_host(host: &str) -> bool {
-    !host.trim().is_empty() && (is_valid_domain(host) || is_dotnet_ip_address(host))
+    !host.trim().is_empty() && (is_valid_domain(host) || dotnet_ip_address(host).is_some())
 }
 
 /// The C# `ValidateDomain`: a leading wildcard or dot is stripped, then the `Address` pattern
@@ -299,29 +312,24 @@ fn is_hostname(value: &str) -> bool {
 /// What .NET `IPAddress.TryParse` reads as an address: IPv6 (in brackets or not, with a
 /// scope), and IPv4 in one to four parts, each decimal, octal (leading 0) or hexadecimal (0x),
 /// the last filling the bytes left.
-fn is_dotnet_ip_address(host: &str) -> bool {
+pub(crate) fn dotnet_ip_address(host: &str) -> Option<IpAddr> {
     if host.contains(':') {
         let inner = host
             .strip_prefix('[')
             .and_then(|rest| rest.strip_suffix(']'))
             .unwrap_or(host);
         let address = inner.split_once('%').map_or(inner, |(address, _)| address);
-        return address.parse::<Ipv6Addr>().is_ok();
+        return address.parse::<Ipv6Addr>().ok().map(IpAddr::V6);
     }
     let parts: Vec<&str> = host.split('.').collect();
     if parts.is_empty() || parts.len() > IPV4_PARTS_MAX {
-        return false;
+        return None;
     }
     let mut values = Vec::with_capacity(parts.len());
     for part in &parts {
-        match dotnet_number(part) {
-            Some(value) => values.push(value),
-            None => return false,
-        }
+        values.push(dotnet_number(part)?);
     }
-    let Some((last, leading)) = values.split_last() else {
-        return false;
-    };
+    let (last, leading) = values.split_last()?;
     // Every part but the last is one byte; the last fills the remaining bytes.
     let room = IPV4_PARTS_MAX - leading.len();
     let last_max = if room >= 4 {
@@ -329,7 +337,17 @@ fn is_dotnet_ip_address(host: &str) -> bool {
     } else {
         (1_u64 << (8 * room)) - 1
     };
-    leading.iter().all(|value| *value <= 255) && *last <= last_max
+    if !(leading.iter().all(|value| *value <= 255) && *last <= last_max) {
+        return None;
+    }
+    // Leading parts are the high bytes, the last fills the low ones.
+    let mut packed = *last;
+    for (index, value) in leading.iter().enumerate() {
+        packed |= *value << (8 * (IPV4_PARTS_MAX - 1 - index));
+    }
+    u32::try_from(packed)
+        .ok()
+        .map(|bits| IpAddr::V4(Ipv4Addr::from(bits)))
 }
 
 /// One part of a dotted address: decimal, octal with a leading 0, hexadecimal with 0x.

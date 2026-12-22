@@ -1061,6 +1061,27 @@ impl Dial {
     }
 }
 
+/// Waits until the startup merge of the user's revocations has finished, whatever it came to:
+/// a dial reads the trust rules only after that, so that it sees what the merge wrote. Returns
+/// at once when nothing was merging. Every dial passes here first: [`hop`] for the server and
+/// each gateway, and [`probe`] for the key the external programs are told to accept.
+///
+/// # Errors
+///
+/// [`ConnectError::Cancelled`] when `cancel` fires while waiting.
+pub(crate) async fn startup_merge_finished(
+    options: &ConnectOptions,
+    cancel: &CancellationToken,
+) -> Result<(), ConnectError> {
+    if options.startup_gate.is_open() {
+        return Ok(());
+    }
+    tokio::select! {
+        () = cancel.cancelled() => Err(ConnectError::Cancelled),
+        () = options.startup_gate.wait() => Ok(()),
+    }
+}
+
 /// The TCP connection to `host:port` for `profile`: through its outbound proxy when it has
 /// one, directly when it has none. A proxy that is on but has no host or port refuses the
 /// connection, and so does one that fails: nothing falls back to a direct connection.
@@ -1147,6 +1168,7 @@ async fn probe(
     options: &ConnectOptions,
     cancel: &CancellationToken,
 ) -> Result<PublicKey, ConnectError> {
+    startup_merge_finished(options, cancel).await?;
     let dial = Dial::new(profile, options)?;
     let handle = dial.exchange(profile, carrier, options, cancel).await?;
     dial.record(Pinning::Record);
@@ -1179,6 +1201,7 @@ pub(crate) async fn hop<P: Prompter>(
     cancel: &CancellationToken,
     pinning: Pinning,
 ) -> Result<(Reached, Option<ChosenKeyFailure>), ConnectError> {
+    startup_merge_finished(options, cancel).await?;
     let dial = Dial::new(profile, options)?;
     let mut handle = dial.exchange(profile, carrier, options, cancel).await?;
     dial.record(pinning);

@@ -284,7 +284,7 @@ impl App {
                 tool,
                 title,
                 context,
-            } => self.open_tool(tool, title, context),
+            } => self.open_tool(tool, title, context, None),
             ToolsMessage::NewEntry { folder } => {
                 self.new_tool_entry(folder);
                 Vec::new()
@@ -372,12 +372,15 @@ impl App {
     /// reaching no host already open is shown instead when `context` is empty, as the C#
     /// singleton tools (`MainViewModel.cs:1301-1324`): one given a host or an argument opens
     /// a tab of its own. Either way it becomes the tool used last, as the C# tracks it once
-    /// opened.
+    /// opened. `entry` is the saved tool entry the tab is opened for, if any: the tab keeps it
+    /// to be grouped under the entry's folder, and only a tab of that same entry, or a loose
+    /// one for a loose open, is shown instead of a new one.
     pub(super) fn open_tool(
         &mut self,
         tool: ToolId,
         title: String,
         context: ToolContext,
+        entry: Option<ProfileId>,
     ) -> Vec<Effect> {
         // A tool of a pack switched off, or forbidden, opens by no way: the status bar says why.
         if let Some(refusal) = self.tool_refusal(tool) {
@@ -385,7 +388,11 @@ impl App {
             return Vec::new();
         }
         let open = (!tool.is_network() && context.is_empty())
-            .then(|| self.tabs.iter().find(|tab| tab.tool() == Some(tool)))
+            .then(|| {
+                self.tabs
+                    .iter()
+                    .find(|tab| tab.tool() == Some(tool) && tab.tool_entry == entry)
+            })
             .flatten()
             .map(|tab| tab.id);
         let effects = if let Some(id) = open {
@@ -403,6 +410,7 @@ impl App {
             );
             tab.title = title;
             tab.tool_context = context;
+            tab.tool_entry = entry;
             // Ready at once: nothing connects, as the C# tool tab's "Ready".
             tab.phase = Phase::Connected;
             self.tabs.push(tab);

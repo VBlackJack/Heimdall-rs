@@ -29,6 +29,7 @@ use super::tunnels::PendingTunnelKey;
 use super::{App, Dialog, Effect, Notice};
 use crate::error::UiError;
 use crate::event::ConnectionEvent;
+use crate::launch_state::LaunchState;
 use crate::mstsc_driver::{MstscRouteEvent, MstscRouteId, MstscRouteRequest};
 use crate::rdp_external::{self, ExternalRefusal};
 
@@ -48,6 +49,9 @@ pub(super) struct MstscRoute {
     cancel: CancellationToken,
     /// The gateways whose saved password this attempt gave.
     answered: Vec<ProfileId>,
+    /// Shared with the driver: once Remote Desktop Connection starts, the forward is its,
+    /// and a launch given up leaves it.
+    state: LaunchState,
 }
 
 /// The launches of Remote Desktop Connection through gateways, until their forwards are
@@ -137,9 +141,12 @@ impl App {
             )));
             return Vec::new();
         };
+        // A new launch of a session replaces one still on its way.
+        self.cancel_external_launches(Some(&profile.id));
         let id = self.mstsc_routes.next;
         self.mstsc_routes.next = id.next();
         let cancel = CancellationToken::new();
+        let state = LaunchState::default();
         let request = MstscRouteRequest {
             before,
             gateway: last,
@@ -147,6 +154,7 @@ impl App {
             ssh: self.ssh_options_for(None, Some(&gateway)),
             cancel: cancel.clone(),
             default_size: self.settings.rdp_default_size(),
+            state: state.clone(),
         };
         self.mstsc_routes.runs.push(MstscRoute {
             id,
@@ -155,7 +163,9 @@ impl App {
             gateway_name,
             cancel,
             answered: Vec::new(),
+            state,
         });
+        self.tell_startup_wait();
         vec![Effect::OpenMstscRoute {
             id,
             request: Box::new(request),
@@ -190,6 +200,7 @@ impl App {
                 port,
                 fingerprint,
                 key,
+                certificate,
             }) => {
                 let run = self.mstsc_routes.runs.remove(index);
                 // Never queued behind another dialog, never accepted unseen.
@@ -204,9 +215,15 @@ impl App {
                     port,
                     fingerprint,
                     algorithm: key.algorithm().to_string(),
+                    certificate,
                 });
-                self.pending_tunnel_key =
-                    Some(PendingTunnelKey::for_mstsc(*run.profile, host, port, key));
+                self.pending_tunnel_key = Some(PendingTunnelKey::for_mstsc(
+                    *run.profile,
+                    host,
+                    port,
+                    key,
+                    certificate,
+                ));
                 Vec::new()
             }
             MstscRouteEvent::Route(ConnectionEvent::Failed(error)) => {
@@ -234,6 +251,21 @@ impl App {
                 Vec::new()
             }
         }
+    }
+
+    /// Cancels the routes of `profile`, or all of them, that have not started Remote
+    /// Desktop Connection; whether there was one.
+    pub(super) fn cancel_mstsc_launches(&mut self, profile: Option<&ProfileId>) -> bool {
+        let before = self.mstsc_routes.runs.len();
+        self.mstsc_routes.runs.retain(|run| {
+            let gone =
+                profile.is_none_or(|profile| *profile == run.profile.id) && run.state.give_up();
+            if gone {
+                run.cancel.cancel();
+            }
+            !gone
+        });
+        self.mstsc_routes.runs.len() < before
     }
 
     /// Releases every forward of Remote Desktop Connection through a gateway, as the
