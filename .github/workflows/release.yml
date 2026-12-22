@@ -157,7 +157,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ github.ref_type == 'tag' && format('release-{0}', matrix.system) || format('dry-run-{0}-{1}', matrix.system, github.sha) }}
-          path: dist/Heimdall-rs_*
+          # The archive only: a pattern that also matches a folder sends all it holds.
+          path: |
+            dist/Heimdall-rs_*.zip
+            dist/Heimdall-rs_*.tar.gz
           retention-days: ${{ github.ref_type == 'tag' && 14 || 1 }}
           if-no-files-found: error
 
