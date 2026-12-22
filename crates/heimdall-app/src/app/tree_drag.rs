@@ -206,6 +206,33 @@ impl App {
                 .is_some_and(|level| self.has_folder_entries(level))
     }
 
+    /// Whether "Sort top-level folders A to Z" has something to undo: a folder at the top is
+    /// listed in the folder order. As the C# `CanSortTopLevelAlphabetically`, the entry of
+    /// the tree's empty area is offered only then; the sessions' places do not count.
+    #[must_use]
+    pub fn can_sort_top_level_folders(&self) -> bool {
+        self.has_folder_entries("")
+    }
+
+    /// Puts the folders at the top back in alphabetical order, as the C#
+    /// `SortTopLevelAlphabeticallyAsync`: the entries of the folder order that have no parent
+    /// are removed. Sessions and deeper levels are left as they are. The change is kept to
+    /// undo, which puts the entries back.
+    pub(super) fn sort_top_level_folders(&mut self) {
+        // Nothing arranged at the top: no write, no undo entry.
+        if !self.can_sort_top_level_folders() {
+            return;
+        }
+        let removed = child_entries(&self.settings.folder_order, "");
+        let order = order_without_children(&self.settings.folder_order, "");
+        if !self.keep_folder_order(order) {
+            self.tell(Notice::TopLevelSortFailed);
+            return;
+        }
+        self.tell(Notice::TopLevelSorted);
+        self.record_with_order(OrganizationChange::FolderSort, Vec::new(), removed);
+    }
+
     /// Whether the folder order holds an entry for a folder directly under `level`.
     fn has_folder_entries(&self, level: &str) -> bool {
         has_child_entry(
@@ -262,6 +289,10 @@ impl App {
                 self.dialog = Some(Dialog::save_failed(&error));
                 return;
             }
+        }
+        // The sorted folder takes the tree's cursor; "(No Folder)" does not, as the C#.
+        if group.is_some() {
+            self.refocus_folder(path);
         }
         self.tell(Notice::FolderSorted(group));
         // What was cleared of the folder order is put back with the sessions' places.
@@ -451,6 +482,7 @@ impl App {
         if path == NO_FOLDER {
             return;
         }
+        let row = path;
         let path = folder::normal(path);
         let siblings = self.sibling_folders(&path);
         let existing = self.store.folder_paths();
@@ -464,6 +496,7 @@ impl App {
         };
         if self.keep_folder_order(order) {
             self.last_move = None;
+            self.refocus_folder(row);
         }
     }
 

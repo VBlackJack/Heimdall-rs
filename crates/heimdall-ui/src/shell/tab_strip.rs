@@ -32,7 +32,7 @@ use iced::{Color, Element, Event, Length, Rectangle, Size, Theme, mouse, window}
 
 use super::{
     BroadcastScope, Message, PostConnectProgress, Shell, TAB_GAP, TAB_UNDERLINE, TreeShortcut,
-    shows_terminal, sidebar_toggle_id, tab_badges, tab_close_id, tab_id, tab_strip_id,
+    shows_terminal, sidebar_toggle_id, tab_badges, tab_close_id, tab_id, tab_list_id, tab_strip_id,
     transcript_mark,
 };
 use crate::i18n::fl;
@@ -154,9 +154,19 @@ const PULSE_FAINTEST: f32 = 0.2;
 /// How often the pulsing dot is drawn anew: smooth to the eye without drawing every frame.
 const PULSE_FRAME: Duration = Duration::from_millis(40);
 
-/// Room the button listing every tab takes at the strip's end: its side and the gap before
+/// Width of a button on the strip's line: the tab list button's, as the C#
+/// `SessionTabListButtonWidth`; the button showing the sidebar takes the same size, by
+/// choice, where the C# one has its own.
+const STRIP_BUTTON_WIDTH: f32 = 32.0;
+
+/// Its height, the tabs' own (the parts [`TAB_CLOSE_SIDE`] lists), as the C# tab list button
+/// stretched to them.
+const STRIP_BUTTON_HEIGHT: f32 =
+    SESSION_TAB_PADDING[0] * 2.0 + TAB_HEADING_PADDING[0] * 2.0 + TAB_CLOSE_SIDE + TAB_UNDERLINE;
+
+/// Room the button listing every tab takes at the strip's end: its width and the gap before
 /// it, as the C# `SessionTabListButtonWidth` and the 2 it adds (`MainWindow.TabStrip.cs:113`).
-const TAB_LIST_RESERVE: f32 = icons::BUTTON_SIDE + TAB_GAP;
+const TAB_LIST_RESERVE: f32 = STRIP_BUTTON_WIDTH + TAB_GAP;
 
 /// Room round the chip naming a folder, as the C# group chip's label.
 const FOLDER_CHIP_PADDING: [f32; 2] = [2.0, spacing::SM];
@@ -830,17 +840,19 @@ impl Shell {
     /// its width, the tab shown kept in view.
     pub(super) fn tab_bar(&self) -> Element<'_, Message> {
         let group_row = self.tab_group_row();
+        // At the top, not the middle: the scroller grows by its bar while the tabs overflow,
+        // and the buttons stay level with the tabs.
         let mut strip = row![]
             .spacing(TAB_GAP)
             .padding(strip_padding(group_row.is_some()))
-            .align_y(iced::Alignment::Center);
+            .align_y(iced::Alignment::Start);
         let mut tabs = row![].spacing(TAB_GAP).align_y(iced::Alignment::Center);
         // The sidebar hidden, a way to show it again, as the C# button where it was.
         if self.sidebar_hidden {
             strip = strip.push(
                 styles::tip(
                     container(
-                        icons::button(Icon::ChevronRight)
+                        strip_button(Icon::ChevronRight)
                             .style(styles::secondary)
                             .on_press(Message::TreeShortcut(TreeShortcut::ToggleSidebar)),
                     )
@@ -898,9 +910,12 @@ impl Shell {
         if self.tab_overflow {
             strip = strip.push(
                 styles::tip(
-                    icons::button(Icon::ChevronDown)
-                        .style(styles::secondary)
-                        .on_press(Message::OpenTreeMenu(TreeMenu::TabList)),
+                    container(
+                        strip_button(Icon::ChevronDown)
+                            .style(styles::secondary)
+                            .on_press(Message::OpenTreeMenu(TreeMenu::TabList)),
+                    )
+                    .id(tab_list_id()),
                     text(fl!("ui-tab-list-tooltip")).size(font_size::CAPTION),
                     tooltip::Position::Bottom,
                 )
@@ -913,6 +928,14 @@ impl Shell {
             None => strip.into(),
         }
     }
+}
+
+/// A button on the strip's line, holding `icon`: the toolbar's, as wide as the tab list
+/// button and as high as the tabs; its style and action are its caller's.
+fn strip_button<'a>(icon: Icon) -> iced::widget::Button<'a, Message> {
+    icons::button(icon)
+        .width(STRIP_BUTTON_WIDTH)
+        .height(STRIP_BUTTON_HEIGHT)
 }
 
 /// The count of a tab's running post-connect steps, as the C# tab shows it; its tooltip says

@@ -367,6 +367,12 @@ pub enum Notice {
     /// The sessions of a folder were put back in alphabetical order, none for no folder, as
     /// the C# `StatusFolderSortedAlphabetically`.
     FolderSorted(Option<String>),
+    /// The folders at the top were put back in alphabetical order, as the C#
+    /// `StatusTopLevelSortedAlphabetically`.
+    TopLevelSorted,
+    /// The folders at the top could not be put back in alphabetical order, as the C#
+    /// `StatusTopLevelSortFailed`.
+    TopLevelSortFailed,
     /// The properties panel's form was dropped with changes typed in it, because the
     /// selection moved off its session; the session's name.
     PropertiesEditDiscarded(String),
