@@ -25,6 +25,7 @@ use heimdall_core::import::openssh::{
     Candidate, Code, Diagnostic, Item, Level, Parsed, parse, parse_lines, plan,
 };
 use heimdall_core::profile::{Forwards, ProfileId};
+use heimdall_core::store::ProfileStore;
 
 fn host(directives: &str) -> String {
     format!("Host box\n    HostName box.lab\n{directives}")
@@ -246,6 +247,49 @@ fn local_forwards_accumulate_in_order_and_each_bad_one_is_said() {
 }
 
 #[test]
+fn a_local_bind_that_is_not_the_one_kept_is_said_and_the_forward_kept() {
+    for value in [
+        "0.0.0.0:8080 db.lab:80",
+        "192.168.1.5:8080 db.lab:80",
+        "[::]:8080 db.lab:80",
+        ":8080 db.lab:80",
+        "0.0.0.0:8080:db.lab:80",
+        "127.0.0.2:8080 db.lab:80",
+    ] {
+        let parsed = read(&format!("    LocalForward {value}\n"));
+        assert_eq!(parsed.candidates[0].local_forwards, [value]);
+        let said = with_code(&parsed, Code::LocalForwardBindAddressIgnored);
+        assert_eq!(said.len(), 1, "{value}");
+        assert_eq!(said[0].level, Level::Warning);
+        assert_eq!(said[0].line, 3);
+        assert_eq!(
+            said[0].context.as_deref(),
+            Some(format!("box: {value}").as_str())
+        );
+    }
+}
+
+#[test]
+fn a_local_bind_kept_as_written_or_absent_says_nothing() {
+    // The compact form has no bind address: `8080` is its port, not one.
+    for value in [
+        "8080:db.lab:5432",
+        "8080 db.lab:80",
+        "127.0.0.1:8080 db.lab:80",
+        "localhost:8080 db.lab:80",
+        "[::1]:8080 db.lab:80",
+        "127.0.0.1:8080:db.lab:80",
+    ] {
+        let parsed = read(&format!("    LocalForward {value}\n"));
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{value}: {:?}",
+            parsed.diagnostics
+        );
+    }
+}
+
+#[test]
 fn a_blank_local_forward_says_nothing() {
     let parsed = read("    LocalForward\n    LocalForward   \n");
     assert!(parsed.candidates[0].local_forwards.is_empty());
@@ -274,15 +318,36 @@ fn the_three_directives_are_no_longer_unknown_in_a_host_block() {
 }
 
 #[test]
-fn before_any_host_and_for_a_wildcard_block_they_stay_unknown() {
+fn the_forwards_before_any_host_and_of_host_star_reach_the_host() {
     let parsed = parse(
         "DynamicForward 1080\nHost *\n    RemoteForward 9000 5432\nHost box\n    HostName box.lab\n",
         None,
     );
-    let unknown = with_code(&parsed, Code::UnknownDirectiveIgnored);
-    assert_eq!(unknown.len(), 2, "{:?}", parsed.diagnostics);
-    assert_eq!(parsed.candidates[0].remote_forward, None);
-    assert_eq!(parsed.candidates[0].dynamic_forward, None);
+    assert!(with_code(&parsed, Code::UnknownDirectiveIgnored).is_empty());
+    assert_eq!(parsed.candidates.len(), 1);
+    assert_eq!(parsed.candidates[0].dynamic_forward, Some(1080));
+    assert_eq!(parsed.candidates[0].remote_forward, Some((9000, 5432)));
+    let consent = with_code(&parsed, Code::RemoteForwardNeedsConsent);
+    assert_eq!(consent.len(), 1);
+    assert_eq!(consent[0].line, 3);
+    assert_eq!(
+        consent[0].context.as_deref(),
+        Some("box: 9000 -> 127.0.0.1:5432")
+    );
+    // Imported, the forward is one nobody allowed.
+    let mut next = 0;
+    let planned = plan(&parsed.candidates, &HashSet::new(), &[], &mut || {
+        next += 1;
+        ProfileId::new(format!("id-{next}"))
+    });
+    let profile = planned.profiles[0].clone();
+    assert_eq!(profile.forwards.socks_port, Some(1080));
+    assert_eq!(profile.forwards.remote(), Some((9000, 5432)));
+    let dir = tempfile::tempdir().expect("dir");
+    let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
+    let id = profile.id.clone();
+    store.merge_imported([profile]);
+    assert!(!store.remote_forward_approved(&id, (9000, 5432)));
 }
 
 #[test]
