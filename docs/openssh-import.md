@@ -13,12 +13,13 @@ read, what is left out, and why a host may arrive unticked.
    `config`.
 3. Check the preview: **Alias**, **HostName**, **Port**, **User**, **IdentityFile**,
    **Gateway chain** and **Status**.
-4. Tick the hosts you want. New hosts are already ticked, except those whose route cannot be
-   imported (see below). **Import all** ticks the others and leaves those alone.
+4. Tick the hosts you want. New hosts are already ticked, except those left unticked for
+   their route (see below). **Import all** ticks the others and leaves those alone.
 5. Press **Import**.
 
 A host whose name is already a profile's (upper or lower case) shows **Duplicate**. It is
-not imported, even if it is ticked: the existing profile is not changed.
+not imported, even if it is ticked: the existing profile is not changed. **Import all** ticks
+such a row all the same, and the import then skips it.
 
 Under the list, **Diagnostics** says what was left out or read differently, with the line of
 the file (and the file name for an included file).
@@ -47,6 +48,18 @@ So put specific blocks first and defaults last, as for `ssh`.
 
 `LocalForward` is the exception to "first value": every matching line adds its forward.
 
+### How `Host` and `Include` lines are split
+
+As OpenSSH splits them:
+
+- names are separated by spaces or tabs;
+- single or double quotes group a name that holds a space;
+- a backslash escapes a quote or a backslash, and a space outside quotes;
+- `#` starts a comment only where a name would start.
+
+A quote left open is reported as **Line not read, a quote is not closed**. For a `Host` line,
+its whole block is then skipped. A byte order mark at the start of a file is ignored.
+
 ### `Include`
 
 `Include` is followed when it stands **before the first `Host` or `Match` line** of a file.
@@ -56,6 +69,7 @@ Inside a block it is not followed, and the diagnostics say so.
 |---|---|
 | A network path, or a device name on Windows | Opening it could send your credentials elsewhere. |
 | A link (symbolic link, junction) | It could lead anywhere. |
+| A name with `%` or `${` | OpenSSH replaces them; Heimdall does not, so it does not guess. |
 | A path outside the folder of the chosen file and your home folder | Only those are trusted. |
 | On Linux, a file another user owns, or that others can write | As OpenSSH refuses it. |
 | More than 4 levels, 32 files, or 2 MiB in total | A limit. |
@@ -65,7 +79,7 @@ Inside a block it is not followed, and the diagnostics say so.
 - A file that does not exist is ignored, as OpenSSH does. A pattern that matches no file is
   reported.
 
-`Match` blocks are not read, and the diagnostics say so.
+`Match` blocks are not read, and the diagnostics say so (**Match block not read**).
 
 ## Options: kept, reported, ignored
 
@@ -74,8 +88,8 @@ Inside a block it is not followed, and the diagnostics say so.
 | `HostName` | Kept. `%h` (the name) and `%%` are replaced. Any other `%` token: **the host is left out**, and said. Without `HostName`, the name is the address, and said. |
 | `Port` | Kept. A value that is not 1 to 65535 becomes 22, and said. |
 | `User` | Kept. |
-| `IdentityFile` | The first one is kept. A leading `~` becomes your home folder, and said. Other tokens such as `%d` are kept as written. |
-| `CertificateFile` | Kept for the profile when it is an absolute path without `%` tokens (`%%` excepted). Otherwise dropped, and said. |
+| `IdentityFile` | The first one is kept. A leading `~` becomes your home folder, and said. Other tokens such as `%d` or `%u` are kept as written, and said: check the imported path. |
+| `CertificateFile` | Kept, for a host or a jump host, when it is an absolute path without `%` tokens (`%%` excepted). Otherwise dropped, and said. |
 | `ProxyJump` | Becomes a chain of SSH gateways (see below). |
 | `ProxyCommand` | Not imported, and said. |
 | `LocalForward`, `DynamicForward`, `RemoteForward` | See below. |
@@ -91,34 +105,58 @@ as a warning in the summary.
 ## Jump hosts (`ProxyJump`)
 
 `ProxyJump [user@]host[:port]`, with several hosts separated by commas, becomes a chain of
-SSH gateways.
+SSH gateways. A jump host may also be written `ssh://[user@]host[:port]`, and an address may
+stand in brackets (`[fe80::1]:22`).
 
-- Each jump host is read like any host: `HostName`, `Port`, `User` and `IdentityFile` come
-  from the sections that match its name. A user or port written in `ProxyJump` wins.
-- A `CertificateFile` of a jump host is **not** imported. Set it on the gateway after the
-  import.
+- Each jump host is read like any host: `HostName`, `Port`, `User`, `IdentityFile` and
+  `CertificateFile` come from the sections that match its name. A user or port written in
+  `ProxyJump` wins. Its port forwards are not imported.
 - The `ProxyJump` of the **first** jump host is opened before it, as OpenSSH does. The
   `ProxyJump` of a later jump host is not read.
 - A chain holds up to **five** gateways.
 - An existing gateway is reused when the host, port, account and previous gateway are the
   same. The preview says **reusing existing gateway**. Its own settings stay as they are.
-- `ProxyJump none` means no jump.
+- `ProxyJump none` means no jump. So does a `ProxyCommand none` written before a
+  `ProxyJump`: the host connects directly. In quotes, `"none"` is not `none`: the route is
+  not imported.
 
-## Routes that cannot be imported
+## Hosts left unticked for their route
 
-The row shows **Route not imported: would connect directly** instead of a gateway chain, and
-is **not ticked**. The host was meant to be reached through another one, so Heimdall does not
-choose a direct connection for you. **Import all** leaves it. You can tick it by hand, then
-add a gateway to the profile.
+In both cases the host is meant, or may be meant, to be reached through another one, so
+Heimdall does not choose a direct connection for you. **Import all** leaves the row. You can
+tick it by hand.
 
-This happens for the host, or for its first jump host, with:
+### Route not imported
+
+The row shows **Route not imported: would connect directly** instead of a gateway chain. This
+happens for the host, or for its first jump host, with:
 
 - a `ProxyCommand`;
 - a `ProxyJump` together with a `ProxyCommand` in the same block;
 - a `%` token in `ProxyJump`;
-- a `ProxyJump` that is not `[user@]host[:port]`: quotes, spaces, or an IPv6 address;
+- a `ProxyJump` that cannot be read: in quotes, with spaces, or an IPv6 address without
+  brackets (or in a `ssh://` address);
 - a chain that comes back to itself;
 - more than five gateways.
+
+**What to do:** tick the host, then add a gateway to the profile.
+
+### A route may be missing
+
+The row shows **A route may be missing: would connect directly**. The host has no route of
+its own, and lines that are not imported may give it one:
+
+- a `Match` block that holds a `ProxyJump`, a `ProxyCommand` or an `Include`. With only
+  `host` or `originalhost` criteria, it concerns the hosts it names; otherwise any host;
+- an `Include` inside a `Host` block: the hosts of that block;
+- an `Include` that is refused, or has a quote left open: any host;
+- `CanonicalizeHostname yes` (or `always`), when the file holds a route anywhere.
+
+A `ProxyCommand none` written for the host before those lines settles the question.
+
+**What to do:** look at those lines. If the host is reached directly, tick it. If it goes
+through another host, move the `ProxyJump` into a `Host` block and import again, or tick the
+host and add a gateway to the profile.
 
 If a jump host has a `HostName` with a token Heimdall cannot replace, the host behind it is
 **left out** of the list.
@@ -137,19 +175,21 @@ What is left out is said with its line.
 computer only (the loopback address).
 
 - `LocalForward` with `localhost`, `127.0.0.1` or `::1` is kept.
-- A `LocalForward` bind address that is another host name or IP address, or empty
+- A `LocalForward` bind address that is `*`, another host name or IP address, or empty
   (`:8080`), is replaced by the loopback address, and said.
-- A `LocalForward` written with `*` as its bind address (`*:8080`) is **not imported**.
 - A `DynamicForward` bind address is dropped, and said when it is not loopback.
-- A `RemoteForward` bind address is dropped without a message.
+- A `RemoteForward` bind address is dropped, and said when it is not loopback: the server
+  decides where it listens.
 
-**A forward in `Host *` or a wildcard block** applies to many hosts. The diagnostics say it
+**A forward in `Host *`, a wildcard block or a `Host` line with several names** can apply to
+many hosts. The diagnostics say it
 once, with the number of hosts: each of their sessions listens on that port.
 
 ## Limits of a file
 
-A file past one of these limits gives **nothing**: the preview says
-**Too many hosts, patterns, forwards or jump chains: nothing of this file is imported**.
+A file past one of these limits imports **nothing**. The preview says
+**This file is past a limit of the import (lines, names or their length, hosts, patterns,
+forwards or gateway chains): nothing of it is imported**.
 
 | Limit | Value |
 |---|---|
@@ -157,12 +197,23 @@ A file past one of these limits gives **nothing**: the preview says
 | Length of a line | 8 192 bytes |
 | Hosts | 10 000 |
 | Patterns on `Host` lines | 20 000 |
-| Length of a name or pattern | 255 bytes |
+| Length of a name or pattern on a `Host` line | 255 bytes |
 | `LocalForward` lines | 1 000 |
 | `LocalForward` rules once given to every host | 100 000 |
+| Gateways of all the chains, counted for each host | 20 000 |
+| Unread lines that may hold a route, and patterns of their `Match` lines | 1 000 |
 
 A file is also refused when matching every name against every pattern would take too long.
-The file you choose must be a regular file of at most 2 MiB, readable as UTF-8 text.
+The file you choose must be a regular file of at most 2 MiB, readable as UTF-8 text. The
+limits of `Include` (depth, number of files) refuse the file concerned only.
+
+## Known limits
+
+- The system-wide `ssh_config` is not read, only the file you choose and what it includes.
+- `Match` is not evaluated: its settings are never applied.
+- `#` inside a word cuts the value of `User`, `HostName` or `IdentityFile`. Put the value in
+  double quotes.
+- **Import all** ticks a **Duplicate** row, which is then skipped.
 
 ## Differences from the C# Heimdall
 
