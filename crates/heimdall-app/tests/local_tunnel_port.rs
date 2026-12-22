@@ -130,13 +130,17 @@ async fn putty_is_pointed_at_the_profile_s_port() {
     };
     let (hand, handed) = std_mpsc::channel::<PuttyLaunch>();
     let (_exit, exited) = oneshot::channel::<()>();
-    let start = move |launch: &PuttyLaunch| -> Result<putty::Running, PuttyRefusal> {
-        hand.send(launch.clone()).expect("the test listens");
-        Ok(putty::Running {
-            started: PuttyStarted { x11: None },
-            exited: Box::pin(async move {
-                let _ = exited.await;
-            }),
+    let start = move |launch: &PuttyLaunch,
+                      state: &LaunchState|
+          -> Option<Result<putty::Running, PuttyRefusal>> {
+        state.start().then(|| {
+            hand.send(launch.clone()).expect("the test listens");
+            Ok(putty::Running {
+                started: PuttyStarted { x11: None },
+                exited: Box::pin(async move {
+                    let _ = exited.await;
+                }),
+            })
         })
     };
     let mut events = Box::pin(putty_route_events(request, registry.clone(), start));

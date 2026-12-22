@@ -131,8 +131,8 @@ pub enum MergeFailure {
     /// The rules file could not be written: connections go on, and the revocations of the
     /// user's file are enforced in this run from memory. Carries what went wrong.
     NotWritten(String),
-    /// The merge ended without saying anything, having panicked: the revocations of the
-    /// user's file may not be enforced in this run. Carries what went wrong.
+    /// The merge ended without saying anything, having panicked or had no thread to run on:
+    /// the revocations of the user's file may not be enforced in this run. Carries what went wrong.
     Panicked(String),
     /// The rules file cannot be read or is corrupt: every SSH connection is refused until it
     /// is fixed. Carries what went wrong, which names the file.
@@ -171,8 +171,8 @@ pub struct MergeReport {
     pub failure: Option<MergeFailure>,
     /// The `@revoked` lines that could not be read.
     pub unread: UnreadRevocations,
-    /// The file is there and could not be read: what was added to it since it was last read
-    /// is not applied.
+    /// The file is there and could not be read: its revocations apply only as they were last
+    /// read, if they ever were.
     pub source_unreadable: bool,
     /// The authorities the file names that the trust rules do not hold, each by its patterns
     /// and fingerprint; `None` for one that cannot be identified. None of them is trusted: a
@@ -242,12 +242,24 @@ fn unimported_authorities(text: &str, store: &Path) -> Vec<Option<(String, Strin
 ///
 /// # Errors
 ///
-/// What `work` panicked with.
+/// What `work` panicked with, or why the system refused the thread: `work` is then dropped
+/// unrun, with all it holds.
 async fn detached<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
+    detached_on(|job| std::thread::Builder::new().spawn(job).map(drop), work).await
+}
+
+/// What a thread is given to run.
+type Job = Box<dyn FnOnce() + Send>;
+
+/// [`detached`], `spawn` starting the thread.
+async fn detached_on<T: Send + 'static>(
+    spawn: impl FnOnce(Job) -> io::Result<()>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
     let (sender, receiver) = oneshot::channel();
-    std::thread::spawn(move || {
+    spawn(Box::new(move || {
         let done = panic::catch_unwind(AssertUnwindSafe(work)).map_err(|panicked| {
             panicked
                 .downcast_ref::<&str>()
@@ -257,7 +269,8 @@ async fn detached<T: Send + 'static>(
         });
         // Nobody left to tell: the application closed meanwhile.
         let _ = sender.send(done);
-    });
+    }))
+    .map_err(|error| error.to_string())?;
     receiver.await.unwrap_or_else(|gone| Err(gone.to_string()))
 }
 
@@ -566,5 +579,20 @@ mod tests {
             report.failure,
             Some(MergeFailure::Panicked("merge broke".to_owned()))
         );
+    }
+
+    #[tokio::test]
+    async fn a_thread_refused_is_an_error_and_drops_the_work_with_the_gate_s_release() {
+        let (gate, release) = heimdall_ssh::StartupGate::closed();
+        let done = detached_on(
+            |job| {
+                drop(job);
+                Err(io::Error::other("no thread"))
+            },
+            move || releasing(release, || ()),
+        )
+        .await;
+        assert_eq!(done, Err("no thread".to_owned()));
+        assert!(gate.is_open(), "as after any other failure of the merge");
     }
 }

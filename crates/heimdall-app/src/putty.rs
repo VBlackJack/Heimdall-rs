@@ -324,13 +324,21 @@ fn spawn_watched(
 }
 
 /// Starts `PuTTY` for `launch` as [`launch`] does, its end handed back to wait for: a task
-/// waits on it, nothing polls. Called within a tokio runtime.
+/// waits on it, nothing polls. Called within a tokio runtime. `None`, and nothing started,
+/// when the launch was given up in `state` before the program started, the wait for the X
+/// server included.
 ///
 /// # Errors
 ///
 /// [`PuttyRefusal`] when `PuTTY` was not started.
-pub fn start(launch: &PuttyLaunch) -> Result<Running, PuttyRefusal> {
-    let (command, x11, target) = prepare(launch)?;
+pub fn start(launch: &PuttyLaunch, state: &LaunchState) -> Option<Result<Running, PuttyRefusal>> {
+    start_if_wanted(prepare(launch), state, spawn_awaited)
+}
+
+/// Starts what [`prepare`] made, its end handed back to wait for.
+fn spawn_awaited(
+    (command, x11, target): (Command, Option<X11Outcome>, String),
+) -> Result<Running, PuttyRefusal> {
     let mut child = tokio::process::Command::from(command)
         .spawn()
         .map_err(|error| PuttyRefusal::NotStarted(error.to_string()))?;
