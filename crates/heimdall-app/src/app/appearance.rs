@@ -163,6 +163,10 @@ pub enum SettingsMessage {
     /// The tree's rows show the gateway their profile goes through, or not; the same
     /// choice as the tree filter menu's.
     ShowGatewayBadge(bool),
+    /// The tree's rows packed tighter, or not.
+    CompactSessionTree(bool),
+    /// A click on a session with an open tab shows that tab, or not.
+    ActivateOpenSessionOnTreeClick(bool),
     /// The application writes its diagnostics log, or not.
     DiagnosticsLog(bool),
     /// The background check of every server runs, or not.
@@ -720,6 +724,10 @@ impl App {
             }
             SettingsMessage::ShowPropertiesPanel(on) => self.settings.show_properties_panel = *on,
             SettingsMessage::ShowGatewayBadge(on) => self.settings.show_gateway_badge = *on,
+            SettingsMessage::CompactSessionTree(on) => self.settings.compact_session_tree = *on,
+            SettingsMessage::ActivateOpenSessionOnTreeClick(on) => {
+                self.settings.activate_open_session_on_tree_click = *on;
+            }
             SettingsMessage::CollapseTunnelsPanel(collapse) => {
                 self.settings.collapse_tunnels_panel = *collapse;
             }

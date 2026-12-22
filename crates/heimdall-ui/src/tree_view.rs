@@ -50,6 +50,7 @@ use crate::name_first::NameFirst;
 use crate::press_tooltip::hide_on_press;
 use crate::shell::Message;
 use crate::styles;
+use crate::texts::{tab_group_close_entry, tab_group_fold_entry, tree_move_entry};
 use crate::tokens::{BORDER_WIDTH, font_size, radius, spacing};
 use crate::tree_row::{EDGE_WIDTH, Guided, Mark, RowChrome};
 
@@ -220,8 +221,66 @@ const SESSION_ROW_PADDING_Y: f32 = 4.0;
 /// `SessionTreeFolderRowMinHeight` of 26 and 3 above and below, 32 in all.
 const FOLDER_ROW_PADDING_Y: f32 = 6.0;
 
+/// Room above and below a row's content in the compact tree, as the C#
+/// `SessionTreeDensity` shrinks both kinds of row to a pitch of 24 pixels: with the row's
+/// content and [`ROW_GAP`] that is one pixel on each side.
+const COMPACT_ROW_PADDING_Y: f32 = 1.0;
+
+/// Room above and below a folder row, outside its chrome, in the regular tree.
+const FOLDER_OUTER_PADDING: (f32, f32) = (3.0, 1.0);
+
 /// Room right of a row, as the C# row's right margin.
 const ROW_MARGIN_RIGHT: f32 = 4.0;
+
+/// How tightly the tree's rows are packed, as the C# `CompactSessionTree` swaps the spacing
+/// of its rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TreeDensity {
+    /// The C# default rows: 30 pixels for a session, 38 for a folder.
+    #[default]
+    Regular,
+    /// Both kinds of row 24 pixels apart.
+    Compact,
+}
+
+impl TreeDensity {
+    /// The density the compact tree setting chooses.
+    #[must_use]
+    pub fn of(compact: bool) -> Self {
+        if compact {
+            Self::Compact
+        } else {
+            Self::Regular
+        }
+    }
+
+    /// Room above and below a session row's content.
+    #[must_use]
+    pub fn session_padding_y(self) -> f32 {
+        match self {
+            Self::Regular => SESSION_ROW_PADDING_Y,
+            Self::Compact => COMPACT_ROW_PADDING_Y,
+        }
+    }
+
+    /// Room above and below a folder row's content, inside its chrome.
+    #[must_use]
+    pub fn folder_padding_y(self) -> f32 {
+        match self {
+            Self::Regular => FOLDER_ROW_PADDING_Y,
+            Self::Compact => COMPACT_ROW_PADDING_Y,
+        }
+    }
+
+    /// Room above and below a folder row's chrome.
+    #[must_use]
+    pub fn folder_outer(self) -> (f32, f32) {
+        match self {
+            Self::Regular => FOLDER_OUTER_PADDING,
+            Self::Compact => (0.0, 0.0),
+        }
+    }
+}
 
 /// The space around a state dot the pointer reaches it in, as the C#
 /// `SessionTreeStatusHitPadding`.
@@ -419,14 +478,15 @@ pub fn indented(row: Element<'_, Message>, depth: usize) -> Element<'_, Message>
 /// The expander's arrow before it, its icon in its colour, its own or inherited, else the
 /// theme's, and the profiles it holds counted at its right, as the C# tree's, while
 /// searching those found then how many it holds in all, `total`; the edge of the focus
-/// colour while the keyboard is on it. `depth` and whether it is `open`.
+/// colour while the keyboard is on it, and packed as `density` says. `depth` and whether it
+/// is `open`.
 pub fn folder_row<'a>(
     path: String,
     name: String,
     (depth, open): (usize, bool),
     (count, total): (usize, Option<usize>),
     color: Option<FolderColor>,
-    selected: bool,
+    (selected, density): (bool, TreeDensity),
 ) -> Element<'a, Message> {
     let count = match total {
         Some(total) => fl!(
@@ -474,9 +534,9 @@ pub fn folder_row<'a>(
         )
         .width(Length::Fill)
         .padding(iced::Padding {
-            top: FOLDER_ROW_PADDING_Y,
+            top: density.folder_padding_y(),
             right: 8.0,
-            bottom: FOLDER_ROW_PADDING_Y,
+            bottom: density.folder_padding_y(),
             left: EDGE_WIDTH + 1.0,
         }),
         if selected { Mark::Cursor } else { Mark::None },
@@ -487,9 +547,9 @@ pub fn folder_row<'a>(
             .align_y(iced::Alignment::Center),
     )
     .padding(iced::Padding {
-        top: 3.0,
+        top: density.folder_outer().0,
         right: ROW_MARGIN_RIGHT,
-        bottom: 1.0,
+        bottom: density.folder_outer().1,
         ..iced::Padding::ZERO
     });
     indented(
@@ -625,7 +685,7 @@ pub fn owned_row(
     profile: &ProfileSummary,
     selected: bool,
     (state, reach): (Option<SessionState>, Option<Verdict>),
-    context: Option<String>,
+    (context, density): (Option<String>, TreeDensity),
 ) -> Element<'static, Message> {
     let id = profile.id.clone();
     let (glyph, tint) = profile_icon(profile);
@@ -672,9 +732,9 @@ pub fn owned_row(
     .align_y(iced::Alignment::Center);
     let body = RowChrome::new(
         container(label).width(Length::Fill).padding(iced::Padding {
-            top: SESSION_ROW_PADDING_Y,
+            top: density.session_padding_y(),
             right: 4.0,
-            bottom: SESSION_ROW_PADDING_Y,
+            bottom: density.session_padding_y(),
             left: EDGE_WIDTH + 3.0,
         }),
         if selected { Mark::Selected } else { Mark::None },
@@ -1064,11 +1124,18 @@ pub fn menu_entries<'a>(
     profile: Option<&ProfileSummary>,
     connect_as: &[ConnectAs],
     (editable, splittable, tools): (bool, bool, bool),
+    can_move: MoveSteps,
 ) -> Element<'a, Message> {
     let mut entries = MenuColumn::new();
     match (menu, profile) {
         (TreeMenu::Profile(_), Some(profile)) => {
-            entries = profile_entries(entries, profile, connect_as, (editable, splittable, tools));
+            entries = profile_entries(
+                entries,
+                profile,
+                connect_as,
+                (editable, splittable, tools),
+                can_move,
+            );
         }
         (TreeMenu::ConnectAs(_), Some(profile)) => {
             // The protocols but the profile's own, as the C# menu lists them.
@@ -1334,6 +1401,7 @@ fn profile_entries<'a>(
     profile: &ProfileSummary,
     connect_as: &[ConnectAs],
     (editable, splittable, tools): (bool, bool, bool),
+    can_move: MoveSteps,
 ) -> MenuColumn<'a, Message> {
     let id = profile.id.clone();
     if profile.kind == ProfileKind::Tool {
@@ -1389,6 +1457,10 @@ fn profile_entries<'a>(
                 )
                 .opens_menu(),
         );
+    entries = move_step_entries(entries, can_move, |down| AppMessage::NudgeProfile {
+        id: id.clone(),
+        down,
+    });
     entries = server_entries(entries, profile);
     entries = entries
         .push(separator())
@@ -1446,6 +1518,34 @@ fn tool_entries<'a>(
                 )))
                 .menu_item(),
         )
+}
+
+/// Which way a session or a folder can still move among its siblings: not at the edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MoveSteps {
+    /// One place up.
+    pub up: bool,
+    /// One place down.
+    pub down: bool,
+}
+
+/// "Move up" and "Move down", as the C# `AddMoveStepItems`: the keys that do the same at
+/// their right, an entry greyed at its edge; `message` says what moving `down`, or up, sends.
+fn move_step_entries(
+    entries: MenuColumn<'_, Message>,
+    can_move: MoveSteps,
+    message: impl Fn(bool) -> AppMessage,
+) -> MenuColumn<'_, Message> {
+    [(false, can_move.up), (true, can_move.down)]
+        .into_iter()
+        .fold(entries, |entries, (down, allowed)| {
+            let (label, keys) = tree_move_entry(down);
+            entries.push(keyed_entry(
+                label,
+                Some(keys),
+                allowed.then(|| message(down)),
+            ))
+        })
 }
 
 /// A session's Notes menu, as the C# one: a note about it, written from a template.
@@ -1853,6 +1953,9 @@ pub struct TabMenuState {
     pub pinned: bool,
     /// The tabs are gathered by the folder of their profile.
     pub grouped: bool,
+    /// The folders are chosen to be on a row of their own above the strip: it takes effect
+    /// while the tabs are `grouped`.
+    pub own_row: bool,
     /// What it offers of its folder group; `None` for a tab in no group, which the arrangement
     /// by folder never gathers.
     pub folder: Option<FolderEntries>,
@@ -1887,6 +1990,8 @@ pub struct FolderEntries {
     pub folded: bool,
     /// The strip holds another folder group: "Collapse the other folders" is offered.
     pub other_folders: bool,
+    /// The group is the tool tabs, which the entries name as such.
+    pub tools: bool,
 }
 
 /// What a tab's menu offers of a split, as the C# one.
@@ -2076,6 +2181,15 @@ fn checked_entry<'a>(label: String, checked: bool, message: AppMessage) -> Eleme
 
 /// A checked entry or not, sending `message` as it is.
 fn checked_message<'a>(label: String, checked: bool, message: Message) -> Element<'a, Message> {
+    checked_message_maybe(label, checked, Some(message))
+}
+
+/// A checked entry or not, greyed and pressing nothing when there is no `message`.
+fn checked_message_maybe<'a>(
+    label: String,
+    checked: bool,
+    message: Option<Message>,
+) -> Element<'a, Message> {
     button(
         row![
             text(if checked { CHECKED } else { "" })
@@ -2087,8 +2201,19 @@ fn checked_message<'a>(label: String, checked: bool, message: Message) -> Elemen
     )
     .width(Length::Fill)
     .style(menu_style)
-    .on_press(message)
+    .on_press_maybe(message)
     .menu_item()
+}
+
+/// What choosing "Show folders on their own row" sends: nothing while the tabs are not
+/// gathered by folder, where the choice has no effect.
+fn own_row_choice(grouped: bool) -> Option<AppMessage> {
+    grouped.then_some(AppMessage::TabMenu(TabMenuMessage::ToggleGroupsOnOwnRow))
+}
+
+/// The folders are on a row of their own: chosen, and the tabs gathered by folder.
+fn own_row_active(grouped: bool, own_row: bool) -> bool {
+    grouped && own_row
 }
 
 /// An RDP tab's "Resolution" menu, as the C# one: the active mode, "Match window", the
@@ -2280,20 +2405,26 @@ fn own_tab_entries<'a>(state: &TabMenuState) -> Vec<Element<'a, Message>> {
         state.grouped,
         AppMessage::TabMenu(TabMenuMessage::ToggleGroupByFolder),
     ));
-    // Beside it, as the C# menu: greyed while the tabs are not gathered by folder, because the
-    // choice has no effect then.
+    // Then the folders on their own row, greyed likewise, and the naming, as the C# menu
+    // (`SessionTabContextMenuFactory.cs:314-336`): both have no effect while the tabs are not
+    // gathered by folder.
+    own.push(checked_message_maybe(
+        fl!("ui-tab-menu-groups-own-row"),
+        state.own_row,
+        own_row_choice(state.grouped).map(Message::MenuChoice),
+    ));
     own.push(if state.grouped {
         submenu(fl!("ui-tab-menu-group-naming"), TreeMenu::TabGroupNaming)
     } else {
         entry(fl!("ui-tab-menu-group-naming"), None)
     });
-    if let Some(folder) = state.folder {
+    // On a row of their own the folders fold by what is shown, never by hand, as the C#
+    // menu drops its fold entries then.
+    if let Some(folder) = state.folder
+        && !own_row_active(state.grouped, state.own_row)
+    {
         own.push(entry(
-            if folder.folded {
-                fl!("ui-tab-menu-expand-folder")
-            } else {
-                fl!("ui-tab-menu-collapse-folder")
-            },
+            tab_group_fold_entry(folder.tools, folder.folded),
             Some(AppMessage::TabMenu(TabMenuMessage::ToggleFolderFold(tab))),
         ));
         if folder.other_folders {
@@ -2396,7 +2527,7 @@ pub fn tab_menu_entries<'a>(state: &TabMenuState) -> Element<'a, Message> {
     // folder group only.
     if state.folder.is_some() {
         closing.push(entry(
-            fl!("ui-tab-menu-close-folder"),
+            tab_group_close_entry(state.folder.is_some_and(|folder| folder.tools)),
             close(TabGroup::Folder),
         ));
     }
@@ -2698,13 +2829,14 @@ pub fn tool_menu_entries<'a>(
 }
 
 /// A folder's menu, in the C# order: Connect all, Add Session and New folder in it, then,
-/// for a folder of its own, Rename, Move to and Delete folder. "Sort A to Z" follows New
-/// folder, only when `sortable`: a session of that level was placed by hand.
+/// for a folder of its own, Rename, Move to, Move up and down, and Delete folder. "Sort A to
+/// Z" follows New folder, only when `sortable`: a session or a folder of that level was
+/// placed by hand.
 pub fn folder_menu_entries<'a>(
     path: &str,
     connectable: usize,
-    sortable: bool,
-    tab_name: bool,
+    (sortable, tab_name): (bool, bool),
+    can_move: MoveSteps,
 ) -> Element<'a, Message> {
     let folder = |message| Some(AppMessage::Folder(message));
     let mut entries = MenuColumn::new()
@@ -2760,16 +2892,20 @@ pub fn folder_menu_entries<'a>(
             .push(submenu(
                 fl!("ui-folder-move-to"),
                 TreeMenu::MoveFolder(path.to_owned()),
-            ))
-            .push(
-                button(submenu_label(fl!("ui-folder-color")))
-                    .width(Length::Fill)
-                    .style(menu_style)
-                    .on_press(Message::OpenTreeMenu(TreeMenu::FolderColor(
-                        path.to_owned(),
-                    )))
-                    .opens_menu(),
-            );
+            ));
+        entries = move_step_entries(entries, can_move, |down| AppMessage::NudgeFolder {
+            path: path.to_owned(),
+            down,
+        });
+        entries = entries.push(
+            button(submenu_label(fl!("ui-folder-color")))
+                .width(Length::Fill)
+                .style(menu_style)
+                .on_press(Message::OpenTreeMenu(TreeMenu::FolderColor(
+                    path.to_owned(),
+                )))
+                .opens_menu(),
+        );
         // The name only matters on the tab strip, and only while the tabs are gathered by
         // folder, as the C# offers it.
         if tab_name {
@@ -3216,6 +3352,29 @@ mod tests {
             metadata: heimdall_core::metadata::ProfileMetadata::default(),
             tool,
         }
+    }
+
+    #[test]
+    fn the_own_row_choice_is_offered_only_while_the_tabs_are_gathered_by_folder() {
+        assert!(
+            matches!(
+                own_row_choice(true),
+                Some(AppMessage::TabMenu(TabMenuMessage::ToggleGroupsOnOwnRow))
+            ),
+            "enabled with the grouping on"
+        );
+        assert!(own_row_choice(false).is_none(), "greyed with it off");
+    }
+
+    #[test]
+    fn the_folders_are_on_their_own_row_only_when_chosen_and_the_tabs_are_gathered() {
+        assert!(own_row_active(true, true));
+        assert!(!own_row_active(true, false));
+        assert!(
+            !own_row_active(false, true),
+            "no effect while grouping is off"
+        );
+        assert!(!own_row_active(false, false));
     }
 
     #[test]
