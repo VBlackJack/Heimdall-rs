@@ -217,7 +217,13 @@ fn missing_card<'a>(
     for (child, name) in missing.gateways {
         content = content.push(
             row![
-                text(fl!("ui-gateways-child", name = server_text(&name))).size(font_size::CAPTION),
+                // As in `gateway_card`: a long name is broken, rather than the button squeezed.
+                container(
+                    text(fl!("ui-gateways-child", name = server_text(&name)))
+                        .size(font_size::CAPTION)
+                        .wrapping(text::Wrapping::WordOrGlyph)
+                )
+                .width(Length::Fill),
                 button(text(fl!("ui-gateways-edit")).size(font_size::CAPTION))
                     .padding(crate::tokens::BUTTON_COMPACT_PADDING)
                     .style(styles::secondary)
