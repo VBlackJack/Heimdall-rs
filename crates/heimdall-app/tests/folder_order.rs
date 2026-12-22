@@ -721,3 +721,27 @@ fn a_folder_is_asked_into_view_only_while_it_has_the_cursor() {
     assert!(app.folder_paths().contains(&"Gamma/two".to_owned()));
     assert_eq!(app.folder_reveal(), None, "another folder took the path");
 }
+
+#[test]
+fn a_folder_renamed_or_moved_is_no_longer_asked_into_view() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma/two", false);
+    assert!(app.folder_reveal().is_some());
+    folder(&mut app, FolderMessage::Rename("Gamma/two".to_owned()));
+    folder(&mut app, FolderMessage::NameEdited("three".to_owned()));
+    app.update(Message::ConfirmDialog);
+    assert!(app.folder_paths().contains(&"Gamma/three".to_owned()));
+    assert_eq!(app.folder_reveal(), None, "renamed");
+    nudge(&mut app, "Gamma/one", false);
+    assert!(app.folder_reveal().is_some());
+    folder(
+        &mut app,
+        FolderMessage::Move {
+            path: "Gamma/one".to_owned(),
+            to: "Beta".to_owned(),
+        },
+    );
+    assert!(app.folder_paths().contains(&"Beta/one".to_owned()));
+    assert_eq!(app.folder_reveal(), None, "moved");
+}
