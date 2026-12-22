@@ -536,6 +536,7 @@ ui-hostcert-reason-principal-mismatch = its certificate does not name this serve
 ui-hostcert-reason-key-not-offered = the key its certificate carries is of a type that was not offered
 ui-error-hostkey-revoked = The host key of { $target } is revoked: the connection was refused. Key: { $fingerprint }.
 ui-error-known-hosts = The known hosts file could not be used: { $detail }
+ui-error-trust-rules = The trust rules file could not be used: { $detail }. If a line is not valid, correct it. Moving the file away also removes every authority and every revoked key it holds.
 ui-error-key-unreadable = The key file { $path } could not be read.
 ui-error-key-unknown-format = The file { $path } is not a private key in a supported format.
 ui-error-key-needs-passphrase = The key { $path } is encrypted and no passphrase was given.
@@ -1163,7 +1164,7 @@ ui-hostkeys-done-unwritten = { $count ->
     [one] { $count } ticked entry was not written: revoked, recorded or contradicted since the preview.
    *[other] { $count } ticked entries were not written: revoked, recorded or contradicted since the preview.
 }
-ui-hostkeys-rules-failed = Nothing was imported: the trust rules file cannot be used. { $detail }
+ui-hostkeys-rules-failed = Nothing was imported: the trust rules file cannot be used. { $detail }. If a line is not valid, correct it. Moving the file away also removes every authority and every revoked key it holds.
 ui-hostkeys-keys-not-recorded = The keys were not recorded. The file could not be read: { $detail }
 ui-hostkeys-keys-not-recorded-rules = The keys were not recorded: the trust rules file cannot be used. { $detail }
 ui-hostkeys-keys-not-saved = The keys were not recorded: { $detail }
@@ -2551,7 +2552,7 @@ ui-status-revocations-lines = { $count ->
 ui-status-revocations-source-unreadable = { $path } exists but cannot be read, so its revocations apply only as they were last read, if they ever were.
 ui-status-revocations-not-saved = The revocations of your OpenSSH known_hosts are enforced for this session, but could not be saved: { $detail }
 ui-status-revocations-not-merged = The revocations of your OpenSSH known_hosts could not be applied, so they may not be enforced in this session: { $detail }
-ui-status-revocations-policy-unusable = The trust rules file cannot be used, so no SSH connection is made until it is fixed: { $detail }
+ui-status-revocations-policy-unusable = The trust rules file cannot be used, so no SSH connection is made until it is fixed: { $detail }. If a line is not valid, correct it. Moving the file away also removes every authority and every revoked key it holds.
 ui-status-known-hosts-export-no-home = known_hosts export failed: the home folder is not known.
 ui-tree-favorite-add = Add to favorites
 ui-tree-favorite-remove = Remove from favorites

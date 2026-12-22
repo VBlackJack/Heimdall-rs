@@ -18,15 +18,16 @@
 
 mod common;
 
+use heimdall_app::known_hosts_sync::{MergeFailure, MergeReport};
 use heimdall_app::{
     App, AppConfig, Dialog, HostKeysMessage, HostKeysOutcome, Message, SettingsMessage,
-    SystemCredentials, TrustedKeysMessage,
+    SystemCredentials, TrustedKeys, TrustedKeysMessage,
 };
 use heimdall_ssh::{AgentSource, PolicyEntry, RuleKind, RulesImported};
 use heimdall_term::GridSize;
 use heimdall_ui::hostkeys_view::{preview, read_file, report_lines};
 use heimdall_ui::shell::Message as Shown;
-use heimdall_ui::trusted_keys_view::{remove_rule_question, servers_text};
+use heimdall_ui::trusted_keys_view::{remove_rule_question, servers_text, trust_rule_notes};
 use iced::{Settings, Size};
 
 #[test]
@@ -239,15 +240,16 @@ fn the_removal_question_warns_first_and_keeps_its_buttons_in_a_low_window() {
         Size::new(800.0, 600.0),
         remove_rule_question(&rule, false, &["*.lab".to_owned()]),
     );
-    let broad = ui
-        .find("This rule covers every server.")
-        .expect("broad")
+    // The warnings are one text, a blank line between its sentences.
+    let warnings = ui
+        .find("This rule covers every server.\n\nHeimdall will check each server's own key again, and ask you about those it does not know. Open sessions stay open.")
+        .expect("warnings")
         .bounds();
     let still = ui
         .find("Another rule still trusts this authority for *.lab.")
         .expect("still trusted")
         .bounds();
-    assert!(broad.y < still.y);
+    assert!(warnings.y < still.y);
     ui.find("It vouches for these servers:").expect("intro");
     ui.click("Remove").expect("in the window");
     assert!(
@@ -302,6 +304,45 @@ fn what_a_left_out_line_holds_is_escaped_and_a_revoked_key_is_said_not_imported(
         "Malformed line 2: unknown marker @m\\u{0435}rk",
         "This key is revoked: not imported",
         "1 revoked: not imported",
+    ] {
+        ui.find(said).expect(said);
+    }
+}
+
+#[test]
+fn a_file_repaired_since_the_start_is_no_longer_said_unusable() {
+    let report = MergeReport {
+        failure: Some(MergeFailure::Unusable("line 3".to_owned())),
+        ..MergeReport::default()
+    };
+    let mut keys = TrustedKeys::default();
+    assert!(trust_rule_notes(&keys, Some(&report), 0).is_empty());
+    keys.rules_unusable = Some("line 9".to_owned());
+    let notes = trust_rule_notes(&keys, Some(&report), 0);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("line 9"), "{notes:?}");
+}
+
+#[test]
+fn the_question_before_removing_a_revocation_says_what_removing_it_does() {
+    let rule = PolicyEntry {
+        kind: RuleKind::Revoked,
+        patterns: "web.lab".to_owned(),
+        algorithm: Some("ssh-ed25519".to_owned()),
+        fingerprint: "SHA256:abc".to_owned(),
+    };
+    let mut ui = common::simulator(
+        Settings::default(),
+        Size::new(800.0, 600.0),
+        remove_rule_question(&rule, false, &[]),
+    );
+    for said in [
+        "Stop refusing this key?",
+        "A server using this key can be trusted again, without a question if its key is still in your list.\n\nIf the line is still in ~/.ssh/known_hosts, this rule comes back at the next start: delete it there too.",
+        "It was marked as unsafe for these servers:",
+        "web.lab",
+        "Fingerprint: SHA256:abc",
+        "Remove",
     ] {
         ui.find(said).expect(said);
     }

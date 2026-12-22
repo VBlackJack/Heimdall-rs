@@ -30,6 +30,10 @@ use heimdall_ssh::{
 };
 
 use super::{App, Dialog, Effect, Notice};
+use crate::known_hosts_sync::MergeReport;
+
+/// How the user's `known_hosts` is named when the platform reports no home folder.
+const UNKNOWN_HOME_SOURCE: &str = "~/.ssh/known_hosts";
 
 /// The format of the C# "Trusted since", "First seen" and "Last seen" columns: the day and
 /// the minute, as its general format, in an order every language reads.
@@ -299,7 +303,7 @@ impl App {
 
     /// What the startup merge of the user's revocations reported, kept until the next start.
     #[must_use]
-    pub fn startup_report(&self) -> Option<&crate::known_hosts_sync::MergeReport> {
+    pub fn startup_report(&self) -> Option<&MergeReport> {
         self.merge_report.as_deref()
     }
 
@@ -385,6 +389,14 @@ impl App {
         }
         let Some(source) = source else {
             log::warn!("known_hosts revocations not merged: the home folder is unknown");
+            // Said as a file that cannot be read: nothing of it is applied.
+            let report = MergeReport {
+                source: PathBuf::from(UNKNOWN_HOME_SOURCE),
+                source_unreadable: true,
+                ..MergeReport::default()
+            };
+            self.merge_report = Some(Box::new(report.clone()));
+            self.tell(Notice::Revocations(Box::new(report)));
             return Vec::new();
         };
         let (gate, release) = heimdall_ssh::StartupGate::closed();
