@@ -18,6 +18,7 @@
 //! of the address to listen on, the dialog shown once it runs, and the words the status line
 //! and the served pages use.
 
+use std::path::Path;
 use std::time::Duration;
 
 use heimdall_app::share::{
@@ -237,15 +238,21 @@ pub fn dialog(form: &ShareForm) -> Element<'_, Message> {
 /// URL and of the command. Closing it leaves the share running; "Stop sharing" ends it.
 #[must_use]
 pub fn started(info: &ShareInfo) -> Element<'_, Message> {
-    let minutes = info.lifetime.as_secs() / SECONDS_PER_MINUTE;
+    started_for(&info.folder, &info.address_text(), info.lifetime)
+}
+
+/// [`started`] for a share of `folder`, listening on `address`, lasting `lifetime`.
+#[must_use]
+pub fn started_for<'a>(folder: &Path, address: &str, lifetime: Duration) -> Element<'a, Message> {
+    let minutes = lifetime.as_secs() / SECONDS_PER_MINUTE;
     let body = column![
         dialog_parts::body(fl!(
             "ui-share-started-body",
-            folder = server_text(&info.folder.display().to_string()),
-            address = info.address_text(),
+            folder = server_text(&folder.display().to_string()),
+            address = address,
             minutes = minutes
         )),
-        text(info.address_text()).font(Font::MONOSPACE),
+        text(address.to_owned()).font(Font::MONOSPACE),
         text(fl!("ui-share-warning")).style(styles::warning_text),
     ]
     .spacing(spacing::SM);
@@ -255,7 +262,7 @@ pub fn started(info: &ShareInfo) -> Element<'_, Message> {
             dialog_parts::title(fl!("ui-share-started-title")),
         ),
         body,
-        dialog_parts::buttons([
+        dialog_parts::wrapping_buttons([
             dialog_parts::action(fl!("ui-share-started-copy-url-button"), styles::secondary)
                 .on_press(share(ShareMessage::CopyUrl)),
             dialog_parts::action(

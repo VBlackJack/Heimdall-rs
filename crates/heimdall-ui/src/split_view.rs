@@ -36,7 +36,9 @@ use iced::advanced::widget::{Id, Operation, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, overlay, renderer};
 use iced::keyboard::key::Named;
 use iced::widget::{Column, button, column, container, mouse_area, row, text, tooltip};
-use iced::{Color, Element, Event, Length, Point, Rectangle, Size, Theme, Vector, keyboard, mouse};
+use iced::{
+    Color, Element, Event, Length, Point, Rectangle, Size, Theme, Vector, keyboard, mouse, touch,
+};
 
 use crate::ellipsis;
 use crate::i18n::fl;
@@ -297,6 +299,9 @@ struct State {
     keyboard: Option<usize>,
     /// The last press on a divider, for a double click.
     last_click: Option<Click>,
+    /// The pane a press began in, until it is let go: it keeps the pointer outside its
+    /// region, a selection dragged out of it going on.
+    pressed: Option<usize>,
 }
 
 /// A message made from a number.
@@ -569,21 +574,44 @@ impl<M> Widget<M, Theme, iced::Renderer> for SplitView<'_, M> {
             state.keyboard = None;
             // Before the pane's widgets, which may take the press for their session.
             let pane = position.and_then(|at| regions.panes.iter().position(|r| r.contains(at)));
+            state.pressed = pane;
             if let (Some(pane), Some(focus)) = (pane, &self.on_focus)
                 && Some(pane) != self.focused
             {
                 shell.publish(focus(pane));
             }
         }
-        for ((pane, tree), layout) in self
+        let at = event_position(event, cursor);
+        if let Event::Touch(touch::Event::FingerPressed { .. }) = event {
+            state.pressed = at.and_then(|at| regions.panes.iter().position(|r| r.contains(at)));
+        }
+        let pressed = state.pressed;
+        for (index, (((pane, tree), layout), region)) in self
             .panes
             .iter_mut()
             .zip(&mut tree.children)
             .zip(layout.children())
+            .zip(&regions.panes)
+            .enumerate()
         {
             pane.as_widget_mut().update(
-                tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+                tree,
+                event,
+                layout,
+                gated(at, cursor, region, pressed == Some(index)),
+                renderer,
+                clipboard,
+                shell,
+                viewport,
             );
+        }
+        // A press is over once let go, wherever the pointer is.
+        if matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonReleased(_))
+                | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. })
+        ) {
+            tree.state.downcast_mut::<State>().pressed = None;
         }
     }
 
@@ -608,11 +636,15 @@ impl<M> Widget<M, Theme, iced::Renderer> for SplitView<'_, M> {
                 Axis::Stacked => mouse::Interaction::ResizingVertically,
             };
         }
+        let at = cursor.position();
         self.panes
             .iter()
             .zip(&tree.children)
             .zip(layout.children())
-            .map(|((pane, tree), layout)| {
+            .zip(&regions.panes)
+            .enumerate()
+            .map(|(index, (((pane, tree), layout), region))| {
+                let cursor = gated(at, cursor, region, state.pressed == Some(index));
                 pane.as_widget()
                     .mouse_interaction(tree, layout, cursor, viewport, renderer)
             })
@@ -632,12 +664,25 @@ impl<M> Widget<M, Theme, iced::Renderer> for SplitView<'_, M> {
     ) {
         use iced::advanced::Renderer as _;
 
-        for ((pane, tree), layout) in self.panes.iter().zip(&tree.children).zip(layout.children()) {
-            pane.as_widget()
-                .draw(tree, renderer, theme, style, layout, cursor, viewport);
+        let regions = Regions::of(&self.shape, layout.bounds());
+        for (((pane, tree), layout), region) in self
+            .panes
+            .iter()
+            .zip(&tree.children)
+            .zip(layout.children())
+            .zip(&regions.panes)
+        {
+            // Clipped to the pane's region: what a header cannot fit is cut at the pane's
+            // edge, never drawn over the pane beside it.
+            let Some(clip) = region.intersection(viewport) else {
+                continue;
+            };
+            renderer.with_layer(clip, |renderer| {
+                pane.as_widget()
+                    .draw(tree, renderer, theme, style, layout, cursor, viewport);
+            });
         }
         let state = tree.state.downcast_ref::<State>();
-        let regions = Regions::of(&self.shape, layout.bounds());
         let palette = theme.extended_palette();
         for (index, divider) in regions.dividers.iter().enumerate() {
             let held = state.drag.is_some_and(|(dragged, ..)| dragged == index)
@@ -674,6 +719,35 @@ impl<M> Widget<M, Theme, iced::Renderer> for SplitView<'_, M> {
             viewport,
             translation,
         )
+    }
+}
+
+/// Where `event` happens: the finger's place for a touch, the pointer's otherwise.
+fn event_position(event: &Event, cursor: mouse::Cursor) -> Option<Point> {
+    match event {
+        Event::Touch(
+            touch::Event::FingerPressed { position, .. }
+            | touch::Event::FingerMoved { position, .. }
+            | touch::Event::FingerLifted { position, .. }
+            | touch::Event::FingerLost { position, .. },
+        ) => Some(*position),
+        _ => cursor.position(),
+    }
+}
+
+/// What a pane sees of the pointer: nothing while it is outside the pane's `region`, so
+/// what a pane drew past its edge (a header too narrow for its buttons) takes no press, no
+/// hover and no tooltip; the pane a press began in keeps it, a selection dragged out of the
+/// pane going on.
+fn gated(
+    at: Option<Point>,
+    cursor: mouse::Cursor,
+    region: &Rectangle,
+    held: bool,
+) -> mouse::Cursor {
+    match at {
+        Some(at) if !held && !region.contains(at) => mouse::Cursor::Unavailable,
+        _ => cursor,
     }
 }
 
