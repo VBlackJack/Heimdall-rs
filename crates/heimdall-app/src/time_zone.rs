@@ -419,6 +419,19 @@ mod tests {
     }
 
     #[test]
+    fn a_zone_changed_in_windows_shows_within_seconds() {
+        let start = std::time::Instant::now();
+        let first = Some(super::ZoneRules::fixed(PARIS_WINTER));
+        let second = Some(super::ZoneRules::fixed(PARIS_SUMMER));
+        let mut last = super::LastRules(None);
+        let mut reads = 0;
+        assert_eq!(last.at(start, reader(&mut reads, first)), first);
+        // Written out, not from the constant: how long a change may go unseen is the point.
+        let later = start + std::time::Duration::from_secs(6);
+        assert_eq!(last.at(later, reader(&mut reads, second)), second);
+    }
+
+    #[test]
     fn no_rule_is_kept_as_long_as_one_then_replaced() {
         let start = std::time::Instant::now();
         let rule = Some(super::ZoneRules::fixed(PARIS_WINTER));
