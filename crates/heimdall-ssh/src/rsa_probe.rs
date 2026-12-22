@@ -48,7 +48,7 @@ const RSA_HOST_KEY_ALGORITHMS: [Algorithm; 3] = [
 
 /// The exact size in bits of an RSA modulus: its significant bytes, less the leading zero
 /// bits of the first (a 2047-bit key is not rounded up to 2048).
-fn modulus_bits(rsa: &RsaPublicKey) -> Option<u32> {
+pub(crate) fn modulus_bits(rsa: &RsaPublicKey) -> Option<u32> {
     let bytes = rsa.n().as_positive_bytes()?;
     let first = *bytes.first()?;
     u32::try_from(bytes.len())

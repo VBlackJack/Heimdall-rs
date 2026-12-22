@@ -453,6 +453,7 @@ ui-hostcert-reason-no-principals = su certificado no nombra a ningún principal
 ui-hostcert-reason-principal-mismatch = su certificado no nombra a este servidor
 ui-hostcert-reason-key-not-offered = la clave que lleva su certificado es de un tipo que no se ofreció
 ui-error-known-hosts = No se pudo usar el archivo de hosts conocidos: { $detail }
+ui-error-trust-rules = No se pudo usar el archivo de reglas de confianza: { $detail }. Si una línea no es válida, corríjala. Apartar el archivo quita también todas las autoridades y todas las claves revocadas que contiene.
 ui-error-key-unreadable = No se pudo leer el archivo de clave { $path }.
 ui-error-key-unknown-format = El archivo { $path } no es una clave privada en un formato soportado.
 ui-error-key-needs-passphrase = La clave { $path } está cifrada y no se dio ninguna frase de contraseña.
@@ -1017,7 +1018,10 @@ ui-hostkeys-pick-title = Seleccionar archivo known_hosts
 ui-hostkeys-summary = { $total ->
     [one] { $total } entrada
    *[other] { $total } entradas
-}: { $new } nuevas, { $existing } ya de confianza, { $conflicts } en conflicto
+}: { $new ->
+    [one] { $new } nueva
+   *[other] { $new } nuevas
+}, { $existing } ya de confianza, { $conflicts } en conflicto
 ui-hostkeys-column-host = Host
 ui-hostkeys-column-type = Tipo
 ui-hostkeys-column-fingerprint = Huella
@@ -1025,12 +1029,12 @@ ui-hostkeys-column-notes = Notas
 ui-hostkeys-status-new = Nuevo
 ui-hostkeys-status-existing = Ya es de confianza
 ui-hostkeys-status-conflict = Conflicto
+ui-hostkeys-status-revoked = Revocada
 ui-hostkeys-note-existing = La misma huella ya es de confianza
 ui-hostkeys-note-conflict-store = Conflicto con la huella que ya es de confianza
 ui-hostkeys-note-conflict-file = Varias huellas distintas para este host en el archivo de origen
+ui-hostkeys-note-revoked = Esta clave está revocada: no se importa
 ui-hostkeys-diag-hashed = La entrada de known_hosts con hash no es compatible (línea { $line }).
-ui-hostkeys-diag-cert-authority = El marcador @cert-authority no es compatible (línea { $line }).
-ui-hostkeys-diag-revoked = El marcador @revoked no es compatible (línea { $line }).
 ui-hostkeys-diag-pattern = Patrón de host no compatible en la línea { $line }: { $value }
 ui-hostkeys-diag-key-type = Tipo de clave no compatible en la línea { $line }: { $value }
 ui-hostkeys-diag-malformed = Línea { $line } mal formada: { $value }
@@ -1041,13 +1045,78 @@ ui-hostkeys-malformed-fields = { $count ->
 }
 ui-hostkeys-malformed-bad-key = no se puede leer la clave
 ui-hostkeys-malformed-marker = marcador desconocido { $marker }
-ui-hostkeys-done = { $imported } importados, { $existing } omitidos (ya de confianza), { $conflicts } omitidos (conflicto), { $warnings ->
+ui-hostkeys-done = { $imported ->
+    [one] { $imported } importada
+   *[other] { $imported } importadas
+}, { $existing ->
+    [one] { $existing } omitida (ya de confianza)
+   *[other] { $existing } omitidas (ya de confianza)
+}, { $conflicts ->
+    [one] { $conflicts } omitida (conflicto)
+   *[other] { $conflicts } omitidas (conflicto)
+}, { $warnings ->
     [one] { $warnings } aviso
    *[other] { $warnings } avisos
 }
 ui-hostkeys-empty = No se encontraron entradas utilizables en el archivo known_hosts seleccionado.
 ui-hostkeys-unreadable = No se pudo leer el archivo: { $detail }
 ui-hostkeys-too-large = El archivo es demasiado grande para importar ({ $size } bytes).
+ui-hostkeys-undecodable = su marca de orden de bytes no coincide con su contenido
+ui-hostkeys-choose-all = Importar todas las claves nuevas
+ui-hostkeys-rules-title = Reglas de confianza del archivo
+ui-hostkeys-rules-intro = Una autoridad de certificación es una clave que avala servidores: Heimdall acepta los servidores que firmó sin preguntarle. Ninguna está marcada. Las claves revocadas están marcadas: Heimdall las rechaza.
+ui-hostkeys-rules-too-many = Este archivo tiene más de { $max } reglas de confianza: no se ofrece ninguna.
+ui-hostkeys-rules-unread-revoked = { $count ->
+    [one] No se pudo leer { $count } línea @revoked de este archivo: lo que revoca no se rechaza.
+   *[other] No se pudieron leer { $count } líneas @revoked de este archivo: lo que revocan no se rechaza.
+}
+ui-hostkeys-rules-unread-authorities = { $count ->
+    [one] No se pudo leer { $count } línea @cert-authority de este archivo y no se ofrece.
+   *[other] No se pudieron leer { $count } líneas @cert-authority de este archivo y no se ofrecen.
+}
+ui-hostkeys-rules-more-revoked = { $count ->
+    [one] y { $count } clave revocada más, también importada
+   *[other] y { $count } claves revocadas más, también importadas
+}
+ui-hostkeys-rules-existing = { $count ->
+    [one] { $count } clave revocada ya está en sus reglas.
+   *[other] { $count } claves revocadas ya están en sus reglas.
+}
+ui-hostkeys-rule-existing = Ya está en sus reglas
+ui-hostkeys-rule-revoked = Revocada: no se puede confiar en ella
+ui-hostkeys-rule-key-type = El tipo de clave { $kind } no es compatible: nunca se usaría
+ui-hostkeys-rule-small-key = Esta clave RSA tiene menos de 1024 bits: nunca se usaría
+ui-hostkeys-rule-warning = Si marca esto, Heimdall aceptará cualquier servidor indicado aquí que esta clave haya firmado, aunque la clave propia del servidor haya cambiado. Compare la huella con la que le dio su administrador. Servidores indicados: { $servers }.
+ui-hostkeys-rule-broad = Esto abarca todos los servidores a los que se conecta. Quien tenga esta clave puede hacerse pasar por cualquiera de ellos.
+ui-hostkeys-import-and-trust = { $count ->
+    [one] Importar y confiar en { $count } autoridad
+   *[other] Importar y confiar en { $count } autoridades
+}
+ui-hostkeys-done-rules = Reglas de confianza añadidas: autoridades de certificación { $authorities }, claves revocadas { $revocations }.
+ui-hostkeys-summary-revoked = { $count ->
+    [one] { $count } revocada: no se importa
+   *[other] { $count } revocadas: no se importan
+}
+ui-hostkeys-rules-more-unusable = { $count ->
+    [one] y { $count } clave revocada más que nunca se usaría
+   *[other] y { $count } claves revocadas más que nunca se usarían
+}
+ui-hostkeys-done-revoked = { $count ->
+    [one] { $count } clave omitida (revocada)
+   *[other] { $count } claves omitidas (revocadas)
+}
+ui-hostkeys-done-unwritten = { $count ->
+    [one] No se escribió { $count } elemento marcado: revocado, registrado o contradicho desde la vista previa.
+   *[other] No se escribieron { $count } elementos marcados: revocados, registrados o contradichos desde la vista previa.
+}
+ui-hostkeys-rules-failed = No se importó nada: el archivo de reglas de confianza no se puede usar. { $detail }. Si una línea no es válida, corríjala. Apartar el archivo quita también todas las autoridades y todas las claves revocadas que contiene.
+ui-hostkeys-keys-not-recorded = Las claves no se registraron. No se pudo leer el archivo: { $detail }
+ui-hostkeys-keys-not-recorded-rules = Las claves no se registraron: el archivo de reglas de confianza no se puede usar. { $detail }
+ui-hostkeys-keys-not-saved = Las claves no se registraron: { $detail }
+ui-hostkeys-keys-partly-recorded = { $count ->
+    [one] Se registró { $count } clave antes del fallo, las demás no: { $detail }
+   *[other] Se registraron { $count } claves antes del fallo, las demás no: { $detail }
+}
 ui-trusted-host-keys-import = Importar known_hosts
 ui-tree-add-tooltip = Añadir sesión
 ui-tree-more-tooltip = Más acciones
@@ -1848,6 +1917,34 @@ ui-trusted-vnc-certificates-hint = Certificados aceptados para un servidor VNC q
 ui-trusted-vnc-certificates-empty-title = No hay certificados VNC de confianza
 ui-trusted-vnc-certificates-empty-body = Aquí se listan los certificados que aceptas al conectar a un servidor VNC sobre TLS, y pueden revocarse desde aquí.
 ui-trusted-keys-unreadable = No se pudieron leer todas las claves de confianza: { $detail }
+ui-trust-rules-title = Autoridades de certificación y claves revocadas
+ui-trust-rules-hint = Una autoridad avala servidores, así no se le pregunta por cada uno. Una clave revocada se rechaza para los servidores indicados.
+ui-trust-rules-authority = Autoridad de certificación para { $servers }
+ui-trust-rules-revoked = Clave revocada para { $servers }
+ui-trust-rules-every-server = todos los servidores (*)
+ui-trust-rules-hidden-server = un servidor, cuyo nombre está oculto en el archivo
+ui-trust-rules-authority-also-revoked = Su clave también está revocada: no se confía en ella para los servidores que esa revocación indica.
+ui-trust-rules-more = { $count ->
+    [one] { $count } clave revocada más
+   *[other] { $count } claves revocadas más
+}
+ui-trust-rules-empty-title = No hay ninguna autoridad de confianza ni ninguna clave revocada
+ui-trust-rules-empty-body = La mayoría de las personas no necesita ninguna: si su empresa firma las claves de sus servidores, importe el archivo known_hosts que le entregó, el que contiene una línea que empieza por @cert-authority.
+ui-trust-rules-authorities-not-imported = { $count ->
+    [one] ~/.ssh/known_hosts nombra { $count } autoridad de certificación que no se importó. Para revisarla, use "Importar known_hosts" y elija ese archivo.
+   *[other] ~/.ssh/known_hosts nombra { $count } autoridades de certificación que no se importaron. Para revisarlas, use "Importar known_hosts" y elija ese archivo.
+}
+ui-dialog-remove-authority-title = ¿Dejar de confiar en esta autoridad?
+ui-dialog-remove-revocation-title = ¿Dejar de rechazar esta clave?
+ui-dialog-remove-authority-body = Heimdall volverá a comprobar la clave propia de cada servidor y le preguntará por los que no conozca. Las sesiones abiertas siguen abiertas.
+ui-dialog-remove-authority-servers = Avala estos servidores:
+ui-dialog-remove-authority-still = Otra regla sigue confiando en esta autoridad para { $servers }.
+ui-dialog-remove-revocation-body = Se podrá volver a confiar en un servidor que use esta clave, sin preguntar si su clave sigue en su lista.
+ui-dialog-remove-revocation-servers = Estaba marcada como no segura para estos servidores:
+ui-dialog-remove-rule-every-server = Esta regla abarca todos los servidores.
+ui-dialog-remove-fingerprint = Huella: { $fingerprint }
+ui-dialog-remove-revocation-authority = Se volverá a confiar en la autoridad de certificación que tiene la misma clave.
+ui-dialog-remove-revocation-returns = Si la línea sigue en ~/.ssh/known_hosts, esta regla volverá en el próximo inicio: bórrela allí también.
 ui-dialog-forget-host-key-title = Quitar clave de host de confianza
 ui-dialog-forget-host-key-body = ¿Quitar la clave de host de confianza de { $server }?
 ui-dialog-forget-host-key-fingerprint = Huella: { $fingerprint }
@@ -2322,9 +2419,10 @@ ui-status-revocations-lines = { $count ->
        *[other] No se pudieron leer { $count } líneas @revoked de { $path }, que no se aplican, entre ellas las líneas { $lines }.
     }
 ui-status-revocations-source-unreadable = { $path } existe pero no se puede leer, por lo que sus revocaciones solo se aplican tal como se leyeron la última vez, si es que llegaron a leerse.
+ui-status-revocations-home-unknown = No se conoce la carpeta personal: ~/.ssh/known_hosts no se leyó en este inicio, así que una revocación nueva que contenga no se aplica.
 ui-status-revocations-not-saved = Las revocaciones de su known_hosts de OpenSSH se respetan en esta sesión, pero no se pudieron guardar: { $detail }
 ui-status-revocations-not-merged = No se pudieron aplicar las revocaciones de su known_hosts de OpenSSH, por lo que puede que no se respeten en esta sesión: { $detail }
-ui-status-revocations-policy-unusable = El archivo de reglas de confianza no se puede usar, por lo que no se establece ninguna conexión SSH hasta que se repare: { $detail }
+ui-status-revocations-policy-unusable = El archivo de reglas de confianza no se puede usar, por lo que no se establece ninguna conexión SSH hasta que se repare: { $detail }. Si una línea no es válida, corríjala. Apartar el archivo quita también todas las autoridades y todas las claves revocadas que contiene.
 ui-status-known-hosts-export-no-home = Falló la exportación de known_hosts: no se conoce la carpeta personal.
 ui-tree-favorite-add = Añadir a favoritos
 ui-tree-favorite-remove = Quitar de favoritos

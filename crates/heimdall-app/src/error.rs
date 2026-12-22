@@ -321,6 +321,11 @@ pub enum UiError {
         /// SHA-256 fingerprint of the revoked key.
         fingerprint: String,
     },
+    /// The file of trust rules could not be used.
+    TrustRules {
+        /// What went wrong, technically: the file, and the line when one is not valid.
+        detail: String,
+    },
     /// The `known_hosts` file could not be used.
     KnownHosts {
         /// What went wrong, technically.
@@ -469,6 +474,11 @@ impl From<&KnownHostsError> for UiError {
     fn from(error: &KnownHostsError) -> Self {
         match error {
             KnownHostsError::InvalidHost => Self::InvalidHost,
+            KnownHostsError::PolicyUnreadable { .. }
+            | KnownHostsError::PolicyCorrupt { .. }
+            | KnownHostsError::PolicyWriteFailed { .. } => Self::TrustRules {
+                detail: error.to_string(),
+            },
             other => Self::KnownHosts {
                 detail: other.to_string(),
             },
