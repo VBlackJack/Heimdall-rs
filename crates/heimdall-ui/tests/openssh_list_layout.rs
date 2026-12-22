@@ -49,6 +49,9 @@ const UI_FAMILY: &str = "Segoe UI";
 #[cfg(not(windows))]
 const UI_FAMILY: &str = "Fira Sans";
 
+/// Room between a column's text and the next column.
+const COLUMN_GAP: f32 = 4.0;
+
 /// Width kept for a list's scrollbar (`styles::SCROLLBAR_WIDTH`).
 const SCROLLBAR: f32 = 12.0;
 
@@ -203,13 +206,14 @@ fn the_columns_share_the_dialog_and_no_cell_reaches_into_the_next() {
     let hop = format!("{LONG_HOP}:22");
     for (language, headers, statuses) in LANGUAGES {
         choose(&mut shell, language);
-        // The status words as drawn with all the room they need.
-        let natural: Vec<f32> = {
+        // The headers and the status words as drawn with all the room they need.
+        let (natural_headers, natural): (Vec<f32>, Vec<f32>) = {
             let mut ui = simulator(&shell, WIDE);
-            statuses
-                .iter()
-                .map(|status| bounds(&mut ui, status).width)
-                .collect()
+            let mut width = |said: &&str| bounds(&mut ui, said).width;
+            (
+                headers.iter().map(&mut width).collect(),
+                statuses.iter().map(&mut width).collect(),
+            )
         };
         for size in [SMALL, WIDE] {
             let mut ui = simulator(&shell, size);
@@ -217,6 +221,12 @@ fn the_columns_share_the_dialog_and_no_cell_reaches_into_the_next() {
                 .iter()
                 .map(|header| bounds(&mut ui, header))
                 .collect();
+            for ((said, drawn), natural) in headers.iter().zip(&header).zip(&natural_headers) {
+                assert!(
+                    (drawn.width - natural).abs() < 0.5,
+                    "{said} whole at {size:?}: {drawn:?} of {natural}"
+                );
+            }
             let values = [LONG_ALIAS, LONG_HOST, "22", LONG_USER, LONG_KEY, &hop];
             for (column, value) in values.iter().enumerate() {
                 let value = bounds(&mut ui, value);
@@ -227,8 +237,8 @@ fn the_columns_share_the_dialog_and_no_cell_reaches_into_the_next() {
                     header[column]
                 );
                 assert!(
-                    right(value) < header[column + 1].x,
-                    "before the next column: {said} {:?}",
+                    right(value) <= header[column + 1].x - COLUMN_GAP + 0.5,
+                    "clear of the next column: {said} {:?}",
                     header[column + 1]
                 );
                 assert!(value.height < ONE_LINE, "on one line: {said}");
