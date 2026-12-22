@@ -20,8 +20,9 @@ propose alors cette clé de l'agent, et aucune autre.
 
 1. Ouvrez le formulaire du profil.
 2. Dans les identifiants SSH, repérez **Clé d'agent**.
-3. Prenez une clé. Chaque entrée montre son commentaire, son type et son empreinte
-   (`SHA256:...`, comme l'affiche `ssh-add -l`).
+3. Prenez une clé. Chaque entrée montre le début de son empreinte (`SHA256:...`, comme
+   l'affiche `ssh-add -l`), son type, puis son commentaire. Une fois une clé choisie, son
+   empreinte et son commentaire entiers sont affichés sous la liste.
 4. Enregistrez.
 
 **Pour une passerelle :** ouvrez la boîte de dialogue de la passerelle et choisissez une clé
@@ -33,8 +34,8 @@ dans **Clé d'agent SSH**.
 - **Actualiser** interroge de nouveau les agents, par exemple après le chargement d'une clé.
 - Un certificat détenu par un agent est listé comme la clé qu'il certifie. Une clé détenue
   deux fois, ou par deux agents, est listée une fois.
-- Une clé choisie qu'aucun agent ne détient en ce moment reste dans la liste, sous la forme
-  **Non chargée actuellement : SHA256:...**. Elle reste choisie.
+- Une clé choisie qu'aucun agent ne détient en ce moment reste dans la liste, sous son
+  empreinte abrégée, avec **Non chargée actuellement** sous la liste. Elle reste choisie.
 - Les agents interrogés suivent le réglage **Préférence d'agent SSH**.
 
 ## Chaque saut a son propre choix
@@ -110,7 +111,7 @@ Heimdall continue avec les autres méthodes de l'étape 3.
 
 Choisir une clé ne limite **pas** le transfert d'agent. Quand le transfert est activé, l'hôte
 distant peut toujours utiliser toutes les clés de l'agent. Le formulaire du profil le dit en
-rouge.
+rouge, sous la liste et dans l'onglet **Options**.
 
 ## PuTTY
 

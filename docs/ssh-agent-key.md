@@ -20,8 +20,9 @@ agent, and no other one.
 
 1. Open the profile form.
 2. In the SSH credentials, find **Agent key**.
-3. Pick a key. Each entry shows its comment, its type and its fingerprint (`SHA256:...`, as
-   `ssh-add -l` prints it).
+3. Pick a key. Each entry shows the start of its fingerprint (`SHA256:...`, as `ssh-add -l`
+   prints it), its type, then its comment. Once a key is chosen, its whole fingerprint and
+   comment are shown under the list.
 4. Save.
 
 **For a gateway:** open the gateway dialog and pick a key in **SSH Agent Key**.
@@ -32,8 +33,8 @@ agent, and no other one.
 - **Refresh** asks the agents again, for example after you loaded a key.
 - A certificate held by an agent is listed as the key it certifies. A key held twice, or by
   two agents, is listed once.
-- A chosen key that no agent holds now stays in the list, as
-  **Not loaded now: SHA256:...**. It stays chosen.
+- A chosen key that no agent holds now stays in the list, by its short fingerprint, with
+  **Not loaded now** under the list. It stays chosen.
 - Which agents are asked follows the **SSH agent preference** setting.
 
 ## Each hop has its own choice
@@ -102,7 +103,8 @@ the other methods of step 3.
 ## Agent forwarding
 
 Choosing a key does **not** limit agent forwarding. With forwarding on, the remote host can
-still use every key of the agent. The profile form says so in red.
+still use every key of the agent. The profile form says so in red, under the list and in the
+**Options** tab.
 
 ## PuTTY
 
