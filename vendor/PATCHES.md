@@ -277,9 +277,9 @@ Both versions are linked, 0.4.5 through iced's highlighter and 0.5.2 by the appl
   `https://codeberg.org/CosmicHarper/two-face`, tag `v0.5.2+bat-0.26.1`.
 
 Both are rebuilt from the crate's own data: `generated/acknowledgements_full.bin` of the
-published crate, written as Markdown the way its `Acknowledgements::to_md` does. They are
-not byte copies of `generated/acknowledgements_full.md` in the repositories above: the
-data holds no entry of a licence the crate marks as asking no acknowledgement (Sublime,
-Unlicense, WTFPL). Line ends are LF, as everywhere in this repository.
+published crate, written as Markdown the way its `Acknowledgements::to_md` does. Their
+hashes differ from `generated/acknowledgements_full.md` in the repositories above; the
+difference was not examined. The data holds no entry of type Sublime, Unlicense or WTFPL.
+CRLF line ends in the data are written as LF.
 
 Update both, and the version in their names, when `two-face` changes in `Cargo.lock`.
