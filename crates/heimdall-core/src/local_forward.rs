@@ -223,8 +223,7 @@ fn parse_bind_and_port(value: &str) -> Result<(LoopbackBind, u16, bool), LocalFo
         // A blank address listens on every interface.
         return Ok((bind, port, host.trim().is_empty()));
     }
-    // `*`, every interface to OpenSSH, falls back like any other address.
-    if host != "*" && !is_valid_ssh_host(host) {
+    if !is_valid_ssh_host(host) {
         return Err(LocalForwardError::Host);
     }
     Ok((LoopbackBind::V4, port, true))

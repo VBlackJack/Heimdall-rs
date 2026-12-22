@@ -644,3 +644,16 @@ fn a_refused_include_marks_every_host_and_a_missing_one_none() {
     home.file("config", &format!("Include absent.conf\n{}", host("app")));
     assert!(!home.parse().candidates[0].route_hidden);
 }
+
+#[test]
+fn what_cannot_be_read_as_a_file_is_refused_not_ignored() {
+    let home = Home::new();
+    std::fs::create_dir_all(home.ssh.join("folder")).expect("folder");
+    home.file(
+        "config",
+        &format!("Include folder\nInclude ~other/x.conf\n{}", host("app")),
+    );
+    let parsed = home.parse();
+    assert_eq!(with_code(&parsed, Code::IncludeRefused).len(), 2);
+    assert!(parsed.candidates[0].route_hidden);
+}

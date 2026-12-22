@@ -506,17 +506,16 @@ fn every_route_that_cannot_be_imported_is_marked_lost() {
 }
 
 #[test]
-fn proxy_jump_none_leaves_a_later_proxy_command_in_force() {
-    let parsed =
-        read("Host app\n  ProxyJump none\nHost *\n  ProxyJump gw\n  ProxyCommand nc %h %p\n");
-    assert!(host(&parsed, "app").route_lost);
-    assert!(host(&parsed, "app").proxy_jump.is_empty());
-    assert_eq!(said(&parsed, Code::ProxyCommandUnsupported).len(), 1);
-    assert!(said(&parsed, Code::ProxyJumpWithProxyCommand).is_empty());
-    // And the later jump is not taken: `none` came first.
-    let alone = read("Host app\n  ProxyJump none\nHost *\n  ProxyJump gw\n");
-    assert!(!host(&alone, "app").route_lost);
-    assert!(host(&alone, "app").proxy_jump.is_empty());
+fn proxy_jump_none_read_first_keeps_a_later_proxy_command_out() {
+    for config in [
+        "Host app\n  ProxyJump none\nHost *\n  ProxyCommand nc %h %p\n",
+        "Host app\n  ProxyJump none\n  ProxyCommand nc %h %p\n",
+        "Host app\n  ProxyJump gw\nHost gw\n  ProxyJump none\n  ProxyCommand nc\n",
+    ] {
+        let parsed = read(config);
+        assert!(!host(&parsed, "app").route_lost, "{config}");
+        assert!(said(&parsed, Code::ProxyCommandUnsupported).is_empty());
+    }
 }
 
 #[test]
@@ -708,7 +707,7 @@ fn a_route_in_a_match_block_marks_the_hosts_it_may_reach() {
         ),
         (
             "Host app\n  ProxyJump none\nMatch all\n  ProxyCommand nc\n",
-            true,
+            false,
         ),
         (
             "Match all\n  ProxyJump gw\nHost app\n  ProxyCommand none\n",
@@ -819,7 +818,7 @@ fn jump_certificates(config: &str) -> (Vec<usize>, Vec<Option<std::path::PathBuf
 #[test]
 fn the_certificate_of_a_jump_host_is_said_once_and_not_given_to_its_gateway() {
     let (lines, gateways) = jump_certificates(
-        "Host a b\n  ProxyJump gw\nHost gw\n  IdentityFile /keys/gw\n  CertificateFile /keys/other-cert.pub\n",
+        "Host a b\n  ProxyJump gw\nHost gw\n  IdentityFile C:/k/gw\n  CertificateFile C:/k/other-cert.pub\n",
     );
     assert_eq!(lines, [5]);
     assert_eq!(gateways, [None]);
@@ -828,7 +827,7 @@ fn the_certificate_of_a_jump_host_is_said_once_and_not_given_to_its_gateway() {
 #[test]
 fn a_certificate_beside_the_key_of_a_jump_host_is_not_said() {
     let (lines, gateways) = jump_certificates(
-        "Host a\n  ProxyJump gw\nHost gw\n  IdentityFile /keys/gw\n  CertificateFile /keys/gw-cert.pub\n",
+        "Host a\n  ProxyJump gw\nHost gw\n  IdentityFile C:/k/gw\n  CertificateFile C:/k/gw-cert.pub\n",
     );
     assert!(lines.is_empty());
     assert_eq!(gateways, [None]);
@@ -845,4 +844,146 @@ fn a_listener_address_is_said_when_it_is_not_the_one_kept() {
     assert_eq!(host(&parsed, "app").local_forwards.len(), 1);
     let kept = read("Host app\n  RemoteForward localhost:9000 5432\n");
     assert!(said(&kept, Code::RemoteForwardBindAddressIgnored).is_empty());
+}
+
+#[test]
+fn names_read_again_mark_the_hosts_without_a_route() {
+    for first in [
+        "Match host app\n  HostName app.corp\n",
+        "CanonicalizeHostname true\n",
+        "Match final all\n  User x\n",
+        "Match !canonical\n  User x\n",
+        "Match user \"x\n  User y\n",
+    ] {
+        let config = format!("{first}Host app\nHost *.corp\n  ProxyJump gw\n");
+        assert!(host(&read(&config), "app").route_hidden, "{config}");
+        let without = read(&format!("{first}Host app\n"));
+        assert!(!host(&without, "app").route_hidden, "{first}");
+    }
+    let off = read("CanonicalizeHostname NO\nHost app\nHost *.corp\n  ProxyJump gw\n");
+    assert!(!host(&off, "app").route_hidden);
+}
+
+#[test]
+fn the_block_of_an_unread_host_line_may_route_any_host() {
+    for line in ["ProxyJump gw", "ProxyCommand nc", "Include x", "HostName h"] {
+        let config = format!("Host app\nHost \"b\n  {line}\n");
+        assert!(host(&read(&config), "app").route_hidden, "{line}");
+    }
+    let harmless = read("Host app\nHost \"b\n  User x\n");
+    assert!(!host(&harmless, "app").route_hidden);
+}
+
+#[test]
+fn a_blank_route_is_lost_and_a_quoted_keyword_or_none_command_is_read() {
+    for line in [
+        "ProxyJump",
+        "ProxyCommand # nothing",
+        "ProxyCommand \"none\"",
+    ] {
+        let parsed = read(&format!("Host app\n  {line}\n"));
+        assert!(host(&parsed, "app").route_lost, "{line}");
+    }
+    for line in ["\"ProxyJump\" gw", "ProxyJump\"gw\""] {
+        let parsed = read(&format!("Host app\n  {line}\n"));
+        assert!(
+            !host(&parsed, "app").proxy_jump.is_empty() || host(&parsed, "app").route_lost,
+            "{line}"
+        );
+    }
+    let quoted = read("Host app\n  \"ProxyJump\" gw\n");
+    assert_eq!(route(&quoted, "app"), ["gw"]);
+}
+
+#[test]
+fn user_host_name_and_port_are_split_as_openssh_splits_them() {
+    let parsed = read(
+        "Host app\n  User CORP\\\\bob\n  HostName 'h.lab'\n  Port \"2200\" # port\nHost db\n  User 'bob'\n  HostName d#1\n",
+    );
+    assert_eq!(account(host(&parsed, "app")), (Some("CORP\\bob"), 2200));
+    assert_eq!(host(&parsed, "app").host_name, "h.lab");
+    assert_eq!(account(host(&parsed, "db")), (Some("bob"), 22));
+    assert_eq!(host(&parsed, "db").host_name, "d#1");
+}
+
+#[test]
+fn jump_aliases_with_different_keys_get_a_gateway_each() {
+    let parsed = read(
+        "Host a\n  ProxyJump j1\nHost b\n  ProxyJump j2\nHost j1\n  HostName gw\n  IdentityFile /keys/1\nHost j2\n  HostName gw\n  IdentityFile /keys/2\n",
+    );
+    let mut count = 0;
+    let made = plan(&parsed.candidates, &HashSet::new(), &[], &mut || {
+        count += 1;
+        ProfileId::new(format!("id-{count}"))
+    })
+    .gateways;
+    assert_eq!(made.len(), 2);
+    assert_ne!(made[0].key_path, made[1].key_path);
+}
+
+#[test]
+fn identity_file_none_is_no_key_and_takes_the_slot() {
+    let parsed = read("Host app\n  IdentityFile none\nHost *\n  IdentityFile /keys/all\n");
+    assert_eq!(host(&parsed, "app").identity_file, None);
+}
+
+#[test]
+fn a_host_name_longer_than_a_name_leaves_the_host_out() {
+    let long = "%h".repeat(100);
+    let parsed = read(&format!(
+        "Host app\n  HostName {long}\nHost db\n  ProxyJump gw\nHost gw\n  HostName {}\n",
+        "a".repeat(256)
+    ));
+    assert!(parsed.candidates.is_empty(), "{:?}", aliases(&parsed));
+    assert!(!said(&parsed, Code::HostNameToken).is_empty());
+}
+
+#[test]
+fn a_match_line_repeated_counts_as_one_scope() {
+    let config = format!(
+        "Host app\n{}",
+        "Match host x\n  ProxyJump g\n".repeat(1_500)
+    );
+    assert_eq!(aliases(&read(&config)), ["app"]);
+}
+
+#[test]
+fn notes_past_the_most_kept_are_counted_and_warnings_stay() {
+    let config = format!("Host app\n{}  Port 0\n", "  Foo x\n".repeat(1_500));
+    let parsed = read(&config);
+    assert_eq!(parsed.diagnostics.len(), 1_001);
+    assert_eq!(said(&parsed, Code::InvalidPort).len(), 1);
+    // 1,500 unknown directives, the port and the missing host name.
+    assert_eq!(
+        parsed.diagnostics[1_000].code,
+        Code::MoreNotes { count: 502 }
+    );
+}
+
+#[test]
+fn a_long_value_is_cut_where_it_is_shown() {
+    let parsed = read(&format!("Host app\n  LocalForward {}\n", "x".repeat(1_000)));
+    let shown = parsed
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == Code::LocalForwardNotImported)
+        .and_then(|diagnostic| diagnostic.context.clone())
+        .expect("said");
+    assert_eq!(shown, format!("app: {}...", "x".repeat(200)));
+}
+
+#[test]
+fn the_length_of_a_host_name_is_counted_in_the_matching_work() {
+    let wildcards = format!("Host *{}*\n", "a".repeat(200)).repeat(500);
+    let names: Vec<String> = (0..100).map(|n| format!("h{n}")).collect();
+    let config = |host_name: &str| {
+        format!(
+            "Host {}\n{wildcards}Host *\n  HostName {host_name}\n",
+            names.join(" ")
+        )
+    };
+    assert_eq!(aliases(&read(&config("h"))).len(), 100);
+    let refused = read(&config(&"h".repeat(250)));
+    assert!(refused.candidates.is_empty());
+    assert_eq!(said(&refused, Code::TooLarge).len(), 1);
 }

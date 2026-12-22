@@ -39,6 +39,10 @@ pub(super) const MAX_LOCAL_FORWARD_COPIES: usize = 100_000;
 pub(super) const MAX_TOTAL_HOPS: usize = 20_000;
 /// Most things not imported that may hold a route, and most patterns of their `Match` lines.
 const MAX_HIDDEN: usize = 1_000;
+/// Most notes said about a file.
+pub(super) const MAX_DIAGNOSTICS: usize = 1_000;
+/// Longest pattern list or value shown in a note, in characters.
+pub(super) const MAX_SHOWN_CHARS: usize = 200;
 /// Most matching work: for each name, one for each section and each literal pattern, and for
 /// the wildcard ones a fixed cost each plus the name's length against each character.
 const MAX_COST: usize = 500_000_000;
@@ -94,6 +98,11 @@ impl Budget {
             wildcard_bytes,
             spent: 0,
         }
+    }
+
+    /// Counts the scopes each name is read against, whatever their kind.
+    pub(super) fn scopes(&mut self, count: usize) {
+        self.fixed = self.fixed.saturating_add(count);
     }
 
     /// Counts more patterns each name is read against.
