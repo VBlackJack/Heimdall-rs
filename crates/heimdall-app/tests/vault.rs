@@ -1805,7 +1805,7 @@ async fn a_removal_that_stops_halfway_leaves_nothing_outside_the_vault() {
     for name in &names {
         let value = vault.get(name).expect("readable");
         assert_eq!(
-            value.as_ref().map(|value| value.as_bytes()),
+            value.as_ref().map(sealvault::secret::SecretBytes::as_bytes),
             Some(name.as_bytes())
         );
     }
