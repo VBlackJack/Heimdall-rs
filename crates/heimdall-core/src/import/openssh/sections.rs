@@ -53,8 +53,8 @@ pub(super) struct Proxy {
 /// The first `CertificateFile` of a section, which decides whether it is kept or not.
 #[derive(Debug, Clone)]
 pub(super) enum Certificate {
-    /// An absolute path.
-    Named(String),
+    /// An absolute path, and where it is written.
+    Named(At<String>),
     /// Not one: said where it was read, and no later section replaces it.
     Dropped,
 }

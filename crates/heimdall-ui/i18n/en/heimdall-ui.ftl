@@ -965,6 +965,7 @@ ui-openssh-diag-syntax = Unrecognised ProxyJump syntax: { $value }
 ui-openssh-diag-jump-long = ProxyJump chain has more gateways than Heimdall-rs takes; route not imported: { $value }
 ui-openssh-diag-tilde = IdentityFile ~ expanded to the home folder: { $value }
 ui-openssh-diag-identity-token = Key path keeps an OpenSSH token Heimdall does not expand (such as %d or %u); check the imported path: { $value }
+ui-openssh-diag-jump-certificate = The certificate of a jump host is not imported: name it on its SSH gateway.
 ui-openssh-diag-fallback = HostName missing; falling back to alias: { $value }
 ui-openssh-diag-host-token = HostName uses an OpenSSH token Heimdall cannot expand (only %h is supported); host skipped: { $value }
 ui-openssh-diag-rforward-not-imported = RemoteForward not imported (Heimdall remote forwards always target a local loopback port; other hosts, sockets and dynamic forwards are not supported): { $value }
