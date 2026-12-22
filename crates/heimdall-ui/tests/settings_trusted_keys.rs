@@ -501,6 +501,7 @@ fn an_ftp_tab_whose_certificate_changed_offers_to_forget_the_server() {
             target: None,
             recorded: "SHA256:old".to_owned(),
             offered: "SHA256:new".to_owned(),
+            certificate: None,
         }),
     });
     let shell = Shell::with_app(core);

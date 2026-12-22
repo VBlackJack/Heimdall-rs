@@ -259,6 +259,12 @@ pub enum Notice {
     /// The keys trusted could not be written there, for this reason: a file and what the
     /// system said, or nothing when the home folder is not known.
     KnownHostsExportFailed(String),
+    /// An external launch waits for the startup merge of the user's revocations, still
+    /// reading `known_hosts`.
+    StartupStillReading,
+    /// What the startup merge of the revocations of the user's OpenSSH `known_hosts` has to
+    /// tell, every part of it together.
+    Revocations(Box<crate::known_hosts_sync::MergeReport>),
     /// A tab was not split further: it shows this many panes already, the most it can, as
     /// the C# `SplitMaxPanesReached`.
     SplitMaxPanesReached(usize),
@@ -367,6 +373,12 @@ pub enum Notice {
     /// The sessions of a folder were put back in alphabetical order, none for no folder, as
     /// the C# `StatusFolderSortedAlphabetically`.
     FolderSorted(Option<String>),
+    /// The folders at the top were put back in alphabetical order, as the C#
+    /// `StatusTopLevelSortedAlphabetically`.
+    TopLevelSorted,
+    /// The folders at the top could not be put back in alphabetical order, as the C#
+    /// `StatusTopLevelSortFailed`.
+    TopLevelSortFailed,
     /// The properties panel's form was dropped with changes typed in it, because the
     /// selection moved off its session; the session's name.
     PropertiesEditDiscarded(String),
@@ -672,6 +684,45 @@ impl App {
             .filter_map(|state| state.rank().map(|rank| (rank, state)))
             .max_by_key(|(rank, _)| *rank)
             .map(|(_, state)| state)
+    }
+
+    /// The tab a single click on session `id` of the tree shows, as the C#
+    /// `TreeClickActivationDecision`: none when the tab shown already holds the session in
+    /// one of its panes, or when no tab does; else the first tab of the strip, in the
+    /// strip's order, that holds it in any pane (the host, not the pane), else the first
+    /// window a tab holding it is detached to.
+    #[must_use]
+    pub fn tree_click_tab(&self, id: &ProfileId) -> Option<TabId> {
+        if self.shown_tab_holds(id) {
+            return None;
+        }
+        self.strip()
+            .into_iter()
+            .map(|tab| tab.id)
+            .find(|tab| self.tab_holds(*tab, id))
+            .or_else(|| {
+                self.floating()
+                    .iter()
+                    .map(|floating| floating.tab)
+                    .find(|tab| self.tab_holds(*tab, id))
+            })
+    }
+
+    /// Whether the tab shown holds session `id` in one of its panes.
+    #[must_use]
+    pub fn shown_tab_holds(&self, id: &ProfileId) -> bool {
+        self.active
+            .and_then(|active| self.host_of(active))
+            .is_some_and(|host| self.tab_holds(host, id))
+    }
+
+    /// Whether the tab of the strip, or detached, `tab` holds session `id` in one of its
+    /// panes.
+    fn tab_holds(&self, tab: TabId, id: &ProfileId) -> bool {
+        self.panes_of(tab).into_iter().any(|pane| {
+            self.tab(pane)
+                .is_some_and(|pane| matches!(&pane.reopen, Reopen::Profile(opened) if opened == id))
+        })
     }
 
     /// The state of the session shown; a tool's tab is no session, and says Ready, as the

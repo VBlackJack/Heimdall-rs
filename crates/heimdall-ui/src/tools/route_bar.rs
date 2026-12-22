@@ -197,8 +197,18 @@ pub struct Refused;
 #[must_use]
 pub fn failure_text(error: ConnectError) -> String {
     let detail = match error {
-        ConnectError::UnknownHostKey { host, port, .. } => {
-            return fl!("ui-tool-route-error-untrusted", host = host, port = port);
+        ConnectError::UnknownHostKey {
+            host,
+            port,
+            certificate,
+            ..
+        } => {
+            let said = fl!("ui-tool-route-error-untrusted", host = host, port = port);
+            // Why no host certificate was trusted, when an authority is named for the server.
+            return match certificate {
+                Some(problem) => format!("{said} {}", crate::texts::host_certificate_note(problem)),
+                None => said,
+            };
         }
         other => crate::texts::error(&heimdall_app::UiError::from(other)),
     };
@@ -266,6 +276,30 @@ mod tests {
 
     use super::super::{PingMessage, PortScanMessage, ToolPanes};
     use super::*;
+
+    #[test]
+    fn an_untrusted_gateway_says_why_no_certificate_was_trusted_when_one_is_named() {
+        let key = heimdall_ssh::PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdv/0kqpfKUkuXCpQIlyU34zlRbf2MM2wBP+uTTnDTR",
+        )
+        .expect("key");
+        let unknown = |certificate| ConnectError::UnknownHostKey {
+            host: "gw.lab".to_owned(),
+            port: 22,
+            key: Box::new(key.clone()),
+            certificate,
+        };
+        let plain = failure_text(unknown(None));
+        let with = failure_text(unknown(Some(heimdall_ssh::HostCertificateProblem::Expired)));
+        assert!(!plain.contains("Host certificate not trusted"), "{plain}");
+        assert_eq!(
+            with,
+            format!(
+                "{plain} {}",
+                crate::texts::host_certificate_note(heimdall_ssh::HostCertificateProblem::Expired)
+            )
+        );
+    }
 
     fn choice(id: &str) -> GatewayChoice {
         GatewayChoice {

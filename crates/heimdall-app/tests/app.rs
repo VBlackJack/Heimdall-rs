@@ -228,6 +228,7 @@ fn events_of_an_abandoned_attempt_are_ignored_and_its_session_closed() {
             port: 22,
             fingerprint: "SHA256:x".to_owned(),
             key,
+            certificate: None,
         },
     );
     let effects = app.update(Message::HostKeyDecision { tab, accept: true });
@@ -295,6 +296,7 @@ fn unknown_key_event(key: &str) -> ConnectionEvent {
         port: 22,
         fingerprint: "SHA256:x".to_owned(),
         key: Arc::new(PublicKey::from_openssh(key.trim()).expect("key")),
+        certificate: None,
     }
 }
 
@@ -433,6 +435,7 @@ fn a_pin_carried_over_while_the_question_is_open_refuses_acceptance_as_a_changed
                 target: Some(target),
                 recorded,
                 offered: presented,
+                certificate: None,
             }) if target.host == "a.lab" && target.port == 22
                 && *recorded == pinned && *presented == offered
         ),

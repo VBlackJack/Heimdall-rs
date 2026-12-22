@@ -27,9 +27,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc as std_mpsc;
 
+use heimdall_app::launch_state::LaunchState;
 use heimdall_app::mstsc_driver::{
     MSTSC_CLIENTS, MstscRouteEvent, MstscRouteId, MstscRouteRequest, mstsc_route_events,
 };
+use heimdall_app::profile_draft::ProfileField;
 use heimdall_app::rdp_external::{ExternalRefusal, Running};
 use heimdall_app::{
     AnswerRegistry, App, AppConfig, ConnectionEvent, Dialog, Effect, Message, Notice, QuestionKind,
@@ -112,6 +114,7 @@ fn request(
         ssh: options,
         cancel,
         default_size: heimdall_core::profile::DEFAULT_FIXED_SIZE,
+        state: LaunchState::default(),
     }
 }
 
@@ -594,6 +597,7 @@ fn the_gateway_s_unknown_key_is_asked_then_launched_again_or_refused() {
             port: 22,
             fingerprint: FINGERPRINT.to_owned(),
             key: key(),
+            certificate: None,
         }),
     };
 
@@ -652,4 +656,194 @@ fn closing_the_application_releases_every_forward() {
         "{effects:?}"
     );
     assert!(request.cancel.is_cancelled(), "released at exit");
+}
+
+#[test]
+fn why_no_certificate_was_trusted_stays_with_the_gateway_key_asked_about_for_mstsc() {
+    let problem = Some(heimdall_ssh::HostCertificateProblem::Expired);
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, _) = open_routed(&mut app);
+    app.update(Message::MstscRoute {
+        id,
+        event: MstscRouteEvent::Route(ConnectionEvent::UnknownHostKey {
+            host: "bastion.lab".to_owned(),
+            port: 22,
+            fingerprint: FINGERPRINT.to_owned(),
+            key: Arc::new(PublicKey::from_openssh(GATEWAY_KEY.trim()).expect("key")),
+            certificate: problem,
+        }),
+    });
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::TunnelHostKey { certificate, .. }) if *certificate == problem
+    ));
+    // Another key recorded meanwhile: the refusal still says why.
+    let other = PublicKey::from_openssh(
+        include_str!("../../heimdall-ssh/tests/fixtures/hostkeys/host-ed25519-other.pub").trim(),
+    )
+    .expect("key");
+    KnownHosts::new(dir.path().join("known_hosts"))
+        .learn("bastion.lab", 22, &other)
+        .expect("recorded");
+    assert!(app.update(Message::ConfirmDialog).is_empty());
+    assert!(
+        matches!(
+            app.notice(),
+            Some(Notice::RdpExternalRefused(ExternalRefusal::Gateway(
+                UiError::HostKeyChanged { certificate, .. }
+            ))) if *certificate == problem
+        ),
+        "{:?}",
+        app.notice()
+    );
+}
+
+#[test]
+fn a_launch_given_up_is_cancelled_and_one_already_launched_is_left() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, request) = open_routed(&mut app);
+    app.update(Message::CancelExternalLaunch(ProfileId::new("far")));
+    assert!(request.cancel.is_cancelled());
+    app.update(Message::MstscRoute {
+        id,
+        event: MstscRouteEvent::Launched(Ok(())),
+    });
+    assert_eq!(app.notice(), None, "its late answer is ignored");
+
+    let (id, request) = open_routed(&mut app);
+    assert!(
+        request.state.start(),
+        "as the driver does before the client"
+    );
+    app.update(Message::MstscRoute {
+        id,
+        event: MstscRouteEvent::Launched(Ok(())),
+    });
+    let (_, second) = open_routed(&mut app);
+    assert!(
+        !request.cancel.is_cancelled(),
+        "Remote Desktop Connection keeps its forward"
+    );
+    let (_, third) = open_routed(&mut app);
+    assert!(
+        second.cancel.is_cancelled() && !third.cancel.is_cancelled(),
+        "a new launch replaces the one on its way"
+    );
+}
+
+#[tokio::test]
+async fn a_route_waiting_for_the_startup_merge_is_cancelled() {
+    let lab = lab().await;
+    let dir = tempfile::tempdir().expect("dir");
+    let (start, handed, _exit) = starter();
+    let cancel = CancellationToken::new();
+    let mut request = lab_request(&lab, dir.path(), cancel.clone());
+    let (gate, release) = heimdall_ssh::StartupGate::closed();
+    request.ssh.startup_gate = gate;
+    let mut events = Box::pin(mstsc_route_events(
+        request,
+        AnswerRegistry::default(),
+        start,
+    ));
+    let waiting = tokio::time::timeout(std::time::Duration::from_millis(200), events.next()).await;
+    assert!(waiting.is_err(), "waiting for the merge: {waiting:?}");
+    cancel.cancel();
+    let ended = tokio::time::timeout(ssh::STEP_TIMEOUT, events.next())
+        .await
+        .expect("cancelled in time");
+    assert!(
+        matches!(
+            ended,
+            Some(MstscRouteEvent::Route(ConnectionEvent::Failed(
+                UiError::Cancelled
+            )))
+        ),
+        "{ended:?}"
+    );
+    assert!(events.next().await.is_none());
+    assert!(handed.try_recv().is_err(), "nothing started");
+    drop(release);
+}
+
+#[tokio::test]
+async fn a_launch_given_up_while_the_client_starts_keeps_its_forward() {
+    let lab = lab().await;
+    let dir = tempfile::tempdir().expect("dir");
+    let registry = AnswerRegistry::default();
+    let cancel = CancellationToken::new();
+    let request = lab_request(&lab, dir.path(), cancel.clone());
+    let state = request.state.clone();
+    let token = cancel.clone();
+    let (_exit, exited) = oneshot::channel::<()>();
+    let start = move |_: &str| -> Result<Running, ExternalRefusal> {
+        // What the application does when the launch is given up now.
+        if state.give_up() {
+            token.cancel();
+        }
+        Ok(Running {
+            exited: Box::pin(async move {
+                let _ = exited.await;
+            }),
+        })
+    };
+    let mut events = Box::pin(mstsc_route_events(request, registry.clone(), start));
+    let launched = next(&mut events, &registry, ssh::PASSWORD).await;
+    assert!(
+        matches!(launched, Some(MstscRouteEvent::Launched(Ok(())))),
+        "{launched:?}"
+    );
+    let released = tokio::time::timeout(std::time::Duration::from_millis(500), events.next()).await;
+    assert!(released.is_err(), "the forward is kept: {released:?}");
+}
+
+/// The form of "far" saved under another user name.
+fn save_far(app: &mut App) {
+    app.update(Message::EditProfile(ProfileId::new("far")));
+    app.update(Message::ProfileField {
+        field: ProfileField::Username,
+        value: "other".to_owned(),
+    });
+    app.update(Message::SaveProfile {
+        password: None,
+        passphrase: None,
+    });
+    assert_eq!(app.dialog, None, "saved");
+}
+
+/// What says that a launch in Remote Desktop Connection was given up.
+fn mstsc_cancelled() -> Notice {
+    Notice::RdpExternalRefused(ExternalRefusal::Gateway(UiError::Cancelled))
+}
+
+#[test]
+fn saving_or_deleting_a_session_gives_up_its_waiting_remote_desktop_launch() {
+    let delete = |app: &mut App| {
+        app.update(Message::RequestDeleteProfile(ProfileId::new("far")));
+        app.update(Message::ConfirmDialog);
+    };
+    for change in [save_far as fn(&mut App), delete] {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut app = app_with(dir.path(), |_| {});
+        let (_, request) = open_routed(&mut app);
+        change(&mut app);
+        assert!(request.cancel.is_cancelled());
+        assert!(!request.state.start(), "the client never starts");
+        assert_eq!(app.notice(), Some(&mstsc_cancelled()));
+    }
+}
+
+#[test]
+fn saving_a_session_leaves_a_remote_desktop_client_already_started() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (_, request) = open_routed(&mut app);
+    assert!(
+        request.state.start(),
+        "as the driver does before the client"
+    );
+    save_far(&mut app);
+    assert!(!request.cancel.is_cancelled(), "it keeps its forward");
+    assert_eq!(app.notice(), None, "nothing was given up");
 }

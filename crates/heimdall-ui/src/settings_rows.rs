@@ -413,6 +413,10 @@ pub enum SettingRow {
     ShowPropertiesPanel,
     /// The gateway badge on the tree's session rows, shared with the tree's filter menu.
     ShowGatewayBadge,
+    /// The session tree's rows packed tighter.
+    CompactSessionTree,
+    /// A click on a session with an open tab shows that tab.
+    ActivateOpenSessionOnTreeClick,
     /// The computer kept from sleeping while a session is open.
     PreventSleep,
     /// Most sessions open at once.
@@ -581,7 +585,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 88] = [
+    pub const ALL: [Self; 90] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -590,6 +594,8 @@ impl SettingRow {
         Self::MaxSessions,
         Self::ShowPropertiesPanel,
         Self::ShowGatewayBadge,
+        Self::CompactSessionTree,
+        Self::ActivateOpenSessionOnTreeClick,
         Self::UpdateChecks,
         Self::UpdateInterval,
         Self::UpdateVersion,
@@ -680,7 +686,10 @@ impl SettingRow {
             Self::CollapseTunnelsPanel | Self::PreventSleep | Self::MaxSessions => {
                 SettingsCard::Behavior
             }
-            Self::ShowPropertiesPanel | Self::ShowGatewayBadge => SettingsCard::SessionTree,
+            Self::ShowPropertiesPanel
+            | Self::ShowGatewayBadge
+            | Self::CompactSessionTree
+            | Self::ActivateOpenSessionOnTreeClick => SettingsCard::SessionTree,
             Self::UpdateChecks
             | Self::UpdateInterval
             | Self::UpdateVersion
@@ -984,6 +993,8 @@ impl SettingRow {
             Self::CollapseTunnelsPanel => settings.collapse_tunnels_panel,
             Self::ShowPropertiesPanel => settings.show_properties_panel,
             Self::ShowGatewayBadge => settings.show_gateway_badge,
+            Self::CompactSessionTree => settings.compact_session_tree,
+            Self::ActivateOpenSessionOnTreeClick => settings.activate_open_session_on_tree_click,
             Self::PreventSleep => settings.prevent_sleep,
             Self::UpdateChecks => settings.updates.enabled,
             Self::Reachability => settings.reachability.enabled,
@@ -1049,6 +1060,10 @@ impl SettingRow {
             Self::CollapseTunnelsPanel => SettingsMessage::CollapseTunnelsPanel(on),
             Self::ShowPropertiesPanel => SettingsMessage::ShowPropertiesPanel(on),
             Self::ShowGatewayBadge => SettingsMessage::ShowGatewayBadge(on),
+            Self::CompactSessionTree => SettingsMessage::CompactSessionTree(on),
+            Self::ActivateOpenSessionOnTreeClick => {
+                SettingsMessage::ActivateOpenSessionOnTreeClick(on)
+            }
             Self::PreventSleep => SettingsMessage::PreventSleep(on),
             Self::UpdateChecks => SettingsMessage::UpdateChecks(on),
             Self::Reachability => SettingsMessage::Reachability(on),

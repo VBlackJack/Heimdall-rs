@@ -203,6 +203,7 @@ fn reconnected_after(id: &str, change: impl FnOnce(&mut App)) -> BTreeMap<String
             port: 22,
             fingerprint: "SHA256:x".to_owned(),
             key,
+            certificate: None,
         },
     });
     change(&mut app);

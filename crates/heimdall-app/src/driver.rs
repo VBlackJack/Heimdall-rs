@@ -243,6 +243,28 @@ pub fn connection_events(
     ReceiverStream::new(receiver)
 }
 
+/// Tells the tab the server presented a key nobody trusts yet, and why no certificate was.
+async fn ask_about_key(
+    events: &mpsc::Sender<ConnectionEvent>,
+    target: &str,
+    host: String,
+    port: u16,
+    key: Box<heimdall_ssh::PublicKey>,
+    certificate: Option<heimdall_ssh::HostCertificateProblem>,
+) {
+    let fingerprint = fingerprint(&key);
+    log::info!("{target} presented an unknown host key {fingerprint}");
+    let _ = events
+        .send(ConnectionEvent::UnknownHostKey {
+            host,
+            port,
+            fingerprint,
+            key: Arc::from(key),
+            certificate,
+        })
+        .await;
+}
+
 async fn run(
     request: ConnectRequest,
     registry: AnswerRegistry,
@@ -288,18 +310,12 @@ async fn run(
     let (session, _forwards, _gateway, weak, unused) = match result {
         Ok(opened) => opened,
         Err(ConnectError::UnknownHostKey {
-            host, port, key, ..
+            host,
+            port,
+            key,
+            certificate,
         }) => {
-            let fingerprint = fingerprint(&key);
-            log::info!("{target} presented an unknown host key {fingerprint}");
-            let _ = events
-                .send(ConnectionEvent::UnknownHostKey {
-                    host,
-                    port,
-                    fingerprint,
-                    key: Arc::from(key),
-                })
-                .await;
+            ask_about_key(&events, &target, host, port, key, certificate).await;
             return;
         }
         Err(error) => {
@@ -517,7 +533,10 @@ pub(crate) async fn report_failure_for(
     hops: Vec<HopCertificate>,
 ) {
     if let ConnectError::UnknownHostKey {
-        host, port, key, ..
+        host,
+        port,
+        key,
+        certificate,
     } = error
     {
         let fingerprint = fingerprint(&key);
@@ -528,6 +547,7 @@ pub(crate) async fn report_failure_for(
                 port,
                 fingerprint,
                 key: Arc::from(key),
+                certificate,
             })
             .await;
         return;
