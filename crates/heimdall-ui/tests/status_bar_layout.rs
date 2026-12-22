@@ -50,7 +50,9 @@ const LINE: f32 = font_size::CAPTION * 1.3;
 /// Widest the hint's text stays once it gave its room away: less than a letter and "...".
 const NO_HINT: f32 = 16.0;
 /// Most lines a notice takes.
-const NOTICE_LINES: f32 = 3.0;
+const NOTICE_LINES: f32 = 10.0;
+/// Lines a notice of about 500 characters is past, and under the most.
+const LONG_NOTICE_LINES: f32 = 3.0;
 
 fn shell(dir: &Path) -> Shell {
     Shell::with_app(App::new(AppConfig {
@@ -135,8 +137,11 @@ fn check_right(shell: &Shell, language: Language, message: Rectangle) {
 #[test]
 fn the_right_of_the_bar_never_wraps_and_the_message_takes_the_rest() {
     let dir = tempfile::tempdir().expect("dir");
-    // Words to wrap, then one word longer than any line.
-    let long = format!("{}{}", "a long value ".repeat(40), "x".repeat(300));
+    // Words to wrap, then one word longer than any line: past the most lines in every
+    // language.
+    let long = format!("{}{}", "a long value ".repeat(120), "x".repeat(300));
+    // About 500 characters once said.
+    let whole = "a long value ".repeat(36);
 
     for language in [Language::French, Language::English, Language::Spanish] {
         heimdall_ui::i18n::apply(Some(language));
@@ -162,8 +167,9 @@ fn the_right_of_the_bar_never_wraps_and_the_message_takes_the_rest() {
             let _ = shell.update(Message::App(AppMessage::CopyValue(long.clone())));
             let message = common::last_bounds(&mut simulator(&shell, WINDOW), &said);
             assert!(
-                message.height > LINE + 0.5 && message.height <= NOTICE_LINES * LINE + 0.5,
-                "{language:?}: a notice wraps on three lines at most, {message:?}"
+                message.height > (NOTICE_LINES - 0.5) * LINE
+                    && message.height <= NOTICE_LINES * LINE + 0.5,
+                "{language:?}: a notice wraps on ten lines at most, {message:?}"
             );
             check_right(&shell, language, message);
             let hint = heimdall_ui::i18n::LOADER.get("ui-shortcuts-hint");
@@ -183,5 +189,22 @@ fn the_right_of_the_bar_never_wraps_and_the_message_takes_the_rest() {
             );
             let _ = shell.update(Message::App(AppMessage::Broadcast(BroadcastMessage::Scope)));
         }
+
+        // A notice of about 500 characters is drawn whole: more than a few lines, fewer
+        // than the most, so none of it is cut.
+        let _ = shell.update(Message::App(AppMessage::CopyValue(whole.clone())));
+        let said = status_text(
+            &SessionStatus::Ready,
+            Some(&Notice::Copied(whole.clone())),
+            0,
+        );
+        let message = common::last_bounds(&mut simulator(&shell, WINDOW), &said);
+        assert!(
+            message.height > LONG_NOTICE_LINES * LINE + 0.5
+                && message.height < (NOTICE_LINES - 0.5) * LINE,
+            "{language:?}: {} characters drawn whole, {message:?}",
+            said.chars().count()
+        );
+        check_right(&shell, language, message);
     }
 }
