@@ -19,6 +19,7 @@
 //! account the profile's for the protocols that have one; no gateway, no saved password.
 //! An SSH profile's SFTP is its own Files view, gateway and key included.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use heimdall_core::profile::{
@@ -75,17 +76,30 @@ impl ConnectAs {
     }
 }
 
-/// Identifiers of sessions never saved, one per "Connect as...": never those of a profile,
-/// whose identifiers are ULID-like or the C# ones.
-pub(super) fn transient_id() -> ProfileId {
+/// Identifiers of sessions never saved, one per "Connect as...": never one of `taken`, which
+/// a file may have given a saved profile.
+pub(super) fn transient_id(taken: &HashSet<ProfileId>) -> ProfileId {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    ProfileId::new(format!(
-        "connect-as:{}",
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
+    loop {
+        let id = ProfileId::new(format!(
+            "connect-as:{}",
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        if !taken.contains(&id) {
+            return id;
+        }
+    }
 }
 
 impl App {
+    /// The identifiers no session never saved may take: the saved profiles', and those an
+    /// agent key is kept under.
+    pub(super) fn taken_ids(&self) -> HashSet<ProfileId> {
+        let mut taken = self.saved_profile_ids();
+        taken.extend(self.kept_agent_keys.keys().cloned());
+        taken
+    }
+
     /// What "Connect as..." offers for profile `id`: every protocol but its own, when it
     /// has a host to connect to.
     #[must_use]
@@ -110,7 +124,7 @@ impl App {
         if protocol == ConnectAs::Sftp && profile.kind == ProfileKind::Ssh {
             return self.update(Message::OpenFiles(profile.id));
         }
-        let Some((transient, purpose)) = transient(&profile, protocol) else {
+        let Some((transient, purpose)) = transient(&profile, protocol, &self.taken_ids()) else {
             return Vec::new();
         };
         // The same host under an identifier never saved: limited as the profile it comes from.
@@ -142,7 +156,11 @@ impl App {
 }
 
 /// The session "Connect as..." opens for `profile` with `protocol`, and what it is for.
-fn transient(profile: &ProfileSummary, protocol: ConnectAs) -> Option<(TabProfile, Purpose)> {
+fn transient(
+    profile: &ProfileSummary,
+    protocol: ConnectAs,
+    taken: &HashSet<ProfileId>,
+) -> Option<(TabProfile, Purpose)> {
     let (host, _) = profile.endpoint.clone()?;
     // The C# name of such a session: its host.
     let name = host.clone();
@@ -151,7 +169,7 @@ fn transient(profile: &ProfileSummary, protocol: ConnectAs) -> Option<(TabProfil
         (
             TabProfile::Ssh(SshProfile {
                 certificate_path: None,
-                id: transient_id(),
+                id: transient_id(taken),
                 name: name.clone(),
                 group: None,
                 host: host.clone(),
@@ -184,7 +202,7 @@ fn transient(profile: &ProfileSummary, protocol: ConnectAs) -> Option<(TabProfil
             TabProfile::Rdp(RdpProfile {
                 remote_os: heimdall_core::profile::RemoteOs::default(),
                 extras: heimdall_core::profile::RdpExtras::default(),
-                id: transient_id(),
+                id: transient_id(taken),
                 name,
                 group: None,
                 host,
@@ -210,7 +228,7 @@ fn transient(profile: &ProfileSummary, protocol: ConnectAs) -> Option<(TabProfil
         ConnectAs::Vnc => (
             TabProfile::Vnc(VncProfile {
                 remote_os: heimdall_core::profile::RemoteOs::default(),
-                id: transient_id(),
+                id: transient_id(taken),
                 name,
                 group: None,
                 host,
@@ -225,7 +243,7 @@ fn transient(profile: &ProfileSummary, protocol: ConnectAs) -> Option<(TabProfil
         ),
         ConnectAs::Telnet => (
             TabProfile::Telnet(TelnetProfile {
-                id: transient_id(),
+                id: transient_id(taken),
                 name,
                 group: None,
                 host,

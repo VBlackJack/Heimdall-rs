@@ -356,20 +356,36 @@ impl App {
     /// of the file: what is kept by identifier, the chosen agent key among others, would
     /// pass from one to the other.
     fn reconcile_import(&self, report: &mut ImportReport) -> gateways::Reconciliation {
+        self.keep_imported_sessions_off(report);
         let saved = self.saved_profile_ids();
         let existing = self.store.gateways();
-        gateways::keep_sessions_off(report, existing, &saved, &mut || self.fresh_id());
         gateways::reconcile_avoiding(report, existing, &saved, &mut || self.fresh_id())
     }
 
-    /// The saved SSH sessions limited to one agent key.
-    fn limited_sessions(&self) -> Vec<ProfileId> {
-        self.store
+    /// Gives each session of `report` under a saved gateway's identifier another. Done
+    /// before anything is taken out of the report by identifier; a second time changes
+    /// nothing.
+    pub(super) fn keep_imported_sessions_off(&self, report: &mut ImportReport) {
+        let saved = self.saved_profile_ids();
+        gateways::keep_sessions_off(report, self.store.gateways(), &saved, &mut || {
+            self.fresh_id()
+        });
+    }
+
+    /// The saved SSH sessions limited to one agent key, each key kept: the import may
+    /// remove a session whose tab is still open.
+    fn limited_sessions(&mut self) -> Vec<ProfileId> {
+        let limited: Vec<ProfileId> = self
+            .store
             .ssh_profiles()
             .iter()
             .map(|profile| profile.id.clone())
             .filter(|id| self.store.agent_key(id).is_some())
-            .collect()
+            .collect();
+        for id in &limited {
+            self.keep_agent_key(id);
+        }
+        limited
     }
 
     /// Merges `report` into the store, saved before it is kept, its gateways reconciled with

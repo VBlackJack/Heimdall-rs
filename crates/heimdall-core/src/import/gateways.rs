@@ -215,6 +215,9 @@ pub fn reconcile_avoiding<S: std::hash::BuildHasher>(
             counts.orphans += 1;
         }
     }
+    for (_, defaults) in &mut report.folder_defaults {
+        rewired(&mut defaults.gateway);
+    }
     counts.created = kept.len();
     report.gateways = kept;
     counts
@@ -252,6 +255,7 @@ fn break_loops(added: &mut [SshGateway]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::folder_defaults::FolderDefaults;
     use crate::profile::SshProfile;
 
     fn gateway(id: &str, host: &str, parent: Option<&str>) -> SshGateway {
@@ -325,5 +329,27 @@ mod tests {
         reconcile(&mut report, &[], &mut fresh);
         assert_eq!(report.profiles[0].id, ProfileId::new("both"));
         assert_eq!(report.gateways[0].id, ProfileId::new("fresh-2"));
+    }
+
+    #[test]
+    fn a_folder_default_follows_the_gateway_of_the_file() {
+        let mut report = ImportReport {
+            gateways: vec![gateway("theirs", "edge.lab", None)],
+            folder_defaults: vec![(
+                "Lab".to_owned(),
+                FolderDefaults {
+                    gateway: Some(ProfileId::new("theirs")),
+                    ..FolderDefaults::default()
+                },
+            )],
+            ..ImportReport::default()
+        };
+        // Found already saved: the file's identifier names nothing any more.
+        let saved = [gateway("edge", "edge.lab", None)];
+        reconcile(&mut report, &saved, &mut || ProfileId::new("fresh"));
+        assert_eq!(
+            report.folder_defaults[0].1.gateway,
+            Some(ProfileId::new("edge"))
+        );
     }
 }

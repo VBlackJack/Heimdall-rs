@@ -1124,6 +1124,55 @@ fn importing_the_csharp_profiles_merges_and_saves_them() {
 }
 
 #[test]
+fn a_scheduled_connection_follows_a_session_renamed_off_a_gateway_s_identifier() {
+    use heimdall_core::scheduled::{self, ScheduledTasks};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = config(dir.path());
+    let mut store = ProfileStore::open(&config.profiles_file).expect("store");
+    store.merge_gateways([heimdall_core::profile::SshGateway {
+        certificate_path: None,
+        id: ProfileId::new("x"),
+        name: "Edge".to_owned(),
+        host: "edge.lab".to_owned(),
+        port: 22,
+        username: Some("ops".to_owned()),
+        key_path: None,
+        parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
+    store.save().expect("save");
+    let legacy = dir.path().join("legacy");
+    std::fs::create_dir(&legacy).expect("legacy");
+    std::fs::write(
+        legacy.join("servers.json"),
+        r#"{"servers":[{"id":"x","displayName":"X","remoteServer":"x.lab","connectionType":"SSH"}]}"#,
+    )
+    .expect("servers");
+    std::fs::write(
+        legacy.join("settings.json"),
+        r#"{"scheduledTasks":[{"id":"t1","serverId":"x","serverName":"X","timeOfDay":"06:15"}]}"#,
+    )
+    .expect("settings");
+    config.legacy_dir = Some(legacy);
+    let path = scheduled::scheduled_path(&config.profiles_file);
+    let mut app = App::new(config.clone());
+    app.update(Message::ImportLegacy);
+    if !cfg!(windows) {
+        // Off Windows no connection is carried over.
+        return;
+    }
+    let store = ProfileStore::open(&config.profiles_file).expect("saved");
+    let session = store
+        .ssh_profiles()
+        .iter()
+        .find(|profile| profile.name == "X")
+        .expect("imported");
+    assert_ne!(session.id, ProfileId::new("x"), "off the gateway's");
+    let tasks = ScheduledTasks::load(&path).expect("written");
+    assert_eq!(tasks.tasks()[0].server_id.as_ref(), Some(&session.id));
+}
+
+#[test]
 fn the_csharp_scheduled_connections_are_carried_over_timed_from_now() {
     use heimdall_core::scheduled::{self, Schedule, ScheduledTasks};
     let dir = tempfile::tempdir().expect("temp dir");

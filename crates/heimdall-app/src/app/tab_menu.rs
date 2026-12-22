@@ -303,6 +303,11 @@ impl App {
         let Reopen::Transient(profile, purpose, _) = &tab.reopen else {
             return Vec::new();
         };
+        // The limit a "Connect as SSH" session was given goes into the profile saved from it.
+        let kept = match profile.as_ref() {
+            TabProfile::Ssh(profile) => self.kept_agent_keys.get(&profile.id).cloned(),
+            _ => None,
+        };
         let mut draft = match profile.as_ref() {
             TabProfile::Ssh(profile) => {
                 let mut draft = ProfileDraft::from_profile(profile);
@@ -321,6 +326,7 @@ impl App {
         };
         // A new profile: saved under an identifier of its own.
         draft.editing = None;
+        draft.agent_key = kept;
         self.dialog = Some(Dialog::EditProfile {
             draft: Box::new(draft),
             error: None,

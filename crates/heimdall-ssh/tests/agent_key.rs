@@ -27,9 +27,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::fake_agent::{self, Behaviour, Entry};
 use common::{
-    Attempt, CertificateMode, FIXTURE_PASSPHRASE, PASSWORD, STEP_TIMEOUT, ScriptedPrompter, Spec,
-    TestServer, client_key_path, client_public_key, host_private_key, options_trusting, profile,
-    start,
+    Attempt, CertificateMode, FIXTURE_PASSPHRASE, KbdRound, PASSWORD, STEP_TIMEOUT,
+    ScriptedPrompter, Spec, TestServer, client_key_path, client_public_key, host_private_key,
+    options_trusting, profile, start,
 };
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_ssh::{
@@ -1099,4 +1099,96 @@ async fn nothing_is_said_when_the_profiles_own_key_file_signs_in() {
     .expect("the key file signs in");
 
     assert!(connection.unused_chosen_keys().is_empty());
+}
+
+#[tokio::test]
+async fn a_server_that_stops_listing_keys_before_the_chosen_one_is_said() {
+    let file_key = client_public_key("ed25519-openssh");
+    let chosen = fixture_private_key("ed25519-openssh-encrypted");
+    // The key file reaches the signature check, is refused, and keys are listed no more.
+    let server = start(Spec {
+        certified: vec![file_key],
+        after_refused_key: Some(vec![MethodKind::Password]),
+        ..server_for(Vec::new())
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let agent = fake_agent::start(dir.path(), vec![Entry::key(chosen)]);
+    let options = limited(
+        dir.path(),
+        server.port,
+        agent.source.clone(),
+        PROFILE_ID,
+        ED25519_OTHER,
+    );
+
+    let connection = tokio::time::timeout(
+        STEP_TIMEOUT,
+        establish_via(
+            &[],
+            &profile(server.port, Some("ed25519-openssh")),
+            &options,
+            Arc::new(ScriptedPrompter::passwords(&[PASSWORD])),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("connected in time")
+    .expect("the password signs in");
+
+    assert_eq!(
+        connection.unused_chosen_keys(),
+        [ChosenKeyUnused {
+            gateway: None,
+            failure: ChosenKeyFailure::NotAccepted,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn a_limited_hop_offers_its_key_listed_after_a_first_factor_before_the_password() {
+    let chosen = fixture_private_key("ed25519-openssh");
+    let server = start(Spec {
+        methods: vec![MethodKind::KeyboardInteractive, MethodKind::Password],
+        kbd_rounds: vec![KbdRound {
+            prompts: vec![("Password: ".to_owned(), false)],
+            expected: vec![PASSWORD.to_owned()],
+            ..KbdRound::default()
+        }],
+        after_keyboard: Some(vec![MethodKind::PublicKey, MethodKind::Password]),
+        ..server_for(vec![chosen.public_key().clone()])
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let agent = fake_agent::start(dir.path(), vec![Entry::key(chosen.clone())]);
+
+    let options = limited(
+        dir.path(),
+        server.port,
+        agent.source.clone(),
+        PROFILE_ID,
+        ED25519,
+    );
+
+    // One answer for the first factor, and one left for the password, never to be used.
+    let connection = tokio::time::timeout(
+        STEP_TIMEOUT,
+        establish_via(
+            &[],
+            &profile(server.port, None),
+            &options,
+            Arc::new(ScriptedPrompter::passwords(&[PASSWORD, PASSWORD])),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("connected in time")
+    .expect("the key signs in");
+
+    assert!(connection.unused_chosen_keys().is_empty());
+    assert!(
+        same_keys(&offers(&server), &[chosen.public_key()]),
+        "{:?}",
+        offers(&server)
+    );
 }
