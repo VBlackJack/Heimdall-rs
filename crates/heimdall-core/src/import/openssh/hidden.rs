@@ -15,11 +15,11 @@
  */
 
 //! What is not imported and may give a server a route: the `ProxyJump` or `ProxyCommand` of
-//! a `Match` block, an `Include` refused or left inside a block, and, with
-//! `CanonicalizeHostname`, a section matching a longer name. A server with no route of its
+//! a `Match` block, an `Include` refused or left inside a block, a `Host` line not read, and,
+//! when the file has names read again, a section matching another name. A server with no route of its
 //! own that one of these may reach is marked, not chosen for the user.
 
-use super::sections::{Proxy, Section, glob};
+use super::sections::{Section, glob};
 
 /// Which servers a line that is not imported can apply to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,21 +39,21 @@ pub(super) struct Line {
     /// How many sections are read before it: what they set, it cannot replace.
     pub(super) after: usize,
     pub(super) scope: Scope,
-    /// Whether it may hold a `ProxyCommand`, which `ProxyJump none` does not keep out.
-    pub(super) command: bool,
 }
 
-/// Adds `line`, unless an earlier one for every server already says as much.
-pub(super) fn add(lines: &mut Vec<Line>, line: Line) {
-    let said = line.scope == Scope::Everywhere
-        && lines.iter().any(|one| {
-            one.scope == Scope::Everywhere
-                && one.after <= line.after
-                && (one.command || !line.command)
-        });
-    if !said {
+/// Whether a line of `lines` already applies to the servers of `scope`; the first one does,
+/// with the fewest sections before it.
+pub(super) fn says(lines: &[Line], scope: &Scope) -> bool {
+    lines.iter().any(|line| line.scope == *scope)
+}
+
+/// Adds `line` unless its scope is there; whether it was added.
+pub(super) fn add(lines: &mut Vec<Line>, line: Line) -> bool {
+    let added = !says(lines, &line.scope);
+    if added {
         lines.push(line);
     }
+    added
 }
 
 /// The patterns the `Match` lines of `lines` test a name against.
@@ -79,18 +79,17 @@ pub(super) fn may_reach(
     if lines.is_empty() {
         return false;
     }
-    let first = |sets: fn(&Proxy) -> bool| {
-        sections
-            .iter()
-            .position(|section| section.matches(alias) && sets(&section.values.proxy))
-            .unwrap_or(usize::MAX)
-    };
-    let command = first(|proxy| proxy.command.is_some());
-    let jump = first(|proxy| proxy.jump.is_some());
+    // The first of `ProxyJump` and `ProxyCommand` read settles the route, `none` included.
+    let settled = sections
+        .iter()
+        .position(|section| {
+            let proxy = &section.values.proxy;
+            (proxy.jump.is_some() || proxy.command.is_some()) && section.matches(alias)
+        })
+        .unwrap_or(usize::MAX);
     let names = [alias.to_lowercase(), host_name.to_lowercase()];
     lines.iter().any(|line| {
-        let settled = command < line.after || (!line.command && jump < line.after);
-        !settled
+        settled >= line.after
             && match &line.scope {
                 Scope::Everywhere => true,
                 Scope::Section(index) => sections

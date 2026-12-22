@@ -24,7 +24,7 @@
 
 use std::sync::Arc;
 
-use super::{Code, Diagnostic, Level, NO_PROXY};
+use super::{Code, Diagnostic, Level};
 
 /// A value and where it was written.
 #[derive(Debug, Clone)]
@@ -246,19 +246,10 @@ pub(super) fn merge<'a>(
 }
 
 /// Fills the slot `ProxyJump` and `ProxyCommand` share: the first section that sets either
-/// one fills both, but `ProxyJump none` leaves the slot open to a `ProxyCommand`, which
-/// OpenSSH then uses (`readconf.c`, `parse_jump`).
+/// one fills it, `none` included, as OpenSSH keeps the first of the two it reads.
 fn one_slot(slot: &mut Proxy, section: &Proxy) {
-    let declined = slot
-        .jump
-        .as_ref()
-        .is_some_and(|jump| !jump.value.1 && jump.value.0.trim().eq_ignore_ascii_case(NO_PROXY));
-    if slot.command.is_some() || (slot.jump.is_some() && !declined) {
-        return;
-    }
-    slot.command.clone_from(&section.command);
-    if slot.jump.is_none() {
-        slot.jump.clone_from(&section.jump);
+    if slot.command.is_none() && slot.jump.is_none() {
+        slot.clone_from(section);
     }
 }
 

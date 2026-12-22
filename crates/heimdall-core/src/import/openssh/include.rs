@@ -37,7 +37,7 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::Read as _;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -348,20 +348,23 @@ impl Expander {
     }
 
     fn read_included(&self, path: &Path) -> Included {
-        let Ok(link) = fs::symlink_metadata(path) else {
-            return Included::Silent;
+        let link = match fs::symlink_metadata(path) {
+            Ok(link) => link,
+            Err(error) => return unopened(&error),
         };
         if is_link(&link) {
             return Included::Refused;
         }
         if !link.is_file() {
-            return Included::Silent;
+            return Included::Refused;
         }
-        let Ok(file) = fs::File::open(path) else {
-            return Included::Silent;
+        let file = match fs::File::open(path) {
+            Ok(file) => file,
+            Err(error) => return unopened(&error),
         };
-        let Ok(meta) = file.metadata() else {
-            return Included::Silent;
+        let meta = match file.metadata() {
+            Ok(meta) => meta,
+            Err(error) => return unopened(&error),
         };
         // What was opened is what was looked at: not a pipe, not a file put in its place.
         if !meta.is_file() || !same_file(&link, &meta) {
@@ -375,8 +378,8 @@ impl Expander {
             return Included::Refused;
         }
         let mut bytes = Vec::new();
-        if file.take(room + 1).read_to_end(&mut bytes).is_err() {
-            return Included::Silent;
+        if let Err(error) = file.take(room + 1).read_to_end(&mut bytes) {
+            return unopened(&error);
         }
         if bytes.len() as u64 > room {
             return Included::Refused;
@@ -419,6 +422,10 @@ impl Expander {
         } else {
             pattern.strip_prefix(HOME_PREFIX)
         };
+        // Another user's home, which OpenSSH would read: not looked for.
+        if home_rest.is_none() && pattern.starts_with('~') {
+            return Resolved::Refused;
+        }
         let (path, allowed) = if let Some(rest) = home_rest {
             let Some(home) = &self.home else {
                 return Resolved::Refused;
@@ -469,11 +476,14 @@ impl Expander {
             return match fs::symlink_metadata(&file) {
                 Ok(meta) if is_link(&meta) => Resolved::Refused,
                 Ok(meta) if meta.is_file() => Resolved::Files(vec![file], 0),
-                _ => Resolved::Missing,
+                Err(error) if error.kind() == ErrorKind::NotFound => Resolved::Missing,
+                _ => Resolved::Refused,
             };
         }
-        let Ok(entries) = fs::read_dir(dir) else {
-            return Resolved::NoMatch;
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Resolved::NoMatch,
+            Err(_) => return Resolved::Refused,
         };
         let pattern: Vec<char> = fold(&name);
         let mut found = Vec::new();
@@ -484,6 +494,7 @@ impl Expander {
                 continue;
             }
             let Ok(meta) = entry.metadata() else {
+                links += 1;
                 continue;
             };
             if is_link(&meta) {
@@ -502,6 +513,15 @@ impl Expander {
             return Resolved::NoMatch;
         }
         Resolved::Files(found.into_iter().map(|(_, path)| path).collect(), links)
+    }
+}
+
+/// A file that could not be looked at or read: silent only when it is not there.
+fn unopened(error: &std::io::Error) -> Included {
+    if error.kind() == ErrorKind::NotFound {
+        Included::Silent
+    } else {
+        Included::Refused
     }
 }
 
@@ -535,7 +555,9 @@ fn ancestors(dir: &Path, allowed: &Path) -> Ancestors {
     let mut current = dir;
     while !same_path(current, allowed) {
         match fs::symlink_metadata(current) {
-            Err(_) => return Ancestors::Missing,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ancestors::Missing,
+            // One that cannot be looked at is refused as a link is.
+            Err(_) => return Ancestors::Link,
             Ok(meta) if is_link(&meta) => return Ancestors::Link,
             Ok(_) => {}
         }

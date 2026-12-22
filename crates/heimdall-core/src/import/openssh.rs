@@ -81,8 +81,8 @@ const ALIAS_TOKEN: char = 'h';
 const NO_PROXY: &str = "none";
 /// What some editors write in front of a file: not a character of its first line.
 const BYTE_ORDER_MARK: char = '\u{feff}';
-/// The values of `CanonicalizeHostname` that turn it on.
-const CANONICALIZE_ON: [&str; 2] = ["yes", "always"];
+/// The one value of `CanonicalizeHostname` that leaves names as typed.
+const CANONICALIZE_OFF: &str = "no";
 /// What follows a key's name in the certificate that is found beside it.
 const CERTIFICATE_SUFFIX: &str = "-cert.pub";
 /// What starts a jump host written as a URI.
@@ -312,10 +312,10 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
         sections: Vec::new(),
         seen: HashMap::new(),
         current: Some(Section::everywhere()),
-        in_match: false,
-        match_scope: None,
+        skipping: None,
         hidden: Vec::new(),
-        canonical: false,
+        resolved_again: false,
+        over: false,
     };
     let mut lines = 0;
     let mut too_long = false;
@@ -326,13 +326,12 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
             Item::ScopeEnd => {
                 reader.close();
                 reader.current = Some(Section::everywhere());
-                reader.in_match = false;
-                reader.match_scope = None;
+                reader.skipping = None;
             }
             Item::Diagnostic(diagnostic) => {
                 // A file not followed may hold any route.
                 if matches!(diagnostic.code, Code::IncludeRefused | Code::QuoteNotClosed) {
-                    reader.hide(Scope::Everywhere, true);
+                    reader.hide(Scope::Everywhere);
                 }
                 let key = (diagnostic.file.as_deref().map(Arc::from), diagnostic.line);
                 positions.entry(key).or_insert(position);
@@ -352,21 +351,26 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
                 }
             }
         }
+        // Stopped at once: reading on would keep growing what is past its limit.
+        if reader.over {
+            too_long = true;
+            break;
+        }
     }
     let Reader {
         mut diagnostics,
         mut sections,
         current,
         mut hidden,
-        canonical,
+        resolved_again,
         ..
     } = reader;
     sections.extend(current.filter(|section| !section.patterns.is_empty()));
     if too_long || !limits::within(&sections) || !limits::hidden_within(&hidden) {
         return refused();
     }
-    if canonical {
-        canonical_routes(&sections, &mut hidden);
+    if resolved_again {
+        routes_of_other_names(&sections, &mut hidden);
     }
     let Some(candidates) = candidates(&sections, &hidden, &mut diagnostics) else {
         return refused();
@@ -382,27 +386,22 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
     }
 }
 
-/// With `CanonicalizeHostname`, a name is read again once made longer, so a route of the
-/// file may reach a server none of whose sections gives one. What the first reading set
-/// stays.
-fn canonical_routes(sections: &[Section], hidden: &mut Vec<hidden::Line>) {
-    let command =
-        |proxy: &sections::Proxy| proxy.command.as_ref().is_some_and(|at| is_set(&at.value));
-    let jump = |proxy: &sections::Proxy| proxy.jump.as_ref().is_some_and(|at| is_set(&at.value.0));
-    let any_command = hidden.iter().any(|line| line.command)
-        || sections
-            .iter()
-            .any(|section| command(&section.values.proxy));
-    if any_command
-        || !hidden.is_empty()
-        || sections.iter().any(|section| jump(&section.values.proxy))
-    {
+/// When names are read again (`CanonicalizeHostname`, `Match final` or `canonical`, a
+/// `HostName` in a `Match` block), a route anywhere in the file may reach a server none of
+/// whose sections gives one. What the first reading set stays.
+fn routes_of_other_names(sections: &[Section], hidden: &mut Vec<hidden::Line>) {
+    let route = !hidden.is_empty()
+        || sections.iter().any(|section| {
+            let proxy = &section.values.proxy;
+            proxy.command.as_ref().is_some_and(|at| is_set(&at.value))
+                || proxy.jump.as_ref().is_some_and(|at| is_set(&at.value.0))
+        });
+    if route {
         hidden::add(
             hidden,
             hidden::Line {
                 after: usize::MAX,
                 scope: Scope::Everywhere,
-                command: any_command,
             },
         );
     }
@@ -430,12 +429,21 @@ struct Reader<'a> {
     /// Each alias given a profile, lowercased, with its first spelling.
     seen: HashMap<String, String>,
     current: Option<Section>,
-    /// Whether lines are skipped: a `Match` block, or a `Host` line that could not be read.
-    in_match: bool,
-    /// The servers the `Match` block being skipped can apply to; `None` outside one.
-    match_scope: Option<Scope>,
+    /// The block whose lines are skipped, if one is.
+    skipping: Option<Skip>,
     hidden: Vec<hidden::Line>,
-    canonical: bool,
+    /// The file has names read a second time.
+    resolved_again: bool,
+    /// Past a limit: nothing more is read.
+    over: bool,
+}
+
+/// A block whose lines are not imported.
+enum Skip {
+    /// A `Match` block, with the servers it can apply to.
+    Match(Scope),
+    /// The block of a `Host` line that could not be read: any server's, for all we know.
+    Host,
 }
 
 impl Reader<'_> {
@@ -459,31 +467,44 @@ impl Reader<'_> {
     }
 
     /// Notes something not imported that may hold a route, at this place.
-    fn hide(&mut self, scope: Scope, command: bool) {
+    fn hide(&mut self, scope: Scope) {
         let line = hidden::Line {
             after: self.sections.len(),
             scope,
-            command,
         };
-        hidden::add(&mut self.hidden, line);
+        if hidden::add(&mut self.hidden, line) {
+            self.over |= !limits::hidden_within(&self.hidden);
+        }
     }
 
     /// A `Match` line starts a block that is skipped, and said.
     fn skip_match(&mut self, raw: &str, line: usize) {
         self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
         let arguments = split_keyword(raw.trim()).map_or("", |(_, rest)| rest);
-        self.match_scope = Some(match_scope(arguments));
-        self.in_match = true;
+        self.resolved_again |= reads_again(arguments);
+        self.skipping = Some(Skip::Match(match_scope(arguments)));
     }
 
-    /// A line of a skipped `Match` block: the route it may hold.
+    /// A line of a skipped block: the route it may hold.
     fn skipped(&mut self, keyword: &str, value: &str) {
-        let Some(scope) = self.match_scope.clone() else {
-            return;
+        let (scope, unread_host) = match &self.skipping {
+            Some(Skip::Match(scope)) => (scope, false),
+            Some(Skip::Host) => (&Scope::Everywhere, true),
+            None => return,
         };
-        let route = matches!(keyword, "proxyjump" | "proxycommand") && is_set(value);
-        if route || keyword == "include" {
-            self.hide(scope, keyword != "proxyjump");
+        let route = match keyword {
+            "proxyjump" | "proxycommand" => is_set(value),
+            "include" => true,
+            // It may name a host whose route the file gives.
+            "hostname" => {
+                self.resolved_again |= !unread_host;
+                unread_host
+            }
+            _ => false,
+        };
+        if route && !hidden::says(&self.hidden, scope) {
+            let scope = scope.clone();
+            self.hide(scope);
         }
     }
 
@@ -494,17 +515,13 @@ impl Reader<'_> {
         };
         // Matched whatever its case; named as written.
         let keyword = directive.to_ascii_lowercase();
+        // Anything but `no` turns it on, or may.
         if keyword == "canonicalizehostname" {
-            self.canonical |= CANONICALIZE_ON
-                .iter()
-                .any(|on| value.eq_ignore_ascii_case(on));
+            self.resolved_again |= !value.eq_ignore_ascii_case(CANONICALIZE_OFF);
         }
-        if self.in_match {
+        if self.skipping.is_some() {
             match keyword.as_str() {
-                "host" => {
-                    self.in_match = false;
-                    self.match_scope = None;
-                }
+                "host" => self.skipping = None,
                 "match" => {
                     self.skip_match(raw, line);
                     return;
@@ -521,8 +538,8 @@ impl Reader<'_> {
                 let arguments = split_keyword(raw.trim()).map_or("", |(_, rest)| rest);
                 let Some(words) = split_arguments(arguments) else {
                     self.say(Level::Warning, line, Code::QuoteNotClosed, Some(&directive));
-                    // Its lines are nobody's: skipped as those of a `Match` block.
-                    self.in_match = true;
+                    // Its lines are nobody's.
+                    self.skipping = Some(Skip::Host);
                     return;
                 };
                 self.current = Some(host_section(
@@ -545,7 +562,7 @@ impl Reader<'_> {
                     .as_ref()
                     .is_some_and(|block| !block.patterns.is_empty())
                 {
-                    self.hide(Scope::Section(self.sections.len()), true);
+                    self.hide(Scope::Section(self.sections.len()));
                 }
             }
             _ => match self.current.as_mut() {
@@ -677,24 +694,8 @@ fn apply(
                     Certificate::Dropped
                 });
         }
-        "proxyjump" => {
-            // After a `ProxyCommand none` OpenSSH reads no jump: it connects directly.
-            let closed = section
-                .values
-                .proxy
-                .command
-                .as_ref()
-                .is_some_and(|command| command.value.trim().eq_ignore_ascii_case(NO_PROXY));
-            if !closed {
-                section.values.proxy.jump.get_or_insert(At {
-                    value: (at.value, quoted),
-                    file: at.file,
-                    line,
-                });
-            }
-        }
-        "proxycommand" => {
-            section.values.proxy.command.get_or_insert(at);
+        "proxyjump" | "proxycommand" => {
+            apply_proxy(&mut section.values.proxy, &keyword, at, quoted);
         }
         "dynamicforward" | "remoteforward" | "localforward" => {
             apply_forward(section, &keyword, at, diagnostics);
@@ -705,6 +706,36 @@ fn apply(
             Code::UnknownDirectiveIgnored,
             directive.to_owned(),
         ),
+    }
+}
+
+/// `ProxyJump` or `ProxyCommand` of a section. They share one slot, so a `none` of one read
+/// first keeps the other out: the host is reached directly.
+fn apply_proxy(proxy: &mut sections::Proxy, keyword: &str, mut at: At<String>, quoted: bool) {
+    if keyword == "proxyjump" {
+        let closed = proxy
+            .command
+            .as_ref()
+            .is_some_and(|command| !is_set(&command.value));
+        if !closed {
+            proxy.jump.get_or_insert(At {
+                value: (at.value, quoted),
+                file: at.file,
+                line: at.line,
+            });
+        }
+        return;
+    }
+    // A command in quotes is one, whatever it says.
+    if quoted {
+        at.value = format!("\"{}\"", at.value);
+    }
+    let closed = proxy
+        .jump
+        .as_ref()
+        .is_some_and(|jump| !jump.value.1 && !is_set(&jump.value.0));
+    if !closed {
+        proxy.command.get_or_insert(at);
     }
 }
 
@@ -1182,9 +1213,10 @@ fn expand_tokens(value: &str, alias: &str) -> Option<String> {
     Some(expanded)
 }
 
-/// Whether a `ProxyJump` or `ProxyCommand` value names something: `none` does not.
+/// Whether a `ProxyJump` or `ProxyCommand` value asks for a route: everything but `none`,
+/// a blank one included, which is a route that cannot be read.
 fn is_set(value: &str) -> bool {
-    !value.trim().is_empty() && !value.trim().eq_ignore_ascii_case(NO_PROXY)
+    !value.trim().eq_ignore_ascii_case(NO_PROXY)
 }
 
 /// The way to a server.
@@ -1219,9 +1251,7 @@ struct Written<'a> {
 fn written(proxy: &sections::Proxy) -> Result<Option<Written<'_>>, Diagnostic> {
     let command = proxy.command.as_ref().filter(|at| is_set(&at.value));
     // In quotes, `none` is read by OpenSSH as a host, quotes and all: not as `none`.
-    let names_a_route = |at: &&At<(String, bool)>| {
-        is_set(&at.value.0) || (at.value.1 && !at.value.0.trim().is_empty())
-    };
+    let names_a_route = |at: &&At<(String, bool)>| at.value.1 || is_set(&at.value.0);
     let Some(jump) = proxy.jump.as_ref().filter(names_a_route) else {
         return match command {
             Some(at) => Err(about(
@@ -1439,12 +1469,15 @@ fn strip_comment(line: &str) -> &str {
 /// The keyword of a line and what follows it, untouched; `Keyword value`, `Keyword=value` or
 /// `Keyword = value`, as OpenSSH reads them.
 fn split_keyword(line: &str) -> Option<(&str, &str)> {
-    let end = line.find([' ', '\t', '=']).unwrap_or(line.len());
-    let directive = &line[..end];
+    let (directive, rest) = if let Some(quoted) = line.strip_prefix('"') {
+        quoted.split_once('"')?
+    } else {
+        line.split_at(line.find([' ', '\t', '=', '"']).unwrap_or(line.len()))
+    };
     if directive.is_empty() {
         return None;
     }
-    let rest = line[end..].trim_start();
+    let rest = rest.trim_start();
     Some((directive, rest.strip_prefix('=').unwrap_or(rest).trim()))
 }
 
@@ -1458,6 +1491,16 @@ fn split_directive(line: &str) -> Option<(String, String, bool)> {
         rest
     };
     Some((directive.to_owned(), value.to_owned(), quoted))
+}
+
+/// Whether a `Match` line with these arguments has the file read a second time.
+fn reads_again(arguments: &str) -> bool {
+    split_arguments(arguments).is_some_and(|words| {
+        words.iter().any(|word| {
+            let criterion = word.text.trim_start_matches('!');
+            criterion.eq_ignore_ascii_case("final") || criterion.eq_ignore_ascii_case("canonical")
+        })
+    })
 }
 
 /// The servers the arguments of a `Match` line can apply to: those its `host` and

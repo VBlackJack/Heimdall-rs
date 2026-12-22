@@ -506,17 +506,16 @@ fn every_route_that_cannot_be_imported_is_marked_lost() {
 }
 
 #[test]
-fn proxy_jump_none_leaves_a_later_proxy_command_in_force() {
-    let parsed =
-        read("Host app\n  ProxyJump none\nHost *\n  ProxyJump gw\n  ProxyCommand nc %h %p\n");
-    assert!(host(&parsed, "app").route_lost);
-    assert!(host(&parsed, "app").proxy_jump.is_empty());
-    assert_eq!(said(&parsed, Code::ProxyCommandUnsupported).len(), 1);
-    assert!(said(&parsed, Code::ProxyJumpWithProxyCommand).is_empty());
-    // And the later jump is not taken: `none` came first.
-    let alone = read("Host app\n  ProxyJump none\nHost *\n  ProxyJump gw\n");
-    assert!(!host(&alone, "app").route_lost);
-    assert!(host(&alone, "app").proxy_jump.is_empty());
+fn proxy_jump_none_read_first_keeps_a_later_proxy_command_out() {
+    for config in [
+        "Host app\n  ProxyJump none\nHost *\n  ProxyCommand nc %h %p\n",
+        "Host app\n  ProxyJump none\n  ProxyCommand nc %h %p\n",
+        "Host app\n  ProxyJump gw\nHost gw\n  ProxyJump none\n  ProxyCommand nc\n",
+    ] {
+        let parsed = read(config);
+        assert!(!host(&parsed, "app").route_lost, "{config}");
+        assert!(said(&parsed, Code::ProxyCommandUnsupported).is_empty());
+    }
 }
 
 #[test]
@@ -708,7 +707,7 @@ fn a_route_in_a_match_block_marks_the_hosts_it_may_reach() {
         ),
         (
             "Host app\n  ProxyJump none\nMatch all\n  ProxyCommand nc\n",
-            true,
+            false,
         ),
         (
             "Match all\n  ProxyJump gw\nHost app\n  ProxyCommand none\n",
@@ -845,4 +844,52 @@ fn a_listener_address_is_said_when_it_is_not_the_one_kept() {
     assert_eq!(host(&parsed, "app").local_forwards.len(), 1);
     let kept = read("Host app\n  RemoteForward localhost:9000 5432\n");
     assert!(said(&kept, Code::RemoteForwardBindAddressIgnored).is_empty());
+}
+
+#[test]
+fn names_read_again_mark_the_hosts_without_a_route() {
+    for first in [
+        "Match host app\n  HostName app.corp\n",
+        "CanonicalizeHostname true\n",
+        "Match final all\n  User x\n",
+        "Match !canonical\n  User x\n",
+    ] {
+        let config = format!("{first}Host app\nHost *.corp\n  ProxyJump gw\n");
+        assert!(host(&read(&config), "app").route_hidden, "{config}");
+        let without = read(&format!("{first}Host app\n"));
+        assert!(!host(&without, "app").route_hidden, "{first}");
+    }
+    let off = read("CanonicalizeHostname NO\nHost app\nHost *.corp\n  ProxyJump gw\n");
+    assert!(!host(&off, "app").route_hidden);
+}
+
+#[test]
+fn the_block_of_an_unread_host_line_may_route_any_host() {
+    for line in ["ProxyJump gw", "ProxyCommand nc", "Include x", "HostName h"] {
+        let config = format!("Host app\nHost \"b\n  {line}\n");
+        assert!(host(&read(&config), "app").route_hidden, "{line}");
+    }
+    let harmless = read("Host app\nHost \"b\n  User x\n");
+    assert!(!host(&harmless, "app").route_hidden);
+}
+
+#[test]
+fn a_blank_route_is_lost_and_a_quoted_keyword_or_none_command_is_read() {
+    for line in [
+        "ProxyJump",
+        "ProxyCommand # nothing",
+        "ProxyCommand \"none\"",
+    ] {
+        let parsed = read(&format!("Host app\n  {line}\n"));
+        assert!(host(&parsed, "app").route_lost, "{line}");
+    }
+    for line in ["\"ProxyJump\" gw", "ProxyJump\"gw\""] {
+        let parsed = read(&format!("Host app\n  {line}\n"));
+        assert!(
+            !host(&parsed, "app").proxy_jump.is_empty() || host(&parsed, "app").route_lost,
+            "{line}"
+        );
+    }
+    let quoted = read("Host app\n  \"ProxyJump\" gw\n");
+    assert_eq!(route(&quoted, "app"), ["gw"]);
 }
