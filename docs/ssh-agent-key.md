@@ -26,6 +26,8 @@ agent, and no other one.
 
 **For a gateway:** open the gateway dialog and pick a key in **SSH Agent Key**.
 
+- The form says: "This is the only agent key offered to the server. If it is not loaded in
+  the agent, the connection is refused."
 - **Any key (default)** removes the limit.
 - **Refresh** asks the agents again, for example after you loaded a key.
 - A certificate held by an agent is listed as the key it certifies. A key held twice, or by
@@ -41,6 +43,12 @@ made in the gateway dialog. A gateway's choice applies to what goes through it: 
 and also RDP sessions, tunnels and tools routed through it.
 
 In the gateway dialog, the route test uses the key picked there, even before you save.
+
+## Open tabs keep the limit
+
+- If you delete a session while its tab is open, the tab still uses only the chosen key when
+  it connects again, as long as Heimdall runs.
+- **Connect as...**, choosing SSH, keeps the chosen key of the session.
 
 ## The order of sign-in
 
@@ -75,15 +83,16 @@ the same message.
 
 ## When the key is refused
 
-If the server refuses the chosen key, or the agent does not sign with it, Heimdall goes on
-with the other methods of step 3.
+If the server refuses the chosen key, the agent does not sign with it, or the server does not
+accept keys at all, Heimdall goes on with the other methods of step 3.
 
 - If none succeeds, the sign-in fails.
 - If one succeeds, an SSH terminal tab or a Files (SFTP) tab tells you in the status bar:
-  **Signed in without the chosen SSH agent key**, and why. For a gateway, the message starts
-  with **At the gateway** and its name.
-- This notice is not shown when the gateway is used for something else, such as an RDP
-  session, a tunnel or a network tool.
+  **Signed in without the chosen SSH agent key**, and why: "the server refused it", "the
+  agent did not sign with it" or "this server does not accept keys". For a gateway, the
+  message starts with **At the gateway** and its name.
+- There is no notice for a gateway used by a tunnel, an RDP session, a WinRM session or an
+  external program.
 
 ## Agent forwarding
 
@@ -96,6 +105,11 @@ A profile with a chosen key is **not opened in PuTTY** (external mode): Heimdall
 guarantee that PuTTY offers only that key. Open it in a tab, or clear the choice. This is
 about the profile's own choice, not a gateway's.
 
+## External tools
+
+A program you set up as an external tool starts as you configured it: the limit does not
+apply to it.
+
 ## Copies and imports
 
 - **Duplicating** a session copies its choice.
@@ -104,3 +118,6 @@ about the profile's own choice, not a gateway's.
   again.
 - Importing the C# Heimdall data again **clears** the choice of the profiles it updates.
   Importing a MobaXterm file again keeps it.
+- When an import writes over a limited session, for example with **Replace**, and the limit
+  is gone, the report says so: "1 session is no longer limited to one agent key." (with the
+  number of sessions).

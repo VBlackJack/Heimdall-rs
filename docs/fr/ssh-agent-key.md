@@ -27,6 +27,8 @@ propose alors cette clé de l'agent, et aucune autre.
 **Pour une passerelle :** ouvrez la boîte de dialogue de la passerelle et choisissez une clé
 dans **Clé d'agent SSH**.
 
+- Le formulaire dit : "C'est la seule clé d'agent proposée au serveur. Si elle n'est pas
+  chargée dans l'agent, la connexion est refusée."
 - **N'importe quelle clé (par défaut)** retire la limite.
 - **Actualiser** interroge de nouveau les agents, par exemple après le chargement d'une clé.
 - Un certificat détenu par un agent est listé comme la clé qu'il certifie. Une clé détenue
@@ -44,6 +46,13 @@ l'empruntent.
 
 Dans la boîte de dialogue de la passerelle, le test de route utilise la clé qui y est choisie,
 même avant l'enregistrement.
+
+## Les onglets ouverts gardent la limite
+
+- Si vous supprimez une session alors que son onglet est ouvert, l'onglet n'utilise toujours
+  que la clé choisie quand il se reconnecte, tant que Heimdall tourne.
+- **Se connecter avec un autre protocole...**, en choisissant SSH, garde la clé choisie de
+  la session.
 
 ## L'ordre de connexion
 
@@ -81,15 +90,16 @@ le même message.
 
 ## Quand la clé est refusée
 
-Si le serveur refuse la clé choisie, ou si l'agent ne signe pas avec elle, Heimdall continue
-avec les autres méthodes de l'étape 3.
+Si le serveur refuse la clé choisie, si l'agent ne signe pas avec elle, ou si le serveur
+n'accepte pas les clés, Heimdall continue avec les autres méthodes de l'étape 3.
 
 - Si aucune ne réussit, la connexion échoue.
 - Si l'une réussit, un onglet de terminal SSH ou un onglet Fichiers (SFTP) vous le dit dans la
-  barre d'état : **Connexion ouverte sans la clé d'agent SSH choisie**, et pourquoi. Pour une
-  passerelle, le message commence par **Sur la passerelle** et son nom.
-- Cet avis n'est pas affiché quand la passerelle sert à autre chose, comme une session RDP,
-  un tunnel ou un outil réseau.
+  barre d'état : **Connexion ouverte sans la clé d'agent SSH choisie**, et pourquoi : "le
+  serveur l'a refusée", "l'agent n'a pas signé avec elle" ou "ce serveur n'accepte pas les
+  clés". Pour une passerelle, le message commence par **Sur la passerelle** et son nom.
+- Il n'y a pas d'avis pour une passerelle utilisée par un tunnel, une session RDP, une
+  session WinRM ou un programme externe.
 
 ## Transfert d'agent
 
@@ -103,6 +113,11 @@ Un profil avec une clé choisie n'est **pas ouvert dans PuTTY** (mode externe) :
 peut pas garantir que PuTTY ne propose que cette clé. Ouvrez-le dans un onglet, ou retirez le
 choix. Cela concerne le choix propre du profil, pas celui d'une passerelle.
 
+## Outils externes
+
+Un programme que vous avez configuré comme outil externe démarre tel que configuré : la
+limite ne s'applique pas à lui.
+
 ## Copies et imports
 
 - **Dupliquer** une session copie son choix.
@@ -111,3 +126,6 @@ choix. Cela concerne le choix propre du profil, pas celui d'une passerelle.
   choisissez-la de nouveau.
 - Importer de nouveau les données du Heimdall C# **efface** le choix des profils mis à jour.
   Importer de nouveau un fichier MobaXterm le conserve.
+- Quand un import écrit par-dessus une session limitée, par exemple avec **Remplacer**, et
+  que la limite disparaît, le rapport le dit : "1 session n'est plus limitée à une seule clé
+  d'agent." (avec le nombre de sessions).
