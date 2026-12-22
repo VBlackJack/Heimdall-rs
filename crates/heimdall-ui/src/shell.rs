@@ -6879,6 +6879,7 @@ impl Shell {
         let tunnels = self.app.live_tunnels();
         crate::status_bar::view(
             self.status_line(targets),
+            self.app.notice().is_some(),
             row(self.share_controls())
                 .push(self.tunnels_toggle())
                 .push(self.broadcast_controls(targets))
