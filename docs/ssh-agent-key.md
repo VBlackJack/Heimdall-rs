@@ -46,9 +46,10 @@ In the gateway dialog, the route test uses the key picked there, even before you
 
 ## Open tabs keep the limit
 
-- If you delete a session while its tab is open, the tab still uses only the chosen key when
-  it connects again, as long as Heimdall runs.
-- **Connect as...**, choosing SSH, keeps the chosen key of the session.
+- If you delete a session while its tab is open, the tab still uses only the key saved last
+  for that session when it connects again, as long as Heimdall runs.
+- **Connect as...**, choosing SSH, keeps the chosen key of the session. Saving such a tab as
+  a profile keeps it too.
 
 ## The order of sign-in
 
@@ -61,6 +62,9 @@ With a chosen key, Heimdall tries, in this order:
 
 **A key file is still tried first.** If the server accepts it, the chosen key is not used and
 nothing is said. To sign in with the agent key only, leave the key file empty.
+
+Some servers ask for a first factor and accept keys only after it. The chosen key is then
+offered after that first factor, and before a password.
 
 No other key of the agent is offered.
 
@@ -84,7 +88,8 @@ the same message.
 ## When the key is refused
 
 If the server refuses the chosen key, the agent does not sign with it, or the server does not
-accept keys at all, Heimdall goes on with the other methods of step 3.
+accept keys, or stops accepting them before the chosen one is offered, Heimdall goes on with
+the other methods of step 3.
 
 - If none succeeds, the sign-in fails.
 - If one succeeds, an SSH terminal tab or a Files (SFTP) tab tells you in the status bar:

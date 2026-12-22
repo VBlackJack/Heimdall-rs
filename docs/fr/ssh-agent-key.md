@@ -50,9 +50,10 @@ même avant l'enregistrement.
 ## Les onglets ouverts gardent la limite
 
 - Si vous supprimez une session alors que son onglet est ouvert, l'onglet n'utilise toujours
-  que la clé choisie quand il se reconnecte, tant que Heimdall tourne.
+  que la clé enregistrée en dernier pour cette session quand il se reconnecte, tant que
+  Heimdall tourne.
 - **Se connecter avec un autre protocole...**, en choisissant SSH, garde la clé choisie de
-  la session.
+  la session. Enregistrer un tel onglet comme profil la garde aussi.
 
 ## L'ordre de connexion
 
@@ -67,6 +68,9 @@ Avec une clé choisie, Heimdall essaie, dans cet ordre :
 **Un fichier de clé est toujours essayé en premier.** Si le serveur l'accepte, la clé choisie
 ne sert pas et rien n'est dit. Pour vous connecter avec la seule clé d'agent, laissez le
 fichier de clé vide.
+
+Certains serveurs demandent un premier facteur et n'acceptent les clés qu'ensuite. La clé
+choisie est alors proposée après ce premier facteur, et avant un mot de passe.
 
 Aucune autre clé de l'agent n'est proposée.
 
@@ -91,7 +95,8 @@ le même message.
 ## Quand la clé est refusée
 
 Si le serveur refuse la clé choisie, si l'agent ne signe pas avec elle, ou si le serveur
-n'accepte pas les clés, Heimdall continue avec les autres méthodes de l'étape 3.
+n'accepte pas les clés, ou cesse de les accepter avant que la clé choisie soit proposée,
+Heimdall continue avec les autres méthodes de l'étape 3.
 
 - Si aucune ne réussit, la connexion échoue.
 - Si l'une réussit, un onglet de terminal SSH ou un onglet Fichiers (SFTP) vous le dit dans la
