@@ -463,6 +463,36 @@ fn read(path: &Path) -> Result<Vec<u8>, VaultError> {
 mod tests {
     use super::{KdfParams, Vault, VaultError};
 
+    /// Sets the secret `name` of `vault`.
+    fn put(vault: &mut Vault, name: &str, value: &[u8]) {
+        vault.set(name, value.to_vec());
+    }
+
+    /// The secret `name` of `vault`, read back.
+    fn value(vault: &Vault, name: &str) -> Option<Vec<u8>> {
+        vault.get(name).map(<[u8]>::to_vec)
+    }
+
+    #[test]
+    fn a_reload_reads_every_value_the_other_copy_saved() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vault.svlt");
+        let mut held = Vault::create(&path, b"pw").expect("held");
+        put(&mut held, "old", b"1");
+        held.save().expect("saved");
+        let mut other = Vault::open(&path, b"pw").expect("other");
+        put(&mut other, "new", b"2");
+        other.save().expect("saved");
+        held.reload().expect("reloaded");
+        let both = |vault: &Vault| {
+            assert_eq!(value(vault, "old"), Some(b"1".to_vec()));
+            assert_eq!(value(vault, "new"), Some(b"2".to_vec()));
+        };
+        both(&held);
+        held.save().expect("saved");
+        both(&Vault::open(&path, b"pw").expect("reopened"));
+    }
+
     #[test]
     fn reload_over_another_vaults_file_is_refused_and_changes_nothing() {
         let dir = tempfile::tempdir().expect("dir");
