@@ -522,6 +522,11 @@ ui-dialog-import-actions = { $imported ->
     [one] { $skipped } omitido
    *[other] { $skipped } omitidos
 }.
+ui-dialog-import-agent-key-unlimited =
+    { $count ->
+        [one] { $count } sesión ya no está limitada a una sola clave de agente.
+       *[other] { $count } sesiones ya no están limitadas a una sola clave de agente.
+    }
 ui-dialog-import-gateways = Pasarelas SSH: { $created ->
     [one] { $created } creada
    *[other] { $created } creadas
@@ -4322,6 +4327,7 @@ ui-status-putty-forward = PuTTY no se abrió, no se pudo abrir ningún puerto lo
 ui-status-putty-chosen-agent-key = No se abrió PuTTY: esta sesión usa una sola clave de agente elegida, y Heimdall no puede garantizar que PuTTY ofrezca solo esa. Ábrala en una pestaña o quite la clave elegida.
 ui-status-agent-key-refused = Sesión abierta sin la clave de agente SSH elegida: el servidor la rechazó y se usó otro método.
 ui-status-agent-key-not-signed = Sesión abierta sin la clave de agente SSH elegida: el agente no firmó con ella y se usó otro método.
+ui-status-agent-key-not-accepted = Sesión abierta sin la clave de agente SSH elegida: este servidor no acepta claves y se usó otro método.
 ui-status-agent-key-at-gateway = En la pasarela { $name }: { $reason }
 ui-status-putty-not-found = No se encontró PuTTY. Establece la ruta en Ajustes o instala PuTTY en una carpeta del PATH.
 ui-status-putty-not-started = PuTTY no se inició: { $reason }
@@ -7210,5 +7216,5 @@ ui-agent-key-item = { $comment } - { $kind } - { $fingerprint }
 ui-agent-key-no-comment = (sin comentario)
 ui-agent-key-not-loaded = No cargada actualmente: { $fingerprint }
 ui-agent-key-refresh = Actualizar
-ui-agent-key-hint = Solo se ofrece esta clave al servidor. Si no está cargada en el agente, se rechaza la conexión.
+ui-agent-key-hint = Es la única clave de agente que se ofrece al servidor. Si no está cargada en el agente, se rechaza la conexión.
 ui-agent-key-forwarding-warning = El reenvío de agente está activado: el host remoto aún puede usar todas las claves del agente, no solo la elegida.

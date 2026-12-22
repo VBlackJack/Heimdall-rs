@@ -83,6 +83,8 @@ pub enum ChosenKeyFailure {
     Refused,
     /// The agent did not sign with it: nothing reached the server's check.
     NotSigned,
+    /// The server does not accept keys at all.
+    NotAccepted,
 }
 
 /// A hop whose chosen agent key was passed over for another sign-in method.

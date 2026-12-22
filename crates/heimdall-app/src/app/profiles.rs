@@ -524,6 +524,8 @@ impl App {
 
     /// Deletes a profile. Its open tabs keep their own copy and stay as they are.
     pub(super) fn delete_profile(&mut self, id: &ProfileId) {
+        // A tab still open follows the key saved last.
+        self.keep_agent_key(id);
         match self.store.apply(|store| store.remove(id)) {
             Ok(_) => self.forget_password(id),
             Err(error) => {

@@ -5474,7 +5474,7 @@ impl Shell {
             effect @ (Effect::TestReachability { .. }
             | Effect::WakeOnLan(_)
             | Effect::TestAddress { .. }
-            | Effect::SurveyAgents(_)
+            | Effect::SurveyAgents(..)
             | Effect::InspectCertificate { .. }) => probe_task(effect),
             Effect::ListShareAddresses => Task::perform(
                 async {
@@ -11653,6 +11653,9 @@ fn import_report_titled<'a>(
     ok: iced::widget::Button<'a, Message>,
 ) -> Element<'a, Message> {
     let mut content = import_counts(summary);
+    if let Some(line) = crate::file_import_view::unlimited_line(summary.unlimited) {
+        content = content.push(text(line).style(styles::warning_text));
+    }
     // The file's gateways on a line of their own, as the C# summary says them, then what to
     // do about the references none resolves (`ProfileImportService.cs:446-476`).
     let gateways = summary.gateways;
@@ -12404,11 +12407,12 @@ fn note_labels() -> heimdall_app::notes::NoteLabels {
 fn probe_task(effect: Effect) -> Task<Message> {
     match effect {
         // Asked once: the keys first, then the agents, which ends the question.
-        Effect::SurveyAgents(source) => {
+        Effect::SurveyAgents(source, generation) => {
             Task::future(async move { heimdall_ssh::probe_agents(&source).await }).then(
-                |(found, keys)| {
-                    Task::done(Message::App(AppMessage::AgentKeysListed(keys)))
-                        .chain(Task::done(Message::App(AppMessage::AgentsSurveyed(found))))
+                move |(found, keys)| {
+                    Task::done(Message::App(AppMessage::AgentKeysListed(generation, keys))).chain(
+                        Task::done(Message::App(AppMessage::AgentsSurveyed(generation, found))),
+                    )
                 },
             )
         }

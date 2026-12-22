@@ -65,13 +65,14 @@ impl App {
             Message::RefreshAgents if self.agent_chip != AgentChip::Surveying => {
                 self.survey_agents()
             }
-            Message::AgentsSurveyed(found) => {
-                self.agent_surveys_pending = self.agent_surveys_pending.saturating_sub(1);
-                self.agent_chip = AgentChip::Found(found);
+            Message::AgentsSurveyed(generation, found) => {
+                if generation == self.agent_survey_generation {
+                    self.agent_chip = AgentChip::Found(found);
+                }
                 Vec::new()
             }
-            Message::AgentKeysListed(keys) => {
-                self.agent_keys_listed(keys);
+            Message::AgentKeysListed(generation, keys) => {
+                self.agent_keys_listed(generation, keys);
                 Vec::new()
             }
             _ => Vec::new(),
@@ -90,21 +91,38 @@ impl App {
         &self.agent_keys
     }
 
-    /// What the agents were asked is no longer so.
+    /// The number of the survey now awaited.
+    #[must_use]
+    pub fn agent_generation(&self) -> u64 {
+        self.agent_survey_generation
+    }
+
+    /// Asks the agents anew for a form opened by another message than the form's own.
+    pub(super) fn agent_form_opened(&mut self) -> Vec<Effect> {
+        self.forget_agents();
+        if self.agent_key_list_shown() {
+            self.survey_agents()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// What the agents were asked is no longer so, nor what they have yet to answer.
     pub(super) fn forget_agents(&mut self) {
+        self.agent_survey_generation += 1;
         self.agent_chip = AgentChip::Unknown;
         self.agent_keys.clear();
     }
 
     /// Takes the keys a survey brought, which comes before its [`Message::AgentsSurveyed`].
     /// Dropped when the form that asked is closed, or when another survey was started since,
-    /// whose answer is the one to show.
-    fn agent_keys_listed(&mut self, keys: Vec<AgentKey>) {
+    /// whose answer is the one to show, whichever comes first.
+    fn agent_keys_listed(&mut self, generation: u64, keys: Vec<AgentKey>) {
         let form_open = matches!(
             self.dialog,
             Some(Dialog::EditProfile { .. } | Dialog::EditGateway { .. })
         );
-        if !form_open || self.agent_surveys_pending > 1 {
+        if !form_open || generation != self.agent_survey_generation {
             return;
         }
         self.agent_keys = keys
@@ -118,8 +136,11 @@ impl App {
 
     fn survey_agents(&mut self) -> Vec<Effect> {
         self.agent_chip = AgentChip::Surveying;
-        self.agent_surveys_pending = self.agent_surveys_pending.saturating_add(1);
-        vec![Effect::SurveyAgents(self.ssh_options().agent)]
+        self.agent_survey_generation += 1;
+        vec![Effect::SurveyAgents(
+            self.ssh_options().agent,
+            self.agent_survey_generation,
+        )]
     }
 
     /// Whether the open form signs in with SSH, which an agent can serve: the gateway
