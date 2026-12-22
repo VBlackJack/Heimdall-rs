@@ -122,7 +122,8 @@ clé, et aucune règle de confiance ne peut être supprimée.
 | Message | Que faire |
 | --- | --- |
 | ... lignes @revoked de ... n'ont pas pu être lues et ne sont pas appliquées ... | Corrigez les lignes nommées (les cinq premières le sont). Ce qu'elles révoquent n'est pas refusé d'ici là. |
-| ... existe mais ne peut pas être lu ... | Vérifiez le fichier : droits, que c'est bien un fichier, sa taille (50 Mio au plus) et son encodage. Dit aussi quand Heimdall ne connaît pas votre dossier personnel. |
+| ... existe mais ne peut pas être lu ... | Vérifiez le fichier : droits, que c'est bien un fichier, sa taille (50 Mio au plus) et son encodage. |
+| Le dossier personnel est inconnu : ~/.ssh/known_hosts n'a pas été lu à ce démarrage ... | Heimdall n'a pas trouvé votre dossier personnel et n'a donc pas cherché le fichier : une révocation ajoutée depuis sa dernière lecture n'est pas refusée. Vérifiez que votre compte a son profil utilisateur (Windows) ou son dossier personnel (Linux), puis redémarrez Heimdall. |
 | Les révocations de votre known_hosts OpenSSH sont respectées durant cette session, mais n'ont pas pu être enregistrées | Vérifiez que le fichier des règles et son dossier sont accessibles en écriture. |
 | Les révocations de votre known_hosts OpenSSH n'ont pas pu être appliquées ... | Redémarrez Heimdall. Tant que cela échoue, ne comptez pas sur ces révocations. |
 | Le fichier des règles de confiance est inutilisable : aucune connexion SSH n'est établie tant qu'il n'est pas réparé | Voir [Réparer le fichier](#réparer-le-fichier). |
