@@ -20,6 +20,7 @@
 
 mod common;
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use heimdall_app::{App, AppConfig, SystemCredentials};
@@ -55,6 +56,8 @@ const SLACK: f32 = 0.5;
 const NAME: &str = "jump@bastion.lab.example";
 const ADDRESS: &str = "bastion.lab.example:22";
 const SESSION: &str = "SSH  web";
+/// The gateway a child refers to, which is not configured.
+const GONE: &str = "gone";
 
 /// An application with one gateway and one session going through it.
 fn shell(dir: &Path) -> Shell {
@@ -175,6 +178,60 @@ fn check_gateway_card(shell: &Shell, language: Language, size: Size) {
     }
 }
 
+/// An application with one gateway, named `name`, reached through one that is not configured.
+fn orphan_shell(dir: &Path, name: &str) -> Shell {
+    let profiles_file = dir.join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge_gateways([SshGateway {
+        certificate_path: None,
+        id: ProfileId::new("child"),
+        name: name.to_owned(),
+        host: "child.lab.example".to_owned(),
+        port: 22,
+        username: None,
+        key_path: None,
+        parent: Some(ProfileId::new(GONE)),
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
+    store.save().expect("save");
+    let mut shell = Shell::with_app(App::new(AppConfig {
+        profiles_file,
+        known_hosts: dir.join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.to_owned(),
+        system_credentials: SystemCredentials::memory(),
+    }));
+    let _ = shell.update(Message::ShowSettings);
+    let _ = shell.update(Message::SettingsSection(SettingsSection::Gateways));
+    shell
+}
+
+/// The button of a child gateway, in the card of the gateway it misses, keeps its word whole
+/// beside a long name, inside the card.
+fn check_missing_card(shell: &Shell, name: &str, language: Language) {
+    let label = LOADER.get("ui-gateways-edit");
+    let header = LOADER.get_args("ui-gateways-missing-header", HashMap::from([("id", GONE)]));
+    let child = LOADER.get_args("ui-gateways-child", HashMap::from([("name", name)]));
+    // The last button of that word: the missing gateway's card is under every other.
+    let natural = common::last_bounds(&mut simulator(shell, ROOMY), &label).width;
+    let mut ui = simulator(shell, SMALLEST);
+    let text = common::last_bounds(&mut ui, &label);
+    assert!(
+        text.width >= natural - 0.5 && text.height <= LINE + 0.5,
+        "{language:?} {label}: whole on one line, {text:?} for {natural}"
+    );
+    let header = common::last_bounds(&mut ui, &header);
+    let child = common::last_bounds(&mut ui, &child);
+    let card = around(&mut ui, &[header, child]);
+    let button = around(&mut ui, &[text]);
+    assert!(
+        right(button) <= right(card) + SLACK && right(card) <= SMALLEST.width,
+        "{language:?}: {button:?} in {card:?}, inside the window"
+    );
+}
+
 /// Quick Connect's words keep to one line in a button of its height, inside the window.
 fn check_quick_connect(shell: &Shell, language: Language, size: Size) {
     let label = LOADER.get("ui-nav-quick-connect");
@@ -211,8 +268,12 @@ fn the_gateway_buttons_and_quick_connect_are_not_cut_in_the_smallest_window() {
     let mut shell = shell(dir.path());
     let _ = shell.update(Message::ShowSettings);
     let _ = shell.update(Message::SettingsSection(SettingsSection::Gateways));
+    let long = "relay.lab.example-".repeat(8);
+    let folder = tempfile::tempdir().expect("dir");
+    let orphan = orphan_shell(folder.path(), &long);
     for language in [Language::French, Language::English, Language::Spanish] {
         heimdall_ui::i18n::apply(Some(language));
+        check_missing_card(&orphan, &long, language);
         for size in [SMALLEST, ROOMY] {
             check_gateway_card(&shell, language, size);
             check_quick_connect(&shell, language, size);
