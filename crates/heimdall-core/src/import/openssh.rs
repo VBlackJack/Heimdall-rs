@@ -251,7 +251,7 @@ pub struct Candidate {
     /// The file gives a route that is not imported: connecting would be direct, so the
     /// server is not chosen for the user.
     pub route_lost: bool,
-    /// It has no route of its own, and lines that are not imported may give it one.
+    /// Lines that are not imported may give it a route, or change the one it has.
     pub route_hidden: bool,
     /// The SOCKS port of its first `DynamicForward`.
     pub dynamic_forward: Option<u16>,

@@ -53,9 +53,9 @@ work can be followed. It is not usable yet and no official release is published.
   the names on `Host` and `Include` lines are split and unquoted as OpenSSH splits them, a
   jump host written `ssh://[user@]host[:port]` or in brackets is read, and an `Include` with
   `%` or `${...}` is reported instead of being silently missed.
-- OpenSSH config import: a host with no route of its own is also listed unticked when a route
-  may be hidden from the import (a `Match` block, an `Include` not followed,
-  `CanonicalizeHostname`), marked **A route may be missing: would connect directly**.
+- OpenSSH config import: a host is also listed unticked when part of its route may be hidden
+  from the import (a `Match` block, an `Include` not followed, `CanonicalizeHostname`),
+  marked **Route may be incomplete: check your file**.
 - OpenSSH config import: the `CertificateFile` of a jump host, not given to its gateway, is
   reported, `LocalForward *:port` is accepted on loopback, and a dropped `RemoteForward` bind address or an unexpanded token in
   `IdentityFile` is reported.

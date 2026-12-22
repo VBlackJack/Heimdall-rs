@@ -64,8 +64,8 @@ pub struct SessionsRow {
     pub chosen: bool,
 }
 
-/// Whether importing it as it reads may connect directly where the file means a route: the
-/// route is lost, or may be in lines that are not imported.
+/// Whether importing it as it reads may not take the route the file means: the route is
+/// lost, or lines that are not imported may change it.
 fn in_doubt(assessment: &Assessment) -> bool {
     assessment.candidate.route_lost || assessment.candidate.route_hidden
 }
@@ -77,8 +77,7 @@ impl SessionsRow {
         self.assessment.status != Status::Invalid
     }
 
-    /// Whether "Import all" chooses it: not one that would connect directly while the file
-    /// gives a route.
+    /// Whether "Import all" chooses it: not one whose route is in doubt.
     #[must_use]
     pub fn chosen_with_all(&self) -> bool {
         self.choosable() && !in_doubt(&self.assessment)
