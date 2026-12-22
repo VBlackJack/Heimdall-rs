@@ -28,6 +28,37 @@ work can be followed. It is not usable yet and no official release is published.
   The profile form and the gateway dialog edit the path and show a chip saying what the
   certificate is worth; a certificate about to expire or not offered is told after a
   connection, and with the principals it does not name after a refused sign-in.
+- OpenSSH config import: `LocalForward`, `DynamicForward` and `RemoteForward` of a `Host` block
+  are carried onto the imported profile, as the C# importer does (every valid `-L`, duplicates once, the
+  first `-D` and the first `-R` to a loopback port); what cannot be kept is reported with its
+  line, and an imported remote forward still asks for consent at its first connection.
+- OpenSSH config import: each host gets every section that applies to it, as OpenSSH reads the
+  file: its own block, the `Host` lines whose patterns match it (`*`, `?`, `!`, with their
+  case), `Host *` and the lines before the first `Host`, the first value of each setting kept,
+  `LocalForward` added up. `User`, `Port`, `IdentityFile`, `ProxyJump` and the forwards of
+  `Host *` or a wildcard block are no longer lost, and jump hosts are read the same way. A
+  host whose jump host has a `HostName` that cannot be expanded is left out rather than
+  imported to be dialled directly. The own `ProxyJump` of the first jump host is chained
+  before it, as OpenSSH opens it, up to the five gateways a chain takes. A `LocalForward`
+  bind address that is not loopback is reported: Heimdall listens on loopback only.
+- OpenSSH config import: a host whose route cannot be imported (`ProxyCommand`, a `ProxyJump`
+  with a token or bad syntax, a cycle, more than five gateways, or one of these on the first
+  jump host) is listed unticked,
+  marked **Route not imported: would connect directly**, and **Import all** leaves it. The C#
+  ticks it.
+- OpenSSH config import: a `LocalForward` or `DynamicForward` of a `Host *` or wildcard block is
+  said once with the number of hosts that will listen, and a file with an excessive number of
+  hosts, patterns, forwards or chained jumps is refused.
+- OpenSSH config import: a byte order mark no longer spreads the first block to every host,
+  the names on `Host` and `Include` lines are split and unquoted as OpenSSH splits them, a
+  jump host written `ssh://[user@]host[:port]` or in brackets is read, and an `Include` with
+  `%` or `${...}` is reported instead of being silently missed.
+- OpenSSH config import: a host is also listed unticked when part of its route may be hidden
+  from the import (a `Match` block, an `Include` not followed, `CanonicalizeHostname`),
+  marked **Route may be incomplete: check your file**.
+- OpenSSH config import: the `CertificateFile` of a jump host, not given to its gateway, is
+  reported, `LocalForward *:port` is accepted on loopback, and a dropped `RemoteForward` bind address or an unexpanded token in
+  `IdentityFile` is reported.
 - SSH security keys (FIDO/U2F): a key held on a security key signs in through an SSH agent,
   with a fourth agent key offered when the first security key lies beyond the third. An agent
   that does not sign ends the attempt with a message after 60 s for a security key's touch (the
@@ -112,6 +143,13 @@ work can be followed. It is not usable yet and no official release is published.
   reachability; split panes, floating windows, tab drag; macros with expect steps; scheduled
   connections; session logs and transcripts; screenshot; quick connect (Ctrl+K); HTTP file
   share.
+- Session tree: the menu of its empty area offers "Sort top-level folders A to Z" where a
+  folder at the top was placed by hand; sessions and deeper levels are left alone, and Undo
+  puts the order back.
+- Tab strip: the tab list button is 32 wide and as high as the tabs, as the C#'s; the button
+  showing the sidebar takes the same size beside them, by choice.
+- Session tree: a folder sorted, or moved up or down, takes the tree's cursor and is scrolled
+  into view, as the C#.
 - Appearance: 17 themes with accent colours, terminal colour schemes and font choice, high
   contrast, reduced motion.
 - Localisation: English, French and Spanish, every string a Fluent key.

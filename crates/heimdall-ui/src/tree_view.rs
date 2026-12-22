@@ -80,8 +80,11 @@ pub enum TreeMenu {
     ConnectWith(ProfileId),
     /// How a profile opens in a split of the tab shown, as the C# "Open in split".
     OpenInSplit(ProfileId),
-    /// The menu of the tree's empty area and of the "+" button.
+    /// The menu of the "+" button.
     Add,
+    /// The menu of the tree's empty area: the "+" button's, then "Sort top-level folders A
+    /// to Z".
+    TreeArea,
     /// The "..." button's menu.
     More,
     /// Every open tab, from the button at the end of an overflowing strip, as the C#
@@ -1588,8 +1591,8 @@ pub fn external_tools_entries<'a>(id: &ProfileId, names: &[String]) -> Element<'
     menu_card(entries).into()
 }
 
-/// The tree's own menu and the "+" button's, as the C# one: Add Session, Add gateway, New
-/// folder.
+/// What the "+" button's menu and the tree's own add, as the C# ones: Add Session, Add
+/// gateway, New folder.
 fn add_entries(entries: MenuColumn<'_, Message>) -> MenuColumn<'_, Message> {
     entries
         // No key said beside it: the C# Add menu names none.
@@ -1609,6 +1612,21 @@ fn add_entries(entries: MenuColumn<'_, Message>) -> MenuColumn<'_, Message> {
                 parent: String::new(),
             })),
         ))
+}
+
+/// The menu of the tree's empty area, as the C# `CreateEmptyAreaContextMenu`: what "+" adds,
+/// then "Sort top-level folders A to Z" after New folder, only when `sortable`: a folder at
+/// the top was placed by hand.
+#[must_use]
+pub fn tree_area_entries<'a>(sortable: bool) -> Element<'a, Message> {
+    let mut entries = add_entries(MenuColumn::new());
+    if sortable {
+        entries = entries.push(entry(
+            fl!("ui-folder-sort-top-level"),
+            Some(AppMessage::Folder(FolderMessage::SortTopLevel)),
+        ));
+    }
+    menu_card(entries).into()
 }
 
 /// What the menu of a Files entry needs to know of the entry.

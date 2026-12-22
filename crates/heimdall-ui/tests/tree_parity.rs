@@ -23,6 +23,7 @@ mod common;
 
 use std::path::Path;
 
+use heimdall_app::files::FilesKey;
 use heimdall_app::{
     App, AppConfig, Message as AppMessage, SelectionMessage, SettingsMessage, TabId,
 };
@@ -30,7 +31,7 @@ use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
-use heimdall_ui::shell::{Destination, Message, Shell};
+use heimdall_ui::shell::{Destination, Message, Shell, tree_reveal_id};
 use heimdall_ui::terminal_view::FONTS;
 use heimdall_ui::tree_view::{MoveSteps, TreeMenu};
 use iced::keyboard::Modifiers;
@@ -515,4 +516,120 @@ fn a_sessions_menu_moves_it_up_or_down_and_greys_the_entry_at_an_edge() {
         menu_choice(menu(true, false), "Move down").is_empty(),
         "last"
     );
+}
+
+/// How far under the last row the tree's empty area is clicked.
+const BELOW_THE_ROWS: f32 = 120.0;
+
+#[test]
+fn the_tree_area_menu_offers_the_top_level_sort_only_where_a_folder_was_placed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path(), false);
+    core.update(AppMessage::Folder(heimdall_app::FolderMessage::New {
+        parent: String::new(),
+    }));
+    core.update(AppMessage::Folder(heimdall_app::FolderMessage::NameEdited(
+        "Staging".to_owned(),
+    )));
+    core.update(AppMessage::ConfirmDialog);
+    let mut shell = Shell::with_app(core);
+    let label = "Sort top-level folders A to Z";
+    {
+        // A right click beside the rows, under the last one, is the tree area's menu.
+        let mut ui = simulator(&shell);
+        let last = ui.find("server c").expect("the last row").bounds().center();
+        ui.point_at(iced::Point::new(last.x, last.y + BELOW_THE_ROWS));
+        ui.simulate([
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                iced::mouse::Button::Right,
+            )),
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                iced::mouse::Button::Right,
+            )),
+        ]);
+        assert!(
+            ui.into_messages()
+                .any(|message| matches!(message, Message::OpenTreeMenu(TreeMenu::TreeArea)))
+        );
+    }
+    let _ = shell.update(Message::OpenTreeMenu(TreeMenu::TreeArea));
+    assert!(simulator(&shell).find(label).is_err(), "nothing arranged");
+    let _ = shell.update(Message::CloseTreeMenu);
+    let _ = shell.update(Message::App(AppMessage::NudgeFolder {
+        path: "Staging".to_owned(),
+        down: false,
+    }));
+    let _ = shell.update(Message::OpenTreeMenu(TreeMenu::TreeArea));
+    assert!(simulator(&shell).find(label).is_ok());
+    let _ = shell.update(Message::OpenTreeMenu(TreeMenu::Add));
+    assert!(
+        simulator(&shell).find(label).is_err(),
+        "the \"+\" menu has no sort, as the C# one"
+    );
+}
+
+/// Folders enough to push the last ones under the tree's foot at [`WINDOW`]'s height.
+const FOLDERS_PAST_THE_FOOT: usize = 40;
+
+#[test]
+fn a_sorted_folder_out_of_view_is_scrolled_into_view() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path(), false);
+    let new_folder = |core: &mut App, parent: &str, name: String| {
+        core.update(AppMessage::Folder(heimdall_app::FolderMessage::New {
+            parent: parent.to_owned(),
+        }));
+        core.update(AppMessage::Folder(heimdall_app::FolderMessage::NameEdited(
+            name,
+        )));
+        core.update(AppMessage::ConfirmDialog);
+    };
+    for index in 0..FOLDERS_PAST_THE_FOOT {
+        new_folder(&mut core, "", format!("F{index:02}"));
+    }
+    new_folder(&mut core, "F38", "one".to_owned());
+    new_folder(&mut core, "F38", "two".to_owned());
+    let mut shell = Shell::with_app(core);
+    let _ = shell.update(Message::App(AppMessage::NudgeFolder {
+        path: "F38/two".to_owned(),
+        down: false,
+    }));
+    let _ = shell.update(Message::App(AppMessage::Folder(
+        heimdall_app::FolderMessage::SortAlphabetically("F38".to_owned()),
+    )));
+    let (path, count) = shell.app().folder_reveal().expect("asked");
+    assert_eq!(path, "F38");
+    let mut ui = simulator(&shell);
+    let row = ui.find(tree_reveal_id(count)).expect("its row");
+    let shown = row.visible_bounds().expect("scrolled into view");
+    assert!(
+        (shown.height - row.bounds().height).abs() < 0.5,
+        "seen whole: {shown:?} of {:?}",
+        row.bounds()
+    );
+}
+
+#[test]
+fn a_folder_taking_the_cursor_ends_the_keyboards_range() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path(), false);
+    core.update(AppMessage::Folder(heimdall_app::FolderMessage::New {
+        parent: String::new(),
+    }));
+    core.update(AppMessage::Folder(heimdall_app::FolderMessage::NameEdited(
+        "Staging".to_owned(),
+    )));
+    core.update(AppMessage::ConfirmDialog);
+    let mut shell = Shell::with_app(core);
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    let _ = shell.update(Message::FilesKey(FilesKey::ExtendNext));
+    let _ = shell.update(Message::App(AppMessage::NudgeFolder {
+        path: "Staging".to_owned(),
+        down: false,
+    }));
+    // Ctrl+Space acts on the row the keyboard is on, now the folder: nothing to add.
+    let _ = shell.update(Message::FilesKey(FilesKey::ToggleMark));
+    assert_eq!(shell.app().selected_folder.as_deref(), Some("Staging"));
+    assert!(shell.app().selected_profiles().is_empty());
+    assert_eq!(shell.app().selected_profile, None);
 }

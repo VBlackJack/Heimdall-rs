@@ -135,11 +135,22 @@ fn a_host_line_with_several_aliases_gives_one_server_each() {
 }
 
 #[test]
-fn wildcard_and_negated_aliases_are_left_out_and_said() {
+fn wildcard_and_negated_aliases_are_left_out_and_said_and_the_negated_host_reads_nothing() {
     let parsed = read("Host * web-? !prod prod\n    HostName server.example.com\n");
     assert_eq!(parsed.candidates.len(), 1);
     assert_eq!(parsed.candidates[0].alias, "prod");
-    assert_eq!(codes(&parsed.diagnostics), [Code::WildcardAliasIgnored; 3]);
+    // `!prod` takes the whole line out for `prod`, as OpenSSH reads it: its `HostName` does
+    // not apply, and the three patterns reach no host.
+    assert_eq!(parsed.candidates[0].host_name, "prod");
+    assert_eq!(
+        codes(&parsed.diagnostics),
+        [
+            Code::HostNameFallbackToAlias,
+            Code::WildcardAliasIgnored,
+            Code::WildcardAliasIgnored,
+            Code::WildcardAliasIgnored,
+        ]
+    );
 }
 
 #[test]

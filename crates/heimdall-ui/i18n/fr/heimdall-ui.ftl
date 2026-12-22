@@ -817,6 +817,8 @@ ui-openssh-column-port = Port
 ui-openssh-column-user = Utilisateur
 ui-openssh-column-key = IdentityFile
 ui-openssh-column-chain = Chaîne de passerelles
+ui-openssh-route-lost = Route non importée : connexion directe
+ui-openssh-route-hidden = Route peut-être incomplète : vérifiez votre fichier
 ui-openssh-column-status = Statut
 ui-openssh-status-new = Nouveau
 ui-openssh-status-duplicate = Doublon
@@ -825,6 +827,7 @@ ui-openssh-diagnostics = Diagnostics ({ $count })
 ui-openssh-diag-line = Ligne { $line } : { $said }
 ui-openssh-diag-match = Bloc Match non lu
 ui-openssh-diag-include = Directive Include non suivie : { $value }
+ui-openssh-diag-quote = Ligne non lue, un guillemet n'est pas fermé : { $value }
 ui-openssh-diag-include-refused = Include refusé (hors des dossiers autorisés, chemin réseau, lien, fichier d'un autre utilisateur ou modifiable par d'autres, ou limite atteinte) : { $value }
 ui-openssh-diag-include-nomatch = Aucun fichier ne correspond à l'Include : { $value }
 ui-openssh-diag-file-line = { $file }, ligne { $line } : { $said }
@@ -837,9 +840,31 @@ ui-openssh-diag-mixed = ProxyJump et ProxyCommand sont combinés ; utilisez uniq
 ui-openssh-diag-jump-token = ProxyJump avec substitutions OpenSSH (%h/%p/%r) n'est pas pris en charge : { $value }
 ui-openssh-diag-cycle = Cycle ProxyJump détecté dans la chaîne pour Host { $value }
 ui-openssh-diag-syntax = Syntaxe ProxyJump non reconnue : { $value }
+ui-openssh-diag-jump-long = La chaîne ProxyJump compte plus de passerelles que Heimdall-rs n'en accepte ; route non importée : { $value }
 ui-openssh-diag-tilde = IdentityFile ~ remplacé par le dossier personnel : { $value }
+ui-openssh-diag-identity-token = Le chemin de clé garde un jeton OpenSSH que Heimdall ne développe pas (comme %d ou %u) ; vérifier le chemin importé : { $value }
+ui-openssh-diag-jump-certificate = Le certificat d'un serveur de rebond n'est pas importé : indiquez-le sur sa passerelle SSH.
 ui-openssh-diag-fallback = HostName absent ; repli sur l'alias : { $value }
 ui-openssh-diag-host-token = HostName utilise une substitution OpenSSH que Heimdall ne peut pas développer (seul %h est pris en charge) ; hôte ignoré : { $value }
+ui-openssh-diag-host-long = HostName est trop long une fois développé ; hôte ignoré : { $value }
+ui-openssh-diag-rforward-not-imported = RemoteForward non importé (les redirections distantes de Heimdall visent toujours un port de bouclage local ; les autres hôtes, sockets et redirections dynamiques ne sont pas pris en charge) : { $value }
+ui-openssh-diag-rforward-extra = RemoteForward supplémentaire ignoré (Heimdall conserve une seule redirection distante par hôte) : { $value }
+ui-openssh-diag-rforward-bind = Adresse d'écoute de RemoteForward ignorée (le serveur décide où il écoute) : { $value }
+ui-openssh-diag-rforward-consent = RemoteForward importé ; une confirmation vous sera demandée avant son ouverture, à la première connexion ({ $value })
+ui-openssh-diag-lforward-not-imported = LocalForward non importé (la valeur n'est pas un port d'écoute et une cible valides) : { $value }
+ui-openssh-diag-lforward-bind = Adresse d'écoute de LocalForward ignorée (Heimdall écoute toujours sur l'adresse de bouclage) : { $value }
+ui-openssh-diag-dforward-not-imported = DynamicForward non importé (la valeur n'a pas de port valide) : { $value }
+ui-openssh-diag-dforward-bind = Adresse d'écoute de DynamicForward ignorée (Heimdall écoute toujours sur l'adresse de bouclage) : { $value }
+ui-openssh-diag-dforward-extra = DynamicForward supplémentaire ignoré (Heimdall conserve un seul port SOCKS par hôte) : { $value }
+ui-openssh-diag-shared-forward = { $value } s'applique à { $count ->
+    [one] { $count } hôte
+   *[other] { $count } hôtes
+} : chacune de leurs sessions ouvre cette écoute
+ui-openssh-diag-too-large = Ce fichier dépasse une limite de l'import (lignes, noms ou leur longueur, hôtes, motifs, redirections ou chaînes de passerelles) : rien n'en est importé
+ui-openssh-diag-more = { $count ->
+    [one] { $count } autre remarque n'est pas affichée
+   *[other] { $count } autres remarques ne sont pas affichées
+}
 ui-openssh-diag-certificate-dropped = CertificateFile n'est pas un chemin absolu ou utilise une substitution OpenSSH ; certificat non importé : { $value }
 ui-openssh-import-button = Importer
 ui-openssh-done = { $imported ->
@@ -1452,6 +1477,7 @@ ui-session-reconnecting-cancel = Annuler
 ui-folder-connect-all = Tout connecter ({ $count })
 ui-folder-new = Nouveau dossier
 ui-folder-sort = Trier de A à Z
+ui-folder-sort-top-level = Trier les dossiers de premier niveau de A à Z
 ui-folder-rename = Renommer
 ui-folder-move-to = Déplacer vers
 ui-folder-move-top = Premier niveau
@@ -4324,6 +4350,8 @@ ui-tree-undo = Annuler
 ui-status-reordered-one = { $name } déplacé dans { $folder }
 ui-status-reordered = { $count } sessions déplacées dans { $folder }
 ui-status-folder-sorted = { $folder } trié de A à Z
+ui-status-top-level-sorted = Dossiers de premier niveau triés de A à Z
+ui-status-top-level-sort-failed = Impossible de trier les dossiers de premier niveau.
 ui-status-undo-conflict = Annulation impossible : les sessions ou dossiers concernés ont changé depuis cette action.
 ui-tree-no-folder-zone = Déposer ici pour le sortir de son dossier
 ui-tree-no-folder-zone-tooltip = Déposez une session ou un dossier ici pour le sortir de son dossier.
