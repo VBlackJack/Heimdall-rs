@@ -47,6 +47,10 @@ const TWO_LINES: f32 = 2.0 * 16.9;
 /// Room below and above a dialog button's label.
 const BUTTON_TOP: f32 = 6.0;
 
+/// A button's label drawn whole: the window squeezes what it has no room for, down to
+/// nothing, and leaves it inside its bounds.
+const LABEL_HEIGHT: f32 = 16.5;
+
 /// Servers and diagnostics enough to fill both lists.
 const MANY: usize = 20;
 
@@ -418,6 +422,10 @@ fn assert_fits(shell: &mut Shell, diagnostics: bool) {
                 assert!(
                     label.y + label.height + BUTTON_TOP <= size.height,
                     "{button} in the window: {said} {label:?}"
+                );
+                assert!(
+                    label.height >= LABEL_HEIGHT,
+                    "{button} whole: {said} {label:?}"
                 );
             }
             let header = bounds(&mut ui, headers[0]);
