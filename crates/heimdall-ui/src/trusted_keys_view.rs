@@ -28,7 +28,7 @@ use heimdall_app::{
 use heimdall_core::profile::display_address;
 use heimdall_rdp::KnownRdpHost;
 use heimdall_ssh::{HostKeySource, KnownHostEntry};
-use iced::widget::{Column, button, column, container, row, text, tooltip};
+use iced::widget::{self, Column, button, column, container, row, text, tooltip};
 use iced::{Alignment, Element, Length};
 
 use crate::i18n::fl;
@@ -40,8 +40,6 @@ use crate::tokens::{font_size, spacing};
 const SSH_FINGERPRINT_SHOWN: usize = 16;
 /// Characters of an RDP fingerprint shown before the ellipsis.
 const RDP_FINGERPRINT_SHOWN: usize = 20;
-/// Share of a host key row the details, copy and remove buttons take.
-const ACTIONS_PORTION: u16 = 5;
 /// Share of a host key row its server takes, and its fingerprint.
 const HOST_PORTION: u16 = 3;
 /// Share of a host key row its algorithm, its source, and each of its dates take.
@@ -50,13 +48,14 @@ const DETAIL_PORTION: u16 = 2;
 const DETAILS_LABEL_WIDTH: f32 = 140.0;
 /// Share of a certificate row its server takes.
 const SERVER_PORTION: u16 = 3;
-/// Share of a certificate row its fingerprint takes.
-const FINGERPRINT_PORTION: u16 = 3;
+/// Share of a certificate row its fingerprint takes: a name's, and the one the forget
+/// column left when the buttons got their own line.
+const FINGERPRINT_PORTION: u16 = NAME_PORTION + FORGET_PORTION;
 /// Share of a certificate row its subject, and its issuer, take.
 const NAME_PORTION: u16 = 3;
 /// Share of a certificate row the time it was trusted takes.
 const TRUSTED_PORTION: u16 = 2;
-/// Share of a certificate row its forget button takes.
+/// Share of a certificate row the forget column had, now the fingerprint's.
 const FORGET_PORTION: u16 = 2;
 /// What stands for the rest of a fingerprint cut short.
 const ELLIPSIS: &str = "...";
@@ -261,6 +260,25 @@ fn trusted(message: TrustedKeysMessage) -> Message {
     Message::App(AppMessage::Settings(SettingsMessage::TrustedKeys(message)))
 }
 
+/// The table of the keys of `list`, its header and rows, as tests find it.
+#[must_use]
+pub fn table_id(list: TrustedList) -> widget::Id {
+    widget::Id::new(match list {
+        TrustedList::HostKeys => "trusted-host-keys",
+        TrustedList::Certificates => "trusted-rdp-certificates",
+        TrustedList::FtpsCertificates => "trusted-ftps-certificates",
+        TrustedList::VncCertificates => "trusted-vnc-certificates",
+    })
+}
+
+/// The rows of the table of `list`, as wide as its card.
+fn table(list: TrustedList, rows: Column<'_, Message>) -> Element<'_, Message> {
+    container(rows)
+        .id(table_id(list))
+        .width(Length::Fill)
+        .into()
+}
+
 /// `fingerprint` cut after `shown` characters, the whole of it in a tooltip.
 fn fingerprint_cell<'a>(fingerprint: &str, shown: usize) -> Element<'a, Message> {
     cut_cell(fingerprint, shown, fingerprint.to_owned())
@@ -274,7 +292,10 @@ fn cut_cell<'a>(value: &str, shown: usize, whole: String) -> Element<'a, Message
         value.to_owned()
     };
     styles::tip(
-        text(cut).size(font_size::CAPTION),
+        // A fingerprint is one long word: broken where its cell ends, never run past it.
+        text(cut)
+            .size(font_size::CAPTION)
+            .wrapping(text::Wrapping::WordOrGlyph),
         container(text(whole).size(font_size::CAPTION))
             .padding(styles::TOOLTIP_PADDING)
             .style(styles::tooltip),
@@ -339,54 +360,48 @@ pub fn host_keys<'a>(
         for column in HostKeyColumn::ALL {
             headers = headers.push(sort_header(column, sort));
         }
-        // Room for the three buttons, whatever the language: "Copier l'empreinte" is long.
-        let headers = headers.push(header(String::new(), ACTIONS_PORTION));
-        let mut rows = Column::new().spacing(spacing::XS).push(headers);
+        let mut rows = Column::new().spacing(spacing::SM).push(headers);
         for entry in sorted(&keys.ssh, search, sort) {
             let address = display_address(&entry.host, entry.port);
             let key = TrustedKey::Ssh(entry.clone());
             let caption = |value: String| -> Element<'a, Message> {
                 text(value).size(font_size::CAPTION).into()
             };
-            rows = rows.push(
-                row![
-                    cell(caption(address), HOST_PORTION),
-                    cell(caption(entry.algorithm.clone()), DETAIL_PORTION),
-                    cell(caption(source_name(entry.details.source)), DETAIL_PORTION),
-                    cell(caption(date_text(entry.details.first_seen)), DETAIL_PORTION),
-                    cell(caption(date_text(entry.details.last_seen)), DETAIL_PORTION),
-                    cell(
-                        fingerprint_cell(&entry.fingerprint, SSH_FINGERPRINT_SHOWN),
-                        HOST_PORTION
-                    ),
-                    cell(
-                        row![
-                            small_button(
-                                fl!("ui-trusted-host-keys-details"),
-                                trusted(TrustedKeysMessage::ShowDetails(entry.clone())),
-                                styles::secondary,
-                            ),
-                            small_button(
-                                fl!("ui-trusted-host-keys-copy"),
-                                trusted(TrustedKeysMessage::CopyFingerprint(key.clone())),
-                                styles::secondary,
-                            ),
-                            small_button(
-                                fl!("ui-trusted-host-keys-remove"),
-                                trusted(TrustedKeysMessage::RequestForget(key)),
-                                styles::danger,
-                            ),
-                        ]
-                        .spacing(spacing::XS)
-                        .into(),
-                        ACTIONS_PORTION,
-                    ),
-                ]
-                .spacing(spacing::SM)
-                .align_y(Alignment::Center),
-            );
+            let cells = row![
+                cell(caption(address), HOST_PORTION),
+                cell(caption(entry.algorithm.clone()), DETAIL_PORTION),
+                cell(caption(source_name(entry.details.source)), DETAIL_PORTION),
+                cell(caption(date_text(entry.details.first_seen)), DETAIL_PORTION),
+                cell(caption(date_text(entry.details.last_seen)), DETAIL_PORTION),
+                cell(
+                    fingerprint_cell(&entry.fingerprint, SSH_FINGERPRINT_SHOWN),
+                    HOST_PORTION
+                ),
+            ]
+            .spacing(spacing::SM)
+            .align_y(Alignment::Center);
+            // On their own line: no share of the row holds the three of them in French.
+            let buttons = row![
+                small_button(
+                    fl!("ui-trusted-host-keys-details"),
+                    trusted(TrustedKeysMessage::ShowDetails(entry.clone())),
+                    styles::secondary,
+                ),
+                small_button(
+                    fl!("ui-trusted-host-keys-copy"),
+                    trusted(TrustedKeysMessage::CopyFingerprint(key.clone())),
+                    styles::secondary,
+                ),
+                small_button(
+                    fl!("ui-trusted-host-keys-remove"),
+                    trusted(TrustedKeysMessage::RequestForget(key)),
+                    styles::danger,
+                ),
+            ]
+            .spacing(spacing::XS);
+            rows = rows.push(column![cells, buttons].spacing(spacing::XS));
         }
-        rows.into()
+        table(TrustedList::HostKeys, rows)
     };
     // As the C# section: the import beside the list it adds to.
     let body = column![
@@ -498,7 +513,7 @@ fn certificate_card<'a>(
     let body: Element<'a, Message> = if entries.is_empty() {
         empty(texts.empty_title, texts.empty_body)
     } else {
-        let mut rows = Column::new().spacing(spacing::XS).push(
+        let mut rows = Column::new().spacing(spacing::SM).push(
             row![
                 header(fl!("ui-trusted-certificates-server"), SERVER_PORTION),
                 header(
@@ -508,7 +523,6 @@ fn certificate_card<'a>(
                 header(fl!("ui-trusted-certificates-subject"), NAME_PORTION),
                 header(fl!("ui-trusted-certificates-issuer"), NAME_PORTION),
                 header(fl!("ui-trusted-certificates-trusted"), TRUSTED_PORTION),
-                header(String::new(), FORGET_PORTION),
             ]
             .spacing(spacing::SM),
         );
@@ -547,7 +561,7 @@ fn certificate_card<'a>(
                 ));
             }
         }
-        rows.into()
+        table(list, rows)
     };
     card(
         texts.title,
@@ -572,7 +586,7 @@ fn certificate_row<'a>(
             .into()
     };
     let since = key.trusted_since();
-    let mut forget = Column::new().spacing(spacing::XS);
+    let mut forget = row![].spacing(spacing::XS);
     if shared {
         forget = forget.push(small_button(
             fl!("ui-trusted-certificates-forget-server"),
@@ -601,7 +615,7 @@ fn certificate_row<'a>(
             ),
         ));
     }
-    row![
+    let cells = row![
         cell(
             text(address).size(font_size::CAPTION).into(),
             SERVER_PORTION
@@ -610,11 +624,10 @@ fn certificate_row<'a>(
         cell(detail(entry.subject.clone()), NAME_PORTION),
         cell(detail(entry.issuer.clone()), NAME_PORTION),
         cell(detail(since), TRUSTED_PORTION),
-        cell(forget.into(), FORGET_PORTION),
     ]
     .spacing(spacing::SM)
-    .align_y(Alignment::Center)
-    .into()
+    .align_y(Alignment::Center);
+    column![cells, forget].spacing(spacing::XS).into()
 }
 
 /// Why the lists could not be read, when they could not.
