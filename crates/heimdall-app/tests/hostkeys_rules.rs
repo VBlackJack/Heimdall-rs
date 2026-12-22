@@ -188,7 +188,8 @@ fn keys_that_fail_after_the_rules_were_written_carry_what_was_written() {
     import(&mut app, HostKeysMessage::Import { authorities: 1 });
     let Some(
         Dialog::HostKeysUnreadable { rules: added, .. }
-        | Dialog::HostKeysRulesFailed { rules: added, .. },
+        | Dialog::HostKeysRulesFailed { rules: added, .. }
+        | Dialog::HostKeysNotRecorded { rules: added, .. },
     ) = &app.dialog
     else {
         panic!("not said: {:?}", app.dialog);
