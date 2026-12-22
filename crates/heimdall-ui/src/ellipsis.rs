@@ -21,6 +21,9 @@
 //! widget measures the text in the room its parent gives it, and when the whole of it does
 //! not fit, draws the longest start of it that does, followed by [`ELLIPSIS`]. Tests and
 //! assistive tools read the whole text, as they read a C# `TextBlock`'s `Text`.
+//!
+//! [`Ellipsis::max_lines`] wraps the text instead, and ends the last line it may take with
+//! the ellipsis.
 
 use std::borrow::Cow;
 
@@ -35,6 +38,9 @@ use iced::{Element, Font, Length, Pixels, Rectangle, Size, Theme, alignment, mou
 
 /// What ends a text cut short: three ASCII dots, as everywhere in the project.
 pub const ELLIPSIS: &str = "...";
+
+/// What a height of whole lines may be over by the rounding of its measure.
+const HEIGHT_ROUNDING: f32 = 0.5;
 
 /// The paragraph type of the window's renderer.
 type Paragraph = <iced::Renderer as core_text::Renderer>::Paragraph;
@@ -82,6 +88,7 @@ pub struct Ellipsis<'a> {
     size: Option<Pixels>,
     font: Option<Font>,
     line_height: LineHeight,
+    max_lines: Option<u8>,
     style: Box<dyn Fn(&Theme) -> Style + 'a>,
 }
 
@@ -95,6 +102,7 @@ pub fn text<'a>(content: impl Into<String>) -> Ellipsis<'a> {
         size: None,
         font: None,
         line_height: LineHeight::default(),
+        max_lines: None,
         style: Box::new(|_| Style::default()),
     }
 }
@@ -136,6 +144,14 @@ impl<'a> Ellipsis<'a> {
         self
     }
 
+    /// Wraps the text on at most `lines` lines, a long word broken, instead of keeping it
+    /// on one.
+    #[must_use]
+    pub fn max_lines(mut self, lines: u8) -> Self {
+        self.max_lines = Some(lines);
+        self
+    }
+
     /// The text's style, as an iced text's.
     #[must_use]
     pub fn style(mut self, style: impl Fn(&Theme) -> Style + 'a) -> Self {
@@ -161,7 +177,8 @@ struct Fitted {
 }
 
 impl Ellipsis<'_> {
-    /// The text `content` as this widget lays it: on one line, at `size` in `font`.
+    /// The text `content` as this widget lays it: at `size` in `font`, on one line unless it
+    /// may wrap.
     fn line<'b>(
         &self,
         content: &'b str,
@@ -178,7 +195,11 @@ impl Ellipsis<'_> {
             align_x: core_text::Alignment::Default,
             align_y: alignment::Vertical::Top,
             shaping: Shaping::default(),
-            wrapping: Wrapping::None,
+            wrapping: if self.max_lines.is_some() {
+                Wrapping::WordOrGlyph
+            } else {
+                Wrapping::None
+            },
         }
     }
 
@@ -192,10 +213,20 @@ impl Ellipsis<'_> {
         {
             return fitted.shown.clone();
         }
-        let shown = fit(&self.content, room, |candidate| {
-            let line = self.line(candidate, size, font, Size::INFINITE);
-            Paragraph::with_text(line).min_width()
-        })
+        let shown = match self.max_lines {
+            None => fit(&self.content, room, |candidate| {
+                let line = self.line(candidate, size, font, Size::INFINITE);
+                Paragraph::with_text(line).min_width()
+            }),
+            // The same search on the height: more characters never take fewer lines.
+            Some(lines) => {
+                let height = f32::from(self.line_height.to_absolute(size)) * f32::from(lines);
+                fit(&self.content, height + HEIGHT_ROUNDING, |candidate| {
+                    let bounds = Size::new(room, f32::INFINITY);
+                    Paragraph::with_text(self.line(candidate, size, font, bounds)).min_height()
+                })
+            }
+        }
         .into_owned();
         state.fitted = Some(Fitted {
             content: self.content.clone(),

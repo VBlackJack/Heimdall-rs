@@ -23,11 +23,13 @@ use heimdall_app::known_hosts_sync::{MergeFailure, MergeReport};
 use heimdall_app::windows_hello::HelloRefusal;
 use heimdall_app::{Announced, Announcement, Notice, SessionStatus, server_text};
 use heimdall_core::settings::BroadcastScope;
-use iced::widget::{Button, button, container, row, space, text};
+use iced::widget::{Button, button, container, row, text, tooltip};
 use iced::{Element, Length};
 
+use crate::ellipsis;
 use crate::i18n::fl;
 use crate::icons::{self, Icon, Tint};
+use crate::priority_row::PriorityRow;
 use crate::shell::Message;
 use crate::styles;
 use crate::tokens::{
@@ -41,6 +43,11 @@ const PADDING: [f32; 2] = [STATUS_PILL_MARGIN, spacing::SM];
 
 /// Space between a button's glyph and its words, as the C#'s.
 const GLYPH_GAP: f32 = 3.0;
+
+/// Most lines a notice takes in the bar. Ten: a notice that lists the numbers of lines and
+/// also says why something could not be saved or used can need up to nine at 800 px in
+/// French, and every number must show. The bar still stays bounded.
+const NOTICE_LINES: u8 = 10;
 
 /// Between the forwards of a profile that could not be opened, in the one notice that says
 /// them, as the C# joins them.
@@ -832,7 +839,7 @@ pub fn count_text(shown: usize, total: usize, filtering: bool) -> String {
 
 /// Everything the startup merge of the revocations has to tell, one sentence after the
 /// other, so that no part hides another.
-fn revocations_text(report: &MergeReport) -> String {
+pub(crate) fn revocations_text(report: &MergeReport) -> String {
     let path = report.source.display().to_string();
     let mut parts = Vec::new();
     match &report.failure {
@@ -870,6 +877,9 @@ fn revocations_text(report: &MergeReport) -> String {
             path = path.as_str()
         ));
     }
+    if report.home_unknown {
+        parts.push(fl!("ui-status-revocations-home-unknown"));
+    }
     parts.join(" ")
 }
 
@@ -890,11 +900,35 @@ pub fn glyph_button(icon: Icon, tint: Tint, label: Element<'_, Message>) -> Butt
     .style(styles::status_pill)
 }
 
-/// The bar: `left` and the shortcuts' hint, then at the right `controls`, the tunnels' and
-/// broadcast input's, and `sessions` and `tunnels` counted, as the C# runs say them.
+/// What the left of the bar draws of `said`. At rest it keeps to one line; a notice wraps on
+/// [`NOTICE_LINES`] at most, its whole text in a tooltip.
+fn message<'a>(said: String, notice: bool) -> Element<'a, Message> {
+    let drawn = ellipsis::text(said.clone())
+        .size(font_size::CAPTION)
+        .style(text::secondary);
+    if !notice {
+        return drawn.into();
+    }
+    styles::tip(
+        drawn.max_lines(NOTICE_LINES),
+        text(said)
+            .size(font_size::CAPTION)
+            .wrapping(text::Wrapping::WordOrGlyph),
+        tooltip::Position::Top,
+    )
+    .padding(styles::TOOLTIP_PADDING)
+    .style(styles::tooltip)
+    .into()
+}
+
+/// The bar: `left`, a `notice` of what was just done or the state at rest, and the shortcuts'
+/// hint, then at the right `controls`, the tunnels' and broadcast input's, and `sessions` and
+/// `tunnels` counted, as the C# runs say them. The right keeps its width: the left has the
+/// room that remains, the hint giving way before the message.
 #[must_use]
 pub fn view(
     left: String,
+    notice: bool,
     controls: Element<'_, Message>,
     sessions: String,
     tunnels: String,
@@ -912,12 +946,14 @@ pub fn view(
     .padding(STATUS_PILL_PADDING)
     .center_y(Length::Fixed(STATUS_PILL_HEIGHT))
     .style(styles::status_counter);
+    let said = PriorityRow::new(STATUS_PILL_GAP)
+        .push(0, message(left, notice))
+        .push(1, crate::shortcuts_view::hint(font_size::SMALL_CAPTION));
     // The C# status bar: the window's background, its edge above it.
     let bar = container(
         row![
-            text(left).size(font_size::CAPTION).style(text::secondary),
-            crate::shortcuts_view::hint(font_size::SMALL_CAPTION),
-            space::horizontal(),
+            // The one part that fills: laid out after the right, in what it leaves.
+            container(said).width(Length::Fill),
             controls,
             counts,
         ]
@@ -1402,6 +1438,8 @@ mod tests {
             failure: Some(MergeFailure::Panicked("boom".to_owned())),
             unread: heimdall_ssh::UnreadRevocations::of("@revoked x\n@revoked y\n"),
             source_unreadable: true,
+            home_unknown: false,
+            authorities: Vec::new(),
         };
         let said = status_text(
             &SessionStatus::Ready,
