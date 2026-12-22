@@ -997,7 +997,7 @@ ui-hostkeys-status-revoked = Révoquée
 ui-hostkeys-note-existing = Empreinte déjà approuvée à l'identique
 ui-hostkeys-note-conflict-store = Conflit avec l'empreinte déjà approuvée
 ui-hostkeys-note-conflict-file = Plusieurs empreintes différentes pour cet hôte dans le fichier source
-ui-hostkeys-note-revoked = Cette clé est révoquée : elle ne peut pas être approuvée
+ui-hostkeys-note-revoked = Cette clé est révoquée : non importée
 ui-hostkeys-diag-hashed = Les entrées known_hosts hachées ne sont pas prises en charge (ligne { $line }).
 ui-hostkeys-diag-pattern = Motif d'hôte non pris en charge ligne { $line } : { $value }
 ui-hostkeys-diag-key-type = Type de clé non pris en charge ligne { $line } : { $value }
@@ -1049,8 +1049,8 @@ ui-hostkeys-import-and-trust = { $count ->
 }
 ui-hostkeys-done-rules = Règles de confiance ajoutées : autorités de certification { $authorities }, clés révoquées { $revocations }.
 ui-hostkeys-summary-revoked = { $count ->
-    [one] { $count } révoquée : jamais approuvée
-   *[other] { $count } révoquées : jamais approuvées
+    [one] { $count } révoquée : non importée
+   *[other] { $count } révoquées : non importées
 }
 ui-hostkeys-rules-more-unusable = { $count ->
     [one] et { $count } autre clé révoquée qui ne servirait jamais
@@ -1067,6 +1067,11 @@ ui-hostkeys-done-unwritten = { $count ->
 ui-hostkeys-rules-failed = Rien n'a été importé : le fichier des règles de confiance est inutilisable. { $detail }
 ui-hostkeys-keys-not-recorded = Les clés n'ont pas été enregistrées. Le fichier n'a pas pu être lu : { $detail }
 ui-hostkeys-keys-not-recorded-rules = Les clés n'ont pas été enregistrées : le fichier des règles de confiance est inutilisable. { $detail }
+ui-hostkeys-keys-not-saved = Les clés n'ont pas été enregistrées : { $detail }
+ui-hostkeys-keys-partly-recorded = { $count ->
+    [one] { $count } clé a été enregistrée avant l'échec, les autres non : { $detail }
+   *[other] { $count } clés ont été enregistrées avant l'échec, les autres non : { $detail }
+}
 ui-trusted-host-keys-import = Importer known_hosts
 ui-tree-add-tooltip = Ajouter une session
 ui-tree-more-tooltip = Autres actions

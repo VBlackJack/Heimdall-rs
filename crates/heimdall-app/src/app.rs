@@ -3427,6 +3427,15 @@ pub enum Dialog {
     },
     /// The `known_hosts` file picked gives no key.
     HostKeysEmpty,
+    /// Keys of the import could not be written: how many were before the failure.
+    HostKeysNotRecorded {
+        /// Keys written before it failed: they stay.
+        recorded: usize,
+        /// Technical detail.
+        detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
+    },
     /// The trust rules cannot be used: nothing was imported.
     HostKeysRulesFailed {
         /// Technical detail, naming the rules file.
@@ -5990,6 +5999,7 @@ impl App {
                 | Dialog::HostKeysUnreadable { .. }
                 | Dialog::HostKeysEmpty
                 | Dialog::HostKeysRulesFailed { .. }
+                | Dialog::HostKeysNotRecorded { .. }
                 | Dialog::HostKeysDone { .. }
                 | Dialog::StoreUnreadable { .. }
                 | Dialog::StoreError { .. }

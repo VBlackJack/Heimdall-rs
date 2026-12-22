@@ -1096,7 +1096,7 @@ ui-hostkeys-status-revoked = Revoked
 ui-hostkeys-note-existing = Same fingerprint already trusted
 ui-hostkeys-note-conflict-store = Conflict with the fingerprint already trusted
 ui-hostkeys-note-conflict-file = Multiple different fingerprints for this host in the source file
-ui-hostkeys-note-revoked = This key is revoked: it cannot be trusted
+ui-hostkeys-note-revoked = This key is revoked: not imported
 ui-hostkeys-diag-hashed = Hashed known_hosts entry is not supported (line { $line }).
 ui-hostkeys-diag-pattern = Unsupported host pattern on line { $line }: { $value }
 ui-hostkeys-diag-key-type = Unsupported key type on line { $line }: { $value }
@@ -1148,8 +1148,8 @@ ui-hostkeys-import-and-trust = { $count ->
 }
 ui-hostkeys-done-rules = Trust rules added: certificate authorities { $authorities }, revoked keys { $revocations }.
 ui-hostkeys-summary-revoked = { $count ->
-    [one] { $count } revoked: never trusted
-   *[other] { $count } revoked: never trusted
+    [one] { $count } revoked: not imported
+   *[other] { $count } revoked: not imported
 }
 ui-hostkeys-rules-more-unusable = { $count ->
     [one] and { $count } more revoked key that would never be used
@@ -1166,6 +1166,11 @@ ui-hostkeys-done-unwritten = { $count ->
 ui-hostkeys-rules-failed = Nothing was imported: the trust rules file cannot be used. { $detail }
 ui-hostkeys-keys-not-recorded = The keys were not recorded. The file could not be read: { $detail }
 ui-hostkeys-keys-not-recorded-rules = The keys were not recorded: the trust rules file cannot be used. { $detail }
+ui-hostkeys-keys-not-saved = The keys were not recorded: { $detail }
+ui-hostkeys-keys-partly-recorded = { $count ->
+    [one] { $count } key was recorded before the failure, the others were not: { $detail }
+   *[other] { $count } keys were recorded before the failure, the others were not: { $detail }
+}
 ui-trusted-host-keys-import = Import known_hosts
 ui-tree-add-tooltip = Add session
 ui-tree-more-tooltip = More actions

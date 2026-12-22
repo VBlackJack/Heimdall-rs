@@ -255,3 +255,54 @@ fn the_removal_question_warns_first_and_keeps_its_buttons_in_a_low_window() {
             .any(|message| matches!(message, Shown::App(Message::ConfirmDialog)))
     );
 }
+
+#[test]
+fn a_failure_after_some_keys_says_how_many_were_recorded() {
+    let dialog = Dialog::HostKeysNotRecorded {
+        recorded: 2,
+        detail: "disk full".to_owned(),
+        rules: RulesImported::default(),
+    };
+    let (_, lines) = report_lines(&dialog).expect("a report");
+    assert_eq!(
+        lines,
+        ["2 keys were recorded before the failure, the others were not: disk full"]
+    );
+}
+
+#[test]
+fn what_a_left_out_line_holds_is_escaped_and_a_revoked_key_is_said_not_imported() {
+    let key = fixture("host-ed25519");
+    let text = format!(
+        "w\u{435}b* {key}\n@m\u{435}rk web.lab {key}\n@revoked x.lab {key}\nweb.lab {key}\n"
+    );
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = App::new(AppConfig {
+        profiles_file: dir.path().join("profiles.toml"),
+        known_hosts: dir.path().join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.path().to_owned(),
+        system_credentials: SystemCredentials::memory(),
+    });
+    app.update(Message::Settings(SettingsMessage::TrustedKeys(
+        TrustedKeysMessage::Import(HostKeysMessage::Read(Ok(text))),
+    )));
+    let Some(Dialog::HostKeysPreview(shown)) = &app.dialog else {
+        panic!("not the preview: {:?}", app.dialog);
+    };
+    let mut ui = common::simulator(
+        Settings::default(),
+        Size::new(800.0, 600.0),
+        preview(shown, 600.0),
+    );
+    for said in [
+        "Unsupported host pattern on line 1: w\\u{0435}b*",
+        "Malformed line 2: unknown marker @m\\u{0435}rk",
+        "This key is revoked: not imported",
+        "1 revoked: not imported",
+    ] {
+        ui.find(said).expect(said);
+    }
+}

@@ -997,7 +997,7 @@ ui-hostkeys-status-revoked = Revocada
 ui-hostkeys-note-existing = La misma huella ya es de confianza
 ui-hostkeys-note-conflict-store = Conflicto con la huella que ya es de confianza
 ui-hostkeys-note-conflict-file = Varias huellas distintas para este host en el archivo de origen
-ui-hostkeys-note-revoked = Esta clave está revocada: no se puede confiar en ella
+ui-hostkeys-note-revoked = Esta clave está revocada: no se importa
 ui-hostkeys-diag-hashed = La entrada de known_hosts con hash no es compatible (línea { $line }).
 ui-hostkeys-diag-pattern = Patrón de host no compatible en la línea { $line }: { $value }
 ui-hostkeys-diag-key-type = Tipo de clave no compatible en la línea { $line }: { $value }
@@ -1049,8 +1049,8 @@ ui-hostkeys-import-and-trust = { $count ->
 }
 ui-hostkeys-done-rules = Reglas de confianza añadidas: autoridades de certificación { $authorities }, claves revocadas { $revocations }.
 ui-hostkeys-summary-revoked = { $count ->
-    [one] { $count } revocada: nunca se confía en ella
-   *[other] { $count } revocadas: nunca se confía en ellas
+    [one] { $count } revocada: no se importa
+   *[other] { $count } revocadas: no se importan
 }
 ui-hostkeys-rules-more-unusable = { $count ->
     [one] y { $count } clave revocada más que nunca se usaría
@@ -1067,6 +1067,11 @@ ui-hostkeys-done-unwritten = { $count ->
 ui-hostkeys-rules-failed = No se importó nada: el archivo de reglas de confianza no se puede usar. { $detail }
 ui-hostkeys-keys-not-recorded = Las claves no se registraron. No se pudo leer el archivo: { $detail }
 ui-hostkeys-keys-not-recorded-rules = Las claves no se registraron: el archivo de reglas de confianza no se puede usar. { $detail }
+ui-hostkeys-keys-not-saved = Las claves no se registraron: { $detail }
+ui-hostkeys-keys-partly-recorded = { $count ->
+    [one] Se registró { $count } clave antes del fallo, las demás no: { $detail }
+   *[other] Se registraron { $count } claves antes del fallo, las demás no: { $detail }
+}
 ui-trusted-host-keys-import = Importar known_hosts
 ui-tree-add-tooltip = Añadir sesión
 ui-tree-more-tooltip = Más acciones

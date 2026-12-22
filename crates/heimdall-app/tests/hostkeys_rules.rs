@@ -261,3 +261,43 @@ fn what_was_ticked_and_not_written_is_counted() {
         app.dialog
     );
 }
+
+#[test]
+fn no_key_alone_is_recorded_while_the_startup_merge_runs() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    // The merge asked and not ended: its release is held.
+    let effects = app.merge_revocations_from(Some(dir.path().join("user_known_hosts")));
+    let other = key("host-ed25519-other");
+    import(
+        &mut app,
+        HostKeysMessage::Read(Ok(format!("web.lab {other}\n"))),
+    );
+    app.update(Message::ConfirmDialog);
+    assert!(preview(&app).waits_for_startup);
+    assert_eq!(recorded(dir.path(), "web.lab"), 0);
+    drop(effects);
+}
+
+#[test]
+fn a_key_that_cannot_be_written_is_not_said_a_file_that_cannot_be_read() {
+    let dir = tempfile::tempdir().expect("dir");
+    let other = key("host-ed25519-other");
+    let mut app = previewing(dir.path(), format!("web.lab {other}\n"));
+    let store = dir.path().join("known_hosts");
+    fs::write(&store, "").expect("empty");
+    let original = fs::metadata(&store).expect("metadata").permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&store, read_only).expect("read-only");
+    app.update(Message::ConfirmDialog);
+    fs::set_permissions(&store, original).expect("writable again");
+    assert!(
+        matches!(
+            app.dialog,
+            Some(Dialog::HostKeysNotRecorded { recorded: 0, .. })
+        ),
+        "{:?}",
+        app.dialog
+    );
+}
