@@ -412,16 +412,24 @@ impl Vault {
     }
 
     /// Copies the file over the copy kept beside it, so that the copy does not keep an
-    /// earlier password; a copy that cannot be replaced is deleted.
+    /// earlier password; a copy that cannot be replaced is deleted, unless the file is gone:
+    /// the copy is then all that is left.
     ///
     /// # Errors
     ///
-    /// [`VaultError::Io`] when the copy can be neither replaced nor deleted.
+    /// [`VaultError::Io`] when the copy can be neither replaced nor deleted, or the file is
+    /// gone.
     pub fn refresh_backup(&self) -> Result<(), VaultError> {
         let backup = backup_path(&self.path);
         let Err(source) = fs::copy(&self.path, &backup) else {
             return Ok(());
         };
+        if !self.path.is_file() {
+            return Err(VaultError::Io {
+                path: backup,
+                source,
+            });
+        }
         match fs::remove_file(&backup) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(VaultError::Io {
                 path: backup,
@@ -653,6 +661,44 @@ mod tests {
             assert!(!vault.contains("a"));
             assert!(vault.contains("b"));
         }
+    }
+
+    /// Sets the secret `name` of `vault`.
+    fn put(vault: &mut Vault, name: &str, value: &[u8]) {
+        vault.set(name, value.to_vec()).expect("set");
+    }
+
+    #[test]
+    fn a_reload_reads_every_value_the_other_copy_saved() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vault.svlt");
+        let mut held = Vault::create(&path, b"pw").expect("held");
+        put(&mut held, "old", b"1");
+        held.save().expect("saved");
+        let mut other = Vault::open(&path, b"pw").expect("other");
+        put(&mut other, "new", b"2");
+        other.save().expect("saved");
+        held.reload().expect("reloaded");
+        let both = |vault: &Vault| {
+            assert_eq!(value(vault, "old"), Some(b"1".to_vec()));
+            assert_eq!(value(vault, "new"), Some(b"2".to_vec()));
+        };
+        both(&held);
+        held.save().expect("saved");
+        both(&Vault::open(&path, b"pw").expect("reopened"));
+    }
+
+    #[test]
+    fn the_copy_is_kept_when_the_vault_file_is_gone() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vault.svlt");
+        let vault = Vault::create(&path, b"pw").expect("vault");
+        vault.save().expect("saved");
+        let backup = super::backup_path(&path);
+        let bytes = std::fs::read(&backup).expect("copy");
+        std::fs::remove_file(&path).expect("removed");
+        assert!(matches!(vault.refresh_backup(), Err(VaultError::Io { .. })));
+        assert_eq!(std::fs::read(&backup).expect("kept"), bytes);
     }
 
     #[test]
