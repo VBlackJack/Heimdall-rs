@@ -893,3 +893,35 @@ fn a_blank_route_is_lost_and_a_quoted_keyword_or_none_command_is_read() {
     let quoted = read("Host app\n  \"ProxyJump\" gw\n");
     assert_eq!(route(&quoted, "app"), ["gw"]);
 }
+
+#[test]
+fn user_host_name_and_port_are_split_as_openssh_splits_them() {
+    let parsed = read(
+        "Host app\n  User CORP\\\\bob\n  HostName 'h.lab'\n  Port \"2200\" # port\nHost db\n  User 'bob'\n  HostName d#1\n",
+    );
+    assert_eq!(account(host(&parsed, "app")), (Some("CORP\\bob"), 2200));
+    assert_eq!(host(&parsed, "app").host_name, "h.lab");
+    assert_eq!(account(host(&parsed, "db")), (Some("bob"), 22));
+    assert_eq!(host(&parsed, "db").host_name, "d#1");
+}
+
+#[test]
+fn jump_aliases_with_different_keys_get_a_gateway_each() {
+    let parsed = read(
+        "Host a\n  ProxyJump j1\nHost b\n  ProxyJump j2\nHost j1\n  HostName gw\n  IdentityFile /keys/1\nHost j2\n  HostName gw\n  IdentityFile /keys/2\n",
+    );
+    let mut count = 0;
+    let made = plan(&parsed.candidates, &HashSet::new(), &[], &mut || {
+        count += 1;
+        ProfileId::new(format!("id-{count}"))
+    })
+    .gateways;
+    assert_eq!(made.len(), 2);
+    assert_ne!(made[0].key_path, made[1].key_path);
+}
+
+#[test]
+fn identity_file_none_is_no_key_and_takes_the_slot() {
+    let parsed = read("Host app\n  IdentityFile none\nHost *\n  IdentityFile /keys/all\n");
+    assert_eq!(host(&parsed, "app").identity_file, None);
+}

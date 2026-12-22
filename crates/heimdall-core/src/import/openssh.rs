@@ -96,6 +96,8 @@ const FORWARD_PORT_MAX: u32 = 65535;
 
 /// The host name that always means this computer, whatever its case.
 const LOCALHOST_NAME: &str = "localhost";
+/// The address a listener of `*` is kept on.
+const LOOPBACK_V4: &str = "127.0.0.1";
 
 /// The address a remote forward's connections come back to, as the C# consent line says it.
 const REMOTE_FORWARD_TARGET_HOST: &str = "127.0.0.1";
@@ -567,6 +569,11 @@ impl Reader<'_> {
             }
             _ => match self.current.as_mut() {
                 Some(section) => {
+                    // Read as OpenSSH splits them; a path keeps its backslashes.
+                    let value = match keyword.as_str() {
+                        "user" | "hostname" | "port" => first_argument(raw).unwrap_or(value),
+                        _ => value,
+                    };
                     let at = At {
                         value,
                         file: file.cloned(),
@@ -672,6 +679,11 @@ fn apply(
             section.values.user.get_or_insert(at.value);
         }
         "identityfile" if section.values.identity_file.is_none() => {
+            // `none` is no identity file, and no later line gives one.
+            if at.value.eq_ignore_ascii_case(NO_PROXY) {
+                section.values.identity_file = Some(String::new());
+                return;
+            }
             let expanded = expand_tilde(&at.value, home);
             if expanded != at.value {
                 say(Level::Info, Code::IdentityFileTildeExpanded, at.value);
@@ -757,7 +769,14 @@ fn apply_forward(
             context: Some(context),
         });
     };
-    let value = at.value.as_str();
+    // `*` is every interface to OpenSSH: a `LocalForward` there is kept on loopback, and
+    // said.
+    let loopback = at
+        .value
+        .strip_prefix("*:")
+        .filter(|_| keyword == "localforward")
+        .map(|rest| format!("{LOOPBACK_V4}:{rest}"));
+    let value = loopback.as_deref().unwrap_or(&at.value);
     match keyword {
         "dynamicforward" => {
             // The slot is tested before the value, as the C#: once filled, any later line is extra.
@@ -803,8 +822,8 @@ fn apply_forward(
         // A blank value adds nothing and says nothing, as the C#.
         _ if !value.trim().is_empty() => {
             match LocalForward::parse_noting_bind(value) {
-                Ok((_, false)) => {}
-                Ok((_, true)) => say(
+                Ok((_, false)) if loopback.is_none() => {}
+                Ok(_) => say(
                     Level::Warning,
                     Code::LocalForwardBindAddressIgnored,
                     described,
@@ -818,7 +837,8 @@ fn apply_forward(
                     line,
                 });
             }
-            section.values.local_forwards.push(at.value);
+            let kept = value.to_owned();
+            section.values.local_forwards.push(kept);
         }
         _ => {}
     }
@@ -1063,7 +1083,7 @@ fn candidates(
                 host_name,
                 port: values.port.unwrap_or(DEFAULT_SSH_PORT),
                 user: values.user.clone(),
-                identity_file: values.identity_file.clone(),
+                identity_file: named_key(&values),
                 certificate_file: match &values.certificate_file {
                     Some(Certificate::Named(at)) => Some(at.value.clone()),
                     Some(Certificate::Dropped) | None => None,
@@ -1364,6 +1384,11 @@ fn chain(
     Some(Route { hops, lost: false })
 }
 
+/// The key file of what a name reads; `IdentityFile none` gives none.
+fn named_key(values: &Values) -> Option<String> {
+    values.identity_file.clone().filter(|path| !path.is_empty())
+}
+
 /// The certificate a jump host's sections give, when its gateway would miss it: not the one
 /// found by itself beside the key.
 fn missed_certificate(values: &Values) -> Option<&At<String>> {
@@ -1391,7 +1416,7 @@ fn resolve(raw: RawHop, values: &Values) -> Option<Hop> {
             .user
             .filter(|user| !user.trim().is_empty())
             .or_else(|| values.user.clone()),
-        identity_file: values.identity_file.clone(),
+        identity_file: named_key(values),
         host: raw.host,
     })
 }
@@ -1584,6 +1609,14 @@ fn split_arguments(raw: &str) -> Option<Vec<Argument<'_>>> {
     Some(arguments)
 }
 
+/// The first argument of a line, its quotes and escapes read; `None` when there is none or
+/// a quote is left open.
+fn first_argument(line: &str) -> Option<String> {
+    let (_, rest) = split_keyword(line.trim())?;
+    let argument = split_arguments(rest)?.into_iter().next()?;
+    Some(argument.text)
+}
+
 /// Space-separated words; double quotes group words and are dropped.
 fn split_tokens(value: &str) -> Vec<String> {
     let mut tokens = Vec::new();
@@ -1662,8 +1695,10 @@ pub struct Plan {
 /// are the same, one made earlier in the same import likewise, a new one otherwise, named
 /// `user@host` or `host`, unique among gateway names.
 struct Gateways {
-    /// Each gateway by what makes it the one a hop asks for, a saved one with its name.
-    known: HashMap<GatewayKey, (ProfileId, Option<String>)>,
+    /// The saved gateways by what makes one the one a hop asks for, with their names.
+    saved: HashMap<GatewayKey, (ProfileId, String)>,
+    /// The gateways made here, told apart by their key file too.
+    new: HashMap<(GatewayKey, Option<String>), ProfileId>,
     made: Vec<SshGateway>,
     names: HashSet<String>,
     /// The next number to try after a name already taken.
@@ -1675,7 +1710,7 @@ type GatewayKey = (String, u16, Option<String>, Option<ProfileId>);
 
 impl Gateways {
     fn new(saved: &[SshGateway]) -> Self {
-        let mut known = HashMap::new();
+        let mut reusable = HashMap::new();
         for gateway in saved {
             let user = gateway
                 .username
@@ -1684,12 +1719,13 @@ impl Gateways {
                 .filter(|user| !user.is_empty());
             let key = gateway_key(&gateway.host, gateway.port, user, gateway.parent.clone());
             // The first saved one is the one reused.
-            known
+            reusable
                 .entry(key)
-                .or_insert_with(|| (gateway.id.clone(), Some(gateway.name.clone())));
+                .or_insert_with(|| (gateway.id.clone(), gateway.name.clone()));
         }
         Self {
-            known,
+            saved: reusable,
+            new: HashMap::new(),
             made: Vec::new(),
             suffixes: HashMap::new(),
             names: saved
@@ -1714,8 +1750,11 @@ impl Gateways {
                 .map(str::trim)
                 .filter(|user| !user.is_empty());
             let key = gateway_key(&hop.host_name, hop.port, user, parent.clone());
-            let (id, reused) = if let Some(known) = self.known.get(&key) {
-                known.clone()
+            let own = (key, hop.identity_file.clone());
+            let (id, reused) = if let Some((id, name)) = self.saved.get(&own.0) {
+                (id.clone(), Some(name.clone()))
+            } else if let Some(id) = self.new.get(&own) {
+                (id.clone(), None)
             } else {
                 let id = new_id();
                 let base = user.map_or_else(
@@ -1734,7 +1773,7 @@ impl Gateways {
                     parent: parent.clone(),
                     proxy: crate::proxy::ProxySettings::default(),
                 });
-                self.known.insert(key, (id.clone(), None));
+                self.new.insert(own, id.clone());
                 (id, None)
             };
             steps.push(GatewayStep {
