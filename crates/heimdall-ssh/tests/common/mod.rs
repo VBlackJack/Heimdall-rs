@@ -164,8 +164,9 @@ pub struct Spec {
     pub host_certificates: Vec<Certificate>,
     /// Makes keyboard-interactive a first factor only, these methods listed after it.
     pub after_keyboard: Option<Vec<MethodKind>>,
-    /// Stops listing keys once one reached the signature check and was refused.
-    pub closes_keys_after_refusal: bool,
+    /// The methods listed once a key reached the signature check and was refused, when
+    /// they are not the ones listed before.
+    pub after_refused_key: Option<Vec<MethodKind>>,
 }
 
 impl Default for Spec {
@@ -194,7 +195,7 @@ impl Default for Spec {
             certificates: CertificateMode::Login,
             host_certificates: Vec::new(),
             after_keyboard: None,
-            closes_keys_after_refusal: false,
+            after_refused_key: None,
         }
     }
 }
@@ -597,11 +598,9 @@ impl Connection {
         self.observe(|o| o.publickey_checks.push(key.clone()));
         if self.is_authorized(user, key) {
             Auth::Accept
-        } else if self.spec.closes_keys_after_refusal {
-            let mut methods = MethodSet::from(self.spec.methods.as_slice());
-            methods.remove(MethodKind::PublicKey);
+        } else if let Some(methods) = &self.spec.after_refused_key {
             Auth::Reject {
-                proceed_with_methods: Some(methods),
+                proceed_with_methods: Some(MethodSet::from(methods.as_slice())),
                 partial_success: false,
             }
         } else {

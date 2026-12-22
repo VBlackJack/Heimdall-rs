@@ -1108,7 +1108,7 @@ async fn a_server_that_stops_listing_keys_before_the_chosen_one_is_said() {
     // The key file reaches the signature check, is refused, and keys are listed no more.
     let server = start(Spec {
         certified: vec![file_key],
-        closes_keys_after_refusal: true,
+        after_refused_key: Some(vec![MethodKind::Password]),
         ..server_for(Vec::new())
     })
     .await;
