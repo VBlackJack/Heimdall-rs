@@ -50,6 +50,6 @@ Ce que fait cette version :
 Limitations connues :
 
 - Pas encore de version signée (#454).
-- Le coffre garde les secrets déchiffrés en mémoire tant qu'il est déverrouillé (#536).
+- Tant que le coffre est déverrouillé, chaque secret enregistré reste scellé en mémoire sous une clé aléatoire propre à l'exécution (#536), sauf la clé des modifications récupérées, gardée en clair de sa première utilisation jusqu'au verrouillage. Cela ne protège pas d'une copie de toute la mémoire du processus, qui contient cette clé et celle du coffre ; chaque secret est en clair un instant à l'ouverture du coffre et à chaque enregistrement ; et un secret en cours d'utilisation peut rester en mémoire après le verrouillage.
 - Aucun contrôle de révocation des certificats, ni OCSP ni CRL (#447).
 - Le partage de dossier sert 16 connexions à la fois, et des connexions inactives peuvent toutes les occuper (#505). Son jeton est aussi accepté en paramètre `token` de l'adresse, il peut donc se retrouver dans l'historique d'un navigateur ou le journal d'un proxy, et hors de l'adresse de bouclage le trafic est du HTTP en clair.

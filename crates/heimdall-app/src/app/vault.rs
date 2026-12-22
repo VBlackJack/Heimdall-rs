@@ -152,6 +152,9 @@ pub enum VaultProblem {
     NoSystemStore,
     /// A vault appeared where one was to be created.
     AlreadyExists,
+    /// A saved secret of the open vault no longer opens in memory: nothing to do with the
+    /// master password.
+    SecretDamaged,
     /// Windows Hello's security device is locked for a while, as the C#
     /// `VaultHelloUnlockSecurityDeviceLocked`.
     HelloLocked,
@@ -179,6 +182,7 @@ impl From<&VaultError> for VaultProblem {
         match error {
             VaultError::Unreadable => Self::Unreadable,
             VaultError::AlreadyExists(_) => Self::AlreadyExists,
+            VaultError::SecretDamaged => Self::SecretDamaged,
             other => Self::System {
                 detail: other.to_string(),
             },
@@ -666,7 +670,9 @@ impl VaultState {
                 .open
                 .as_ref()?
                 .get(name)
-                .map(|bytes| Zeroizing::new(bytes.to_vec()));
+                .inspect_err(|error| log::warn!("a saved password could not be read: {error}"))
+                .ok()?
+                .map(|bytes| Zeroizing::new(bytes.as_bytes().to_vec()));
         }
         self.system
             .get(name)
@@ -684,9 +690,20 @@ impl VaultState {
                 .open
                 .as_ref()
                 .ok_or_else(|| "the vault is locked".to_owned())?;
-            return Ok(vault.get(name).map(|bytes| Zeroizing::new(bytes.to_vec())));
+            let value = vault.get(name).map_err(|error| error.to_string())?;
+            return Ok(value.map(|bytes| Zeroizing::new(bytes.as_bytes().to_vec())));
         }
         self.system.get(name)
+    }
+
+    /// Whether the entry `name` is there, as far as can be told now: the open vault is
+    /// asked without reading the value, the system's store is read as for [`Self::read`].
+    /// Not for deciding that a value which cannot be read may be deleted.
+    pub(super) fn has(&self, name: &str) -> bool {
+        if self.exists() {
+            return self.open.as_ref().is_some_and(|vault| vault.contains(name));
+        }
+        self.read(name).is_some()
     }
 
     /// The entry `name` of the system's store, whether or not a vault exists: for what is
@@ -706,23 +723,10 @@ impl VaultState {
         let Some(vault) = self.open.as_mut() else {
             return Err("the vault is locked".to_owned());
         };
-        let before = vault.get(name).map(<[u8]>::to_vec).map(Zeroizing::new);
-        match bytes {
-            Some(bytes) => vault.set(name.to_owned(), bytes.to_vec()),
-            None => {
-                vault.remove(name);
-            }
-        }
-        vault.save().map_err(|error| {
-            // Not saved is not used either: the vault in memory is put back as on disk.
-            match before {
-                Some(bytes) => vault.set(name.to_owned(), bytes.to_vec()),
-                None => {
-                    vault.remove(name);
-                }
-            }
-            error.to_string()
-        })
+        // Not saved is not used either: the vault in memory stays as on disk.
+        vault
+            .commit(&[(name, bytes)])
+            .map_err(|error| error.to_string())
     }
 
     /// Writes every entry of `entries`. In the vault, all are set and the vault saved once:
@@ -748,33 +752,20 @@ impl VaultState {
                 failure: Some("the vault is locked".to_owned()),
             };
         };
-        let before: Vec<Option<Zeroizing<Vec<u8>>>> = entries
+        // Not saved is not used either: none is kept when the save fails.
+        let changes: Vec<(&str, Option<&[u8]>)> = entries
             .iter()
-            .map(|(name, _)| vault.get(name).map(<[u8]>::to_vec).map(Zeroizing::new))
+            .map(|(name, bytes)| (name.as_str(), Some(bytes.as_slice())))
             .collect();
-        for (name, bytes) in entries {
-            vault.set(name.clone(), bytes.to_vec());
-        }
-        match vault.save() {
+        match vault.commit(&changes) {
             Ok(()) => ManyWritten {
                 written: (0..entries.len()).collect(),
                 failure: None,
             },
-            Err(error) => {
-                // Not saved is not used either: put back last first, as on disk.
-                for ((name, _), before) in entries.iter().zip(before).rev() {
-                    match before {
-                        Some(bytes) => vault.set(name.clone(), bytes.to_vec()),
-                        None => {
-                            vault.remove(name);
-                        }
-                    }
-                }
-                ManyWritten {
-                    written: Vec::new(),
-                    failure: Some(error.to_string()),
-                }
-            }
+            Err(error) => ManyWritten {
+                written: Vec::new(),
+                failure: Some(error.to_string()),
+            },
         }
     }
 }
@@ -799,7 +790,9 @@ impl VaultState {
         let mut moved = Vec::new();
         let filled = names.iter().try_for_each(|name| {
             if let Some(bytes) = self.system.get(name)? {
-                vault.set(name.clone(), bytes.to_vec());
+                vault
+                    .set(name.clone(), bytes.to_vec())
+                    .map_err(|error| error.to_string())?;
                 moved.push(name);
             }
             Ok::<(), String>(())
@@ -836,12 +829,19 @@ impl VaultState {
         // vault since, they must not come back to life in the system's store.
         let stale: Vec<String> = super::shared_passwords::system_entry_names(self)
             .into_iter()
-            .filter(|name| vault.get(name).is_none())
+            .filter(|name| !vault.contains(name))
             .collect();
         for name in vault.names() {
-            let bytes = vault.get(name).unwrap_or_default();
+            // Nothing is stored empty in place of a value that is not there: the move
+            // stops before anything is deleted.
+            let bytes = vault
+                .get(name)
+                .map_err(|error| VaultProblem::from(&error))?
+                .ok_or_else(|| VaultProblem::System {
+                    detail: "a saved password of the vault could not be read".to_owned(),
+                })?;
             self.system
-                .set(name, bytes)
+                .set(name, bytes.as_bytes())
                 .map_err(|detail| VaultProblem::System { detail })?;
         }
         for name in &stale {
@@ -1041,13 +1041,13 @@ impl App {
     /// Whether a password is saved for `profile`, as far as can be read now.
     #[must_use]
     pub(super) fn password_saved(&self, profile: &ProfileId) -> bool {
-        self.vault.read(&password_entry(profile)).is_some()
+        self.vault.has(&password_entry(profile))
     }
 
     /// Whether a key passphrase is saved for `profile`, as far as can be read now.
     #[must_use]
     pub(super) fn passphrase_saved(&self, profile: &ProfileId) -> bool {
-        self.vault.read(&passphrase_entry(profile)).is_some()
+        self.vault.has(&passphrase_entry(profile))
     }
 
     /// Applies a message about the vault.
@@ -1520,7 +1520,7 @@ impl App {
     /// current Windows identity, which has none.
     pub(super) fn drop_password(&mut self, profile: &ProfileId) {
         let entry = password_entry(profile);
-        if self.vault.read(&entry).is_none() {
+        if !self.vault.has(&entry) {
             return;
         }
         match self.vault.write(&entry, None) {
@@ -1619,7 +1619,7 @@ impl App {
             citrix_launch_entry(profile),
             proxy_password_entry(profile),
         ] {
-            if self.vault.read(&entry).is_some()
+            if self.vault.has(&entry)
                 && let Err(error) = self.vault.write(&entry, None)
             {
                 self.password_save_failed(&error);

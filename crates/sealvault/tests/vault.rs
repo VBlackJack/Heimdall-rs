@@ -19,6 +19,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use sealvault::secret::SecretBytes;
 use sealvault::{DATA_KEY_LEN, Vault, VaultError, backup_path};
 
 const PASSWORD: &[u8] = b"correct horse battery staple";
@@ -44,8 +45,8 @@ const BODY: usize = 108;
 fn filled(dir: &Path) -> PathBuf {
     let path = dir.join("secrets.svlt");
     let mut vault = Vault::create(&path, PASSWORD).expect("created");
-    vault.set("ssh/web", b"hunter2".to_vec());
-    vault.set("rdp/dc", b"P@ss w0rd".to_vec());
+    vault.set("ssh/web", b"hunter2".to_vec()).expect("sealed");
+    vault.set("rdp/dc", b"P@ss w0rd".to_vec()).expect("sealed");
     vault.save().expect("saved");
     path
 }
@@ -59,9 +60,30 @@ fn what_is_saved_opens_with_the_password() {
     let dir = tempfile::tempdir().expect("dir");
     let path = filled(dir.path());
     let mut vault = Vault::open(&path, PASSWORD).expect("opens");
-    assert_eq!(vault.get("ssh/web"), Some(&b"hunter2"[..]));
-    assert_eq!(vault.get("rdp/dc"), Some(&b"P@ss w0rd"[..]));
-    assert_eq!(vault.get("nothing"), None);
+    assert_eq!(
+        vault
+            .get("ssh/web")
+            .expect("read")
+            .as_ref()
+            .map(SecretBytes::as_bytes),
+        Some(&b"hunter2"[..])
+    );
+    assert_eq!(
+        vault
+            .get("rdp/dc")
+            .expect("read")
+            .as_ref()
+            .map(SecretBytes::as_bytes),
+        Some(&b"P@ss w0rd"[..])
+    );
+    assert_eq!(
+        vault
+            .get("nothing")
+            .expect("read")
+            .as_ref()
+            .map(SecretBytes::as_bytes),
+        None
+    );
     assert_eq!(vault.names().collect::<Vec<_>>(), ["rdp/dc", "ssh/web"]);
     assert!(vault.remove("rdp/dc"));
     assert!(!vault.remove("rdp/dc"));
@@ -179,7 +201,14 @@ fn a_new_password_opens_it_and_the_old_one_no_longer_does() {
     assert_ne!(before[19..35], after[19..35], "a new salt");
     assert!(unreadable(&path, PASSWORD));
     let vault = Vault::open(&path, b"a new one").expect("opens with the new one");
-    assert_eq!(vault.get("ssh/web"), Some(&b"hunter2"[..]));
+    assert_eq!(
+        vault
+            .get("ssh/web")
+            .expect("read")
+            .as_ref()
+            .map(SecretBytes::as_bytes),
+        Some(&b"hunter2"[..])
+    );
 }
 
 #[test]
@@ -188,7 +217,7 @@ fn an_old_body_grafted_under_a_new_header_is_unreadable() {
     let path = filled(dir.path());
     let old = fs::read(&path).expect("read");
     let mut vault = Vault::open(&path, PASSWORD).expect("opens");
-    vault.set("ssh/web", b"rotated".to_vec());
+    vault.set("ssh/web", b"rotated".to_vec()).expect("sealed");
     vault.change_password(b"a new one").expect("changed");
     let new = fs::read(&path).expect("read");
     // The new header with the old body and the nonce it was sealed under: the same data key
@@ -204,13 +233,14 @@ fn the_previous_file_is_kept_beside_it() {
     let path = filled(dir.path());
     let before = fs::read(&path).expect("read");
     let mut vault = Vault::open(&path, PASSWORD).expect("opens");
-    vault.set("new", b"x".to_vec());
+    vault.set("new", b"x".to_vec()).expect("sealed");
     vault.save().expect("saved");
     assert_eq!(fs::read(backup_path(&path)).expect("backup"), before);
     assert!(
         Vault::open(backup_path(&path), PASSWORD)
             .expect("the backup opens")
             .get("new")
+            .expect("read")
             .is_none()
     );
 }
@@ -243,13 +273,27 @@ fn the_data_key_opens_the_same_vault_without_the_password_and_saves_it_for_the_p
     let key: Box<zeroize::Zeroizing<[u8; DATA_KEY_LEN]>> =
         Vault::open(&path, PASSWORD).expect("opens").data_key();
     let mut vault = Vault::open_with_data_key(&path, &key).expect("opens with the key");
-    assert_eq!(vault.get("ssh/web"), Some(&b"hunter2"[..]));
+    assert_eq!(
+        vault
+            .get("ssh/web")
+            .expect("read")
+            .as_ref()
+            .map(SecretBytes::as_bytes),
+        Some(&b"hunter2"[..])
+    );
     assert_eq!(vault.names().count(), 2);
-    vault.set("ftp/nas", b"added".to_vec());
+    vault.set("ftp/nas", b"added".to_vec()).expect("sealed");
     vault.save().expect("saved");
     // Saved after a data key opened it, the password still opens it: its wrapping is kept.
     let vault = Vault::open(&path, PASSWORD).expect("the password opens it");
-    assert_eq!(vault.get("ftp/nas"), Some(&b"added"[..]));
+    assert_eq!(
+        vault
+            .get("ftp/nas")
+            .expect("read")
+            .as_ref()
+            .map(SecretBytes::as_bytes),
+        Some(&b"added"[..])
+    );
 }
 
 #[test]
@@ -348,11 +392,18 @@ fn a_vault_another_program_holds_open_with_delete_sharing_is_saved() {
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
     );
     let mut vault = Vault::open(&path, PASSWORD).expect("opens");
-    vault.set("ssh/new", b"s3cret".to_vec());
+    vault.set("ssh/new", b"s3cret".to_vec()).expect("sealed");
     vault.save().expect("saved while held open");
     drop(reader);
     let vault = Vault::open(&path, PASSWORD).expect("opens again");
-    assert_eq!(vault.get("ssh/new"), Some(&b"s3cret"[..]));
+    assert_eq!(
+        vault
+            .get("ssh/new")
+            .expect("read")
+            .as_ref()
+            .map(SecretBytes::as_bytes),
+        Some(&b"s3cret"[..])
+    );
     let backup = backup_path(&path);
     let backup = backup
         .file_name()
@@ -374,7 +425,7 @@ fn a_vault_held_open_without_delete_sharing_is_left_untouched_and_no_temporary_f
     let before = fs::read(&path).expect("read");
     let reader = held_open(&path, FILE_SHARE_READ | FILE_SHARE_WRITE);
     let mut vault = Vault::open(&path, PASSWORD).expect("opens");
-    vault.set("ssh/new", b"s3cret".to_vec());
+    vault.set("ssh/new", b"s3cret".to_vec()).expect("sealed");
     assert!(vault.save().is_err());
     drop(reader);
     assert_eq!(fs::read(&path).expect("read"), before);

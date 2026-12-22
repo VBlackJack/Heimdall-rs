@@ -448,6 +448,7 @@ ui-vault-problem-unreadable = Master password incorrect or vault corrupted.
 ui-vault-problem-mismatch = Passwords do not match.
 ui-vault-problem-no-system-store = This system has no credential store to take the passwords back: the master password stays.
 ui-vault-problem-exists = A vault already exists.
+ui-vault-problem-secret-damaged = A saved secret can no longer be read in memory. Lock and unlock the vault, then try again.
 ui-vault-hello-unlock-button = Unlock with Windows Hello
 ui-vault-hello-unlock-busy = Waiting for Windows Hello
 ui-vault-problem-hello-locked = Windows Hello is temporarily locked. Use your master password.
