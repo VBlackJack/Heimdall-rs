@@ -63,8 +63,9 @@ work can be followed. It is not usable yet and no official release is published.
   not written again, and `@cert-authority` lines are counted and never trusted. Every SSH
   connection, key probe and route test waits for that copy to end; after three seconds the
   connecting card says so, a PuTTY or Remote Desktop launch asked meanwhile says it at once,
-  and such a launch is given up when a new launch replaces it, with the vault lock and at the
-  exit. A copy that hangs does not keep the process alive. The plain-key import skips the
+  and such a launch is given up when a new launch replaces it, when its session is saved from
+  the form or deleted (the status bar then says it was not opened), with the vault lock and at
+  the exit. A copy that hangs does not keep the process alive. The plain-key import skips the
   keys the same file revokes. Revocations stay enforced in the run even when the rules file
   cannot be written, and the `@revoked` lines are read as OpenSSH reads their pattern lists and
   RSA and WebAuthn signature names. One startup notice says what was not saved or not applied, with the
