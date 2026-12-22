@@ -158,6 +158,16 @@ pub enum ConnectError {
         /// Whether a gateway on the way closed the connection, rather than the server itself.
         gateway: bool,
     },
+    /// The SSH agent key the session is limited to is not loaded in any agent. Said before
+    /// anything is dialled, and again when signing in; never worked around by offering another
+    /// agent key.
+    #[error("the SSH agent key {fingerprint} is not loaded")]
+    AgentKeyNotLoaded {
+        /// The fingerprint the session is limited to, as it is stored.
+        fingerprint: String,
+        /// Whether the key belongs to a gateway on the way, rather than to the server itself.
+        gateway: bool,
+    },
     /// The SSH agent did not sign in time. The attempt ends: the agent may answer late, and
     /// whatever it said next would be read as the answer to the wrong request.
     #[error("the agent did not sign in time")]

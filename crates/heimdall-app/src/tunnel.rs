@@ -81,6 +81,8 @@ pub fn reconnect_retryable(error: &UiError) -> bool {
         | UiError::AuthenticationFailed { .. }
         | UiError::AuthDisconnected { .. }
         | UiError::TooManyAuthFailures { .. }
+        // The key is not in the agent, and the next try would find the agent the same.
+        | UiError::AgentKeyNotLoaded { .. }
         // An unattended touch request stops after its time: asking again would only wait again.
         | UiError::AgentSignTimedOut { .. }
         | UiError::KeyFile { .. }
@@ -590,6 +592,15 @@ mod tests {
             UiError::TooManyAuthFailures {
                 agent_keys: 3,
                 gateway: false,
+            },
+            // The agent would still not hold the key, and no other key may take its place.
+            UiError::AgentKeyNotLoaded {
+                fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s".to_owned(),
+                gateway: false,
+            },
+            UiError::AgentKeyNotLoaded {
+                fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s".to_owned(),
+                gateway: true,
             },
             UiError::HostKeyChanged {
                 target: None,

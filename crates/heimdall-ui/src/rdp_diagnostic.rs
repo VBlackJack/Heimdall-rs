@@ -131,7 +131,8 @@ pub fn of(error: &UiError, dropped: bool) -> Option<Details> {
         | UiError::Disconnected { .. }
         | UiError::AgentSignTimedOut { .. }
         | UiError::AuthDisconnected { .. }
-        | UiError::TooManyAuthFailures { .. } => (Stage::Tunnel, None, None),
+        | UiError::TooManyAuthFailures { .. }
+        | UiError::AgentKeyNotLoaded { .. } => (Stage::Tunnel, None, None),
         _ => return None,
     };
     Some(Details {
@@ -186,6 +187,20 @@ mod tests {
             &UiError::TooManyAuthFailures {
                 agent_keys: 3,
                 gateway: false,
+            },
+            false,
+        )
+        .expect("details");
+        assert_eq!(details.stage, Stage::Tunnel);
+        assert_eq!(details.code, None);
+    }
+
+    #[test]
+    fn a_chosen_agent_key_that_is_not_loaded_is_a_tunnel_stage_failure() {
+        let details = of(
+            &UiError::AgentKeyNotLoaded {
+                fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s".to_owned(),
+                gateway: true,
             },
             false,
         )

@@ -369,6 +369,8 @@ fn from_hex(text: &str) -> Vec<u8> {
 /// What the server observed, for assertions.
 #[derive(Debug, Default, Clone)]
 pub struct Observed {
+    /// TCP connections the server accepted, whatever became of them.
+    pub connections_opened: usize,
     pub password_attempts: usize,
     /// Keys offered for public key authentication, accepted or not.
     pub publickey_offers: Vec<PublicKey>,
@@ -467,6 +469,7 @@ pub async fn start(spec: Spec) -> TestServer {
             let Ok((stream, _)) = listener.accept().await else {
                 return;
             };
+            shared.lock().expect("observed").connections_opened += 1;
             let handler = Connection {
                 spec: spec.clone(),
                 observed: shared.clone(),

@@ -140,7 +140,7 @@ impl App {
         }
         let id = draft.editing.clone().unwrap_or_else(|| self.fresh_id());
         let checked = draft
-            .to_gateway(id)
+            .to_gateway(id.clone())
             .and_then(|gateway| self.without_loop(gateway));
         let target = draft.target();
         let route = checked
@@ -173,11 +173,16 @@ impl App {
             .chain(std::iter::once(&gateway))
             .map(SshGateway::as_hop)
             .collect();
-        let options = self.with_gateway_proxy_password(
+        let mut options = self.with_gateway_proxy_password(
             self.ssh_options_for(None, gateway.parent.as_ref()),
             &gateway,
             &draft.proxy,
         );
+        // The gateway under test is no part of the route its parents make: its own chosen
+        // key, when it is saved with one, limits its hop as it will limit a connection.
+        if let Some(key) = self.store.agent_key(&id) {
+            options.agent_keys.insert(id, key.to_owned());
+        }
         let run = self.next_route_test;
         self.next_route_test += 1;
         let cancel = CancellationToken::new();

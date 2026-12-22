@@ -123,6 +123,13 @@ pub struct ConnectOptions {
     /// Closed while the startup merge of the user's revocations runs: every dial waits for it
     /// to open first. Open unless the application closed it.
     pub startup_gate: StartupGate,
+
+    /// The SSH agent key each profile or gateway is limited to, as its OpenSSH SHA-256
+    /// fingerprint (`SHA256:...`, the form `ssh-add -l` prints). A hop with an entry offers
+    /// that key alone from the agents, and fails when no agent holds it; a hop with none offers
+    /// the agents' keys as before. A malformed value matches no key, so it limits to nothing
+    /// rather than widening to every key.
+    pub agent_keys: HashMap<ProfileId, String>,
 }
 
 impl ConnectOptions {
@@ -146,6 +153,7 @@ impl ConnectOptions {
             proxy_passwords: HashMap::new(),
             proxy_handshake_timeout: heimdall_net::proxy::DEFAULT_HANDSHAKE_TIMEOUT,
             startup_gate: StartupGate::default(),
+            agent_keys: HashMap::new(),
         }
     }
 }

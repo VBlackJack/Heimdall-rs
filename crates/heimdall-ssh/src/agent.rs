@@ -31,6 +31,7 @@
 //! Pageant answers: the bounds below free the task, not that thread, so an agent that never
 //! answers costs one thread for as long as it stays silent.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -338,7 +339,39 @@ pub(crate) async fn held_identities(agent: &mut Agent) -> Vec<Held> {
         .collect()
 }
 
+/// The OpenSSH SHA-256 fingerprint of `key`, as `ssh-add -l` prints it (`SHA256:...`).
+pub(crate) fn fingerprint_of(key: &KeyData) -> String {
+    PublicKey::from(key.clone())
+        .fingerprint(HashAlg::Sha256)
+        .to_string()
+}
+
+/// The fingerprints of every key an agent `source` designates holds, a certificate counted as
+/// the key it certifies. Each agent is reached and asked within its own limits, so the whole is
+/// bounded by them.
+///
+/// A certificate is counted whatever its window and principals: the sign-in drops the ones no
+/// server accepts (it knows the user name, which this does not), so a key held only through
+/// such a certificate passes this check and fails closed when signing in, with the same error.
+pub(crate) async fn held_fingerprints(source: &AgentSource) -> HashSet<String> {
+    let mut found = HashSet::new();
+    for mut agent in connect_all(source).await {
+        found.extend(
+            held_identities(&mut agent)
+                .await
+                .iter()
+                .map(Held::fingerprint),
+        );
+    }
+    found
+}
+
 impl Held {
+    /// The OpenSSH SHA-256 fingerprint of the key, or of the key the certificate certifies.
+    pub(crate) fn fingerprint(&self) -> String {
+        fingerprint_of(self.key_data())
+    }
+
     /// The key, or the key the certificate certifies.
     pub(crate) fn key_data(&self) -> &KeyData {
         match self {
