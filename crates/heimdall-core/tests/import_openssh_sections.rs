@@ -20,11 +20,14 @@
 //! `OpenSshConfigRemoteForwardConsentTests` and the hop cases of
 //! `OpenSshConfigParserFidelityTests`, then the patterns the C# does not merge.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use heimdall_core::import::openssh::{
-    Candidate, Code, Diagnostic, Item, Level, Parsed, parse, parse_lines,
+    Candidate, Code, Diagnostic, Item, Level, Parsed, parse, parse_lines, plan,
 };
+use heimdall_core::profile::{ProfileId, SshGateway};
+use heimdall_core::proxy::ProxySettings;
 
 fn read(text: &str) -> Parsed {
     parse(text, None)
@@ -504,17 +507,16 @@ fn every_route_that_cannot_be_imported_is_marked_lost() {
 }
 
 #[test]
-fn proxy_jump_none_leaves_a_later_proxy_command_in_force() {
-    let parsed =
-        read("Host app\n  ProxyJump none\nHost *\n  ProxyJump gw\n  ProxyCommand nc %h %p\n");
-    assert!(host(&parsed, "app").route_lost);
-    assert!(host(&parsed, "app").proxy_jump.is_empty());
-    assert_eq!(said(&parsed, Code::ProxyCommandUnsupported).len(), 1);
-    assert!(said(&parsed, Code::ProxyJumpWithProxyCommand).is_empty());
-    // And the later jump is not taken: `none` came first.
-    let alone = read("Host app\n  ProxyJump none\nHost *\n  ProxyJump gw\n");
-    assert!(!host(&alone, "app").route_lost);
-    assert!(host(&alone, "app").proxy_jump.is_empty());
+fn proxy_jump_none_read_first_keeps_a_later_proxy_command_out() {
+    for config in [
+        "Host app\n  ProxyJump none\nHost *\n  ProxyCommand nc %h %p\n",
+        "Host app\n  ProxyJump none\n  ProxyCommand nc %h %p\n",
+        "Host app\n  ProxyJump gw\nHost gw\n  ProxyJump none\n  ProxyCommand nc\n",
+    ] {
+        let parsed = read(config);
+        assert!(!host(&parsed, "app").route_lost, "{config}");
+        assert!(said(&parsed, Code::ProxyCommandUnsupported).is_empty());
+    }
 }
 
 #[test]
@@ -547,6 +549,7 @@ fn a_forward_of_a_shared_section_is_said_once_with_the_number_of_hosts() {
     assert_eq!(
         shared(&parsed),
         [
+            (2, 3, "LocalForward 9000 x.lab:80"),
             (6, 2, "LocalForward 8080 web.lab:80"),
             (9, 2, "DynamicForward 1080"),
         ]
@@ -604,4 +607,492 @@ fn a_file_past_a_limit_is_refused_whole() {
     // Too much matching: long wildcard patterns against many hosts.
     let wildcards = format!("Host *{}\n", "a".repeat(200)).repeat(200);
     assert_refused(&format!("{}{wildcards}", hosts(9_000)));
+}
+
+fn aliases(parsed: &Parsed) -> Vec<&str> {
+    parsed
+        .candidates
+        .iter()
+        .map(|candidate| candidate.alias.as_str())
+        .collect()
+}
+
+#[test]
+fn a_byte_order_mark_does_not_give_the_first_block_to_every_host() {
+    let parsed = read("\u{feff}Host bastion\n  User jump\nHost db\n  HostName d.lab\n");
+    assert_eq!(aliases(&parsed), ["bastion", "db"]);
+    assert_eq!(host(&parsed, "db").user, None);
+}
+
+#[test]
+fn the_names_of_a_host_line_are_split_as_openssh_splits_them() {
+    for (line, expected) in [
+        ("Host \"app\" \"db\"", vec!["app", "db"]),
+        ("Host 'app'", vec!["app"]),
+        ("Host \"web#1 app\"", vec!["web#1 app"]),
+        ("Host web#1 db # not a name", vec!["web#1", "db"]),
+        ("Host my\\ box \\\"q", vec!["my box", "\"q"]),
+        ("Host = a'b c'd \"\"", vec!["ab cd"]),
+    ] {
+        let parsed = read(&format!("{line}\n"));
+        assert_eq!(aliases(&parsed), expected, "{line}");
+    }
+}
+
+#[test]
+fn a_host_line_with_a_quote_left_open_gives_no_server_and_is_said() {
+    let parsed = read("Host a\nHost \"b c\n  User nobody\nHost d\n");
+    assert_eq!(aliases(&parsed), ["a", "d"]);
+    assert_eq!(host(&parsed, "a").user, None, "not the block before");
+    assert_eq!(host(&parsed, "d").user, None);
+    let open = said(&parsed, Code::QuoteNotClosed);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].line, 2);
+}
+
+#[test]
+fn a_jump_host_written_as_a_uri_or_in_brackets_is_read() {
+    for (jump, user, address, port) in [
+        ("ssh://bob@gw:2200", Some("bob"), "gw", 2200),
+        ("ssh://gw/", None, "gw", 22),
+        ("ssh://bob;x=y@gw", Some("bob"), "gw", 22),
+        ("[gw]", None, "gw", 22),
+        ("ann@[fe80::1]:2022", Some("ann"), "fe80::1", 2022),
+    ] {
+        let parsed = read(&format!("Host app\n  ProxyJump {jump}\n"));
+        let hop = &host(&parsed, "app").proxy_jump[0];
+        assert_eq!(
+            (hop.user.as_deref(), hop.host.as_str(), hop.port),
+            (user, address, port),
+            "{jump}"
+        );
+    }
+    for jump in [
+        "ssh://gw/path",
+        "ssh://[fe80::1]",
+        "[gw",
+        "[gw]22",
+        "gw/",
+        "ssh://@gw",
+    ] {
+        let parsed = read(&format!("Host app\n  ProxyJump {jump}\n"));
+        assert!(host(&parsed, "app").route_lost, "{jump}");
+        assert_eq!(said(&parsed, Code::ProxyJumpSyntax).len(), 1, "{jump}");
+    }
+}
+
+#[test]
+fn a_route_in_a_match_block_marks_the_hosts_it_may_reach() {
+    for (config, hidden) in [
+        ("Host app\nMatch user bob\n  ProxyJump gw\n", true),
+        ("Match all\n  ProxyCommand nc %h %p\nHost app\n", true),
+        ("Host app\nMatch host other\n  ProxyJump gw\n", false),
+        ("Host app\nMatch host *,!app\n  ProxyJump gw\n", false),
+        ("Host app\nMatch originalhost APP\n  ProxyJump gw\n", true),
+        (
+            "Host app\n  HostName a.lab\nMatch host *.lab\n  ProxyJump gw\n",
+            true,
+        ),
+        (
+            "Host app\nMatch host other user bob\n  ProxyJump gw\n",
+            true,
+        ),
+        ("Host app\nMatch all\n  ProxyJump none\n  User bob\n", false),
+        (
+            "Host app\n  ProxyCommand none\nMatch all\n  ProxyJump gw\n",
+            true,
+        ),
+        (
+            "Host app\n  ProxyJump none\nMatch all\n  ProxyJump gw\n",
+            true,
+        ),
+        (
+            "Host app\n  ProxyJump none\nMatch all\n  ProxyCommand nc\n",
+            true,
+        ),
+        (
+            "Match all\n  ProxyJump gw\nHost app\n  ProxyCommand none\n",
+            true,
+        ),
+        (
+            "Host app\n  ProxyJump own\nMatch all\n  ProxyJump gw\n",
+            false,
+        ),
+    ] {
+        let parsed = read(config);
+        assert_eq!(host(&parsed, "app").route_hidden, hidden, "{config}");
+    }
+}
+
+#[test]
+fn an_include_left_inside_a_block_marks_every_host_with_no_route() {
+    let parsed = read("Host app\n  Include extra\nHost db\n");
+    assert!(host(&parsed, "app").route_hidden);
+    assert!(host(&parsed, "db").route_hidden);
+}
+
+#[test]
+fn canonicalization_marks_a_host_when_the_file_holds_a_route() {
+    let route = "Host app\nHost *.corp\n  ProxyJump gw\n";
+    assert!(!host(&read(route), "app").route_hidden);
+    let on = format!("CanonicalizeHostname yes\n{route}");
+    assert!(host(&read(&on), "app").route_hidden);
+    let none = read("CanonicalizeHostname always\nHost app\n");
+    assert!(!host(&none, "app").route_hidden);
+}
+
+#[test]
+fn host_lines_without_a_name_are_not_kept() {
+    let parsed = read(&format!("{}{}", "Host\n".repeat(30_000), hosts(3)));
+    assert_eq!(parsed.candidates.len(), 3);
+}
+
+#[test]
+fn a_file_with_too_many_hops_in_all_is_refused_whole() {
+    let config = |count: usize| format!("{}Host h*\n  ProxyJump a,b,c,d,e\n", hosts(count));
+    assert_eq!(read(&config(100)).candidates.len(), 100);
+    assert_refused(&config(4_001));
+}
+
+#[test]
+fn gateways_of_the_same_name_are_numbered_and_the_same_one_is_shared() {
+    let parsed = read(
+        "Host a\n  ProxyJump u@gw:1\nHost b\n  ProxyJump u@gw:2\nHost c\n  ProxyJump u@gw:3\nHost d\n  ProxyJump u@GW:1\n",
+    );
+    let mut count = 0;
+    let plan = plan(&parsed.candidates, &HashSet::new(), &[], &mut || {
+        count += 1;
+        ProfileId::new(format!("id-{count}"))
+    });
+    let names: Vec<&str> = plan.gateways.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["u@gw", "u@gw (2)", "u@gw (3)"]);
+    assert_eq!(plan.profiles[0].gateway, plan.profiles[3].gateway);
+}
+
+#[test]
+fn the_same_host_on_another_port_is_not_a_loop() {
+    let parsed = read(
+        "Host app\n  HostName 10.0.0.1\n  Port 2222\n  ProxyJump gw\nHost gw\n  HostName 10.0.0.1\n",
+    );
+    assert_eq!(route(&parsed, "app"), ["gw"]);
+    assert!(said(&parsed, Code::ProxyJumpCycle).is_empty());
+}
+
+#[test]
+fn a_proxy_command_none_read_first_keeps_the_jump_out() {
+    let parsed = read("Host app\n  ProxyCommand none\n  ProxyJump gw\n");
+    assert!(host(&parsed, "app").proxy_jump.is_empty());
+    assert!(!host(&parsed, "app").route_lost);
+    let quoted = read("Host app\n  ProxyJump \"none\"\n");
+    assert!(host(&quoted, "app").route_lost);
+    assert_eq!(said(&quoted, Code::ProxyJumpSyntax).len(), 1);
+}
+
+#[test]
+fn a_token_left_in_a_key_path_is_said() {
+    let parsed = read("Host app\n  IdentityFile /keys/%u\nHost db\n  IdentityFile /keys/a%%b\n");
+    let token = said(&parsed, Code::IdentityFileToken);
+    assert_eq!(token.len(), 1);
+    assert_eq!(token[0].line, 2);
+}
+
+/// The certificate notes of `config`, and the certificates of the gateways planned from it.
+fn jump_certificates(config: &str) -> (Vec<usize>, Vec<Option<std::path::PathBuf>>) {
+    let parsed = read(config);
+    let mut count = 0;
+    let made = plan(&parsed.candidates, &HashSet::new(), &[], &mut || {
+        count += 1;
+        ProfileId::new(format!("id-{count}"))
+    })
+    .gateways;
+    (
+        said(&parsed, Code::JumpCertificateNotImported)
+            .iter()
+            .map(|d| d.line)
+            .collect(),
+        made.into_iter()
+            .map(|gateway| gateway.certificate_path)
+            .collect(),
+    )
+}
+
+#[test]
+fn the_certificate_of_a_jump_host_is_said_once_and_not_given_to_its_gateway() {
+    let (lines, gateways) = jump_certificates(
+        "Host a b\n  ProxyJump gw\nHost gw\n  IdentityFile C:/k/gw\n  CertificateFile C:/k/other-cert.pub\n",
+    );
+    assert_eq!(lines, [5]);
+    assert_eq!(gateways, [None]);
+}
+
+#[test]
+fn a_certificate_beside_the_key_of_a_jump_host_is_not_said() {
+    let (lines, gateways) = jump_certificates(
+        "Host a\n  ProxyJump gw\nHost gw\n  IdentityFile C:/k/gw\n  CertificateFile C:/k/gw-cert.pub\n",
+    );
+    assert!(lines.is_empty());
+    assert_eq!(gateways, [None]);
+}
+
+#[test]
+fn a_listener_address_is_said_when_it_is_not_the_one_kept() {
+    let parsed = read("Host app\n  RemoteForward *:9000 5432\n  LocalForward *:8080 db.lab:80\n");
+    assert_eq!(
+        said(&parsed, Code::RemoteForwardBindAddressIgnored).len(),
+        1
+    );
+    assert_eq!(said(&parsed, Code::LocalForwardBindAddressIgnored).len(), 1);
+    assert_eq!(host(&parsed, "app").local_forwards.len(), 1);
+    let kept = read("Host app\n  RemoteForward localhost:9000 5432\n");
+    assert!(said(&kept, Code::RemoteForwardBindAddressIgnored).is_empty());
+}
+
+#[test]
+fn names_read_again_mark_the_hosts_without_a_route() {
+    for first in [
+        "Match host app\n  HostName app.corp\n",
+        "CanonicalizeHostname true\n",
+        "Match final all\n  User x\n",
+        "Match !canonical\n  User x\n",
+        "Match user \"x\n  User y\n",
+    ] {
+        let config = format!("{first}Host app\nHost *.corp\n  ProxyJump gw\n");
+        assert!(host(&read(&config), "app").route_hidden, "{config}");
+        let without = read(&format!("{first}Host app\n"));
+        assert!(!host(&without, "app").route_hidden, "{first}");
+    }
+    let off = read("CanonicalizeHostname NO\nHost app\nHost *.corp\n  ProxyJump gw\n");
+    assert!(!host(&off, "app").route_hidden);
+}
+
+#[test]
+fn the_block_of_an_unread_host_line_may_route_any_host() {
+    for line in ["ProxyJump gw", "ProxyCommand nc", "Include x", "HostName h"] {
+        let config = format!("Host app\nHost \"b\n  {line}\n");
+        assert!(host(&read(&config), "app").route_hidden, "{line}");
+    }
+    let harmless = read("Host app\nHost \"b\n  User x\n");
+    assert!(!host(&harmless, "app").route_hidden);
+}
+
+#[test]
+fn a_blank_route_is_lost_and_a_quoted_keyword_or_none_command_is_read() {
+    for line in [
+        "ProxyJump",
+        "ProxyCommand # nothing",
+        "ProxyCommand \"none\"",
+    ] {
+        let parsed = read(&format!("Host app\n  {line}\n"));
+        assert!(host(&parsed, "app").route_lost, "{line}");
+    }
+    let quoted = read("Host app\n  \"ProxyJump\" gw\n");
+    assert_eq!(route(&quoted, "app"), ["gw"]);
+}
+
+#[test]
+fn user_host_name_and_port_are_split_as_openssh_splits_them() {
+    let parsed = read(
+        "Host app\n  User CORP\\\\bob\n  HostName 'h.lab'\n  Port \"2200\" # port\nHost db\n  User 'bob'\n  HostName d#1\n",
+    );
+    assert_eq!(account(host(&parsed, "app")), (Some("CORP\\bob"), 2200));
+    assert_eq!(host(&parsed, "app").host_name, "h.lab");
+    assert_eq!(account(host(&parsed, "db")), (Some("bob"), 22));
+    assert_eq!(host(&parsed, "db").host_name, "d#1");
+}
+
+#[test]
+fn jump_aliases_with_different_keys_get_a_gateway_each() {
+    let parsed = read(
+        "Host a\n  ProxyJump j1\nHost b\n  ProxyJump j2\nHost j1\n  HostName gw\n  IdentityFile /keys/1\nHost j2\n  HostName gw\n  IdentityFile /keys/2\n",
+    );
+    let mut count = 0;
+    let made = plan(&parsed.candidates, &HashSet::new(), &[], &mut || {
+        count += 1;
+        ProfileId::new(format!("id-{count}"))
+    })
+    .gateways;
+    assert_eq!(made.len(), 2);
+    assert_ne!(made[0].key_path, made[1].key_path);
+}
+
+#[test]
+fn identity_file_none_is_no_key_and_leaves_the_slot_free() {
+    let parsed = read(
+        "Host app\n  IdentityFile none\nHost db\n  IdentityFile none\nHost app\n  IdentityFile /keys/a\n",
+    );
+    assert_eq!(
+        host(&parsed, "app").identity_file.as_deref(),
+        Some("/keys/a")
+    );
+    assert_eq!(host(&parsed, "db").identity_file, None);
+    let jump =
+        read("Host app\n  ProxyJump gw\nHost gw\n  IdentityFile none\n  IdentityFile /keys/g\n");
+    assert_eq!(
+        host(&jump, "app").proxy_jump[0].identity_file.as_deref(),
+        Some("/keys/g")
+    );
+}
+
+#[test]
+fn the_saved_gateway_with_the_same_key_is_reused_first() {
+    let gateway = |id: &str, key: &str| SshGateway {
+        id: ProfileId::new(id.to_owned()),
+        name: id.to_owned(),
+        host: "gw".to_owned(),
+        port: 22,
+        username: None,
+        key_path: Some(key.into()),
+        certificate_path: None,
+        parent: None,
+        proxy: ProxySettings::default(),
+    };
+    let saved = [gateway("first", "/keys/1"), gateway("second", "/keys/2")];
+    for (key, reused) in [("/keys/2", "second"), ("/keys/3", "first")] {
+        let parsed = read(&format!(
+            "Host app\n  ProxyJump gw\nHost gw\n  IdentityFile {key}\n"
+        ));
+        let planned = plan(&parsed.candidates, &HashSet::new(), &saved, &mut || {
+            ProfileId::new("new".to_owned())
+        });
+        assert!(planned.gateways.is_empty());
+        assert_eq!(
+            planned
+                .profiles
+                .iter()
+                .find(|one| one.name == "app")
+                .and_then(|one| one.gateway.clone()),
+            Some(ProfileId::new(reused.to_owned())),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn a_host_name_longer_than_a_name_leaves_the_host_out() {
+    let long = "%h".repeat(100);
+    let parsed = read(&format!(
+        "Host app\n  HostName {long}\nHost db\n  ProxyJump gw\nHost gw\n  HostName {}\n",
+        "a".repeat(256)
+    ));
+    assert!(parsed.candidates.is_empty(), "{:?}", aliases(&parsed));
+    assert!(!said(&parsed, Code::HostNameTooLong).is_empty());
+    assert!(said(&parsed, Code::HostNameToken).is_empty());
+}
+
+#[test]
+fn a_match_line_repeated_counts_as_one_scope() {
+    let config = format!(
+        "Host app\n{}",
+        "Match host x\n  ProxyJump g\n".repeat(1_500)
+    );
+    assert_eq!(aliases(&read(&config)), ["app"]);
+}
+
+#[test]
+fn notes_past_the_most_kept_are_counted_and_warnings_stay() {
+    let config = format!("Host app\n{}  Port 0\n", "  Foo x\n".repeat(1_500));
+    let parsed = read(&config);
+    assert_eq!(parsed.diagnostics.len(), 1_001);
+    assert_eq!(said(&parsed, Code::InvalidPort).len(), 1);
+    // 1,500 unknown directives, the port and the missing host name.
+    assert_eq!(
+        parsed.diagnostics[1_000].code,
+        Code::MoreNotes { count: 502 }
+    );
+}
+
+#[test]
+fn a_long_value_is_cut_where_it_is_shown() {
+    let parsed = read(&format!("Host app\n  LocalForward {}\n", "x".repeat(1_000)));
+    let shown = parsed
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == Code::LocalForwardNotImported)
+        .and_then(|diagnostic| diagnostic.context.clone())
+        .expect("said");
+    assert_eq!(shown, format!("app: {}...", "x".repeat(200)));
+}
+
+#[test]
+fn the_length_of_a_host_name_is_counted_in_the_matching_work() {
+    let wildcards = format!("Host *{}*\n", "a".repeat(200)).repeat(500);
+    let names: Vec<String> = (0..100).map(|n| format!("h{n}")).collect();
+    let config = |host_name: &str| {
+        format!(
+            "Host {}\n{wildcards}Host *\n  HostName {host_name}\n",
+            names.join(" ")
+        )
+    };
+    assert_eq!(aliases(&read(&config("h"))).len(), 100);
+    let refused = read(&config(&"h".repeat(250)));
+    assert!(refused.candidates.is_empty());
+    assert_eq!(said(&refused, Code::TooLarge).len(), 1);
+}
+
+#[test]
+fn a_hidden_route_marks_a_host_wherever_it_stands() {
+    for config in [
+        "Match host app\n  ProxyJump gw\nHost app\n  ProxyJump none\nMatch host app\n  ProxyJump gw\n",
+        "Host app\n  ProxyCommand none\nHost other\n  Include x\nHost *.corp\n",
+        "Host app\nHost *.corp\n  ProxyJump gw\nHost other\n  Include x\n",
+        "Host app\n  ProxyJump gw\nHost gw\nMatch host gw\n  ProxyJump other\n",
+    ] {
+        assert!(host(&read(config), "app").route_hidden, "{config}");
+    }
+    let any = read("Host app\n  ProxyJump gw\nMatch all\n  ProxyJump other\n");
+    assert!(!host(&any, "app").route_hidden);
+}
+
+#[test]
+fn a_keyword_that_is_not_plain_may_hide_any_route() {
+    for line in [
+        "Proxy\"Jump\" gw",
+        "=ProxyJump gw",
+        "Mat\"ch\" all",
+        "Ho\"st\" x",
+        "ProxyJump\"gw\"",
+    ] {
+        let parsed = read(&format!("Host app\n  {line}\n  User bob\nHost db\n"));
+        assert!(host(&parsed, "app").route_hidden, "{line}");
+        assert_eq!(host(&parsed, "app").user, None, "{line}");
+        assert!(host(&parsed, "db").route_hidden, "{line}");
+    }
+}
+
+#[test]
+fn none_followed_by_a_comment_is_a_route_that_is_lost() {
+    for line in ["ProxyCommand none # x", "ProxyJump none # x"] {
+        let parsed = read(&format!("Host app\n  {line}\n"));
+        assert!(host(&parsed, "app").route_lost, "{line}");
+    }
+}
+
+#[test]
+fn more_different_match_scopes_than_the_most_refuse_the_file() {
+    let config: String = (0..1_001)
+        .map(|n| format!("Match host x{n}\n  ProxyJump g\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    assert_refused(&format!("Host app\n{config}"));
+}
+
+#[test]
+fn a_long_list_of_names_is_cut_in_a_note() {
+    let names: Vec<String> = (0..100).map(|n| format!("name{n}")).collect();
+    let parsed = read(&format!("Host {}\n  LocalForward bad\n", names.join(" ")));
+    let shown = said(&parsed, Code::LocalForwardNotImported)[0]
+        .context
+        .clone()
+        .expect("context");
+    assert!(shown.ends_with("...: bad"), "{shown}");
+}
+
+#[test]
+fn warnings_past_the_most_kept_are_counted() {
+    let parsed = read(&format!("Host app\n{}", "Match all\n".repeat(1_500)));
+    assert_eq!(parsed.diagnostics.len(), 1_001);
+    assert_eq!(
+        parsed.diagnostics[1_000].code,
+        Code::MoreNotes { count: 501 }
+    );
 }

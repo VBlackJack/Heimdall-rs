@@ -64,6 +64,12 @@ pub struct SessionsRow {
     pub chosen: bool,
 }
 
+/// Whether importing it as it reads may not take the route the file means: the route is
+/// lost, or lines that are not imported may change it.
+fn in_doubt(assessment: &Assessment) -> bool {
+    assessment.candidate.route_lost || assessment.candidate.route_hidden
+}
+
 impl SessionsRow {
     /// Whether it can be chosen: an invalid one never is, as in the C#.
     #[must_use]
@@ -71,11 +77,10 @@ impl SessionsRow {
         self.assessment.status != Status::Invalid
     }
 
-    /// Whether "Import all" chooses it: not one that would connect directly while the file
-    /// gives a route.
+    /// Whether "Import all" chooses it: not one whose route is in doubt.
     #[must_use]
     pub fn chosen_with_all(&self) -> bool {
-        self.choosable() && !self.assessment.candidate.route_lost
+        self.choosable() && !in_doubt(&self.assessment)
     }
 }
 
@@ -222,7 +227,7 @@ impl App {
         let rows = openssh::assess(candidates, &self.profile_names(), self.store.gateways())
             .into_iter()
             .map(|assessment| SessionsRow {
-                chosen: assessment.status == Status::New && !assessment.candidate.route_lost,
+                chosen: assessment.status == Status::New && !in_doubt(&assessment),
                 assessment,
             })
             .collect();

@@ -825,6 +825,7 @@ ui-openssh-column-user = Usuario
 ui-openssh-column-key = IdentityFile
 ui-openssh-column-chain = Cadena de pasarelas
 ui-openssh-route-lost = Ruta no importada: conexión directa
+ui-openssh-route-hidden = La ruta puede estar incompleta: compruebe su archivo
 ui-openssh-column-status = Estado
 ui-openssh-status-new = Nuevo
 ui-openssh-status-duplicate = Duplicado
@@ -833,6 +834,7 @@ ui-openssh-diagnostics = Diagnóstico ({ $count })
 ui-openssh-diag-line = Línea { $line }: { $said }
 ui-openssh-diag-match = Bloque Match no leído
 ui-openssh-diag-include = Directiva Include no seguida: { $value }
+ui-openssh-diag-quote = Línea no leída, una comilla no está cerrada: { $value }
 ui-openssh-diag-include-refused = Include rechazado (fuera de las carpetas permitidas, ruta de red, enlace, archivo de otro usuario o modificable por otros, o límite alcanzado): { $value }
 ui-openssh-diag-include-nomatch = Ningún archivo coincide con el Include: { $value }
 ui-openssh-diag-file-line = { $file }, línea { $line }: { $said }
@@ -845,12 +847,16 @@ ui-openssh-diag-mixed = ProxyJump y ProxyCommand combinados; usa solo ProxyJump 
 ui-openssh-diag-jump-token = ProxyJump con tokens de OpenSSH (%h/%p/%r) no es compatible: { $value }
 ui-openssh-diag-cycle = Se detectó un ciclo de ProxyJump en la cadena del host { $value }
 ui-openssh-diag-syntax = Sintaxis de ProxyJump no reconocida: { $value }
-ui-openssh-diag-jump-long = La cadena ProxyJump tiene más puertas de enlace de las que admite Heimdall-rs; ruta no importada: { $value }
+ui-openssh-diag-jump-long = La cadena ProxyJump tiene más pasarelas de las que admite Heimdall-rs; ruta no importada: { $value }
 ui-openssh-diag-tilde = El ~ de IdentityFile se expandió a la carpeta personal: { $value }
+ui-openssh-diag-identity-token = La ruta de clave conserva un token de OpenSSH que Heimdall no expande (como %d o %u); revise la ruta importada: { $value }
+ui-openssh-diag-jump-certificate = El certificado de un host de salto no se importa: indíquelo en su pasarela SSH.
 ui-openssh-diag-fallback = Falta HostName; se usará el alias en su lugar: { $value }
 ui-openssh-diag-host-token = HostName usa un token de OpenSSH que Heimdall no puede expandir (solo se admite %h); host omitido: { $value }
+ui-openssh-diag-host-long = HostName es demasiado largo una vez expandido; host omitido: { $value }
 ui-openssh-diag-rforward-not-imported = RemoteForward no importado (los reenvíos remotos de Heimdall siempre apuntan a un puerto de bucle local; no se admiten otros hosts, sockets ni reenvíos dinámicos): { $value }
 ui-openssh-diag-rforward-extra = RemoteForward adicional omitido (Heimdall conserva un solo reenvío remoto por host): { $value }
+ui-openssh-diag-rforward-bind = Dirección de escucha de RemoteForward omitida (el servidor decide dónde escucha): { $value }
 ui-openssh-diag-rforward-consent = RemoteForward importado; se le preguntará antes de abrirlo, en la primera conexión ({ $value })
 ui-openssh-diag-lforward-not-imported = LocalForward no importado (el valor no es un puerto de escucha y un destino válidos): { $value }
 ui-openssh-diag-lforward-bind = Dirección de escucha de LocalForward omitida (Heimdall siempre escucha en la dirección de bucle local): { $value }
@@ -861,7 +867,11 @@ ui-openssh-diag-shared-forward = { $value } se aplica a { $count ->
     [one] { $count } host
    *[other] { $count } hosts
 }: cada una de sus sesiones abre esta escucha
-ui-openssh-diag-too-large = Demasiados hosts, patrones, redirecciones o cadenas de salto: no se importa nada de este archivo
+ui-openssh-diag-too-large = Este archivo supera un límite de la importación (líneas, nombres o su longitud, hosts, patrones, redirecciones o cadenas de pasarelas): no se importa nada de él
+ui-openssh-diag-more = { $count ->
+    [one] { $count } nota más no se muestra
+   *[other] { $count } notas más no se muestran
+}
 ui-openssh-diag-certificate-dropped = CertificateFile no es una ruta absoluta o usa un token de OpenSSH; certificado no importado: { $value }
 ui-openssh-import-button = Importar
 ui-openssh-done = { $imported ->

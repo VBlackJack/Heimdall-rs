@@ -198,21 +198,8 @@ pub fn parse(sessions: &[RawSession]) -> Parsed {
         {
             say(Level::Warning, Code::PpkKey, Some(key.clone()));
         }
-        let proxy_method = session.text("ProxyMethod");
-        let proxy_host = session.text("ProxyHost");
-        let proxy_port = session.text("ProxyPort");
-        let proxied = proxy_host.is_some()
-            || proxy_port.is_some()
-            || proxy_method
-                .as_deref()
-                .and_then(|method| method.trim().parse::<i64>().ok())
-                .is_some_and(|method| method != 0);
-        if proxied {
-            say(
-                Level::Info,
-                Code::ProxyNotMapped,
-                Some(proxy_host.unwrap_or_default()),
-            );
+        if let Some(proxy) = proxy_of(session) {
+            say(Level::Info, Code::ProxyNotMapped, Some(proxy));
         }
         if let Some(forwards) = session.text("PortForwardings") {
             let count = forwards
@@ -246,12 +233,26 @@ pub fn parse(sessions: &[RawSession]) -> Parsed {
             line: 0,
             proxy_jump: Vec::new(),
             route_lost: false,
+            route_hidden: false,
             dynamic_forward: None,
             remote_forward: None,
             local_forwards: Vec::new(),
         });
     }
     parsed
+}
+
+/// The proxy host of a session that goes through a proxy, empty when only the rest says so.
+fn proxy_of(session: &RawSession) -> Option<String> {
+    let method = session.text("ProxyMethod");
+    let host = session.text("ProxyHost");
+    let proxied = host.is_some()
+        || session.text("ProxyPort").is_some()
+        || method
+            .as_deref()
+            .and_then(|method| method.trim().parse::<i64>().ok())
+            .is_some_and(|method| method != 0);
+    proxied.then(|| host.unwrap_or_default())
 }
 
 /// A remote command as a diagnostic shows it: the first `COMMAND_SHOWN` characters, then

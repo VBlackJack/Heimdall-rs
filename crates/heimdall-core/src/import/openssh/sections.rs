@@ -24,7 +24,8 @@
 
 use std::sync::Arc;
 
-use super::{Code, Diagnostic, Level, NO_PROXY};
+use super::limits::MAX_SHOWN_CHARS;
+use super::{Code, Diagnostic, Level};
 
 /// A value and where it was written.
 #[derive(Debug, Clone)]
@@ -53,8 +54,8 @@ pub(super) struct Proxy {
 /// The first `CertificateFile` of a section, which decides whether it is kept or not.
 #[derive(Debug, Clone)]
 pub(super) enum Certificate {
-    /// An absolute path.
-    Named(String),
+    /// An absolute path, and where it is written.
+    Named(At<String>),
     /// Not one: said where it was read, and no later section replaces it.
     Dropped,
 }
@@ -103,12 +104,16 @@ impl Section {
         }
     }
 
-    /// Whether its lines can be read by more servers than the ones it names: every host's,
-    /// or a `Host` line with a wildcard.
+    /// Whether its lines can be read by several servers: every host's, or a `Host` line with
+    /// a wildcard or several names.
     pub(super) fn is_shared(&self) -> bool {
-        self.patterns
+        let mut positive = self
+            .patterns
             .iter()
-            .any(|pattern| !pattern.starts_with('!') && pattern.contains(['*', '?']))
+            .filter(|pattern| !pattern.starts_with('!'));
+        positive
+            .next()
+            .is_some_and(|first| first.contains(['*', '?']) || positive.next().is_some())
     }
 
     /// Whether `name` reads this section.
@@ -134,7 +139,16 @@ impl Section {
         } else {
             &self.aliases
         };
-        format!("{}: {value}", names.join(", "))
+        format!("{}: {}", shown(&names.join(", ")), shown(value))
+    }
+}
+
+/// `text`, cut with `...` when too long to be shown: a note is kept for every line it is
+/// about, so a long `Host` line must not be copied whole into each.
+pub(super) fn shown(text: &str) -> String {
+    match text.char_indices().nth(MAX_SHOWN_CHARS) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.to_owned(),
     }
 }
 
@@ -187,8 +201,22 @@ impl Extra<'_> {
     }
 }
 
-/// What `name` reads from `sections`, and the forwards left aside.
-pub(super) fn merge<'a>(name: &str, sections: &'a [Section]) -> (Values, Vec<Extra<'a>>) {
+/// What a name is read for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reading {
+    /// A server: everything.
+    Server,
+    /// A jump host: no forward, which it never opens and which a file can give by the
+    /// thousand to as many names.
+    Hop,
+}
+
+/// What `name` reads from `sections` for `reading`, and the forwards left aside.
+pub(super) fn merge<'a>(
+    name: &str,
+    sections: &'a [Section],
+    reading: Reading,
+) -> (Values, Vec<Extra<'a>>) {
     let mut merged = Values::default();
     let mut extras = Vec::new();
     for values in sections
@@ -205,6 +233,9 @@ pub(super) fn merge<'a>(name: &str, sections: &'a [Section]) -> (Values, Vec<Ext
             values.certificate_file.as_ref(),
         );
         one_slot(&mut merged.proxy, &values.proxy);
+        if reading == Reading::Hop {
+            continue;
+        }
         one_forward(
             &mut merged.dynamic_forward,
             values.dynamic_forward.as_ref(),
@@ -225,19 +256,10 @@ pub(super) fn merge<'a>(name: &str, sections: &'a [Section]) -> (Values, Vec<Ext
 }
 
 /// Fills the slot `ProxyJump` and `ProxyCommand` share: the first section that sets either
-/// one fills both, but `ProxyJump none` leaves the slot open to a `ProxyCommand`, which
-/// OpenSSH then uses (`readconf.c`, `parse_jump`).
+/// one fills it, `none` included, as OpenSSH keeps the first of the two it reads.
 fn one_slot(slot: &mut Proxy, section: &Proxy) {
-    let declined = slot
-        .jump
-        .as_ref()
-        .is_some_and(|jump| jump.value.0.trim().eq_ignore_ascii_case(NO_PROXY));
-    if slot.command.is_some() || (slot.jump.is_some() && !declined) {
-        return;
-    }
-    slot.command.clone_from(&section.command);
-    if slot.jump.is_none() {
-        slot.jump.clone_from(&section.jump);
+    if slot.command.is_none() && slot.jump.is_none() {
+        slot.clone_from(section);
     }
 }
 
@@ -267,5 +289,23 @@ fn one_forward<'a, T: Clone>(
             line: value.line,
             described: &value.value.described,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_jump_host_is_read_without_any_forward() {
+        let mut section = Section::everywhere();
+        section.values.user = Some("bob".to_owned());
+        section.values.local_forwards = vec!["80 x.lab:80".to_owned(); 3];
+        let sections = [section];
+        let server = merge("app", &sections, Reading::Server).0;
+        assert_eq!(server.local_forwards.len(), 3);
+        let hop = merge("gw", &sections, Reading::Hop).0;
+        assert_eq!(hop.user.as_deref(), Some("bob"));
+        assert!(hop.local_forwards.is_empty());
     }
 }
