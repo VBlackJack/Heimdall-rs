@@ -268,6 +268,8 @@ fn server_row(index: usize, row: &SessionsRow) -> Element<'_, Message> {
     };
     let route = if candidate.route_lost {
         fl!("ui-openssh-route-lost")
+    } else if candidate.route_hidden {
+        fl!("ui-openssh-route-hidden")
     } else {
         chain(&row.assessment.gateways)
     };
@@ -316,6 +318,7 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
     let said = match diagnostic.code {
         Code::MatchBlockIgnored => fl!("ui-openssh-diag-match"),
         Code::IncludeIgnored => fl!("ui-openssh-diag-include", value = value),
+        Code::QuoteNotClosed => fl!("ui-openssh-diag-quote", value = value),
         Code::IncludeRefused => fl!("ui-openssh-diag-include-refused", value = value),
         Code::IncludeNoMatch => fl!("ui-openssh-diag-include-nomatch", value = value),
         Code::WildcardAliasIgnored => fl!("ui-openssh-diag-wildcard", value = value),
@@ -329,6 +332,7 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         Code::ProxyJumpSyntax => fl!("ui-openssh-diag-syntax", value = value),
         Code::ProxyJumpTooLong => fl!("ui-openssh-diag-jump-long", value = value),
         Code::IdentityFileTildeExpanded => fl!("ui-openssh-diag-tilde", value = value),
+        Code::IdentityFileToken => fl!("ui-openssh-diag-identity-token", value = value),
         Code::CertificateFileDropped => fl!("ui-openssh-diag-certificate-dropped", value = value),
         Code::HostNameFallbackToAlias => fl!("ui-openssh-diag-fallback", value = value),
         Code::HostNameToken => fl!("ui-openssh-diag-host-token", value = value),
@@ -342,6 +346,9 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         }
         Code::LocalForwardBindAddressIgnored => {
             fl!("ui-openssh-diag-lforward-bind", value = value)
+        }
+        Code::RemoteForwardBindAddressIgnored => {
+            fl!("ui-openssh-diag-rforward-bind", value = value)
         }
         Code::DynamicForwardNotImported => {
             fl!("ui-openssh-diag-dforward-not-imported", value = value)

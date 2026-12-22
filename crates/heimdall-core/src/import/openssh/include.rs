@@ -42,8 +42,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use super::{
-    Code, Diagnostic, Item, Level, Parsed, parse_lines, split_directive, split_tokens,
-    strip_comment,
+    Argument, BYTE_ORDER_MARK, Code, Diagnostic, Item, Level, Parsed, parse_lines, split_arguments,
+    split_directive, split_keyword, strip_comment,
 };
 
 /// How deep `Include` goes: the file read first is at depth 0.
@@ -236,6 +236,7 @@ struct Expander {
 impl Expander {
     /// The lines of `text`, an `Include` before the first block followed.
     fn read_text(&mut self, text: &str, file: Option<&Arc<str>>, depth: usize) {
+        let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let mut in_block = false;
         for (index, raw) in text.split('\n').enumerate() {
@@ -245,12 +246,13 @@ impl Expander {
                 .as_ref()
                 .map(|(directive, ..)| directive.to_ascii_lowercase());
             match (keyword.as_deref(), directive) {
-                (Some("include"), Some((_, value, _))) if !in_block => {
+                (Some("include"), Some(_)) if !in_block => {
                     let site = Site {
                         file: file.cloned(),
                         line,
                     };
-                    self.follow(&value, &site, depth);
+                    let arguments = split_keyword(raw.trim()).map_or("", |(_, rest)| rest);
+                    self.follow(arguments, &site, depth);
                     continue;
                 }
                 (Some("host" | "match"), _) => in_block = true,
@@ -264,15 +266,40 @@ impl Expander {
         }
     }
 
-    fn follow(&mut self, value: &str, site: &Site, depth: usize) {
+    /// The files the arguments of one `Include` line name.
+    fn follow(&mut self, arguments: &str, site: &Site, depth: usize) {
+        let Some(arguments) = split_arguments(arguments) else {
+            self.say(Level::Warning, Code::QuoteNotClosed, site, "Include");
+            return;
+        };
         if depth >= MAX_INCLUDE_DEPTH {
-            self.say(Level::Warning, Code::IncludeRefused, site, value);
+            let named: Vec<&str> = arguments.iter().map(|one| one.text.as_str()).collect();
+            self.say(Level::Warning, Code::IncludeRefused, site, &named.join(" "));
             return;
         }
-        for pattern in split_tokens(value) {
+        for Argument {
+            text: pattern,
+            written,
+        } in arguments
+        {
             if self.tried >= MAX_INCLUDED_FILES {
                 self.say(Level::Warning, Code::IncludeRefused, site, &pattern);
                 return;
+            }
+            // A network path is one as written too: reading its backslashes as escapes must
+            // not turn it into an ordinary name.
+            if written
+                .trim_start_matches(['"', '\''])
+                .replace('\\', "/")
+                .starts_with(NETWORK_PREFIX)
+            {
+                self.say(Level::Warning, Code::IncludeRefused, site, written);
+                continue;
+            }
+            // OpenSSH expands tokens and variables here: not done, so not read as a name.
+            if pattern.contains('%') || pattern.contains("${") {
+                self.say(Level::Warning, Code::IncludeRefused, site, &pattern);
+                continue;
             }
             // Said once for the pattern, whatever number of files it refused.
             let mut refused = false;

@@ -57,12 +57,14 @@ use crate::local_forward::{LocalForward, dotnet_ip_address};
 use crate::post_connect::PostConnect;
 use crate::profile::{DEFAULT_SSH_PORT, Forwards, ProfileId, SshGateway, SshProfile};
 
+mod hidden;
 mod include;
 mod limits;
 mod sections;
 
+use hidden::Scope;
 use limits::Budget;
-use sections::{At, Certificate, Forward, Section, Values, merge};
+use sections::{At, Certificate, Forward, Reading, Section, Values, merge};
 
 pub use include::{
     ExpandError, MAX_INCLUDE_DEPTH, MAX_INCLUDE_TOTAL_BYTES, MAX_INCLUDED_FILES, expand_file,
@@ -77,6 +79,12 @@ const ALIAS_TOKEN: char = 'h';
 
 /// The value that switches `ProxyJump` or `ProxyCommand` off, taking its slot.
 const NO_PROXY: &str = "none";
+/// What some editors write in front of a file: not a character of its first line.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+/// The values of `CanonicalizeHostname` that turn it on.
+const CANONICALIZE_ON: [&str; 2] = ["yes", "always"];
+/// What starts a jump host written as a URI.
+const SSH_SCHEME: &str = "ssh://";
 
 /// Lowest port a forward directive may carry, as the C# `TryParseTrailingPort`.
 const FORWARD_PORT_MIN: u32 = 1;
@@ -106,6 +114,9 @@ pub enum Code {
     MatchBlockIgnored,
     /// An `Include`, not followed: inside a `Host` or `Match` block.
     IncludeIgnored,
+    /// A `Host` or `Include` line with a quote left open: not read, and the block of such a
+    /// `Host` line gives no server.
+    QuoteNotClosed,
     /// An `Include` or an included file refused: a path outside the allowed folders, a
     /// network path, a link, a file another user owns or others can write, or a limit.
     IncludeRefused,
@@ -134,6 +145,8 @@ pub enum Code {
     ProxyJumpSyntax,
     /// `~` in `IdentityFile` replaced by the home folder.
     IdentityFileTildeExpanded,
+    /// An `IdentityFile` with a token that is not expanded: kept as written.
+    IdentityFileToken,
     /// A `CertificateFile` that is not an absolute path once `~` is replaced, or that holds a
     /// `%` token other than `%%`: not imported, since the tokens need running state.
     CertificateFileDropped,
@@ -151,6 +164,9 @@ pub enum Code {
     LocalForwardNotImported,
     /// A `LocalForward` bind address that is not the one kept: the forward listens on loopback.
     LocalForwardBindAddressIgnored,
+    /// A `RemoteForward` bind address that is not loopback: dropped, the server deciding
+    /// where it listens.
+    RemoteForwardBindAddressIgnored,
     /// A `DynamicForward` with no valid port: not imported.
     DynamicForwardNotImported,
     /// A `DynamicForward` bind address that is not loopback: dropped, the port kept.
@@ -195,6 +211,8 @@ pub struct Hop {
     pub user: Option<String>,
     /// Its key, from the block the alias names.
     pub identity_file: Option<String>,
+    /// Its certificate, from that block, with the checks of a server's.
+    pub certificate_file: Option<String>,
 }
 
 /// A server of the file, one per alias.
@@ -219,6 +237,8 @@ pub struct Candidate {
     /// The file gives a route that is not imported: connecting would be direct, so the
     /// server is not chosen for the user.
     pub route_lost: bool,
+    /// It has no route of its own, and lines that are not imported may give it one.
+    pub route_hidden: bool,
     /// The SOCKS port of its first `DynamicForward`.
     pub dynamic_forward: Option<u16>,
     /// The gateway's port and the local port of its first acceptable `RemoteForward`.
@@ -269,6 +289,7 @@ pub enum Item {
 /// followed: the text has no file to be relative to.
 #[must_use]
 pub fn parse(contents: &str, home: Option<&Path>) -> Parsed {
+    let contents = contents.strip_prefix(BYTE_ORDER_MARK).unwrap_or(contents);
     let text = contents.replace("\r\n", "\n").replace('\r', "\n");
     parse_lines(
         text.split('\n').enumerate().map(|(index, raw)| Item::Line {
@@ -290,6 +311,9 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
         seen: HashMap::new(),
         current: Some(Section::everywhere()),
         in_match: false,
+        match_scope: None,
+        hidden: Vec::new(),
+        canonical: false,
     };
     let mut lines = 0;
     let mut too_long = false;
@@ -298,11 +322,16 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
     for (position, item) in items.into_iter().enumerate() {
         match item {
             Item::ScopeEnd => {
-                reader.sections.extend(reader.current.take());
+                reader.close();
                 reader.current = Some(Section::everywhere());
                 reader.in_match = false;
+                reader.match_scope = None;
             }
             Item::Diagnostic(diagnostic) => {
+                // A file not followed may hold any route.
+                if matches!(diagnostic.code, Code::IncludeRefused | Code::QuoteNotClosed) {
+                    reader.hide(Scope::Everywhere, true);
+                }
                 let key = (diagnostic.file.as_deref().map(Arc::from), diagnostic.line);
                 positions.entry(key).or_insert(position);
                 reader.diagnostics.push(diagnostic);
@@ -326,13 +355,18 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
         mut diagnostics,
         mut sections,
         current,
+        mut hidden,
+        canonical,
         ..
     } = reader;
-    sections.extend(current);
-    if too_long || !limits::within(&sections) {
+    sections.extend(current.filter(|section| !section.patterns.is_empty()));
+    if too_long || !limits::within(&sections) || !limits::hidden_within(&hidden) {
         return refused();
     }
-    let Some(candidates) = candidates(&sections, &mut diagnostics) else {
+    if canonical {
+        canonical_routes(&sections, &mut hidden);
+    }
+    let Some(candidates) = candidates(&sections, &hidden, &mut diagnostics) else {
         return refused();
     };
     // Said in the order read, whenever each was found.
@@ -343,6 +377,32 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
     Parsed {
         candidates,
         diagnostics,
+    }
+}
+
+/// With `CanonicalizeHostname`, a name is read again once made longer, so a route of the
+/// file may reach a server none of whose sections gives one. What the first reading set
+/// stays.
+fn canonical_routes(sections: &[Section], hidden: &mut Vec<hidden::Line>) {
+    let command =
+        |proxy: &sections::Proxy| proxy.command.as_ref().is_some_and(|at| is_set(&at.value));
+    let jump = |proxy: &sections::Proxy| proxy.jump.as_ref().is_some_and(|at| is_set(&at.value.0));
+    let any_command = hidden.iter().any(|line| line.command)
+        || sections
+            .iter()
+            .any(|section| command(&section.values.proxy));
+    if any_command
+        || !hidden.is_empty()
+        || sections.iter().any(|section| jump(&section.values.proxy))
+    {
+        hidden::add(
+            hidden,
+            hidden::Line {
+                after: usize::MAX,
+                scope: Scope::Everywhere,
+                command: any_command,
+            },
+        );
     }
 }
 
@@ -368,7 +428,12 @@ struct Reader<'a> {
     /// Each alias given a profile, lowercased, with its first spelling.
     seen: HashMap<String, String>,
     current: Option<Section>,
+    /// Whether lines are skipped: a `Match` block, or a `Host` line that could not be read.
     in_match: bool,
+    /// The servers the `Match` block being skipped can apply to; `None` outside one.
+    match_scope: Option<Scope>,
+    hidden: Vec<hidden::Line>,
+    canonical: bool,
 }
 
 impl Reader<'_> {
@@ -382,6 +447,44 @@ impl Reader<'_> {
         });
     }
 
+    /// Ends the block being read. One without any pattern matches nothing: not kept.
+    fn close(&mut self) {
+        self.sections.extend(
+            self.current
+                .take()
+                .filter(|section| !section.patterns.is_empty()),
+        );
+    }
+
+    /// Notes something not imported that may hold a route, at this place.
+    fn hide(&mut self, scope: Scope, command: bool) {
+        let line = hidden::Line {
+            after: self.sections.len(),
+            scope,
+            command,
+        };
+        hidden::add(&mut self.hidden, line);
+    }
+
+    /// A `Match` line starts a block that is skipped, and said.
+    fn skip_match(&mut self, raw: &str, line: usize) {
+        self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
+        let arguments = split_keyword(raw.trim()).map_or("", |(_, rest)| rest);
+        self.match_scope = Some(match_scope(arguments));
+        self.in_match = true;
+    }
+
+    /// A line of a skipped `Match` block: the route it may hold.
+    fn skipped(&mut self, keyword: &str, value: &str) {
+        let Some(scope) = self.match_scope.clone() else {
+            return;
+        };
+        let route = matches!(keyword, "proxyjump" | "proxycommand") && is_set(value);
+        if route || keyword == "include" {
+            self.hide(scope, keyword != "proxyjump");
+        }
+    }
+
     /// One line, `file` being where it is.
     fn read(&mut self, file: Option<&Arc<str>>, line: usize, raw: &str) {
         let Some((directive, value, quoted)) = split_directive(strip_comment(raw).trim()) else {
@@ -389,21 +492,39 @@ impl Reader<'_> {
         };
         // Matched whatever its case; named as written.
         let keyword = directive.to_ascii_lowercase();
+        if keyword == "canonicalizehostname" {
+            self.canonical |= CANONICALIZE_ON
+                .iter()
+                .any(|on| value.eq_ignore_ascii_case(on));
+        }
         if self.in_match {
             match keyword.as_str() {
-                "host" => self.in_match = false,
+                "host" => {
+                    self.in_match = false;
+                    self.match_scope = None;
+                }
                 "match" => {
-                    self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
+                    self.skip_match(raw, line);
                     return;
                 }
-                _ => return,
+                _ => {
+                    self.skipped(&keyword, &value);
+                    return;
+                }
             }
         }
         match keyword.as_str() {
             "host" => {
-                self.sections.extend(self.current.take());
+                self.close();
+                let arguments = split_keyword(raw.trim()).map_or("", |(_, rest)| rest);
+                let Some(words) = split_arguments(arguments) else {
+                    self.say(Level::Warning, line, Code::QuoteNotClosed, Some(&directive));
+                    // Its lines are nobody's: skipped as those of a `Match` block.
+                    self.in_match = true;
+                    return;
+                };
                 self.current = Some(host_section(
-                    &value,
+                    words,
                     file,
                     line,
                     &mut self.diagnostics,
@@ -411,11 +532,20 @@ impl Reader<'_> {
                 ));
             }
             "match" => {
-                self.sections.extend(self.current.take());
-                self.say(Level::Warning, line, Code::MatchBlockIgnored, None);
-                self.in_match = true;
+                self.close();
+                self.skip_match(raw, line);
             }
-            "include" => self.say(Level::Warning, line, Code::IncludeIgnored, Some(&value)),
+            "include" => {
+                self.say(Level::Warning, line, Code::IncludeIgnored, Some(&value));
+                // Read only by the servers of the block it stands in, when it has any.
+                if self
+                    .current
+                    .as_ref()
+                    .is_some_and(|block| !block.patterns.is_empty())
+                {
+                    self.hide(Scope::Section(self.sections.len()), true);
+                }
+            }
             _ => match self.current.as_mut() {
                 Some(section) => {
                     let at = At {
@@ -447,13 +577,17 @@ impl Reader<'_> {
 /// all the same, as OpenSSH reads every block that matches. An alias spelled with another
 /// case is another name to OpenSSH and cannot be a second profile: that is said.
 fn host_section(
-    value: &str,
+    words: Vec<Argument<'_>>,
     file: Option<&Arc<str>>,
     line: usize,
     diagnostics: &mut Vec<Diagnostic>,
     seen: &mut HashMap<String, String>,
 ) -> Section {
-    let patterns = split_tokens(value);
+    let patterns: Vec<String> = words
+        .into_iter()
+        .map(|word| word.text)
+        .filter(|word| !word.is_empty())
+        .collect();
     let mut aliases = Vec::new();
     for token in patterns.iter().filter(|token| !is_wildcard(token)) {
         match seen.get(&token.to_lowercase()) {
@@ -523,6 +657,9 @@ fn apply(
             if expanded != at.value {
                 say(Level::Info, Code::IdentityFileTildeExpanded, at.value);
             }
+            if expanded.replace("%%", "").contains(TOKEN) {
+                say(Level::Warning, Code::IdentityFileToken, expanded.clone());
+            }
             section.values.identity_file = Some(expanded);
         }
         "certificatefile" if section.values.certificate_file.is_none() => {
@@ -535,11 +672,20 @@ fn apply(
                 });
         }
         "proxyjump" => {
-            section.values.proxy.jump.get_or_insert(At {
-                value: (at.value, quoted),
-                file: at.file,
-                line,
-            });
+            // After a `ProxyCommand none` OpenSSH reads no jump: it connects directly.
+            let closed = section
+                .values
+                .proxy
+                .command
+                .as_ref()
+                .is_some_and(|command| command.value.trim().eq_ignore_ascii_case(NO_PROXY));
+            if !closed {
+                section.values.proxy.jump.get_or_insert(At {
+                    value: (at.value, quoted),
+                    file: at.file,
+                    line,
+                });
+            }
         }
         "proxycommand" => {
             section.values.proxy.command.get_or_insert(at);
@@ -604,6 +750,10 @@ fn apply_forward(
             if section.values.remote_forward.is_some() {
                 say(Level::Info, Code::RemoteForwardExtraIgnored, described);
             } else if let Some(ports) = parse_remote_forward(value) {
+                if has_non_loopback_bind(value) {
+                    let code = Code::RemoteForwardBindAddressIgnored;
+                    say(Level::Info, code, described.clone());
+                }
                 section.values.remote_forward = Some(At {
                     value: Forward { ports, described },
                     file: at.file,
@@ -772,7 +922,7 @@ impl Resolver<'_> {
         if self.budget.exhausted() {
             return Rc::default();
         }
-        let values = Rc::new(merge(name, self.sections).0);
+        let values = Rc::new(merge(name, self.sections, Reading::Hop).0);
         self.known.insert(name.to_owned(), Rc::clone(&values));
         values
     }
@@ -800,23 +950,29 @@ fn about<T>(at: &At<T>, level: Level, code: Code, context: &str) -> Diagnostic {
 }
 
 /// The servers of `sections`; `None` when they are past a limit.
-fn candidates(sections: &[Section], diagnostics: &mut Vec<Diagnostic>) -> Option<Vec<Candidate>> {
+fn candidates(
+    sections: &[Section],
+    hidden: &[hidden::Line],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Vec<Candidate>> {
     let mut resolver = Resolver {
         sections,
         known: HashMap::new(),
         budget: Budget::new(sections),
     };
+    resolver.budget.also(hidden::patterns(hidden));
     let mut found = Vec::new();
     let mut told = HashSet::new();
     let mut given = Given::new();
     let mut copies = 0_usize;
+    let mut hops = 0_usize;
     for section in sections {
         for alias in &section.aliases {
             resolver.budget.name(alias);
             if resolver.budget.exhausted() {
                 return None;
             }
-            let (values, extras) = merge(alias, sections);
+            let (values, extras) = merge(alias, sections, Reading::Server);
             for extra in extras {
                 // Told once: most servers leave the same lines aside.
                 if told.insert((extra.code, extra.file.clone(), extra.line)) {
@@ -835,10 +991,16 @@ fn candidates(sections: &[Section], diagnostics: &mut Vec<Diagnostic>) -> Option
             let Some(host_name) = host_name(alias, &block, &values, diagnostics) else {
                 continue;
             };
-            let Some(route) = chain(alias, &host_name, &values.proxy, &mut resolver, diagnostics)
+            let port = values.port.unwrap_or(DEFAULT_SSH_PORT);
+            let server = (host_name.as_str(), port);
+            let Some(route) = chain(alias, server, &values.proxy, &mut resolver, diagnostics)
             else {
                 continue;
             };
+            hops = hops.saturating_add(route.hops.len());
+            if hops > limits::MAX_TOTAL_HOPS {
+                return None;
+            }
             let remote_forward = values.remote_forward.as_ref().map(|at| {
                 let (bind, local) = at.value.ports;
                 // Kept, but the first connection asks: say so, as the C# does.
@@ -853,19 +1015,20 @@ fn candidates(sections: &[Section], diagnostics: &mut Vec<Diagnostic>) -> Option
             if let Some(at) = &values.dynamic_forward {
                 *given.entry((at.file.clone(), at.line)).or_default() += 1;
             }
+            let route_hidden = !route.lost
+                && route.hops.is_empty()
+                && hidden::may_reach(hidden, sections, alias, &host_name);
             found.push(Candidate {
                 alias: alias.clone(),
                 host_name,
                 port: values.port.unwrap_or(DEFAULT_SSH_PORT),
                 user: values.user.clone(),
                 identity_file: values.identity_file.clone(),
-                certificate_file: match &values.certificate_file {
-                    Some(Certificate::Named(path)) => Some(path.clone()),
-                    Some(Certificate::Dropped) | None => None,
-                },
+                certificate_file: named_certificate(&values),
                 line: section.line,
                 proxy_jump: route.hops,
                 route_lost: route.lost,
+                route_hidden,
                 dynamic_forward: values.dynamic_forward.as_ref().map(|at| at.value.ports),
                 remote_forward,
                 local_forwards: values.local_forwards.clone(),
@@ -1043,7 +1206,11 @@ struct Written<'a> {
 /// when it cannot be imported.
 fn written(proxy: &sections::Proxy) -> Result<Option<Written<'_>>, Diagnostic> {
     let command = proxy.command.as_ref().filter(|at| is_set(&at.value));
-    let Some(jump) = proxy.jump.as_ref().filter(|at| is_set(&at.value.0)) else {
+    // In quotes, `none` is read by OpenSSH as a host, quotes and all: not as `none`.
+    let names_a_route = |at: &&At<(String, bool)>| {
+        is_set(&at.value.0) || (at.value.1 && !at.value.0.trim().is_empty())
+    };
+    let Some(jump) = proxy.jump.as_ref().filter(names_a_route) else {
         return match command {
             Some(at) => Err(about(
                 at,
@@ -1077,7 +1244,7 @@ fn written(proxy: &sections::Proxy) -> Result<Option<Written<'_>>, Diagnostic> {
 /// gateway it cannot reach it would be dialled directly.
 fn chain(
     alias: &str,
-    host_name: &str,
+    (host_name, port): (&str, u16),
     proxy: &sections::Proxy,
     resolver: &mut Resolver<'_>,
     diagnostics: &mut Vec<Diagnostic>,
@@ -1091,8 +1258,12 @@ fn chain(
         }
     };
     let refused = |code, context: &str| about(jump, Level::Warning, code, context);
-    // Every name and host on the way, so that a loop ends.
-    let mut seen: HashSet<String> = [alias.to_lowercase(), host_name.to_lowercase()].into();
+    // Every name and host on the way, with its port, so that a loop ends.
+    let mut seen: HashSet<(String, u16)> = [
+        (alias.to_lowercase(), port),
+        (host_name.to_lowercase(), port),
+    ]
+    .into();
     // The gateways, the last one first.
     let mut hops = Vec::new();
     loop {
@@ -1112,7 +1283,9 @@ fn chain(
             // The host behind the name, when it is another one: `HostName %h` names itself.
             let reached = gateway.host_name.to_lowercase();
             let other = reached != name;
-            if !seen.insert(name) || (other && !seen.insert(reached)) {
+            if !seen.insert((name, gateway.port))
+                || (other && !seen.insert((reached, gateway.port)))
+            {
                 diagnostics.push(refused(Code::ProxyJumpCycle, alias));
                 return Some(without_route());
             }
@@ -1133,6 +1306,14 @@ fn chain(
     Some(Route { hops, lost: false })
 }
 
+/// The certificate kept of what a name reads.
+fn named_certificate(values: &Values) -> Option<String> {
+    match &values.certificate_file {
+        Some(Certificate::Named(path)) => Some(path.clone()),
+        Some(Certificate::Dropped) | None => None,
+    }
+}
+
 /// A hop with what its name reads from the sections; `None` when its `HostName` holds a
 /// token that needs running state.
 fn resolve(raw: RawHop, values: &Values) -> Option<Hop> {
@@ -1148,6 +1329,7 @@ fn resolve(raw: RawHop, values: &Values) -> Option<Hop> {
             .filter(|user| !user.trim().is_empty())
             .or_else(|| values.user.clone()),
         identity_file: values.identity_file.clone(),
+        certificate_file: named_certificate(values),
         host: raw.host,
     })
 }
@@ -1168,6 +1350,10 @@ fn parse_hop(value: &str) -> Option<RawHop> {
     if value.is_empty() || has_unsafe_character(value) || value.contains(TOKEN) {
         return None;
     }
+    let (value, uri) = match value.strip_prefix(SSH_SCHEME) {
+        Some(rest) => (rest.strip_suffix('/').unwrap_or(rest), true),
+        None => (value, false),
+    };
     let (user, host_port) = match value.split_once('@') {
         Some((user, rest)) if !user.is_empty() && !rest.is_empty() && !rest.contains('@') => {
             (Some(user.to_owned()), rest)
@@ -1175,13 +1361,29 @@ fn parse_hop(value: &str) -> Option<RawHop> {
         Some(_) => return None,
         None => (None, value),
     };
-    let (host, port) = match host_port.split_once(':') {
-        Some((host, port)) => {
-            let port = port.parse::<u16>().ok().filter(|port| *port != 0)?;
-            (host, Some(port))
-        }
-        None => (host_port, None),
+    // In a URI, what follows a `;` in the account is not of it.
+    let user = if uri {
+        user.map(|user| user.split(';').next().unwrap_or_default().to_owned())
+    } else {
+        user
     };
+    if user.as_deref() == Some("") {
+        return None;
+    }
+    let (host, after) = match host_port.strip_prefix('[') {
+        Some(rest) => rest.split_once(']')?,
+        None => host_port.split_at(host_port.find(':').unwrap_or(host_port.len())),
+    };
+    let port = match after.strip_prefix(':') {
+        Some(port) => Some(port.parse::<u16>().ok().filter(|port| *port != 0)?),
+        None if after.is_empty() => None,
+        None => return None,
+    };
+    // A path, and in a URI a host that is not a name, are refused as OpenSSH refuses them.
+    let named = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    if host.contains('/') || (uri && !host.chars().all(named)) {
+        return None;
+    }
     (!host.is_empty() && host.len() <= limits::MAX_NAME_BYTES).then(|| RawHop {
         host: host.to_owned(),
         user,
@@ -1202,19 +1404,21 @@ fn strip_comment(line: &str) -> &str {
     line
 }
 
-/// The directive and its value; `Keyword value`, `Keyword=value` or `Keyword = value`, as
-/// OpenSSH reads them. A value in double quotes loses them, and says it had them.
-fn split_directive(line: &str) -> Option<(String, String, bool)> {
-    if line.is_empty() {
-        return None;
-    }
+/// The keyword of a line and what follows it, untouched; `Keyword value`, `Keyword=value` or
+/// `Keyword = value`, as OpenSSH reads them.
+fn split_keyword(line: &str) -> Option<(&str, &str)> {
     let end = line.find([' ', '\t', '=']).unwrap_or(line.len());
     let directive = &line[..end];
     if directive.is_empty() {
         return None;
     }
     let rest = line[end..].trim_start();
-    let rest = rest.strip_prefix('=').unwrap_or(rest).trim();
+    Some((directive, rest.strip_prefix('=').unwrap_or(rest).trim()))
+}
+
+/// The directive and its value. A value in double quotes loses them, and says it had them.
+fn split_directive(line: &str) -> Option<(String, String, bool)> {
+    let (directive, rest) = split_keyword(line)?;
     let quoted = rest.len() >= 2 && rest.starts_with('"') && rest.ends_with('"');
     let value = if quoted {
         &rest[1..rest.len() - 1]
@@ -1222,6 +1426,87 @@ fn split_directive(line: &str) -> Option<(String, String, bool)> {
         rest
     };
     Some((directive.to_owned(), value.to_owned(), quoted))
+}
+
+/// The servers the arguments of a `Match` line can apply to: those its `host` and
+/// `originalhost` lists name when it has no other criterion, any of them otherwise.
+fn match_scope(arguments: &str) -> Scope {
+    let Some(arguments) = split_arguments(arguments) else {
+        return Scope::Everywhere;
+    };
+    let mut words = arguments.into_iter().map(|argument| argument.text);
+    let mut lists = Vec::new();
+    while let Some(criterion) = words.next() {
+        let named = criterion.eq_ignore_ascii_case("host")
+            || criterion.eq_ignore_ascii_case("originalhost");
+        match words.next() {
+            Some(list) if named => lists.push(list.to_lowercase()),
+            _ => return Scope::Everywhere,
+        }
+    }
+    if lists.is_empty() {
+        Scope::Everywhere
+    } else {
+        Scope::Names(lists)
+    }
+}
+
+/// One argument of a line.
+struct Argument<'a> {
+    /// What it says, its quotes and escapes read.
+    text: String,
+    /// As the line writes it.
+    written: &'a str,
+}
+
+/// The arguments of a `Host` or `Include` line, as OpenSSH's `argv_split` reads them
+/// (`misc.c`): words end at a space or a tab outside quotes, single or double; a backslash
+/// escapes a quote, a backslash and, outside quotes, a space; `#` starts a comment only
+/// where a word would start. `None` when a quote is left open.
+fn split_arguments(raw: &str) -> Option<Vec<Argument<'_>>> {
+    let mut arguments = Vec::new();
+    let mut chars = raw.char_indices().peekable();
+    while let Some(&(start, first)) = chars.peek() {
+        if matches!(first, ' ' | '\t') {
+            chars.next();
+            continue;
+        }
+        if first == '#' {
+            break;
+        }
+        let mut text = String::new();
+        let mut quote = None;
+        let mut end = raw.len();
+        while let Some((index, c)) = chars.next() {
+            match c {
+                '\\' => match chars.peek() {
+                    Some(&(_, next))
+                        if matches!(next, '\'' | '"' | '\\')
+                            || (quote.is_none() && next == ' ') =>
+                    {
+                        text.push(next);
+                        chars.next();
+                    }
+                    _ => text.push(c),
+                },
+                ' ' | '\t' if quote.is_none() => {
+                    end = index;
+                    break;
+                }
+                '"' | '\'' if quote.is_none() => quote = Some(c),
+                _ if quote == Some(c) => quote = None,
+                _ => text.push(c),
+            }
+        }
+        if quote.is_some() {
+            return None;
+        }
+        arguments.push(Argument {
+            text,
+            written: &raw[start..end],
+        });
+    }
+    Some(arguments)
 }
 
 /// Space-separated words; double quotes group words and are dropped.
@@ -1301,17 +1586,37 @@ pub struct Plan {
 /// Finds and makes the gateways of chains: a saved one when host, port, account and parent
 /// are the same, one made earlier in the same import likewise, a new one otherwise, named
 /// `user@host` or `host`, unique among gateway names.
-struct Gateways<'a> {
-    saved: &'a [SshGateway],
+struct Gateways {
+    /// Each gateway by what makes it the one a hop asks for, a saved one with its name.
+    known: HashMap<GatewayKey, (ProfileId, Option<String>)>,
     made: Vec<SshGateway>,
     names: HashSet<String>,
+    /// The next number to try after a name already taken.
+    suffixes: HashMap<String, u32>,
 }
 
-impl<'a> Gateways<'a> {
-    fn new(saved: &'a [SshGateway]) -> Self {
+/// Host (lowercased), port, account and parent.
+type GatewayKey = (String, u16, Option<String>, Option<ProfileId>);
+
+impl Gateways {
+    fn new(saved: &[SshGateway]) -> Self {
+        let mut known = HashMap::new();
+        for gateway in saved {
+            let user = gateway
+                .username
+                .as_deref()
+                .map(str::trim)
+                .filter(|user| !user.is_empty());
+            let key = gateway_key(&gateway.host, gateway.port, user, gateway.parent.clone());
+            // The first saved one is the one reused.
+            known
+                .entry(key)
+                .or_insert_with(|| (gateway.id.clone(), Some(gateway.name.clone())));
+        }
         Self {
-            saved,
+            known,
             made: Vec::new(),
+            suffixes: HashMap::new(),
             names: saved
                 .iter()
                 .map(|gateway| gateway.name.to_lowercase())
@@ -1333,24 +1638,9 @@ impl<'a> Gateways<'a> {
                 .as_deref()
                 .map(str::trim)
                 .filter(|user| !user.is_empty());
-            let same = |gateway: &&SshGateway| {
-                gateway.host.eq_ignore_ascii_case(&hop.host_name)
-                    && gateway.port == hop.port
-                    && gateway
-                        .username
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|u| !u.is_empty())
-                        == user
-                    && gateway.parent == parent
-            };
-            let reused = self
-                .saved
-                .iter()
-                .find(same)
-                .map(|gateway| gateway.name.clone());
-            let id = if let Some(gateway) = self.saved.iter().chain(&self.made).find(same) {
-                gateway.id.clone()
+            let key = gateway_key(&hop.host_name, hop.port, user, parent.clone());
+            let (id, reused) = if let Some(known) = self.known.get(&key) {
+                known.clone()
             } else {
                 let id = new_id();
                 let base = user.map_or_else(
@@ -1359,7 +1649,7 @@ impl<'a> Gateways<'a> {
                 );
                 let name = self.unique(&base);
                 self.made.push(SshGateway {
-                    certificate_path: None,
+                    certificate_path: hop.certificate_file.as_ref().map(PathBuf::from),
                     id: id.clone(),
                     name,
                     host: hop.host_name.clone(),
@@ -1369,7 +1659,8 @@ impl<'a> Gateways<'a> {
                     parent: parent.clone(),
                     proxy: crate::proxy::ProxySettings::default(),
                 });
-                id
+                self.known.insert(key, (id.clone(), None));
+                (id, None)
             };
             steps.push(GatewayStep {
                 host: hop.host_name.clone(),
@@ -1384,14 +1675,28 @@ impl<'a> Gateways<'a> {
 
     /// `base`, or `base (2)`, `base (3)`... the first no gateway has.
     fn unique(&mut self, base: &str) -> String {
-        let mut name = base.to_owned();
-        let mut suffix = 2_u32;
-        while !self.names.insert(name.to_lowercase()) {
-            name = format!("{base} ({suffix})");
-            suffix += 1;
+        let lowercased = base.to_lowercase();
+        if self.names.insert(lowercased.clone()) {
+            return base.to_owned();
         }
-        name
+        let suffix = self.suffixes.entry(lowercased).or_insert(2);
+        loop {
+            let name = format!("{base} ({suffix})");
+            *suffix += 1;
+            if self.names.insert(name.to_lowercase()) {
+                return name;
+            }
+        }
     }
+}
+
+fn gateway_key(host: &str, port: u16, user: Option<&str>, parent: Option<ProfileId>) -> GatewayKey {
+    (
+        host.to_ascii_lowercase(),
+        port,
+        user.map(str::to_owned),
+        parent,
+    )
 }
 
 /// What the import would do with each candidate, against the saved profile names and

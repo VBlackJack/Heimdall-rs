@@ -940,6 +940,7 @@ ui-openssh-column-user = User
 ui-openssh-column-key = IdentityFile
 ui-openssh-column-chain = Gateway chain
 ui-openssh-route-lost = Route not imported: would connect directly
+ui-openssh-route-hidden = A route may be missing: would connect directly
 ui-openssh-column-status = Status
 ui-openssh-status-new = New
 ui-openssh-status-duplicate = Duplicate
@@ -948,6 +949,7 @@ ui-openssh-diagnostics = Diagnostics ({ $count })
 ui-openssh-diag-line = Line { $line }: { $said }
 ui-openssh-diag-match = Match block not read
 ui-openssh-diag-include = Include directive not followed: { $value }
+ui-openssh-diag-quote = Line not read, a quote is not closed: { $value }
 ui-openssh-diag-include-refused = Include refused (outside the allowed folders, a network path, a link, a file another user owns or others can write, or a limit reached): { $value }
 ui-openssh-diag-include-nomatch = No file matches the Include: { $value }
 ui-openssh-diag-file-line = { $file }, line { $line }: { $said }
@@ -962,10 +964,12 @@ ui-openssh-diag-cycle = ProxyJump cycle detected in chain for Host { $value }
 ui-openssh-diag-syntax = Unrecognised ProxyJump syntax: { $value }
 ui-openssh-diag-jump-long = ProxyJump chain has more gateways than Heimdall-rs takes; route not imported: { $value }
 ui-openssh-diag-tilde = IdentityFile ~ expanded to the home folder: { $value }
+ui-openssh-diag-identity-token = Key path keeps an OpenSSH token Heimdall does not expand (such as %d or %u); check the imported path: { $value }
 ui-openssh-diag-fallback = HostName missing; falling back to alias: { $value }
 ui-openssh-diag-host-token = HostName uses an OpenSSH token Heimdall cannot expand (only %h is supported); host skipped: { $value }
 ui-openssh-diag-rforward-not-imported = RemoteForward not imported (Heimdall remote forwards always target a local loopback port; other hosts, sockets and dynamic forwards are not supported): { $value }
 ui-openssh-diag-rforward-extra = Extra RemoteForward ignored (Heimdall keeps one remote forward per host): { $value }
+ui-openssh-diag-rforward-bind = RemoteForward bind address ignored (the server decides where it listens): { $value }
 ui-openssh-diag-rforward-consent = RemoteForward imported; you will be asked before it opens, at the first connection ({ $value })
 ui-openssh-diag-lforward-not-imported = LocalForward not imported (the value is not a valid listener and target): { $value }
 ui-openssh-diag-lforward-bind = LocalForward bind address ignored (Heimdall always listens on the loopback address): { $value }
@@ -976,7 +980,7 @@ ui-openssh-diag-shared-forward = { $value } applies to { $count ->
     [one] { $count } host
    *[other] { $count } hosts
 }: each of their sessions listens on it
-ui-openssh-diag-too-large = Too many hosts, patterns, forwards or jump chains: nothing of this file is imported
+ui-openssh-diag-too-large = This file is past a limit of the import (lines, names or their length, hosts, patterns, forwards or gateway chains): nothing of it is imported
 ui-openssh-diag-certificate-dropped = CertificateFile is not an absolute path or uses an OpenSSH token; certificate not imported: { $value }
 ui-openssh-import-button = Import
 ui-openssh-done = { $imported } imported, { $duplicates } skipped (duplicates), { $warnings ->
