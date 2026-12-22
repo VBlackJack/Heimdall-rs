@@ -6033,6 +6033,8 @@ impl App {
         if !cfg!(windows) {
             file_import::distrust(&mut report);
         }
+        // Before the scheduled connections and the certificates are read by identifier.
+        self.keep_imported_sessions_off(&mut report);
         let host_keys = std::mem::take(&mut report.host_keys);
         let scheduled = std::mem::take(&mut report.scheduled);
         // Bound to the server of the profile that trusted them, as imported now.
