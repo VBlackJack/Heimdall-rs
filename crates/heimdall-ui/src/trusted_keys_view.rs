@@ -39,7 +39,7 @@ use crate::styles;
 use crate::tokens::{font_size, spacing};
 
 /// Characters of an SSH fingerprint shown before the ellipsis, as the C# list shows it.
-const SSH_FINGERPRINT_SHOWN: usize = 16;
+pub(crate) const SSH_FINGERPRINT_SHOWN: usize = 16;
 /// Characters of an RDP fingerprint shown before the ellipsis.
 const RDP_FINGERPRINT_SHOWN: usize = 20;
 /// Share of a host key row the details, copy and remove buttons take.
