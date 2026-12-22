@@ -41,6 +41,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::driver::{AnswerRegistry, ChannelPrompter, report_failure};
 use crate::event::ConnectionEvent;
+use crate::launch_state::LaunchState;
 use crate::putty::{self, HostKeyProbe, PuttyLaunch, PuttyRefusal, PuttyStarted, Running};
 
 /// Events held while the application reads them: a launch reports a handful.
@@ -90,6 +91,8 @@ pub struct PuttyRouteRequest {
     pub ssh: ConnectOptions,
     /// Stops the attempt, then releases the forward and the gateway.
     pub cancel: CancellationToken,
+    /// Claimed by the starter just before `PuTTY` starts, once all it waits for is done.
+    pub state: LaunchState,
 }
 
 /// What a launch through a gateway reports.
@@ -109,7 +112,8 @@ pub enum PuttyRouteEvent {
 }
 
 /// Launches `PuTTY` as `request` asks, `starter` starting it: what the route reports first,
-/// then the rest. `starter` runs off the runtime's threads, as starting a program waits on
+/// then the rest. `starter` claims the start in the state it is given just before the program
+/// starts, and answers `None` when the launch was given up first. It runs off the runtime's threads, as starting a program waits on
 /// the system; [`putty::start`] is the real one.
 pub fn putty_route_events<S>(
     request: PuttyRouteRequest,
@@ -117,7 +121,7 @@ pub fn putty_route_events<S>(
     starter: S,
 ) -> impl Stream<Item = PuttyRouteEvent> + Send + 'static
 where
-    S: FnOnce(&PuttyLaunch) -> Result<Running, PuttyRefusal> + Send + 'static,
+    S: FnOnce(&PuttyLaunch, &LaunchState) -> Option<Result<Running, PuttyRefusal>> + Send + 'static,
 {
     let (route, route_events) = mpsc::channel(EVENT_BUFFER);
     let (launch, launch_events) = mpsc::channel(EVENT_BUFFER);
@@ -136,7 +140,7 @@ async fn run<S>(
     route: mpsc::Sender<ConnectionEvent>,
     events: mpsc::Sender<PuttyRouteEvent>,
 ) where
-    S: FnOnce(&PuttyLaunch) -> Result<Running, PuttyRefusal> + Send + 'static,
+    S: FnOnce(&PuttyLaunch, &LaunchState) -> Option<Result<Running, PuttyRefusal>> + Send + 'static,
 {
     let PuttyRouteRequest {
         before,
@@ -145,6 +149,7 @@ async fn run<S>(
         launch,
         ssh,
         cancel,
+        state,
     } = request;
     let target = heimdall_core::profile::display_address(&profile.host, profile.port);
     let prompter = Arc::new(ChannelPrompter {
@@ -184,9 +189,21 @@ async fn run<S>(
     };
     let address = forward.address();
     let launch = PuttyLaunch { host_key, ..launch }.through(address);
-    let outcome = tokio::task::spawn_blocking(move || starter(&launch))
-        .await
-        .unwrap_or_else(|error| Err(PuttyRefusal::NotStarted(error.to_string())));
+    // The start is the starter's to claim: what it prepares first may wait, and a launch
+    // given up meanwhile must still start nothing.
+    let token = cancel.clone();
+    let joined = tokio::task::spawn_blocking(move || {
+        (!token.is_cancelled())
+            .then(|| starter(&launch, &state))
+            .flatten()
+    })
+    .await;
+    let Some(launch_result) = joined.transpose() else {
+        log::info!("the PuTTY launch to {target} was cancelled before it started");
+        return;
+    };
+    let outcome =
+        launch_result.unwrap_or_else(|error| Err(PuttyRefusal::NotStarted(error.to_string())));
     let running = match outcome {
         Ok(running) => running,
         Err(refusal) => {
@@ -208,4 +225,40 @@ async fn run<S>(
     drop(gateway);
     log::info!("the PuTTY forward to {target} at {address} is released");
     let _ = events.send(PuttyRouteEvent::Released).await;
+}
+
+/// Runs `start`, which starts a program, off the async threads: `None`, and nothing run,
+/// when `cancel` fired or the launch was given up first. Both are checked there, just before
+/// the program starts, and the start is claimed in `state`.
+pub(crate) async fn start_unless_cancelled<T: Send + 'static>(
+    cancel: CancellationToken,
+    state: LaunchState,
+    start: impl FnOnce() -> T + Send + 'static,
+) -> Option<Result<T, tokio::task::JoinError>> {
+    tokio::task::spawn_blocking(move || (!cancel.is_cancelled() && state.start()).then(start))
+        .await
+        .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_cancelled_launch_starts_nothing() {
+        let cancel = CancellationToken::new();
+        let state = LaunchState::default();
+        let started = start_unless_cancelled(cancel.clone(), state.clone(), || "started").await;
+        assert!(matches!(started, Some(Ok("started"))), "{started:?}");
+        assert!(!state.give_up(), "claimed as started");
+
+        let given_up = LaunchState::default();
+        assert!(given_up.give_up());
+        let started = start_unless_cancelled(cancel.clone(), given_up, || "started").await;
+        assert!(started.is_none(), "{started:?}");
+
+        cancel.cancel();
+        let started = start_unless_cancelled(cancel, LaunchState::default(), || "started").await;
+        assert!(started.is_none(), "{started:?}");
+    }
 }

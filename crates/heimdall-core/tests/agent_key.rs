@@ -344,9 +344,16 @@ fn a_gateway_of_a_file_never_takes_the_id_of_a_profile() {
     // Without the profile ids, the id is kept: the guard is what changes it.
     taken.clear();
     let mut report = import(json, None).expect("reads");
+    // The file's own sessions count too: the one under this id goes first.
+    report.profiles.clear();
     report.gateways = vec![gateway("s")];
     reconcile_avoiding(&mut report, &[], &taken, &mut || id("fresh"));
     assert_eq!(report.gateways[0].id, id("s"));
+    // With that session kept, the gateway is given another.
+    let mut report = import(json, None).expect("reads");
+    report.gateways = vec![gateway("s")];
+    reconcile_avoiding(&mut report, &[], &taken, &mut || id("fresh"));
+    assert_eq!(report.gateways[0].id, id("fresh"));
 }
 
 #[test]

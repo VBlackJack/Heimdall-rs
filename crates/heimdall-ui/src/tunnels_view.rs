@@ -226,12 +226,17 @@ pub fn host_key<'a>(
     port: u16,
     fingerprint: &'a str,
     algorithm: &'a str,
+    certificate_note: Option<String>,
 ) -> Element<'a, Message> {
     let port = port.to_string();
     // As the C# `HostKeyPromptDialog`: the warning's icon beside its title.
     let body = column![
         crate::dialog_parts::body(fl!("ui-hostkey-body", host = host, port = port.as_str())),
         text(fl!("ui-hostkey-algorithm", algorithm = algorithm)).font(Font::MONOSPACE),
+    ]
+    // Why no host certificate was trusted, when an authority is named for the server.
+    .push(certificate_note.map(text))
+    .push(
         row![
             text(fl!("ui-hostkey-fingerprint", fingerprint = fingerprint))
                 .font(Font::MONOSPACE)
@@ -243,7 +248,7 @@ pub fn host_key<'a>(
         ]
         .spacing(spacing::SM)
         .align_y(Alignment::Center),
-    ]
+    )
     .spacing(spacing::SM);
     crate::dialog_parts::form(
         crate::dialog_parts::header(

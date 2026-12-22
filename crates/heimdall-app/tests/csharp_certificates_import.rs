@@ -23,6 +23,9 @@ use heimdall_app::{
     App, AppConfig, CarriedCertificates, Dialog, ImportSummary, Message, SettingsMessage,
     SystemCredentials, TrustedKey, TrustedKeysMessage,
 };
+use heimdall_core::profile::{ProfileId, SshGateway};
+use heimdall_core::proxy::ProxySettings;
+use heimdall_core::store::ProfileStore;
 use heimdall_rdp::{CertificateHash, CertificateVerdict, Fingerprint, KnownRdpHosts};
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
@@ -216,5 +219,39 @@ fn a_part_the_profiles_cannot_read_leaves_the_certificates_read() {
             ftps: 1,
             ..CarriedCertificates::default()
         }))
+    );
+}
+
+#[test]
+fn a_certificate_follows_its_session_renamed_off_a_gateway_s_identifier() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
+    store.merge_gateways([SshGateway {
+        certificate_path: None,
+        id: ProfileId::new("r"),
+        name: "Edge".to_owned(),
+        host: "edge.lab".to_owned(),
+        port: 22,
+        username: Some("ops".to_owned()),
+        key_path: None,
+        parent: None,
+        proxy: ProxySettings::default(),
+    }]);
+    store.save().expect("save");
+    let mut app = App::new(config(dir.path(), &settings()));
+    app.update(Message::ImportLegacy);
+    assert!(
+        matches!(
+            report(&app).certificates,
+            Some(Ok(CarriedCertificates { rdp: 1, .. }))
+        ),
+        "{:?}",
+        report(&app).certificates
+    );
+    let store = ProfileStore::open(dir.path().join("profiles.toml")).expect("saved");
+    assert_ne!(
+        store.rdp_profiles()[0].id,
+        ProfileId::new("r"),
+        "off the gateway's"
     );
 }

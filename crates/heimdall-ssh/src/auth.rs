@@ -31,6 +31,11 @@
 //!    security key (FIDO/U2F), which would otherwise never be reached. An agent's certificate
 //!    outside its validity window, or not a user certificate, is left out before the count:
 //!    every server refuses it;
+//!    When the profile has a chosen agent key (`ConnectOptions::agent_keys`), step 3 is
+//!    replaced by that key alone: after the key file, if any, and not again when it is the same
+//!    key; first its certificate when an agent holds one for it, then the key itself, with no
+//!    cap and no other agent key ever offered. A chosen key no agent holds ends the sign-in
+//!    with [`ConnectError::AgentKeyNotLoaded`], before any attempt reaches the server;
 //! 4. keyboard-interactive; once started it is never abandoned for another method, because
 //!    russh waits for the round's answer and ignores anything else. Its first round that asks
 //!    for the account's password alone is asked as the password method asks it, so a saved or
@@ -66,9 +71,10 @@ use russh::keys::{Algorithm, Certificate, HashAlg, PrivateKey, PrivateKeyWithHas
 use russh::{Disconnect, MethodKind, MethodSet};
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::{self, Agent, AgentSignError, AgentSigner, Held, SignWait};
+use crate::agent::{self, Agent, AgentSignError, AgentSigner, Held, SignWait, fingerprint_of};
 use crate::certificate::{self, Explicit, LocalSignError, LocalSigner};
 use crate::client::{ClientHandler, ServerMessage, ask};
+use crate::connection::ChosenKeyFailure;
 use crate::error::{AuthMethod, ConnectError, is_too_many_auth_message};
 use crate::key_file::{KeyFile, KeyFileError};
 use crate::options::{AgentSource, ConnectOptions};
@@ -118,6 +124,8 @@ pub(crate) struct AuthContext<'a, P: Prompter> {
     pub(crate) key_path: Option<&'a Path>,
     /// The certificate the profile names for the key, read before dialling.
     pub(crate) certificate: Option<&'a Explicit>,
+    /// The fingerprint of the agent key the profile is limited to, if it is.
+    pub(crate) agent_key: Option<&'a str>,
     pub(crate) options: &'a ConnectOptions,
     pub(crate) cancel: &'a CancellationToken,
     pub(crate) server_message: &'a ServerMessage,
@@ -144,6 +152,13 @@ struct Attempts<'a, P: Prompter> {
     /// The other-agent-keys pass is running: only its identities are counted in
     /// `agent_offered`.
     counting_offered: bool,
+    /// The key the profile's key file signed with or would sign with, once known: the chosen
+    /// agent key is not offered again when it is this one.
+    key_file_key: Option<KeyData>,
+    /// Set when the agent did not sign for the security key of the key file.
+    file_key_failure: Option<ChosenKeyFailure>,
+    /// Why the chosen agent key did not sign in, if it did not.
+    chosen_failure: Option<ChosenKeyFailure>,
     /// A method of this pass was accepted as one factor among several.
     partial: bool,
     /// Password questions asked on this connection, by either method.
@@ -292,14 +307,17 @@ fn sign_wait<'a, P: Prompter>(ctx: &AuthContext<'a, P>) -> SignWait<'a, P> {
     }
 }
 
-pub(crate) async fn authenticate<P: Prompter>(ctx: AuthContext<'_, P>) -> Result<(), ConnectError> {
+/// Signs in. On success, says why the chosen agent key did not, when another method did.
+pub(crate) async fn authenticate<P: Prompter>(
+    ctx: AuthContext<'_, P>,
+) -> Result<Option<ChosenKeyFailure>, ConnectError> {
     let first = ctx
         .handle
         .authenticate_none(ctx.username)
         .await
         .map_err(|error| request_failed(&ctx, 0, error))?;
     let methods = match first {
-        russh::client::AuthResult::Success => return Ok(()),
+        russh::client::AuthResult::Success => return Ok(None),
         russh::client::AuthResult::Failure {
             remaining_methods, ..
         } => remaining_methods,
@@ -314,12 +332,22 @@ pub(crate) async fn authenticate<P: Prompter>(ctx: AuthContext<'_, P>) -> Result
         agents_loaded: false,
         agent_offered: Vec::new(),
         counting_offered: false,
+        key_file_key: None,
+        file_key_failure: None,
+        chosen_failure: None,
         partial: false,
         password_questions: 0,
         password_refusals: 0,
     };
     attempts.ensure_open()?;
-    attempts.run().await
+    attempts.run().await?;
+    // A limited hop offers a key as soon as the server lists keys: none offered, it never did.
+    let not_accepted = attempts.ctx.agent_key.is_some()
+        && !attempts.tried_method(AuthMethod::Agent)
+        && !attempts.tried_method(AuthMethod::KeyFile);
+    Ok(attempts
+        .chosen_failure
+        .or(not_accepted.then_some(ChosenKeyFailure::NotAccepted)))
 }
 
 impl<P: Prompter> Attempts<'_, P> {
@@ -359,9 +387,16 @@ impl<P: Prompter> Attempts<'_, P> {
             self.tried_method(AuthMethod::Agent) || self.tried_method(AuthMethod::KeyFile);
         if !keys_tried && self.allows(MethodKind::PublicKey) {
             self.load_agents().await?;
-            let accepted = match self.ctx.key_path {
-                Some(key_path) => self.key_file(key_path).await?,
-                None => self.other_agent_keys().await?,
+            if let Some(chosen) = self.ctx.agent_key {
+                self.require_loaded(chosen)?;
+            }
+            let accepted = match (self.ctx.key_path, self.ctx.agent_key) {
+                (Some(key_path), None) => self.key_file(key_path).await?,
+                (Some(key_path), Some(chosen)) => {
+                    self.key_file(key_path).await? || self.chosen_agent_key(chosen).await?
+                }
+                (None, Some(chosen)) => self.chosen_agent_key(chosen).await?,
+                (None, None) => self.other_agent_keys().await?,
             };
             if accepted {
                 return Ok(true);
@@ -372,6 +407,16 @@ impl<P: Prompter> Attempts<'_, P> {
             && self.keyboard_interactive().await?
         {
             return Ok(true);
+        }
+        // Keys listed only after a first factor: a limited hop offers its key in the next
+        // pass, before a password could sign in without it.
+        if self.partial
+            && self.ctx.agent_key.is_some()
+            && self.allows(MethodKind::PublicKey)
+            && !self.tried_method(AuthMethod::Agent)
+            && !self.tried_method(AuthMethod::KeyFile)
+        {
+            return Ok(false);
         }
         Ok(self.allows(MethodKind::Password)
             && !self.tried_method(AuthMethod::Password)
@@ -612,6 +657,9 @@ impl<P: Prompter> Attempts<'_, P> {
             explicit.ensure_for(public)?;
         }
         if let Some(public) = &public {
+            self.key_file_key = Some(public.key_data().clone());
+        }
+        if let Some(public) = &public {
             match self
                 .profile_certificate(&file, public, sibling, &mut local)
                 .await?
@@ -621,7 +669,10 @@ impl<P: Prompter> Attempts<'_, P> {
                 Some(_) if self.partial => return Ok(false),
                 // The agent holding the security key did not sign: asking it again for the
                 // same key would only ask for another touch.
-                Some(Signed::Failed) if is_security_key_public(public) => return Ok(false),
+                Some(Signed::Failed) if is_security_key_public(public) => {
+                    self.file_key_failure = Some(ChosenKeyFailure::NotSigned);
+                    return Ok(false);
+                }
                 _ => {}
             }
             if !self.allows(MethodKind::PublicKey) {
@@ -632,6 +683,10 @@ impl<P: Prompter> Attempts<'_, P> {
                     Signed::Accepted => return Ok(true),
                     // The server saw the agent's signature and refused it.
                     Signed::Refused => return Ok(false),
+                    // A security key's file never signs: nothing reached the server's check.
+                    Signed::Failed if is_security_key_public(public) => {
+                        self.file_key_failure = Some(ChosenKeyFailure::NotSigned);
+                    }
                     Signed::Failed => {}
                 }
             }
@@ -645,6 +700,7 @@ impl<P: Prompter> Attempts<'_, P> {
             return Ok(false);
         }
         let key = self.local_key(&file, &mut local).await?;
+        self.key_file_key = Some(key.public_key().key_data().clone());
         let hash = self.hash_for(key.public_key());
         note(&mut self.tried, AuthMethod::KeyFile);
         let result = self
@@ -760,6 +816,98 @@ impl<P: Prompter> Attempts<'_, P> {
                 Err(error) => return Err(error.into()),
             }
         }
+    }
+
+    /// Fails when no agent holds the chosen key, as a key or through a certificate. Nothing
+    /// else is offered in its place.
+    fn require_loaded(&self, fingerprint: &str) -> Result<(), ConnectError> {
+        if self
+            .agent_identities
+            .iter()
+            .any(|(_, held)| held.fingerprint() == fingerprint)
+        {
+            return Ok(());
+        }
+        Err(ConnectError::AgentKeyNotLoaded {
+            fingerprint: fingerprint.to_owned(),
+            gateway: false,
+        })
+    }
+
+    /// The identities of the chosen key, in the order they are offered: its certificate, at
+    /// most one, then the key itself. A certificate is the chosen key's when the key it
+    /// certifies has the chosen fingerprint.
+    fn chosen_identities(&self, fingerprint: &str) -> Vec<(usize, Held)> {
+        let find = |wanted_certificate: bool| {
+            self.agent_identities
+                .iter()
+                .find(|(_, held)| {
+                    matches!(held, Held::Certificate(_)) == wanted_certificate
+                        && held.fingerprint() == fingerprint
+                })
+                .cloned()
+        };
+        [find(true), find(false)].into_iter().flatten().collect()
+    }
+
+    /// Offers the key the profile is limited to, and no other agent key: its certificate
+    /// first when an agent holds one, then the key. Not offered when the profile's key file is
+    /// that very key: the file's attempt was it.
+    async fn chosen_agent_key(&mut self, fingerprint: &str) -> Result<bool, ConnectError> {
+        if self.partial {
+            return Ok(false);
+        }
+        if self
+            .key_file_key
+            .as_ref()
+            .is_some_and(|key| fingerprint_of(key) == fingerprint)
+        {
+            // The key file's attempt was the chosen key's.
+            self.chosen_failure = Some(self.file_key_failure.unwrap_or(ChosenKeyFailure::Refused));
+            return Ok(false);
+        }
+        // The server stopped listing keys, the key file refused, before this one was offered.
+        if !self.allows(MethodKind::PublicKey) {
+            self.chosen_failure = Some(ChosenKeyFailure::NotAccepted);
+            return Ok(false);
+        }
+        self.counting_offered = true;
+        let mut unsigned = false;
+        let mut failure = None;
+        for (index, held) in self.chosen_identities(fingerprint) {
+            if !self.allows(MethodKind::PublicKey) {
+                break;
+            }
+            // A second identity of a security key the agent did not sign for would only ask
+            // for a second touch.
+            if unsigned && held.is_security_key() {
+                continue;
+            }
+            let signed = match &held {
+                Held::Key(key) => self.with_agent(index, key).await?,
+                Held::Certificate(cert) => self.certificate_with_agent(index, cert, None).await?,
+            };
+            if signed == Signed::Accepted {
+                return Ok(true);
+            }
+            if signed == Signed::Failed && held.is_security_key() {
+                unsigned = true;
+            }
+            if self.partial {
+                break;
+            }
+            // Refused by the server says more than an identity the agent did not sign.
+            if signed == Signed::Refused {
+                failure = Some(ChosenKeyFailure::Refused);
+            } else {
+                failure.get_or_insert(ChosenKeyFailure::NotSigned);
+            }
+        }
+        // Accepted as one factor of several is the key used: nothing to say.
+        if !self.partial {
+            self.chosen_failure = failure;
+        }
+        Ok(false)
     }
 
     async fn other_agent_keys(&mut self) -> Result<bool, ConnectError> {

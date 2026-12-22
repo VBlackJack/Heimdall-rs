@@ -345,6 +345,7 @@ fn an_unknown_server_key_is_never_asked_about() {
             port: 22,
             fingerprint: "SHA256:x".to_owned(),
             key: Arc::new(PublicKey::from_openssh(HOST_KEY.trim()).expect("key")),
+            certificate: None,
         },
     );
     assert!(effects.is_empty(), "{effects:?}");

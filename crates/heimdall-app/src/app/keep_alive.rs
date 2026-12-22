@@ -44,6 +44,7 @@ impl App {
             other => other.clone(),
         };
         options.run_trust = self.run_trust.clone();
+        options.startup_gate = self.startup_gate.clone();
         options.keepalive_interval =
             Duration::from_secs(u64::from(self.settings.ssh_keep_alive_interval));
         options

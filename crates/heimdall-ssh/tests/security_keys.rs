@@ -841,6 +841,39 @@ async fn a_security_key_asked_for_in_vain_is_not_asked_again_through_its_certifi
 }
 
 #[tokio::test]
+async fn a_chosen_security_key_asked_for_in_vain_is_not_asked_again_through_its_certificate() {
+    let device = ed25519_device(9);
+    let (public, _file) = security_key_pair(&device, APPLICATION, FLAGS_USER_PRESENT);
+    let server = start(trusting_authority(&public)).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let agent = fake_agent::start_refusing(
+        dir.path(),
+        vec![
+            Entry::security_key(device.clone(), APPLICATION, FLAGS_USER_PRESENT, COUNTER),
+            Entry::certified_security_key(
+                device,
+                APPLICATION,
+                FLAGS_USER_PRESENT,
+                COUNTER,
+                certificate_for(&public),
+            ),
+        ],
+    );
+    let mut options = options(dir.path(), server.port, agent.source.clone());
+    options.agent_keys.insert(
+        heimdall_core::profile::ProfileId::new("test"),
+        public.fingerprint(russh::keys::HashAlg::Sha256).to_string(),
+    );
+    let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD]));
+
+    let result = login_with(server.port, None, &options, &prompter).await;
+
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(agent.sign_requests().len(), 1, "one request, one touch");
+    assert_eq!(prompter.asked(), vec!["password"]);
+}
+
+#[tokio::test]
 async fn a_security_key_file_whose_certificate_differs_from_the_agents_signs_with_the_agents() {
     let device = ed25519_device(9);
     let (public, file) = security_key_pair(&device, APPLICATION, FLAGS_USER_PRESENT);
@@ -951,3 +984,49 @@ async fn cancelling_while_an_agent_lists_its_keys_ends_the_connection_at_once() 
 
 /// Under the time an agent is allowed to list its keys: a cancellation does not wait for it.
 const LISTING_LIMIT: Duration = Duration::from_secs(3);
+
+#[tokio::test]
+async fn a_chosen_security_key_file_the_agent_does_not_sign_is_said_as_unsigned() {
+    let device = ed25519_device(9);
+    let (public, file) = security_key_pair(&device, APPLICATION, FLAGS_USER_PRESENT);
+    let server = start(trusting(std::slice::from_ref(&public))).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let key = write_key_file(dir.path(), &file, Some(FIXTURE_PASSPHRASE));
+    let agent = fake_agent::start_refusing(
+        dir.path(),
+        vec![Entry::security_key(
+            device,
+            APPLICATION,
+            FLAGS_USER_PRESENT,
+            COUNTER,
+        )],
+    );
+    let mut options = options(dir.path(), server.port, agent.source.clone());
+    options.agent_keys.insert(
+        heimdall_core::profile::ProfileId::new("test"),
+        public.fingerprint(russh::keys::HashAlg::Sha256).to_string(),
+    );
+    let mut profile = profile(server.port, None);
+    profile.key_path = Some(key);
+
+    let connection = tokio::time::timeout(
+        STEP_TIMEOUT,
+        heimdall_ssh::establish_via(
+            &[],
+            &profile,
+            &options,
+            Arc::new(ScriptedPrompter::passwords(&[PASSWORD])),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("connected in time")
+    .expect("the password signs in");
+
+    let said: Vec<_> = connection
+        .unused_chosen_keys()
+        .iter()
+        .map(|unused| unused.failure)
+        .collect();
+    assert_eq!(said, [heimdall_ssh::ChosenKeyFailure::NotSigned]);
+}

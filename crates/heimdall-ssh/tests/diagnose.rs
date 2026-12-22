@@ -22,6 +22,7 @@ mod common;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use common::fake_agent::{self, Entry};
 use common::{
     KbdRound, LOOPBACK, PASSWORD, STEP_TIMEOUT, Spec, TestServer, host_public_key, options_empty,
     profile, start,
@@ -345,3 +346,71 @@ async fn a_gateway_certificate_without_a_key_is_ignored_by_the_step() {
     let seen = outcomes(&[gateway], &[password(PASSWORD)], None, &options).await;
     assert_eq!(seen, [(StepOf::Gateway(0), Outcome::Passed)]);
 }
+
+#[tokio::test]
+async fn a_gateways_chosen_agent_key_that_no_agent_holds_is_found_before_it_is_dialled() {
+    let gateway = start(gateway_spec(vec![MethodKind::Password])).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let held = common::host_private_key("host-ed25519");
+    let agent = fake_agent::start(dir.path(), vec![Entry::key(held)]);
+    let mut options = trusting(dir.path(), &[&gateway]);
+    options.agent = agent.source.clone();
+    options.agent_keys.insert(
+        heimdall_core::profile::ProfileId::new("test"),
+        CHOSEN_KEY.to_owned(),
+    );
+
+    let seen = outcomes(
+        &[profile(gateway.port, None)],
+        &[password(PASSWORD)],
+        None,
+        &options,
+    )
+    .await;
+
+    assert_eq!(seen, [(StepOf::Gateway(0), Outcome::Auth)]);
+    assert_eq!(
+        gateway
+            .observed
+            .lock()
+            .expect("observed")
+            .connections_opened,
+        0,
+        "no TCP connection was made"
+    );
+}
+
+#[tokio::test]
+async fn a_gateways_chosen_agent_key_that_is_held_lets_the_test_go_on() {
+    let gateway = start(gateway_spec(vec![
+        MethodKind::PublicKey,
+        MethodKind::Password,
+    ]))
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let held = common::host_private_key("host-ed25519");
+    let fingerprint = held
+        .public_key()
+        .fingerprint(russh::keys::HashAlg::Sha256)
+        .to_string();
+    let agent = fake_agent::start(dir.path(), vec![Entry::key(held)]);
+    let mut options = trusting(dir.path(), &[&gateway]);
+    options.agent = agent.source.clone();
+    options
+        .agent_keys
+        .insert(heimdall_core::profile::ProfileId::new("test"), fingerprint);
+
+    let seen = outcomes(
+        &[profile(gateway.port, None)],
+        &[password(PASSWORD)],
+        None,
+        &options,
+    )
+    .await;
+
+    // The key is refused and the password logs in: the test went on past the check.
+    assert_eq!(seen, [(StepOf::Gateway(0), Outcome::Passed)]);
+}
+
+/// A fingerprint no agent of these tests holds.
+const CHOSEN_KEY: &str = "SHA256:T4mtd9F82fHC/2siuv/eSzmN3c3Y6tiGOOxaMC2fHqo";

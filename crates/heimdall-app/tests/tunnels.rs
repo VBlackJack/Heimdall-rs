@@ -282,6 +282,7 @@ fn a_gateway_s_unknown_key_is_asked_about_then_learnt_and_the_tunnel_tried_again
             port: 22,
             fingerprint: "SHA256:fingerprint".to_owned(),
             key: Arc::new(key.clone()),
+            certificate: None,
         })
     };
     assert!(event(&mut app, id, unknown()).is_empty());
@@ -335,6 +336,7 @@ fn a_pin_carried_over_while_the_gateway_s_key_is_asked_about_refuses_it_as_a_cha
             port: 22,
             fingerprint: "SHA256:fingerprint".to_owned(),
             key: Arc::new(key.clone()),
+            certificate: None,
         }),
     );
     assert!(matches!(&app.dialog, Some(Dialog::TunnelHostKey { .. })));
@@ -365,6 +367,7 @@ fn a_pin_carried_over_while_the_gateway_s_key_is_asked_about_refuses_it_as_a_cha
                 target: Some(target),
                 recorded,
                 offered,
+                certificate: None,
             })) if target.host == "bastion.lab" && target.port == 22
                 && *recorded == pinned && *offered == heimdall_ssh::fingerprint(&key)
         ),
@@ -397,6 +400,7 @@ fn a_key_arriving_while_another_dialog_is_open_is_never_asked_nor_accepted() {
             port: 22,
             fingerprint: "SHA256:fingerprint".to_owned(),
             key: Arc::new(PublicKey::from_openssh(GATEWAY_KEY.trim()).expect("key")),
+            certificate: None,
         }),
     );
     assert!(
@@ -533,6 +537,7 @@ fn a_gateway_s_key_trusted_once_opens_the_tunnel_and_is_never_written_and_its_fi
             port: 22,
             fingerprint: "SHA256:fingerprint".to_owned(),
             key: Arc::new(key.clone()),
+            certificate: None,
         }),
     );
     assert!(matches!(
@@ -943,6 +948,7 @@ fn a_refusal_stops_the_reconnection_at_once_but_a_network_failure_does_not() {
             target: None,
             recorded: "SHA256:a".to_owned(),
             offered: "SHA256:b".to_owned(),
+            certificate: None,
         },
     ] {
         let id = trying(&mut app);
@@ -998,6 +1004,7 @@ fn an_untrusted_key_or_a_question_nothing_saved_answers_stops_it_without_asking(
             port: 22,
             fingerprint: "SHA256:fingerprint".to_owned(),
             key: Arc::new(key),
+            certificate: None,
         }),
     );
     assert!(effects.is_empty() && app.dialog.is_none(), "{effects:?}");
@@ -1081,4 +1088,46 @@ fn closing_a_tunnel_never_lets_it_reconnect() {
     event(&mut app, plain, TunnelEvent::Opened(local()));
     assert!(event(&mut app, plain, TunnelEvent::Closed).is_empty());
     assert_eq!(status(&app, plain), TunnelStatus::Interrupted);
+}
+
+#[test]
+fn why_no_certificate_was_trusted_stays_with_the_gateway_key_asked_about_for_a_tunnel() {
+    let problem = Some(heimdall_ssh::HostCertificateProblem::Expired);
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    save_gateway(&mut app);
+    let id = open_tunnel(&mut app);
+    event(
+        &mut app,
+        id,
+        TunnelEvent::Route(ConnectionEvent::UnknownHostKey {
+            host: "bastion.lab".to_owned(),
+            port: 22,
+            fingerprint: "SHA256:fingerprint".to_owned(),
+            key: Arc::new(PublicKey::from_openssh(GATEWAY_KEY.trim()).expect("key")),
+            certificate: problem,
+        }),
+    );
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::TunnelHostKey { certificate, .. }) if *certificate == problem
+    ));
+    // Another key recorded meanwhile: the refusal still says why.
+    let other = PublicKey::from_openssh(
+        include_str!("../../heimdall-ssh/tests/fixtures/hostkeys/host-ed25519-other.pub").trim(),
+    )
+    .expect("key");
+    KnownHosts::new(dir.path().join("known_hosts"))
+        .learn("bastion.lab", 22, &other)
+        .expect("recorded");
+    assert!(app.update(Message::ConfirmDialog).is_empty());
+    assert!(
+        matches!(
+            app.notice(),
+            Some(Notice::TunnelFailed(UiError::HostKeyChanged { certificate, .. }))
+                if *certificate == problem
+        ),
+        "{:?}",
+        app.notice()
+    );
 }

@@ -147,6 +147,7 @@ fn a_gateways_key_in_an_rdp_tab_is_learnt_as_the_gateways_and_the_rdp_attempt_st
             port: 2222,
             fingerprint: "SHA256:x".to_owned(),
             key: Arc::new(PublicKey::from_openssh(GATEWAY_KEY.trim()).expect("key")),
+            certificate: None,
         },
     });
     assert!(matches!(
@@ -201,6 +202,7 @@ fn a_gateways_changed_key_is_forgotten_and_the_rdp_attempt_starts_again_its_cert
             }),
             recorded: "SHA256:old".to_owned(),
             offered: "SHA256:new".to_owned(),
+            certificate: None,
         }),
     });
     let effects = app.update(Message::ForgetServer(tab));
