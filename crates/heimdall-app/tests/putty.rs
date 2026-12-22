@@ -21,6 +21,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use heimdall_app::profile_draft::ProfileField;
 use heimdall_app::putty::{HostKeyProbe, PuttyProbeId, PuttyRefusal, PuttyStarted, probe_host_key};
 use heimdall_app::putty_driver::{PuttyRouteEvent, PuttyRouteId, PuttyRouteRequest};
 use heimdall_app::x11_server::{X11Outcome, X11Settings};
@@ -862,6 +863,82 @@ fn a_host_key_accepted_opens_nothing_for_a_profile_limited_meanwhile() {
     let effects = app.update(Message::ConfirmDialog);
     assert!(effects.is_empty(), "{effects:?}");
     refused_for_the_chosen_key(&app);
+}
+
+/// The form of "web" saved under another user name.
+fn save_web(app: &mut App) {
+    app.update(Message::EditProfile(ProfileId::new("web")));
+    app.update(Message::ProfileField {
+        field: ProfileField::Username,
+        value: "other".to_owned(),
+    });
+    app.update(Message::SaveProfile {
+        password: None,
+        passphrase: None,
+    });
+    assert_eq!(app.dialog, None, "saved");
+}
+
+/// What says that a launch in `PuTTY` was given up.
+fn putty_cancelled() -> Notice {
+    Notice::PuttyRefused(PuttyRefusal::HostKey(UiError::Cancelled))
+}
+
+#[test]
+fn saving_a_session_gives_up_its_launch_through_a_gateway_waiting_at_the_gate() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), routed);
+    let effects = app.merge_revocations_from(Some(dir.path().join("known_hosts_user")));
+    let (id, request) = open_routed(&mut app);
+    save_web(&mut app);
+    assert_eq!(app.notice(), Some(&putty_cancelled()));
+    assert!(request.cancel.is_cancelled(), "no route goes on");
+    assert!(!request.state.start(), "and PuTTY never starts");
+    let late = app.update(Message::PuttyRoute {
+        id,
+        event: PuttyRouteEvent::HostKey(HostKeyProbe::Trusted("SHA256:x".to_owned())),
+    });
+    assert!(late.is_empty(), "no LaunchPutty: {late:?}");
+    drop(effects);
+}
+
+#[test]
+fn saving_a_session_gives_up_its_direct_launch_and_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, _) = probe_of(&app.update(web()));
+    let waiting = launch_state(&app.update(trusted(id)));
+    save_web(&mut app);
+    assert!(!waiting.start(), "the program never starts");
+    assert_eq!(app.notice(), Some(&putty_cancelled()));
+}
+
+#[test]
+fn deleting_a_session_gives_up_its_waiting_launch_and_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, cancel) = probe_of(&app.update(web()));
+    app.update(Message::RequestDeleteProfile(ProfileId::new("web")));
+    app.update(Message::ConfirmDialog);
+    assert!(cancel.is_cancelled());
+    assert!(app.update(trusted(id)).is_empty(), "nothing started");
+    assert_eq!(app.notice(), Some(&putty_cancelled()));
+}
+
+#[test]
+fn saving_a_session_leaves_a_program_already_started_and_says_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), routed);
+    let (id, request) = open_routed(&mut app);
+    assert!(request.state.start(), "as the driver does before PuTTY");
+    app.update(Message::PuttyRoute {
+        id,
+        event: PuttyRouteEvent::Launched(Ok(PuttyStarted { x11: None })),
+    });
+    let launched = app.notice().cloned();
+    save_web(&mut app);
+    assert!(!request.cancel.is_cancelled(), "PuTTY keeps its forward");
+    assert_eq!(app.notice(), launched.as_ref(), "nothing was given up");
 }
 
 #[test]

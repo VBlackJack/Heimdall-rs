@@ -36,6 +36,7 @@ use crate::event::ConnectionEvent;
 use crate::launch_state::LaunchState;
 use crate::putty::{self, HostKeyProbe, PuttyProbeId, PuttyRefusal, PuttyStarted};
 use crate::putty_driver::{PuttyRouteEvent, PuttyRouteId, PuttyRouteRequest};
+use crate::rdp_external::ExternalRefusal;
 use crate::x11_server::X11Outcome;
 
 /// The probes of host keys waiting to launch `PuTTY`, direct ones.
@@ -259,13 +260,19 @@ impl App {
 
     /// Gives up the launches in `PuTTY` or Remote Desktop Connection that have started no
     /// program yet, those of `profile` or all of them: the probe or the route is cancelled,
-    /// its answer ignored, and a key asked about for it is forgotten.
-    pub(super) fn cancel_external_launches(&mut self, profile: Option<&ProfileId>) {
+    /// its answer ignored, and a key asked about for it is forgotten. What says that a launch
+    /// was cancelled, `None` when there was none to give up.
+    pub(super) fn cancel_external_launches(
+        &mut self,
+        profile: Option<&ProfileId>,
+    ) -> Option<Notice> {
         let wanted = |id: &ProfileId| profile.is_none_or(|profile| profile == id);
+        let mut putty = false;
         self.putty_probes.pending.retain(|_, (id, cancel)| {
             let gone = wanted(id);
             if gone {
                 cancel.cancel();
+                putty = true;
             }
             !gone
         });
@@ -273,6 +280,7 @@ impl App {
             let gone = wanted(id);
             if gone && state.give_up() {
                 log::info!("the PuTTY launch of {id} was given up before it started");
+                putty = true;
             }
             !gone
         });
@@ -280,11 +288,31 @@ impl App {
             let gone = wanted(&run.profile.id) && run.state.give_up();
             if gone {
                 run.cancel.cancel();
+                putty = true;
             }
             !gone
         });
-        self.cancel_mstsc_launches(profile);
-        self.forget_launch_key(profile);
+        let mstsc = self.cancel_mstsc_launches(profile);
+        let asked = self.forget_launch_key(profile);
+        if putty {
+            Some(Notice::PuttyRefused(PuttyRefusal::HostKey(
+                UiError::Cancelled,
+            )))
+        } else if mstsc {
+            Some(Notice::RdpExternalRefused(ExternalRefusal::Gateway(
+                UiError::Cancelled,
+            )))
+        } else {
+            asked
+        }
+    }
+
+    /// Gives up the launches of `profile` that have started no program, as its saved form is
+    /// no longer the one they were asked with, and says so when there was one.
+    pub(super) fn give_up_changed_launches(&mut self, profile: &ProfileId) {
+        if let Some(notice) = self.cancel_external_launches(Some(profile)) {
+            self.tell(notice);
+        }
     }
 
     /// The answer of the probe `id` for `profile`, when it is still wanted.

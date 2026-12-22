@@ -478,6 +478,8 @@ impl App {
             self.dialog = Some(Dialog::save_failed(&error));
             return;
         }
+        // A launch still waiting holds the settings from before this save.
+        self.give_up_changed_launches(&id);
         self.remember_gateway(gateway);
         if let Some(endpoint) = endpoint
             && self.can_save_passwords()
@@ -527,7 +529,10 @@ impl App {
         // A tab still open follows the key saved last.
         self.keep_agent_key(id);
         match self.store.apply(|store| store.remove(id)) {
-            Ok(_) => self.forget_password(id),
+            Ok(_) => {
+                self.give_up_changed_launches(id);
+                self.forget_password(id);
+            }
             Err(error) => {
                 self.dialog = Some(Dialog::save_failed(&error));
             }
