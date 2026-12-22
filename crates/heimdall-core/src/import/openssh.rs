@@ -791,12 +791,7 @@ fn apply_proxy(proxy: &mut sections::Proxy, keyword: &str, mut at: At<String>, q
 }
 
 /// A `LocalForward`, `DynamicForward` or `RemoteForward` of a section.
-fn apply_forward(
-    section: &mut Section,
-    keyword: &str,
-    at: At<String>,
-    diagnostics: &mut Notes,
-) {
+fn apply_forward(section: &mut Section, keyword: &str, at: At<String>, diagnostics: &mut Notes) {
     let described = section.describe(&at.value);
     let line = at.line;
     let mut say = |level, code, context: String| {
@@ -1192,11 +1187,7 @@ fn say_shared_forwards(
 
 /// Says each wildcard or negated pattern whose lines apply to no name the file asks for: a
 /// server, or a jump host.
-fn say_unused_patterns(
-    sections: &[Section],
-    resolver: &Resolver<'_>,
-    diagnostics: &mut Notes,
-) {
+fn say_unused_patterns(sections: &[Section], resolver: &Resolver<'_>, diagnostics: &mut Notes) {
     let names: HashSet<&str> = sections
         .iter()
         .flat_map(|section| section.aliases.iter())
