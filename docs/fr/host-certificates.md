@@ -85,11 +85,17 @@ Votre administrateur vous donne un fichier `known_hosts` avec une ligne commenç
 | Le type de clé ... n'est pas pris en charge : elle ne servirait jamais | DSA ou un type que Heimdall ne connaît pas. |
 | Cette clé RSA fait moins de 1024 bits : elle ne servirait jamais | Une autorité dont la clé est trop petite. |
 
+La ligne d'une clé DSA, ou d'un type que Heimdall ne connaît pas, n'est jamais proposée
+comme clé à approuver : elle est listée avec "Type de clé non pris en charge".
+
+Si l'écriture des clés échoue en cours de route, la fenêtre dit combien ont été enregistrées
+avant l'échec. Elles restent, de même que les règles de confiance déjà ajoutées.
+
 Une ligne illisible est comptée et signalée : une ligne `@cert-authority` n'est pas proposée,
 et ce qu'une ligne `@revoked` non lue révoque n'est pas refusé.
 
 Une clé révoquée par le fichier ou par vos règles, **pour un serveur quelconque**, est
-affichée **Révoquée** et ne peut être importée comme clé approuvée pour aucun autre. C'est
+affichée **Révoquée**, "Cette clé est révoquée : non importée", pour tout autre serveur aussi. C'est
 plus strict qu'OpenSSH, qui révoque une clé pour les serveurs que sa ligne nomme. À la
 connexion, une révocation s'applique aux serveurs qu'elle nomme.
 
@@ -108,15 +114,15 @@ confiance.
 Toute connexion SSH, y compris par une passerelle SSH, attend la fin de cette copie, pour
 qu'aucune révocation ne soit manquée. Après trois secondes, la carte de connexion affiche
 "Lecture de ~/.ssh/known_hosts en cours. Les connexions SSH démarrent dès qu'elle est
-terminée." D'ici là, aucune règle de confiance ne peut être importée ni
-supprimée.
+terminée." D'ici là, rien ne peut être importé, pas même une simple
+clé, et aucune règle de confiance ne peut être supprimée.
 
 À la fin, Heimdall dit ce qui s'est mal passé, le cas échéant :
 
 | Message | Que faire |
 | --- | --- |
 | ... lignes @revoked de ... n'ont pas pu être lues et ne sont pas appliquées ... | Corrigez les lignes nommées (les cinq premières le sont). Ce qu'elles révoquent n'est pas refusé d'ici là. |
-| ... existe mais ne peut pas être lu ... | Vérifiez le fichier : droits, que c'est bien un fichier, sa taille (50 Mio au plus) et son encodage. |
+| ... existe mais ne peut pas être lu ... | Vérifiez le fichier : droits, que c'est bien un fichier, sa taille (50 Mio au plus) et son encodage. Dit aussi quand Heimdall ne connaît pas votre dossier personnel. |
 | Les révocations de votre known_hosts OpenSSH sont respectées durant cette session, mais n'ont pas pu être enregistrées | Vérifiez que le fichier des règles et son dossier sont accessibles en écriture. |
 | Les révocations de votre known_hosts OpenSSH n'ont pas pu être appliquées ... | Redémarrez Heimdall. Tant que cela échoue, ne comptez pas sur ces révocations. |
 | Le fichier des règles de confiance est inutilisable : aucune connexion SSH n'est établie tant qu'il n'est pas réparé | Voir [Réparer le fichier](#réparer-le-fichier). |
@@ -185,12 +191,17 @@ une règle correcte, **toute connexion SSH est refusée** : sans règles, chaque
 tomberait. Une ligne `known_hosts` ordinaire, sans `@cert-authority` ni `@revoked`, n'est pas
 une règle correcte.
 
-Le message nomme le fichier, et la ligne quand il y en a une (cette partie est en anglais) :
+Sur une connexion refusée, le message commence par "Le fichier des règles de confiance est
+inutilisable". Il nomme le fichier, et la ligne quand l'une n'est pas valide, puis dit que
+faire :
 
-> ... `known_hosts.policy`: line 3 of the trust rules is not valid: edit or remove the file
+> Le fichier des règles de confiance est inutilisable : ...`known_hosts.policy`: line 3 of
+> the trust rules is not valid. Si une ligne n'est pas valide, corrigez-la. Écarter le
+> fichier retire aussi toutes les autorités et toutes les clés révoquées qu'il contient.
 
-Il apparaît sur une connexion refusée ("Le fichier des hôtes connus est inutilisable : ..."),
-dans la fenêtre d'import, sur la page des clés approuvées et au démarrage.
+La fenêtre d'import ("Rien n'a été importé : ...") et le message au démarrage donnent le
+même conseil. La page des clés approuvées ne le montre que tant que le fichier est
+inutilisable : un fichier réparé est lu aussitôt.
 
 1. Corrigez la ligne nommée, ou vérifiez les droits du fichier.
 2. Si ce n'est pas possible, déplacez le fichier ailleurs.

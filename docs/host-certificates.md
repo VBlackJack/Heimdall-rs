@@ -81,11 +81,17 @@ Your administrator gives you a `known_hosts` file with a line starting with
 | Key type ... is not supported: it would never be used | DSA or a type Heimdall does not know. |
 | This RSA key is under 1024 bits: it would never be used | An authority with too small a key. |
 
+A plain key line of a DSA key, or of a type Heimdall does not know, is never offered: it is
+listed as "Unsupported key type".
+
+If writing the keys fails halfway, the dialog says how many were recorded before the failure.
+Those stay, and so do the trust rules already added.
+
 A line that cannot be read is counted and said: an `@cert-authority` line is not offered, and
 what an unread `@revoked` line revokes is not refused.
 
-A key revoked in the file or in your rules, **for any server**, is shown as **Revoked** and
-cannot be imported as a trusted key for any other. This is stricter than OpenSSH, which
+A key revoked in the file or in your rules, **for any server**, is shown as **Revoked**,
+"This key is revoked: not imported", for every other server too. This is stricter than OpenSSH, which
 revokes a key for the servers its line names. When you connect, a revocation applies to the
 servers it names.
 
@@ -101,15 +107,15 @@ Heimdall copies the `@revoked` lines of `~/.ssh/known_hosts` into its trust rule
 
 Every SSH connection, including one through an SSH gateway, waits until this is done, so a
 revocation cannot be missed. After three seconds the connecting card says "Still reading
-~/.ssh/known_hosts. SSH connections start when it is done." Until then, no trust rule can
-be imported or removed.
+~/.ssh/known_hosts. SSH connections start when it is done." Until then, nothing can be
+imported, not even plain keys, and no trust rule can be removed.
 
 At the end, Heimdall says what went wrong, if anything:
 
 | Message | What to do |
 | --- | --- |
 | ... @revoked lines of ... could not be read and are not applied ... | Correct the lines named (the first five are). What they revoke is not refused until then. |
-| ... exists but cannot be read ... | Check the file: permissions, that it is a file, its size (50 MiB at most) and its encoding. |
+| ... exists but cannot be read ... | Check the file: permissions, that it is a file, its size (50 MiB at most) and its encoding. Said too when Heimdall does not know your home folder. |
 | The revocations of your OpenSSH known_hosts are enforced for this session, but could not be saved | Check that the rules file and its folder can be written. |
 | The revocations of your OpenSSH known_hosts could not be applied ... | Restart Heimdall. Until it succeeds, do not rely on those revocations. |
 | The trust rules file cannot be used, so no SSH connection is made until it is fixed | See [Repairing the file](#repairing-the-file). |
@@ -175,12 +181,16 @@ If the file cannot be read, is not UTF-8, or holds **one** line that is not a so
 **every SSH connection is refused**: no rules would lift every revocation. An ordinary
 `known_hosts` line, without `@cert-authority` or `@revoked`, is not a sound rule.
 
-The message names the file, and the line when there is one (this part is in English):
+The message is titled "The trust rules file could not be used" on a refused connection. It
+names the file, and the line when one is not valid, then says what to do:
 
-> ... `known_hosts.policy`: line 3 of the trust rules is not valid: edit or remove the file
+> The trust rules file could not be used: ...`known_hosts.policy`: line 3 of the trust rules
+> is not valid. If a line is not valid, correct it. Moving the file away also removes every
+> authority and every revoked key it holds.
 
-It appears on a refused connection ("The known hosts file could not be used: ..."), in the
-import dialog, on the trusted keys page and at start.
+The import dialog ("Nothing was imported: ...") and the message at start say the same advice.
+The trusted keys page shows it only while the file is unusable: a repaired file is read at
+once.
 
 1. Correct the line named, or check the permissions of the file.
 2. If you cannot, move the file away.
