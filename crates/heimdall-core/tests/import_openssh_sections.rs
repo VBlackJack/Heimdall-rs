@@ -26,7 +26,8 @@ use std::sync::Arc;
 use heimdall_core::import::openssh::{
     Candidate, Code, Diagnostic, Item, Level, Parsed, parse, parse_lines, plan,
 };
-use heimdall_core::profile::ProfileId;
+use heimdall_core::profile::{ProfileId, SshGateway};
+use heimdall_core::proxy::ProxySettings;
 
 fn read(text: &str) -> Parsed {
     parse(text, None)
@@ -699,15 +700,15 @@ fn a_route_in_a_match_block_marks_the_hosts_it_may_reach() {
         ("Host app\nMatch all\n  ProxyJump none\n  User bob\n", false),
         (
             "Host app\n  ProxyCommand none\nMatch all\n  ProxyJump gw\n",
-            false,
+            true,
         ),
         (
             "Host app\n  ProxyJump none\nMatch all\n  ProxyJump gw\n",
-            false,
+            true,
         ),
         (
             "Host app\n  ProxyJump none\nMatch all\n  ProxyCommand nc\n",
-            false,
+            true,
         ),
         (
             "Match all\n  ProxyJump gw\nHost app\n  ProxyCommand none\n",
@@ -884,7 +885,7 @@ fn a_blank_route_is_lost_and_a_quoted_keyword_or_none_command_is_read() {
         let parsed = read(&format!("Host app\n  {line}\n"));
         assert!(host(&parsed, "app").route_lost, "{line}");
     }
-    for line in ["\"ProxyJump\" gw", "ProxyJump\"gw\""] {
+    for line in ["\"ProxyJump\" gw"] {
         let parsed = read(&format!("Host app\n  {line}\n"));
         assert!(
             !host(&parsed, "app").proxy_jump.is_empty() || host(&parsed, "app").route_lost,
@@ -922,9 +923,55 @@ fn jump_aliases_with_different_keys_get_a_gateway_each() {
 }
 
 #[test]
-fn identity_file_none_is_no_key_and_takes_the_slot() {
-    let parsed = read("Host app\n  IdentityFile none\nHost *\n  IdentityFile /keys/all\n");
-    assert_eq!(host(&parsed, "app").identity_file, None);
+fn identity_file_none_is_no_key_and_leaves_the_slot_free() {
+    let parsed = read(
+        "Host app\n  IdentityFile none\nHost db\n  IdentityFile none\nHost app\n  IdentityFile /keys/a\n",
+    );
+    assert_eq!(
+        host(&parsed, "app").identity_file.as_deref(),
+        Some("/keys/a")
+    );
+    assert_eq!(host(&parsed, "db").identity_file, None);
+    let jump =
+        read("Host app\n  ProxyJump gw\nHost gw\n  IdentityFile none\n  IdentityFile /keys/g\n");
+    assert_eq!(
+        host(&jump, "app").proxy_jump[0].identity_file.as_deref(),
+        Some("/keys/g")
+    );
+}
+
+#[test]
+fn the_saved_gateway_with_the_same_key_is_reused_first() {
+    let gateway = |id: &str, key: &str| SshGateway {
+        id: ProfileId::new(id.to_owned()),
+        name: id.to_owned(),
+        host: "gw".to_owned(),
+        port: 22,
+        username: None,
+        key_path: Some(key.into()),
+        certificate_path: None,
+        parent: None,
+        proxy: ProxySettings::default(),
+    };
+    let saved = [gateway("first", "/keys/1"), gateway("second", "/keys/2")];
+    for (key, reused) in [("/keys/2", "second"), ("/keys/3", "first")] {
+        let parsed = read(&format!(
+            "Host app\n  ProxyJump gw\nHost gw\n  IdentityFile {key}\n"
+        ));
+        let planned = plan(&parsed.candidates, &HashSet::new(), &saved, &mut || {
+            ProfileId::new("new".to_owned())
+        });
+        assert!(planned.gateways.is_empty());
+        assert_eq!(
+            planned
+                .profiles
+                .iter()
+                .find(|one| one.name == "app")
+                .and_then(|one| one.gateway.clone()),
+            Some(ProfileId::new(reused.to_owned())),
+            "{key}"
+        );
+    }
 }
 
 #[test]
@@ -935,7 +982,8 @@ fn a_host_name_longer_than_a_name_leaves_the_host_out() {
         "a".repeat(256)
     ));
     assert!(parsed.candidates.is_empty(), "{:?}", aliases(&parsed));
-    assert!(!said(&parsed, Code::HostNameToken).is_empty());
+    assert!(!said(&parsed, Code::HostNameTooLong).is_empty());
+    assert!(said(&parsed, Code::HostNameToken).is_empty());
 }
 
 #[test]
@@ -986,4 +1034,72 @@ fn the_length_of_a_host_name_is_counted_in_the_matching_work() {
     let refused = read(&config(&"h".repeat(250)));
     assert!(refused.candidates.is_empty());
     assert_eq!(said(&refused, Code::TooLarge).len(), 1);
+}
+
+#[test]
+fn a_hidden_route_marks_a_host_wherever_it_stands() {
+    for config in [
+        "Match host app\n  ProxyJump gw\nHost app\n  ProxyJump none\nMatch host app\n  ProxyJump gw\n",
+        "Host app\n  ProxyCommand none\nHost other\n  Include x\nHost *.corp\n",
+        "Host app\nHost *.corp\n  ProxyJump gw\nHost other\n  Include x\n",
+        "Host app\n  ProxyJump gw\nHost gw\nMatch host gw\n  ProxyJump other\n",
+    ] {
+        assert!(host(&read(config), "app").route_hidden, "{config}");
+    }
+    let any = read("Host app\n  ProxyJump gw\nMatch all\n  ProxyJump other\n");
+    assert!(!host(&any, "app").route_hidden);
+}
+
+#[test]
+fn a_keyword_that_is_not_plain_may_hide_any_route() {
+    for line in [
+        "Proxy\"Jump\" gw",
+        "=ProxyJump gw",
+        "Mat\"ch\" all",
+        "Ho\"st\" x",
+        "ProxyJump\"gw\"",
+    ] {
+        let parsed = read(&format!("Host app\n  {line}\n  User bob\nHost db\n"));
+        assert!(host(&parsed, "app").route_hidden, "{line}");
+        assert_eq!(host(&parsed, "app").user, None, "{line}");
+        assert!(host(&parsed, "db").route_hidden, "{line}");
+    }
+}
+
+#[test]
+fn none_followed_by_a_comment_is_a_route_that_is_lost() {
+    for line in ["ProxyCommand none # x", "ProxyJump none # x"] {
+        let parsed = read(&format!("Host app\n  {line}\n"));
+        assert!(host(&parsed, "app").route_lost, "{line}");
+    }
+}
+
+#[test]
+fn more_different_match_scopes_than_the_most_refuse_the_file() {
+    let config: String = (0..1_001)
+        .map(|n| format!("Match host x{n}\n  ProxyJump g\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    assert_refused(&format!("Host app\n{config}"));
+}
+
+#[test]
+fn a_long_list_of_names_is_cut_in_a_note() {
+    let names: Vec<String> = (0..100).map(|n| format!("name{n}")).collect();
+    let parsed = read(&format!("Host {}\n  LocalForward bad\n", names.join(" ")));
+    let shown = said(&parsed, Code::LocalForwardNotImported)[0]
+        .context
+        .clone()
+        .expect("context");
+    assert!(shown.ends_with("...: bad"), "{shown}");
+}
+
+#[test]
+fn warnings_past_the_most_kept_are_counted() {
+    let parsed = read(&format!("Host app\n{}", "Match all\n".repeat(1_500)));
+    assert_eq!(parsed.diagnostics.len(), 1_001);
+    assert_eq!(
+        parsed.diagnostics[1_000].code,
+        Code::MoreNotes { count: 501 }
+    );
 }

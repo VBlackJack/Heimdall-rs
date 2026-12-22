@@ -33,34 +33,20 @@ pub(super) enum Scope {
     Names(Vec<String>),
 }
 
-/// One thing not imported that may hold a route.
-#[derive(Debug)]
-pub(super) struct Line {
-    /// How many sections are read before it: what they set, it cannot replace.
-    pub(super) after: usize,
-    pub(super) scope: Scope,
-}
-
-/// Whether a line of `lines` already applies to the servers of `scope`; the first one does,
-/// with the fewest sections before it.
-pub(super) fn says(lines: &[Line], scope: &Scope) -> bool {
-    lines.iter().any(|line| line.scope == *scope)
-}
-
-/// Adds `line` unless its scope is there; whether it was added.
-pub(super) fn add(lines: &mut Vec<Line>, line: Line) -> bool {
-    let added = !says(lines, &line.scope);
+/// Adds `scope` unless it is there; whether it was added.
+pub(super) fn add(scopes: &mut Vec<Scope>, scope: Scope) -> bool {
+    let added = !scopes.contains(&scope);
     if added {
-        lines.push(line);
+        scopes.push(scope);
     }
     added
 }
 
-/// The patterns the `Match` lines of `lines` test a name against.
-pub(super) fn patterns(lines: &[Line]) -> impl Iterator<Item = &str> {
-    lines
+/// The patterns the `Match` lines of `scopes` test a name against.
+pub(super) fn patterns(scopes: &[Scope]) -> impl Iterator<Item = &str> {
+    scopes
         .iter()
-        .filter_map(|line| match &line.scope {
+        .filter_map(|scope| match scope {
             Scope::Names(lists) => Some(lists),
             Scope::Everywhere | Scope::Section(_) => None,
         })
@@ -68,37 +54,24 @@ pub(super) fn patterns(lines: &[Line]) -> impl Iterator<Item = &str> {
         .flat_map(|list| list.split(','))
 }
 
-/// Whether one of `lines` may give `alias`, reached at `host_name`, a route: the server has
-/// none of its own, and no section before the line settles that it has none.
+/// Whether one of `scopes` may give `alias`, reached at `host_name`, a route, wherever the
+/// line stands in the file. With `named_only`, what applies to any server is left aside.
 pub(super) fn may_reach(
-    lines: &[Line],
+    scopes: &[Scope],
     sections: &[Section],
     alias: &str,
     host_name: &str,
+    named_only: bool,
 ) -> bool {
-    if lines.is_empty() {
-        return false;
-    }
-    // The first of `ProxyJump` and `ProxyCommand` read settles the route, `none` included.
-    let settled = sections
-        .iter()
-        .position(|section| {
-            let proxy = &section.values.proxy;
-            (proxy.jump.is_some() || proxy.command.is_some()) && section.matches(alias)
-        })
-        .unwrap_or(usize::MAX);
     let names = [alias.to_lowercase(), host_name.to_lowercase()];
-    lines.iter().any(|line| {
-        settled >= line.after
-            && match &line.scope {
-                Scope::Everywhere => true,
-                Scope::Section(index) => sections
-                    .get(*index)
-                    .is_some_and(|section| section.matches(alias)),
-                Scope::Names(lists) => lists
-                    .iter()
-                    .any(|list| names.iter().any(|name| listed(list, name))),
-            }
+    scopes.iter().any(|scope| match scope {
+        Scope::Everywhere => !named_only,
+        Scope::Section(index) => sections
+            .get(*index)
+            .is_some_and(|section| section.matches(alias)),
+        Scope::Names(lists) => lists
+            .iter()
+            .any(|list| names.iter().any(|name| listed(list, name))),
     })
 }
 

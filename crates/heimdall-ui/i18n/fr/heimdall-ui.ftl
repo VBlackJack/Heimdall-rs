@@ -833,6 +833,7 @@ ui-openssh-diag-identity-token = Le chemin de clé garde un jeton OpenSSH que He
 ui-openssh-diag-jump-certificate = Le certificat d'un serveur de rebond n'est pas importé : indiquez-le sur sa passerelle SSH.
 ui-openssh-diag-fallback = HostName absent ; repli sur l'alias : { $value }
 ui-openssh-diag-host-token = HostName utilise une substitution OpenSSH que Heimdall ne peut pas développer (seul %h est pris en charge) ; hôte ignoré : { $value }
+ui-openssh-diag-host-long = HostName est trop long une fois développé ; hôte ignoré : { $value }
 ui-openssh-diag-rforward-not-imported = RemoteForward non importé (les redirections distantes de Heimdall visent toujours un port de bouclage local ; les autres hôtes, sockets et redirections dynamiques ne sont pas pris en charge) : { $value }
 ui-openssh-diag-rforward-extra = RemoteForward supplémentaire ignoré (Heimdall conserve une seule redirection distante par hôte) : { $value }
 ui-openssh-diag-rforward-bind = Adresse d'écoute de RemoteForward ignorée (le serveur décide où il écoute) : { $value }

@@ -833,6 +833,7 @@ ui-openssh-diag-identity-token = La ruta de clave conserva un token de OpenSSH q
 ui-openssh-diag-jump-certificate = El certificado de un host de salto no se importa: indíquelo en su pasarela SSH.
 ui-openssh-diag-fallback = Falta HostName; se usará el alias en su lugar: { $value }
 ui-openssh-diag-host-token = HostName usa un token de OpenSSH que Heimdall no puede expandir (solo se admite %h); host omitido: { $value }
+ui-openssh-diag-host-long = HostName es demasiado largo una vez expandido; host omitido: { $value }
 ui-openssh-diag-rforward-not-imported = RemoteForward no importado (los reenvíos remotos de Heimdall siempre apuntan a un puerto de bucle local; no se admiten otros hosts, sockets ni reenvíos dinámicos): { $value }
 ui-openssh-diag-rforward-extra = RemoteForward adicional omitido (Heimdall conserva un solo reenvío remoto por host): { $value }
 ui-openssh-diag-rforward-bind = Dirección de escucha de RemoteForward omitida (el servidor decide dónde escucha): { $value }

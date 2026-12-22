@@ -337,6 +337,7 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         Code::CertificateFileDropped => fl!("ui-openssh-diag-certificate-dropped", value = value),
         Code::HostNameFallbackToAlias => fl!("ui-openssh-diag-fallback", value = value),
         Code::HostNameToken => fl!("ui-openssh-diag-host-token", value = value),
+        Code::HostNameTooLong => fl!("ui-openssh-diag-host-long", value = value),
         Code::RemoteForwardNotImported => {
             fl!("ui-openssh-diag-rforward-not-imported", value = value)
         }
