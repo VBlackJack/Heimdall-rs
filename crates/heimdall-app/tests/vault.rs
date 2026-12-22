@@ -1468,7 +1468,9 @@ fn held(system: &SystemCredentials) -> BTreeMap<String, Vec<u8>> {
 }
 
 fn keep(system: &SystemCredentials, name: String, bytes: Vec<u8>) {
-    let SystemCredentials::Memory(entries) = system else {
+    let (SystemCredentials::Memory(entries) | SystemCredentials::MemoryFaulty { entries, .. }) =
+        system
+    else {
         unreachable!("a test store")
     };
     entries
@@ -1623,4 +1625,159 @@ async fn every_kind_of_saved_secret_moves_into_the_vault_and_back() {
     run_vault_job(&mut app, effects).await;
     assert_eq!(app.vault_status(), VaultStatus::Missing, "{:?}", app.dialog);
     assert_eq!(held(&system), before, "all brought back");
+}
+
+/// Submits the creation of a vault: the job it asks for.
+fn submit_creation(app: &mut App) -> Vec<Effect> {
+    app.update(Message::ShowVault);
+    app.update(Message::SubmitVault {
+        password: Secret::new(MASTER.to_owned()),
+        new: None,
+        confirm: Some(Secret::new(MASTER.to_owned())),
+    })
+}
+
+/// Submits a change of the master password: the job it asks for.
+fn submit_change(app: &mut App) -> Vec<Effect> {
+    app.update(Message::ChangeMasterPassword);
+    app.update(Message::SubmitVault {
+        password: Secret::new(MASTER.to_owned()),
+        new: Some(Secret::new(NEW_MASTER.to_owned())),
+        confirm: Some(Secret::new(NEW_MASTER.to_owned())),
+    })
+}
+
+#[tokio::test]
+async fn a_creation_cancelled_writes_no_vault() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let mut app = saved(dir.path(), &system);
+    let effects = submit_creation(&mut app);
+    let (ticket, result) = open_vault_job(effects).await;
+    app.update(Message::DismissDialog);
+    app.update(Message::VaultOpened(ticket, result));
+    assert!(!dir.path().join(heimdall_app::VAULT_FILE_NAME).exists());
+    assert_eq!(app.vault_status(), VaultStatus::Missing);
+    assert_eq!(system_entries(&system), 1);
+    assert_eq!(first_answer(&mut app, "a.lab").as_deref(), Some(PASSWORD));
+}
+
+#[tokio::test]
+async fn a_vault_that_appeared_while_one_was_prepared_is_left_alone() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let mut app = saved(dir.path(), &system);
+    let before = held(&system);
+    let effects = submit_creation(&mut app);
+    let (ticket, result) = open_vault_job(effects).await;
+    let path = dir.path().join(heimdall_app::VAULT_FILE_NAME);
+    let backup = sealvault::backup_path(&path);
+    std::fs::write(&path, b"another vault").expect("vault");
+    std::fs::write(&backup, b"its copy").expect("copy");
+    app.update(Message::VaultOpened(ticket, result));
+    assert_eq!(vault_problem(&app), Some(VaultProblem::AlreadyExists));
+    assert_eq!(std::fs::read(&path).expect("vault"), b"another vault");
+    assert_eq!(std::fs::read(&backup).expect("copy"), b"its copy");
+    assert_eq!(held(&system), before);
+}
+
+#[tokio::test]
+async fn a_creation_over_a_store_that_cannot_be_read_touches_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (system, faults) = SystemCredentials::memory_faulty();
+    let mut app = saved(dir.path(), &system);
+    let before = held(&system);
+    let path = dir.path().join(heimdall_app::VAULT_FILE_NAME);
+    let backup = sealvault::backup_path(&path);
+    std::fs::write(&backup, b"an older vault").expect("copy");
+    faults.fail_reads(true);
+    let effects = submit_creation(&mut app);
+    run_vault_job(&mut app, effects).await;
+    assert!(
+        matches!(vault_problem(&app), Some(VaultProblem::System { .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(&backup).expect("copy"), b"an older vault");
+    assert_eq!(held(&system), before);
+}
+
+#[tokio::test]
+async fn a_change_of_the_master_password_cancelled_or_locked_out_writes_nothing() {
+    for message in [Message::DismissDialog, Message::LockVault] {
+        let dir = tempfile::tempdir().expect("dir");
+        let system = SystemCredentials::memory();
+        let mut app = saved(dir.path(), &system);
+        unlock(&mut app, MASTER).await;
+        let path = dir.path().join(heimdall_app::VAULT_FILE_NAME);
+        let before = std::fs::read(&path).expect("vault");
+        let effects = submit_change(&mut app);
+        let (ticket, result) = open_vault_job(effects).await;
+        app.update(message);
+        app.update(Message::VaultOpened(ticket, result));
+        assert_eq!(std::fs::read(&path).expect("vault"), before);
+    }
+}
+
+#[tokio::test]
+async fn a_removal_that_stops_halfway_leaves_nothing_outside_the_vault() {
+    use heimdall_core::credentials::password_entry;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (system, faults) = SystemCredentials::memory_faulty();
+    every_profile(dir.path());
+    let names = [
+        password_entry(&ProfileId::new("ftp")),
+        password_entry(&ProfileId::new("winrm")),
+    ];
+    for name in &names {
+        keep(&system, name.clone(), name.clone().into_bytes());
+    }
+    let mut app = app_with(dir.path(), profile("ssh", "a.lab", Some("admin")), &system);
+    unlock(&mut app, MASTER).await;
+    let path = dir.path().join(heimdall_app::VAULT_FILE_NAME);
+    // The entries are written in the order of their names: the first one goes through.
+    faults.fail_writes_under(Some(&names[1]));
+    app.update(Message::DisableMasterPassword);
+    let effects = app.update(Message::SubmitVault {
+        password: Secret::new(MASTER.to_owned()),
+        new: None,
+        confirm: None,
+    });
+    run_vault_job(&mut app, effects).await;
+    assert!(
+        matches!(vault_problem(&app), Some(VaultProblem::System { .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert_eq!(held(&system), BTreeMap::new(), "nothing left outside");
+    assert_eq!(app.vault_status(), VaultStatus::Open);
+    let vault = sealvault::Vault::open(&path, MASTER.as_bytes()).expect("whole");
+    for name in &names {
+        assert_eq!(vault.get(name), Some(name.as_bytes()));
+    }
+}
+
+#[tokio::test]
+async fn a_removal_over_a_store_that_cannot_be_read_keeps_the_vault() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (system, faults) = SystemCredentials::memory_faulty();
+    let mut app = saved(dir.path(), &system);
+    unlock(&mut app, MASTER).await;
+    faults.fail_reads(true);
+    app.update(Message::DisableMasterPassword);
+    let effects = app.update(Message::SubmitVault {
+        password: Secret::new(MASTER.to_owned()),
+        new: None,
+        confirm: None,
+    });
+    run_vault_job(&mut app, effects).await;
+    assert!(
+        matches!(vault_problem(&app), Some(VaultProblem::System { .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert!(dir.path().join(heimdall_app::VAULT_FILE_NAME).is_file());
+    assert_eq!(held(&system), BTreeMap::new());
 }
