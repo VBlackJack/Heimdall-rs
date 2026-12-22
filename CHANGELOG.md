@@ -134,10 +134,11 @@ release is published.
   checks of an import. A copy newer here than the repository's is kept and listed. See
   `docs/command-library-git-sync.md`.
 - Command Library sync tombstones: deletes travel in a root `_deleted.json` in the C# shape (union, never pruned, 4 MiB cap); every Rust client on a shared library must upgrade, as older clients ignore tombstones and resurrect deleted items.
-- RDP and VNC: remote desktop sessions, with an `mstsc` fallback on Windows.
+- RDP and VNC: remote desktop sessions.
 - Protocols: SSH tunnels, jump hosts, agents (Pageant and the Windows OpenSSH agent included)
   and X11 forwarding; FTP/FTPS file panes and a sudo mode in the file panes; the built-in RDP
-  client with clipboard, drives and audio, `mstsc.exe` kept for the options it lacks; Telnet;
+  client with clipboard, drives and, on Windows, audio (the Linux package plays no sound);
+  `mstsc.exe` for a profile with an RD Gateway, or set to the external client; Telnet;
   WinRM (PowerShell remoting in a local ConPTY); local shell; Citrix launched in Citrix
   Workspace, not embedded; web consoles opened in the system's browser, through the gateway's
   tunnel when one is set.
@@ -146,17 +147,19 @@ release is published.
   lockout, folder ACLs.
 - Tools: the network and security tools ported from the C#; 59 built-in tools in all: the
   C#'s 59 but its Privilege Launcher, plus the `authorized_keys` manager. The ten of the
-  Audit and reconnaissance pack (scanning, enumeration and credential testing) are off until
-  it is turned on in Settings, under Tool packs.
+  Audit and reconnaissance pack (scanning, enumeration, audits and the list of default
+  credentials, which are never tried) are off until it is turned on in Settings, under Tool
+  packs.
 - Tool packs: Essentials, Network diagnostics, Administration, and Audit and reconnaissance
   are switched on and off in Settings (the Core tools stay). On Windows an administrator can
-  forbid a pack with a `REG_DWORD` value of 0, `ToolPack` followed by the pack's name, under
-  `HKLM\Software\Policies\Heimdall`, as the C#. A convenience, not a security boundary: the
-  tools stay in the binary.
+  forbid a pack with a `REG_DWORD` value of 0 named `ToolPackEssentials`,
+  `ToolPackNetworkDiagnostics`, `ToolPackAdministration` or `ToolPackAudit`, under
+  `HKLM\Software\Policies\Heimdall`, as the C#; it is read at start. A convenience, not a
+  security boundary: the tools stay in the binary.
 - SSH Server Audit: reads the banner and the algorithm lists of a host and port without
-  signing in, grades them (ANSSI/SecNumCloud, post-quantum, strict key exchange) and writes
-  text, HTML and CSV reports and an `sshd_config` hardening drop-in. It connects from this
-  computer only; the C#'s fleet audit is not ported.
+  signing in, grades them (ANSSI/SecNumCloud, post-quantum, strict key exchange), exports
+  HTML and CSV reports, and copies a text report and an `sshd_config` hardening drop-in to
+  the clipboard. It connects from this computer only; the C#'s fleet audit is not ported.
 - Authorized keys: on an open SSH session, lists the keys of the files the server's `sshd`
   reads for the account, adds one, and removes one after a question.
 - Integrated editor: "Edit" in a Files tab opens the server's file in place, with syntax
@@ -219,7 +222,7 @@ release is published.
   A session missing from the file is not removed. mRemoteNG and RDCMan still give every
   import new identifiers.
 - No official release is published until the build artifacts are signed (issue #454).
-  Unsigned pre-release builds exist for personal testing only.
+  This pre-release is unsigned and for testing only.
 - Not in place: signed release artifacts and a first official release (#454, #514); Citrix
   window embedding (#449); built-in RDP smart cards, RD Gateway, microphone, printers (#443 to
   #446); TFTP in the file share (#494); gsudo in-tab elevation (#448); OCSP/CRL revocation

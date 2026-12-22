@@ -18,8 +18,9 @@ signés (#454).
 
 - **Protocoles :** SSH (terminal, tunnels, rebonds, agents dont Pageant et l'agent OpenSSH de
   Windows, certificats utilisateur OpenSSH, redirection X11) ; volets de fichiers SFTP et FTP/FTPS avec transferts, édition et
-  mode sudo ; RDP (un client intégré avec presse-papiers, lecteurs et son ; sous Windows, un
-  profil avec une passerelle RD Gateway s'ouvre de lui-même dans `mstsc.exe`, tandis que
+  mode sudo ; RDP (un client intégré avec presse-papiers, lecteurs et, sous Windows,
+  le son (le paquet Linux n'en joue pas) ; sous Windows, un profil avec une passerelle RD Gateway
+  s'ouvre de lui-même dans `mstsc.exe`, tandis que
   pour les autres options qui manquent au client intégré, comme les cartes à puce, le
   microphone et les imprimantes, le profil doit être réglé sur le client externe) ; VNC ; Telnet ; WinRM
   (PowerShell à distance dans un ConPTY local) ; shell local ; Citrix (lancé dans Citrix

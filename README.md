@@ -16,9 +16,10 @@ Windows. No official release is published yet: it waits for signed files (#454).
 
 - **Protocols:** SSH (terminal, tunnels, jump hosts, agents including Pageant and the
   Windows OpenSSH agent, OpenSSH user certificates, X11 forwarding); SFTP and FTP/FTPS file panes with transfers, edits
-  and a sudo mode; RDP (a built-in client with clipboard, drives and audio; on Windows a
-  profile with an RD Gateway opens in `mstsc.exe` by itself, while for the other options the
-  built-in client lacks, such as smart cards, microphone and printers, the profile has to be
+  and a sudo mode; RDP (a built-in client with clipboard, drives and, on Windows,
+  audio (the Linux package plays no sound); on Windows a profile with an RD Gateway opens in
+  `mstsc.exe` by itself, while for the other options the built-in client lacks, such as smart
+  cards, microphone and printers, the profile has to be
   set to the external client); VNC; Telnet; WinRM (PowerShell
   remoting in a local ConPTY); local shell; Citrix (launched in Citrix Workspace, not
   embedded); web consoles (opened in the system's browser, through the gateway's tunnel when
