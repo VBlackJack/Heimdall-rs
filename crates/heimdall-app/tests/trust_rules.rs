@@ -217,3 +217,22 @@ fn a_look_alike_a_hidden_and_a_bidirectional_character_show() {
     }
     assert_eq!(ascii_text("*.corp,!old.corp,*"), "*.corp,!old.corp,*");
 }
+
+#[test]
+fn removing_an_authority_another_rule_trusts_says_for_which_servers() {
+    let dir = tempfile::tempdir().expect("dir");
+    let ed = key("host-ed25519");
+    fs::write(
+        policy(dir.path()).path(),
+        format!("@cert-authority *.corp {ed}\n@cert-authority *.lab {ed}\n"),
+    )
+    .expect("rules");
+    let mut app = app(dir.path());
+    trusted(&mut app, TrustedKeysMessage::Refresh);
+    let first = rule(&app, RuleKind::CertAuthority);
+    trusted(&mut app, TrustedKeysMessage::RequestRemoveRule(first));
+    let Some(Dialog::RemoveTrustRule { still_trusted, .. }) = &app.dialog else {
+        panic!("not the question: {:?}", app.dialog);
+    };
+    assert_eq!(still_trusted, &["*.lab".to_owned()]);
+}

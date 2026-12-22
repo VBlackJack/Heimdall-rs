@@ -3445,13 +3445,26 @@ pub enum Dialog {
     HostKeysUnreadable {
         /// Technical detail.
         detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
     },
     /// The `known_hosts` file picked gives no key.
     HostKeysEmpty,
+    /// Keys of the import could not be written: how many were before the failure.
+    HostKeysNotRecorded {
+        /// Keys written before it failed: they stay.
+        recorded: usize,
+        /// Technical detail.
+        detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
+    },
     /// The trust rules cannot be used: nothing was imported.
     HostKeysRulesFailed {
         /// Technical detail, naming the rules file.
         detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
     },
     /// What the `known_hosts` import did.
     HostKeysDone {
@@ -3459,6 +3472,10 @@ pub enum Dialog {
         done: HostKeysOutcome,
         /// The trust rules added.
         rules: heimdall_ssh::RulesImported,
+        /// Keys of the file left out as revoked.
+        revoked: usize,
+        /// Ticked rules and keys that were not written.
+        unwritten: usize,
         /// Lines the file could not be read at.
         warnings: usize,
     },
@@ -3502,6 +3519,8 @@ pub enum Dialog {
         /// An authority of the rules has the revoked key: removing the revocation trusts it
         /// again.
         authority_returns: bool,
+        /// The patterns of the other rules that trust the authority removed.
+        still_trusted: Vec<String>,
     },
     /// All that is known of an SSH host key, as the C# "Trusted host key details".
     TrustedHostKeyDetails(Box<heimdall_ssh::KnownHostEntry>),
@@ -4589,6 +4608,9 @@ impl App {
                 // Kept for the Trusted keys page, whatever it says; its rules may be new.
                 self.merge_report = Some(report.clone());
                 self.read_trusted_keys();
+                if let Some(Dialog::HostKeysPreview(preview)) = &mut self.dialog {
+                    preview.waits_for_startup = false;
+                }
                 if !report.is_quiet() {
                     self.tell(Notice::Revocations(report));
                 } else if matches!(self.notice, Some((Notice::StartupStillReading, _))) {
@@ -6023,6 +6045,7 @@ impl App {
                 | Dialog::HostKeysUnreadable { .. }
                 | Dialog::HostKeysEmpty
                 | Dialog::HostKeysRulesFailed { .. }
+                | Dialog::HostKeysNotRecorded { .. }
                 | Dialog::HostKeysDone { .. }
                 | Dialog::StoreUnreadable { .. }
                 | Dialog::StoreError { .. }

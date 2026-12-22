@@ -312,7 +312,11 @@ impl App {
         match dialog {
             Dialog::SessionsPreview(preview) => self.import_sessions(&preview),
             Dialog::RdpPreview(preview) => self.import_rdp(&preview),
-            Dialog::HostKeysPreview(preview) => self.import_hostkeys(&preview),
+            Dialog::HostKeysPreview(preview) if preview.chosen_authorities() == 0 => {
+                self.import_hostkeys(&preview);
+            }
+            // A ticked authority is trusted only by the button that counts it.
+            dialog @ Dialog::HostKeysPreview(_) => self.dialog = Some(dialog),
             Dialog::ConfirmImportFile(pending) => self.confirm_import_file(*pending),
             Dialog::ProfileImportPreview(preview) => self.import_profiles(*preview),
             _ => {}

@@ -540,6 +540,7 @@ ui-hostcert-reason-principal-mismatch = its certificate does not name this serve
 ui-hostcert-reason-key-not-offered = the key its certificate carries is of a type that was not offered
 ui-error-hostkey-revoked = The host key of { $target } is revoked: the connection was refused. Key: { $fingerprint }.
 ui-error-known-hosts = The known hosts file could not be used: { $detail }
+ui-error-trust-rules = The trust rules file could not be used: { $detail }. If a line is not valid, correct it. Moving the file away also removes every authority and every revoked key it holds.
 ui-error-key-unreadable = The key file { $path } could not be read.
 ui-error-key-unknown-format = The file { $path } is not a private key in a supported format.
 ui-error-key-needs-passphrase = The key { $path } is encrypted and no passphrase was given.
@@ -1117,7 +1118,7 @@ ui-hostkeys-status-revoked = Revoked
 ui-hostkeys-note-existing = Same fingerprint already trusted
 ui-hostkeys-note-conflict-store = Conflict with the fingerprint already trusted
 ui-hostkeys-note-conflict-file = Multiple different fingerprints for this host in the source file
-ui-hostkeys-note-revoked = This key is revoked: it cannot be trusted
+ui-hostkeys-note-revoked = This key is revoked: not imported
 ui-hostkeys-diag-hashed = Hashed known_hosts entry is not supported (line { $line }).
 ui-hostkeys-diag-pattern = Unsupported host pattern on line { $line }: { $value }
 ui-hostkeys-diag-key-type = Unsupported key type on line { $line }: { $value }
@@ -1168,7 +1169,30 @@ ui-hostkeys-import-and-trust = { $count ->
    *[other] Import and trust { $count } authorities
 }
 ui-hostkeys-done-rules = Trust rules added: certificate authorities { $authorities }, revoked keys { $revocations }.
-ui-hostkeys-rules-failed = Nothing was imported: the trust rules file cannot be used. { $detail }
+ui-hostkeys-summary-revoked = { $count ->
+    [one] { $count } revoked: not imported
+   *[other] { $count } revoked: not imported
+}
+ui-hostkeys-rules-more-unusable = { $count ->
+    [one] and { $count } more revoked key that would never be used
+   *[other] and { $count } more revoked keys that would never be used
+}
+ui-hostkeys-done-revoked = { $count ->
+    [one] { $count } key skipped (revoked)
+   *[other] { $count } keys skipped (revoked)
+}
+ui-hostkeys-done-unwritten = { $count ->
+    [one] { $count } ticked entry was not written: revoked, recorded or contradicted since the preview.
+   *[other] { $count } ticked entries were not written: revoked, recorded or contradicted since the preview.
+}
+ui-hostkeys-rules-failed = Nothing was imported: the trust rules file cannot be used. { $detail }. If a line is not valid, correct it. Moving the file away also removes every authority and every revoked key it holds.
+ui-hostkeys-keys-not-recorded = The keys were not recorded. The file could not be read: { $detail }
+ui-hostkeys-keys-not-recorded-rules = The keys were not recorded: the trust rules file cannot be used. { $detail }
+ui-hostkeys-keys-not-saved = The keys were not recorded: { $detail }
+ui-hostkeys-keys-partly-recorded = { $count ->
+    [one] { $count } key was recorded before the failure, the others were not: { $detail }
+   *[other] { $count } keys were recorded before the failure, the others were not: { $detail }
+}
 ui-trusted-host-keys-import = Import known_hosts
 ui-tree-add-tooltip = Add session
 ui-tree-more-tooltip = More actions
@@ -2066,9 +2090,14 @@ ui-trust-rules-authorities-not-imported = { $count ->
    *[other] ~/.ssh/known_hosts names { $count } certificate authorities that were not imported. To review them, use "Import known_hosts" and pick that file.
 }
 ui-dialog-remove-authority-title = Stop trusting this authority?
-ui-dialog-remove-authority-body = It vouches for { $servers }. Fingerprint: { $fingerprint }. Heimdall will check each server's own key again, and ask you about those it does not know. Open sessions stay open.
 ui-dialog-remove-revocation-title = Stop refusing this key?
-ui-dialog-remove-revocation-body = It was marked as unsafe for { $servers }. Fingerprint: { $fingerprint }. A server using it can be trusted again, without a question if its key is still in your list.
+ui-dialog-remove-authority-body = Heimdall will check each server's own key again, and ask you about those it does not know. Open sessions stay open.
+ui-dialog-remove-authority-servers = It vouches for these servers:
+ui-dialog-remove-authority-still = Another rule still trusts this authority for { $servers }.
+ui-dialog-remove-revocation-body = A server using this key can be trusted again, without a question if its key is still in your list.
+ui-dialog-remove-revocation-servers = It was marked as unsafe for these servers:
+ui-dialog-remove-rule-every-server = This rule covers every server.
+ui-dialog-remove-fingerprint = Fingerprint: { $fingerprint }
 ui-dialog-remove-revocation-authority = The certificate authority with the same key will be trusted again.
 ui-dialog-remove-revocation-returns = If the line is still in ~/.ssh/known_hosts, this rule comes back at the next start: delete it there too.
 ui-dialog-forget-host-key-title = Remove trusted host key
@@ -2547,7 +2576,7 @@ ui-status-revocations-lines = { $count ->
 ui-status-revocations-source-unreadable = { $path } exists but cannot be read, so its revocations apply only as they were last read, if they ever were.
 ui-status-revocations-not-saved = The revocations of your OpenSSH known_hosts are enforced for this session, but could not be saved: { $detail }
 ui-status-revocations-not-merged = The revocations of your OpenSSH known_hosts could not be applied, so they may not be enforced in this session: { $detail }
-ui-status-revocations-policy-unusable = The trust rules file cannot be used, so no SSH connection is made until it is fixed: { $detail }
+ui-status-revocations-policy-unusable = The trust rules file cannot be used, so no SSH connection is made until it is fixed: { $detail }. If a line is not valid, correct it. Moving the file away also removes every authority and every revoked key it holds.
 ui-status-known-hosts-export-no-home = known_hosts export failed: the home folder is not known.
 ui-tree-favorite-add = Add to favorites
 ui-tree-favorite-remove = Remove from favorites

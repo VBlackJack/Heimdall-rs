@@ -122,7 +122,14 @@ fn a_ticked_authority_takes_the_click_never_enter_and_cancel_writes_nothing() {
 
     let mut app = previewing(dir.path(), file());
     import(&mut app, HostKeysMessage::ChooseRule(0));
+    // Neither a plain confirmation nor a button that counted another number.
     app.update(Message::ConfirmDialog);
+    import(&mut app, HostKeysMessage::Import { authorities: 0 });
+    import(&mut app, HostKeysMessage::Import { authorities: 2 });
+    assert_eq!(preview(&app).chosen_authorities(), 1);
+    assert_eq!(rules(dir.path()), "");
+    assert_eq!(recorded(dir.path(), "web.lab"), 0);
+    import(&mut app, HostKeysMessage::Import { authorities: 1 });
     assert!(rules(dir.path()).contains("@cert-authority *.corp"));
     assert!(matches!(
         &app.dialog,
@@ -162,11 +169,136 @@ fn nothing_is_imported_when_the_rules_cannot_be_used_and_their_file_is_named() {
     let mut app = previewing(dir.path(), file());
     fs::write(policy.path(), "not a rule\n").expect("corrupt");
     app.update(Message::ConfirmDialog);
-    let Some(Dialog::HostKeysRulesFailed { detail }) = &app.dialog else {
+    let Some(Dialog::HostKeysRulesFailed { detail, .. }) = &app.dialog else {
         panic!("not said: {:?}", app.dialog);
     };
     let name = policy.path().file_name().expect("name").to_string_lossy();
     assert!(detail.contains(name.as_ref()), "{detail}");
     assert_eq!(rules(dir.path()), "not a rule\n");
     assert_eq!(recorded(dir.path(), "web.lab"), 0);
+}
+
+#[test]
+fn keys_that_fail_after_the_rules_were_written_carry_what_was_written() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = previewing(dir.path(), file());
+    import(&mut app, HostKeysMessage::ChooseRule(0));
+    // A folder where the store is: no key can be read nor recorded.
+    fs::create_dir(dir.path().join("known_hosts")).expect("folder");
+    import(&mut app, HostKeysMessage::Import { authorities: 1 });
+    let Some(
+        Dialog::HostKeysUnreadable { rules: added, .. }
+        | Dialog::HostKeysRulesFailed { rules: added, .. }
+        | Dialog::HostKeysNotRecorded { rules: added, .. },
+    ) = &app.dialog
+    else {
+        panic!("not said: {:?}", app.dialog);
+    };
+    assert_eq!((added.authorities, added.revocations), (1, 1));
+    assert!(rules(dir.path()).contains("@cert-authority"));
+}
+
+#[test]
+fn another_file_clears_the_ticks_and_a_tick_out_of_the_list_does_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = previewing(dir.path(), file());
+    import(&mut app, HostKeysMessage::ChooseRule(0));
+    import(&mut app, HostKeysMessage::Read(Ok(file())));
+    assert_eq!(preview(&app).chosen_authorities(), 0);
+    let before = preview(&app).clone();
+    import(&mut app, HostKeysMessage::ChooseRule(9));
+    assert_eq!(preview(&app), &before);
+}
+
+#[test]
+fn no_rule_is_imported_while_the_startup_merge_runs_and_the_preview_says_why() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    // The merge asked and not ended: its release is held.
+    let effects = app.merge_revocations_from(Some(dir.path().join("user_known_hosts")));
+    import(&mut app, HostKeysMessage::Read(Ok(file())));
+    import(&mut app, HostKeysMessage::ChooseRule(0));
+    import(&mut app, HostKeysMessage::Import { authorities: 1 });
+    assert!(preview(&app).waits_for_startup);
+    assert_eq!(rules(dir.path()), "");
+    assert_eq!(recorded(dir.path(), "web.lab"), 0);
+    drop(effects);
+}
+
+#[test]
+fn a_key_revoked_in_memory_after_the_preview_is_not_recorded() {
+    let dir = tempfile::tempdir().expect("dir");
+    let other = key("host-ed25519-other");
+    let mut app = previewing(dir.path(), format!("web.lab {other}\n"));
+    let policy = HostPolicy::beside(&dir.path().join("known_hosts"));
+    policy
+        .merge_revoked(&format!("@revoked gone.lab {other}\n"))
+        .expect("merged");
+    fs::remove_file(policy.path()).expect("removed");
+    app.update(Message::ConfirmDialog);
+    assert_eq!(recorded(dir.path(), "web.lab"), 0);
+}
+
+#[test]
+fn what_was_ticked_and_not_written_is_counted() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = previewing(dir.path(), file());
+    import(&mut app, HostKeysMessage::ChooseRule(0));
+    // The authority and web.lab, of one key, revoked since the preview.
+    HostPolicy::beside(&dir.path().join("known_hosts"))
+        .add(RuleKind::Revoked, "gone.lab", &key("host-ed25519-other"))
+        .expect("revoked");
+    import(&mut app, HostKeysMessage::Import { authorities: 1 });
+    assert!(
+        matches!(
+            app.dialog,
+            Some(Dialog::HostKeysDone {
+                revoked: 1,
+                unwritten: 2,
+                ..
+            })
+        ),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[test]
+fn no_key_alone_is_recorded_while_the_startup_merge_runs() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    // The merge asked and not ended: its release is held.
+    let effects = app.merge_revocations_from(Some(dir.path().join("user_known_hosts")));
+    let other = key("host-ed25519-other");
+    import(
+        &mut app,
+        HostKeysMessage::Read(Ok(format!("web.lab {other}\n"))),
+    );
+    app.update(Message::ConfirmDialog);
+    assert!(preview(&app).waits_for_startup);
+    assert_eq!(recorded(dir.path(), "web.lab"), 0);
+    drop(effects);
+}
+
+#[test]
+fn a_key_that_cannot_be_written_is_not_said_a_file_that_cannot_be_read() {
+    let dir = tempfile::tempdir().expect("dir");
+    let other = key("host-ed25519-other");
+    let mut app = previewing(dir.path(), format!("web.lab {other}\n"));
+    let store = dir.path().join("known_hosts");
+    fs::write(&store, "").expect("empty");
+    let original = fs::metadata(&store).expect("metadata").permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&store, read_only).expect("read-only");
+    app.update(Message::ConfirmDialog);
+    fs::set_permissions(&store, original).expect("writable again");
+    assert!(
+        matches!(
+            app.dialog,
+            Some(Dialog::HostKeysNotRecorded { recorded: 0, .. })
+        ),
+        "{:?}",
+        app.dialog
+    );
 }

@@ -29,7 +29,7 @@ use heimdall_core::profile::display_address;
 use heimdall_ssh::known_hosts_import::{
     HostKeyDiagnostic, HostKeyNote, HostKeyStatus, MAX_FILE_BYTES, Malformed,
 };
-use heimdall_ssh::{MAX_FILE_RULES, RuleKind, RuleStatus, is_broad};
+use heimdall_ssh::{MAX_FILE_RULES, RuleKind, RuleStatus, RulesImported, is_broad};
 use iced::widget::{Column, checkbox, column, container, row, text};
 use iced::{Element, Length, Theme};
 
@@ -153,6 +153,17 @@ pub fn preview(preview: &HostKeysPreview, room: f32) -> Element<'_, Message> {
             existing = existing,
             conflicts = conflicts
         )));
+        let revoked = preview
+            .rows
+            .iter()
+            .filter(|row| row.status == HostKeyStatus::Revoked)
+            .count();
+        if revoked > 0 {
+            content = content.push(crate::dialog_parts::note(fl!(
+                "ui-hostkeys-summary-revoked",
+                count = revoked
+            )));
+        }
     }
     let mut list = Column::new().spacing(spacing::SM);
     if let Some(rules) = rules_section(preview) {
@@ -181,18 +192,25 @@ pub fn preview(preview: &HostKeysPreview, room: f32) -> Element<'_, Message> {
     } else {
         fl!("ui-hostkeys-import-and-trust", count = authorities)
     };
+    let mut content = content.push(
+        container(styles::scroll(list)).max_height((room - CHROME_HEIGHT).max(LIST_MIN_HEIGHT)),
+    );
+    // In the dialog: the status bar is under its veil.
+    if preview.waits_for_startup {
+        content = content.push(
+            whole(fl!("ui-startup-reading-known-hosts"), font_size::BODY)
+                .style(styles::warning_text),
+        );
+    }
+    let confirmed = if authorities == 0 {
+        Message::App(AppMessage::ConfirmDialog)
+    } else {
+        app(HostKeysMessage::Import { authorities })
+    };
     content
-        .push(
-            container(styles::scroll(list)).max_height((room - CHROME_HEIGHT).max(LIST_MIN_HEIGHT)),
-        )
         .push(crate::dialog_parts::buttons([
             crate::dialog_parts::cancel(),
-            crate::dialog_parts::confirm(
-                label,
-                preview
-                    .can_import()
-                    .then_some(Message::App(AppMessage::ConfirmDialog)),
-            ),
+            crate::dialog_parts::confirm(label, preview.can_import().then_some(confirmed)),
         ]))
         .into()
 }
@@ -295,6 +313,14 @@ fn rules_section(preview: &HostKeysPreview) -> Option<Element<'_, Message>> {
     for (index, row) in of(RuleKind::Revoked, RuleStatus::Unusable).take(REVOCATIONS_SHOWN) {
         section = section.push(rule_row(index, row));
     }
+    let unusable = of(RuleKind::Revoked, RuleStatus::Unusable).count();
+    if unusable > REVOCATIONS_SHOWN {
+        let more: usize = unusable - REVOCATIONS_SHOWN;
+        section = section.push(whole(
+            fl!("ui-hostkeys-rules-more-unusable", count = more),
+            font_size::BODY,
+        ));
+    }
     let existing = of(RuleKind::Revoked, RuleStatus::Existing).count();
     if existing > 0 {
         section = section.push(whole(
@@ -330,11 +356,16 @@ fn rule_row(index: usize, row: &RuleRow) -> Element<'_, Message> {
     let tick = checkbox(row.chosen)
         .style(styles::checkbox)
         .on_toggle_maybe(new.then_some(move |_| app(HostKeysMessage::ChooseRule(index))));
-    let mut block = column![
-        whole(heading, font_size::BODY),
-        whole(ascii_text(rule.key_type()), font_size::CAPTION),
-    ]
-    .spacing(spacing::XS);
+    let mut block = column![].spacing(spacing::XS);
+    // As the C#: what covers every server is said before anything else of the row.
+    if authority && new && is_broad(rule.patterns()) {
+        block = block.push(
+            whole(fl!("ui-hostkeys-rule-broad"), font_size::CAPTION).style(styles::error_text),
+        );
+    }
+    block = block
+        .push(whole(heading, font_size::BODY))
+        .push(whole(ascii_text(rule.key_type()), font_size::CAPTION));
     if let Some(fingerprint) = rule.fingerprint() {
         block = block.push(whole(fingerprint.to_owned(), font_size::CAPTION));
     }
@@ -347,11 +378,6 @@ fn rule_row(index: usize, row: &RuleRow) -> Element<'_, Message> {
             )
             .style(styles::warning_text),
         );
-        if is_broad(rule.patterns()) {
-            block = block.push(
-                whole(fl!("ui-hostkeys-rule-broad"), font_size::CAPTION).style(styles::error_text),
-            );
-        }
     }
     row![container(tick).width(TICK_WIDTH), block.width(Length::Fill)]
         .spacing(spacing::XS)
@@ -392,8 +418,11 @@ fn key_row<'a>(
         );
     row![
         container(tick).width(TICK_WIDTH),
-        cell(display_address(&candidate.host, candidate.port), COLUMNS[0]),
-        cell(candidate.key.algorithm().to_string(), COLUMNS[1]),
+        cell(
+            ascii_text(&display_address(&candidate.host, candidate.port)),
+            COLUMNS[0]
+        ),
+        cell(ascii_text(candidate.key.algorithm().as_str()), COLUMNS[1]),
         cell(row.fingerprint.clone(), COLUMNS[2]),
         cell(status, COLUMNS[3]),
         // The notes wrap rather than being cut: they are the reason a key is left out.
@@ -426,14 +455,14 @@ fn diagnostic_line(diagnostic: &HostKeyDiagnostic) -> Element<'_, Message> {
             fl!(
                 "ui-hostkeys-diag-pattern",
                 line = line,
-                value = value.as_str()
+                value = ascii_text(value)
             )
         }
         HostKeyNote::UnsupportedKey(value) => {
             fl!(
                 "ui-hostkeys-diag-key-type",
                 line = line,
-                value = value.as_str()
+                value = ascii_text(value)
             )
         }
         HostKeyNote::Malformed(why) => {
@@ -444,7 +473,7 @@ fn diagnostic_line(diagnostic: &HostKeyDiagnostic) -> Element<'_, Message> {
                 }
                 Malformed::BadKey => fl!("ui-hostkeys-malformed-bad-key"),
                 Malformed::Marker(marker) => {
-                    fl!("ui-hostkeys-malformed-marker", marker = marker.as_str())
+                    fl!("ui-hostkeys-malformed-marker", marker = ascii_text(marker))
                 }
             };
             fl!("ui-hostkeys-diag-malformed", line = line, value = value)
@@ -459,6 +488,21 @@ fn diagnostic_line(diagnostic: &HostKeyDiagnostic) -> Element<'_, Message> {
         .into()
 }
 
+/// The line counting the trust rules written.
+fn rules_added(rules: RulesImported) -> String {
+    let (authorities, revocations) = (rules.authorities, rules.revocations);
+    fl!(
+        "ui-hostkeys-done-rules",
+        authorities = authorities,
+        revocations = revocations
+    )
+}
+
+/// The report of an import that wrote `rules` then failed: what was written first.
+fn after_rules(rules: RulesImported, why: String) -> (String, Vec<String>) {
+    (fl!("ui-hostkeys-title"), vec![rules_added(rules), why])
+}
+
 /// What the import said when it ended, or why it did not start: the title and the lines
 /// under it.
 #[must_use]
@@ -468,6 +512,8 @@ pub fn report_lines(dialog: &Dialog) -> Option<(String, Vec<String>)> {
             done,
             warnings,
             rules,
+            revoked,
+            unwritten,
         } => {
             let mut lines = vec![fl!(
                 "ui-hostkeys-done",
@@ -476,20 +522,57 @@ pub fn report_lines(dialog: &Dialog) -> Option<(String, Vec<String>)> {
                 conflicts = done.conflicts,
                 warnings = warnings.to_owned()
             )];
-            if rules.authorities + rules.revocations > 0 {
-                lines.push(fl!(
-                    "ui-hostkeys-done-rules",
-                    authorities = rules.authorities,
-                    revocations = rules.revocations
-                ));
+            if *rules != RulesImported::default() {
+                lines.push(rules_added(*rules));
+            }
+            let (revoked, unwritten) = (*revoked, *unwritten);
+            if revoked > 0 {
+                lines.push(fl!("ui-hostkeys-done-revoked", count = revoked));
+            }
+            if unwritten > 0 {
+                lines.push(fl!("ui-hostkeys-done-unwritten", count = unwritten));
             }
             return Some((fl!("ui-hostkeys-title"), lines));
         }
-        Dialog::HostKeysRulesFailed { detail } => {
-            fl!("ui-hostkeys-rules-failed", detail = detail.as_str())
+        Dialog::HostKeysNotRecorded {
+            recorded,
+            detail,
+            rules,
+        } => {
+            let (count, detail) = (*recorded, detail.as_str());
+            let why = if count == 0 {
+                fl!("ui-hostkeys-keys-not-saved", detail = detail)
+            } else {
+                fl!(
+                    "ui-hostkeys-keys-partly-recorded",
+                    count = count,
+                    detail = detail
+                )
+            };
+            if *rules != RulesImported::default() {
+                return Some(after_rules(*rules, why));
+            }
+            why
         }
-        Dialog::HostKeysUnreadable { detail } => {
-            fl!("ui-hostkeys-unreadable", detail = detail.as_str())
+        Dialog::HostKeysRulesFailed { detail, rules } => {
+            let detail = detail.as_str();
+            if *rules != RulesImported::default() {
+                return Some(after_rules(
+                    *rules,
+                    fl!("ui-hostkeys-keys-not-recorded-rules", detail = detail),
+                ));
+            }
+            fl!("ui-hostkeys-rules-failed", detail = detail)
+        }
+        Dialog::HostKeysUnreadable { detail, rules } => {
+            let detail = detail.as_str();
+            if *rules != RulesImported::default() {
+                return Some(after_rules(
+                    *rules,
+                    fl!("ui-hostkeys-keys-not-recorded", detail = detail),
+                ));
+            }
+            fl!("ui-hostkeys-unreadable", detail = detail)
         }
         Dialog::HostKeysEmpty => fl!("ui-hostkeys-empty"),
         _ => return None,

@@ -453,6 +453,7 @@ ui-hostcert-reason-no-principals = son certificat ne nomme aucun principal
 ui-hostcert-reason-principal-mismatch = son certificat ne nomme pas ce serveur
 ui-hostcert-reason-key-not-offered = la clé que porte son certificat est d'un type qui n'a pas été proposé
 ui-error-known-hosts = Le fichier des hôtes connus est inutilisable : { $detail }
+ui-error-trust-rules = Le fichier des règles de confiance est inutilisable : { $detail }. Si une ligne n'est pas valide, corrigez-la. Écarter le fichier retire aussi toutes les autorités et toutes les clés révoquées qu'il contient.
 ui-error-key-unreadable = Le fichier de clé { $path } n'a pas pu être lu.
 ui-error-key-unknown-format = Le fichier { $path } n'est pas une clé privée dans un format pris en charge.
 ui-error-key-needs-passphrase = La clé { $path } est chiffrée et aucune phrase de passe n'a été donnée.
@@ -1014,7 +1015,7 @@ ui-hostkeys-status-revoked = Révoquée
 ui-hostkeys-note-existing = Empreinte déjà approuvée à l'identique
 ui-hostkeys-note-conflict-store = Conflit avec l'empreinte déjà approuvée
 ui-hostkeys-note-conflict-file = Plusieurs empreintes différentes pour cet hôte dans le fichier source
-ui-hostkeys-note-revoked = Cette clé est révoquée : elle ne peut pas être approuvée
+ui-hostkeys-note-revoked = Cette clé est révoquée : non importée
 ui-hostkeys-diag-hashed = Les entrées known_hosts hachées ne sont pas prises en charge (ligne { $line }).
 ui-hostkeys-diag-pattern = Motif d'hôte non pris en charge ligne { $line } : { $value }
 ui-hostkeys-diag-key-type = Type de clé non pris en charge ligne { $line } : { $value }
@@ -1065,7 +1066,30 @@ ui-hostkeys-import-and-trust = { $count ->
    *[other] Importer et approuver { $count } autorités
 }
 ui-hostkeys-done-rules = Règles de confiance ajoutées : autorités de certification { $authorities }, clés révoquées { $revocations }.
-ui-hostkeys-rules-failed = Rien n'a été importé : le fichier des règles de confiance est inutilisable. { $detail }
+ui-hostkeys-summary-revoked = { $count ->
+    [one] { $count } révoquée : non importée
+   *[other] { $count } révoquées : non importées
+}
+ui-hostkeys-rules-more-unusable = { $count ->
+    [one] et { $count } autre clé révoquée qui ne servirait jamais
+   *[other] et { $count } autres clés révoquées qui ne serviraient jamais
+}
+ui-hostkeys-done-revoked = { $count ->
+    [one] { $count } clé ignorée (révoquée)
+   *[other] { $count } clés ignorées (révoquées)
+}
+ui-hostkeys-done-unwritten = { $count ->
+    [one] { $count } élément coché n'a pas été écrit : révoqué, enregistré ou contredit depuis l'aperçu.
+   *[other] { $count } éléments cochés n'ont pas été écrits : révoqués, enregistrés ou contredits depuis l'aperçu.
+}
+ui-hostkeys-rules-failed = Rien n'a été importé : le fichier des règles de confiance est inutilisable. { $detail }. Si une ligne n'est pas valide, corrigez-la. Écarter le fichier retire aussi toutes les autorités et toutes les clés révoquées qu'il contient.
+ui-hostkeys-keys-not-recorded = Les clés n'ont pas été enregistrées. Le fichier n'a pas pu être lu : { $detail }
+ui-hostkeys-keys-not-recorded-rules = Les clés n'ont pas été enregistrées : le fichier des règles de confiance est inutilisable. { $detail }
+ui-hostkeys-keys-not-saved = Les clés n'ont pas été enregistrées : { $detail }
+ui-hostkeys-keys-partly-recorded = { $count ->
+    [one] { $count } clé a été enregistrée avant l'échec, les autres non : { $detail }
+   *[other] { $count } clés ont été enregistrées avant l'échec, les autres non : { $detail }
+}
 ui-trusted-host-keys-import = Importer known_hosts
 ui-tree-add-tooltip = Ajouter une session
 ui-tree-more-tooltip = Autres actions
@@ -1887,9 +1911,14 @@ ui-trust-rules-authorities-not-imported = { $count ->
    *[other] ~/.ssh/known_hosts nomme { $count } autorités de certification qui n'ont pas été importées. Pour les examiner, utilisez "Importer known_hosts" et choisissez ce fichier.
 }
 ui-dialog-remove-authority-title = Ne plus approuver cette autorité ?
-ui-dialog-remove-authority-body = Elle se porte garante de { $servers }. Empreinte : { $fingerprint }. Heimdall vérifiera de nouveau la clé propre de chaque serveur et vous interrogera sur celles qu'il ne connaît pas. Les sessions ouvertes le restent.
 ui-dialog-remove-revocation-title = Ne plus refuser cette clé ?
-ui-dialog-remove-revocation-body = Elle était marquée comme non sûre pour { $servers }. Empreinte : { $fingerprint }. Un serveur qui l'utilise pourra de nouveau être approuvé, sans question si sa clé est encore dans votre liste.
+ui-dialog-remove-authority-body = Heimdall vérifiera de nouveau la clé propre de chaque serveur et vous interrogera pour ceux qu'il ne connaît pas. Les sessions ouvertes le restent.
+ui-dialog-remove-authority-servers = Elle se porte garante de ces serveurs :
+ui-dialog-remove-authority-still = Une autre règle approuve toujours cette autorité pour { $servers }.
+ui-dialog-remove-revocation-body = Un serveur qui utilise cette clé pourra de nouveau être approuvé, sans question si sa clé figure encore dans votre liste.
+ui-dialog-remove-revocation-servers = Elle était signalée comme non sûre pour ces serveurs :
+ui-dialog-remove-rule-every-server = Cette règle couvre tous les serveurs.
+ui-dialog-remove-fingerprint = Empreinte : { $fingerprint }
 ui-dialog-remove-revocation-authority = L'autorité de certification qui a la même clé sera de nouveau approuvée.
 ui-dialog-remove-revocation-returns = Si la ligne est encore dans ~/.ssh/known_hosts, cette règle reviendra au prochain démarrage : supprimez-la là aussi.
 ui-dialog-forget-host-key-title = Supprimer la clé d'hôte approuvée
@@ -2368,7 +2397,7 @@ ui-status-revocations-lines = { $count ->
 ui-status-revocations-source-unreadable = { $path } existe mais ne peut pas être lu : ses révocations ne s'appliquent que telles qu'elles ont été lues la dernière fois, si elles l'ont déjà été.
 ui-status-revocations-not-saved = Les révocations de votre known_hosts OpenSSH sont respectées durant cette session, mais n'ont pas pu être enregistrées : { $detail }
 ui-status-revocations-not-merged = Les révocations de votre known_hosts OpenSSH n'ont pas pu être appliquées et ne sont peut-être pas respectées durant cette session : { $detail }
-ui-status-revocations-policy-unusable = Le fichier des règles de confiance est inutilisable : aucune connexion SSH n'est établie tant qu'il n'est pas réparé : { $detail }
+ui-status-revocations-policy-unusable = Le fichier des règles de confiance est inutilisable : aucune connexion SSH n'est établie tant qu'il n'est pas réparé : { $detail }. Si une ligne n'est pas valide, corrigez-la. Écarter le fichier retire aussi toutes les autorités et toutes les clés révoquées qu'il contient.
 ui-status-known-hosts-export-no-home = Échec de l'export known_hosts : le dossier personnel est inconnu.
 ui-tree-favorite-add = Ajouter aux favoris
 ui-tree-favorite-remove = Retirer des favoris

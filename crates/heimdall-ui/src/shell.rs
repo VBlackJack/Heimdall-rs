@@ -11312,7 +11312,8 @@ fn report_severity(dialog: &Dialog) -> Severity {
         | Dialog::PasswordPurgeUnrecorded
         | Dialog::StoreUnreadable { .. }
         | Dialog::StoreError { .. }
-        | Dialog::HostKeysRulesFailed { .. } => Severity::Error,
+        | Dialog::HostKeysRulesFailed { .. }
+        | Dialog::HostKeysNotRecorded { .. } => Severity::Error,
         Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
         _ => Severity::Info,
     }
@@ -16090,7 +16091,10 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         Dialog::RemoveTrustRule {
             rule,
             authority_returns,
-        } => crate::trusted_keys_view::remove_rule_question(rule, *authority_returns),
+            still_trusted,
+        } => {
+            crate::trusted_keys_view::remove_rule_question(rule, *authority_returns, still_trusted)
+        }
         Dialog::ForgetTrustedServer { key, count } => {
             crate::trusted_keys_view::forget_server_question(key, *count)
         }
@@ -16130,6 +16134,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::HostKeysUnreadable { .. }
         | Dialog::HostKeysEmpty
         | Dialog::HostKeysRulesFailed { .. }
+        | Dialog::HostKeysNotRecorded { .. }
         | Dialog::HostKeysDone { .. }
         | Dialog::ImportNothing { .. }
         | Dialog::CitrixImportNothing { .. }

@@ -334,3 +334,15 @@ fn a_long_startup_merge_is_said_on_the_cards_that_wait_for_it_until_it_ends() {
     drop(effects);
     assert!(!app.says_startup_wait(&waiting), "it goes away by itself");
 }
+
+#[test]
+fn an_unknown_home_folder_is_told_as_a_file_that_cannot_be_read() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    assert!(app.merge_revocations_from(None).is_empty());
+    let Some(Notice::Revocations(report)) = app.notice() else {
+        panic!("not told: {:?}", app.notice());
+    };
+    assert!(report.source_unreadable);
+    assert!(app.startup_report().is_some());
+}
