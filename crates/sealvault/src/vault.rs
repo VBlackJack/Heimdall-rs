@@ -329,7 +329,7 @@ impl Vault {
     /// # Errors
     ///
     /// As [`Vault::save`], and [`VaultError::Randomness`].
-    pub fn write(&mut self, changes: &[(&str, Option<&[u8]>)]) -> Result<(), VaultError> {
+    pub fn commit(&mut self, changes: &[(&str, Option<&[u8]>)]) -> Result<(), VaultError> {
         // Every value sealed before the first one is changed.
         let mut sealed = Vec::with_capacity(changes.len());
         for &(name, value) in changes {
@@ -515,12 +515,12 @@ mod tests {
 
     /// Makes `changes` in a vault of the entries `a` and `b` while nothing can be written,
     /// checks that both are as before, then that a later save keeps them.
-    fn a_failed_write_keeps_the_old_values(changes: &[(&str, Option<&[u8]>)]) {
+    fn a_failed_commit_keeps_the_old_values(changes: &[(&str, Option<&[u8]>)]) {
         let dir = tempfile::tempdir().expect("dir");
         let path = dir.path().join("secrets.svlt");
         let mut vault = Vault::create(&path, PASSWORD).expect("created");
         vault
-            .write(&[
+            .commit(&[
                 ("a", Some(b"first".as_slice())),
                 ("b", Some(b"second".as_slice())),
             ])
@@ -529,7 +529,7 @@ mod tests {
         let blocker = dir.path().join("blocker");
         fs::write(&blocker, b"").expect("blocker");
         vault.path = blocker.join("secrets.svlt");
-        assert!(matches!(vault.write(changes), Err(VaultError::Io { .. })));
+        assert!(matches!(vault.commit(changes), Err(VaultError::Io { .. })));
         holds_the_old_values(&vault);
         vault.path.clone_from(&path);
         vault.save().expect("saved");
@@ -551,7 +551,7 @@ mod tests {
             .iter()
             .map(|&(name, value)| (name, Some(value)))
             .collect();
-        vault.write(&changes).expect("written");
+        vault.commit(&changes).expect("written");
         vault
     }
 
@@ -563,17 +563,17 @@ mod tests {
 
     #[test]
     fn a_failed_save_puts_a_replaced_entry_back() {
-        a_failed_write_keeps_the_old_values(&[("a", Some(b"new".as_slice()))]);
+        a_failed_commit_keeps_the_old_values(&[("a", Some(b"new".as_slice()))]);
     }
 
     #[test]
     fn a_failed_save_puts_a_removed_entry_back() {
-        a_failed_write_keeps_the_old_values(&[("a", None)]);
+        a_failed_commit_keeps_the_old_values(&[("a", None)]);
     }
 
     #[test]
     fn a_failed_save_puts_back_a_name_changed_twice_and_drops_an_added_one() {
-        a_failed_write_keeps_the_old_values(&[
+        a_failed_commit_keeps_the_old_values(&[
             ("a", Some(b"new".as_slice())),
             ("a", None),
             ("c", Some(b"added".as_slice())),
@@ -582,17 +582,17 @@ mod tests {
     }
 
     #[test]
-    fn a_written_batch_is_on_disk_and_contains_says_what_is_there() {
+    fn a_committed_batch_is_on_disk_and_contains_says_what_is_there() {
         let dir = tempfile::tempdir().expect("dir");
         let path = dir.path().join("secrets.svlt");
         let mut vault = Vault::create(&path, PASSWORD).expect("created");
         vault
-            .write(&[
+            .commit(&[
                 ("a", Some(b"first".as_slice())),
                 ("b", Some(b"".as_slice())),
             ])
             .expect("written");
-        vault.write(&[("a", None)]).expect("removed");
+        vault.commit(&[("a", None)]).expect("removed");
         for vault in [&vault, &Vault::open(&path, PASSWORD).expect("opens")] {
             assert!(!vault.contains("a"));
             assert!(vault.contains("b"));
@@ -676,7 +676,7 @@ mod tests {
             Err(VaultError::SecretDamaged)
         ));
         assert!(matches!(
-            vault.write(&[("b", Some(b"changed".as_slice()))]),
+            vault.commit(&[("b", Some(b"changed".as_slice()))]),
             Err(VaultError::SecretDamaged)
         ));
         assert_eq!(value(&vault, "b"), Some(b"second".to_vec()));
@@ -684,7 +684,7 @@ mod tests {
         assert_eq!(fs::read(backup_path(&path)).expect("backup"), backup);
 
         // Removing the damaged entry is what lets the vault be saved again.
-        vault.write(&[("a", None)]).expect("removed");
+        vault.commit(&[("a", None)]).expect("removed");
         let opened = Vault::open(&path, PASSWORD).expect("the same password");
         assert_eq!(value(&opened, "b"), Some(b"second".to_vec()));
     }

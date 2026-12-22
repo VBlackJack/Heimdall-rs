@@ -725,7 +725,7 @@ impl VaultState {
         };
         // Not saved is not used either: the vault in memory stays as on disk.
         vault
-            .write(&[(name, bytes)])
+            .commit(&[(name, bytes)])
             .map_err(|error| error.to_string())
     }
 
@@ -757,7 +757,7 @@ impl VaultState {
             .iter()
             .map(|(name, bytes)| (name.as_str(), Some(bytes.as_slice())))
             .collect();
-        match vault.write(&changes) {
+        match vault.commit(&changes) {
             Ok(()) => ManyWritten {
                 written: (0..entries.len()).collect(),
                 failure: None,
