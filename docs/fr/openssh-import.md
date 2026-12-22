@@ -149,9 +149,9 @@ devient une chaîne de passerelles SSH. Un serveur de rebond peut aussi s'écrir
 
 ## Les hôtes laissés non cochés à cause de leur route
 
-Dans les deux cas, l'hôte doit, ou devrait peut-être, être atteint à travers un autre :
-Heimdall ne choisit donc pas pour vous une connexion directe. **Tout importer** laisse la
-ligne. Vous pouvez la cocher à la main.
+Dans les deux cas, la route voulue par le fichier n'est peut-être pas celle que Heimdall
+prendrait : il ne choisit donc pas l'hôte à votre place. **Tout importer** laisse la ligne.
+Vous pouvez la cocher à la main.
 
 ### Route non importée
 
@@ -169,10 +169,10 @@ passerelles. Cela arrive quand l'hôte, ou son premier serveur de rebond, a :
 
 **Que faire :** cochez l'hôte, puis ajoutez une passerelle au profil.
 
-### Une route manque peut-être
+### Route peut-être incomplète
 
-La ligne affiche **Une route manque peut-être : connexion directe**. Des lignes non importées
-peuvent donner une route à l'hôte :
+La ligne affiche **Route peut-être incomplète : vérifiez votre fichier**. Des lignes non
+importées peuvent donner une route à l'hôte, ou changer celle qu'il a :
 
 - un bloc `Match` qui contient un `ProxyJump`, un `ProxyCommand` ou un `Include`. Avec des
   critères `host` ou `originalhost` seuls, il concerne les hôtes qu'il nomme ; sinon
@@ -193,11 +193,11 @@ La place de ces lignes dans le fichier ne compte pas, et `ProxyJump none` ou
 Un hôte qui a ses propres passerelles est marqué aussi quand de telles lignes nomment son
 **premier** serveur de rebond. La ligne affiche alors ce texte à la place de la chaîne de
 passerelles.
+Cocher un hôte marqué importe la chaîne qu'il a, ou une connexion directe s'il n'en a pas.
 
-**Que faire :** regardez ces lignes. Si l'hôte est atteint comme le dit le fichier, cochez-le :
-il est importé avec les passerelles qu'il a. S'il passe par un autre hôte, déplacez le
-`ProxyJump` dans un bloc `Host` et importez de nouveau, ou cochez l'hôte et réglez sa
-passerelle dans le profil.
+**Que faire :** regardez ces lignes. Si l'hôte est atteint comme le dit le fichier,
+cochez-le. S'il passe par un autre hôte, déplacez le `ProxyJump` dans un bloc `Host` et
+importez de nouveau, ou cochez l'hôte et réglez sa passerelle dans le profil.
 
 Si un serveur de rebond a un `HostName` avec une substitution que Heimdall ne peut pas
 remplacer, ou de plus de 255 octets, l'hôte qui passe par lui est **absent** de la liste.

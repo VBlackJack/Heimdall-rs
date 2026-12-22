@@ -139,9 +139,8 @@ stand in brackets (`[fe80::1]:22`).
 
 ## Hosts left unticked for their route
 
-In both cases the host is meant, or may be meant, to be reached through another one, so
-Heimdall does not choose a direct connection for you. **Import all** leaves the row. You can
-tick it by hand.
+In both cases the route the file means may not be the one Heimdall would use, so it does not
+choose the host for you. **Import all** leaves the row. You can tick it by hand.
 
 ### Route not imported
 
@@ -159,10 +158,10 @@ happens for the host, or for its first jump host, with:
 
 **What to do:** tick the host, then add a gateway to the profile.
 
-### A route may be missing
+### Route may be incomplete
 
-The row shows **A route may be missing: would connect directly**. Lines that are not
-imported may give the host a route:
+The row shows **Route may be incomplete: check your file**. Lines that are not imported may
+give the host a route, or change the one it has:
 
 - a `Match` block that holds a `ProxyJump`, a `ProxyCommand` or an `Include`. With only
   `host` or `originalhost` criteria, it concerns the hosts it names; otherwise any host;
@@ -181,10 +180,11 @@ Where those lines stand in the file does not matter, and `ProxyJump none` or
 
 A host that has its own gateways is marked too when such lines name its **first** jump host.
 The row then shows this text instead of the gateway chain.
+Ticking a marked host imports the chain it has, or a direct connection when it has none.
 
-**What to do:** look at those lines. If the host is reached as the file says, tick it: it is
-imported with the gateways it has. If it goes through another host, move the `ProxyJump`
-into a `Host` block and import again, or tick the host and set its gateway in the profile.
+**What to do:** look at those lines. If the host is reached as the file says, tick it. If it
+goes through another host, move the `ProxyJump` into a `Host` block and import again, or
+tick the host and set its gateway in the profile.
 
 If a jump host has a `HostName` with a token Heimdall cannot replace, or longer than 255
 bytes, the host behind it is
