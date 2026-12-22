@@ -372,20 +372,23 @@ impl App {
         });
     }
 
-    /// The saved SSH sessions limited to one agent key, each key kept: the import may
-    /// remove a session whose tab is still open.
+    /// The saved SSH sessions limited to one agent key. What each is limited to now, a
+    /// limit cleared included, is kept first: the import may remove a session whose tab is
+    /// still open.
     fn limited_sessions(&mut self) -> Vec<ProfileId> {
-        let limited: Vec<ProfileId> = self
+        let sessions: Vec<ProfileId> = self
             .store
             .ssh_profiles()
             .iter()
             .map(|profile| profile.id.clone())
-            .filter(|id| self.store.agent_key(id).is_some())
             .collect();
-        for id in &limited {
+        for id in &sessions {
             self.keep_agent_key(id);
         }
-        limited
+        sessions
+            .into_iter()
+            .filter(|id| self.store.agent_key(id).is_some())
+            .collect()
     }
 
     /// Merges `report` into the store, saved before it is kept, its gateways reconciled with

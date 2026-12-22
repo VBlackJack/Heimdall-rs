@@ -13151,8 +13151,8 @@ fn rdp_sub_tabs<'a>(
 }
 
 /// What the options chosen in `draft` weaken, each said under them: the legacy algorithms,
-/// X11 forwarding, which lets the server's X clients reach this computer's display, and
-/// NLA turned off.
+/// X11 forwarding, which lets the server's X clients reach this computer's display, agent
+/// forwarding beside a chosen agent key, and NLA turned off.
 fn option_warnings(draft: &ProfileDraft) -> Vec<String> {
     let mut warnings = Vec::new();
     if matches!(draft.protocol, DraftProtocol::Ssh | DraftProtocol::Sftp)
@@ -13162,6 +13162,12 @@ fn option_warnings(draft: &ProfileDraft) -> Vec<String> {
     }
     if draft.warns_x11() {
         warnings.push(fl!("ui-profile-x11-warning"));
+    }
+    if draft.protocol == DraftProtocol::Ssh
+        && draft.is_on(ProfileToggle::ForwardAgent)
+        && draft.agent_key.is_some()
+    {
+        warnings.push(fl!("ui-agent-key-forwarding-warning"));
     }
     if draft.protocol == DraftProtocol::Rdp && !draft.is_on(ProfileToggle::Nla) {
         warnings.push(fl!("ui-profile-nla-off-hint"));

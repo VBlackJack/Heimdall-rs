@@ -22,9 +22,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use heimdall_app::{
-    App, AppConfig, ConnectAs, ConnectionEvent, Dialog, Effect, Message, SystemCredentials,
-    TabMenuMessage,
+    App, AppConfig, ConnectAs, ConnectionEvent, Dialog, Effect, ImportFile, Message,
+    ProfileImportMessage, SessionsMessage, SystemCredentials, TabMenuMessage,
 };
+use heimdall_core::import::rdp_file::Conflict;
 use heimdall_core::profile::{ProfileId, SshGateway, SshProfile};
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::{AgentSource, PublicKey};
@@ -260,6 +261,49 @@ fn a_tab_of_a_session_changed_then_deleted_keeps_the_key_saved_last() {
         let given = reconnected_after(id, |app| {
             choose(app, id, chosen);
             delete(app, id);
+        });
+        let expected: Vec<_> = chosen.map(|key| (id, key)).into_iter().collect();
+        assert_eq!(given, map(&expected));
+    }
+}
+
+/// Imports a file whose RDP session takes the place of the saved session `id`.
+fn replace_with_rdp(app: &mut App, id: &str) {
+    let text = format!(
+        r#"[{{"id":"{id}","displayName":"{id}","remoteServer":"{id}.lab","connectionType":"RDP"}}]"#
+    );
+    app.update(Message::Sessions(SessionsMessage::FileRead(Ok(
+        ImportFile {
+            name: "export.json".to_owned(),
+            text,
+            settings: None,
+            rename: "{name} ({n})".to_owned(),
+        },
+    ))));
+    app.update(Message::ProfileImport(ProfileImportMessage::Conflict(
+        0,
+        Conflict::Replace,
+    )));
+    app.update(Message::ConfirmDialog);
+    assert!(
+        app.profiles()
+            .iter()
+            .all(|profile| profile.id.as_str() != id),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[test]
+fn a_tab_of_a_session_an_import_replaces_keeps_the_choice_made_last() {
+    for (id, chosen) in [
+        ("plain", Some(EDGE_KEY)),
+        ("plain", None),
+        ("unlimited", Some(EDGE_KEY)),
+    ] {
+        let given = reconnected_after(id, |app| {
+            choose(app, id, chosen);
+            replace_with_rdp(app, id);
         });
         let expected: Vec<_> = chosen.map(|key| (id, key)).into_iter().collect();
         assert_eq!(given, map(&expected));
