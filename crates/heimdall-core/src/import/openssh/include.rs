@@ -414,9 +414,7 @@ impl Expander {
             return None;
         }
         let placed = if let Some(rest) = home_rest {
-            let Some(home) = &self.home else {
-                return None;
-            };
+            let home = self.home.as_ref()?;
             (home.join(rest), home.clone())
         } else {
             let given = Path::new(pattern);
