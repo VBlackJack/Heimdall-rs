@@ -162,6 +162,10 @@ pub struct Spec {
     /// Host certificates it presents to a client that advertises their algorithms, for the
     /// host keys it holds. `key_algorithms`, when set, must include the families of these.
     pub host_certificates: Vec<Certificate>,
+    /// Makes keyboard-interactive a first factor only, these methods listed after it.
+    pub after_keyboard: Option<Vec<MethodKind>>,
+    /// Stops listing keys once one reached the signature check and was refused.
+    pub closes_keys_after_refusal: bool,
 }
 
 impl Default for Spec {
@@ -189,6 +193,8 @@ impl Default for Spec {
             certified: Vec::new(),
             certificates: CertificateMode::Login,
             host_certificates: Vec::new(),
+            after_keyboard: None,
+            closes_keys_after_refusal: false,
         }
     }
 }
@@ -591,6 +597,13 @@ impl Connection {
         self.observe(|o| o.publickey_checks.push(key.clone()));
         if self.is_authorized(user, key) {
             Auth::Accept
+        } else if self.spec.closes_keys_after_refusal {
+            let mut methods = MethodSet::from(self.spec.methods.as_slice());
+            methods.remove(MethodKind::PublicKey);
+            Auth::Reject {
+                proceed_with_methods: Some(methods),
+                partial_success: false,
+            }
         } else {
             reject()
         }
@@ -789,6 +802,12 @@ impl server::Handler for Connection {
         }
         self.kbd_round += 1;
         if self.kbd_round == self.spec.kbd_rounds.len() {
+            if let Some(methods) = &self.spec.after_keyboard {
+                return Ok(Auth::Reject {
+                    proceed_with_methods: Some(MethodSet::from(methods.as_slice())),
+                    partial_success: true,
+                });
+            }
             Ok(Auth::Accept)
         } else {
             Ok(self.round(self.kbd_round))

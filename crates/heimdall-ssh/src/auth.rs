@@ -408,6 +408,16 @@ impl<P: Prompter> Attempts<'_, P> {
         {
             return Ok(true);
         }
+        // Keys listed only after a first factor: a limited hop offers its key in the next
+        // pass, before a password could sign in without it.
+        if self.partial
+            && self.ctx.agent_key.is_some()
+            && self.allows(MethodKind::PublicKey)
+            && !self.tried_method(AuthMethod::Agent)
+            && !self.tried_method(AuthMethod::KeyFile)
+        {
+            return Ok(false);
+        }
         Ok(self.allows(MethodKind::Password)
             && !self.tried_method(AuthMethod::Password)
             && self.password().await?)
@@ -844,7 +854,7 @@ impl<P: Prompter> Attempts<'_, P> {
     /// first when an agent holds one, then the key. Not offered when the profile's key file is
     /// that very key: the file's attempt was it.
     async fn chosen_agent_key(&mut self, fingerprint: &str) -> Result<bool, ConnectError> {
-        if self.partial || !self.allows(MethodKind::PublicKey) {
+        if self.partial {
             return Ok(false);
         }
         if self
@@ -854,6 +864,11 @@ impl<P: Prompter> Attempts<'_, P> {
         {
             // The key file's attempt was the chosen key's.
             self.chosen_failure = Some(self.file_key_failure.unwrap_or(ChosenKeyFailure::Refused));
+            return Ok(false);
+        }
+        // The server stopped listing keys, the key file refused, before this one was offered.
+        if !self.allows(MethodKind::PublicKey) {
+            self.chosen_failure = Some(ChosenKeyFailure::NotAccepted);
             return Ok(false);
         }
         self.counting_offered = true;
