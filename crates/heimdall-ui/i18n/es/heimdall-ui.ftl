@@ -1019,7 +1019,10 @@ ui-hostkeys-pick-title = Seleccionar archivo known_hosts
 ui-hostkeys-summary = { $total ->
     [one] { $total } entrada
    *[other] { $total } entradas
-}: { $new } nuevas, { $existing } ya de confianza, { $conflicts } en conflicto
+}: { $new ->
+    [one] { $new } nueva
+   *[other] { $new } nuevas
+}, { $existing } ya de confianza, { $conflicts } en conflicto
 ui-hostkeys-column-host = Host
 ui-hostkeys-column-type = Tipo
 ui-hostkeys-column-fingerprint = Huella
@@ -1043,7 +1046,16 @@ ui-hostkeys-malformed-fields = { $count ->
 }
 ui-hostkeys-malformed-bad-key = no se puede leer la clave
 ui-hostkeys-malformed-marker = marcador desconocido { $marker }
-ui-hostkeys-done = { $imported } importados, { $existing } omitidos (ya de confianza), { $conflicts } omitidos (conflicto), { $warnings ->
+ui-hostkeys-done = { $imported ->
+    [one] { $imported } importada
+   *[other] { $imported } importadas
+}, { $existing ->
+    [one] { $existing } omitida (ya de confianza)
+   *[other] { $existing } omitidas (ya de confianza)
+}, { $conflicts ->
+    [one] { $conflicts } omitida (conflicto)
+   *[other] { $conflicts } omitidas (conflicto)
+}, { $warnings ->
     [one] { $warnings } aviso
    *[other] { $warnings } avisos
 }
