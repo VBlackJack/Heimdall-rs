@@ -139,6 +139,6 @@ impl App {
             .and_then(checked_host)
             .map_or_else(ToolContext::default, |host| ToolContext::on_host(&host));
         context.port = entry.port.filter(|_| context.host.is_some());
-        self.open_tool(tool, entry.name, context)
+        self.open_tool(tool, entry.name, context, Some(entry.id))
     }
 }

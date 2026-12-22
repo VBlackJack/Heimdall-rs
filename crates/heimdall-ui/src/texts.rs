@@ -36,7 +36,9 @@ use heimdall_rdp::{Ending, Refusal as RdpRefusal};
 use heimdall_ssh::{AuthMethod, HostCertificateProblem};
 use heimdall_tls::ValidationIssue;
 
-use crate::i18n::fl;
+use i18n_embed::fluent::FluentLanguageLoader;
+
+use crate::i18n::{LOADER, fl};
 
 /// Bytes in a kibibyte.
 const KIB: f64 = 1024.0;
@@ -1110,17 +1112,196 @@ fn describe_failure(family: FileFailure, error: &std::io::Error) -> String {
     }
 }
 
+/// What the header of a group on the strip's own row says of its tabs: whether they are
+/// shown, and when hidden, the worst state among them, as the C# `SessionTabGroupHeader*A11y`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabHeaderMark {
+    /// The group's tabs are on the strip.
+    Shown,
+    /// The group's tabs are hidden, none the worse for it.
+    Hidden,
+    /// Hidden, and a tab failed.
+    HiddenFailed,
+    /// Hidden, and a tab is disconnected.
+    HiddenDisconnected,
+}
+
+/// A group of tabs the header of the strip's own row stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabHeaderGroup<'a> {
+    /// The tabs of the folder named so.
+    Folder(&'a str),
+    /// The tool tabs left in no folder.
+    Tools,
+}
+
+/// How the chip of a group on the strip stands: its tabs on the strip, folded away, or the
+/// only tabs open and so never folded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabChipState {
+    /// Its tabs are on the strip.
+    Open,
+    /// Its tabs are folded behind the chip.
+    Folded,
+    /// Its tabs are the only ones open.
+    Lone,
+}
+
+/// The tooltip, and name for a screen reader, of the header of `group` on the strip's own
+/// row, which holds `count` tabs.
+#[must_use]
+pub fn tab_group_header_tooltip(
+    group: TabHeaderGroup<'_>,
+    mark: TabHeaderMark,
+    count: usize,
+) -> String {
+    tab_group_header_tooltip_in(&LOADER, group, mark, count)
+}
+
+/// [`tab_group_header_tooltip`], read from `loader`.
+fn tab_group_header_tooltip_in(
+    loader: &FluentLanguageLoader,
+    group: TabHeaderGroup<'_>,
+    mark: TabHeaderMark,
+    count: usize,
+) -> String {
+    match (group, mark) {
+        (TabHeaderGroup::Folder(folder), TabHeaderMark::Shown) => {
+            i18n_embed_fl::fl!(
+                loader,
+                "ui-tab-group-header-shown",
+                folder = folder,
+                count = count
+            )
+        }
+        (TabHeaderGroup::Folder(folder), TabHeaderMark::Hidden) => {
+            i18n_embed_fl::fl!(
+                loader,
+                "ui-tab-group-header-hidden",
+                folder = folder,
+                count = count
+            )
+        }
+        (TabHeaderGroup::Folder(folder), TabHeaderMark::HiddenFailed) => i18n_embed_fl::fl!(
+            loader,
+            "ui-tab-group-header-hidden-failed",
+            folder = folder,
+            count = count
+        ),
+        (TabHeaderGroup::Folder(folder), TabHeaderMark::HiddenDisconnected) => i18n_embed_fl::fl!(
+            loader,
+            "ui-tab-group-header-hidden-disconnected",
+            folder = folder,
+            count = count
+        ),
+        (TabHeaderGroup::Tools, TabHeaderMark::Shown) => {
+            i18n_embed_fl::fl!(loader, "ui-tab-tools-header-shown", count = count)
+        }
+        (TabHeaderGroup::Tools, TabHeaderMark::Hidden) => {
+            i18n_embed_fl::fl!(loader, "ui-tab-tools-header-hidden", count = count)
+        }
+        (TabHeaderGroup::Tools, TabHeaderMark::HiddenFailed) => {
+            i18n_embed_fl::fl!(loader, "ui-tab-tools-header-hidden-failed", count = count)
+        }
+        (TabHeaderGroup::Tools, TabHeaderMark::HiddenDisconnected) => {
+            i18n_embed_fl::fl!(
+                loader,
+                "ui-tab-tools-header-hidden-disconnected",
+                count = count
+            )
+        }
+    }
+}
+
+/// What the chip of the tool tabs says to a screen reader.
+#[must_use]
+pub fn tab_tools_chip_text(state: TabChipState) -> String {
+    tab_tools_chip_text_in(&LOADER, state)
+}
+
+/// [`tab_tools_chip_text`], read from `loader`.
+fn tab_tools_chip_text_in(loader: &FluentLanguageLoader, state: TabChipState) -> String {
+    match state {
+        TabChipState::Open => i18n_embed_fl::fl!(loader, "ui-tab-tools-chip-open"),
+        TabChipState::Folded => i18n_embed_fl::fl!(loader, "ui-tab-tools-chip-folded"),
+        TabChipState::Lone => i18n_embed_fl::fl!(loader, "ui-tab-tools-chip-lone"),
+    }
+}
+
+/// The name the tool tabs go by on the strip.
+#[must_use]
+pub fn tab_group_tools_name() -> String {
+    fl!("ui-tab-group-tools")
+}
+
+/// The tab menu's entry that folds a group of tabs away or brings it back: the tool tabs'
+/// when `tools`, else the folder's.
+#[must_use]
+pub fn tab_group_fold_entry(tools: bool, folded: bool) -> String {
+    tab_group_fold_entry_in(&LOADER, tools, folded)
+}
+
+/// [`tab_group_fold_entry`], read from `loader`.
+fn tab_group_fold_entry_in(loader: &FluentLanguageLoader, tools: bool, folded: bool) -> String {
+    match (tools, folded) {
+        (false, false) => i18n_embed_fl::fl!(loader, "ui-tab-menu-collapse-folder"),
+        (false, true) => i18n_embed_fl::fl!(loader, "ui-tab-menu-expand-folder"),
+        (true, false) => i18n_embed_fl::fl!(loader, "ui-tab-menu-collapse-tools"),
+        (true, true) => i18n_embed_fl::fl!(loader, "ui-tab-menu-expand-tools"),
+    }
+}
+
+/// The tab menu's entry that closes a group of tabs: the tool tabs' when `tools`, else the
+/// folder's.
+#[must_use]
+pub fn tab_group_close_entry(tools: bool) -> String {
+    tab_group_close_entry_in(&LOADER, tools)
+}
+
+/// [`tab_group_close_entry`], read from `loader`.
+fn tab_group_close_entry_in(loader: &FluentLanguageLoader, tools: bool) -> String {
+    if tools {
+        i18n_embed_fl::fl!(loader, "ui-tab-menu-close-tools")
+    } else {
+        i18n_embed_fl::fl!(loader, "ui-tab-menu-close-folder")
+    }
+}
+
+/// The tree menus' entry that moves a session or a folder up or, when `down`, down, and the
+/// keys shown beside it.
+#[must_use]
+pub fn tree_move_entry(down: bool) -> (String, String) {
+    tree_move_entry_in(&LOADER, down)
+}
+
+/// [`tree_move_entry`], read from `loader`.
+fn tree_move_entry_in(loader: &FluentLanguageLoader, down: bool) -> (String, String) {
+    if down {
+        (
+            i18n_embed_fl::fl!(loader, "ui-tree-menu-move-down"),
+            i18n_embed_fl::fl!(loader, "ui-menu-keys-move-down"),
+        )
+    } else {
+        (
+            i18n_embed_fl::fl!(loader, "ui-tree-menu-move-up"),
+            i18n_embed_fl::fl!(loader, "ui-menu-keys-move-up"),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use heimdall_app::{CertificateProblem, KeyProblem, UiError};
     use heimdall_core::import::csharp::SkipReason;
     use heimdall_ssh::AuthMethod;
 
+    use crate::i18n::loader_in;
     use heimdall_core::import::trust::{PathField, TrustSwitch};
 
     use super::{
-        FileFailure, error, file_failure, file_failure_named, host_certificate_note, path_field,
-        skip_reason, trust_switch, trust_switches,
+        FileFailure, TabHeaderGroup, TabHeaderMark, error, file_failure, file_failure_named,
+        host_certificate_note, path_field, skip_reason, tab_group_header_tooltip_in, trust_switch,
+        trust_switches,
     };
 
     #[test]
@@ -1619,6 +1800,280 @@ mod tests {
         assert_eq!(
             FileFailure::of(&Error::from_raw_os_error(32)),
             FileFailure::InUse
+        );
+    }
+
+    /// What `language` says of the header of the folder "Web" and of the tool tabs, for each
+    /// mark and count in `cases`.
+    fn check_headers(language: &str, cases: &[(TabHeaderMark, usize, &str, &str)]) {
+        let loader = loader_in(language);
+        for (mark, count, folder, tools) in cases {
+            assert_eq!(
+                tab_group_header_tooltip_in(&loader, TabHeaderGroup::Folder("Web"), *mark, *count),
+                *folder,
+                "{language}: folder {mark:?} {count}"
+            );
+            assert_eq!(
+                tab_group_header_tooltip_in(&loader, TabHeaderGroup::Tools, *mark, *count),
+                *tools,
+                "{language}: tools {mark:?} {count}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_header_tooltip_picks_its_key_and_counts_in_english() {
+        use TabHeaderMark::{Hidden, HiddenDisconnected, HiddenFailed, Shown};
+        check_headers(
+            "en",
+            &[
+                (
+                    Shown,
+                    1,
+                    "Folder Web, 1 tab, shown",
+                    "Tool tabs, 1 tab, shown",
+                ),
+                (
+                    Shown,
+                    3,
+                    "Folder Web, 3 tabs, shown",
+                    "Tool tabs, 3 tabs, shown",
+                ),
+                (
+                    Hidden,
+                    1,
+                    "Folder Web, 1 tab, hidden; select to show it",
+                    "Tool tabs, 1 tab, hidden; select to show it",
+                ),
+                (
+                    Hidden,
+                    2,
+                    "Folder Web, 2 tabs, hidden; select to show them",
+                    "Tool tabs, 2 tabs, hidden; select to show them",
+                ),
+                (
+                    HiddenFailed,
+                    1,
+                    "Folder Web, 1 tab, hidden; it failed, select to show it",
+                    "Tool tabs, 1 tab, hidden; it failed, select to show it",
+                ),
+                (
+                    HiddenFailed,
+                    4,
+                    "Folder Web, 4 tabs, hidden; at least one tab failed, select to show them",
+                    "Tool tabs, 4 tabs, hidden; at least one tab failed, select to show them",
+                ),
+                (
+                    HiddenDisconnected,
+                    1,
+                    "Folder Web, 1 tab, hidden; it is disconnected, select to show it",
+                    "Tool tabs, 1 tab, hidden; it is disconnected, select to show it",
+                ),
+                (
+                    HiddenDisconnected,
+                    5,
+                    "Folder Web, 5 tabs, hidden; at least one tab is disconnected, select to show them",
+                    "Tool tabs, 5 tabs, hidden; at least one tab is disconnected, select to show them",
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_header_tooltip_picks_its_key_and_counts_in_french() {
+        use TabHeaderMark::{Hidden, HiddenDisconnected, HiddenFailed, Shown};
+        check_headers(
+            "fr",
+            &[
+                (
+                    Shown,
+                    1,
+                    "Dossier Web, 1 onglet, affiché",
+                    "Onglets d'outils, 1 onglet, affiché",
+                ),
+                (
+                    Shown,
+                    3,
+                    "Dossier Web, 3 onglets, affichés",
+                    "Onglets d'outils, 3 onglets, affichés",
+                ),
+                (
+                    Hidden,
+                    1,
+                    "Dossier Web, 1 onglet, masqué ; sélectionner pour l'afficher",
+                    "Onglets d'outils, 1 onglet, masqué ; sélectionner pour l'afficher",
+                ),
+                (
+                    Hidden,
+                    2,
+                    "Dossier Web, 2 onglets, masqués ; sélectionner pour les afficher",
+                    "Onglets d'outils, 2 onglets, masqués ; sélectionner pour les afficher",
+                ),
+                (
+                    HiddenFailed,
+                    1,
+                    "Dossier Web, 1 onglet, masqué ; il a échoué, sélectionner pour l'afficher",
+                    "Onglets d'outils, 1 onglet, masqué ; il a échoué, sélectionner pour l'afficher",
+                ),
+                (
+                    HiddenFailed,
+                    4,
+                    "Dossier Web, 4 onglets, masqués ; au moins un onglet a échoué, sélectionner pour les afficher",
+                    "Onglets d'outils, 4 onglets, masqués ; au moins un onglet a échoué, sélectionner pour les afficher",
+                ),
+                (
+                    HiddenDisconnected,
+                    1,
+                    "Dossier Web, 1 onglet, masqué ; il est déconnecté, sélectionner pour l'afficher",
+                    "Onglets d'outils, 1 onglet, masqué ; il est déconnecté, sélectionner pour l'afficher",
+                ),
+                (
+                    HiddenDisconnected,
+                    5,
+                    "Dossier Web, 5 onglets, masqués ; au moins un onglet est déconnecté, sélectionner pour les afficher",
+                    "Onglets d'outils, 5 onglets, masqués ; au moins un onglet est déconnecté, sélectionner pour les afficher",
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_header_tooltip_picks_its_key_and_counts_in_spanish() {
+        use TabHeaderMark::{Hidden, HiddenDisconnected, HiddenFailed, Shown};
+        check_headers(
+            "es",
+            &[
+                (
+                    Shown,
+                    1,
+                    "Carpeta Web, 1 pestaña, visible",
+                    "Pestañas de herramientas, 1 pestaña, visible",
+                ),
+                (
+                    Shown,
+                    3,
+                    "Carpeta Web, 3 pestañas, visibles",
+                    "Pestañas de herramientas, 3 pestañas, visibles",
+                ),
+                (
+                    Hidden,
+                    1,
+                    "Carpeta Web, 1 pestaña, oculta; seleccionar para mostrarla",
+                    "Pestañas de herramientas, 1 pestaña, oculta; seleccionar para mostrarla",
+                ),
+                (
+                    Hidden,
+                    2,
+                    "Carpeta Web, 2 pestañas, ocultas; seleccionar para mostrarlas",
+                    "Pestañas de herramientas, 2 pestañas, ocultas; seleccionar para mostrarlas",
+                ),
+                (
+                    HiddenFailed,
+                    1,
+                    "Carpeta Web, 1 pestaña, oculta; ha fallado, seleccionar para mostrarla",
+                    "Pestañas de herramientas, 1 pestaña, oculta; ha fallado, seleccionar para mostrarla",
+                ),
+                (
+                    HiddenFailed,
+                    4,
+                    "Carpeta Web, 4 pestañas, ocultas; al menos una pestaña ha fallado, seleccionar para mostrarlas",
+                    "Pestañas de herramientas, 4 pestañas, ocultas; al menos una pestaña ha fallado, seleccionar para mostrarlas",
+                ),
+                (
+                    HiddenDisconnected,
+                    1,
+                    "Carpeta Web, 1 pestaña, oculta; está desconectada, seleccionar para mostrarla",
+                    "Pestañas de herramientas, 1 pestaña, oculta; está desconectada, seleccionar para mostrarla",
+                ),
+                (
+                    HiddenDisconnected,
+                    5,
+                    "Carpeta Web, 5 pestañas, ocultas; al menos una pestaña está desconectada, seleccionar para mostrarlas",
+                    "Pestañas de herramientas, 5 pestañas, ocultas; al menos una pestaña está desconectada, seleccionar para mostrarlas",
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_tools_chip_the_group_entries_and_the_move_entries_pick_their_own_keys() {
+        use super::{
+            TabChipState, tab_group_close_entry_in, tab_group_fold_entry_in,
+            tab_tools_chip_text_in, tree_move_entry_in,
+        };
+        let en = loader_in("en");
+        assert_eq!(
+            tab_tools_chip_text_in(&en, TabChipState::Open),
+            "Tool tabs, expanded"
+        );
+        assert_eq!(
+            tab_tools_chip_text_in(&en, TabChipState::Folded),
+            "Tool tabs, collapsed"
+        );
+        assert_eq!(
+            tab_tools_chip_text_in(&en, TabChipState::Lone),
+            "Tool tabs, expanded; they are the only tabs open, so they cannot be folded away"
+        );
+        assert_eq!(
+            tab_group_fold_entry_in(&en, false, false),
+            "Collapse this folder's tabs"
+        );
+        assert_eq!(
+            tab_group_fold_entry_in(&en, false, true),
+            "Expand this folder's tabs"
+        );
+        assert_eq!(
+            tab_group_fold_entry_in(&en, true, false),
+            "Collapse the tool tabs"
+        );
+        assert_eq!(
+            tab_group_fold_entry_in(&en, true, true),
+            "Expand the tool tabs"
+        );
+        assert_eq!(
+            tab_group_close_entry_in(&en, false),
+            "Close this folder's tabs"
+        );
+        assert_eq!(tab_group_close_entry_in(&en, true), "Close the tool tabs");
+        assert_eq!(
+            tree_move_entry_in(&en, false),
+            ("Move up".to_owned(), "Alt+Up".to_owned())
+        );
+        assert_eq!(
+            tree_move_entry_in(&en, true),
+            ("Move down".to_owned(), "Alt+Down".to_owned())
+        );
+
+        let fr = loader_in("fr");
+        assert_eq!(
+            tab_tools_chip_text_in(&fr, TabChipState::Folded),
+            "Onglets d'outils, repliés"
+        );
+        assert_eq!(
+            tab_group_fold_entry_in(&fr, true, true),
+            "Déplier les onglets d'outils"
+        );
+        assert_eq!(
+            tab_group_close_entry_in(&fr, true),
+            "Fermer les onglets d'outils"
+        );
+        assert_eq!(
+            tree_move_entry_in(&fr, true),
+            ("Descendre".to_owned(), "Alt+Bas".to_owned())
+        );
+
+        let es = loader_in("es");
+        assert_eq!(
+            tab_tools_chip_text_in(&es, TabChipState::Open),
+            "Pestañas de herramientas, expandidas"
+        );
+        assert_eq!(
+            tab_group_fold_entry_in(&es, true, false),
+            "Contraer las pestañas de herramientas"
+        );
+        assert_eq!(
+            tree_move_entry_in(&es, false),
+            ("Subir".to_owned(), "Alt+Flecha arriba".to_owned())
         );
     }
 

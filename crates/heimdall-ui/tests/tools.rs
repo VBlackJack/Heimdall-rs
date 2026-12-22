@@ -445,6 +445,12 @@ const TOOL_HELP_SIDE: f32 = 32.0;
 /// Side of a tab's close button, as the C# `TabCloseButton` (`MainWindow.xaml:1722`).
 const TAB_CLOSE_SIDE: f32 = 24.0;
 
+/// Height of a session tab, as the C# `SessionTabHeight` (`CommonControls.xaml:232`).
+const SESSION_TAB_HEIGHT: f32 = 37.0;
+
+/// Slack for the height of a tab: under a pixel, so a tab 1 px off is seen.
+const TAB_HEIGHT_SLACK: f32 = 0.5;
+
 /// Slack for text bounds against the box they sit in.
 const LAYOUT_SLACK: f32 = 1.5;
 
@@ -1276,4 +1282,21 @@ fn the_authorized_keys_tool_says_so_when_no_ssh_session_is_open() {
     ui.find("Remote authorized_keys").expect("title");
     ui.find("Open an SSH session to manage the authorized keys of its account.")
         .expect("empty state");
+}
+
+#[test]
+fn a_tab_is_as_high_as_the_c_sharp_session_tab() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = Shell::with_app(app(dir.path()));
+    let _ = shell.update(Message::OpenTool(ToolId::Hash));
+    let tab = shell.app().tabs[0].id;
+    let mut ui = simulator(&shell);
+    let bounds = ui
+        .find(heimdall_ui::shell::tab_id(tab))
+        .expect("the tab")
+        .bounds();
+    assert!(
+        (bounds.height - SESSION_TAB_HEIGHT).abs() < TAB_HEIGHT_SLACK,
+        "{bounds:?}"
+    );
 }
