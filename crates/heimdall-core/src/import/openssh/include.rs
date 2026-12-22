@@ -426,10 +426,11 @@ impl Expander {
                 let given = normalize(given);
                 let allowed = if under(&given, &self.root_dir) {
                     self.root_dir.clone()
-                } else if let Some(home) = self.home.as_ref().filter(|home| under(&given, home)) {
-                    home.clone()
                 } else {
-                    return None;
+                    self.home
+                        .as_ref()
+                        .filter(|home| under(&given, home))?
+                        .clone()
                 };
                 (given, allowed)
             } else if given
