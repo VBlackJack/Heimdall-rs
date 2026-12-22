@@ -74,7 +74,10 @@ while IFS='|' read -r package licence repository; do
     esac
     crate=${package%% *}
     release=${package##* v}
+    # found: a licence file of the crate itself. covered: a licence of a part of its code
+    # only, named like DRUID_LICENSE, which says nothing of the rest of the crate.
     found=0
+    covered=
     sources=("$registry"/*/"$crate-$release")
     [ "${#sources[@]}" -gt 0 ] || fail "the sources of $crate $release are not in $registry"
     for source in "${sources[@]}"; do
@@ -82,9 +85,12 @@ while IFS='|' read -r package licence repository; do
             relative=${file#"$source"/}
             mkdir -p "$licences/$crate-$release/$(dirname "$relative")"
             cp -f "$file" "$licences/$crate-$release/$relative"
-            found=1
+            case ${relative##*/} in
+                *_[Ll][Ii][Cc][Ee][Nn][CcSs][Ee]) covered="$crate-$release/ and " ;;
+                *) found=1 ;;
+            esac
         done < <(find "$source" -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' \
-            -o -iname 'copyright*' -o -iname 'notice*' -o -iname 'unlicense*' \) \
+            -o -iname 'copyright*' -o -iname 'notice*' -o -iname 'unlicense*' -o -iname '*_licen[cs]e' \) \
             ! -iname '*.rs' -print0)
     done
     if [ "$found" -eq 1 ]; then
@@ -101,6 +107,7 @@ while IFS='|' read -r package licence repository; do
     else
         fail "no licence text for $crate $release (licence: ${licence:-none stated})"
     fi
+    if [ "$found" -eq 0 ]; then where=$covered$where; fi
     printf '%s\t%s\t%s\t%s\t%s\n' "$crate" "$release" "$licence" "$repository" "$where" \
         >>"$licences/INDEX.txt"
     count=$((count + 1))
@@ -116,5 +123,7 @@ case $extension in
     zip) (cd dist && 7z a -tzip "$name.zip" "$name" >/dev/null) ;;
     tar.gz) tar -C dist --owner=0 --group=0 --numeric-owner -czf "dist/$name.tar.gz" "$name" ;;
 esac
+# Only the archive is left in dist/.
+rm -rf "$stage"
 echo "crates listed: $count"
 echo "archive: dist/$name.$extension, $(wc -c <"dist/$name.$extension") bytes"
