@@ -58,7 +58,7 @@ use sealvault::{Vault, VaultError};
 use zeroize::Zeroizing;
 
 use super::vault_hello::VaultHelloState;
-use super::{App, Dialog, Effect, Message, Tab, TabProfile};
+use super::{App, Dialog, Effect, Message, Tab, TabProfile, UNLOCK_SECRET_ENTRY};
 use crate::citrix::CitrixRefusal;
 use crate::event::{Answer, QuestionKind};
 use crate::ids::TabId;
@@ -1308,8 +1308,10 @@ impl App {
         done
     }
 
-    /// The entry of every secret a profile or gateway may have saved: its password, its key
-    /// passphrase, a Citrix profile's cache launch line. The system's store cannot be listed.
+    /// The entry of every secret this application may have saved: a profile's or gateway's
+    /// password, key passphrase and proxy password, a Citrix profile's cache launch line, the
+    /// remembered shared passwords, the recovered edits' key and the credential provider's
+    /// unlock secret. The system's store cannot be listed.
     fn password_entries(&self) -> Vec<String> {
         let store = &self.store;
         let mut names: Vec<String> = store
@@ -1319,6 +1321,7 @@ impl App {
             .chain(store.rdp_profiles().iter().map(|profile| &profile.id))
             .chain(store.vnc_profiles().iter().map(|profile| &profile.id))
             .chain(store.ftp_profiles().iter().map(|profile| &profile.id))
+            .chain(store.winrm_profiles().iter().map(|profile| &profile.id))
             .chain(store.gateways().iter().map(|gateway| &gateway.id))
             .flat_map(|id| {
                 [
@@ -1338,6 +1341,7 @@ impl App {
         // The key of the recovered edits moves with the passwords, into the vault being
         // made and back out of it.
         names.push(crate::recovered_edit::KEY_ENTRY.to_owned());
+        names.push(UNLOCK_SECRET_ENTRY.to_owned());
         names
     }
 

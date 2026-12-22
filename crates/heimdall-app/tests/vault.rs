@@ -18,6 +18,7 @@
 //! system's store or, once a master password is set, in the vault; given back only to the
 //! server they are for, once per attempt, and never again in the session once refused.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use heimdall_app::profile_draft::{DraftError, ProfileField, SavedSecret};
@@ -1449,4 +1450,177 @@ async fn the_result_of_a_try_no_longer_shown_is_dropped_even_for_the_same_dialog
         Err(VaultProblem::Unreadable),
     ));
     assert_eq!(vault_problem(&app), Some(VaultProblem::Unreadable));
+}
+
+/// What a test credential store holds.
+fn held(system: &SystemCredentials) -> BTreeMap<String, Vec<u8>> {
+    let (SystemCredentials::Memory(entries) | SystemCredentials::MemoryFaulty { entries, .. }) =
+        system
+    else {
+        unreachable!("a test store")
+    };
+    entries
+        .lock()
+        .expect("entries")
+        .iter()
+        .map(|(name, bytes)| (name.clone(), bytes.to_vec()))
+        .collect()
+}
+
+fn keep(system: &SystemCredentials, name: String, bytes: Vec<u8>) {
+    let SystemCredentials::Memory(entries) = system else {
+        unreachable!("a test store")
+    };
+    entries
+        .lock()
+        .expect("entries")
+        .insert(name, zeroize::Zeroizing::new(bytes));
+}
+
+/// A profile of every protocol that saves a secret, and a gateway.
+fn every_profile(dir: &Path) {
+    use heimdall_core::profile::{
+        CitrixProfile, DEFAULT_WINRM_HTTP_PORT, FtpProfile, RdpProfile, RemoteOs, VncProfile,
+        WinRmProfile,
+    };
+
+    let mut store = ProfileStore::open(dir.join("profiles.toml")).expect("store");
+    store.merge([profile("ssh", "a.lab", Some("admin"))]);
+    store.merge_gateways(vec![SshGateway {
+        certificate_path: None,
+        id: ProfileId::new("gateway"),
+        name: "Bastion".to_owned(),
+        host: "bastion.lab".to_owned(),
+        port: 22,
+        username: Some("jump".to_owned()),
+        key_path: None,
+        parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
+    store.merge_rdp([RdpProfile {
+        remote_os: RemoteOs::default(),
+        extras: heimdall_core::profile::RdpExtras::default(),
+        id: ProfileId::new("rdp"),
+        name: "rdp".to_owned(),
+        group: None,
+        host: "dc.lab".to_owned(),
+        port: 3389,
+        username: Some("admin".to_owned()),
+        domain: None,
+        allow_tls_only: false,
+        gateway: None,
+        local_tunnel_port: None,
+        redirect_clipboard: false,
+        redirect_drives: false,
+        options: heimdall_core::profile::RdpOptions::default(),
+        vault_entry: None,
+        forwards: heimdall_core::profile::Forwards::default(),
+        follow_defaults: false,
+        several_servers: false,
+        anti_idle: false,
+        auto_reconnect: true,
+    }]);
+    store.merge_vnc([VncProfile {
+        remote_os: RemoteOs::default(),
+        id: ProfileId::new("vnc"),
+        name: "vnc".to_owned(),
+        group: None,
+        host: "kiosk.lab".to_owned(),
+        port: 5900,
+        view_only: false,
+        allow_no_password: false,
+        require_tls: false,
+        username: None,
+        vault_entry: None,
+    }]);
+    store.merge_ftp([FtpProfile {
+        remote_os: RemoteOs::default(),
+        id: ProfileId::new("ftp"),
+        name: "ftp".to_owned(),
+        group: None,
+        host: "f.lab".to_owned(),
+        port: 21,
+        username: Some("ops".to_owned()),
+        passive: true,
+        tls: false,
+        vault_entry: None,
+    }]);
+    store.merge_winrm([WinRmProfile {
+        remote_os: RemoteOs::default(),
+        id: ProfileId::new("winrm"),
+        name: "winrm".to_owned(),
+        group: None,
+        host: "w.lab".to_owned(),
+        port: DEFAULT_WINRM_HTTP_PORT,
+        use_ssl: false,
+        skip_certificate_check: false,
+        username: Some("admin".to_owned()),
+        gateway: None,
+        local_tunnel_port: None,
+    }]);
+    store.merge_citrix([CitrixProfile {
+        remote_os: RemoteOs::default(),
+        id: ProfileId::new("citrix"),
+        name: "citrix".to_owned(),
+        group: None,
+        store_front_url: Some("https://store.lab/Citrix/Store".to_owned()),
+        app_name: Some("Outlook".to_owned()),
+        ica_file: None,
+        seamless: true,
+        sso: false,
+        citrix_id: None,
+    }]);
+    store.save().expect("save");
+}
+
+#[tokio::test]
+async fn every_kind_of_saved_secret_moves_into_the_vault_and_back() {
+    use heimdall_core::credentials::{citrix_launch_entry, passphrase_entry, password_entry};
+    use heimdall_core::proxy::proxy_password_entry;
+    use heimdall_core::shared_passwords::{SOURCES_ENTRY, encode_lines, entry_name, index_entry};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    every_profile(dir.path());
+    let id = |value: &str| ProfileId::new(value);
+    let mut names: Vec<String> = ["ssh", "gateway", "rdp", "vnc", "ftp", "winrm"]
+        .into_iter()
+        .map(|profile| password_entry(&id(profile)))
+        .collect();
+    for profile in ["ssh", "gateway"] {
+        names.push(passphrase_entry(&id(profile)));
+        names.push(proxy_password_entry(&id(profile)));
+    }
+    names.push(citrix_launch_entry(&id("citrix")));
+    names.push("recovered-edits/key".to_owned());
+    names.push(heimdall_app::UNLOCK_SECRET_ENTRY.to_owned());
+    // A remembered shared password, with the lists that name it.
+    let digest = "0123456789abcdef".repeat(2);
+    names.push(entry_name("team", &digest));
+    for name in names {
+        let value = name.clone().into_bytes();
+        keep(&system, name, value);
+    }
+    keep(
+        &system,
+        SOURCES_ENTRY.to_owned(),
+        encode_lines(&["team".to_owned()]),
+    );
+    keep(&system, index_entry("team"), encode_lines(&[digest]));
+    let before = held(&system);
+
+    let mut app = app_with(dir.path(), profile("ssh", "a.lab", Some("admin")), &system);
+    unlock(&mut app, MASTER).await;
+    assert_eq!(app.vault_status(), VaultStatus::Open, "{:?}", app.dialog);
+    assert_eq!(held(&system), BTreeMap::new(), "all moved");
+
+    app.update(Message::DisableMasterPassword);
+    let effects = app.update(Message::SubmitVault {
+        password: Secret::new(MASTER.to_owned()),
+        new: None,
+        confirm: None,
+    });
+    run_vault_job(&mut app, effects).await;
+    assert_eq!(app.vault_status(), VaultStatus::Missing, "{:?}", app.dialog);
+    assert_eq!(held(&system), before, "all brought back");
 }
