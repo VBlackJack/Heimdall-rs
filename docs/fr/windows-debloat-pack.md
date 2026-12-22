@@ -8,10 +8,8 @@ télémétrie). Elles visent un poste de travail, pas un serveur. C'est le fichi
 tel que réécrit en anglais après la version C# v2026.102702 ; le commit d'origine est noté
 dans `data/packs/README.md`.
 
-- **Où est le fichier.** Aujourd'hui il se trouve dans le dépôt, à
-  `data/packs/windows-workstation-debloat.json` ; téléchargez-le de là. Il sera livré dans un
-  dossier `data/packs` à côté de l'application quand les versions publiées embarqueront ce
-  dossier ; d'ici là il n'est pas installé avec Heimdall-rs.
+- **Où est le fichier.** Chaque paquet publié le contient dans son dossier `data/packs`, à
+  côté de l'application. Dans le dépôt, c'est `data/packs/windows-workstation-debloat.json`.
 - **Jamais chargé par défaut.** Le fichier ne fait pas partie du catalogue de la
   bibliothèque. Importez-le vous-même : ouvrez la bibliothèque de commandes, appuyez sur
   **Importer** et choisissez le fichier.

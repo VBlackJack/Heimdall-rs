@@ -7,10 +7,8 @@ personal Windows workstation (store apps, Edge, OneDrive, telemetry). They are a
 workstation, not a server. It is the C# repository's file, as rewritten in English after the
 C# release v2026.102702; its source commit is recorded in `data/packs/README.md`.
 
-- **Where the file is.** Today it lives in the repository, at
-  `data/packs/windows-workstation-debloat.json`; download it from there. It will ship in a
-  `data/packs` folder next to the application once the releases package that folder; until
-  then it is not installed with Heimdall-rs.
+- **Where the file is.** Each published package holds it in its `data/packs` folder, next to
+  the application. In the repository it is `data/packs/windows-workstation-debloat.json`.
 - **Never loaded by default.** The file is not part of the library catalogue. Import it
   yourself: open the Command Library, press **Import** and pick the file.
 - **Imported as an untrusted file.** Every action goes through the same checks as any import
