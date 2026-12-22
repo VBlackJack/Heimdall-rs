@@ -6996,5 +6996,5 @@ ui-agent-key-item = { $comment } - { $kind } - { $fingerprint }
 ui-agent-key-no-comment = (no comment)
 ui-agent-key-not-loaded = Not loaded now: { $fingerprint }
 ui-agent-key-refresh = Refresh
-ui-agent-key-hint = Only this key is offered to the server. If it is not loaded in the agent, the connection is refused.
+ui-agent-key-hint = This is the only agent key offered to the server. If it is not loaded in the agent, the connection is refused.
 ui-agent-key-forwarding-warning = Agent forwarding is on: the remote host can still use every key of the agent, not only the chosen one.

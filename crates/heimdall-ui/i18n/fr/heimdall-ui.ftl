@@ -7055,5 +7055,5 @@ ui-agent-key-item = { $comment } - { $kind } - { $fingerprint }
 ui-agent-key-no-comment = (sans commentaire)
 ui-agent-key-not-loaded = Non chargée actuellement : { $fingerprint }
 ui-agent-key-refresh = Actualiser
-ui-agent-key-hint = Seule cette clé est proposée au serveur. Si elle n'est pas chargée dans l'agent, la connexion est refusée.
+ui-agent-key-hint = C'est la seule clé d'agent proposée au serveur. Si elle n'est pas chargée dans l'agent, la connexion est refusée.
 ui-agent-key-forwarding-warning = Le transfert d'agent est activé : l'hôte distant peut quand même utiliser toutes les clés de l'agent, pas seulement celle choisie.

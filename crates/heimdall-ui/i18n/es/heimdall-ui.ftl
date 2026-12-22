@@ -7044,5 +7044,5 @@ ui-agent-key-item = { $comment } - { $kind } - { $fingerprint }
 ui-agent-key-no-comment = (sin comentario)
 ui-agent-key-not-loaded = No cargada actualmente: { $fingerprint }
 ui-agent-key-refresh = Actualizar
-ui-agent-key-hint = Solo se ofrece esta clave al servidor. Si no está cargada en el agente, se rechaza la conexión.
+ui-agent-key-hint = Es la única clave de agente que se ofrece al servidor. Si no está cargada en el agente, se rechaza la conexión.
 ui-agent-key-forwarding-warning = El reenvío de agente está activado: el host remoto aún puede usar todas las claves del agente, no solo la elegida.
