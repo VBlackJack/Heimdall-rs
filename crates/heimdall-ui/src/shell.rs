@@ -3275,7 +3275,7 @@ impl Shell {
         {
             return task;
         }
-        let asked = self.app.folder_reveal().map(|(_, count)| count);
+        let asked = self.app.folder_reveals();
         let effects = match message {
             Message::App(message) => self.update_app(message),
             Message::Editor(message) => self.editors.update(message, &mut self.app),
@@ -3745,7 +3745,7 @@ impl Shell {
             tasks.push(self.reveal_selection());
         }
         // A folder took the tree's cursor: a range's moving end starts again from there.
-        if self.app.folder_reveal().map(|(_, count)| count) != asked {
+        if self.app.folder_reveals() != asked {
             self.tree_focus = None;
         }
         Task::batch(tasks)

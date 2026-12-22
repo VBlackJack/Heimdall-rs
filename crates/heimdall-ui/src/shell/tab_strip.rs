@@ -154,11 +154,13 @@ const PULSE_FAINTEST: f32 = 0.2;
 /// How often the pulsing dot is drawn anew: smooth to the eye without drawing every frame.
 const PULSE_FRAME: Duration = Duration::from_millis(40);
 
-/// Width of a button on the strip's line, as the C# `SessionTabListButtonWidth`.
+/// Width of a button on the strip's line: the tab list button's, as the C#
+/// `SessionTabListButtonWidth`; the button showing the sidebar takes the same size, by
+/// choice, where the C# one has its own.
 const STRIP_BUTTON_WIDTH: f32 = 32.0;
 
-/// Its height, the tabs' own (the parts [`TAB_CLOSE_SIDE`] lists), as the C# button stretched
-/// to them.
+/// Its height, the tabs' own (the parts [`TAB_CLOSE_SIDE`] lists), as the C# tab list button
+/// stretched to them.
 const STRIP_BUTTON_HEIGHT: f32 =
     SESSION_TAB_PADDING[0] * 2.0 + TAB_HEADING_PADDING[0] * 2.0 + TAB_CLOSE_SIDE + TAB_UNDERLINE;
 
@@ -928,8 +930,8 @@ impl Shell {
     }
 }
 
-/// A button on the strip's line, holding `icon`: the toolbar's, as wide as the C#'s and as
-/// high as the tabs; its style and action are its caller's.
+/// A button on the strip's line, holding `icon`: the toolbar's, as wide as the tab list
+/// button and as high as the tabs; its style and action are its caller's.
 fn strip_button<'a>(icon: Icon) -> iced::widget::Button<'a, Message> {
     icons::button(icon)
         .width(STRIP_BUTTON_WIDTH)

@@ -366,6 +366,7 @@ impl App {
         // A settings file that cannot be written is said; the folder keeps its new name and
         // loses its place, as in the C#.
         self.keep_folder_order(order);
+        self.forget_folder_reveal();
         let closed: Vec<String> = self.closed_folders.iter().cloned().collect();
         for key in closed {
             if key != NO_FOLDER && folder::is_within(&key, path) {
@@ -383,6 +384,7 @@ impl App {
         }
         let order = order_without(&self.settings.folder_order, path);
         self.keep_folder_order(order);
+        self.forget_folder_reveal();
     }
 
     /// Opens every session folder `path` holds, as asked.

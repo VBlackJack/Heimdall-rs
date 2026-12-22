@@ -56,11 +56,18 @@ const LONG_NAME: &str =
 /// Narrower than "Connected" is drawn whole at the caption's size: an ellipsis alone.
 const STATE_LEAST_WIDTH: f32 = 30.0;
 
-/// Width of the buttons on the strip's line, as the C# `SessionTabListButtonWidth`.
+/// Width of the buttons on the strip's line: the C# `SessionTabListButtonWidth`, taken by the
+/// button showing the sidebar too.
 const STRIP_BUTTON_WIDTH: f32 = 32.0;
 
 /// Height of a session tab, as the C# `SessionTabHeight`.
 const SESSION_TAB_HEIGHT: f32 = 37.0;
+
+/// Sessions enough to push the last ones under the tree's foot at [`WINDOW`]'s height.
+const ROWS_PAST_THE_FOOT: usize = 40;
+
+/// Lines of one turn of the wheel down.
+const WHEEL_LINES_DOWN: f32 = -2.0;
 
 /// Tabs opened at once: more than the strip shows side by side at [`WINDOW`]'s width.
 const MANY_TABS: usize = 16;
@@ -436,4 +443,41 @@ fn the_buttons_of_the_tab_strip_are_as_high_as_the_tabs_and_level_with_them() {
             "32 wide, level with the tabs: {button:?} {tab:?}"
         );
     }
+}
+
+#[test]
+fn the_wheel_over_a_wide_tree_scrolls_it_down_and_never_sideways() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut profiles: Vec<SshProfile> = (0..ROWS_PAST_THE_FOOT)
+        .map(|index| profile(&format!("r{index:02}"), &format!("row {index:02}")))
+        .collect();
+    profiles.push(profile("long", LONG_NAME));
+    let shell = Shell::with_app(app(dir.path(), profiles));
+    let mut ui = simulator(&shell);
+    let area = ui.find(tree_scroll_id()).expect("the tree").bounds();
+    let before = ui
+        .find("row 08")
+        .expect("a row")
+        .visible_bounds()
+        .expect("in view");
+    ui.point_at(area.center());
+    ui.simulate([iced::Event::Mouse(mouse::Event::WheelScrolled {
+        delta: ScrollDelta::Lines {
+            x: 0.0,
+            y: WHEEL_LINES_DOWN,
+        },
+    })]);
+    let after = ui
+        .find("row 08")
+        .expect("a row")
+        .visible_bounds()
+        .expect("still in view");
+    assert!(
+        after.y < before.y - 1.0,
+        "scrolled down: {before:?} {after:?}"
+    );
+    assert!(
+        (after.x - before.x).abs() < 0.5 && (after.width - before.width).abs() < 0.5,
+        "not sideways: {before:?} {after:?}"
+    );
 }
