@@ -32,13 +32,19 @@ reach the maintainer. Addresses that appear in commit metadata are an artifact
 of how Git records authorship, not an invitation: they are not monitored, and
 mail sent to them receives no reply. Use one of the GitHub channels above.
 
+## Supported versions
+
+Pre-releases are for testing and carry no support commitment. A fix goes to `master` and to
+a later build; older builds are not patched. The application does not announce pre-releases:
+watch the [releases page](https://github.com/VBlackJack/Heimdall-rs/releases).
+
 ## Scope and controls
 
 What this build does:
 
 - **Secrets at rest**: saved passwords go to the vault, a file sealed with AES-256-GCM under a key derived from the master password by Argon2id, or, when no master password is set, to the system's credential store (Windows Credential Manager, the Secret Service on Linux). Windows Hello can unlock the vault; any failure falls back to the master password. Secrets the C# Heimdall protected with DPAPI are never imported.
 - **Unsaved edits**: the text of a server file open in the integrated editor (a file edited with sudo included) is kept as a copy on this computer while it is not saved, so that a lock that disconnects, a crash or a power loss does not lose it. Each copy is sealed with AES-256-GCM under a random key held in the system's credential store (in the vault when a master password is set), in a private folder, and is deleted when the text is saved, discarded or the editor closed clean. Any other copy stays sealed on disk for up to 7 days, then is removed; with no credential store and no master password nothing is kept, and the editor says so.
-- **Host keys and certificates**: an unknown SSH host key is shown and asked about; a changed key, a key of another algorithm or a host certificate refuses the connection. An FTPS or VNC (VeNCrypt) certificate the system does not trust is pinned only once you accept it, checked again at every connection, and decided before any password is sent; a new key raises the key-changed alarm. An RDP server's certificate is pinned whole at the first acceptance, with no certificate authority consulted, and another key refuses the connection.
+- **Host keys and certificates**: an unknown SSH host key is shown and asked about; a changed key or a key of another algorithm refuses the connection. An SSH host certificate is accepted without a question only when it is valid for the server and signed by an authority you trusted for that server; otherwise the key it carries is judged like any other. A key revoked in `known_hosts` is refused, and a trust rules file that cannot be used refuses every SSH connection (see [Host certificates and trust rules](docs/host-certificates.md)). An FTPS or VNC (VeNCrypt) certificate the system does not trust is pinned only once you accept it, checked again at every connection, and decided before any password is sent; a new key raises the key-changed alarm. An RDP server's certificate is pinned whole at the first acceptance, with no certificate authority consulted, and another key refuses the connection.
 - **Process execution**: programs are started from a path and a list of arguments, never through a command line a shell reads. The system programs the tools run through the shared runner (`system_program`) are named by their full path, in the system's own folder, never looked up on the `PATH`; the Git sync of the command library allows only the `https` and `ssh` transports, without hooks.
 - **Imported data**: a command that comes from an import or a shared session file never runs before you confirm it (see [Differences on purpose](docs/migration-from-csharp.md#differences-on-purpose)).
 - **File share**: read-only, a random 256-bit token per share, the loopback address by default and every interface at once refused. A link, junction or other reparse point under the shared folder is never served nor followed.
@@ -48,7 +54,8 @@ What this build does:
 
 Known limitations:
 
-- No signed release yet (#454).
+- The published files are not signed (#454): Windows SmartScreen warns about them, and `SHA256SUMS.txt` only shows that a download is the file published on the release page, not who built it.
+- RSA user keys are signed with a version of the `rsa` library affected by RUSTSEC-2023-0071 (a timing weakness); the fixed version is not in this build. Prefer an Ed25519 key.
 - The vault holds the decrypted secrets in memory while it is unlocked (#536).
 - No certificate revocation check, neither OCSP nor CRL (#447).
-- The share folder serves 16 connections at once, and idle connections can hold all of them (#505). Its token is also accepted as a `token` query parameter, so it can land in a browser's history or a proxy's log, and outside the loopback address the traffic is plain HTTP.
+- The share folder serves 16 connections at once; a newcomer takes the slot of the one that has waited longest for its request, and is closed when all are being answered. Its token is also accepted as a `token` query parameter, so it can land in a browser's history or a proxy's log, and outside the loopback address the traffic is plain HTTP.
