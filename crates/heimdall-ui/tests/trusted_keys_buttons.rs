@@ -130,7 +130,7 @@ fn check_fingerprint(shell: &mut Shell, language: Language) {
     let subject = match language {
         Language::French => "Sujet",
         Language::Spanish => "Sujeto",
-        _ => "Subject",
+        Language::English => "Subject",
     };
     for size in [WINDOW, MIN_WINDOW_SIZE] {
         let mut ui = simulator(shell, size);
