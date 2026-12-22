@@ -94,7 +94,7 @@ pub fn of(error: &UiError, dropped: bool) -> Option<Details> {
             (reaching, None, Some(server_text(detail)))
         }
         UiError::Timeout => (reaching, None, None),
-        UiError::ConnectionLost => (Stage::Disconnect, None, None),
+        UiError::ConnectionLost | UiError::RdpRedirected => (Stage::Disconnect, None, None),
         UiError::SecurityRefused { detail, code } => {
             (Stage::Negotiation, code.map(hex), Some(server_text(detail)))
         }

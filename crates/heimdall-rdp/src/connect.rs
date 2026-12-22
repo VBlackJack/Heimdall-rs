@@ -35,20 +35,26 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use heimdall_core::profile::{AudioPlayback, RdpOptions};
-use ironrdp::connector::credssp::{CredsspSequence, KerberosConfig};
+use ironrdp::connector::credssp::{CredsspAuth, CredsspSequence, KerberosConfig};
 use ironrdp::connector::sspi::generator::GeneratorState;
 use ironrdp::connector::sspi::{self, credssp::ClientState};
 use ironrdp::connector::{
-    self, BitmapConfig, ClientConnector, ClientConnectorState, CompressedFinalizationPdu,
-    ConnectionResult, ConnectorError, ConnectorErrorKind, ConnectorResult, DesktopSize,
+    self, AudioPlaybackMode, BitmapConfig, ClientConnector, ClientConnectorState,
+    CompressedFinalizationPdu, ConnectionResult, ConnectorError, ConnectorErrorKind,
+    ConnectorResult, DesktopSize,
 };
 use ironrdp::core::WriteBuf;
 use ironrdp::displaycontrol::client::DisplayControlClient;
 use ironrdp::displaycontrol::pdu::MonitorLayoutEntry;
 use ironrdp::dvc::DrdynvcClient;
-use ironrdp::pdu::gcc::KeyboardType;
+use ironrdp::pdu::gcc::{
+    ClientClusterData, ConnectionType, KeyboardType, RdpVersion, RedirectionFlags,
+    RedirectionVersion,
+};
 use ironrdp::pdu::nego::NegoRequestData;
-use ironrdp::pdu::rdp::capability_sets::{MajorPlatformType, client_codecs_capabilities};
+use ironrdp::pdu::rdp::capability_sets::{
+    MajorPlatformType, RailSupportLevel, client_codecs_capabilities,
+};
 use ironrdp::pdu::rdp::client_info::{CompressionType, PerformanceFlags, TimezoneInfo};
 use ironrdp_tokio::{Framed, FramedRead, FramedWrite, MovableTokioFramed};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -404,6 +410,13 @@ pub enum RdpError {
     /// compression, so this is the outcome only when that was not possible.
     #[error("the server compressed the connection finalization, which this client does not read")]
     CompressionRefused,
+    /// The server redirected the connection to another server (a Server Redirection PDU, as
+    /// a connection broker sends it), which this client does not follow: the redirection
+    /// would carry the logon, and its target, to a host the user never named.
+    #[error(
+        "the server redirected the connection to another server, which this client does not follow"
+    )]
+    Redirected,
     /// The connection sequence failed otherwise.
     #[error("RDP: {0}")]
     Protocol(String),
@@ -664,6 +677,22 @@ fn sound_and_devices(
     ))
 }
 
+/// The connector of `config`, its Display Control channel (it lets the desktop follow the
+/// size of the tab showing it) attached, and the administrative session asked when the
+/// profile says so.
+fn new_connector(config: &RdpConfig, client_addr: SocketAddr) -> ClientConnector {
+    let connector = ClientConnector::new(connector_config(config), client_addr)
+        .with_static_channel(
+            DrdynvcClient::new()
+                .with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new()))),
+        );
+    if config.options.admin_session {
+        connector.with_cluster_data(administrative_session())
+    } else {
+        connector
+    }
+}
+
 /// Opens a connection over `stream`, already connected to the server.
 ///
 /// # Errors
@@ -677,12 +706,7 @@ pub async fn connect_over(
     cancel: &CancellationToken,
 ) -> Result<RdpConnection, RdpError> {
     report(config, Step::Connecting);
-    // Display Control lets the desktop follow the size of the tab showing it.
-    let mut connector = ClientConnector::new(connector_config(config), client_addr)
-        .with_static_channel(
-            DrdynvcClient::new()
-                .with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new()))),
-        );
+    let mut connector = new_connector(config, client_addr);
     let clipboard = config.clipboard.then(|| {
         let (requests, received) = mpsc::unbounded_channel();
         let offered = Offered::default();
@@ -1024,6 +1048,13 @@ fn adopt(
 /// `vendor/PATCHES.md`).
 pub const BULK_COMPRESSION: CompressionType = CompressionType::Rdp61;
 
+// `enable_audio_playback` is deprecated in favour of `audio_playback_mode`, which wins when
+// set. The deprecated flag is still filled in, from the same choice, because the `Config`
+// literal names every field.
+#[expect(
+    deprecated,
+    reason = "the deprecated flag is filled in next to the mode that replaces it"
+)]
 fn connector_config(config: &RdpConfig) -> connector::Config {
     let (width, height) = config.desktop;
     connector::Config {
@@ -1037,7 +1068,7 @@ fn connector_config(config: &RdpConfig) -> connector::Config {
         // server, or anyone in between, pick it and receive the password in the logon packet.
         enable_tls: config.security == Security::NlaOrTls,
         enable_credssp: true,
-        keyboard_type: KeyboardType::IbmEnhanced,
+        keyboard_type: KeyboardType::IBM_ENHANCED,
         keyboard_subtype: 0,
         keyboard_layout: config.keyboard_layout,
         keyboard_functional_keys_count: FUNCTION_KEYS,
@@ -1049,6 +1080,7 @@ fn connector_config(config: &RdpConfig) -> connector::Config {
             lossy_compression: false,
             color_depth: config.options.color_depth.bits(),
             codecs: client_codecs_capabilities(&[]).expect("no codec named, none unknown"),
+            drawing_orders: false,
         }),
         client_build: 0,
         client_name: CLIENT_NAME.to_owned(),
@@ -1064,8 +1096,9 @@ fn connector_config(config: &RdpConfig) -> connector::Config {
         // Played here when the profile asks and this build can; else kept on the server, or
         // not played at all.
         enable_audio_playback: played_here(config.options.audio),
-        remote_console_audio: config.options.audio == AudioPlayback::OnServer,
-        console_session: config.options.admin_session,
+        audio_playback_mode: Some(audio_playback_mode(config.options.audio)),
+        enable_audio_capture: false,
+        redirect_multiple_audio_devices: false,
         compression_type: config.compression.then_some(BULK_COMPRESSION),
         pointer_software_rendering: true,
         multitransport_flags: None,
@@ -1079,6 +1112,45 @@ fn connector_config(config: &RdpConfig) -> connector::Config {
             .map_or_else(TimezoneInfo::default, TimeZone::info),
         alternate_shell: String::new(),
         work_dir: String::new(),
+        // Standard RDP Security (RC4) is never offered: a server that selects it anyway is
+        // refused by the connector ("client advertised ..., but server selected ...").
+        enable_standard_rdp_security: false,
+        connection_type: ConnectionType::Lan,
+        rdp_version: RdpVersion::V5_PLUS,
+        support_dyn_vc_gfx_protocol: false,
+        relative_mouse_input: false,
+        remote_application_mode: false,
+        rail_support_level: RailSupportLevel::empty(),
+        monitor_layout: None,
+        monitor_extended_layout: None,
+        desktop_physical_size: None,
+        desktop_orientation: None,
+        device_scale_factor: None,
+        dynamic_time_zone: None,
+    }
+}
+
+/// Where the server plays its sound: here when this build plays it and the profile asks, on
+/// the server's own speakers when the profile asks that, else nowhere.
+fn audio_playback_mode(audio: AudioPlayback) -> AudioPlaybackMode {
+    if audio == AudioPlayback::OnServer {
+        AudioPlaybackMode::Server
+    } else if played_here(audio) {
+        AudioPlaybackMode::Client
+    } else {
+        AudioPlaybackMode::Disabled
+    }
+}
+
+/// The Client Cluster Data of the administrative session, as `FreeRDP`'s `/admin` writes it
+/// without multitransport (the C# "Run as administrator session"): redirection supported,
+/// version 5, session 0 named as valid.
+fn administrative_session() -> ClientClusterData {
+    ClientClusterData {
+        flags: RedirectionFlags::REDIRECTION_SUPPORTED
+            | RedirectionFlags::REDIRECTED_SESSION_FIELD_VALID,
+        redirection_version: RedirectionVersion::V5,
+        redirected_session_id: 0,
     }
 }
 
@@ -1108,9 +1180,26 @@ async fn phase<T>(
 /// Whether `error` is the connector refusing a bulk-compressed PDU of the connection
 /// finalization (`vendor/PATCHES.md`), told by the type of its source.
 pub(crate) fn compressed_finalization(error: &ConnectorError) -> bool {
+    has_source::<CompressedFinalizationPdu>(error)
+}
+
+/// The source of the error a server redirection ends the connection with, told by its type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RedirectionRefused;
+
+impl std::fmt::Display for RedirectionRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the server redirected the connection, which is refused")
+    }
+}
+
+impl std::error::Error for RedirectionRefused {}
+
+/// Whether a source of type `T` is in the chain of `error`.
+fn has_source<T: std::error::Error + 'static>(error: &ConnectorError) -> bool {
     let mut source = std::error::Error::source(error);
     while let Some(cause) = source {
-        if cause.is::<CompressedFinalizationPdu>() {
+        if cause.is::<T>() {
             return true;
         }
         source = cause.source();
@@ -1122,6 +1211,9 @@ pub(crate) fn compressed_finalization(error: &ConnectorError) -> bool {
 fn failure(error: &ConnectorError) -> RdpError {
     if compressed_finalization(error) {
         return RdpError::CompressionRefused;
+    }
+    if has_source::<RedirectionRefused>(error) {
+        return RdpError::Redirected;
     }
     // A Set Error Info while the connection finishes: a licence, a denied account.
     if let ConnectorErrorKind::Reason(text) = error.kind()
@@ -1189,6 +1281,12 @@ async fn finalize<S: FramedRead + FramedWrite>(
     report(config, Step::Loading);
     loop {
         ironrdp_tokio::single_sequence_step(framed, &mut connector, &mut buf).await?;
+        if matches!(connector.state, ClientConnectorState::Redirected { .. }) {
+            return Err(
+                ConnectorError::new("server redirection", ConnectorErrorKind::General)
+                    .with_source(RedirectionRefused),
+            );
+        }
         if let ClientConnectorState::Connected { result } = connector.state {
             return Ok(result);
         }
@@ -1211,18 +1309,23 @@ async fn credssp<S: FramedRead + FramedWrite>(
             ConnectorErrorKind::General,
         ));
     };
-    // Negotiate, Kerberos first, when offered; NTLM alone otherwise.
-    let kerberos = kerberos.then(|| KerberosConfig {
-        kdc_proxy_url: None,
-        hostname: CLIENT_NAME.to_owned(),
-    });
+    // Negotiate, Kerberos first, when offered; NTLM alone otherwise. Never `Negotiate(None)`:
+    // the Kerberos configuration also names this client to the server.
+    let auth = if kerberos {
+        CredsspAuth::Negotiate(Some(KerberosConfig::new_with_kdc_url(
+            None,
+            CLIENT_NAME.to_owned(),
+        )?))
+    } else {
+        CredsspAuth::Ntlm
+    };
     let (mut sequence, mut request) = CredsspSequence::init(
         connector.config.credentials.clone(),
         connector.config.domain.as_deref(),
         selected_protocol,
         server_name,
         server_public_key,
-        kerberos,
+        auth,
     )?;
     // Requests sent: a server closing after the second, which carries the account, refused
     // it. Servers before `CredSSP` version 3 say nothing else.
@@ -1690,7 +1793,10 @@ mod tests {
 
     #[test]
     fn sound_kept_on_the_server_or_off_opens_no_sound_channel_and_asks_none_here() {
-        for audio in [AudioPlayback::OnServer, AudioPlayback::Off] {
+        for (audio, mode) in [
+            (AudioPlayback::OnServer, AudioPlaybackMode::Server),
+            (AudioPlayback::Off, AudioPlaybackMode::Disabled),
+        ] {
             assert!(speakers(audio).is_none(), "{audio:?}");
             assert!(
                 sound_and_devices(speakers(audio), &[]).is_none(),
@@ -1703,8 +1809,9 @@ mod tests {
                 },
                 ..pinned_by(std::path::Path::new("known_rdp_hosts"))
             };
-            assert!(
-                !connector_config(&config).enable_audio_playback,
+            assert_eq!(
+                connector_config(&config).audio_playback_mode(),
+                mode,
                 "{audio:?}"
             );
         }
@@ -1725,8 +1832,10 @@ mod tests {
             },
             ..pinned_by(std::path::Path::new("known_rdp_hosts"))
         };
-        assert!(!connector_config(&config).enable_audio_playback);
-        assert!(!connector_config(&config).remote_console_audio);
+        assert_eq!(
+            connector_config(&config).audio_playback_mode(),
+            AudioPlaybackMode::Disabled
+        );
     }
 
     #[cfg(feature = "audio")]
@@ -1740,6 +1849,9 @@ mod tests {
             },
             ..pinned_by(std::path::Path::new("known_rdp_hosts"))
         };
-        assert!(connector_config(&config).enable_audio_playback);
+        assert_eq!(
+            connector_config(&config).audio_playback_mode,
+            Some(AudioPlaybackMode::Client)
+        );
     }
 }

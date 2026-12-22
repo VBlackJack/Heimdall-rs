@@ -11,17 +11,34 @@ pub mod rfx; // FIXME: maybe this module should not be in this crate
 pub mod x224;
 
 mod active_stage;
+mod autodetect;
+mod gdi;
 mod palette;
+#[cfg(any(feature = "qoiz-zrip", feature = "qoiz-zstd"))]
+mod qoiz;
 
 use core::fmt;
 
-pub use active_stage::{ActiveStage, ActiveStageBuilder, ActiveStageOutput, GracefulDisconnectReason};
+#[cfg(feature = "__test")]
+pub use active_stage::composite_graphics_updates;
+pub use active_stage::{
+    ActiveStage, ActiveStageBuilder, ActiveStageOutput, CompositedGraphics, GracefulDisconnectReason,
+    composite_graphics_pipeline, encode_fastpath_input,
+};
+pub use fast_path::{BulkDecompressionErrorKind, FastPathBulkDecompressionFailure};
+pub use gdi::DrawingOrdersConfig;
+
+#[cfg(all(feature = "__test", feature = "qoiz-zrip"))]
+pub use crate::qoiz::zrip_backend::Decompressor as ZripDecompressor;
+#[cfg(all(feature = "__test", feature = "qoiz-zstd"))]
+pub use crate::qoiz::zstd_safe_backend::Decompressor as ZstdSafeDecompressor;
 
 pub type SessionResult<T> = Result<T, SessionError>;
 
-/// The source of every error that bulk-compressed data ends the session with: data that does
-/// not decompress, compressed data without compression negotiated, a decompressor that
-/// cannot be built. A caller tells these failures apart by this type, and may connect again
+/// The source of the errors that bulk-compressed data ends the session with, where the crate
+/// gives them no typed kind of their own: a slow-path PDU or a static channel chunk that does
+/// not decompress, compressed data without compression negotiated. (A fast-path update that
+/// does not decompress carries [`SessionErrorKind::FastPathBulkDecompression`] instead.) A caller tells these failures apart by this type, and may connect again
 /// without compression. Heimdall-rs patch, see `vendor/PATCHES.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BulkDataRefused;
@@ -37,6 +54,9 @@ impl core::error::Error for BulkDataRefused {}
 /// Whether `error` is one that bulk-compressed data ended the session with
 /// ([`BulkDataRefused`]). Heimdall-rs patch, see `vendor/PATCHES.md`.
 pub fn is_bulk_data_refused(error: &SessionError) -> bool {
+    if matches!(error.kind(), SessionErrorKind::FastPathBulkDecompression(_)) {
+        return true;
+    }
     let mut source = core::error::Error::source(error);
     while let Some(cause) = source {
         if cause.is::<BulkDataRefused>() {
@@ -128,6 +148,23 @@ impl BulkTally {
         self.uncompressed = self.uncompressed.saturating_add(1);
     }
 
+    /// Adds the counts of `other`; a type `other` counted and this one had not is queued for
+    /// [`BulkTally::take_first_seen`], once.
+    pub fn merge(&mut self, other: BulkTally) {
+        for bulk_type in BulkType::ALL {
+            let count = other.compressed(bulk_type);
+            if count == 0 {
+                continue;
+            }
+            let own = &mut self.compressed[bulk_type.index()];
+            if *own == 0 {
+                self.first_seen.push(bulk_type);
+            }
+            *own = own.saturating_add(count);
+        }
+        self.uncompressed = self.uncompressed.saturating_add(other.uncompressed);
+    }
+
     /// The types seen for the first time since the last call.
     pub fn take_first_seen(&mut self) -> Vec<BulkType> {
         core::mem::take(&mut self.first_seen)
@@ -150,6 +187,8 @@ pub enum SessionErrorKind {
     Pdu(ironrdp_pdu::PduError),
     Encode(ironrdp_core::EncodeError),
     Decode(ironrdp_core::DecodeError),
+    FastPathBulkDecompression(FastPathBulkDecompressionFailure),
+    InvalidBitmapSourceLength,
     Reason(String),
     General,
     Custom,
@@ -161,6 +200,8 @@ impl fmt::Display for SessionErrorKind {
             SessionErrorKind::Pdu(_) => write!(f, "PDU error"),
             SessionErrorKind::Encode(_) => write!(f, "encode error"),
             SessionErrorKind::Decode(_) => write!(f, "decode error"),
+            SessionErrorKind::FastPathBulkDecompression(_) => write!(f, "fast-path bulk decompression error"),
+            SessionErrorKind::InvalidBitmapSourceLength => write!(f, "invalid bitmap source length"),
             SessionErrorKind::Reason(description) => write!(f, "reason: {description}"),
             SessionErrorKind::General => write!(f, "general error"),
             SessionErrorKind::Custom => write!(f, "custom error"),
@@ -174,6 +215,8 @@ impl core::error::Error for SessionErrorKind {
             SessionErrorKind::Pdu(e) => Some(e),
             SessionErrorKind::Encode(e) => Some(e),
             SessionErrorKind::Decode(e) => Some(e),
+            SessionErrorKind::FastPathBulkDecompression(_) => None,
+            SessionErrorKind::InvalidBitmapSourceLength => None,
             SessionErrorKind::Reason(_) => None,
             SessionErrorKind::General => None,
             SessionErrorKind::Custom => None,

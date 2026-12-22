@@ -38,16 +38,18 @@ use ironrdp::rdpdr::RdpdrBackend;
 use ironrdp::rdpdr::pdu::RdpdrPdu;
 use ironrdp::rdpdr::pdu::efs::{
     Boolean, ClientDriveQueryDirectoryResponse, ClientDriveQueryInformationResponse,
-    ClientDriveQueryVolumeInformationResponse, ClientDriveSetInformationResponse,
-    CreateDisposition, CreateOptions, DeviceCloseRequest, DeviceCloseResponse,
-    DeviceControlRequest, DeviceControlResponse, DeviceCreateRequest, DeviceCreateResponse,
-    DeviceIoRequest, DeviceIoResponse, DeviceReadRequest, DeviceReadResponse, DeviceWriteRequest,
-    DeviceWriteResponse, FileAttributeTagInformation, FileAttributes, FileBasicInformation,
-    FileBothDirectoryInformation, FileDirectoryInformation, FileFsAttributeInformation,
-    FileFsDeviceInformation, FileFsVolumeInformation, FileFullDirectoryInformation,
-    FileInformationClass, FileInformationClassLevel, FileNamesInformation, FileStandardInformation,
-    FileSystemAttributes, FileSystemInformationClass, FileSystemInformationClassLevel, Information,
-    NtStatus, ServerDeviceAnnounceResponse, ServerDriveIoRequest, ServerDriveQueryDirectoryRequest,
+    ClientDriveQuerySecurityResponse, ClientDriveQueryVolumeInformationResponse,
+    ClientDriveSetInformationResponse, ClientDriveSetSecurityResponse, CreateDisposition,
+    CreateOptions, DeviceCloseRequest, DeviceCloseResponse, DeviceControlRequest,
+    DeviceControlResponse, DeviceCreateRequest, DeviceCreateResponse, DeviceFlushBuffersRequest,
+    DeviceFlushBuffersResponse, DeviceIoRequest, DeviceIoResponse, DeviceReadRequest,
+    DeviceReadResponse, DeviceWriteRequest, DeviceWriteResponse, FileAttributeTagInformation,
+    FileAttributes, FileBasicInformation, FileBothDirectoryInformation, FileDirectoryInformation,
+    FileFsAttributeInformation, FileFsDeviceInformation, FileFsVolumeInformation,
+    FileFullDirectoryInformation, FileInformationClass, FileInformationClassLevel,
+    FileNamesInformation, FileStandardInformation, FileSystemAttributes,
+    FileSystemInformationClass, FileSystemInformationClassLevel, Information, NtStatus,
+    ServerDeviceAnnounceResponse, ServerDriveIoRequest, ServerDriveQueryDirectoryRequest,
     ServerDriveQueryInformationRequest, ServerDriveQueryVolumeInformationRequest,
     ServerDriveSetInformationRequest,
 };
@@ -192,9 +194,42 @@ impl DriveBackend {
             ServerDriveIoRequest::ServerDriveNotifyChangeDirectoryRequest(_) => {
                 unreachable!("answered by handle_drive_io_request: never")
             }
-            ServerDriveIoRequest::Unsupported(request) => {
-                completed(request, NtStatus::NOT_SUPPORTED)
+            // Flushed to the disk, as the server asked.
+            ServerDriveIoRequest::DeviceFlushBuffersRequest(request) => {
+                RdpdrPdu::from(self.flush(&request))
             }
+            // No security descriptor is kept for a file of this side: the server is told so,
+            // and goes on without one.
+            ServerDriveIoRequest::ServerDriveQuerySecurityRequest(request) => {
+                RdpdrPdu::from(ClientDriveQuerySecurityResponse {
+                    device_io_response: DeviceIoResponse::new(
+                        request.device_io_request,
+                        NtStatus::NOT_SUPPORTED,
+                    ),
+                    security_descriptor: None,
+                })
+            }
+            ServerDriveIoRequest::ServerDriveSetSecurityRequest(request) => {
+                match ClientDriveSetSecurityResponse::new(&request, NtStatus::NOT_SUPPORTED) {
+                    Ok(response) => RdpdrPdu::from(response),
+                    Err(_) => completed(request.device_io_request, NtStatus::UNSUCCESSFUL),
+                }
+            }
+        }
+    }
+
+    /// Flushes the open file the server named; a folder or an unknown id is refused.
+    fn flush(&mut self, request: &DeviceFlushBuffersRequest) -> DeviceFlushBuffersResponse {
+        let io = request.device_io_request.clone();
+        let io_status = match self.file(io.file_id) {
+            Ok(file) => file
+                .flush()
+                .and_then(|()| file.sync_all())
+                .map_or_else(|error| status(&error), |()| NtStatus::SUCCESS),
+            Err(io_status) => io_status,
+        };
+        DeviceFlushBuffersResponse {
+            device_io_response: DeviceIoResponse::new(io, io_status),
         }
     }
 
@@ -466,7 +501,7 @@ impl DriveBackend {
                     volume_creation_time: 0,
                     volume_serial_number: 0,
                     supports_objects: Boolean::False,
-                    volume_label: drive.name.clone(),
+                    volume_label: drive.name.clone().into(),
                 }),
             ),
             FileSystemInformationClassLevel::FILE_FS_ATTRIBUTE_INFORMATION => {
@@ -474,7 +509,7 @@ impl DriveBackend {
                     FileFsAttributeInformation {
                         file_system_attributes: file_system_attributes(),
                         max_component_name_len: 255,
-                        file_system_name: "NTFS".to_owned(),
+                        file_system_name: "NTFS".into(),
                     },
                 ))
             }
@@ -529,9 +564,9 @@ impl RdpdrBackend for DriveBackend {
         &mut self,
         _req: DeviceControlRequest<ScardIoCtlCode>,
         _call: ScardCall,
-    ) -> PduResult<()> {
+    ) -> PduResult<Vec<SvcMessage>> {
         // No smart card is announced.
-        Ok(())
+        Ok(Vec::new())
     }
 
     fn handle_drive_io_request(&mut self, req: ServerDriveIoRequest) -> PduResult<Vec<SvcMessage>> {
@@ -909,7 +944,8 @@ mod space {
 mod tests {
     use ironrdp::rdpdr::pdu::efs::{
         DesiredAccess, FileDispositionInformation, FileEndOfFileInformation, FileRenameInformation,
-        MajorFunction, MinorFunction, ServerDriveNotifyChangeDirectoryRequest, SharedAccess,
+        MajorFunction, MinorFunction, SecurityInformation, ServerDriveNotifyChangeDirectoryRequest,
+        ServerDriveQuerySecurityRequest, SharedAccess,
     };
 
     use super::*;
@@ -1532,7 +1568,7 @@ mod tests {
         else {
             panic!("no volume");
         };
-        assert_eq!(volume.volume_label, "T");
+        assert_eq!(volume.volume_label.to_string(), "T");
         let Some(FileSystemInformationClass::FileFsAttributeInformation(attributes)) = query(
             0,
             FileSystemInformationClassLevel::FILE_FS_ATTRIBUTE_INFORMATION,
@@ -1541,7 +1577,7 @@ mod tests {
         else {
             panic!("no attributes");
         };
-        assert_eq!(attributes.file_system_name, "NTFS");
+        assert_eq!(attributes.file_system_name.to_string(), "NTFS");
         assert_eq!(attributes.max_component_name_len, 255);
         let Some(FileSystemInformationClass::FileFsDeviceInformation(device)) = query(
             0,
@@ -1833,7 +1869,12 @@ mod tests {
                 .expect("answered")
                 .is_empty()
         );
-        let unsupported = ServerDriveIoRequest::Unsupported(io(1, MajorFunction::QuerySecurity));
+        let unsupported = ServerDriveIoRequest::ServerDriveQuerySecurityRequest(
+            ServerDriveQuerySecurityRequest {
+                device_io_request: io(1, MajorFunction::QuerySecurity),
+                security_information: SecurityInformation::empty(),
+            },
+        );
         assert_eq!(
             backend
                 .handle_drive_io_request(unsupported)
@@ -1843,26 +1884,144 @@ mod tests {
         );
     }
 
-    /// The vendored patch: a request the crate cannot decode is answered, the session goes on.
+    /// A request the crate cannot decode is answered, the session goes on: through the
+    /// channel itself, with a drive announced, as the server sends it.
     #[test]
     fn a_request_not_understood_is_answered_not_fatal() {
-        for major_function in [MajorFunction::QuerySecurity, MajorFunction::Read] {
-            let request = io(1, major_function);
-            let decoded = ServerDriveIoRequest::decode(
-                request.clone(),
-                &mut ironrdp_core::ReadCursor::new(&[]),
-            )
-            .expect("decoded");
-            assert_eq!(decoded, ServerDriveIoRequest::Unsupported(request));
-        }
+        use ironrdp::rdpdr::Rdpdr;
+        use ironrdp::svc::SvcProcessor as _;
+        use ironrdp_core::encode_vec;
+
+        /// Offset of `MajorFunction` in a Device I/O Request: the shared header, the device,
+        /// the file and the completion id come first, 4 bytes each.
+        const MAJOR_FUNCTION_OFFSET: usize = 16;
+        const UNKNOWN_MAJOR_FUNCTION: u32 = 0x10;
+        const DEVICE: u32 = 0;
+        const COMPLETION: u32 = 0x100;
+
+        let (_root, backend) = backend();
+        let devices = backend.devices();
+        let mut rdpdr = Rdpdr::new(Box::new(backend), "test".to_owned()).with_drives(Some(devices));
+        let announced = rdpdr.process(&server_announce()).expect("server announce");
+        assert!(!announced.is_empty());
+        rdpdr
+            .process(&server_client_id_confirm())
+            .expect("client id confirm");
+        rdpdr
+            .process(&encode_vec(&RdpdrPdu::UserLoggedon).expect("encoded"))
+            .expect("user logged on");
+        rdpdr
+            .process(&device_announce_response(DEVICE))
+            .expect("device announce response");
+
+        // Statuses of the completions, by the request that was sent.
+        let mut status_of_answer = |request: &[u8]| {
+            let answers = rdpdr.process(request).expect("not fatal");
+            assert_eq!(answers.len(), 1, "one completion for one request");
+            let bytes = answers[0].encode_unframed_pdu().expect("encoded");
+            // Shared header, device, completion id, then the status.
+            assert_eq!(
+                u32::from_le_bytes(bytes[4..8].try_into().expect("4")),
+                DEVICE
+            );
+            assert_eq!(
+                u32::from_le_bytes(bytes[8..12].try_into().expect("4")),
+                COMPLETION
+            );
+            NtStatus::from(u32::from_le_bytes(bytes[12..16].try_into().expect("4")))
+        };
+
+        let mut unknown = device_io_request(DEVICE, COMPLETION, MajorFunction::Read);
+        unknown[MAJOR_FUNCTION_OFFSET..MAJOR_FUNCTION_OFFSET + 4]
+            .copy_from_slice(&UNKNOWN_MAJOR_FUNCTION.to_le_bytes());
+        assert_eq!(status_of_answer(&unknown), NtStatus::UNSUCCESSFUL);
+
+        // A request the crate decodes, that this side does not serve: answered by this side.
+        let mut query_security =
+            device_io_request(DEVICE, COMPLETION, MajorFunction::QuerySecurity);
+        query_security.extend_from_slice(&SecurityInformation::empty().bits().to_le_bytes());
+        assert_eq!(status_of_answer(&query_security), NtStatus::NOT_SUPPORTED);
+
+        // A known major function whose body cannot be decoded is not answered: the crate
+        // fails closed and ends the session.
+        let truncated_read = device_io_request(DEVICE, COMPLETION, MajorFunction::Read);
+        assert!(
+            rdpdr.process(&truncated_read).is_err(),
+            "a truncated Read ends the channel"
+        );
     }
 
-    /// The vendored patch: the short name of a drive, the only one xrdp reads, is its name.
+    /// A Server Announce Request, as a server opens the channel with.
+    fn server_announce() -> Vec<u8> {
+        use ironrdp::rdpdr::pdu::efs::{VersionAndIdPdu, VersionAndIdPduKind};
+        use ironrdp_core::encode_vec;
+        encode_vec(&RdpdrPdu::VersionAndIdPdu(VersionAndIdPdu {
+            version_major: 1,
+            version_minor: SERVER_VERSION_MINOR,
+            client_id: CLIENT_ID,
+            kind: VersionAndIdPduKind::ServerAnnounceRequest,
+        }))
+        .expect("encoded")
+    }
+
+    /// The Server Client ID Confirm that answers [`server_announce`].
+    fn server_client_id_confirm() -> Vec<u8> {
+        use ironrdp::rdpdr::pdu::efs::{VersionAndIdPdu, VersionAndIdPduKind};
+        use ironrdp_core::encode_vec;
+        encode_vec(&RdpdrPdu::VersionAndIdPdu(VersionAndIdPdu {
+            version_major: 1,
+            version_minor: SERVER_VERSION_MINOR,
+            client_id: CLIENT_ID,
+            kind: VersionAndIdPduKind::ServerClientIdConfirm,
+        }))
+        .expect("encoded")
+    }
+
+    /// The server accepting the announcement of `device_id`.
+    fn device_announce_response(device_id: u32) -> Vec<u8> {
+        use ironrdp_core::encode_vec;
+        encode_vec(&RdpdrPdu::ServerDeviceAnnounceResponse(
+            ServerDeviceAnnounceResponse {
+                device_id,
+                result_code: NtStatus::SUCCESS,
+            },
+        ))
+        .expect("encoded")
+    }
+
+    /// A Device I/O Request of `major_function` on `device_id`, file 1.
+    fn device_io_request(
+        device_id: u32,
+        completion_id: u32,
+        major_function: MajorFunction,
+    ) -> Vec<u8> {
+        use ironrdp_core::encode_vec;
+        encode_vec(&RdpdrPdu::DeviceIoRequest(DeviceIoRequest {
+            device_id,
+            file_id: 1,
+            completion_id,
+            major_function,
+            minor_function: MinorFunction::from(0),
+        }))
+        .expect("encoded")
+    }
+
+    /// The minor version of the server's announce: 12, from which the client id is the
+    /// server's.
+    const SERVER_VERSION_MINOR: u16 = 12;
+    const CLIENT_ID: u32 = 0x1234;
+
+    /// The short name of a drive, the only one xrdp reads, is its name, as far as the
+    /// 7 ASCII characters the field holds.
     #[test]
     fn a_drive_is_announced_by_its_name() {
         use ironrdp::rdpdr::pdu::efs::{ClientDeviceListAnnounce, Devices};
 
-        for (name, short) in [("C", b"C\0\0\0\0\0\0\0"), ("root", b"root\0\0\0\0")] {
+        for (name, short) in [
+            ("C", b"C\0\0\0\0\0\0\0"),
+            ("root", b"root\0\0\0\0"),
+            ("Documents", b"Documen\0"),
+        ] {
             let mut devices = Devices::new();
             devices.add_drive(3, name.to_owned());
             let announce = ClientDeviceListAnnounce {

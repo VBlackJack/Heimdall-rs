@@ -373,7 +373,7 @@ pub fn inspect(der: &[u8]) -> Option<CertificateSummary> {
     let key_size_bits = if oid == OID_RSA_ENCRYPTION || oid == OID_RSASSA_PSS {
         spki.subject_public_key
             .as_bytes()
-            .and_then(|bytes| rsa::RsaPublicKey::from_pkcs1_der(bytes).ok())
+            .and_then(|bytes| rsa::PublicKey::from_pkcs1_der(bytes).ok())
             .map_or(0, |k| k.size() * 8)
     } else if oid == OID_ED25519 {
         ED25519_BITS
@@ -580,7 +580,7 @@ mod tests {
         let certificate = Certificate::from_der(&der).expect("X.509");
         let tbs = certificate.tbs_certificate();
         // The leaf's public key is the leaf key's, not the authority's.
-        let leaf_public = rsa::RsaPrivateKey::from_pkcs8_der(leaf_pair.pkcs8_der())
+        let leaf_public = rsa::PrivateKey::from_pkcs8_der(leaf_pair.pkcs8_der())
             .expect("PKCS#8")
             .to_public_key()
             .to_pkcs1_der()
@@ -590,7 +590,7 @@ mod tests {
             leaf_public.as_bytes()
         );
         // Its signature is the authority key's.
-        let ca_public = rsa::RsaPrivateKey::from_pkcs8_der(ca_pair.pkcs8_der())
+        let ca_public = rsa::PrivateKey::from_pkcs8_der(ca_pair.pkcs8_der())
             .expect("PKCS#8")
             .to_public_key();
         let verifying = rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(ca_public);
@@ -599,7 +599,7 @@ mod tests {
         rsa::signature::Verifier::verify(&verifying, &tbs.to_der().expect("TBS"), &signature)
             .expect("signed by the authority");
         let leaf_verifying = rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(
-            rsa::RsaPrivateKey::from_pkcs8_der(leaf_pair.pkcs8_der())
+            rsa::PrivateKey::from_pkcs8_der(leaf_pair.pkcs8_der())
                 .expect("PKCS#8")
                 .to_public_key(),
         );

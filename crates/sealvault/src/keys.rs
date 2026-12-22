@@ -102,7 +102,7 @@ impl KeyPair {
     }
 
     fn rsa_with(bits: usize, mut random: Watched) -> Result<Self, Error> {
-        let key = rsa::RsaPrivateKey::new(&mut random, bits).map_err(encoding)?;
+        let key = rsa::PrivateKey::new(&mut random, bits).map_err(encoding)?;
         if random.failed {
             return Err(Error::Randomness(GENERATOR_FAILED.to_owned()));
         }
@@ -344,7 +344,7 @@ mod tests {
     fn an_rsa_key_has_the_size_asked_and_reads_back_as_pkcs8() {
         let pair = KeyPair::rsa(RSA_BITS).expect("made");
         assert_eq!(pair.algorithm(), KeyAlgorithm::Rsa(RSA_BITS));
-        let key = rsa::RsaPrivateKey::from_pkcs8_der(pair.pkcs8_der()).expect("PKCS#8");
+        let key = rsa::PrivateKey::from_pkcs8_der(pair.pkcs8_der()).expect("PKCS#8");
         assert_eq!(key.size() * 8, RSA_BITS);
         let line = pair.openssh_public("me@host").expect("line");
         assert!(line.starts_with("ssh-rsa "));

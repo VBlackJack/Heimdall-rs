@@ -21,7 +21,10 @@
 //! stream.
 
 use std::io;
+use std::sync::LazyLock;
+use std::time::Instant;
 
+use ironrdp::connector::MonotonicInstant;
 use ironrdp::pdu::{Action, find_size};
 use ironrdp_tokio::bytes::BytesMut;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
@@ -30,6 +33,18 @@ use tokio::io::{AsyncRead, AsyncReadExt as _};
 pub(crate) struct FrameReader<R> {
     stream: R,
     buffer: BytesMut,
+    /// When bytes were last read from the stream: what a bandwidth measurement needs as the
+    /// network arrival of the frames read since.
+    last_read_at: Option<MonotonicInstant>,
+}
+
+/// The clock the reads are stamped with: its epoch is the first stamp, only differences
+/// between two stamps mean anything.
+static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// Now, as a [`MonotonicInstant`].
+fn monotonic_now() -> MonotonicInstant {
+    MonotonicInstant::from_millis(u64::try_from(EPOCH.elapsed().as_millis()).unwrap_or(u64::MAX))
 }
 
 impl<R: AsyncRead + Unpin> FrameReader<R> {
@@ -38,7 +53,13 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
         Self {
             stream,
             buffer: leftover,
+            last_read_at: None,
         }
+    }
+
+    /// When bytes were last read from the stream, `None` before the first read.
+    pub(crate) fn last_read_at(&self) -> Option<MonotonicInstant> {
+        self.last_read_at
     }
 
     /// The next whole frame. Cancel safe: bytes read before a cancellation stay in the
@@ -60,6 +81,7 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
                     "the server closed the connection",
                 ));
             }
+            self.last_read_at = Some(monotonic_now());
         }
     }
 }

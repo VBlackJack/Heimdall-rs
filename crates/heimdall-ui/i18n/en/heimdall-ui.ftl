@@ -4287,6 +4287,7 @@ ui-nav-quick-connect = Quick Connect (Ctrl+K)
 ui-nav-quick-connect-tooltip = Quick Connect (Ctrl+K)
 ui-profile-toggle-strict-server-auth = Require server identity validation
 ui-error-rdp-server-not-authenticated = The server's identity could not be validated: this computer's certificate authorities do not vouch for its certificate. Strict server authentication refuses it, even when it was trusted before.
+ui-error-rdp-redirected = The server asked to continue this session on another server. Heimdall only connects to the server you named, so the connection was stopped.
 ui-certificate-subject = Subject: { $subject }
 ui-certificate-issuer = Issuer: { $issuer }
 ui-certificate-validity = Valid from / until: { $from } - { $until }{ $period ->

@@ -288,6 +288,7 @@ pub fn error(error: &UiError) -> String {
         UiError::InvalidUsername => fl!("ui-error-invalid-username"),
         UiError::WinRmHttpsThroughGateway => fl!("ui-error-winrm-https-gateway"),
         UiError::RdpServerNotAuthenticated => fl!("ui-error-rdp-server-not-authenticated"),
+        UiError::RdpRedirected => fl!("ui-error-rdp-redirected"),
         UiError::NeedsRdGateway(gateway) => {
             fl!("ui-error-rd-gateway", gateway = server_text(gateway))
         }

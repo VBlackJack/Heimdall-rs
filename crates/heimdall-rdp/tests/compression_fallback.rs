@@ -54,10 +54,11 @@ use ironrdp::pdu::rdp::capability_sets::{DemandActive, SERVER_CHANNEL_ID, Server
 use ironrdp::pdu::rdp::client_info::{ClientInfoFlags, CompressionType};
 use ironrdp::pdu::rdp::finalization_messages::FontPdu;
 use ironrdp::pdu::rdp::headers::{
-    CompressionFlags, ShareControlHeader, ShareControlPdu, ShareDataHeader, ShareDataPdu,
-    StreamPriority,
+    CompressionFlags, ServerDeactivateAll, ShareControlHeader, ShareControlPdu, ShareDataHeader,
+    ShareDataPdu, StreamPriority,
 };
 use ironrdp::pdu::rdp::server_license::{LicensePdu, LicensingErrorMessage};
+use ironrdp::pdu::rdp::server_redirection::ServerRedirectionPdu;
 use ironrdp::pdu::x224::{X224, X224Data};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio_rustls::TlsAcceptor;
@@ -106,6 +107,8 @@ const UNCOMPRESSED: u16 = 100;
 const POINTER_POSITION_COMPRESSED: u8 = 0x88;
 const BROKEN_FLAGS: u8 = 0x21;
 const BROKEN_DATA: &[u8] = &[0xff; 4];
+/// The session a redirecting server names: the client does not go there.
+const REDIRECTED_SESSION: u32 = 7;
 
 /// When the fake server compresses a PDU of the connection finalization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +119,14 @@ enum Finalization {
     AlwaysCompressed,
     /// Never: then, once connected, a compressed update the session cannot read.
     BrokenUpdateAfter,
+    /// Never compressed, but a Server Redirection PDU where the finalization ends: the
+    /// server sends the client to another server.
+    Redirected,
+    /// Connected as usual, then a Server Redirection PDU in the active session.
+    RedirectedMidSession,
+    /// Connected as usual, then a Deactivate All PDU and, where the new capabilities should
+    /// come, a Server Redirection PDU.
+    RedirectedOnReactivation,
 }
 
 fn acceptor() -> TlsAcceptor {
@@ -161,6 +172,16 @@ async fn indicate<S: AsyncWrite + Unpin>(stream: &mut S, user_data: Vec<u8>) {
 }
 
 /// `pdu`, a Share Control PDU of the share, encoded.
+/// A Server Redirection PDU naming [`REDIRECTED_SESSION`].
+fn redirection() -> Vec<u8> {
+    share_control(ShareControlPdu::ServerRedirect(Box::new(
+        ServerRedirectionPdu {
+            session_id: REDIRECTED_SESSION,
+            ..ServerRedirectionPdu::default()
+        },
+    )))
+}
+
 fn share_control(pdu: ShareControlPdu) -> Vec<u8> {
     ironrdp_core::encode_vec(&ShareControlHeader {
         share_control_pdu: pdu,
@@ -317,9 +338,14 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let compressed = match finalization {
         Finalization::CompressedWhenOffered => offered,
         Finalization::AlwaysCompressed => true,
-        Finalization::BrokenUpdateAfter => false,
+        Finalization::BrokenUpdateAfter
+        | Finalization::Redirected
+        | Finalization::RedirectedMidSession
+        | Finalization::RedirectedOnReactivation => false,
     };
-    if compressed {
+    if finalization == Finalization::Redirected {
+        indicate(&mut tls, redirection()).await;
+    } else if compressed {
         // The client refuses it and hangs up: nothing more is sent, the stream may be gone.
         indicate(&mut tls, compressed_set_error_info()).await;
     } else {
@@ -333,6 +359,19 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             })),
         )
         .await;
+    }
+    if matches!(
+        finalization,
+        Finalization::RedirectedMidSession | Finalization::RedirectedOnReactivation
+    ) {
+        if finalization == Finalization::RedirectedOnReactivation {
+            indicate(
+                &mut tls,
+                share_control(ShareControlPdu::ServerDeactivateAll(ServerDeactivateAll)),
+            )
+            .await;
+        }
+        indicate(&mut tls, redirection()).await;
     }
     if finalization == Finalization::BrokenUpdateAfter {
         tls.write_all(&broken_fast_path_update())
@@ -498,4 +537,62 @@ async fn a_compressed_update_the_session_cannot_read_ends_it_as_compression_refu
         "{reason:?}"
     );
     assert_eq!(offered(&served, 1).await, [true]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_redirecting_the_client_is_refused_not_followed() {
+    let (outcome, served) = attempt(Finalization::Redirected, true).await;
+    assert!(
+        matches!(outcome, Err(RdpError::Redirected)),
+        "{:?}",
+        outcome.map(|_| ())
+    );
+    // The one connection only: the client never goes where the server sent it.
+    assert_eq!(offered(&served, 1).await, [true]);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        served.lock().expect("lock").len(),
+        1,
+        "no second connection"
+    );
+}
+
+/// The close reason of a session started on a connection to a fake server serving
+/// `finalization`, whose redirection comes after the connection.
+async fn closed_after(finalization: Finalization) -> Option<CloseReason> {
+    let (outcome, served) = attempt(finalization, true).await;
+    let connection = outcome.expect("connected");
+    let mut session = session::start(connection, CancellationToken::new());
+    let reason = tokio::time::timeout(WAIT, async {
+        loop {
+            match session.events.recv().await {
+                Some(RdpEvent::Closed(reason)) => return Some(reason),
+                Some(_) => {}
+                None => return None,
+            }
+        }
+    })
+    .await
+    .expect("in time");
+    // The one connection only: the client never goes where the server sent it.
+    assert_eq!(offered(&served, 1).await, [true]);
+    reason
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redirection_in_the_active_session_ends_it_as_redirected() {
+    let reason = closed_after(Finalization::RedirectedMidSession).await;
+    assert!(
+        matches!(reason, Some(CloseReason::Redirected)),
+        "{reason:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redirection_in_place_of_a_reactivation_ends_the_session_as_redirected() {
+    let reason = closed_after(Finalization::RedirectedOnReactivation).await;
+    assert!(
+        matches!(reason, Some(CloseReason::Redirected)),
+        "{reason:?}"
+    );
 }

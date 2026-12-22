@@ -24,7 +24,7 @@ The font of the window's text, Regular face, version 4.203, embedded through ice
 - Licensed under the SIL Open Font License, Version 1.1. The full text is in
   [`crates/heimdall-ui/assets/fonts/FiraSans-LICENSE.txt`](crates/heimdall-ui/assets/fonts/FiraSans-LICENSE.txt).
 
-## ironrdp-connector 0.10.0, modified
+## ironrdp-connector 0.14.0, modified
 
 A copy of the crate, patched, is built into the binaries in place of the published one:
 [`vendor/ironrdp-connector`](vendor/ironrdp-connector).
@@ -32,10 +32,20 @@ A copy of the crate, patched, is built into the binaries in place of the publish
 - Copyright Devolutions Inc. and the IronRDP contributors.
 - Licensed under the MIT license or the Apache License, Version 2.0, at your option; both
   texts are in that directory.
-- The changes, three lines, and the reason for them are stated in
+- The changes and the reason for them are stated in
   [`vendor/PATCHES.md`](vendor/PATCHES.md).
 
-## ironrdp-session 0.11.0, modified
+## ironrdp-pdu 0.12.0, modified
+
+A copy of the crate, patched, is built into the binaries in place of the published one:
+[`vendor/ironrdp-pdu`](vendor/ironrdp-pdu).
+
+- Copyright Devolutions Inc. and the IronRDP contributors.
+- Licensed under the MIT license or the Apache License, Version 2.0, at your option; both
+  texts are in that directory.
+- The change and its reason are stated in [`vendor/PATCHES.md`](vendor/PATCHES.md).
+
+## ironrdp-session 0.15.0, modified
 
 A copy of the crate, patched, is built into the binaries in place of the published one:
 [`vendor/ironrdp-session`](vendor/ironrdp-session).

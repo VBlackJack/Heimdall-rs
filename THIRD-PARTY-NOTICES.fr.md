@@ -24,7 +24,7 @@ fonctionnalité `fira-sans` d'iced.
 - Sous licence SIL Open Font License, version 1.1. Le texte complet est dans
   [`crates/heimdall-ui/assets/fonts/FiraSans-LICENSE.txt`](crates/heimdall-ui/assets/fonts/FiraSans-LICENSE.txt).
 
-## ironrdp-connector 0.10.0, modifié
+## ironrdp-connector 0.14.0, modifié
 
 Une copie modifiée de la crate est compilée dans les exécutables à la place de celle
 publiée : [`vendor/ironrdp-connector`](vendor/ironrdp-connector).
@@ -32,10 +32,21 @@ publiée : [`vendor/ironrdp-connector`](vendor/ironrdp-connector).
 - Copyright Devolutions Inc. et les contributeurs d'IronRDP.
 - Sous licence MIT ou Apache, version 2.0, au choix ; les deux textes sont dans ce
   répertoire.
-- Les modifications, trois lignes, et leur raison sont décrites dans
+- Les modifications et leur raison sont décrites dans
   [`vendor/PATCHES.md`](vendor/PATCHES.md) (en anglais).
 
-## ironrdp-session 0.11.0, modifié
+## ironrdp-pdu 0.12.0, modifié
+
+Une copie modifiée de la crate est compilée dans les exécutables à la place de celle
+publiée : [`vendor/ironrdp-pdu`](vendor/ironrdp-pdu).
+
+- Copyright Devolutions Inc. et les contributeurs d'IronRDP.
+- Sous licence MIT ou Apache, version 2.0, au choix ; les deux textes sont dans ce
+  répertoire.
+- La modification et sa raison sont décrites dans
+  [`vendor/PATCHES.md`](vendor/PATCHES.md) (en anglais).
+
+## ironrdp-session 0.15.0, modifié
 
 Une copie modifiée de la crate est compilée dans les exécutables à la place de celle
 publiée : [`vendor/ironrdp-session`](vendor/ironrdp-session).

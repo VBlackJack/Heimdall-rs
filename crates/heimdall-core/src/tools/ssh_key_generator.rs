@@ -320,7 +320,7 @@ mod tests {
             panic!("an RSA key");
         };
         assert_eq!(public.key_size(), 2048);
-        let private = rsa::RsaPrivateKey::from_pkcs8_der(&private_der(&key.private_key_pem, None))
+        let private = rsa::PrivateKey::from_pkcs8_der(&private_der(&key.private_key_pem, None))
             .expect("PKCS#8");
         assert_eq!(private.size() * 8, 2048);
         assert_eq!(

@@ -39,7 +39,6 @@ use ironrdp::pdu::mcs::{McsMessage, SendDataIndication};
 use ironrdp::pdu::rdp::client_info::CompressionType;
 use ironrdp::pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode};
 use ironrdp::pdu::x224::X224;
-use ironrdp::session::fast_path::ProcessorBuilder;
 use ironrdp::session::image::DecodedImage;
 use ironrdp::session::{
     ActiveStage, ActiveStageBuilder, ActiveStageOutput, BulkType, GracefulDisconnectReason,
@@ -193,7 +192,18 @@ fn stage(compression: Option<CompressionType>) -> ActiveStage {
         pointer_software_rendering: true,
     }
     .build()
-    .expect("built")
+}
+
+/// What the session does after a Deactivate All: the same channels, the history kept.
+fn reactivate(stage: &mut ActiveStage) -> bool {
+    stage.reactivate(
+        IO_CHANNEL,
+        USER_CHANNEL,
+        SHARE_ID,
+        true,
+        true,
+        ironrdp::svc::CHANNEL_CHUNK_LENGTH,
+    )
 }
 
 /// A Set Error Info PDU on the I/O channel, its data `data` compressed with `flags`, its
@@ -257,6 +267,7 @@ fn read_in_turn(
         &mut image,
         Action::X224,
         &slow_path(first.flags, first.data, None),
+        None,
     )?;
     assert!(outputs.is_empty(), "{name}: no error, nothing to do");
     between(&mut stage);
@@ -264,6 +275,7 @@ fn read_in_turn(
         &mut image,
         Action::FastPath,
         &fast_path(second.flags, second.data),
+        None,
     )?;
     let (x, y) = POINTER;
     assert!(
@@ -276,6 +288,7 @@ fn read_in_turn(
         &mut image,
         Action::X224,
         &slow_path(third.flags, third.data, None),
+        None,
     )?;
     let disconnect = disconnect();
     assert!(
@@ -301,19 +314,7 @@ fn the_history_goes_on_across_a_reactivation() {
     // As the session rebuilds its fast-path processor after a Deactivate All.
     for level in &LEVELS {
         read_in_turn(level, stage(Some(CompressionType::Rdp61)), |stage| {
-            let bulk_decompressor = stage.take_bulk_decompressor();
-            assert!(bulk_decompressor.is_some(), "compression negotiated");
-            stage.set_fastpath_processor(
-                ProcessorBuilder {
-                    io_channel_id: IO_CHANNEL,
-                    user_channel_id: USER_CHANNEL,
-                    share_id: SHARE_ID,
-                    enable_server_pointer: true,
-                    pointer_software_rendering: true,
-                    bulk_decompressor,
-                }
-                .build(),
-            );
+            assert!(reactivate(stage), "reactivated");
         })
         .unwrap_or_else(|e| panic!("{}: {e}", level.name));
     }
@@ -328,7 +329,8 @@ fn compressed_data_without_compression_negotiated_ends_the_session() {
             .process(
                 &mut image(),
                 Action::X224,
-                &slow_path(first.flags, first.data, None)
+                &slow_path(first.flags, first.data, None),
+                None
             )
             .is_err(),
         "slow path"
@@ -338,7 +340,8 @@ fn compressed_data_without_compression_negotiated_ends_the_session() {
             .process(
                 &mut image(),
                 Action::FastPath,
-                &fast_path(second.flags, second.data)
+                &fast_path(second.flags, second.data),
+                None
             )
             .is_err(),
         "fast path"
@@ -354,6 +357,7 @@ fn a_compressed_length_out_of_the_pdu_ends_the_session() {
             &mut image(),
             Action::X224,
             &slow_path(first.flags, first.data, Some(compressed_length)),
+            None,
         );
         assert!(outcome.is_err(), "compressedLength {compressed_length}");
     }
@@ -365,6 +369,7 @@ fn a_compressed_length_out_of_the_pdu_ends_the_session() {
             &mut image(),
             Action::X224,
             &slow_path(first.flags, &padded, Some(HEADERS + data_length)),
+            None,
         )
         .expect("read");
     assert!(outputs.is_empty());
@@ -380,7 +385,8 @@ fn an_unknown_compression_type_ends_the_session() {
             .process(
                 &mut image(),
                 Action::X224,
-                &slow_path(flags, first.data, None)
+                &slow_path(flags, first.data, None),
+                None
             )
             .is_err()
     );
@@ -389,7 +395,8 @@ fn an_unknown_compression_type_ends_the_session() {
             .process(
                 &mut image(),
                 Action::FastPath,
-                &fast_path(flags, second.data)
+                &fast_path(flags, second.data),
+                None
             )
             .is_err()
     );
@@ -403,14 +410,24 @@ fn data_that_does_not_decompress_ends_the_session_with_an_error() {
         let mut stage = stage(Some(CompressionType::Rdp61));
         assert!(
             stage
-                .process(&mut image(), Action::X224, &slow_path(flags, data, None))
+                .process(
+                    &mut image(),
+                    Action::X224,
+                    &slow_path(flags, data, None),
+                    None
+                )
                 .is_err(),
             "slow path {flags:#04x}"
         );
         let mut stage = self::stage(Some(CompressionType::Rdp61));
         assert!(
             stage
-                .process(&mut image(), Action::FastPath, &fast_path(flags, data))
+                .process(
+                    &mut image(),
+                    Action::FastPath,
+                    &fast_path(flags, data),
+                    None
+                )
                 .is_err(),
             "fast path {flags:#04x}"
         );
@@ -424,7 +441,7 @@ fn a_compressed_pdu_while_the_connection_finalizes_is_refused() {
     let mut sequence = ConnectionFinalizationSequence::new(IO_CHANNEL, USER_CHANNEL, SHARE_ID);
     sequence.state = ConnectionFinalizationState::WaitForResponse;
     let mut output = WriteBuf::new();
-    let outcome = sequence.step(&slow_path(first.flags, first.data, None), &mut output);
+    let outcome = sequence.step(&slow_path(first.flags, first.data, None), None, &mut output);
     assert!(
         outcome
             .as_ref()
@@ -513,7 +530,7 @@ fn malformed_inputs_never_panic(inputs: u64) {
         } else {
             Action::FastPath
         };
-        let _ = stage.process(&mut image, action, &frame);
+        let _ = stage.process(&mut image, action, &frame, None);
     }
 }
 
@@ -554,6 +571,7 @@ fn the_first_pdu_of_each_type_is_reported_once_and_the_counts_add_up() {
                 &mut image,
                 Action::X224,
                 &slow_path(first.flags, first.data, None),
+                None,
             )
             .expect("slow path read");
         assert_eq!(
@@ -567,6 +585,7 @@ fn the_first_pdu_of_each_type_is_reported_once_and_the_counts_add_up() {
                 &mut image,
                 Action::FastPath,
                 &fast_path(second.flags, second.data),
+                None,
             )
             .expect("fast path read");
         assert!(stage.take_first_seen_bulk_types().is_empty(), "{name}");
@@ -576,6 +595,7 @@ fn the_first_pdu_of_each_type_is_reported_once_and_the_counts_add_up() {
                 &mut image,
                 Action::X224,
                 &slow_path(third.flags, third.data, None),
+                None,
             )
             .expect("slow path read");
         assert!(stage.take_first_seen_bulk_types().is_empty(), "{name}");
@@ -603,6 +623,7 @@ fn a_fast_path_update_alone_reports_its_type() {
             &mut image,
             Action::X224,
             &slow_path(first.flags, first.data, None),
+            None,
         )
         .expect("slow path read");
     assert_eq!(
@@ -614,6 +635,7 @@ fn a_fast_path_update_alone_reports_its_type() {
             &mut image,
             Action::FastPath,
             &fast_path(second.flags, second.data),
+            None,
         )
         .expect("fast path read");
     assert!(stage.take_first_seen_bulk_types().is_empty());
@@ -625,13 +647,19 @@ fn uncompressed_pdus_are_counted_and_report_no_type() {
     let mut stage = stage(Some(CompressionType::Rdp61));
     let mut image = image();
     stage
-        .process(&mut image, Action::FastPath, &fast_path_uncompressed())
+        .process(
+            &mut image,
+            Action::FastPath,
+            &fast_path_uncompressed(),
+            None,
+        )
         .expect("fast path read");
     stage
         .process(
             &mut image,
             Action::X224,
             &slow_path(0, &[0; UNCOMPRESSED as usize], None),
+            None,
         )
         .expect("slow path read");
     assert!(stage.take_first_seen_bulk_types().is_empty());
@@ -645,7 +673,12 @@ fn nothing_is_reported_when_compression_is_off() {
     let mut stage = stage(None);
     let mut image = image();
     stage
-        .process(&mut image, Action::FastPath, &fast_path_uncompressed())
+        .process(
+            &mut image,
+            Action::FastPath,
+            &fast_path_uncompressed(),
+            None,
+        )
         .expect("fast path read");
     assert!(stage.take_first_seen_bulk_types().is_empty());
     let tally = stage.bulk_tally();
@@ -662,25 +695,16 @@ fn the_tally_goes_on_across_a_reactivation() {
             &mut image,
             Action::X224,
             &slow_path(first.flags, first.data, None),
+            None,
         )
         .expect("slow path read");
-    let bulk_decompressor = stage.take_bulk_decompressor();
-    stage.set_fastpath_processor(
-        ProcessorBuilder {
-            io_channel_id: IO_CHANNEL,
-            user_channel_id: USER_CHANNEL,
-            share_id: SHARE_ID,
-            enable_server_pointer: true,
-            pointer_software_rendering: true,
-            bulk_decompressor,
-        }
-        .build(),
-    );
+    assert!(reactivate(&mut stage), "reactivated");
     stage
         .process(
             &mut image,
             Action::FastPath,
             &fast_path(second.flags, second.data),
+            None,
         )
         .expect("fast path read");
     assert_eq!(stage.bulk_tally().compressed(BulkType::Rdp6Ncrush), 2);
