@@ -2121,7 +2121,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let (state, system, _) = state_over(dir.path());
         let mut vault = Vault::create(&state.path, b"master").expect("vault");
-        vault.set("profile/a", b"secret".to_vec());
+        vault.set("profile/a", b"secret".to_vec()).expect("sealed");
         std::fs::remove_file(&state.path).expect("removed");
         let mut written = Vec::new();
         state.give_back(&vault, &mut written).expect("given back");
