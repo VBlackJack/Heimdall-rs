@@ -72,6 +72,8 @@ Inside a block it is not followed, and the diagnostics say so.
 | A name with `%` or `${` | OpenSSH replaces them; Heimdall does not, so it does not guess. |
 | A path outside the folder of the chosen file and your home folder | Only those are trusted. |
 | On Linux, a file another user owns, or that others can write | As OpenSSH refuses it. |
+| A file that cannot be read, or that is not a file | What it holds is unknown. |
+| `~user/`, another user's home folder | It is not looked for. |
 | More than 4 levels, 32 files, or 2 MiB in total | A limit. |
 
 - A relative path starts from the folder of the file you chose.
@@ -85,16 +87,20 @@ Inside a block it is not followed, and the diagnostics say so.
 
 | Option | What happens |
 |---|---|
-| `HostName` | Kept. `%h` (the name) and `%%` are replaced. Any other `%` token: **the host is left out**, and said. Without `HostName`, the name is the address, and said. |
+| `HostName` | Kept. `%h` (the name) and `%%` are replaced. Any other `%` token: **the host is left out**, and said. A value longer than 255 bytes once replaced also leaves the host out, with the same message. Without `HostName`, the name is the address, and said. |
 | `Port` | Kept. A value that is not 1 to 65535 becomes 22, and said. |
 | `User` | Kept. |
-| `IdentityFile` | The first one is kept. A leading `~` becomes your home folder, and said. Other tokens such as `%d` or `%u` are kept as written, and said: check the imported path. |
+| `IdentityFile` | The first one is kept. A leading `~` becomes your home folder, and said. Other tokens such as `%d` or `%u` are kept as written, and said: check the imported path. `IdentityFile none` gives no key, and no later line gives one. |
 | `CertificateFile` | Kept for a host when it is an absolute path without `%` tokens (`%%` excepted). Otherwise dropped, and said. Not imported for a jump host (see below). |
 | `ProxyJump` | Becomes a chain of SSH gateways (see below). |
 | `ProxyCommand` | Not imported, and said. |
 | `LocalForward`, `DynamicForward`, `RemoteForward` | See below. |
 | `Match` | Not read, and said. |
 | Every other option (`ForwardAgent`, `Compression`, ...) | Ignored, listed as **Unknown directive ignored**. |
+
+`HostName`, `User` and `Port` are split as `ssh` splits them: quotes are read, a backslash
+escapes (`CORP\\bob` is `CORP\bob`), and only the first word counts. A path keeps its
+backslashes.
 
 **Passwords and passphrases are never imported.** Enter them at the first connection.
 
@@ -120,8 +126,10 @@ stand in brackets (`[fe80::1]:22`).
 - A chain holds up to **five** gateways.
 - An existing gateway is reused when the host, port, account and previous gateway are the
   same. The preview says **reusing existing gateway**. Its own settings stay as they are.
-- `ProxyJump none` means no jump. So does a `ProxyCommand none` written before a
-  `ProxyJump`: the host connects directly. In quotes, `"none"` is not `none`: the route is
+- Two gateways made by one import are one only when they also have the same key file.
+- `ProxyJump` and `ProxyCommand` share one setting: the first of the two read settles the
+  route, `none` included. After `ProxyJump none` or `ProxyCommand none`, the other one is
+  not used and the host connects directly. In quotes, `"none"` is not `none`: the route is
   not imported.
 
 ## Hosts left unticked for their route
@@ -135,7 +143,8 @@ tick it by hand.
 The row shows **Route not imported: would connect directly** instead of a gateway chain. This
 happens for the host, or for its first jump host, with:
 
-- a `ProxyCommand`;
+- a `ProxyCommand` other than `none`;
+- a `ProxyJump` or `ProxyCommand` with a blank value;
 - a `ProxyJump` together with a `ProxyCommand` in the same block;
 - a `%` token in `ProxyJump`;
 - a `ProxyJump` that cannot be read: in quotes, with spaces, or an IPv6 address without
@@ -153,16 +162,23 @@ its own, and lines that are not imported may give it one:
 - a `Match` block that holds a `ProxyJump`, a `ProxyCommand` or an `Include`. With only
   `host` or `originalhost` criteria, it concerns the hosts it names; otherwise any host;
 - an `Include` inside a `Host` block: the hosts of that block;
-- an `Include` that is refused, or has a quote left open: any host;
-- `CanonicalizeHostname yes` (or `always`), when the file holds a route anywhere.
+- an `Include` that is refused, or has a quote left open: any host. This covers a file that
+  cannot be read and `~user/`;
+- a `Host` line that cannot be read, when its block holds a `ProxyJump`, a `ProxyCommand`,
+  a `HostName` or an `Include`: any host;
+- names that `ssh` reads a second time, when the file holds a route anywhere: any host. That
+  is `CanonicalizeHostname` set to anything but `no`, `Match final` or `Match canonical`, or
+  a `HostName` in a `Match` block.
 
-A `ProxyCommand none` written for the host before those lines settles the question.
+A `ProxyJump` or `ProxyCommand` written for the host before those lines, `none` included,
+settles the question.
 
 **What to do:** look at those lines. If the host is reached directly, tick it. If it goes
 through another host, move the `ProxyJump` into a `Host` block and import again, or tick the
 host and add a gateway to the profile.
 
-If a jump host has a `HostName` with a token Heimdall cannot replace, the host behind it is
+If a jump host has a `HostName` with a token Heimdall cannot replace, or longer than 255
+bytes, the host behind it is
 **left out** of the list.
 
 ## Port forwards
@@ -211,11 +227,14 @@ A file is also refused when matching every name against every pattern would take
 The file you choose must be a regular file of at most 2 MiB, readable as UTF-8 text. The
 limits of `Include` (depth, number of files) refuse the file concerned only.
 
+The preview shows at most 1,000 notes, warnings first, then says how many are left: "N more
+notes are not shown".
+
 ## Known limits
 
 - The system-wide `ssh_config` is not read, only the file you choose and what it includes.
 - `Match` is not evaluated: its settings are never applied.
-- `#` inside a word cuts the value of `User`, `HostName` or `IdentityFile`. Put the value in
+- `#` inside a word cuts the value of `IdentityFile` or `CertificateFile`. Put the value in
   double quotes.
 - **Import all** ticks a **Duplicate** row, which is then skipped.
 
@@ -225,7 +244,7 @@ limits of `Include` (depth, number of files) refuse the file concerned only.
 - Every wildcard `Host` block applies, not only `Host *`.
 - A second block for the same name is merged; the C# leaves it out.
 - A gateway is reused only when its previous gateway is the same, so one host reached two
-  ways gets two gateways.
+  ways gets two gateways. Two new ones with different key files stay two.
 - A forward shared by several hosts is said once, with their number.
 - A file past the limits above is refused as a whole.
 - A host whose route cannot be imported is listed unticked; the C# ticks it.

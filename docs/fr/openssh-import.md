@@ -77,6 +77,8 @@ fichier. Dans un bloc, il n'est pas suivi, et le diagnostic le dit.
 | Un nom avec `%` ou `${` | OpenSSH les remplace ; Heimdall non, et ne devine donc pas. |
 | Un chemin hors du dossier du fichier choisi et de votre dossier personnel | Seuls ceux-là sont de confiance. |
 | Sous Linux, un fichier d'un autre utilisateur, ou modifiable par d'autres | OpenSSH le refuse aussi. |
+| Un fichier illisible, ou qui n'est pas un fichier | Son contenu est inconnu. |
+| `~utilisateur/`, le dossier personnel d'un autre | Il n'est pas cherché. |
 | Plus de 4 niveaux, 32 fichiers, ou 2 Mio au total | Une limite. |
 
 - Un chemin relatif part du dossier du fichier choisi.
@@ -90,16 +92,20 @@ Les blocs `Match` ne sont pas lus, et le diagnostic le dit (**Bloc Match non lu*
 
 | Option | Ce qui se passe |
 |---|---|
-| `HostName` | Gardé. `%h` (le nom) et `%%` sont remplacés. Toute autre substitution `%` : **l'hôte est laissé de côté**, et c'est dit. Sans `HostName`, le nom sert d'adresse, et c'est dit. |
+| `HostName` | Gardé. `%h` (le nom) et `%%` sont remplacés. Toute autre substitution `%` : **l'hôte est laissé de côté**, et c'est dit. Une valeur de plus de 255 octets après remplacement laisse aussi l'hôte de côté, avec le même message. Sans `HostName`, le nom sert d'adresse, et c'est dit. |
 | `Port` | Gardé. Une valeur hors de 1 à 65535 devient 22, et c'est dit. |
 | `User` | Gardé. |
-| `IdentityFile` | Le premier est gardé. Un `~` au début devient votre dossier personnel, et c'est dit. Les autres substitutions comme `%d` ou `%u` sont gardées telles quelles, et c'est dit : vérifiez le chemin importé. |
+| `IdentityFile` | Le premier est gardé. Un `~` au début devient votre dossier personnel, et c'est dit. Les autres substitutions comme `%d` ou `%u` sont gardées telles quelles, et c'est dit : vérifiez le chemin importé. `IdentityFile none` ne donne aucune clé, et aucune ligne suivante n'en donne. |
 | `CertificateFile` | Gardé pour un hôte si c'est un chemin absolu sans substitution `%` (sauf `%%`). Sinon abandonné, et c'est dit. Non importé pour un serveur de rebond (voir plus bas). |
 | `ProxyJump` | Devient une chaîne de passerelles SSH (voir plus bas). |
 | `ProxyCommand` | Non importé, et c'est dit. |
 | `LocalForward`, `DynamicForward`, `RemoteForward` | Voir plus bas. |
 | `Match` | Non lu, et c'est dit. |
 | Toute autre option (`ForwardAgent`, `Compression`, ...) | Ignorée, listée comme **Directive inconnue ignorée**. |
+
+`HostName`, `User` et `Port` sont découpés comme `ssh` les découpe : les guillemets sont lus,
+une barre oblique inverse échappe (`CORP\\bob` vaut `CORP\bob`), et seul le premier mot
+compte. Un chemin garde ses barres obliques inverses.
 
 **Les mots de passe et les phrases de passe ne sont jamais importés.** Saisissez-les à la
 première connexion.
@@ -129,9 +135,12 @@ devient une chaîne de passerelles SSH. Un serveur de rebond peut aussi s'écrir
 - Une passerelle existante est réutilisée quand l'hôte, le port, le compte et la passerelle
   précédente sont les mêmes. L'aperçu dit **réutilise la passerelle existante**. Ses
   réglages restent les siens.
-- `ProxyJump none` signifie aucun rebond. De même un `ProxyCommand none` écrit avant un
-  `ProxyJump` : l'hôte se connecte directement. Entre guillemets, `"none"` n'est pas `none` :
-  la route n'est pas importée.
+- Deux passerelles créées par le même import n'en font une que si elles ont aussi le même
+  fichier de clé.
+- `ProxyJump` et `ProxyCommand` partagent un seul réglage : le premier des deux qui est lu
+  décide de la route, `none` compris. Après `ProxyJump none` ou `ProxyCommand none`, l'autre
+  n'est pas utilisé et l'hôte se connecte directement. Entre guillemets, `"none"` n'est pas
+  `none` : la route n'est pas importée.
 
 ## Les hôtes laissés non cochés à cause de leur route
 
@@ -144,7 +153,8 @@ ligne. Vous pouvez la cocher à la main.
 La ligne affiche **Route non importée : connexion directe** à la place de la chaîne de
 passerelles. Cela arrive quand l'hôte, ou son premier serveur de rebond, a :
 
-- un `ProxyCommand` ;
+- un `ProxyCommand` autre que `none` ;
+- un `ProxyJump` ou un `ProxyCommand` à la valeur vide ;
 - un `ProxyJump` avec un `ProxyCommand` dans le même bloc ;
 - une substitution `%` dans `ProxyJump` ;
 - un `ProxyJump` illisible : entre guillemets, avec des espaces, ou une adresse IPv6 sans
@@ -163,17 +173,23 @@ La ligne affiche **Une route manque peut-être : connexion directe**. L'hôte n'
   critères `host` ou `originalhost` seuls, il concerne les hôtes qu'il nomme ; sinon
   n'importe quel hôte ;
 - un `Include` placé dans un bloc `Host` : les hôtes de ce bloc ;
-- un `Include` refusé, ou avec un guillemet laissé ouvert : n'importe quel hôte ;
-- `CanonicalizeHostname yes` (ou `always`), quand le fichier contient une route quelque part.
+- un `Include` refusé, ou avec un guillemet laissé ouvert : n'importe quel hôte. Cela couvre
+  un fichier illisible et `~utilisateur/` ;
+- une ligne `Host` illisible, quand son bloc contient un `ProxyJump`, un `ProxyCommand`, un
+  `HostName` ou un `Include` : n'importe quel hôte ;
+- des noms que `ssh` lit une seconde fois, quand le fichier contient une route quelque part :
+  n'importe quel hôte. C'est le cas avec `CanonicalizeHostname` réglé sur autre chose que
+  `no`, avec `Match final` ou `Match canonical`, ou avec un `HostName` dans un bloc `Match`.
 
-Un `ProxyCommand none` écrit pour l'hôte avant ces lignes tranche la question.
+Un `ProxyJump` ou un `ProxyCommand` écrit pour l'hôte avant ces lignes, `none` compris,
+tranche la question.
 
 **Que faire :** regardez ces lignes. Si l'hôte est atteint directement, cochez-le. S'il passe
 par un autre hôte, déplacez le `ProxyJump` dans un bloc `Host` et importez de nouveau, ou
 cochez l'hôte et ajoutez une passerelle au profil.
 
 Si un serveur de rebond a un `HostName` avec une substitution que Heimdall ne peut pas
-remplacer, l'hôte qui passe par lui est **absent** de la liste.
+remplacer, ou de plus de 255 octets, l'hôte qui passe par lui est **absent** de la liste.
 
 ## Redirections de ports
 
@@ -225,11 +241,14 @@ longue. Le fichier choisi doit être un fichier ordinaire d'au plus 2 Mio, lisib
 UTF-8. Les limites de `Include` (profondeur, nombre de fichiers) ne refusent que le fichier
 concerné.
 
+L'aperçu affiche au plus 1 000 remarques, les avertissements d'abord, puis dit combien il en
+reste : "N autres remarques ne sont pas affichées".
+
 ## Limites connues
 
 - Le `ssh_config` du système n'est pas lu, seulement le fichier choisi et ce qu'il inclut.
 - `Match` n'est pas évalué : ses réglages ne sont jamais appliqués.
-- `#` à l'intérieur d'un mot coupe la valeur de `User`, `HostName` ou `IdentityFile`. Mettez
+- `#` à l'intérieur d'un mot coupe la valeur de `IdentityFile` ou `CertificateFile`. Mettez
   la valeur entre guillemets doubles.
 - **Tout importer** coche une ligne **Doublon**, qui est ensuite ignorée.
 
@@ -239,7 +258,8 @@ concerné.
 - Tous les blocs `Host` à motif s'appliquent, pas seulement `Host *`.
 - Un second bloc pour le même nom est fusionné ; le C# le laisse de côté.
 - Une passerelle n'est réutilisée que si sa passerelle précédente est la même : un hôte
-  atteint par deux chemins a deux passerelles.
+  atteint par deux chemins a deux passerelles. Deux nouvelles avec des fichiers de clé différents
+  restent deux.
 - Une redirection partagée par plusieurs hôtes est dite une fois, avec leur nombre.
 - Un fichier qui dépasse les limites ci-dessus est refusé en entier.
 - Un hôte dont la route ne peut pas être importée est listé non coché ; le C# le coche.
