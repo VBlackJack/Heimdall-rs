@@ -317,7 +317,7 @@ impl App {
             TabProfile::Ftp(profile) => ProfileDraft::from_ftp(profile),
             TabProfile::WinRm(profile) => ProfileDraft::from_winrm(profile),
             TabProfile::Citrix(profile) => ProfileDraft::from_citrix(profile),
-            TabProfile::Local(_) | TabProfile::Tool(_) => return,
+            TabProfile::Local(_) | TabProfile::Tool(_) => return Vec::new(),
         };
         // A new profile: saved under an identifier of its own.
         draft.editing = None;

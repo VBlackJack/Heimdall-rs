@@ -156,7 +156,7 @@ fn a_form_saving_a_tab_as_a_profile_asks_the_agents() {
         });
     }
     app.update(Message::ConfirmDialog);
-    let id = app.profiles()[0].id.clone();
+    let id = app.profile_summaries()[0].id.clone();
     let effects = app.update(Message::ConnectAs {
         id,
         protocol: ConnectAs::Ssh,

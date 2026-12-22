@@ -12209,7 +12209,7 @@ fn probe_task(effect: Effect) -> Task<Message> {
         // Asked once: the keys first, then the agents, which ends the question.
         Effect::SurveyAgents(source, generation) => {
             Task::future(async move { heimdall_ssh::probe_agents(&source).await }).then(
-                |(found, keys)| {
+                move |(found, keys)| {
                     Task::done(Message::App(AppMessage::AgentKeysListed(generation, keys))).chain(
                         Task::done(Message::App(AppMessage::AgentsSurveyed(generation, found))),
                     )
