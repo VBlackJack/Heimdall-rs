@@ -102,7 +102,7 @@ impl App {
     /// Whether an unlock secret is kept.
     #[must_use]
     pub fn provider_unlock_saved(&self) -> bool {
-        self.vault.read(UNLOCK_SECRET_ENTRY).is_some()
+        self.vault.has(UNLOCK_SECRET_ENTRY)
     }
 
     /// The unlock secret kept, when it can be read now.

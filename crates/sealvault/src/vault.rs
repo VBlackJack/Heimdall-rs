@@ -262,6 +262,46 @@ impl Vault {
         self.entries.remove(name).is_some()
     }
 
+    /// Whether a secret is named `name`, without reading it.
+    #[must_use]
+    pub fn contains(&self, name: &str) -> bool {
+        self.entries.contains_key(name)
+    }
+
+    /// Sets each named secret to its value, or removes it for `None`, in order, and saves
+    /// once: all or nothing. When the save fails, every entry is as it was before.
+    ///
+    /// # Errors
+    ///
+    /// As [`Vault::save`].
+    pub fn write(&mut self, changes: &[(&str, Option<&[u8]>)]) -> Result<(), VaultError> {
+        let mut previous = Vec::with_capacity(changes.len());
+        for &(name, value) in changes {
+            let value = value.map(|value| Zeroizing::new(value.to_vec()));
+            previous.push((name, self.replace(name, value)));
+        }
+        let saved = self.save();
+        if saved.is_err() {
+            // Moved back, last first: a name changed twice ends as it began.
+            for (name, before) in previous.into_iter().rev() {
+                self.replace(name, before);
+            }
+        }
+        saved
+    }
+
+    /// Puts `value` at `name`, or nothing for `None`; what was there.
+    fn replace(
+        &mut self,
+        name: &str,
+        value: Option<Zeroizing<Vec<u8>>>,
+    ) -> Option<Zeroizing<Vec<u8>>> {
+        match value {
+            Some(value) => self.entries.insert(name.to_owned(), value),
+            None => self.entries.remove(name),
+        }
+    }
+
     /// Names of the secrets, in order.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(String::as_str)
@@ -407,7 +447,78 @@ fn read(path: &Path) -> Result<Vec<u8>, VaultError> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::{KdfParams, Vault, VaultError};
+
+    const PASSWORD: &[u8] = b"correct horse battery staple";
+
+    /// Makes `changes` in a vault of the entries `a` and `b` while nothing can be written,
+    /// checks that both are as before, then that a later save keeps them.
+    fn a_failed_write_keeps_the_old_values(changes: &[(&str, Option<&[u8]>)]) {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("secrets.svlt");
+        let mut vault = Vault::create(&path, PASSWORD).expect("created");
+        vault
+            .write(&[
+                ("a", Some(b"first".as_slice())),
+                ("b", Some(b"second".as_slice())),
+            ])
+            .expect("written");
+        // A file where the folder should be: the save cannot write there.
+        let blocker = dir.path().join("blocker");
+        fs::write(&blocker, b"").expect("blocker");
+        vault.path = blocker.join("secrets.svlt");
+        assert!(matches!(vault.write(changes), Err(VaultError::Io { .. })));
+        holds_the_old_values(&vault);
+        vault.path.clone_from(&path);
+        vault.save().expect("saved");
+        holds_the_old_values(&Vault::open(&path, PASSWORD).expect("opens"));
+    }
+
+    fn holds_the_old_values(vault: &Vault) {
+        assert_eq!(vault.names().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(vault.get("a"), Some(b"first".as_slice()));
+        assert_eq!(vault.get("b"), Some(b"second".as_slice()));
+    }
+
+    #[test]
+    fn a_failed_save_puts_a_replaced_entry_back() {
+        a_failed_write_keeps_the_old_values(&[("a", Some(b"new".as_slice()))]);
+    }
+
+    #[test]
+    fn a_failed_save_puts_a_removed_entry_back() {
+        a_failed_write_keeps_the_old_values(&[("a", None)]);
+    }
+
+    #[test]
+    fn a_failed_save_puts_back_a_name_changed_twice_and_drops_an_added_one() {
+        a_failed_write_keeps_the_old_values(&[
+            ("a", Some(b"new".as_slice())),
+            ("a", None),
+            ("c", Some(b"added".as_slice())),
+            ("c", Some(b"again".as_slice())),
+        ]);
+    }
+
+    #[test]
+    fn a_written_batch_is_on_disk_and_contains_says_what_is_there() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("secrets.svlt");
+        let mut vault = Vault::create(&path, PASSWORD).expect("created");
+        vault
+            .write(&[
+                ("a", Some(b"first".as_slice())),
+                ("b", Some(b"".as_slice())),
+            ])
+            .expect("written");
+        vault.write(&[("a", None)]).expect("removed");
+        for vault in [&vault, &Vault::open(&path, PASSWORD).expect("opens")] {
+            assert!(!vault.contains("a"));
+            assert!(vault.contains("b"));
+        }
+    }
 
     #[test]
     fn a_file_asking_for_a_weak_derivation_is_refused() {
