@@ -40,6 +40,11 @@ const ZONE_KEY: &str = r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation";
 #[cfg(windows)]
 const ZONES_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones";
 
+/// How long the clock's rule is used before it is read again: a zone changed in Windows shows
+/// within this time.
+#[cfg(any(windows, test))]
+const RULES_LIFETIME: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// This computer's time zone; `None` when it cannot be read, or off Windows.
 #[must_use]
 pub fn local() -> Option<TimeZone> {
@@ -118,36 +123,76 @@ fn registry_rules(
     ZoneRules::from_windows_tzi(&tzi)
 }
 
+/// The last reading of the clock's rule, `None` included, and when it was made. Views date
+/// every row at every draw, too often to open the registry each time.
+#[cfg(any(windows, test))]
+struct LastRules(Option<(std::time::Instant, Option<ZoneRules>)>);
+
+#[cfg(any(windows, test))]
+impl LastRules {
+    /// The rule at `now`: the last one `read` gave, or a new one once that is older than
+    /// [`RULES_LIFETIME`].
+    fn at(
+        &mut self,
+        now: std::time::Instant,
+        read: impl FnOnce() -> Option<ZoneRules>,
+    ) -> Option<ZoneRules> {
+        match self.0 {
+            Some((read_at, rules)) if now.saturating_duration_since(read_at) <= RULES_LIFETIME => {
+                rules
+            }
+            _ => {
+                let rules = read();
+                self.0 = Some((now, rules));
+                rules
+            }
+        }
+    }
+}
+
 /// The rule of the zone the Windows clock follows, as Windows says it, honouring the
 /// automatic daylight saving setting; `None` when it cannot be read, and off Windows.
 ///
 /// The one source of the local offset on Windows: jiff's own reading of the system zone maps
 /// the zone's key to an IANA zone and applies a bundled database, which ignores that setting
 /// and falls back to UTC for a key it does not know, as chrono's `Local` never did.
+///
+/// Read at most once every `RULES_LIFETIME`.
 fn system_rules() -> Option<ZoneRules> {
     #[cfg(windows)]
     {
-        use windows_registry::LOCAL_MACHINE;
-        let zone = LOCAL_MACHINE.open(ZONE_KEY).ok()?;
-        let signed = |name: &str| zone.get_u32(name).ok().map(u32::cast_signed);
-        let adjusts = zone.get_u32("DynamicDaylightTimeDisabled").unwrap_or(0) == 0;
-        let standard_start = zone.get_value("StandardStart").ok()?;
-        let daylight_start = zone.get_value("DaylightStart").ok()?;
-        registry_rules(
-            [
-                signed("Bias")?,
-                signed("StandardBias").unwrap_or(0),
-                signed("DaylightBias").unwrap_or(0),
-            ],
-            &standard_start,
-            &daylight_start,
-            adjusts,
-        )
+        use std::sync::{Mutex, PoisonError};
+        static LAST: Mutex<LastRules> = Mutex::new(LastRules(None));
+        // A poisoned lock still holds a whole reading: it is written in one assignment.
+        LAST.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .at(std::time::Instant::now(), read_system_rules)
     }
     #[cfg(not(windows))]
     {
         None
     }
+}
+
+/// [`system_rules`], read from the registry.
+#[cfg(windows)]
+fn read_system_rules() -> Option<ZoneRules> {
+    use windows_registry::LOCAL_MACHINE;
+    let zone = LOCAL_MACHINE.open(ZONE_KEY).ok()?;
+    let signed = |name: &str| zone.get_u32(name).ok().map(u32::cast_signed);
+    let adjusts = zone.get_u32("DynamicDaylightTimeDisabled").unwrap_or(0) == 0;
+    let standard_start = zone.get_value("StandardStart").ok()?;
+    let daylight_start = zone.get_value("DaylightStart").ok()?;
+    registry_rules(
+        [
+            signed("Bias")?,
+            signed("StandardBias").unwrap_or(0),
+            signed("DaylightBias").unwrap_or(0),
+        ],
+        &standard_start,
+        &daylight_start,
+        adjusts,
+    )
 }
 
 /// The offset east of UTC, in seconds, of this computer's clock at `instant`, as .NET's
@@ -331,6 +376,74 @@ mod tests {
     #[test]
     fn elsewhere_no_zone_is_told() {
         assert_eq!(super::local(), None);
+    }
+
+    /// A reader giving `rules`, counting its calls in `reads`.
+    fn reader(
+        reads: &mut u32,
+        rules: Option<super::ZoneRules>,
+    ) -> impl FnOnce() -> Option<super::ZoneRules> {
+        move || {
+            *reads += 1;
+            rules
+        }
+    }
+
+    #[test]
+    fn two_readings_within_the_lifetime_read_the_rule_once() {
+        let start = std::time::Instant::now();
+        let first = Some(super::ZoneRules::fixed(PARIS_WINTER));
+        let second = Some(super::ZoneRules::fixed(PARIS_SUMMER));
+        let mut last = super::LastRules(None);
+        let mut reads = 0;
+        assert_eq!(last.at(start, reader(&mut reads, first)), first);
+        let within = start + super::RULES_LIFETIME;
+        assert_eq!(last.at(within, reader(&mut reads, second)), first);
+        assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn a_rule_older_than_its_lifetime_is_read_again() {
+        let start = std::time::Instant::now();
+        let first = Some(super::ZoneRules::fixed(PARIS_WINTER));
+        let second = Some(super::ZoneRules::fixed(PARIS_SUMMER));
+        let mut last = super::LastRules(None);
+        let mut reads = 0;
+        assert_eq!(last.at(start, reader(&mut reads, first)), first);
+        // A use of the kept rule does not make it younger.
+        let within = start + super::RULES_LIFETIME;
+        assert_eq!(last.at(within, reader(&mut reads, second)), first);
+        let after = within + std::time::Duration::from_millis(1);
+        assert_eq!(last.at(after, reader(&mut reads, second)), second);
+        assert_eq!(reads, 2);
+    }
+
+    #[test]
+    fn a_zone_changed_in_windows_shows_within_seconds() {
+        let start = std::time::Instant::now();
+        let first = Some(super::ZoneRules::fixed(PARIS_WINTER));
+        let second = Some(super::ZoneRules::fixed(PARIS_SUMMER));
+        let mut last = super::LastRules(None);
+        let mut reads = 0;
+        assert_eq!(last.at(start, reader(&mut reads, first)), first);
+        // Written out, not from the constant: how long a change may go unseen is the point.
+        let later = start + std::time::Duration::from_secs(6);
+        assert_eq!(last.at(later, reader(&mut reads, second)), second);
+    }
+
+    #[test]
+    fn no_rule_is_kept_as_long_as_one_then_replaced() {
+        let start = std::time::Instant::now();
+        let rule = Some(super::ZoneRules::fixed(PARIS_WINTER));
+        let mut last = super::LastRules(None);
+        let mut reads = 0;
+        assert_eq!(last.at(start, reader(&mut reads, None)), None);
+        let within = start + super::RULES_LIFETIME;
+        assert_eq!(last.at(within, reader(&mut reads, rule)), None);
+        assert_eq!(reads, 1);
+        let after = within + std::time::Duration::from_millis(1);
+        assert_eq!(last.at(after, reader(&mut reads, rule)), rule);
+        assert_eq!(reads, 2);
     }
 
     #[test]
