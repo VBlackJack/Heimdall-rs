@@ -44,8 +44,10 @@ const PADDING: [f32; 2] = [STATUS_PILL_MARGIN, spacing::SM];
 /// Space between a button's glyph and its words, as the C#'s.
 const GLYPH_GAP: f32 = 3.0;
 
-/// Most lines a notice takes in the bar.
-const NOTICE_LINES: u8 = 3;
+/// Most lines a notice takes in the bar. Ten: at 800 px in French, the longest one, the
+/// revocations not read with the failure that stopped their reading, needs up to nine to
+/// keep the numbers of its lines.
+const NOTICE_LINES: u8 = 10;
 
 /// Between the forwards of a profile that could not be opened, in the one notice that says
 /// them, as the C# joins them.
