@@ -91,7 +91,7 @@ pub struct PuttyRouteRequest {
     pub ssh: ConnectOptions,
     /// Stops the attempt, then releases the forward and the gateway.
     pub cancel: CancellationToken,
-    /// Claimed just before `PuTTY` starts.
+    /// Claimed by the starter just before `PuTTY` starts, once all it waits for is done.
     pub state: LaunchState,
 }
 
@@ -112,7 +112,8 @@ pub enum PuttyRouteEvent {
 }
 
 /// Launches `PuTTY` as `request` asks, `starter` starting it: what the route reports first,
-/// then the rest. `starter` runs off the runtime's threads, as starting a program waits on
+/// then the rest. `starter` claims the start in the state it is given just before the program
+/// starts, and answers `None` when the launch was given up first. It runs off the runtime's threads, as starting a program waits on
 /// the system; [`putty::start`] is the real one.
 pub fn putty_route_events<S>(
     request: PuttyRouteRequest,
@@ -120,7 +121,7 @@ pub fn putty_route_events<S>(
     starter: S,
 ) -> impl Stream<Item = PuttyRouteEvent> + Send + 'static
 where
-    S: FnOnce(&PuttyLaunch) -> Result<Running, PuttyRefusal> + Send + 'static,
+    S: FnOnce(&PuttyLaunch, &LaunchState) -> Option<Result<Running, PuttyRefusal>> + Send + 'static,
 {
     let (route, route_events) = mpsc::channel(EVENT_BUFFER);
     let (launch, launch_events) = mpsc::channel(EVENT_BUFFER);
@@ -139,7 +140,7 @@ async fn run<S>(
     route: mpsc::Sender<ConnectionEvent>,
     events: mpsc::Sender<PuttyRouteEvent>,
 ) where
-    S: FnOnce(&PuttyLaunch) -> Result<Running, PuttyRefusal> + Send + 'static,
+    S: FnOnce(&PuttyLaunch, &LaunchState) -> Option<Result<Running, PuttyRefusal>> + Send + 'static,
 {
     let PuttyRouteRequest {
         before,
@@ -188,9 +189,16 @@ async fn run<S>(
     };
     let address = forward.address();
     let launch = PuttyLaunch { host_key, ..launch }.through(address);
-    let Some(launch_result) =
-        start_unless_cancelled(cancel.clone(), state, move || starter(&launch)).await
-    else {
+    // The start is the starter's to claim: what it prepares first may wait, and a launch
+    // given up meanwhile must still start nothing.
+    let token = cancel.clone();
+    let joined = tokio::task::spawn_blocking(move || {
+        (!token.is_cancelled())
+            .then(|| starter(&launch, &state))
+            .flatten()
+    })
+    .await;
+    let Some(launch_result) = joined.transpose() else {
         log::info!("the PuTTY launch to {target} was cancelled before it started");
         return;
     };

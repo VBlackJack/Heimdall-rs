@@ -2362,7 +2362,7 @@ ui-status-revocations-lines = { $count ->
         [one] No se pudo leer { $count } línea @revoked de { $path }, que no se aplica: línea { $lines }.
        *[other] No se pudieron leer { $count } líneas @revoked de { $path }, que no se aplican, entre ellas las líneas { $lines }.
     }
-ui-status-revocations-source-unreadable = { $path } existe pero no se puede leer, por lo que no se aplican las revocaciones añadidas desde la última vez que se leyó.
+ui-status-revocations-source-unreadable = { $path } existe pero no se puede leer, por lo que sus revocaciones solo se aplican tal como se leyeron la última vez, si es que llegaron a leerse.
 ui-status-revocations-not-saved = Las revocaciones de su known_hosts de OpenSSH se respetan en esta sesión, pero no se pudieron guardar: { $detail }
 ui-status-revocations-not-merged = No se pudieron aplicar las revocaciones de su known_hosts de OpenSSH, por lo que puede que no se respeten en esta sesión: { $detail }
 ui-status-revocations-policy-unusable = El archivo de reglas de confianza no se puede usar, por lo que no se establece ninguna conexión SSH hasta que se repare: { $detail }

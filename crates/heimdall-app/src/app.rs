@@ -4591,6 +4591,9 @@ impl App {
                 self.read_trusted_keys();
                 if !report.is_quiet() {
                     self.tell(Notice::Revocations(report));
+                } else if matches!(self.notice, Some((Notice::StartupStillReading, _))) {
+                    // Nothing is read any more, and there is nothing to say instead.
+                    self.notice = None;
                 }
                 Vec::new()
             }

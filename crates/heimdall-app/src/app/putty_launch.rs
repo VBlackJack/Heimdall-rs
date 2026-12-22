@@ -77,6 +77,15 @@ pub(super) struct PuttyRoute {
     state: LaunchState,
 }
 
+impl PuttyProbes {
+    /// Keeps the `state` of the direct launch of `profile`, to give it up until its program
+    /// starts. Those already started are let go: nothing gives them up any more.
+    fn follow_start(&mut self, profile: ProfileId, state: LaunchState) {
+        self.starting.retain(|(_, earlier)| !earlier.started());
+        self.starting.push((profile, state));
+    }
+}
+
 impl App {
     /// Opens `profile` in `PuTTY` when it is a shell set to; `None` when it opens in a tab.
     pub(super) fn open_ssh_external(
@@ -315,8 +324,7 @@ impl App {
             HostKeyProbe::Trusted(host_key) => {
                 let state = LaunchState::default();
                 self.putty_probes
-                    .starting
-                    .push((profile.id.clone(), state.clone()));
+                    .follow_start(profile.id.clone(), state.clone());
                 vec![Effect::LaunchPutty {
                     name: profile.name.clone(),
                     launch: Box::new(putty::plan(&profile, &self.settings, host_key)),
@@ -390,5 +398,22 @@ impl App {
             (Ok(_), Some(gateway)) => Notice::PuttyLaunchedThrough { name, gateway },
             (Err(refusal), _) => Notice::PuttyRefused(refusal),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_direct_launch_already_started_is_no_longer_followed() {
+        let mut probes = PuttyProbes::default();
+        let started = LaunchState::default();
+        probes.follow_start(ProfileId::new("a"), started.clone());
+        probes.follow_start(ProfileId::new("b"), LaunchState::default());
+        assert!(started.start());
+        probes.follow_start(ProfileId::new("c"), LaunchState::default());
+        let followed: Vec<_> = probes.starting.iter().map(|(id, _)| id.clone()).collect();
+        assert_eq!(followed, [ProfileId::new("b"), ProfileId::new("c")]);
     }
 }

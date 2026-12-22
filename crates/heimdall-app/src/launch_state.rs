@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-//! Where one external launch stands, `PuTTY` or Remote Desktop Connection: the application
-//! may give it up, and whatever starts its program claims the start just before it does.
+//! Where one external launch stands, of `PuTTY`, direct or through a gateway, or of Remote
+//! Desktop Connection through a gateway (a direct one has none): the application may give it
+//! up, and whatever starts its program claims the start just before it does.
 //! One of the two wins, so that a launch given up starts nothing, and a program already
 //! started keeps what it was given.
 
@@ -46,6 +47,12 @@ impl LaunchState {
     #[must_use]
     pub fn give_up(&self) -> bool {
         self.leave_waiting(GIVEN_UP)
+    }
+
+    /// Whether its program starts or runs.
+    #[must_use]
+    pub(crate) fn started(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == STARTED
     }
 
     fn leave_waiting(&self, to: u8) -> bool {
