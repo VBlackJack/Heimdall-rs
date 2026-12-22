@@ -23,6 +23,7 @@ mod common;
 
 use std::path::Path;
 
+use heimdall_app::files::FilesKey;
 use heimdall_app::{
     App, AppConfig, Message as AppMessage, SelectionMessage, SettingsMessage, TabId,
 };
@@ -606,4 +607,29 @@ fn a_sorted_folder_out_of_view_is_scrolled_into_view() {
         "seen whole: {shown:?} of {:?}",
         row.bounds()
     );
+}
+
+#[test]
+fn a_folder_taking_the_cursor_ends_the_keyboards_range() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path(), false);
+    core.update(AppMessage::Folder(heimdall_app::FolderMessage::New {
+        parent: String::new(),
+    }));
+    core.update(AppMessage::Folder(heimdall_app::FolderMessage::NameEdited(
+        "Staging".to_owned(),
+    )));
+    core.update(AppMessage::ConfirmDialog);
+    let mut shell = Shell::with_app(core);
+    let _ = shell.update(Message::TreeClick(ProfileId::new("a")));
+    let _ = shell.update(Message::FilesKey(FilesKey::ExtendNext));
+    let _ = shell.update(Message::App(AppMessage::NudgeFolder {
+        path: "Staging".to_owned(),
+        down: false,
+    }));
+    // Ctrl+Space acts on the row the keyboard is on, now the folder: nothing to add.
+    let _ = shell.update(Message::FilesKey(FilesKey::ToggleMark));
+    assert_eq!(shell.app().selected_folder.as_deref(), Some("Staging"));
+    assert!(shell.app().selected_profiles().is_empty());
+    assert_eq!(shell.app().selected_profile, None);
 }

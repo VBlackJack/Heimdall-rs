@@ -314,10 +314,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TabScroller<'_, Message
         viewport: &Rectangle,
     ) {
         // The wheel turned over the row scrolls it sideways, the only way it goes: its turn
-        // given to both axes, so that iced's swap of them under Shift changes nothing.
+        // given to both axes, so that iced's swap of them under Shift changes nothing. A list
+        // scrolled up and down keeps the wheel as it is.
         let sideways = match event {
             Event::Mouse(mouse::Event::WheelScrolled { delta })
-                if cursor.is_over(layout.bounds()) =>
+                if !self.down && cursor.is_over(layout.bounds()) =>
             {
                 match *delta {
                     mouse::ScrollDelta::Lines { x: 0.0, y } => {

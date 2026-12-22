@@ -671,17 +671,11 @@ fn a_sort_of_no_folder_a_failed_save_and_the_top_level_move_no_cursor() {
     });
     assert!(app.can_sort_folder(NO_FOLDER), "arranged by hand");
     app.update(Message::SelectProfile(ProfileId::new("b")));
-    let asked = app
-        .folder_reveal()
-        .map(|(path, count)| (path.to_owned(), count));
+    let asked = app.folder_reveals();
     let unmoved = |app: &App| {
         assert_eq!(app.selected_folder, None);
         assert_eq!(app.selected_profile, Some(ProfileId::new("b")));
-        assert_eq!(
-            app.folder_reveal()
-                .map(|(path, count)| (path.to_owned(), count)),
-            asked
-        );
+        assert_eq!(app.folder_reveals(), asked);
     };
     folder(
         &mut app,
@@ -700,4 +694,30 @@ fn a_sort_of_no_folder_a_failed_save_and_the_top_level_move_no_cursor() {
     );
     assert!(app.dialog.is_some(), "the save failed");
     unmoved(&app);
+}
+
+#[test]
+fn a_folder_is_asked_into_view_only_while_it_has_the_cursor() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma/two", false);
+    assert!(app.folder_reveal().is_some());
+    app.update(Message::SelectProfile(ProfileId::new("g")));
+    assert_eq!(app.folder_reveal(), None, "the cursor moved off");
+    nudge(&mut app, "Gamma/two", true);
+    folder(
+        &mut app,
+        FolderMessage::RequestDelete("Gamma/two".to_owned()),
+    );
+    app.update(Message::ConfirmDialog);
+    folder(
+        &mut app,
+        FolderMessage::New {
+            parent: "Gamma".to_owned(),
+        },
+    );
+    folder(&mut app, FolderMessage::NameEdited("two".to_owned()));
+    app.update(Message::ConfirmDialog);
+    assert!(app.folder_paths().contains(&"Gamma/two".to_owned()));
+    assert_eq!(app.folder_reveal(), None, "another folder took the path");
 }

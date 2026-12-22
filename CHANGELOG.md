@@ -153,8 +153,8 @@ work can be followed. It is not usable yet and no official release is published.
 - Session tree: the menu of its empty area offers "Sort top-level folders A to Z" where a
   folder at the top was placed by hand; sessions and deeper levels are left alone, and Undo
   puts the order back.
-- Tab strip: the buttons beside the tabs are as high as the tabs and level with them, as the
-  C#'s.
+- Tab strip: the tab list button is 32 wide and as high as the tabs, as the C#'s; the button
+  showing the sidebar takes the same size beside them, by choice.
 - Session tree: a folder sorted, or moved up or down, takes the tree's cursor and is scrolled
   into view, as the C#.
 - Appearance: 17 themes with accent colours, terminal colour schemes and font choice, high
