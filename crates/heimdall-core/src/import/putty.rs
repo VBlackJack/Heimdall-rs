@@ -226,15 +226,11 @@ pub fn parse(sessions: &[RawSession]) -> Parsed {
             );
         }
         if let Some(command) = session.text("RemoteCommand") {
-            let shown = if command.chars().count() > COMMAND_SHOWN {
-                format!(
-                    "{}...",
-                    command.chars().take(COMMAND_SHOWN).collect::<String>()
-                )
-            } else {
-                command
-            };
-            say(Level::Info, Code::RemoteCommandNotMapped, Some(shown));
+            say(
+                Level::Info,
+                Code::RemoteCommandNotMapped,
+                Some(shortened_command(command)),
+            );
         }
         let host = session.text("HostName").unwrap_or_default();
         if host.trim().is_empty() {
@@ -249,9 +245,25 @@ pub fn parse(sessions: &[RawSession]) -> Parsed {
             certificate_file: None,
             line: 0,
             proxy_jump: Vec::new(),
+            dynamic_forward: None,
+            remote_forward: None,
+            local_forwards: Vec::new(),
         });
     }
     parsed
+}
+
+/// A remote command as a diagnostic shows it: the first `COMMAND_SHOWN` characters, then
+/// `...` when it is longer.
+fn shortened_command(command: String) -> String {
+    if command.chars().count() > COMMAND_SHOWN {
+        format!(
+            "{}...",
+            command.chars().take(COMMAND_SHOWN).collect::<String>()
+        )
+    } else {
+        command
+    }
 }
 
 /// A session name as `PuTTY` stores it decoded: `%XX` is the byte it stands for.

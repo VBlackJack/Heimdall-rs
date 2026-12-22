@@ -311,6 +311,21 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         Code::CertificateFileDropped => fl!("ui-openssh-diag-certificate-dropped", value = value),
         Code::HostNameFallbackToAlias => fl!("ui-openssh-diag-fallback", value = value),
         Code::HostNameToken => fl!("ui-openssh-diag-host-token", value = value),
+        Code::RemoteForwardNotImported => {
+            fl!("ui-openssh-diag-rforward-not-imported", value = value)
+        }
+        Code::RemoteForwardExtraIgnored => fl!("ui-openssh-diag-rforward-extra", value = value),
+        Code::RemoteForwardNeedsConsent => fl!("ui-openssh-diag-rforward-consent", value = value),
+        Code::LocalForwardNotImported => {
+            fl!("ui-openssh-diag-lforward-not-imported", value = value)
+        }
+        Code::DynamicForwardNotImported => {
+            fl!("ui-openssh-diag-dforward-not-imported", value = value)
+        }
+        Code::DynamicForwardBindAddressIgnored => {
+            fl!("ui-openssh-diag-dforward-bind", value = value)
+        }
+        Code::DynamicForwardExtraIgnored => fl!("ui-openssh-diag-dforward-extra", value = value),
     };
     let warning = diagnostic.level == Level::Warning;
     // A line of an included file is told with the file it is in.
