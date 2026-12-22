@@ -959,7 +959,11 @@ fn with_the_vault_locked_the_form_says_to_unlock_it() {
     let dir = tempfile::tempdir().expect("dir");
     let mut core = app(dir.path());
     create_vault(&mut core);
-    core.update(AppMessage::LockVault);
+    // The vault closed without the lock screen, which takes every dialog: started again, the
+    // start's unlock left aside.
+    drop(core);
+    let mut core = app(dir.path());
+    core.dialog = None;
     core.update(AppMessage::EditProfile(ProfileId::new("a")));
     let shell = Shell::with_app(core);
     let mut ui = simulator(&shell);

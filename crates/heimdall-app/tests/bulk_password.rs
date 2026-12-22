@@ -545,8 +545,11 @@ async fn without_a_store_or_with_the_vault_locked_nothing_is_offered() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = self::app(dir.path(), &SystemCredentials::memory());
     create_vault(&mut app).await;
-    app.update(Message::LockVault);
-    app.update(Message::DismissDialog);
+    // The vault closed without the lock screen, which takes every dialog: started again, the
+    // start's unlock left aside.
+    drop(app);
+    let mut app = self::app(dir.path(), &SystemCredentials::memory());
+    app.dialog = None;
     open_dialog(&mut app, &["web", "db"]);
     assert!(
         !matches!(app.dialog, Some(Dialog::BulkPassword { .. })),
