@@ -6033,11 +6033,8 @@ impl App {
         if !cfg!(windows) {
             file_import::distrust(&mut report);
         }
-        // Before the scheduled connections and the certificates are read by identifier.
-        self.keep_imported_sessions_off(&mut report);
-        let host_keys = std::mem::take(&mut report.host_keys);
-        let scheduled = std::mem::take(&mut report.scheduled);
-        // Bound to the server of the profile that trusted them, as imported now.
+        // Bound to the server of the profile that trusted them, as imported now, under the
+        // identifier the C# file keys them by: taken before a session is given another.
         let rdp_targets: Vec<(String, String, u16)> = report
             .rdp
             .iter()
@@ -6049,6 +6046,10 @@ impl App {
                 )
             })
             .collect();
+        // Before the scheduled connections are read by identifier.
+        self.keep_imported_sessions_off(&mut report);
+        let host_keys = std::mem::take(&mut report.host_keys);
+        let scheduled = std::mem::take(&mut report.scheduled);
         // Saved before it is kept: a failed save leaves the list as its file is.
         if let Some(mut summary) = self.merge_import(report) {
             summary.scheduled = self.carry_scheduled(scheduled);
