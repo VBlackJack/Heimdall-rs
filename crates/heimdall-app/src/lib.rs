@@ -45,6 +45,7 @@ mod ids;
 pub mod integrated_edit;
 pub mod keyboard_layout;
 pub mod known_hosts_sync;
+pub mod launch_state;
 pub mod local_draft;
 pub mod local_driver;
 pub mod local_open;
@@ -103,6 +104,7 @@ pub mod winrm_preflight;
 pub mod x11_server;
 
 pub use app::ExternalToolMessage;
+pub use app::STARTUP_SLOW_AFTER;
 pub use app::SavedCredentials;
 pub use app::SessionLoadNotice;
 pub use app::SettingsTransferMessage;
@@ -128,12 +130,12 @@ pub use app::{
     ScriptConfirmation, SelectionMessage, SendConfirmation, SendTarget, SentCommand, SessionState,
     SessionStatus, SessionsCounts, SessionsMessage, SessionsPreview, SessionsRow, SessionsSource,
     SettingsMessage, ShareMessage, ShareStatus, SudoAction, SystemCredentials, Tab, TabFolderLabel,
-    TabGroup, TabMenuMessage, TabProfile, ToolWords, TreeFilter, TreeRow, TrustedKey, TrustedKeys,
-    TrustedKeysMessage, TunnelMessage, UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus,
-    VAULT_FILE_NAME, VaultDialog, VaultHelloCard, VaultHelloMessage, VaultHelloStatus, VaultJob,
-    VaultMode, VaultProblem, VaultStatus, VaultTicket, WHEEL_LINES, bulk_password_refusal,
-    folder_label, local_date_time, master_password_problem, open_vault, search_folded,
-    should_auto_lock,
+    TabGroup, TabGroupAttention, TabGroupHeader, TabGroupKey, TabMenuMessage, TabProfile,
+    ToolWords, TreeFilter, TreeRow, TrustedKey, TrustedKeys, TrustedKeysMessage, TunnelMessage,
+    UNLOCK_SECRET_ENTRY, UpdateMessage, UpdateStatus, VAULT_FILE_NAME, VaultDialog, VaultHelloCard,
+    VaultHelloMessage, VaultHelloStatus, VaultJob, VaultMode, VaultProblem, VaultStatus,
+    VaultTicket, WHEEL_LINES, bulk_password_refusal, folder_label, local_date_time,
+    master_password_problem, open_vault, search_folded, should_auto_lock,
 };
 pub use app::{CapturedCommand, capture_platform, clean_selection, to_command_line};
 pub use app::{CarriedCertificates, ImportedPreferences};

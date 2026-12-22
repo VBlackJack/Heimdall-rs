@@ -200,6 +200,51 @@ fn the_theme_and_accent_travel_with_an_export() {
 }
 
 #[test]
+fn the_folder_order_never_travels_with_an_export_and_an_import_keeps_this_computers() {
+    let settings = Settings {
+        folder_order: vec!["Prod".to_owned(), "Prod/Web".to_owned()],
+        compact_session_tree: true,
+        ..Settings::default()
+    };
+    let (text, _) = settings.export(None, false);
+    assert!(!text.contains("folder_order"), "{text}");
+    assert!(!text.contains("Prod/Web"), "{text}");
+    let here = Settings {
+        folder_order: vec!["Lab".to_owned()],
+        ..Settings::default()
+    };
+    let read = here.import(&text).expect("read");
+    assert!(read.settings.compact_session_tree, "the rest travels");
+    assert_eq!(
+        read.settings.folder_order,
+        ["Lab"],
+        "this computer's order stays"
+    );
+    assert!(
+        read.changes
+            .iter()
+            .all(|change| !change.key.contains("folder_order")),
+        "{:?}",
+        read.changes
+    );
+}
+
+#[test]
+fn the_folder_order_is_kept_in_its_own_section_of_the_settings_file() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(SETTINGS_FILE_NAME);
+    let mut settings = Settings::load(&path).expect("defaults");
+    settings.folder_order = vec!["Prod".to_owned(), "prod/Web".to_owned()];
+    settings.save(&path).expect("save");
+    let text = std::fs::read_to_string(&path).expect("text");
+    assert!(text.contains("[session_tree]"), "{text}");
+    assert_eq!(
+        Settings::load(&path).expect("load").folder_order,
+        ["Prod", "prod/Web"]
+    );
+}
+
+#[test]
 fn a_newer_or_broken_file_is_refused_not_guessed() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join(SETTINGS_FILE_NAME);
@@ -1045,6 +1090,44 @@ prevent_sleep = true
     settings.group_tabs_by_folder = true;
     settings.save(&path).expect("save");
     assert!(Settings::load(&path).expect("load").group_tabs_by_folder);
+}
+
+#[test]
+fn the_tree_and_tab_choices_default_to_off_and_empty_and_are_kept_across_a_save() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(SETTINGS_FILE_NAME);
+    let mut settings = Settings::load(&path).expect("defaults");
+    assert!(!settings.compact_session_tree, "as the C# default");
+    assert!(
+        !settings.activate_open_session_on_tree_click,
+        "as the C# default"
+    );
+    assert!(!settings.session_tab_groups_on_own_row, "as the C# default");
+    assert!(settings.folder_order.is_empty(), "as the C# default");
+    let older = written(
+        dir.path(),
+        "version = 1
+[general]
+prevent_sleep = true
+",
+    );
+    assert!(
+        !older.compact_session_tree,
+        "a file written before the choice"
+    );
+    assert!(!older.activate_open_session_on_tree_click);
+    assert!(!older.session_tab_groups_on_own_row);
+    assert!(older.folder_order.is_empty());
+    settings.compact_session_tree = true;
+    settings.activate_open_session_on_tree_click = true;
+    settings.session_tab_groups_on_own_row = true;
+    settings.folder_order = vec!["Prod".to_owned(), "prod/Web".to_owned()];
+    settings.save(&path).expect("save");
+    let back = Settings::load(&path).expect("load");
+    assert!(back.compact_session_tree);
+    assert!(back.activate_open_session_on_tree_click);
+    assert!(back.session_tab_groups_on_own_row);
+    assert_eq!(back.folder_order, ["Prod", "prod/Web"]);
 }
 
 #[test]
@@ -2025,6 +2108,11 @@ fn reset_all_puts_every_preference_back_and_keeps_what_the_csharp_keeps() {
         // Kept: the C# reset leaves the properties panel as it is.
         show_properties_panel: true,
         group_tabs_by_folder: true,
+        session_tab_groups_on_own_row: true,
+        folder_order: vec!["Prod".to_owned()],
+        // Kept: saved on their own path, as the gateway badge is.
+        compact_session_tree: true,
+        activate_open_session_on_tree_click: true,
         // Reset: preferences of every tab.
         color_scheme: ColorScheme::Nord,
         session_logging: true,
@@ -2064,6 +2152,10 @@ fn reset_all_puts_every_preference_back_and_keeps_what_the_csharp_keeps() {
         show_gateway_badge: before.show_gateway_badge,
         show_properties_panel: before.show_properties_panel,
         group_tabs_by_folder: before.group_tabs_by_folder,
+        session_tab_groups_on_own_row: before.session_tab_groups_on_own_row,
+        folder_order: before.folder_order.clone(),
+        compact_session_tree: before.compact_session_tree,
+        activate_open_session_on_tree_click: before.activate_open_session_on_tree_click,
         ..Settings::default()
     };
     assert_eq!(settings, kept);

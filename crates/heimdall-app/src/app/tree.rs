@@ -456,9 +456,7 @@ impl App {
                 Vec::new()
             }
             Message::SelectFolder(path) => {
-                self.select_only(None);
-                self.selected_profile = None;
-                self.selected_folder = Some(path);
+                self.select_folder(path);
                 Vec::new()
             }
             Message::ToggleFolder(path) => {

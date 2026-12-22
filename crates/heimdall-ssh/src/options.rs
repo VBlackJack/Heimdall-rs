@@ -18,6 +18,7 @@
 
 use crate::run_trust::RunTrust;
 use crate::secret::Secret;
+use crate::startup_gate::StartupGate;
 use crate::x11::X11Display;
 use heimdall_core::profile::ProfileId;
 use heimdall_core::settings::AgentPreference;
@@ -119,6 +120,10 @@ pub struct ConnectOptions {
     pub proxy_passwords: HashMap<ProfileId, Secret>,
     /// Time allowed to an outbound proxy for its handshake, once connected to it.
     pub proxy_handshake_timeout: Duration,
+    /// Closed while the startup merge of the user's revocations runs: every dial waits for it
+    /// to open first. Open unless the application closed it.
+    pub startup_gate: StartupGate,
+
     /// The SSH agent key each profile or gateway is limited to, as its OpenSSH SHA-256
     /// fingerprint (`SHA256:...`, the form `ssh-add -l` prints). A hop with an entry offers
     /// that key alone from the agents, and fails when no agent holds it; a hop with none offers
@@ -147,6 +152,7 @@ impl ConnectOptions {
             x11: None,
             proxy_passwords: HashMap::new(),
             proxy_handshake_timeout: heimdall_net::proxy::DEFAULT_HANDSHAKE_TIMEOUT,
+            startup_gate: StartupGate::default(),
             agent_keys: HashMap::new(),
         }
     }

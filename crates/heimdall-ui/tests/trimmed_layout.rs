@@ -34,7 +34,10 @@ use heimdall_core::store::ProfileStore;
 use heimdall_ssh::{AgentSource, SessionClosed, TerminalSize};
 use heimdall_term::GridSize;
 use heimdall_ui::press_tooltip::hide_on_press;
-use heimdall_ui::shell::{Message, Shell, tab_id, tab_strip_id, tree_scroll_id};
+use heimdall_ui::shell::{
+    Message, Shell, TreeShortcut, sidebar_toggle_id, tab_id, tab_list_id, tab_strip_id,
+    tree_scroll_id,
+};
 use heimdall_ui::split_view;
 use heimdall_ui::terminal_view::FONTS;
 use iced::mouse::{self, Button, ScrollDelta};
@@ -52,6 +55,19 @@ const LONG_NAME: &str =
 
 /// Narrower than "Connected" is drawn whole at the caption's size: an ellipsis alone.
 const STATE_LEAST_WIDTH: f32 = 30.0;
+
+/// Width of the buttons on the strip's line: the C# `SessionTabListButtonWidth`, taken by the
+/// button showing the sidebar too.
+const STRIP_BUTTON_WIDTH: f32 = 32.0;
+
+/// Height of a session tab, as the C# `SessionTabHeight`.
+const SESSION_TAB_HEIGHT: f32 = 37.0;
+
+/// Sessions enough to push the last ones under the tree's foot at [`WINDOW`]'s height.
+const ROWS_PAST_THE_FOOT: usize = 40;
+
+/// Lines of one turn of the wheel down.
+const WHEEL_LINES_DOWN: f32 = -2.0;
 
 /// Tabs opened at once: more than the strip shows side by side at [`WINDOW`]'s width.
 const MANY_TABS: usize = 16;
@@ -395,5 +411,73 @@ fn a_tooltip_is_put_away_by_a_press_and_comes_back_once_the_pointer_returns() {
     assert!(
         !frame(&mut ui, "plain.png"),
         "back once the pointer left and came back"
+    );
+}
+
+#[test]
+fn the_buttons_of_the_tab_strip_are_as_high_as_the_tabs_and_level_with_them() {
+    let dir = tempfile::tempdir().expect("dir");
+    let ids: Vec<String> = (0..MANY_TABS).map(|index| format!("s{index:02}")).collect();
+    let mut core = app(
+        dir.path(),
+        ids.iter()
+            .map(|id| profile(id, &format!("server {id} of the lab")))
+            .collect(),
+    );
+    let tabs: Vec<TabId> = ids.iter().map(|id| open(&mut core, id).0).collect();
+    let mut shell = Shell::with_app(core);
+    let _ = shell.update(Message::TreeShortcut(TreeShortcut::ToggleSidebar));
+    let _ = shell.update(Message::TabOverflow(true));
+    let mut ui = simulator(&shell);
+    let tab = ui
+        .find(tab_id(tabs[MANY_TABS - 1]))
+        .expect("a tab")
+        .bounds();
+    assert!((tab.height - SESSION_TAB_HEIGHT).abs() < 0.5, "{tab:?}");
+    for id in [tab_list_id(), sidebar_toggle_id()] {
+        let button = ui.find(id).expect("a button of the strip").bounds();
+        assert!(
+            (button.width - STRIP_BUTTON_WIDTH).abs() < 0.5
+                && (button.height - tab.height).abs() < 0.5
+                && (button.y - tab.y).abs() < 0.5,
+            "32 wide, level with the tabs: {button:?} {tab:?}"
+        );
+    }
+}
+
+#[test]
+fn the_wheel_over_a_wide_tree_scrolls_it_down_and_never_sideways() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut profiles: Vec<SshProfile> = (0..ROWS_PAST_THE_FOOT)
+        .map(|index| profile(&format!("r{index:02}"), &format!("row {index:02}")))
+        .collect();
+    profiles.push(profile("long", LONG_NAME));
+    let shell = Shell::with_app(app(dir.path(), profiles));
+    let mut ui = simulator(&shell);
+    let area = ui.find(tree_scroll_id()).expect("the tree").bounds();
+    let before = ui
+        .find("row 08")
+        .expect("a row")
+        .visible_bounds()
+        .expect("in view");
+    ui.point_at(area.center());
+    ui.simulate([iced::Event::Mouse(mouse::Event::WheelScrolled {
+        delta: ScrollDelta::Lines {
+            x: 0.0,
+            y: WHEEL_LINES_DOWN,
+        },
+    })]);
+    let after = ui
+        .find("row 08")
+        .expect("a row")
+        .visible_bounds()
+        .expect("still in view");
+    assert!(
+        after.y < before.y - 1.0,
+        "scrolled down: {before:?} {after:?}"
+    );
+    assert!(
+        (after.x - before.x).abs() < 0.5 && (after.width - before.width).abs() < 0.5,
+        "not sideways: {before:?} {after:?}"
     );
 }

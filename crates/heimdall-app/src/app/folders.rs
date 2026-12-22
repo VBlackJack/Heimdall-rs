@@ -19,7 +19,7 @@
 //! no folder under "(No Folder)", last. A search shows the matching profiles, every folder
 //! on the way open.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use heimdall_core::folder;
 
@@ -130,7 +130,10 @@ impl App {
             searching.then_some(&all),
             "",
             0,
-            &self.closed_folders,
+            (
+                &self.closed_folders,
+                &Ranks::of(&self.settings.folder_order),
+            ),
             &mut rows,
         );
         if !loose.is_empty() {
@@ -246,23 +249,35 @@ impl Tally {
 
 /// The rows under `node`, at `depth`, its path `path`; `all`, while searching, how many the
 /// same folder holds, found or not.
+///
+/// `closed` are the folders folded and `order` the order given to the folders by hand: the
+/// folders listed come first, in the list's order, the others follow alphabetically.
 fn walk(
     node: &Node,
     all: Option<&Tally>,
     path: &str,
     depth: usize,
-    closed: &HashSet<String>,
+    (closed, ranks): (&HashSet<String>, &Ranks),
     rows: &mut Vec<TreeRow>,
 ) {
     let searching = all.is_some();
-    for (key, child) in &node.folders {
+    let mut children: Vec<(&(String, String), &Node, String)> = node
+        .folders
+        .iter()
+        .map(|(key, child)| {
+            let child_path = if path.is_empty() {
+                key.1.clone()
+            } else {
+                format!("{path}/{}", key.1)
+            };
+            (key, child, child_path)
+        })
+        .collect();
+    // A stable sort: the folders not listed keep the alphabetical order the map gives.
+    children.sort_by_key(|(_, _, child_path)| ranks.of_path(child_path));
+    for (key, child, child_path) in children {
         let name = &key.1;
         let all_child = all.and_then(|all| all.folders.get(key));
-        let child_path = if path.is_empty() {
-            name.clone()
-        } else {
-            format!("{path}/{name}")
-        };
         let open = searching || !closed.contains(&child_path);
         rows.push(TreeRow::Folder {
             path: child_path.clone(),
@@ -273,7 +288,14 @@ fn walk(
             total: all_child.map(|tally| tally.under),
         });
         if open {
-            walk(child, all_child, &child_path, depth + 1, closed, rows);
+            walk(
+                child,
+                all_child,
+                &child_path,
+                depth + 1,
+                (closed, ranks),
+                rows,
+            );
         }
     }
     let mut profiles = node.profiles.clone();
@@ -301,4 +323,242 @@ pub(super) fn sort_in_order(profiles: &mut [ProfileSummary]) {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             .then_with(|| a.name.cmp(&b.name))
     });
+}
+
+/// Where each folder stands in the order given to the folders by hand: its place in the
+/// list, [`usize::MAX`] for a folder the list does not hold, which follows every listed one.
+/// Paths are compared as written, so "Prod" and "prod" are two folders, as the tree draws
+/// two rows. Built once for a whole sort, not once per comparison.
+#[derive(Debug, Default)]
+pub(super) struct Ranks(HashMap<String, usize>);
+
+impl Ranks {
+    /// The ranks `order` gives; a path listed twice keeps its first place.
+    pub(super) fn of(order: &[String]) -> Self {
+        let mut ranks = HashMap::new();
+        for (at, entry) in order.iter().enumerate() {
+            ranks.entry(folder::normal(entry)).or_insert(at);
+        }
+        Self(ranks)
+    }
+
+    /// The rank of folder `path`.
+    pub(super) fn of_path(&self, path: &str) -> usize {
+        self.0.get(path).copied().unwrap_or(usize::MAX)
+    }
+}
+
+/// How two sibling folders compare in the tree: by their rank, then by name whatever the
+/// case.
+fn sibling_cmp(ranks: &Ranks, a: &str, b: &str) -> std::cmp::Ordering {
+    let key = |path: &str| {
+        let name = folder::name(path);
+        (name.to_lowercase(), name)
+    };
+    ranks
+        .of_path(a)
+        .cmp(&ranks.of_path(b))
+        .then_with(|| key(a).cmp(&key(b)))
+}
+
+/// The order given to the folders once `path` moves one place among `siblings`, which are
+/// every sibling of it, itself included, in the order the tree shows them: the first move
+/// in a group lists all of them, so the step is relative to what is on screen whatever the
+/// list held. Entries naming no folder in `existing` leave the list. `None` at either edge.
+#[must_use]
+pub(super) fn nudged_order(
+    stored: &[String],
+    (siblings, existing): (&[String], &[String]),
+    path: &str,
+    down: bool,
+) -> Option<Vec<String>> {
+    let at = siblings.iter().position(|sibling| sibling == path)?;
+    let to = if down { at + 1 } else { at.checked_sub(1)? };
+    if to >= siblings.len() {
+        return None;
+    }
+    let mut reordered = siblings.to_vec();
+    reordered.swap(at, to);
+    let mut result: Vec<String> = Vec::new();
+    for entry in stored.iter().map(|entry| folder::normal(entry)) {
+        if !entry.is_empty()
+            && !siblings.contains(&entry)
+            && existing.contains(&entry)
+            && !result.contains(&entry)
+        {
+            result.push(entry);
+        }
+    }
+    result.extend(reordered);
+    Some(result)
+}
+
+/// The order given to the folders once folder `path` is at `to`, as a rename or a move
+/// leaves it: the entries of the folder and of those it holds follow it; a folder that
+/// changes parent loses its own place, as it is no longer among the same siblings.
+#[must_use]
+pub(super) fn relabeled_order(stored: &[String], path: &str, to: &str) -> Vec<String> {
+    let path = folder::normal(path);
+    let same_parent = folder::parent(&path) == folder::parent(to);
+    stored
+        .iter()
+        .filter(|entry| same_parent || folder::normal(entry) != path)
+        .map(|entry| {
+            if folder::is_within(entry, &path) {
+                folder::relabel(entry, &path, to)
+            } else {
+                entry.clone()
+            }
+        })
+        .collect()
+}
+
+/// The order given to the folders without folder `path` and those it held.
+#[must_use]
+pub(super) fn order_without(stored: &[String], path: &str) -> Vec<String> {
+    stored
+        .iter()
+        .filter(|entry| !folder::is_within(entry, path))
+        .cloned()
+        .collect()
+}
+
+/// Whether the order names a folder that exists directly under `parent`, empty for the top
+/// level: an entry left behind by a folder gone names nothing to clear.
+#[must_use]
+pub(super) fn has_child_entry(stored: &[String], parent: &str, existing: &[String]) -> bool {
+    stored.iter().any(|entry| {
+        let entry = folder::normal(entry);
+        folder::parent(&entry) == folder::normal(parent) && existing.contains(&entry)
+    })
+}
+
+/// The entries directly under `parent`, in list order.
+#[must_use]
+pub(super) fn child_entries(stored: &[String], parent: &str) -> Vec<String> {
+    stored
+        .iter()
+        .filter(|entry| folder::parent(entry) == folder::normal(parent))
+        .cloned()
+        .collect()
+}
+
+/// The order with `entries` appended, those already listed skipped.
+#[must_use]
+pub(super) fn entries_appended(stored: &[String], entries: &[String]) -> Vec<String> {
+    let mut result = stored.to_vec();
+    for entry in entries {
+        if !result
+            .iter()
+            .any(|listed| folder::normal(listed) == folder::normal(entry))
+        {
+            result.push(entry.clone());
+        }
+    }
+    result
+}
+
+/// The entry that follows `path` among the entries of its parent, in list order; `None` when
+/// `path` is not listed, or is the last: the place to put it back before.
+#[must_use]
+pub(super) fn next_entry(stored: &[String], path: &str) -> Option<String> {
+    let siblings = child_entries(stored, &folder::parent(path));
+    let at = siblings
+        .iter()
+        .position(|entry| folder::normal(entry) == path)?;
+    siblings.get(at + 1).cloned()
+}
+
+/// The order with the entry of `path`, which a move dropped, put back just before `next`, the
+/// entry that followed it, or after the last entry of its parent when that one is gone. A
+/// level with no entry left stays unranked when a `next` was recorded: a lone entry would
+/// rank the folder above siblings that are alphabetical now. An entry already listed stays.
+#[must_use]
+pub(super) fn entry_restored(stored: &[String], path: &str, next: Option<&str>) -> Vec<String> {
+    let mut result = stored.to_vec();
+    if result.iter().any(|entry| folder::normal(entry) == path) {
+        return result;
+    }
+    if let Some(at) = next.and_then(|next| {
+        result
+            .iter()
+            .position(|entry| folder::normal(entry) == next)
+    }) {
+        result.insert(at, path.to_owned());
+        return result;
+    }
+    let parent = folder::parent(path);
+    match result
+        .iter()
+        .rposition(|entry| folder::parent(entry) == parent)
+    {
+        Some(last) => result.insert(last + 1, path.to_owned()),
+        None if next.is_none() => result.push(path.to_owned()),
+        None => {}
+    }
+    result
+}
+
+/// The order given to the folders without the entries directly under `parent`.
+#[must_use]
+pub(super) fn order_without_children(stored: &[String], parent: &str) -> Vec<String> {
+    stored
+        .iter()
+        .filter(|entry| folder::parent(entry) != folder::normal(parent))
+        .cloned()
+        .collect()
+}
+
+impl App {
+    /// The folders beside `path`, itself included, in the order the tree shows them: those
+    /// of the store, searched or filtered for nothing.
+    #[must_use]
+    pub(super) fn sibling_folders(&self, path: &str) -> Vec<String> {
+        let parent = folder::parent(path);
+        let ranks = Ranks::of(&self.settings.folder_order);
+        let mut siblings: Vec<String> = self
+            .store
+            .folder_paths()
+            .into_iter()
+            .filter(|other| folder::parent(other) == parent)
+            .collect();
+        siblings.sort_by(|a, b| sibling_cmp(&ranks, a, b));
+        siblings
+    }
+
+    /// Whether folder `path` can move one place up, or `down`, among its siblings, as the C#
+    /// `CanNudgeFolder`: not at that edge, and not "(No Folder)", which is no folder.
+    #[must_use]
+    pub fn can_nudge_folder(&self, path: &str, down: bool) -> bool {
+        if path == NO_FOLDER {
+            return false;
+        }
+        let path = folder::normal(path);
+        let siblings = self.sibling_folders(&path);
+        siblings
+            .iter()
+            .position(|sibling| *sibling == path)
+            .is_some_and(|at| {
+                if down {
+                    at + 1 < siblings.len()
+                } else {
+                    at > 0
+                }
+            })
+    }
+
+    /// Keeps `order` as the order given to the folders, saved at once; a settings file that
+    /// cannot be written is said and the order stays as it was.
+    pub(super) fn keep_folder_order(&mut self, order: Vec<String>) -> bool {
+        if order == self.settings.folder_order {
+            return true;
+        }
+        let before = std::mem::replace(&mut self.settings.folder_order, order);
+        if let Err(error) = self.settings.save(&self.settings_file) {
+            self.settings.folder_order = before;
+            self.dialog = Some(super::Dialog::save_failed(&error));
+            return false;
+        }
+        true
+    }
 }
