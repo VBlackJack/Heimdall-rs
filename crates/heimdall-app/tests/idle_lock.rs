@@ -539,3 +539,38 @@ async fn a_try_answered_under_the_quit_question_unlocks() {
     assert!(!app.is_locked(), "{:?}", app.dialog);
     assert!(app.dialog.is_none(), "{:?}", app.dialog);
 }
+
+#[tokio::test]
+async fn a_dialog_raised_late_leaves_the_unlock_asked_at_start() {
+    let dir = tempfile::tempdir().expect("dir");
+    drop(unlocked(dir.path()).await);
+    let mut app = app(dir.path());
+    let shown = app.dialog.clone();
+    assert!(
+        matches!(&shown, Some(Dialog::Vault(dialog)) if dialog.mode == VaultMode::Unlock),
+        "{shown:?}"
+    );
+
+    export_failed(&mut app);
+    assert_eq!(app.dialog, shown, "the unlock as it was");
+    assert!(!app.is_locked(), "not the lock screen");
+
+    submit(&mut app, MASTER, false).await;
+    assert!(
+        matches!(app.dialog, Some(Dialog::ExportFailed { .. })),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[tokio::test]
+async fn the_unlock_at_start_still_quits_after_a_late_dialog() {
+    let dir = tempfile::tempdir().expect("dir");
+    drop(unlocked(dir.path()).await);
+    let mut app = app(dir.path());
+
+    export_failed(&mut app);
+    let effects = app.update(Message::DismissDialog);
+    assert!(matches!(effects.as_slice(), [Effect::Exit]), "{effects:?}");
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+}

@@ -136,4 +136,9 @@ work can be followed. It is not usable yet and no official release is published.
   canvas (#451, #452, by design: no embedded web engine); projects (#498); the C#'s timing
   settings (#499); screen reader support (iced has no AccessKit integration yet).
 
+### Fixed
+
+- A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
+  master password asked at start: it is shown after the unlock.
+
 [Unreleased]: https://github.com/VBlackJack/Heimdall-rs/commits/master

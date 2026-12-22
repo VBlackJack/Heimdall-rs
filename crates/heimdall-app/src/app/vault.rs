@@ -491,13 +491,14 @@ pub(super) struct VaultState {
     lock: LockState,
 }
 
-/// The workspace locked: a state of its own, which no dialog raised over the lock screen
-/// ends, only an unlock there.
+/// The master password asked, on the lock screen or at start: a state of its own, which no
+/// dialog raised over it ends.
 #[derive(Default)]
 struct LockState {
-    /// The lock screen as it was last shown, to be put back; `Some` while locked.
+    /// The lock screen, or the start's unlock, as it was last shown, to be put back; `Some`
+    /// while the workspace is locked or the start waits for the master password.
     screen: Option<VaultDialog>,
-    /// The last dialog raised while locked, shown once unlocked.
+    /// The last dialog raised meanwhile, shown once unlocked.
     held: Option<Dialog>,
 }
 
@@ -542,7 +543,7 @@ impl VaultState {
         self.open = Some(vault);
     }
 
-    /// Ends the lock: the vault was opened at the lock screen.
+    /// Ends the wait for the master password: the vault is open.
     pub(super) fn end_lock(&mut self) {
         self.lock.screen = None;
     }
@@ -1253,10 +1254,10 @@ impl App {
         match done {
             Ok(()) => {
                 self.dialog = None;
+                self.vault.end_lock();
                 match mode {
                     VaultMode::Unlock => self.vault_opened_with_master_password(),
                     VaultMode::Locked => {
-                        self.vault.end_lock();
                         self.vault_opened_with_master_password();
                         return self.resume_reconnects();
                     }
@@ -1391,41 +1392,44 @@ impl App {
     /// Whether the workspace is locked: the vault closed behind the lock screen.
     #[must_use]
     pub fn is_locked(&self) -> bool {
-        self.vault.lock.screen.is_some()
+        matches!(&self.vault.lock.screen, Some(screen) if screen.mode == VaultMode::Locked)
     }
 
-    /// Whether the dialog shown is the lock screen.
-    fn shows_lock_screen(&self) -> bool {
-        matches!(&self.dialog, Some(Dialog::Vault(dialog)) if dialog.mode == VaultMode::Locked)
-    }
-
-    /// Before `message` is applied while locked: notes the lock screen as it is, to put it
-    /// back as it was. The answer to a try under way goes to the lock screen: it takes the
-    /// place of a question about quitting asked over it meanwhile.
+    /// Before `message` is applied: notes the lock screen, or the start's unlock, as it is,
+    /// to put it back as it was. The answer to a try under way goes to it: it takes the place
+    /// of a question about quitting asked over it meanwhile.
     pub(super) fn note_lock_screen(&mut self, message: &Message) {
-        let Some(screen) = self.vault.lock.screen.as_mut() else {
-            return;
-        };
+        let lock = &mut self.vault.lock;
         match &self.dialog {
-            Some(Dialog::Vault(shown)) if shown.mode == VaultMode::Locked => {
-                screen.clone_from(shown);
-            }
-            Some(Dialog::ConfirmExit { .. })
-                if matches!(
-                    message,
-                    Message::VaultOpened(..) | Message::VaultHello(VaultHelloMessage::Unlocked(_))
-                ) =>
+            Some(Dialog::Vault(shown))
+                if matches!(shown.mode, VaultMode::Unlock | VaultMode::Locked) =>
             {
-                self.dialog = Some(Dialog::Vault(screen.clone()));
+                lock.screen = Some(shown.clone());
             }
-            _ => {}
+            Some(Dialog::ConfirmExit { .. }) => {
+                if let Some(screen) = &lock.screen
+                    && matches!(
+                        message,
+                        Message::VaultOpened(..)
+                            | Message::VaultHello(VaultHelloMessage::Unlocked(_))
+                    )
+                {
+                    self.dialog = Some(Dialog::Vault(screen.clone()));
+                }
+            }
+            // The start's unlock lasts as long as it is the dialog shown; the lock does not.
+            _ => {
+                if matches!(&lock.screen, Some(screen) if screen.mode == VaultMode::Unlock) {
+                    lock.screen = None;
+                }
+            }
         }
     }
 
-    /// After a message is applied. While locked, only the lock screen, or a question about
-    /// quitting, which names nothing, is shown: any other dialog is kept aside, neither
-    /// drawn nor answered, and the lock screen goes back. Unlocked, what was kept aside is
-    /// shown once no other dialog is.
+    /// After a message is applied. While the master password is awaited, only its dialog, or
+    /// a question about quitting, which names nothing, is shown: any other dialog is kept
+    /// aside, neither drawn nor answered, and the password's goes back. Once unlocked, what
+    /// was kept aside is shown once no other dialog is.
     pub(super) fn keep_lock_screen(&mut self) {
         let Some(screen) = &self.vault.lock.screen else {
             if self.dialog.is_none() {
@@ -1433,7 +1437,12 @@ impl App {
             }
             return;
         };
-        if self.shows_lock_screen() || matches!(self.dialog, Some(Dialog::ConfirmExit { .. })) {
+        let kept = match &self.dialog {
+            Some(Dialog::Vault(shown)) => shown.mode == screen.mode,
+            Some(Dialog::ConfirmExit { .. }) => true,
+            _ => false,
+        };
+        if kept {
             return;
         }
         let screen = Dialog::Vault(screen.clone());
@@ -1456,6 +1465,8 @@ impl App {
             VaultMode::Unlock => {
                 log::info!("Vault unlock gate not satisfied; exiting.");
                 self.dialog = None;
+                // Nothing kept aside is shown on the way out.
+                self.vault.lock = LockState::default();
                 Some(vec![Effect::Exit])
             }
             VaultMode::Create | VaultMode::Change | VaultMode::Disable => {
