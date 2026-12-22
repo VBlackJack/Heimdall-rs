@@ -268,7 +268,8 @@ fn the_gateway_buttons_and_quick_connect_are_not_cut_in_the_smallest_window() {
     let mut shell = shell(dir.path());
     let _ = shell.update(Message::ShowSettings);
     let _ = shell.update(Message::SettingsSection(SettingsSection::Gateways));
-    let long = "relay.lab.example-".repeat(8);
+    // One word, broken nowhere unless by glyph, whatever the words before it.
+    let long = "relay".repeat(30);
     let folder = tempfile::tempdir().expect("dir");
     let orphan = orphan_shell(folder.path(), &long);
     for language in [Language::French, Language::English, Language::Spanish] {
