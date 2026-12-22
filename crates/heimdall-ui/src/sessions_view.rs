@@ -54,8 +54,9 @@ const DIAGNOSTICS_HEIGHT: f32 = 130.0;
 const TICK_WIDTH: f32 = 50.0;
 
 /// Shares of the room left by the ticks: alias, host, port, user, key, gateway chain and
-/// status, in the proportions of the C# columns' widths.
-const COLUMNS: [u16; 7] = [130, 160, 55, 100, 130, 250, 85];
+/// status, in the proportions of the C# columns' widths, but for a port a little wider, taken
+/// from the chain, so that "Puerto" is whole in the smallest window.
+const COLUMNS: [u16; 7] = [130, 160, 60, 100, 130, 245, 85];
 
 /// Room after a column's text, keeping it clear of the next one. The last column has none:
 /// nothing follows it.
