@@ -122,8 +122,8 @@ fn button_words(language: Language) -> [&'static str; 5] {
     }
 }
 
-/// The fingerprint of a certificate is one long word: broken inside its cell, in the smallest
-/// window the application takes too.
+/// The fingerprint of a certificate is one long word: broken inside its cell, also in a window
+/// far narrower than the main window's smallest, where its cell no longer holds it.
 fn check_fingerprint(shell: &mut Shell, language: Language) {
     let _ = shell.update(Message::SettingsSection(SettingsSection::RdpCertificates));
     let natural = common::all_bounds(&mut simulator(shell, WIDE_WINDOW), PIN_SHOWN)[0].width;
