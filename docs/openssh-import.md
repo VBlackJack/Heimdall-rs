@@ -60,6 +60,10 @@ As OpenSSH splits them:
 A quote left open is reported as **Line not read, a quote is not closed**. For a `Host` line,
 its whole block is then skipped. A byte order mark at the start of a file is ignored.
 
+A line whose keyword holds a quote, such as `Ho"st"`, or starts with `=`, is not read: it is
+listed as **Unknown directive ignored**, and the lines after it are skipped up to the next
+`Host` or `Match`.
+
 ### `Include`
 
 `Include` is followed when it stands **before the first `Host` or `Match` line** of a file.
@@ -74,7 +78,7 @@ Inside a block it is not followed, and the diagnostics say so.
 | On Linux, a file another user owns, or that others can write | As OpenSSH refuses it. |
 | A file that cannot be read, or that is not a file | What it holds is unknown. |
 | `~user/`, another user's home folder | It is not looked for. |
-| More than 4 levels, 32 files, or 2 MiB in total | A limit. |
+| More than 4 levels, 32 files or patterns (a pattern that matches nothing counts), or 2 MiB in total | A limit. |
 
 - A relative path starts from the folder of the file you chose.
 - A `*` or `?` works in the file name only, not in a folder name.
@@ -87,10 +91,10 @@ Inside a block it is not followed, and the diagnostics say so.
 
 | Option | What happens |
 |---|---|
-| `HostName` | Kept. `%h` (the name) and `%%` are replaced. Any other `%` token: **the host is left out**, and said. A value longer than 255 bytes once replaced also leaves the host out, with the same message. Without `HostName`, the name is the address, and said. |
+| `HostName` | Kept. `%h` (the name) and `%%` are replaced. Any other `%` token: **the host is left out**, and said. A value longer than 255 bytes once replaced also leaves the host out: "HostName is too long once expanded". Without `HostName`, the name is the address, and said. |
 | `Port` | Kept. A value that is not 1 to 65535 becomes 22, and said. |
 | `User` | Kept. |
-| `IdentityFile` | The first one is kept. A leading `~` becomes your home folder, and said. Other tokens such as `%d` or `%u` are kept as written, and said: check the imported path. `IdentityFile none` gives no key, and no later line gives one. |
+| `IdentityFile` | The first one is kept. A leading `~` becomes your home folder, and said. Other tokens such as `%d` or `%u` are kept as written, and said: check the imported path. `IdentityFile none` gives no key, but a later `IdentityFile` does. |
 | `CertificateFile` | Kept for a host when it is an absolute path without `%` tokens (`%%` excepted). Otherwise dropped, and said. Not imported for a jump host (see below). |
 | `ProxyJump` | Becomes a chain of SSH gateways (see below). |
 | `ProxyCommand` | Not imported, and said. |
@@ -126,11 +130,12 @@ stand in brackets (`[fe80::1]:22`).
 - A chain holds up to **five** gateways.
 - An existing gateway is reused when the host, port, account and previous gateway are the
   same. The preview says **reusing existing gateway**. Its own settings stay as they are.
+  When several fit, the one with the same key file is taken first.
 - Two gateways made by one import are one only when they also have the same key file.
 - `ProxyJump` and `ProxyCommand` share one setting: the first of the two read settles the
   route, `none` included. After `ProxyJump none` or `ProxyCommand none`, the other one is
-  not used and the host connects directly. In quotes, `"none"` is not `none`: the route is
-  not imported.
+  not used and the host connects directly. `none` in quotes, or followed by a
+  comment, is not `none`: the route is not imported.
 
 ## Hosts left unticked for their route
 
@@ -156,26 +161,30 @@ happens for the host, or for its first jump host, with:
 
 ### A route may be missing
 
-The row shows **A route may be missing: would connect directly**. The host has no route of
-its own, and lines that are not imported may give it one:
+The row shows **A route may be missing: would connect directly**. Lines that are not
+imported may give the host a route:
 
 - a `Match` block that holds a `ProxyJump`, a `ProxyCommand` or an `Include`. With only
   `host` or `originalhost` criteria, it concerns the hosts it names; otherwise any host;
-- an `Include` inside a `Host` block: the hosts of that block;
+- an `Include` inside a `Host` or `Match` block: any host;
 - an `Include` that is refused, or has a quote left open: any host. This covers a file that
   cannot be read and `~user/`;
 - a `Host` line that cannot be read, when its block holds a `ProxyJump`, a `ProxyCommand`,
   a `HostName` or an `Include`: any host;
+- a line whose keyword is not read (see above): any host;
 - names that `ssh` reads a second time, when the file holds a route anywhere: any host. That
   is `CanonicalizeHostname` set to anything but `no`, `Match final` or `Match canonical`, or
   a `HostName` in a `Match` block.
 
-A `ProxyJump` or `ProxyCommand` written for the host before those lines, `none` included,
-settles the question.
+Where those lines stand in the file does not matter, and `ProxyJump none` or
+`ProxyCommand none` on the host does not clear the mark.
 
-**What to do:** look at those lines. If the host is reached directly, tick it. If it goes
-through another host, move the `ProxyJump` into a `Host` block and import again, or tick the
-host and add a gateway to the profile.
+A host that has its own gateways is marked too when such lines name its **first** jump host.
+The row then shows this text instead of the gateway chain.
+
+**What to do:** look at those lines. If the host is reached as the file says, tick it: it is
+imported with the gateways it has. If it goes through another host, move the `ProxyJump`
+into a `Host` block and import again, or tick the host and set its gateway in the profile.
 
 If a jump host has a `HostName` with a token Heimdall cannot replace, or longer than 255
 bytes, the host behind it is

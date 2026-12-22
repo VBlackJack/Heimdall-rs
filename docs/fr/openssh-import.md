@@ -65,6 +65,10 @@ Un guillemet laissé ouvert est signalé : **Ligne non lue, un guillemet n'est p
 Pour une ligne `Host`, tout son bloc est alors sauté. Une marque d'ordre des octets au début
 d'un fichier est ignorée.
 
+Une ligne dont le mot-clé contient un guillemet, comme `Ho"st"`, ou commence par `=`, n'est
+pas lue : elle est listée comme **Directive inconnue ignorée**, et les lignes suivantes sont
+sautées jusqu'au prochain `Host` ou `Match`.
+
 ### `Include`
 
 `Include` est suivi quand il est placé **avant la première ligne `Host` ou `Match`** d'un
@@ -79,7 +83,7 @@ fichier. Dans un bloc, il n'est pas suivi, et le diagnostic le dit.
 | Sous Linux, un fichier d'un autre utilisateur, ou modifiable par d'autres | OpenSSH le refuse aussi. |
 | Un fichier illisible, ou qui n'est pas un fichier | Son contenu est inconnu. |
 | `~utilisateur/`, le dossier personnel d'un autre | Il n'est pas cherché. |
-| Plus de 4 niveaux, 32 fichiers, ou 2 Mio au total | Une limite. |
+| Plus de 4 niveaux, 32 fichiers ou motifs (un motif qui ne correspond à rien compte), ou 2 Mio au total | Une limite. |
 
 - Un chemin relatif part du dossier du fichier choisi.
 - `*` ou `?` ne fonctionnent que dans le nom du fichier, pas dans un nom de dossier.
@@ -92,10 +96,10 @@ Les blocs `Match` ne sont pas lus, et le diagnostic le dit (**Bloc Match non lu*
 
 | Option | Ce qui se passe |
 |---|---|
-| `HostName` | Gardé. `%h` (le nom) et `%%` sont remplacés. Toute autre substitution `%` : **l'hôte est laissé de côté**, et c'est dit. Une valeur de plus de 255 octets après remplacement laisse aussi l'hôte de côté, avec le même message. Sans `HostName`, le nom sert d'adresse, et c'est dit. |
+| `HostName` | Gardé. `%h` (le nom) et `%%` sont remplacés. Toute autre substitution `%` : **l'hôte est laissé de côté**, et c'est dit. Une valeur de plus de 255 octets après remplacement laisse aussi l'hôte de côté : "HostName est trop long une fois développé". Sans `HostName`, le nom sert d'adresse, et c'est dit. |
 | `Port` | Gardé. Une valeur hors de 1 à 65535 devient 22, et c'est dit. |
 | `User` | Gardé. |
-| `IdentityFile` | Le premier est gardé. Un `~` au début devient votre dossier personnel, et c'est dit. Les autres substitutions comme `%d` ou `%u` sont gardées telles quelles, et c'est dit : vérifiez le chemin importé. `IdentityFile none` ne donne aucune clé, et aucune ligne suivante n'en donne. |
+| `IdentityFile` | Le premier est gardé. Un `~` au début devient votre dossier personnel, et c'est dit. Les autres substitutions comme `%d` ou `%u` sont gardées telles quelles, et c'est dit : vérifiez le chemin importé. `IdentityFile none` ne donne aucune clé, mais un `IdentityFile` plus loin en donne une. |
 | `CertificateFile` | Gardé pour un hôte si c'est un chemin absolu sans substitution `%` (sauf `%%`). Sinon abandonné, et c'est dit. Non importé pour un serveur de rebond (voir plus bas). |
 | `ProxyJump` | Devient une chaîne de passerelles SSH (voir plus bas). |
 | `ProxyCommand` | Non importé, et c'est dit. |
@@ -135,12 +139,13 @@ devient une chaîne de passerelles SSH. Un serveur de rebond peut aussi s'écrir
 - Une passerelle existante est réutilisée quand l'hôte, le port, le compte et la passerelle
   précédente sont les mêmes. L'aperçu dit **réutilise la passerelle existante**. Ses
   réglages restent les siens.
+  Quand plusieurs conviennent, celle qui a le même fichier de clé est prise d'abord.
 - Deux passerelles créées par le même import n'en font une que si elles ont aussi le même
   fichier de clé.
 - `ProxyJump` et `ProxyCommand` partagent un seul réglage : le premier des deux qui est lu
   décide de la route, `none` compris. Après `ProxyJump none` ou `ProxyCommand none`, l'autre
-  n'est pas utilisé et l'hôte se connecte directement. Entre guillemets, `"none"` n'est pas
-  `none` : la route n'est pas importée.
+  n'est pas utilisé et l'hôte se connecte directement. `none` entre guillemets, ou suivi d'un
+  commentaire, n'est pas `none` : la route n'est pas importée.
 
 ## Les hôtes laissés non cochés à cause de leur route
 
@@ -166,27 +171,33 @@ passerelles. Cela arrive quand l'hôte, ou son premier serveur de rebond, a :
 
 ### Une route manque peut-être
 
-La ligne affiche **Une route manque peut-être : connexion directe**. L'hôte n'a pas de route
-à lui, et des lignes non importées peuvent lui en donner une :
+La ligne affiche **Une route manque peut-être : connexion directe**. Des lignes non importées
+peuvent donner une route à l'hôte :
 
 - un bloc `Match` qui contient un `ProxyJump`, un `ProxyCommand` ou un `Include`. Avec des
   critères `host` ou `originalhost` seuls, il concerne les hôtes qu'il nomme ; sinon
   n'importe quel hôte ;
-- un `Include` placé dans un bloc `Host` : les hôtes de ce bloc ;
+- un `Include` placé dans un bloc `Host` ou `Match` : n'importe quel hôte ;
 - un `Include` refusé, ou avec un guillemet laissé ouvert : n'importe quel hôte. Cela couvre
   un fichier illisible et `~utilisateur/` ;
 - une ligne `Host` illisible, quand son bloc contient un `ProxyJump`, un `ProxyCommand`, un
   `HostName` ou un `Include` : n'importe quel hôte ;
+- une ligne dont le mot-clé n'est pas lu (voir plus haut) : n'importe quel hôte ;
 - des noms que `ssh` lit une seconde fois, quand le fichier contient une route quelque part :
   n'importe quel hôte. C'est le cas avec `CanonicalizeHostname` réglé sur autre chose que
   `no`, avec `Match final` ou `Match canonical`, ou avec un `HostName` dans un bloc `Match`.
 
-Un `ProxyJump` ou un `ProxyCommand` écrit pour l'hôte avant ces lignes, `none` compris,
-tranche la question.
+La place de ces lignes dans le fichier ne compte pas, et `ProxyJump none` ou
+`ProxyCommand none` sur l'hôte n'enlève pas la mention.
 
-**Que faire :** regardez ces lignes. Si l'hôte est atteint directement, cochez-le. S'il passe
-par un autre hôte, déplacez le `ProxyJump` dans un bloc `Host` et importez de nouveau, ou
-cochez l'hôte et ajoutez une passerelle au profil.
+Un hôte qui a ses propres passerelles est marqué aussi quand de telles lignes nomment son
+**premier** serveur de rebond. La ligne affiche alors ce texte à la place de la chaîne de
+passerelles.
+
+**Que faire :** regardez ces lignes. Si l'hôte est atteint comme le dit le fichier, cochez-le :
+il est importé avec les passerelles qu'il a. S'il passe par un autre hôte, déplacez le
+`ProxyJump` dans un bloc `Host` et importez de nouveau, ou cochez l'hôte et réglez sa
+passerelle dans le profil.
 
 Si un serveur de rebond a un `HostName` avec une substitution que Heimdall ne peut pas
 remplacer, ou de plus de 255 octets, l'hôte qui passe par lui est **absent** de la liste.
