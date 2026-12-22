@@ -152,6 +152,9 @@ pub enum VaultProblem {
     NoSystemStore,
     /// A vault appeared where one was to be created.
     AlreadyExists,
+    /// A saved secret of the open vault no longer opens in memory: nothing to do with the
+    /// master password.
+    SecretDamaged,
     /// Windows Hello's security device is locked for a while, as the C#
     /// `VaultHelloUnlockSecurityDeviceLocked`.
     HelloLocked,
@@ -179,6 +182,7 @@ impl From<&VaultError> for VaultProblem {
         match error {
             VaultError::Unreadable => Self::Unreadable,
             VaultError::AlreadyExists(_) => Self::AlreadyExists,
+            VaultError::SecretDamaged => Self::SecretDamaged,
             other => Self::System {
                 detail: other.to_string(),
             },
@@ -666,7 +670,9 @@ impl VaultState {
                 .open
                 .as_ref()?
                 .get(name)
-                .map(|bytes| Zeroizing::new(bytes.to_vec()));
+                .inspect_err(|error| log::warn!("a saved password could not be read: {error}"))
+                .ok()?
+                .map(|bytes| Zeroizing::new(bytes.as_bytes().to_vec()));
         }
         self.system
             .get(name)
@@ -684,7 +690,8 @@ impl VaultState {
                 .open
                 .as_ref()
                 .ok_or_else(|| "the vault is locked".to_owned())?;
-            return Ok(vault.get(name).map(|bytes| Zeroizing::new(bytes.to_vec())));
+            let value = vault.get(name).map_err(|error| error.to_string())?;
+            return Ok(value.map(|bytes| Zeroizing::new(bytes.as_bytes().to_vec())));
         }
         self.system.get(name)
     }
@@ -783,7 +790,9 @@ impl VaultState {
         let mut moved = Vec::new();
         let filled = names.iter().try_for_each(|name| {
             if let Some(bytes) = self.system.get(name)? {
-                vault.set(name.clone(), bytes.to_vec());
+                vault
+                    .set(name.clone(), bytes.to_vec())
+                    .map_err(|error| error.to_string())?;
                 moved.push(name);
             }
             Ok::<(), String>(())
@@ -825,11 +834,14 @@ impl VaultState {
         for name in vault.names() {
             // Nothing is stored empty in place of a value that is not there: the move
             // stops before anything is deleted.
-            let bytes = vault.get(name).ok_or_else(|| VaultProblem::System {
-                detail: "a saved password of the vault could not be read".to_owned(),
-            })?;
+            let bytes = vault
+                .get(name)
+                .map_err(|error| VaultProblem::from(&error))?
+                .ok_or_else(|| VaultProblem::System {
+                    detail: "a saved password of the vault could not be read".to_owned(),
+                })?;
             self.system
-                .set(name, bytes)
+                .set(name, bytes.as_bytes())
                 .map_err(|detail| VaultProblem::System { detail })?;
         }
         for name in &stale {

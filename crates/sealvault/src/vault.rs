@@ -27,13 +27,18 @@
 //!   encryption takes a fresh random nonce.
 //! - Whatever is wrong (the password, a changed byte, a cut file) is one [`VaultError::Unreadable`]:
 //!   nothing tells which, and nothing is ever read as an empty vault.
+//! - In memory, each value of an open vault stays sealed under a key drawn for this run,
+//!   opened only when it is read or the vault saved.
 //! - The data key itself opens the vault too, without the password ([`Vault::open_with_data_key`]):
 //!   a copy kept elsewhere under another lock, Windows Hello for one. The file is the same
 //!   either way, and changing the password keeps that copy good, the data key being the same.
 //!
 //! What it does not do: anyone who can copy the file can try passwords offline, at the
 //! Argon2id cost, as often as they like; and without `unsafe`, keys and secrets can reach
-//! swap or a crash dump while the vault is open. Keep it open briefly.
+//! swap or a crash dump while the vault is open. Sealing the values in memory is no help
+//! against a dump of the whole process, which holds the key beside them; every value is in
+//! clear for a moment at opening and at each save, and one in use can stay in memory after
+//! the vault closes. Keep it open briefly.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -49,7 +54,8 @@ use crate::body;
 use crate::format::{Header, KEY_LEN, NONCE_LEN, SALT_LEN};
 use crate::kdf::{self, KdfParams};
 use crate::random;
-use crate::secret::SecretKey;
+use crate::sealed::Sealed;
+use crate::secret::{SecretBytes, SecretKey};
 
 /// Bytes of the data key, as [`Vault::data_key`] gives it and [`Vault::open_with_data_key`]
 /// takes it.
@@ -86,6 +92,11 @@ pub enum VaultError {
     /// The operating system gave no random bytes.
     #[error("no random bytes: {0}")]
     Randomness(String),
+    /// A value of the open vault no longer opens in memory. Nothing to do with the password.
+    #[error(
+        "a saved secret can no longer be read in memory: lock and unlock the vault, then try again"
+    )]
+    SecretDamaged,
 }
 
 impl VaultError {
@@ -100,6 +111,17 @@ impl VaultError {
             | Error::Encoding(_) => Self::Unreadable,
         }
     }
+
+    /// A failure to seal or open a value in memory: never said as a wrong password.
+    fn from_memory(error: Error) -> Self {
+        match error {
+            Error::Randomness(reason) => Self::Randomness(reason),
+            Error::KeyLength { .. }
+            | Error::Unauthentic
+            | Error::KdfParameters
+            | Error::Encoding(_) => Self::SecretDamaged,
+        }
+    }
 }
 
 /// An open vault: its secrets in memory, sealed again on [`Vault::save`].
@@ -111,7 +133,9 @@ pub struct Vault {
     wrapped_key: Vec<u8>,
     /// On the heap: the vault moved, only the pointer is copied.
     data_key: SecretKey<KEY_LEN>,
-    entries: BTreeMap<String, Zeroizing<Vec<u8>>>,
+    /// Drawn for this opening, never written nor given out: seals the values in memory.
+    memory_key: SecretKey<KEY_LEN>,
+    entries: BTreeMap<String, Sealed>,
 }
 
 impl fmt::Debug for Vault {
@@ -147,6 +171,7 @@ impl Vault {
             wrap_nonce: [0; NONCE_LEN],
             wrapped_key: Vec::new(),
             data_key,
+            memory_key: random::secret_key().map_err(VaultError::from_crypto)?,
             entries: BTreeMap::new(),
         };
         vault.wrap(password)?;
@@ -222,7 +247,13 @@ impl Vault {
             &[BODY_CONTEXT, &header.to_bytes()].concat(),
         )
         .map_err(VaultError::from_crypto)?;
-        let entries = body::decode(plain.as_bytes()).ok_or(VaultError::Unreadable)?;
+        let memory_key = random::secret_key().map_err(VaultError::from_crypto)?;
+        // Each value is sealed straight from the body read, which is wiped on drop.
+        let mut entries = BTreeMap::new();
+        for (name, value) in body::decode(plain.as_bytes()).ok_or(VaultError::Unreadable)? {
+            let sealed = Sealed::new(&memory_key, &name, value).map_err(VaultError::from_memory)?;
+            entries.insert(name, sealed);
+        }
         Ok(Self {
             path,
             params: header.params,
@@ -230,6 +261,7 @@ impl Vault {
             wrap_nonce: header.wrap_nonce,
             wrapped_key: header.wrapped_key,
             data_key,
+            memory_key,
             entries,
         })
     }
@@ -245,16 +277,39 @@ impl Vault {
         key
     }
 
-    /// The secret named `name`.
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<&[u8]> {
-        self.entries.get(name).map(|value| value.as_slice())
+    /// The secret named `name`, in a buffer wiped on drop; `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// [`VaultError::SecretDamaged`] when it is there and cannot be read.
+    pub fn get(&self, name: &str) -> Result<Option<SecretBytes>, VaultError> {
+        self.entries
+            .get(name)
+            .map(|sealed| sealed.open(&self.memory_key, name))
+            .transpose()
+            .map_err(VaultError::from_memory)
     }
 
     /// Sets the secret named `name`; saved on [`Vault::save`].
-    pub fn set(&mut self, name: impl Into<String>, secret: impl Into<Vec<u8>>) {
-        self.entries
-            .insert(name.into(), Zeroizing::new(secret.into()));
+    ///
+    /// # Errors
+    ///
+    /// [`VaultError::Randomness`]; the vault is then as it was.
+    pub fn set(
+        &mut self,
+        name: impl Into<String>,
+        secret: impl Into<Vec<u8>>,
+    ) -> Result<(), VaultError> {
+        let name = name.into();
+        let secret = Zeroizing::new(secret.into());
+        let sealed = self.seal_value(&name, &secret)?;
+        self.entries.insert(name, sealed);
+        Ok(())
+    }
+
+    /// `secret` as the entry `name` keeps it in memory.
+    fn seal_value(&self, name: &str, secret: &[u8]) -> Result<Sealed, VaultError> {
+        Sealed::new(&self.memory_key, name, secret).map_err(VaultError::from_memory)
     }
 
     /// Removes the secret named `name`; whether it was there.
@@ -273,11 +328,16 @@ impl Vault {
     ///
     /// # Errors
     ///
-    /// As [`Vault::save`].
+    /// As [`Vault::save`], and [`VaultError::Randomness`].
     pub fn write(&mut self, changes: &[(&str, Option<&[u8]>)]) -> Result<(), VaultError> {
-        let mut previous = Vec::with_capacity(changes.len());
+        // Every value sealed before the first one is changed.
+        let mut sealed = Vec::with_capacity(changes.len());
         for &(name, value) in changes {
-            let value = value.map(|value| Zeroizing::new(value.to_vec()));
+            let value = value.map(|value| self.seal_value(name, value));
+            sealed.push((name, value.transpose()?));
+        }
+        let mut previous = Vec::with_capacity(sealed.len());
+        for (name, value) in sealed {
             previous.push((name, self.replace(name, value)));
         }
         let saved = self.save();
@@ -291,11 +351,7 @@ impl Vault {
     }
 
     /// Puts `value` at `name`, or nothing for `None`; what was there.
-    fn replace(
-        &mut self,
-        name: &str,
-        value: Option<Zeroizing<Vec<u8>>>,
-    ) -> Option<Zeroizing<Vec<u8>>> {
+    fn replace(&mut self, name: &str, value: Option<Sealed>) -> Option<Sealed> {
         match value {
             Some(value) => self.entries.insert(name.to_owned(), value),
             None => self.entries.remove(name),
@@ -312,7 +368,8 @@ impl Vault {
     ///
     /// # Errors
     ///
-    /// [`VaultError::Io`], [`VaultError::Randomness`]; the file is then unchanged.
+    /// [`VaultError::Io`], [`VaultError::Randomness`], [`VaultError::SecretDamaged`]; the file
+    /// is then unchanged.
     pub fn change_password(&mut self, password: &[u8]) -> Result<(), VaultError> {
         let before = (self.salt, self.wrap_nonce, self.wrapped_key.clone());
         self.wrap(password)?;
@@ -328,7 +385,8 @@ impl Vault {
     ///
     /// # Errors
     ///
-    /// [`VaultError::Io`], [`VaultError::Randomness`].
+    /// [`VaultError::Io`], [`VaultError::Randomness`], [`VaultError::SecretDamaged`]; the file
+    /// is then unchanged.
     pub fn save(&self) -> Result<(), VaultError> {
         let body_nonce = FreshNonce::random().map_err(VaultError::from_crypto)?;
         let header = Header {
@@ -339,7 +397,8 @@ impl Vault {
             body_nonce: body_nonce.bytes(),
         };
         let header_bytes = header.to_bytes();
-        let plain = body::encode(&self.entries);
+        let plain =
+            body::encode(&self.entries, &self.memory_key).map_err(VaultError::from_memory)?;
         let sealed = aead::seal(
             &self.data_key,
             body_nonce,
@@ -448,8 +507,9 @@ fn read(path: &Path) -> Result<Vec<u8>, VaultError> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
 
-    use super::{KdfParams, Vault, VaultError};
+    use super::{KdfParams, Vault, VaultError, backup_path};
 
     const PASSWORD: &[u8] = b"correct horse battery staple";
 
@@ -476,10 +536,29 @@ mod tests {
         holds_the_old_values(&Vault::open(&path, PASSWORD).expect("opens"));
     }
 
+    /// The value of `name`, read as a caller reads it.
+    fn value(vault: &Vault, name: &str) -> Option<Vec<u8>> {
+        vault
+            .get(name)
+            .expect("readable")
+            .map(|value| value.as_bytes().to_vec())
+    }
+
+    /// A new vault at `dir` holding `entries`, saved.
+    fn holding(dir: &Path, entries: &[(&str, &[u8])]) -> Vault {
+        let mut vault = Vault::create(dir.join("secrets.svlt"), PASSWORD).expect("created");
+        let changes: Vec<_> = entries
+            .iter()
+            .map(|&(name, value)| (name, Some(value)))
+            .collect();
+        vault.write(&changes).expect("written");
+        vault
+    }
+
     fn holds_the_old_values(vault: &Vault) {
         assert_eq!(vault.names().collect::<Vec<_>>(), ["a", "b"]);
-        assert_eq!(vault.get("a"), Some(b"first".as_slice()));
-        assert_eq!(vault.get("b"), Some(b"second".as_slice()));
+        assert_eq!(value(vault, "a"), Some(b"first".to_vec()));
+        assert_eq!(value(vault, "b"), Some(b"second".to_vec()));
     }
 
     #[test]
@@ -533,5 +612,80 @@ mod tests {
             Vault::open(&path, b"pw"),
             Err(VaultError::Unreadable)
         ));
+    }
+
+    #[test]
+    fn no_value_is_kept_in_clear() {
+        let dir = tempfile::tempdir().expect("dir");
+        let secret = b"a secret long enough to be found".as_slice();
+        let written = holding(dir.path(), &[("a", secret)]);
+        let opened = Vault::open(&written.path, PASSWORD).expect("opens");
+        for vault in [&written, &opened] {
+            let kept = &vault.entries["a"].bytes;
+            assert!(
+                !kept
+                    .windows(8)
+                    .any(|window| secret.windows(8).any(|part| part == window))
+            );
+            assert_eq!(value(vault, "a"), Some(secret.to_vec()));
+        }
+    }
+
+    #[test]
+    fn two_equal_values_are_sealed_differently() {
+        let dir = tempfile::tempdir().expect("dir");
+        let vault = holding(dir.path(), &[("a", b"same"), ("b", b"same")]);
+        assert_ne!(vault.entries["a"].nonce, vault.entries["b"].nonce);
+        assert_ne!(vault.entries["a"].bytes, vault.entries["b"].bytes);
+    }
+
+    #[test]
+    fn an_empty_value_is_there_and_empty() {
+        let dir = tempfile::tempdir().expect("dir");
+        let vault = holding(dir.path(), &[("a", b"")]);
+        let opened = Vault::open(&vault.path, PASSWORD).expect("opens");
+        for vault in [&vault, &opened] {
+            assert_eq!(value(vault, "a"), Some(Vec::new()));
+            assert_eq!(value(vault, "b"), None);
+        }
+    }
+
+    #[test]
+    fn a_value_moved_under_another_name_does_not_open() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut vault = holding(dir.path(), &[("a", b"first")]);
+        let sealed = vault.entries.remove("a").expect("there");
+        vault.entries.insert("b".to_owned(), sealed);
+        assert!(matches!(vault.get("b"), Err(VaultError::SecretDamaged)));
+    }
+
+    #[test]
+    fn a_damaged_value_is_an_error_and_nothing_is_written_over_the_file() {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut vault = holding(dir.path(), &[("a", b"first"), ("b", b"second")]);
+        let path = vault.path.clone();
+        let file = fs::read(&path).expect("read");
+        let backup = fs::read(backup_path(&path)).expect("backup");
+        vault.entries.get_mut("a").expect("there").bytes[0] ^= 1;
+
+        assert!(matches!(vault.get("a"), Err(VaultError::SecretDamaged)));
+        assert!(vault.contains("a"));
+        assert!(matches!(vault.save(), Err(VaultError::SecretDamaged)));
+        assert!(matches!(
+            vault.change_password(b"a new one"),
+            Err(VaultError::SecretDamaged)
+        ));
+        assert!(matches!(
+            vault.write(&[("b", Some(b"changed".as_slice()))]),
+            Err(VaultError::SecretDamaged)
+        ));
+        assert_eq!(value(&vault, "b"), Some(b"second".to_vec()));
+        assert_eq!(fs::read(&path).expect("read"), file);
+        assert_eq!(fs::read(backup_path(&path)).expect("backup"), backup);
+
+        // Removing the damaged entry is what lets the vault be saved again.
+        vault.write(&[("a", None)]).expect("removed");
+        let opened = Vault::open(&path, PASSWORD).expect("the same password");
+        assert_eq!(value(&opened, "b"), Some(b"second".to_vec()));
     }
 }

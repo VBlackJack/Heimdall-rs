@@ -17,6 +17,8 @@ work can be followed. It is not usable yet and no official release is published.
 - Core: server profiles in `profiles.toml`, imported from the C# Heimdall, their secrets in
   the encrypted vault (`sealvault`) or the system's credential store, with the settings,
   folder layout and defaults mirrored from the C#.
+- Vault: while it is open, each saved secret stays sealed in memory under a random key of
+  the run, opened only when it is used or the vault saved; the file format is unchanged.
 - SSH: terminal tabs from a saved profile, host key checks, password, key file (OpenSSH and
   PuTTY), agent and keyboard-interactive authentication, and a terminal with scrollback,
   selection, copy and paste, and mouse reporting.

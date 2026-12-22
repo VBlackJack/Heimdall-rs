@@ -649,7 +649,9 @@ async fn rdp_vault(dir: &Path, domain: &str) -> App {
             },
             password: zeroize::Zeroizing::new("rdp password".to_owned()),
         };
-        vault.set(password_entry(&ProfileId::new(id)), encode(&saved).to_vec());
+        vault
+            .set(password_entry(&ProfileId::new(id)), encode(&saved).to_vec())
+            .expect("sealed");
     }
     vault.save().expect("save");
     let rdp = |id: &str, allow_tls_only: bool| RdpProfile {

@@ -49,6 +49,6 @@ What this build does:
 Known limitations:
 
 - No signed release yet (#454).
-- The vault holds the decrypted secrets in memory while it is unlocked (#536).
+- While the vault is unlocked, each saved secret stays sealed in memory under a random key of the run (#536). This does not help against a dump of the whole process memory, which holds that key and the vault's own; every secret is in clear for a moment when the vault is opened and at each save; and a secret in use can stay in memory after the lock.
 - No certificate revocation check, neither OCSP nor CRL (#447).
 - The share folder serves 16 connections at once, and idle connections can hold all of them (#505). Its token is also accepted as a `token` query parameter, so it can land in a browser's history or a proxy's log, and outside the loopback address the traffic is plain HTTP.
