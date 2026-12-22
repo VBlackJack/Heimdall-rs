@@ -1192,3 +1192,53 @@ async fn a_limited_hop_offers_its_key_listed_after_a_first_factor_before_the_pas
         offers(&server)
     );
 }
+
+#[tokio::test]
+async fn a_key_listed_after_a_refusal_without_partial_success_does_not_hold_the_password_back() {
+    let chosen = fixture_private_key("ed25519-openssh");
+    // Keys are listed only once keyboard-interactive was refused: nothing was accepted, so
+    // no further pass follows this one, and the password has to be tried in it.
+    let server = start(Spec {
+        methods: vec![MethodKind::KeyboardInteractive, MethodKind::Password],
+        kbd_rounds: vec![KbdRound {
+            prompts: vec![("Password: ".to_owned(), false)],
+            expected: vec!["not the password".to_owned()],
+            ..KbdRound::default()
+        }],
+        after_refused_keyboard: Some(vec![MethodKind::PublicKey, MethodKind::Password]),
+        ..server_for(vec![chosen.public_key().clone()])
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let agent = fake_agent::start(dir.path(), vec![Entry::key(chosen)]);
+    let options = limited(
+        dir.path(),
+        server.port,
+        agent.source.clone(),
+        PROFILE_ID,
+        ED25519,
+    );
+
+    let connection = tokio::time::timeout(
+        STEP_TIMEOUT,
+        establish_via(
+            &[],
+            &profile(server.port, None),
+            &options,
+            Arc::new(ScriptedPrompter::passwords(&[PASSWORD, PASSWORD])),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("connected in time")
+    .expect("the password signs in");
+
+    assert_eq!(
+        connection.unused_chosen_keys(),
+        [ChosenKeyUnused {
+            gateway: None,
+            failure: ChosenKeyFailure::NotAccepted,
+        }]
+    );
+    assert!(offers(&server).is_empty(), "{:?}", offers(&server));
+}
