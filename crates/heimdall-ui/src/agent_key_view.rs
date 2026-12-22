@@ -24,13 +24,15 @@ use iced::widget::{Text, button, column, pick_list, row, text};
 use iced::{Element, Length};
 
 use crate::dialog_parts;
+use crate::ellipsis::ELLIPSIS;
 use crate::i18n::fl;
 use crate::shell::Message;
 use crate::styles;
 use crate::tokens::{font_size, spacing};
+use crate::trusted_keys_view::SSH_FINGERPRINT_SHOWN;
 
 /// An entry of the list.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct AgentKeyChoice {
     /// The fingerprint the sign-in is limited to; `None` for any key.
     pub fingerprint: Option<String>,
@@ -38,14 +40,63 @@ pub struct AgentKeyChoice {
     pub label: String,
 }
 
+/// By the fingerprint alone: the closed list says less of a key than its entry, which must
+/// still be the one chosen.
+impl PartialEq for AgentKeyChoice {
+    fn eq(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint
+    }
+}
+
+impl Eq for AgentKeyChoice {}
+
 impl std::fmt::Display for AgentKeyChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.label)
     }
 }
 
+/// `value` cut as the trusted keys page cuts an SSH fingerprint: the list, closed, is one
+/// line high and draws a longer label on two clipped lines.
+fn short(value: &str) -> String {
+    if value.chars().count() > SSH_FINGERPRINT_SHOWN {
+        value
+            .chars()
+            .take(SSH_FINGERPRINT_SHOWN)
+            .chain(ELLIPSIS.chars())
+            .collect()
+    } else {
+        value.to_owned()
+    }
+}
+
+/// The type of a key as `ssh-keygen` names it, from its algorithm `key_type`.
+fn short_kind(key_type: &str) -> String {
+    let kind = match key_type {
+        "ssh-ed25519" => "ED25519",
+        "ssh-rsa" => "RSA",
+        "ssh-dss" => "DSA",
+        "ecdsa-sha2-nistp256" | "ecdsa-sha2-nistp384" | "ecdsa-sha2-nistp521" => "ECDSA",
+        "sk-ssh-ed25519@openssh.com" => "ED25519-SK",
+        "sk-ecdsa-sha2-nistp256@openssh.com" => "ECDSA-SK",
+        other => return short(other),
+    };
+    kind.to_owned()
+}
+
+/// The comment of `key`, or that it has none.
+fn comment_of(key: &AgentKey) -> String {
+    if key.comment.trim().is_empty() {
+        fl!("ui-agent-key-no-comment")
+    } else {
+        key.comment.clone()
+    }
+}
+
 /// The entries of the list and the one selected, for the keys the agents hold and the key
-/// `chosen`, which is listed even when none of them holds it.
+/// `chosen`, which is listed even when none of them holds it. An entry starts with the
+/// fingerprint and ends with the comment, so that a comment cannot pass for another key;
+/// the selected one, drawn in the closed list, leaves the comment out.
 #[must_use]
 pub fn choices(keys: &[AgentKey], chosen: Option<&str>) -> (Vec<AgentKeyChoice>, AgentKeyChoice) {
     let any = AgentKeyChoice {
@@ -53,38 +104,40 @@ pub fn choices(keys: &[AgentKey], chosen: Option<&str>) -> (Vec<AgentKeyChoice>,
         label: fl!("ui-agent-key-any"),
     };
     let mut entries = vec![any.clone()];
-    entries.extend(keys.iter().map(|key| {
-        let comment = if key.comment.trim().is_empty() {
-            fl!("ui-agent-key-no-comment")
-        } else {
-            key.comment.clone()
-        };
-        AgentKeyChoice {
-            fingerprint: Some(key.fingerprint.clone()),
-            label: fl!(
-                "ui-agent-key-item",
-                comment = comment,
-                kind = key.key_type.clone(),
-                fingerprint = key.fingerprint.clone()
-            ),
-        }
+    entries.extend(keys.iter().map(|key| AgentKeyChoice {
+        fingerprint: Some(key.fingerprint.clone()),
+        label: fl!(
+            "ui-agent-key-item",
+            fingerprint = short(&key.fingerprint),
+            kind = short_kind(&key.key_type),
+            comment = comment_of(key)
+        ),
     }));
     let Some(chosen) = chosen else {
         return (entries, any);
     };
-    let selected = entries
-        .iter()
-        .find(|entry| entry.fingerprint.as_deref() == Some(chosen))
-        .cloned();
-    let selected = selected.unwrap_or_else(|| {
-        let missing = AgentKeyChoice {
-            fingerprint: Some(chosen.to_owned()),
-            label: fl!("ui-agent-key-not-loaded", fingerprint = chosen.to_owned()),
-        };
-        entries.push(missing.clone());
-        missing
-    });
+    let held = keys.iter().find(|key| key.fingerprint == chosen);
+    let selected = AgentKeyChoice {
+        fingerprint: Some(chosen.to_owned()),
+        label: match held {
+            Some(key) => fl!(
+                "ui-agent-key-item-short",
+                fingerprint = short(chosen),
+                kind = short_kind(&key.key_type)
+            ),
+            None => short(chosen),
+        },
+    };
+    if held.is_none() {
+        entries.push(selected.clone());
+    }
     (entries, selected)
+}
+
+/// A line under the list about the chosen key, wrapped even inside a word: a comment and a
+/// fingerprint may hold no space.
+fn detail<'a>(said: String) -> Text<'a> {
+    dialog_parts::hint(said).wrapping(text::Wrapping::WordOrGlyph)
 }
 
 /// What the list is drawn from.
@@ -101,8 +154,9 @@ pub(crate) struct AgentKeyList<'a> {
     pub forwarding: bool,
 }
 
-/// The list with "Refresh", then, while a key is chosen, what that does and, with agent
-/// forwarding, what it does not.
+/// The list with "Refresh", then, while a key is chosen, its whole comment and fingerprint,
+/// whether no agent holds it, what choosing it does and, with agent forwarding, what it does
+/// not.
 pub(crate) fn view(list: AgentKeyList<'_>) -> Element<'_, Message> {
     let (entries, selected) = choices(list.keys, list.chosen);
     let mut field = column![
@@ -122,7 +176,15 @@ pub(crate) fn view(list: AgentKeyList<'_>) -> Element<'_, Message> {
         .align_y(iced::Alignment::Center),
     ]
     .spacing(spacing::XS);
-    if list.chosen.is_some() {
+    if let Some(chosen) = list.chosen {
+        let held = list.keys.iter().find(|key| key.fingerprint == chosen);
+        if let Some(key) = held {
+            field = field.push(detail(comment_of(key)));
+        }
+        field = field.push(detail(chosen.to_owned()));
+        if held.is_none() {
+            field = field.push(detail(fl!("ui-agent-key-not-loaded")));
+        }
         field = field.push(dialog_parts::hint(fl!("ui-agent-key-hint")));
         if list.forwarding {
             field = field.push(

@@ -25,7 +25,7 @@ use heimdall_ssh::{AgentKey, AgentSurvey};
 
 use super::{App, Dialog, Effect, Message};
 use crate::profile_draft::DraftProtocol;
-use crate::text::server_text;
+use crate::text::server_prompt_text;
 
 /// What the agent chip knows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -128,7 +128,7 @@ impl App {
         self.agent_keys = keys
             .into_iter()
             .map(|key| AgentKey {
-                comment: server_text(&key.comment),
+                comment: server_prompt_text(&key.comment),
                 ..key
             })
             .collect();
