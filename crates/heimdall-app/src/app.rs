@@ -866,10 +866,10 @@ pub enum Message {
     /// Ask the SSH agents again what they hold, for the profile form's chip.
     RefreshAgents,
     /// What the SSH agents answered.
-    AgentsSurveyed(Vec<heimdall_ssh::AgentSurvey>),
+    AgentsSurveyed(u64, Vec<heimdall_ssh::AgentSurvey>),
     /// The keys the agents hold, sent before the [`Self::AgentsSurveyed`] of the same
     /// question.
-    AgentKeysListed(Vec<heimdall_ssh::AgentKey>),
+    AgentKeysListed(u64, Vec<heimdall_ssh::AgentKey>),
     /// The agent key chosen in the profile form or the gateway dialog, by its fingerprint;
     /// `None` for any key of the agent.
     ChooseAgentKey(Option<String>),
@@ -1272,8 +1272,8 @@ impl fmt::Debug for Message {
             Self::RouteStep { run, step } => write!(f, "RouteStep({run}, {step:?})"),
             Self::RouteTestDone { run } => write!(f, "RouteTestDone({run})"),
             Self::RefreshAgents => f.write_str("RefreshAgents"),
-            Self::AgentsSurveyed(found) => write!(f, "AgentsSurveyed({})", found.len()),
-            Self::AgentKeysListed(keys) => write!(f, "AgentKeysListed({})", keys.len()),
+            Self::AgentsSurveyed(_, found) => write!(f, "AgentsSurveyed({})", found.len()),
+            Self::AgentKeysListed(_, keys) => write!(f, "AgentKeysListed({})", keys.len()),
             Self::ChooseAgentKey(_) => f.write_str("ChooseAgentKey"),
             Self::CertificateInspected { generation, .. } => {
                 write!(f, "CertificateInspected({generation})")
@@ -1432,7 +1432,7 @@ pub enum Effect {
         request: Box<crate::route_test::RouteTestRequest>,
     },
     /// Ask the SSH agents of `0` what they hold, and say it as [`Message::AgentsSurveyed`].
-    SurveyAgents(AgentSource),
+    SurveyAgents(AgentSource, u64),
     /// Judge, off the UI thread, the SSH user certificate a form would offer with `key`: the
     /// one at `certificate`, else the one beside the key, for the account `user`; say it as
     /// [`Message::CertificateInspected`] under `generation`.
@@ -2158,7 +2158,7 @@ impl fmt::Debug for Effect {
             Self::CheckReachability { probes, .. } => {
                 write!(f, "CheckReachability({})", probes.len())
             }
-            Self::SurveyAgents(_) => f.write_str("SurveyAgents"),
+            Self::SurveyAgents(..) => f.write_str("SurveyAgents"),
             // Names no path and no account.
             Self::InspectCertificate { generation, .. } => {
                 write!(f, "InspectCertificate({generation})")
@@ -3706,8 +3706,8 @@ pub struct App {
     /// opened under: what its tabs connect again with once its profile is saved no more,
     /// and what a session "Connect as..." opens is given.
     kept_agent_keys: std::collections::HashMap<ProfileId, String>,
-    /// Surveys of the agents not yet answered.
-    agent_surveys_pending: u32,
+    /// The survey of the agents now awaited: an answer carrying another number is dropped.
+    agent_survey_generation: u64,
     /// What the certificate chip of the profile form and the gateway dialog knows.
     certificate_chip: Box<certificate_chip::CertificateWatch>,
     /// The entries cut in a Files tab, waiting to be pasted.
@@ -3972,7 +3972,7 @@ impl App {
             agent_chip: AgentChip::Unknown,
             agent_keys: Vec::new(),
             kept_agent_keys: std::collections::HashMap::new(),
-            agent_surveys_pending: 0,
+            agent_survey_generation: 0,
             certificate_chip: Box::default(),
             files_clipboard: None,
             local_copied: Vec::new(),
@@ -4401,8 +4401,8 @@ impl App {
             | Message::SaveGateway { .. }
             | Message::ChooseGateway(_)) => self.profile_form_message(message),
             message @ (Message::RefreshAgents
-            | Message::AgentsSurveyed(_)
-            | Message::AgentKeysListed(_)) => self.agent_chip_message(message),
+            | Message::AgentsSurveyed(..)
+            | Message::AgentKeysListed(..)) => self.agent_chip_message(message),
             Message::CertificateInspected {
                 generation,
                 inspection,

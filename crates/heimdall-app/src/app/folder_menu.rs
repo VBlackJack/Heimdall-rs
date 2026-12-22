@@ -188,6 +188,7 @@ impl App {
                     draft: Box::new(draft),
                     error: None,
                 });
+                return self.agent_form_opened();
             }
         }
         Vec::new()

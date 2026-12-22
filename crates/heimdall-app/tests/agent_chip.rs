@@ -20,8 +20,11 @@
 use std::path::Path;
 
 use heimdall_app::SettingsMessage;
-use heimdall_app::profile_draft::DraftProtocol;
-use heimdall_app::{AgentChip, App, AppConfig, Effect, Message, SystemCredentials};
+use heimdall_app::profile_draft::{DraftProtocol, ProfileField};
+use heimdall_app::{
+    AgentChip, App, AppConfig, ConnectAs, Effect, FolderMessage, Message, SystemCredentials,
+    TabMenuMessage,
+};
 use heimdall_core::settings::AgentPreference;
 use heimdall_ssh::{AgentSource, AgentSurvey};
 use heimdall_term::GridSize;
@@ -39,7 +42,7 @@ fn app(dir: &Path) -> App {
 }
 
 fn asks(effects: &[Effect]) -> bool {
-    matches!(effects, [Effect::SurveyAgents(AgentSource::Auto(_))])
+    matches!(effects, [Effect::SurveyAgents(AgentSource::Auto(_), _)])
 }
 
 #[test]
@@ -48,7 +51,7 @@ fn the_agents_are_asked_again_as_the_preference_chosen_says() {
     let mut app = app(dir.path());
     app.update(Message::NewProfile);
     app.update(Message::ChooseProtocol(DraftProtocol::Ssh));
-    app.update(Message::AgentsSurveyed(Vec::new()));
+    app.update(Message::AgentsSurveyed(app.agent_generation(), Vec::new()));
     app.update(Message::Settings(SettingsMessage::SshAgentPreference(
         AgentPreference::PageantOnly,
     )));
@@ -64,9 +67,10 @@ fn the_agents_are_asked_again_as_the_preference_chosen_says() {
     assert!(
         matches!(
             app.update(Message::RefreshAgents).as_slice(),
-            [Effect::SurveyAgents(AgentSource::Auto(
-                AgentPreference::PageantOnly
-            ))]
+            [Effect::SurveyAgents(
+                AgentSource::Auto(AgentPreference::PageantOnly),
+                _
+            )]
         ),
         "the agents of the next connection"
     );
@@ -86,7 +90,10 @@ fn an_ssh_form_asks_the_agents_once_then_again_on_a_click_and_an_rdp_one_never()
         name: "Pageant".to_owned(),
         keys: 2,
     }];
-    app.update(Message::AgentsSurveyed(found.clone()));
+    app.update(Message::AgentsSurveyed(
+        app.agent_generation(),
+        found.clone(),
+    ));
     assert_eq!(app.agent_chip(), &AgentChip::Found(found));
     assert!(
         app.update(Message::ChooseProtocol(DraftProtocol::Sftp))
@@ -108,4 +115,55 @@ fn an_ssh_form_asks_the_agents_once_then_again_on_a_click_and_an_rdp_one_never()
             .is_empty(),
         "no agent signs an RDP session in"
     );
+}
+
+#[test]
+fn a_form_opened_from_a_folder_asks_the_agents_anew() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    app.update(Message::NewProfile);
+    app.update(Message::ChooseProtocol(DraftProtocol::Ssh));
+    let found = vec![AgentSurvey {
+        name: "Pageant".to_owned(),
+        keys: 1,
+    }];
+    app.update(Message::AgentsSurveyed(app.agent_generation(), found));
+    app.update(Message::DismissDialog);
+    app.update(Message::Folder(FolderMessage::NewProfileIn(String::new())));
+    assert_eq!(
+        app.agent_chip(),
+        &AgentChip::Unknown,
+        "asked before the form"
+    );
+    assert!(asks(
+        &app.update(Message::ChooseProtocol(DraftProtocol::Ssh))
+    ));
+}
+
+#[test]
+fn a_form_saving_a_tab_as_a_profile_asks_the_agents() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    app.update(Message::NewProfile);
+    app.update(Message::ChooseProtocol(DraftProtocol::Rdp));
+    for (field, value) in [
+        (ProfileField::Name, "desk"),
+        (ProfileField::Host, "desk.lab"),
+    ] {
+        app.update(Message::ProfileField {
+            field,
+            value: value.to_owned(),
+        });
+    }
+    app.update(Message::ConfirmDialog);
+    let id = app.profiles()[0].id.clone();
+    let effects = app.update(Message::ConnectAs {
+        id,
+        protocol: ConnectAs::Ssh,
+    });
+    let Some(Effect::Connect { tab, .. }) = effects.first() else {
+        panic!("{effects:?}");
+    };
+    let effects = app.update(Message::TabMenu(TabMenuMessage::SaveAsProfile(*tab)));
+    assert!(asks(&effects), "{effects:?}");
 }
