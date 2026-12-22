@@ -7264,6 +7264,7 @@ fn an_import_says_how_many_sessions_lost_their_agent_key_limit() {
     }
 }
 
+#[test]
 fn enter_does_not_answer_a_dialog_put_back_by_the_unlock() {
     let dir = tempfile::tempdir().expect("dir");
     let mut core = app(dir.path());
