@@ -21,6 +21,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use heimdall_app::profile_draft::ProfileField;
 use heimdall_app::putty::{HostKeyProbe, PuttyProbeId, PuttyRefusal, PuttyStarted, probe_host_key};
 use heimdall_app::putty_driver::{PuttyRouteEvent, PuttyRouteId, PuttyRouteRequest};
 use heimdall_app::x11_server::{X11Outcome, X11Settings};
