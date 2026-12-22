@@ -53,6 +53,7 @@ pub mod secret;
 mod body;
 mod error;
 mod format;
+mod sealed;
 mod vault;
 
 pub use crate::error::Error;
