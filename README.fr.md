@@ -71,6 +71,8 @@ Une équipe sur MobaXterm ? Voir [Sources de sessions partagées MobaXterm](docs
 Partager la bibliothèque de commandes par Git ? Voir [Bibliothèque de commandes : synchronisation Git](docs/fr/command-library-git-sync.md).
 Se connecter en SSH avec un certificat ? Voir [Certificats utilisateur SSH](docs/fr/ssh-user-certificates.md).
 Des serveurs avec certificats d'hôte ou des clés révoquées ? Voir [Certificats d'hôte et règles de confiance](docs/fr/host-certificates.md).
+
+Un agent SSH avec beaucoup de clés ? Voir [Une clé d'agent SSH par session](docs/fr/ssh-agent-key.md).
 Alléger un poste Windows personnel ? Voir [Pack de nettoyage d'un poste Windows](docs/fr/windows-debloat-pack.md).
 
 ## Organisation
