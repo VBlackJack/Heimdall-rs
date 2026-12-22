@@ -796,25 +796,42 @@ fn a_token_left_in_a_key_path_is_said() {
     assert_eq!(token[0].line, 2);
 }
 
-#[test]
-fn a_jump_host_keeps_its_certificate_on_its_gateway() {
-    let parsed = read("Host app\n  ProxyJump gw\nHost gw\n  CertificateFile /keys/gw-cert.pub\n");
-    assert_eq!(
-        host(&parsed, "app").proxy_jump[0]
-            .certificate_file
-            .as_deref(),
-        Some("/keys/gw-cert.pub")
-    );
+/// The certificate notes of `config`, and the certificates of the gateways planned from it.
+fn jump_certificates(config: &str) -> (Vec<usize>, Vec<Option<std::path::PathBuf>>) {
+    let parsed = read(config);
     let mut count = 0;
     let made = plan(&parsed.candidates, &HashSet::new(), &[], &mut || {
         count += 1;
         ProfileId::new(format!("id-{count}"))
     })
     .gateways;
-    assert_eq!(
-        made[0].certificate_path.as_deref(),
-        Some(std::path::Path::new("/keys/gw-cert.pub"))
+    (
+        said(&parsed, Code::JumpCertificateNotImported)
+            .iter()
+            .map(|d| d.line)
+            .collect(),
+        made.into_iter()
+            .map(|gateway| gateway.certificate_path)
+            .collect(),
+    )
+}
+
+#[test]
+fn the_certificate_of_a_jump_host_is_said_once_and_not_given_to_its_gateway() {
+    let (lines, gateways) = jump_certificates(
+        "Host a b\n  ProxyJump gw\nHost gw\n  IdentityFile /keys/gw\n  CertificateFile /keys/other-cert.pub\n",
     );
+    assert_eq!(lines, [5]);
+    assert_eq!(gateways, [None]);
+}
+
+#[test]
+fn a_certificate_beside_the_key_of_a_jump_host_is_not_said() {
+    let (lines, gateways) = jump_certificates(
+        "Host a\n  ProxyJump gw\nHost gw\n  IdentityFile /keys/gw\n  CertificateFile /keys/gw-cert.pub\n",
+    );
+    assert!(lines.is_empty());
+    assert_eq!(gateways, [None]);
 }
 
 #[test]

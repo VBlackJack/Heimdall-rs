@@ -56,8 +56,8 @@ work can be followed. It is not usable yet and no official release is published.
 - OpenSSH config import: a host with no route of its own is also listed unticked when a route
   may be hidden from the import (a `Match` block, an `Include` not followed,
   `CanonicalizeHostname`), marked **A route may be missing: would connect directly**.
-- OpenSSH config import: a jump host keeps its `CertificateFile`, `LocalForward *:port` is
-  accepted on loopback, and a dropped `RemoteForward` bind address or an unexpanded token in
+- OpenSSH config import: the `CertificateFile` of a jump host, not given to its gateway, is
+  reported, `LocalForward *:port` is accepted on loopback, and a dropped `RemoteForward` bind address or an unexpanded token in
   `IdentityFile` is reported.
 - SSH security keys (FIDO/U2F): a key held on a security key signs in through an SSH agent,
   with a fourth agent key offered when the first security key lies beyond the third. An agent

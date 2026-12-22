@@ -830,6 +830,7 @@ ui-openssh-diag-syntax = Sintaxis de ProxyJump no reconocida: { $value }
 ui-openssh-diag-jump-long = La cadena ProxyJump tiene más pasarelas de las que admite Heimdall-rs; ruta no importada: { $value }
 ui-openssh-diag-tilde = El ~ de IdentityFile se expandió a la carpeta personal: { $value }
 ui-openssh-diag-identity-token = La ruta de clave conserva un token de OpenSSH que Heimdall no expande (como %d o %u); revise la ruta importada: { $value }
+ui-openssh-diag-jump-certificate = El certificado de un host de salto no se importa: indíquelo en su pasarela SSH.
 ui-openssh-diag-fallback = Falta HostName; se usará el alias en su lugar: { $value }
 ui-openssh-diag-host-token = HostName usa un token de OpenSSH que Heimdall no puede expandir (solo se admite %h); host omitido: { $value }
 ui-openssh-diag-rforward-not-imported = RemoteForward no importado (los reenvíos remotos de Heimdall siempre apuntan a un puerto de bucle local; no se admiten otros hosts, sockets ni reenvíos dinámicos): { $value }

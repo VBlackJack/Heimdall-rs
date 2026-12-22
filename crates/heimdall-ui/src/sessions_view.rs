@@ -333,6 +333,7 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         Code::ProxyJumpTooLong => fl!("ui-openssh-diag-jump-long", value = value),
         Code::IdentityFileTildeExpanded => fl!("ui-openssh-diag-tilde", value = value),
         Code::IdentityFileToken => fl!("ui-openssh-diag-identity-token", value = value),
+        Code::JumpCertificateNotImported => fl!("ui-openssh-diag-jump-certificate"),
         Code::CertificateFileDropped => fl!("ui-openssh-diag-certificate-dropped", value = value),
         Code::HostNameFallbackToAlias => fl!("ui-openssh-diag-fallback", value = value),
         Code::HostNameToken => fl!("ui-openssh-diag-host-token", value = value),

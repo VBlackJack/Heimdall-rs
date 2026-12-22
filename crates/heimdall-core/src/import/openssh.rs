@@ -83,6 +83,8 @@ const NO_PROXY: &str = "none";
 const BYTE_ORDER_MARK: char = '\u{feff}';
 /// The values of `CanonicalizeHostname` that turn it on.
 const CANONICALIZE_ON: [&str; 2] = ["yes", "always"];
+/// What follows a key's name in the certificate that is found beside it.
+const CERTIFICATE_SUFFIX: &str = "-cert.pub";
 /// What starts a jump host written as a URI.
 const SSH_SCHEME: &str = "ssh://";
 
@@ -147,6 +149,8 @@ pub enum Code {
     IdentityFileTildeExpanded,
     /// An `IdentityFile` with a token that is not expanded: kept as written.
     IdentityFileToken,
+    /// A `CertificateFile` of a jump host: its gateway gets none, as with the C# importer.
+    JumpCertificateNotImported,
     /// A `CertificateFile` that is not an absolute path once `~` is replaced, or that holds a
     /// `%` token other than `%%`: not imported, since the tokens need running state.
     CertificateFileDropped,
@@ -211,8 +215,6 @@ pub struct Hop {
     pub user: Option<String>,
     /// Its key, from the block the alias names.
     pub identity_file: Option<String>,
-    /// Its certificate, from that block, with the checks of a server's.
-    pub certificate_file: Option<String>,
 }
 
 /// A server of the file, one per alias.
@@ -665,7 +667,11 @@ fn apply(
         "certificatefile" if section.values.certificate_file.is_none() => {
             section.values.certificate_file =
                 Some(if let Some(path) = certificate_path(&at.value, home) {
-                    Certificate::Named(path)
+                    Certificate::Named(At {
+                        value: path,
+                        file: at.file,
+                        line,
+                    })
                 } else {
                     say(Level::Warning, Code::CertificateFileDropped, at.value);
                     Certificate::Dropped
@@ -910,6 +916,8 @@ struct Resolver<'a> {
     sections: &'a [Section],
     known: HashMap<String, Rc<Values>>,
     budget: Budget,
+    /// The `CertificateFile` lines of jump hosts already said, by file and line.
+    certificates_said: HashSet<(Option<Arc<str>>, usize)>,
 }
 
 impl Resolver<'_> {
@@ -959,6 +967,7 @@ fn candidates(
         sections,
         known: HashMap::new(),
         budget: Budget::new(sections),
+        certificates_said: HashSet::new(),
     };
     resolver.budget.also(hidden::patterns(hidden));
     let mut found = Vec::new();
@@ -1024,7 +1033,10 @@ fn candidates(
                 port: values.port.unwrap_or(DEFAULT_SSH_PORT),
                 user: values.user.clone(),
                 identity_file: values.identity_file.clone(),
-                certificate_file: named_certificate(&values),
+                certificate_file: match &values.certificate_file {
+                    Some(Certificate::Named(at)) => Some(at.value.clone()),
+                    Some(Certificate::Dropped) | None => None,
+                },
                 line: section.line,
                 proxy_jump: route.hops,
                 route_lost: route.lost,
@@ -1266,6 +1278,8 @@ fn chain(
     .into();
     // The gateways, the last one first.
     let mut hops = Vec::new();
+    // Said only if the route is kept: a lost one makes no gateway.
+    let mut missed = Vec::new();
     loop {
         if hops.len() + next.len() > MAX_GATEWAY_CHAIN_DEPTH {
             diagnostics.push(refused(Code::ProxyJumpTooLong, alias));
@@ -1289,6 +1303,7 @@ fn chain(
                 diagnostics.push(refused(Code::ProxyJumpCycle, alias));
                 return Some(without_route());
             }
+            missed.extend(missed_certificate(&values).cloned());
             segment.push(gateway);
         }
         hops.extend(segment.into_iter().rev());
@@ -1303,15 +1318,33 @@ fn chain(
         };
     }
     hops.reverse();
+    for at in missed {
+        if resolver
+            .certificates_said
+            .insert((at.file.clone(), at.line))
+        {
+            diagnostics.push(about(
+                &at,
+                Level::Warning,
+                Code::JumpCertificateNotImported,
+                &at.value,
+            ));
+        }
+    }
     Some(Route { hops, lost: false })
 }
 
-/// The certificate kept of what a name reads.
-fn named_certificate(values: &Values) -> Option<String> {
-    match &values.certificate_file {
-        Some(Certificate::Named(path)) => Some(path.clone()),
-        Some(Certificate::Dropped) | None => None,
-    }
+/// The certificate a jump host's sections give, when its gateway would miss it: not the one
+/// found by itself beside the key.
+fn missed_certificate(values: &Values) -> Option<&At<String>> {
+    let Some(Certificate::Named(at)) = &values.certificate_file else {
+        return None;
+    };
+    let beside_key = values
+        .identity_file
+        .as_ref()
+        .is_some_and(|key| at.value == format!("{key}{CERTIFICATE_SUFFIX}"));
+    (!beside_key).then_some(at)
 }
 
 /// A hop with what its name reads from the sections; `None` when its `HostName` holds a
@@ -1329,7 +1362,6 @@ fn resolve(raw: RawHop, values: &Values) -> Option<Hop> {
             .filter(|user| !user.trim().is_empty())
             .or_else(|| values.user.clone()),
         identity_file: values.identity_file.clone(),
-        certificate_file: named_certificate(values),
         host: raw.host,
     })
 }
@@ -1649,7 +1681,7 @@ impl Gateways {
                 );
                 let name = self.unique(&base);
                 self.made.push(SshGateway {
-                    certificate_path: hop.certificate_file.as_ref().map(PathBuf::from),
+                    certificate_path: None,
                     id: id.clone(),
                     name,
                     host: hop.host_name.clone(),
