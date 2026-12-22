@@ -94,7 +94,7 @@ Les blocs `Match` ne sont pas lus, et le diagnostic le dit (**Bloc Match non lu*
 | `Port` | Gardé. Une valeur hors de 1 à 65535 devient 22, et c'est dit. |
 | `User` | Gardé. |
 | `IdentityFile` | Le premier est gardé. Un `~` au début devient votre dossier personnel, et c'est dit. Les autres substitutions comme `%d` ou `%u` sont gardées telles quelles, et c'est dit : vérifiez le chemin importé. |
-| `CertificateFile` | Gardé, pour un hôte ou un serveur de rebond, si c'est un chemin absolu sans substitution `%` (sauf `%%`). Sinon abandonné, et c'est dit. |
+| `CertificateFile` | Gardé pour un hôte si c'est un chemin absolu sans substitution `%` (sauf `%%`). Sinon abandonné, et c'est dit. Non importé pour un serveur de rebond (voir plus bas). |
 | `ProxyJump` | Devient une chaîne de passerelles SSH (voir plus bas). |
 | `ProxyCommand` | Non importé, et c'est dit. |
 | `LocalForward`, `DynamicForward`, `RemoteForward` | Voir plus bas. |
@@ -115,10 +115,14 @@ devient une chaîne de passerelles SSH. Un serveur de rebond peut aussi s'écrir
 `ssh://[utilisateur@]hôte[:port]`, et une adresse peut être entre crochets
 (`[fe80::1]:22`).
 
-- Chaque serveur de rebond est lu comme un hôte : `HostName`, `Port`, `User`,
-  `IdentityFile` et `CertificateFile` viennent des sections qui correspondent à son nom. Un
-  utilisateur ou un port écrit dans `ProxyJump` l'emporte. Ses redirections de ports ne sont
-  pas importées.
+- Chaque serveur de rebond est lu comme un hôte : `HostName`, `Port`, `User` et
+  `IdentityFile` viennent des sections qui correspondent à son nom. Un utilisateur ou un
+  port écrit dans `ProxyJump` l'emporte. Ses redirections de ports ne sont pas importées.
+- Le `CertificateFile` d'un serveur de rebond n'est **pas importé** : sa passerelle n'en
+  reçoit aucun. L'aperçu le dit, une fois pour chaque ligne concernée : "Le certificat d'un
+  serveur de rebond n'est pas importé : indiquez-le sur sa passerelle SSH." Rien n'est dit
+  quand le fichier est l'`IdentityFile` suivi de `-cert.pub` : Heimdall trouve celui-là de
+  lui-même à côté de la clé.
 - Le `ProxyJump` du **premier** serveur de rebond est ouvert avant lui, comme le fait
   OpenSSH. Le `ProxyJump` d'un serveur suivant n'est pas lu.
 - Une chaîne compte au plus **cinq** passerelles.

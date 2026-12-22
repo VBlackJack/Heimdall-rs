@@ -89,7 +89,7 @@ Inside a block it is not followed, and the diagnostics say so.
 | `Port` | Kept. A value that is not 1 to 65535 becomes 22, and said. |
 | `User` | Kept. |
 | `IdentityFile` | The first one is kept. A leading `~` becomes your home folder, and said. Other tokens such as `%d` or `%u` are kept as written, and said: check the imported path. |
-| `CertificateFile` | Kept, for a host or a jump host, when it is an absolute path without `%` tokens (`%%` excepted). Otherwise dropped, and said. |
+| `CertificateFile` | Kept for a host when it is an absolute path without `%` tokens (`%%` excepted). Otherwise dropped, and said. Not imported for a jump host (see below). |
 | `ProxyJump` | Becomes a chain of SSH gateways (see below). |
 | `ProxyCommand` | Not imported, and said. |
 | `LocalForward`, `DynamicForward`, `RemoteForward` | See below. |
@@ -108,9 +108,13 @@ as a warning in the summary.
 SSH gateways. A jump host may also be written `ssh://[user@]host[:port]`, and an address may
 stand in brackets (`[fe80::1]:22`).
 
-- Each jump host is read like any host: `HostName`, `Port`, `User`, `IdentityFile` and
-  `CertificateFile` come from the sections that match its name. A user or port written in
-  `ProxyJump` wins. Its port forwards are not imported.
+- Each jump host is read like any host: `HostName`, `Port`, `User` and `IdentityFile` come
+  from the sections that match its name. A user or port written in `ProxyJump` wins. Its
+  port forwards are not imported.
+- The `CertificateFile` of a jump host is **not imported**: its gateway gets none. The
+  preview says so, once for each such line: "The certificate of a jump host is not imported:
+  name it on its SSH gateway." Nothing is said when the file is the `IdentityFile` followed
+  by `-cert.pub`: Heimdall finds that one beside the key by itself.
 - The `ProxyJump` of the **first** jump host is opened before it, as OpenSSH does. The
   `ProxyJump` of a later jump host is not read.
 - A chain holds up to **five** gateways.
