@@ -149,9 +149,22 @@ fn sessions<'a>(
 fn gateway_card<'a>(entry: &GatewayEntry) -> Element<'a, Message> {
     let mut content = column![
         row![
-            text(server_text(&entry.name)).size(font_size::BODY),
-            text(address(&entry.host, entry.port)).size(font_size::CAPTION),
-            iced::widget::space::horizontal(),
+            // Laid out last, in what the count and the buttons leave: the address goes under
+            // the name, and either is broken, rather than a button squeezed.
+            container(
+                row![
+                    text(server_text(&entry.name))
+                        .size(font_size::BODY)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                    text(address(&entry.host, entry.port))
+                        .size(font_size::CAPTION)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                ]
+                .spacing(spacing::SM)
+                .align_y(Alignment::Center)
+                .wrap()
+            )
+            .width(Length::Fill),
             text(fl!("ui-gateways-sessions", count = entry.sessions.len()))
                 .size(font_size::CAPTION),
             button(text(fl!("ui-gateways-edit")))
