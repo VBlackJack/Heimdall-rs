@@ -62,16 +62,22 @@ derived from iced's text editor (`src/text_editor.rs` of iced_widget 0.14.2), wi
 line-number gutter and horizontal scrolling added.
 
 - Copyright 2019 Héctor Ramón, Iced contributors.
-- Licensed under the MIT license; its full text heads that file, and states what changed.
+- Licensed under the MIT license; its full text heads that file, and states what changed. In a
+  package, the licence text is in `third-party-licenses/iced-0.14.0/LICENSE`.
 
 ## two-face 0.4.5 and 0.5.2, syntax definitions
 
 The syntax definitions of the integrated editor's highlighting come from two-face and are
-compiled into the binaries. They are under their authors' licences, reproduced in two-face's
-acknowledgements:
+compiled into the binaries. They are under their authors' licences. The texts of those that ask
+to be acknowledged are in these two files, written from two-face's own data:
 
-- [`vendor/two-face/acknowledgements-0.4.5.md`](vendor/two-face/acknowledgements-0.4.5.md)
-- [`vendor/two-face/acknowledgements-0.5.2.md`](vendor/two-face/acknowledgements-0.5.2.md)
+- [`vendor/two-face/acknowledgements-0.4.5.md`](vendor/two-face/acknowledgements-0.4.5.md): for
+  0.4.5, whose source is <https://github.com/CosmicHorrorDev/two-face>, tag `v0.4.5`.
+- [`vendor/two-face/acknowledgements-0.5.2.md`](vendor/two-face/acknowledgements-0.5.2.md): for
+  0.5.2, whose source is <https://codeberg.org/CosmicHarper/two-face>, tag `v0.5.2+bat-0.26.1`.
+
+The colour themes of this highlighting are the default ones of syntect 5.3.0; syntect's licence
+is in `third-party-licenses`.
 
 ## option-ext 0.2.0
 
@@ -123,6 +129,7 @@ theme adapts the background hue and the accent of the Magellan corporate identit
 
 ## Rust crates and standard library
 
-The licence texts of the linked Rust crates and of the Rust standard library are in the
-`third-party-licenses` folder of each package; its `INDEX.txt` lists the crates.
+The licence texts that the linked Rust crates publish, and those of the Rust standard library,
+are in the `third-party-licenses` folder of each package. Its `INDEX.txt` lists the crates taken
+from crates.io and says for each where its text is, or that none is needed.
 `deny.toml`, in the source repository, holds the licences the project accepts.

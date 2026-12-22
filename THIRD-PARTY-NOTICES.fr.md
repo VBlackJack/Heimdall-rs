@@ -66,16 +66,25 @@ marge de numéros de ligne et un défilement horizontal ajoutés.
 
 - Copyright 2019 Héctor Ramón, Iced contributors.
 - Sous licence MIT ; son texte complet ouvre ce fichier et décrit les modifications (en
-  anglais).
+  anglais). Dans un paquet, le texte de la licence est dans
+  `third-party-licenses/iced-0.14.0/LICENSE`.
 
 ## two-face 0.4.5 et 0.5.2, définitions de syntaxe
 
 Les définitions de syntaxe de la coloration de l'éditeur intégré viennent de two-face et sont
-compilées dans les exécutables. Elles sont sous les licences de leurs auteurs, reproduites
-dans les remerciements de two-face (en anglais) :
+compilées dans les exécutables. Elles sont sous les licences de leurs auteurs. Les textes de
+celles qui demandent une mention sont dans ces deux fichiers, établis depuis les données de
+two-face (en anglais) :
 
-- [`vendor/two-face/acknowledgements-0.4.5.md`](vendor/two-face/acknowledgements-0.4.5.md)
-- [`vendor/two-face/acknowledgements-0.5.2.md`](vendor/two-face/acknowledgements-0.5.2.md)
+- [`vendor/two-face/acknowledgements-0.4.5.md`](vendor/two-face/acknowledgements-0.4.5.md) : pour
+  la 0.4.5, dont les sources sont à l'adresse <https://github.com/CosmicHorrorDev/two-face>,
+  étiquette `v0.4.5`.
+- [`vendor/two-face/acknowledgements-0.5.2.md`](vendor/two-face/acknowledgements-0.5.2.md) : pour
+  la 0.5.2, dont les sources sont à l'adresse <https://codeberg.org/CosmicHarper/two-face>,
+  étiquette `v0.5.2+bat-0.26.1`.
+
+Les thèmes de couleurs de cette coloration sont ceux fournis par défaut par syntect 5.3.0 ; la
+licence de syntect est dans `third-party-licenses`.
 
 ## option-ext 0.2.0
 
@@ -128,6 +137,7 @@ propriétaire, sur lesquelles rien n'est revendiqué.
 
 ## Crates Rust et bibliothèque standard
 
-Les textes des licences des crates Rust liées et de la bibliothèque standard de Rust sont dans
-le dossier `third-party-licenses` de chaque paquet ; son `INDEX.txt` liste les crates.
+Les textes de licence que publient les crates Rust liées, et ceux de la bibliothèque standard de
+Rust, sont dans le dossier `third-party-licenses` de chaque paquet. Son `INDEX.txt` liste les
+crates venues de crates.io et dit pour chacune où se trouve son texte, ou qu'aucun n'est requis.
 `deny.toml`, dans le dépôt des sources, contient les licences acceptées par le projet.
