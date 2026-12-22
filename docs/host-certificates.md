@@ -115,7 +115,8 @@ At the end, Heimdall says what went wrong, if anything:
 | Message | What to do |
 | --- | --- |
 | ... @revoked lines of ... could not be read and are not applied ... | Correct the lines named (the first five are). What they revoke is not refused until then. |
-| ... exists but cannot be read ... | Check the file: permissions, that it is a file, its size (50 MiB at most) and its encoding. Said too when Heimdall does not know your home folder. |
+| ... exists but cannot be read ... | Check the file: permissions, that it is a file, its size (50 MiB at most) and its encoding. |
+| The home folder is not known, so ~/.ssh/known_hosts was not read at this start ... | Heimdall could not find your home folder, so it did not look for the file: a revocation added to it since it was last read is not refused. Check that your account has its user profile (Windows) or home folder (Linux), then restart Heimdall. |
 | The revocations of your OpenSSH known_hosts are enforced for this session, but could not be saved | Check that the rules file and its folder can be written. |
 | The revocations of your OpenSSH known_hosts could not be applied ... | Restart Heimdall. Until it succeeds, do not rely on those revocations. |
 | The trust rules file cannot be used, so no SSH connection is made until it is fixed | See [Repairing the file](#repairing-the-file). |
