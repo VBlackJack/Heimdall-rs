@@ -287,8 +287,56 @@ fn the_options_tab_warns_of_forwarding_beside_a_chosen_key() {
     forward(&mut shell, false);
     assert!(!drawn(&shell, WARNING), "no forwarding");
 
-    // SFTP forwards no agent, whatever the draft keeps from SSH.
-    forward(&mut shell, true);
+    // SFTP forwards no agent. Another protocol is a new draft, so both are set again: the
+    // form draws no box for forwarding, but the draft takes it.
     send(&mut shell, AppMessage::ChooseProtocol(DraftProtocol::Sftp));
+    forward(&mut shell, true);
+    send(
+        &mut shell,
+        AppMessage::ChooseAgentKey(Some(CHOSEN.to_owned())),
+    );
+    let _ = shell.update(Message::ProfileTab(ProfileTab::Options));
     assert!(!drawn(&shell, WARNING), "SFTP");
+}
+
+#[test]
+fn under_the_list_a_comment_written_as_a_fingerprint_comes_after_the_true_one() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = shell(dir.path());
+    send(&mut shell, AppMessage::NewGateway);
+    let generation = shell.app().agent_generation();
+    send(
+        &mut shell,
+        AppMessage::AgentKeysListed(generation, vec![key(OTHER)]),
+    );
+    send(
+        &mut shell,
+        AppMessage::ChooseAgentKey(Some(CHOSEN.to_owned())),
+    );
+    let settings = Settings {
+        fonts: FONTS.iter().map(|face| (*face).into()).collect(),
+        ..Settings::default()
+    };
+    let mut ui = common::simulator(settings, WINDOW, shell.view());
+    let fingerprint = ui.find(CHOSEN).expect("the fingerprint").bounds();
+    let comment = ui.find(OTHER).expect("the comment").bounds();
+    assert!(
+        fingerprint.y < comment.y,
+        "{fingerprint:?} over {comment:?}"
+    );
+}
+
+#[test]
+fn an_ecdsa_key_is_said_with_its_curve() {
+    for curve in ["256", "384", "521"] {
+        let held = AgentKey {
+            key_type: format!("ecdsa-sha2-nistp{curve}"),
+            ..key("work")
+        };
+        let (_, selected) = choices(&[held], Some(CHOSEN));
+        assert_eq!(
+            selected.label,
+            format!("SHA256:uNiVztksC... - ECDSA-{curve}")
+        );
+    }
 }
