@@ -186,15 +186,47 @@ fn keys_that_fail_after_the_rules_were_written_carry_what_was_written() {
     // A folder where the store is: no key can be read nor recorded.
     fs::create_dir(dir.path().join("known_hosts")).expect("folder");
     import(&mut app, HostKeysMessage::Import { authorities: 1 });
-    let Some(
-        Dialog::HostKeysUnreadable { rules: added, .. }
-        | Dialog::HostKeysRulesFailed { rules: added, .. },
-    ) = &app.dialog
-    else {
-        panic!("not said: {:?}", app.dialog);
+    // Windows does not open a folder as a file, a read that failed. Unix opens it and
+    // fails on its first line, which is said as keys not recorded.
+    let added = match &app.dialog {
+        Some(Dialog::HostKeysUnreadable { rules: added, .. }) if cfg!(windows) => added,
+        Some(Dialog::HostKeysNotRecorded {
+            recorded: 0,
+            rules: added,
+            ..
+        }) if cfg!(unix) => added,
+        other => panic!("not said: {other:?}"),
     };
     assert_eq!((added.authorities, added.revocations), (1, 1));
     assert!(rules(dir.path()).contains("@cert-authority"));
+}
+
+#[test]
+fn a_failure_after_a_key_was_written_counts_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (ed, other) = (key("host-ed25519"), key("host-ed25519-other"));
+    let mut app = previewing(dir.path(), format!("a.lab {ed}\nb.lab {other}\n"));
+    // A comment is written after its key, as it is: this one adds a line for `b.lab` whose
+    // key does not read, so the store fails at the second key, once the first is written.
+    let shown = match &mut app.dialog {
+        Some(Dialog::HostKeysPreview(shown)) => shown,
+        other => panic!("not the preview: {other:?}"),
+    };
+    shown.rows[0]
+        .candidate
+        .key
+        .set_comment("\nb.lab ssh-ed25519 !");
+    app.update(Message::ConfirmDialog);
+    assert!(
+        matches!(
+            app.dialog,
+            Some(Dialog::HostKeysNotRecorded { recorded: 1, .. })
+        ),
+        "{:?}",
+        app.dialog
+    );
+    let written = fs::read_to_string(dir.path().join("known_hosts")).expect("store");
+    assert!(written.contains("a.lab ssh-ed25519 "), "{written}");
 }
 
 #[test]

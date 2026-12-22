@@ -174,6 +174,8 @@ pub struct MergeReport {
     /// The file is there and could not be read: its revocations apply only as they were last
     /// read, if they ever were.
     pub source_unreadable: bool,
+    /// The home folder is unknown: the user's file was not looked for.
+    pub home_unknown: bool,
     /// The authorities the file names that the trust rules do not hold, each by its patterns
     /// and fingerprint; `None` for one that cannot be identified. None of them is trusted: a
     /// person imports an authority, the startup never does.
@@ -184,7 +186,10 @@ impl MergeReport {
     /// Whether there is nothing to tell.
     #[must_use]
     pub fn is_quiet(&self) -> bool {
-        self.failure.is_none() && self.unread.count == 0 && !self.source_unreadable
+        self.failure.is_none()
+            && self.unread.count == 0
+            && !self.source_unreadable
+            && !self.home_unknown
     }
 }
 
@@ -207,6 +212,7 @@ pub fn merge_revocations_releasing(
             unread: UnreadRevocations::of(&text),
             source_unreadable,
             authorities: unimported_authorities(&text, store),
+            home_unknown: false,
         }
     })
 }
