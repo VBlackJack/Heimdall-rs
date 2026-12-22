@@ -420,7 +420,7 @@ fn drop_past_the_limit(diagnostics: &mut Vec<Diagnostic>) -> usize {
 /// When names are read again (`CanonicalizeHostname`, `Match final` or `canonical`, a
 /// `HostName` in a `Match` block), a route anywhere in the file may reach a server none of
 /// whose sections gives one. What the first reading set stays.
-fn routes_of_other_names(sections: &[Section], hidden: &mut Vec<hidden::Line>) {
+fn routes_of_other_names(sections: &[Section], hidden: &mut Vec<Scope>) {
     let route = !hidden.is_empty()
         || sections.iter().any(|section| {
             let proxy = &section.values.proxy;
@@ -428,13 +428,7 @@ fn routes_of_other_names(sections: &[Section], hidden: &mut Vec<hidden::Line>) {
                 || proxy.jump.as_ref().is_some_and(|at| is_set(&at.value.0))
         });
     if route {
-        hidden::add(
-            hidden,
-            hidden::Line {
-                after: usize::MAX,
-                scope: Scope::Everywhere,
-            },
-        );
+        hidden::add(hidden, Scope::Everywhere);
     }
 }
 
@@ -462,7 +456,7 @@ struct Reader<'a> {
     current: Option<Section>,
     /// The block whose lines are skipped, if one is.
     skipping: Option<Skip>,
-    hidden: Vec<hidden::Line>,
+    hidden: Vec<Scope>,
     /// The file has names read a second time.
     resolved_again: bool,
     /// Past a limit: nothing more is read.
@@ -497,13 +491,9 @@ impl Reader<'_> {
         );
     }
 
-    /// Notes something not imported that may hold a route, at this place.
+    /// Notes something not imported that may hold a route.
     fn hide(&mut self, scope: Scope) {
-        let line = hidden::Line {
-            after: self.sections.len(),
-            scope,
-        };
-        if hidden::add(&mut self.hidden, line) {
+        if hidden::add(&mut self.hidden, scope) {
             self.over |= !limits::hidden_within(&self.hidden);
         }
     }
@@ -525,7 +515,11 @@ impl Reader<'_> {
         };
         let route = match keyword {
             "proxyjump" | "proxycommand" => is_set(value),
-            "include" => true,
+            // A `Match final` in it counts even when the block does not match.
+            "include" => {
+                self.resolved_again = true;
+                true
+            }
             // It may name a host whose route the file gives.
             "hostname" => {
                 self.resolved_again |= !unread_host;
@@ -533,19 +527,43 @@ impl Reader<'_> {
             }
             _ => false,
         };
-        if route && !hidden::says(&self.hidden, scope) {
+        if route && !self.hidden.contains(scope) {
             let scope = scope.clone();
             self.hide(scope);
         }
     }
 
+    /// A line whose keyword OpenSSH may join or split otherwise than here: it may start a
+    /// block, or give any server a route.
+    fn unread(&mut self, line: usize, text: &str) {
+        let shown = sections::shown(text);
+        self.say(
+            Level::Warning,
+            line,
+            Code::UnknownDirectiveIgnored,
+            Some(&shown),
+        );
+        self.close();
+        self.hide(Scope::Everywhere);
+        self.skipping = Some(Skip::Host);
+    }
+
     /// One line, `file` being where it is.
     fn read(&mut self, file: Option<&Arc<str>>, line: usize, raw: &str) {
-        let Some((directive, value, quoted)) = split_directive(strip_comment(raw).trim()) else {
+        let text = strip_comment(raw).trim();
+        if !has_plain_keyword(text) {
+            self.unread(line, text);
+            return;
+        }
+        let Some((directive, value, quoted)) = split_directive(text) else {
             return;
         };
         // Matched whatever its case; named as written.
         let keyword = directive.to_ascii_lowercase();
+        let value = match keyword.as_str() {
+            "proxyjump" | "proxycommand" => whole_route(raw, value),
+            _ => value,
+        };
         // Anything but `no` turns it on, or may.
         if keyword == "canonicalizehostname" {
             self.resolved_again |= !value.eq_ignore_ascii_case(CANONICALIZE_OFF);
@@ -587,6 +605,7 @@ impl Reader<'_> {
             }
             "include" => {
                 self.say(Level::Warning, line, Code::IncludeIgnored, Some(&value));
+                self.resolved_again = true;
                 // Read only by the servers of the block it stands in, when it has any.
                 if self
                     .current
@@ -1040,7 +1059,7 @@ fn about<T>(at: &At<T>, level: Level, code: Code, context: &str) -> Diagnostic {
 /// The servers of `sections`; `None` when they are past a limit.
 fn candidates(
     sections: &[Section],
-    hidden: &[hidden::Line],
+    hidden: &[Scope],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Vec<Candidate>> {
     let mut resolver = Resolver {
@@ -1107,9 +1126,7 @@ fn candidates(
             if let Some(at) = &values.dynamic_forward {
                 *given.entry((at.file.clone(), at.line)).or_default() += 1;
             }
-            let route_hidden = !route.lost
-                && route.hops.is_empty()
-                && hidden::may_reach(hidden, sections, alias, &host_name);
+            let route_hidden = is_doubted(hidden, sections, (alias, &host_name), &route);
             found.push(Candidate {
                 alias: alias.clone(),
                 host_name,
@@ -1136,6 +1153,21 @@ fn candidates(
     say_unused_patterns(sections, &resolver, diagnostics);
     say_shared_forwards(sections, &found, &given, diagnostics);
     Some(found)
+}
+
+/// Whether what is not imported may change how a server is reached: any route for one that
+/// has none, and for a chain, what names its first gateway.
+fn is_doubted(
+    hidden: &[Scope],
+    sections: &[Section],
+    (alias, host_name): (&str, &str),
+    route: &Route,
+) -> bool {
+    let (alias, host_name, named_only) = match route.hops.first() {
+        Some(first) => (first.host.as_str(), first.host_name.as_str(), true),
+        None => (alias, host_name, false),
+    };
+    !route.lost && hidden::may_reach(hidden, sections, alias, host_name, named_only)
 }
 
 /// Says each `LocalForward` and `DynamicForward` of a section shared by several servers,
@@ -1553,6 +1585,33 @@ fn split_directive(line: &str) -> Option<(String, String, bool)> {
         rest
     };
     Some((directive.to_owned(), value.to_owned(), quoted))
+}
+
+/// Whether the keyword of a line, up to a space or `=`, is ASCII letters and digits only,
+/// in quotes or not. OpenSSH joins `Ho"st"` and passes over a leading `=`; neither is guessed
+/// at here. A blank line has nothing to refuse.
+fn has_plain_keyword(line: &str) -> bool {
+    if line.is_empty() {
+        return true;
+    }
+    let word = line.split([' ', '\t', '=']).next().unwrap_or_default();
+    let word = word
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(word);
+    !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// The value of a `ProxyJump` or `ProxyCommand`. OpenSSH takes the rest of the line for them,
+/// so a `none` followed by a comment is not `none`.
+fn whole_route(raw: &str, value: String) -> String {
+    if is_set(&value) {
+        return value;
+    }
+    split_keyword(raw.trim())
+        .map(|(_, rest)| rest)
+        .filter(|rest| rest.contains('#'))
+        .map_or(value, str::to_owned)
 }
 
 /// Whether a `Match` line with these arguments has the file read a second time.

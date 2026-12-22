@@ -42,8 +42,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use super::{
-    Argument, BYTE_ORDER_MARK, Code, Diagnostic, Item, Level, Parsed, parse_lines, split_arguments,
-    split_directive, split_keyword, strip_comment,
+    Argument, BYTE_ORDER_MARK, Code, Diagnostic, Item, Level, Parsed, has_plain_keyword,
+    parse_lines, split_arguments, split_directive, split_keyword, strip_comment,
 };
 
 /// How deep `Include` goes: the file read first is at depth 0.
@@ -237,11 +237,15 @@ impl Expander {
     /// The lines of `text`, an `Include` before the first block followed.
     fn read_text(&mut self, text: &str, file: Option<&Arc<str>>, depth: usize) {
         let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        // Only `\n` ends a line, as for OpenSSH.
+        let text = text.replace("\r\n", "\n");
         let mut in_block = false;
         for (index, raw) in text.split('\n').enumerate() {
             let line = index + 1;
-            let directive = split_directive(strip_comment(raw).trim());
+            let meant = strip_comment(raw).trim();
+            // A line that is not understood may open a block.
+            in_block |= !has_plain_keyword(meant);
+            let directive = split_directive(meant);
             let keyword = directive
                 .as_ref()
                 .map(|(directive, ..)| directive.to_ascii_lowercase());

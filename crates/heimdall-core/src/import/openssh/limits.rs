@@ -18,7 +18,7 @@
 //! matched against every pattern, so their numbers are bounded and a file past them is
 //! refused whole. Each is far above what a file written by hand holds.
 
-use super::hidden::{self, Line};
+use super::hidden::{self, Scope};
 use super::sections::Section;
 
 /// Most lines read, the included files' counted.
@@ -67,7 +67,7 @@ pub(super) fn within(sections: &[Section]) -> bool {
 }
 
 /// Whether what may hold a route is within the limits of counts and lengths.
-pub(super) fn hidden_within(lines: &[Line]) -> bool {
+pub(super) fn hidden_within(lines: &[Scope]) -> bool {
     lines.len() <= MAX_HIDDEN
         && hidden::patterns(lines).count() <= MAX_HIDDEN
         && hidden::patterns(lines).all(|pattern| pattern.len() <= MAX_NAME_BYTES)

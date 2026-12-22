@@ -657,3 +657,11 @@ fn what_cannot_be_read_as_a_file_is_refused_not_ignored() {
     assert_eq!(with_code(&parsed, Code::IncludeRefused).len(), 2);
     assert!(parsed.candidates[0].route_hidden);
 }
+
+#[test]
+fn a_lone_carriage_return_does_not_end_a_line() {
+    let home = Home::new();
+    home.file("config", "Host app\n  User a\rHost other\n");
+    let parsed = home.parse();
+    assert_eq!(aliases(&parsed), ["app"]);
+}

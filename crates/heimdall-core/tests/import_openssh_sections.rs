@@ -699,15 +699,15 @@ fn a_route_in_a_match_block_marks_the_hosts_it_may_reach() {
         ("Host app\nMatch all\n  ProxyJump none\n  User bob\n", false),
         (
             "Host app\n  ProxyCommand none\nMatch all\n  ProxyJump gw\n",
-            false,
+            true,
         ),
         (
             "Host app\n  ProxyJump none\nMatch all\n  ProxyJump gw\n",
-            false,
+            true,
         ),
         (
             "Host app\n  ProxyJump none\nMatch all\n  ProxyCommand nc\n",
-            false,
+            true,
         ),
         (
             "Match all\n  ProxyJump gw\nHost app\n  ProxyCommand none\n",
@@ -884,7 +884,7 @@ fn a_blank_route_is_lost_and_a_quoted_keyword_or_none_command_is_read() {
         let parsed = read(&format!("Host app\n  {line}\n"));
         assert!(host(&parsed, "app").route_lost, "{line}");
     }
-    for line in ["\"ProxyJump\" gw", "ProxyJump\"gw\""] {
+    for line in ["\"ProxyJump\" gw"] {
         let parsed = read(&format!("Host app\n  {line}\n"));
         assert!(
             !host(&parsed, "app").proxy_jump.is_empty() || host(&parsed, "app").route_lost,
@@ -987,4 +987,62 @@ fn the_length_of_a_host_name_is_counted_in_the_matching_work() {
     let refused = read(&config(&"h".repeat(250)));
     assert!(refused.candidates.is_empty());
     assert_eq!(said(&refused, Code::TooLarge).len(), 1);
+}
+
+#[test]
+fn a_hidden_route_marks_a_host_wherever_it_stands() {
+    for config in [
+        "Match host app\n  ProxyJump gw\nHost app\n  ProxyJump none\nMatch host app\n  ProxyJump gw\n",
+        "Host app\n  ProxyCommand none\nHost other\n  Include x\nHost *.corp\n",
+        "Host app\nHost *.corp\n  ProxyJump gw\nHost other\n  Include x\n",
+        "Host app\n  ProxyJump gw\nHost gw\nMatch host gw\n  ProxyJump other\n",
+    ] {
+        assert!(host(&read(config), "app").route_hidden, "{config}");
+    }
+    let any = read("Host app\n  ProxyJump gw\nMatch all\n  ProxyJump other\n");
+    assert!(!host(&any, "app").route_hidden);
+}
+
+#[test]
+fn a_keyword_that_is_not_plain_may_hide_any_route() {
+    for line in [
+        "Proxy\"Jump\" gw",
+        "=ProxyJump gw",
+        "Mat\"ch\" all",
+        "Ho\"st\" x",
+        "ProxyJump\"gw\"",
+    ] {
+        let parsed = read(&format!("Host app\n  {line}\n  User bob\nHost db\n"));
+        assert!(host(&parsed, "app").route_hidden, "{line}");
+        assert_eq!(host(&parsed, "app").user, None, "{line}");
+        assert!(host(&parsed, "db").route_hidden, "{line}");
+    }
+}
+
+#[test]
+fn none_followed_by_a_comment_is_a_route_that_is_lost() {
+    for line in ["ProxyCommand none # x", "ProxyJump none # x"] {
+        let parsed = read(&format!("Host app\n  {line}\n"));
+        assert!(host(&parsed, "app").route_lost, "{line}");
+    }
+}
+
+#[test]
+fn more_different_match_scopes_than_the_most_refuse_the_file() {
+    let config: String = (0..1_001)
+        .map(|n| format!("Match host x{n}\n  ProxyJump g\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    assert_refused(&format!("Host app\n{config}"));
+}
+
+#[test]
+fn a_long_list_of_names_is_cut_in_a_note() {
+    let names: Vec<String> = (0..100).map(|n| format!("name{n}")).collect();
+    let parsed = read(&format!("Host {}\n  LocalForward bad\n", names.join(" ")));
+    let shown = said(&parsed, Code::LocalForwardNotImported)[0]
+        .context
+        .clone()
+        .expect("context");
+    assert!(shown.ends_with("...: bad"), "{shown}");
 }
