@@ -26,14 +26,32 @@ mod common;
 use std::path::Path;
 
 use heimdall_app::{App, AppConfig, Message as AppMessage, SessionsMessage, SystemCredentials};
+use heimdall_core::import::putty::{RawSession, Value};
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::settings::Language;
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
+use heimdall_ui::sessions_view::{diagnostics_id, rows_id};
 use heimdall_ui::shell::{Message, Shell};
 use heimdall_ui::terminal_view::FONTS;
 use iced::{Font, Pixels, Rectangle, Settings, Size, mouse};
+
+/// The most the two lists take.
+const ROWS_MOST: f32 = 300.0;
+const DIAGNOSTICS_MOST: f32 = 130.0;
+
+/// Two lines of a list.
+const TWO_LINES: f32 = 2.0 * 16.9;
+
+/// Room below and above a dialog button's label.
+const BUTTON_TOP: f32 = 6.0;
+
+/// Servers and diagnostics enough to fill both lists.
+const MANY: usize = 20;
+
+/// A window in which the lists take all they ask for.
+const TALL: Size = Size::new(1400.0, 950.0);
 
 /// The smallest window laid out for.
 const SMALL: Size = Size::new(800.0, 600.0);
@@ -103,6 +121,11 @@ fn profile(name: &str) -> SshProfile {
 
 /// The window showing the preview of `config`, a profile named [`KNOWN_ALIAS`] saved.
 fn shell(dir: &Path, config: &str) -> Shell {
+    preview_of(dir, SessionsMessage::Read(Ok(config.to_owned())))
+}
+
+/// The window showing the preview `read` gives.
+fn preview_of(dir: &Path, read: SessionsMessage) -> Shell {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge([profile(KNOWN_ALIAS)]);
@@ -116,9 +139,7 @@ fn shell(dir: &Path, config: &str) -> Shell {
         files_start: dir.to_owned(),
         system_credentials: SystemCredentials::memory(),
     }));
-    let _ = shell.update(Message::App(AppMessage::Sessions(SessionsMessage::Read(
-        Ok(config.to_owned()),
-    ))));
+    let _ = shell.update(Message::App(AppMessage::Sessions(read)));
     shell
 }
 
@@ -368,4 +389,87 @@ fn a_long_word_of_the_diagnostics_wraps_clear_of_the_scrollbar() {
             "the word on several lines at {size:?}: {line:?}"
         );
     }
+}
+
+/// The buttons' labels, in the order of [`LANGUAGES`].
+const BUTTONS: [[&str; 2]; 3] = [
+    ["Cancel", "Import"],
+    ["Annuler", "Importer"],
+    ["Cancelar", "Importar"],
+];
+
+/// Every window size laid out for: the smallest, one between, and one where nothing gives.
+const SIZES: [Size; 3] = [SMALL, Size::new(1100.0, 700.0), TALL];
+
+fn height_of(ui: &mut common::Drawn<'_>, id: iced::widget::Id) -> Option<f32> {
+    ui.find(id).ok().map(|found| found.bounds().height)
+}
+
+/// The buttons are in the window, and each list keeps at least two lines, all it asks for
+/// where the window is tall enough.
+fn assert_fits(shell: &mut Shell, diagnostics: bool) {
+    for ((language, headers, _), buttons) in LANGUAGES.into_iter().zip(BUTTONS) {
+        choose(shell, language);
+        for size in SIZES {
+            let mut ui = simulator(shell, size);
+            let said = format!("{language:?} {size:?} diagnostics {diagnostics}");
+            for button in buttons {
+                let label = bounds(&mut ui, button);
+                assert!(
+                    label.y + label.height + BUTTON_TOP <= size.height,
+                    "{button} in the window: {said} {label:?}"
+                );
+            }
+            let header = bounds(&mut ui, headers[0]);
+            assert!(header.y >= 0.0, "the header in the window: {said}");
+            let rows = height_of(&mut ui, rows_id()).expect("the servers");
+            let list = height_of(&mut ui, diagnostics_id());
+            assert_eq!(list.is_some(), diagnostics, "{said}");
+            assert!(rows >= TWO_LINES, "{said}: {rows}");
+            assert!(
+                list.is_none_or(|list| list >= TWO_LINES),
+                "{said}: {list:?}"
+            );
+            if size == TALL {
+                assert!((rows - ROWS_MOST).abs() < 0.5, "{said}: {rows}");
+                assert!(
+                    list.is_none_or(|list| (list - DIAGNOSTICS_MOST).abs() < 0.5),
+                    "{said}: {list:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_buttons_stay_in_the_window_and_the_lists_give_up_their_height() {
+    let _turn = common::render_turn();
+    let dir = tempfile::tempdir().expect("dir");
+    let servers = (0..MANY)
+        .map(|index| format!("Host s{index}\n    HostName s{index}.lab\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let notes = (0..MANY)
+        .map(|index| format!("    Unknown{index} yes\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    assert_fits(&mut shell(dir.path(), &servers), false);
+    assert_fits(&mut shell(dir.path(), &format!("{servers}{notes}")), true);
+}
+
+#[test]
+fn the_putty_preview_fits_the_window_too() {
+    let _turn = common::render_turn();
+    let dir = tempfile::tempdir().expect("dir");
+    // Without a host, a session is invalid and said so: both lists fill.
+    let sessions = (0..MANY)
+        .map(|index| {
+            RawSession::new(
+                format!("s{index}"),
+                [("protocol".to_owned(), Value::Text("ssh".to_owned()))],
+            )
+        })
+        .collect();
+    let mut shell = preview_of(dir.path(), SessionsMessage::PuttyRead(Ok(sessions)));
+    assert_fits(&mut shell, true);
 }

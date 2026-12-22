@@ -28,7 +28,7 @@ use heimdall_core::import::openssh::{
 };
 use heimdall_core::import::putty;
 use heimdall_core::paths;
-use iced::widget::{Column, checkbox, column, container, row, text, tooltip};
+use iced::widget::{self, Column, checkbox, column, container, row, text, tooltip};
 use iced::{Element, Length, Padding, Theme};
 
 use crate::ellipsis;
@@ -49,6 +49,13 @@ const ROWS_HEIGHT: f32 = 300.0;
 
 /// Tallest the diagnostics grow before they scroll.
 const DIAGNOSTICS_HEIGHT: f32 = 130.0;
+
+/// Height the preview takes besides its two lists: title, summary, hint, "import all",
+/// header, buttons and the gaps between them.
+const CHROME_HEIGHT: f32 = 170.0;
+
+/// Height the diagnostics add besides their list: their count and its gaps.
+const DIAGNOSTICS_HEADING_HEIGHT: f32 = 34.0;
 
 /// Width of the column of ticks.
 const TICK_WIDTH: f32 = 50.0;
@@ -201,9 +208,39 @@ fn wrapped_cell<'a>(value: String, column: usize) -> Element<'a, Message> {
     )
 }
 
-/// The preview, as the C# `ImportSessionsPreviewDialog`.
+/// The list of servers, to find it in the window.
 #[must_use]
-pub fn preview(preview: &SessionsPreview) -> Element<'_, Message> {
+pub fn rows_id() -> widget::Id {
+    widget::Id::new("sessions-preview-rows")
+}
+
+/// The list of diagnostics, to find it in the window.
+#[must_use]
+pub fn diagnostics_id() -> widget::Id {
+    widget::Id::new("sessions-preview-diagnostics")
+}
+
+/// The heights of the list of servers and of the list of diagnostics, in a dialog layer
+/// `room` high: the most each takes, or, in a window too low for both, what is left shared
+/// in the same proportion, so that the buttons stay in the window.
+fn list_heights(room: f32, diagnostics: bool) -> (f32, f32) {
+    // A margin of a spacing above and below the card, then the card's own padding.
+    let left = room - 4.0 * spacing::LG - CHROME_HEIGHT;
+    let (left, most) = if diagnostics {
+        (
+            left - DIAGNOSTICS_HEADING_HEIGHT,
+            ROWS_HEIGHT + DIAGNOSTICS_HEIGHT,
+        )
+    } else {
+        (left, ROWS_HEIGHT)
+    };
+    let share = (left / most).clamp(0.0, 1.0);
+    (ROWS_HEIGHT * share, DIAGNOSTICS_HEIGHT * share)
+}
+
+/// The preview, as the C# `ImportSessionsPreviewDialog`, in a dialog layer `room` high.
+#[must_use]
+pub fn preview(preview: &SessionsPreview, room: f32) -> Element<'_, Message> {
     let (total, new, duplicate, invalid) = preview.counts();
     let summary = if invalid > 0 {
         fl!(
@@ -247,6 +284,13 @@ pub fn preview(preview: &SessionsPreview) -> Element<'_, Message> {
         crate::dialog_parts::note(summary),
     ]
     .spacing(spacing::SM);
+    let said: Vec<Element<'_, Message>> = preview
+        .diagnostics
+        .iter()
+        .map(diagnostic_line)
+        .chain(preview.putty_diagnostics.iter().map(putty_line))
+        .collect();
+    let (rows_height, diagnostics_height) = list_heights(room, !said.is_empty());
     // The C# hint is about ProxyJump, which only an OpenSSH file has.
     if preview.source == SessionsSource::OpenSsh {
         content = content.push(text(fl!("ui-openssh-hint")).size(font_size::BODY));
@@ -259,18 +303,10 @@ pub fn preview(preview: &SessionsPreview) -> Element<'_, Message> {
                 .text_size(font_size::BODY)
                 .on_toggle(|on| app(SessionsMessage::ChooseAll(on))),
             header,
-            styles::scroll(rows)
-                .height(Length::Shrink)
-                .height(ROWS_HEIGHT),
+            styles::scroll(rows).id(rows_id()).height(rows_height),
         ]
         .spacing(spacing::SM),
     );
-    let said: Vec<Element<'_, Message>> = preview
-        .diagnostics
-        .iter()
-        .map(diagnostic_line)
-        .chain(preview.putty_diagnostics.iter().map(putty_line))
-        .collect();
     if !said.is_empty() {
         content = content
             .push(text(fl!("ui-openssh-diagnostics", count = said.len())).size(font_size::BODY))
@@ -280,7 +316,8 @@ pub fn preview(preview: &SessionsPreview) -> Element<'_, Message> {
                         .width(Length::Fill)
                         .padding(SCROLLBAR_ROOM),
                 )
-                .height(DIAGNOSTICS_HEIGHT),
+                .id(diagnostics_id())
+                .height(diagnostics_height),
             );
     }
     content

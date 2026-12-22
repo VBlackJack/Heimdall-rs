@@ -11239,9 +11239,9 @@ fn legacy_migration_done<'a>(
 }
 
 /// The preview of an import, a table of what the file gives to choose from.
-fn import_preview(dialog: &Dialog) -> Element<'_, Message> {
+fn import_preview(dialog: &Dialog, room: f32) -> Element<'_, Message> {
     match dialog {
-        Dialog::SessionsPreview(preview) => crate::sessions_view::preview(preview),
+        Dialog::SessionsPreview(preview) => crate::sessions_view::preview(preview, room),
         Dialog::RdpPreview(preview) => crate::rdp_view::preview(preview),
         Dialog::ProfileImportPreview(preview) => crate::profile_import_view::preview(preview),
         Dialog::HostKeysPreview(preview) => crate::hostkeys_view::preview(preview),
@@ -15876,7 +15876,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::HostKeysPreview(_)
         | Dialog::ConfirmImportFile(_)
         | Dialog::ProfileImportPreview(_)
-        | Dialog::ConfirmCitrixImport(_) => import_preview(dialog),
+        | Dialog::ConfirmCitrixImport(_) => import_preview(dialog, room),
         Dialog::NetworkScan(scan) => crate::network_scan_view::dialog(scan),
         Dialog::Vault(vault) => vault_dialog(vault, forms.vault),
         Dialog::BulkPassword {
