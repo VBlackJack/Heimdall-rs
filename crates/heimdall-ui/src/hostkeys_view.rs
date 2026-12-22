@@ -31,7 +31,7 @@ use heimdall_ssh::known_hosts_import::{
 };
 use heimdall_ssh::{MAX_FILE_RULES, RuleKind, RuleStatus, RulesImported, is_broad};
 use iced::widget::{Column, checkbox, column, container, row, text};
-use iced::{Element, Length, Theme};
+use iced::{Element, Length, Padding, Theme};
 
 use crate::i18n::fl;
 use crate::sessions_view::Pick;
@@ -192,6 +192,11 @@ pub fn preview(preview: &HostKeysPreview, room: f32) -> Element<'_, Message> {
     } else {
         fl!("ui-hostkeys-import-and-trust", count = authorities)
     };
+    // The scroll bar's width kept free on the right, so nothing is drawn under the bar.
+    let list = container(list).padding(Padding {
+        right: styles::SCROLLBAR_WIDTH,
+        ..Padding::ZERO
+    });
     let mut content = content.push(
         container(styles::scroll(list)).max_height((room - CHROME_HEIGHT).max(LIST_MIN_HEIGHT)),
     );
@@ -480,8 +485,8 @@ fn diagnostic_line(diagnostic: &HostKeyDiagnostic) -> Element<'_, Message> {
         }
     };
     let warning = diagnostic.note.is_warning();
-    text(said)
-        .size(font_size::BODY)
+    // Split inside a word too: a long host pattern never runs under the scroll bar.
+    whole(said, font_size::BODY)
         .style(move |theme: &Theme| text::Style {
             color: warning.then(|| styles::error_text_color(theme)),
         })

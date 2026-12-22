@@ -1075,7 +1075,7 @@ ui-hostkeys-rule-existing = Déjà dans vos règles
 ui-hostkeys-rule-revoked = Révoquée : ne peut pas être approuvée
 ui-hostkeys-rule-key-type = Le type de clé { $kind } n'est pas pris en charge : elle ne servirait jamais
 ui-hostkeys-rule-small-key = Cette clé RSA fait moins de 1024 bits : elle ne servirait jamais
-ui-hostkeys-rule-warning = Si vous cochez ceci, Heimdall acceptera tout serveur correspondant à { $servers } que cette clé a signé, même si la clé propre du serveur a changé. Comparez l'empreinte avec celle que votre administrateur vous a donnée.
+ui-hostkeys-rule-warning = Si vous cochez ceci, Heimdall acceptera tout serveur nommé ici que cette clé a signé, même si la clé propre du serveur a changé. Comparez l'empreinte avec celle que votre administrateur vous a donnée. Serveurs nommés : { $servers }.
 ui-hostkeys-rule-broad = Ceci couvre tous les serveurs auxquels vous vous connectez. Le détenteur de cette clé peut se faire passer pour n'importe lequel d'entre eux.
 ui-hostkeys-import-and-trust = { $count ->
     [one] Importer et approuver { $count } autorité

@@ -1179,7 +1179,7 @@ ui-hostkeys-rule-existing = Already in your rules
 ui-hostkeys-rule-revoked = Revoked: cannot be trusted
 ui-hostkeys-rule-key-type = Key type { $kind } is not supported: it would never be used
 ui-hostkeys-rule-small-key = This RSA key is under 1024 bits: it would never be used
-ui-hostkeys-rule-warning = If you tick this, Heimdall accepts any server matching { $servers } that this key signed, even if the server's own key changed. Compare the fingerprint with the one your administrator gave you.
+ui-hostkeys-rule-warning = If you tick this, Heimdall accepts any server named here that this key signed, even if the server's own key changed. Compare the fingerprint with the one your administrator gave you. Servers named: { $servers }.
 ui-hostkeys-rule-broad = This covers every server you connect to. Whoever holds this key can pose as any of them.
 ui-hostkeys-import-and-trust = { $count ->
     [one] Import and trust { $count } authority
