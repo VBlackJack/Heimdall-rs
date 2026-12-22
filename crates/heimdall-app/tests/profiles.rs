@@ -350,7 +350,8 @@ fn a_duplicate_that_cannot_be_saved_leaves_no_agent_key_behind() {
     limited(&file, &id, CHOSEN);
     let mut app = App::new(config(file.clone(), dir.path()));
     // Changed by someone else since it was read: the next save is refused.
-    let mut text = std::fs::read_to_string(&file).expect("read");
+    let original = std::fs::read_to_string(&file).expect("read");
+    let mut text = original.clone();
     text.push_str("\n# elsewhere\n");
     std::fs::write(&file, &text).expect("write");
     app.update(Message::DuplicateProfile {
@@ -364,4 +365,14 @@ fn a_duplicate_that_cannot_be_saved_leaves_no_agent_key_behind() {
     );
     assert_eq!(std::fs::read_to_string(&file).expect("read"), text);
     assert_eq!(app.profile_summaries().len(), 1);
+    // Nor in memory: the file put back, the next copy saved carries two keys, not three.
+    std::fs::write(&file, &original).expect("write");
+    app.update(Message::DismissDialog);
+    app.update(Message::DuplicateProfile {
+        id: id.clone(),
+        suffix: " (copy)".to_owned(),
+    });
+    let saved = std::fs::read_to_string(&file).expect("read");
+    assert_eq!(app.profile_summaries().len(), 2, "{saved}");
+    assert_eq!(saved.matches(CHOSEN).count(), 2, "{saved}");
 }
