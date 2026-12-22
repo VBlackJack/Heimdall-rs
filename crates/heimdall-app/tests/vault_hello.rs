@@ -1134,3 +1134,25 @@ fn a_tool_is_read_within_its_time_and_stopped_past_it() {
         None
     );
 }
+
+#[tokio::test]
+async fn windows_hello_answering_under_the_quit_question_unlocks() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let fake = Fake::available();
+    let mut app = open_vault_in(dir.path(), &system, &fake).await;
+    hello(&mut app, &fake, VaultHelloMessage::Enable).await;
+    app.update(Message::LockVault);
+
+    let effects = app.update(Message::VaultHello(VaultHelloMessage::Unlock));
+    // Something arrives, then the window asks to close, Windows Hello still up.
+    app.update(Message::ExportFinished(
+        heimdall_app::ExportOutcome::Failed("access denied".to_owned()),
+    ));
+    app.dialog = Some(Dialog::ConfirmExit {
+        live: 1,
+        unsaved: 0,
+    });
+    run_hello(&mut app, &fake, effects).await;
+    assert!(!app.is_locked(), "{:?}", app.dialog);
+}

@@ -24,9 +24,11 @@ use heimdall_app::share::{
     BindChoice, ListingLabels, ShareEvent, ShareField, ShareNotice, ShareUpdate, StopReason,
     share_events,
 };
-use heimdall_app::{App, AppConfig, Dialog, Effect, Message, Notice, ShareMessage, ShareStatus};
+use heimdall_app::{
+    App, AppConfig, Dialog, Effect, Message, Notice, ShareMessage, ShareStatus, open_vault,
+};
 use heimdall_core::store::ProfileStore;
-use heimdall_ssh::AgentSource;
+use heimdall_ssh::{AgentSource, Secret};
 use heimdall_term::GridSize;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -45,6 +47,63 @@ fn app(dir: &Path) -> App {
         files_start: dir.to_owned(),
         system_credentials: heimdall_app::SystemCredentials::memory(),
     })
+}
+
+const MASTER: &str = "correct horse battery staple";
+
+/// Types the master password into the vault dialog shown and runs its job, as the UI would.
+async fn submit_master(app: &mut App, confirm: bool) {
+    let effects = app.update(Message::SubmitVault {
+        password: Secret::new(MASTER.to_owned()),
+        new: None,
+        confirm: confirm.then(|| Secret::new(MASTER.to_owned())),
+    });
+    let Ok(
+        [
+            Effect::OpenVault {
+                path,
+                password,
+                job,
+                ticket,
+            },
+        ],
+    ) = <[Effect; 1]>::try_from(effects)
+    else {
+        panic!("expected OpenVault");
+    };
+    let result = open_vault(path, password, job).await;
+    app.update(Message::VaultOpened(ticket, result));
+}
+
+#[tokio::test]
+async fn a_share_ending_behind_the_lock_leaves_no_card_to_show() {
+    for stopped in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let mut app = app(dir.path());
+        app.update(Message::ShowVault);
+        submit_master(&mut app, true).await;
+        let (run, request) = start_effect(&mut app, shared.path(), "5");
+        let mut updates = Box::pin(share_events(request, labels()));
+        let started = next(&mut updates).await;
+        app.update(Message::LockVault);
+        share(
+            &mut app,
+            ShareMessage::Update {
+                run,
+                update: Some(started),
+            },
+        );
+        assert!(app.is_locked());
+
+        if stopped {
+            share(&mut app, ShareMessage::Toggle);
+        } else {
+            share(&mut app, ShareMessage::Update { run, update: None });
+        }
+        submit_master(&mut app, false).await;
+        assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    }
 }
 
 fn labels() -> ListingLabels {

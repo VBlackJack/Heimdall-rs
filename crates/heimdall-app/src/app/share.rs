@@ -246,8 +246,8 @@ impl App {
             // The stream ended without saying why: the share is gone all the same.
             None => self.share = None,
         }
-        if self.share.is_none() && matches!(self.dialog, Some(Dialog::ShareStarted)) {
-            self.dialog = None;
+        if self.share.is_none() {
+            self.close_share_card();
         }
         Vec::new()
     }
@@ -258,9 +258,15 @@ impl App {
         if let Some(share) = self.share.take() {
             share.cancel.cancel();
         }
+        self.close_share_card();
+    }
+
+    /// Takes down the card of the share that ended, shown or kept behind the lock screen.
+    fn close_share_card(&mut self) {
         if matches!(self.dialog, Some(Dialog::ShareStarted)) {
             self.dialog = None;
         }
+        self.drop_held_share_card();
     }
 
     /// The share that listens, for the dialog and the copy buttons.

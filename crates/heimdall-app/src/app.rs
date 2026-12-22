@@ -4293,8 +4293,12 @@ impl App {
         self.follow_desktop_sessions();
         self.note_status();
         if effects.iter().any(|effect| matches!(effect, Effect::Exit)) {
-            // Asked and answered: the editors are discarded with the application.
-            self.forget_all_drafts();
+            // Asked and answered: the editors are discarded with the application. Not
+            // behind the lock screen, where no master password was given to delete the
+            // sealed copies of unsaved text: they stay, offered at the next start.
+            if !self.is_locked() {
+                self.forget_all_drafts();
+            }
             // Nothing of what was closed outlives the application, a share included.
             self.stop_share();
             self.recently_closed.clear();
@@ -4808,6 +4812,12 @@ impl App {
     /// session's form it was opened from.
     fn dismiss_dialog(&mut self) -> Vec<Effect> {
         if self.dismiss_gateway() {
+            return Vec::new();
+        }
+        // Behind the lock screen, only the question about quitting is cancelled: what a
+        // dialog kept aside acts on stays, and nothing new is asked.
+        if self.is_locked() && matches!(self.dialog, Some(Dialog::ConfirmExit { .. })) {
+            self.dialog = None;
             return Vec::new();
         }
         let mut effects = Vec::new();
