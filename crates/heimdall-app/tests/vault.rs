@@ -1833,3 +1833,90 @@ async fn a_removal_over_a_store_that_cannot_be_read_keeps_the_vault() {
     assert!(dir.path().join(heimdall_app::VAULT_FILE_NAME).is_file());
     assert_eq!(held(&system), BTreeMap::new());
 }
+
+#[tokio::test]
+async fn a_creation_stopped_among_its_reads_deletes_nothing() {
+    use heimdall_core::credentials::password_entry;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (system, faults) = SystemCredentials::memory_faulty();
+    every_profile(dir.path());
+    for id in ["ftp", "winrm"] {
+        let name = password_entry(&ProfileId::new(id));
+        keep(&system, name.clone(), name.into_bytes());
+    }
+    let before = held(&system);
+    let mut app = app_with(dir.path(), profile("ssh", "a.lab", Some("admin")), &system);
+    // Read after the FTP one.
+    faults.fail_reads_under(Some(&password_entry(&ProfileId::new("winrm"))));
+    let effects = submit_creation(&mut app);
+    run_vault_job(&mut app, effects).await;
+    assert!(
+        matches!(vault_problem(&app), Some(VaultProblem::System { .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert!(!dir.path().join(heimdall_app::VAULT_FILE_NAME).exists());
+    assert_eq!(held(&system), before);
+}
+
+#[tokio::test]
+async fn a_change_that_cannot_be_saved_leaves_the_master_password_as_it_was() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let mut app = saved(dir.path(), &system);
+    unlock(&mut app, MASTER).await;
+    let path = dir.path().join(heimdall_app::VAULT_FILE_NAME);
+    let before = std::fs::read(&path).expect("vault");
+    // A folder where the copy goes: the save cannot make it, and writes nothing.
+    let backup = sealvault::backup_path(&path);
+    std::fs::remove_file(&backup).expect("copy");
+    std::fs::create_dir(&backup).expect("folder");
+    let effects = submit_change(&mut app);
+    run_vault_job(&mut app, effects).await;
+    assert!(
+        matches!(vault_problem(&app), Some(VaultProblem::System { .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert_eq!(std::fs::read(&path).expect("vault"), before);
+
+    std::fs::remove_dir(&backup).expect("removed");
+    app.update(Message::DismissDialog);
+    save_in_editor(&mut app, Some("typed after the failure"));
+    assert!(opens(&path, MASTER).await, "sealed as before");
+    assert!(!opens(&path, NEW_MASTER).await);
+    assert_eq!(
+        first_answer(&mut app, "a.lab").as_deref(),
+        Some("typed after the failure")
+    );
+}
+
+#[tokio::test]
+async fn no_vault_is_created_while_the_profiles_could_not_be_read() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    keep(&system, "profile/unknown".to_owned(), b"secret".to_vec());
+    let before = held(&system);
+    let profiles_file = dir.path().join("profiles.toml");
+    std::fs::write(&profiles_file, b"this is [ not toml").expect("file");
+    let mut app = App::new(AppConfig {
+        profiles_file,
+        known_hosts: dir.path().join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.path().to_owned(),
+        system_credentials: system.clone(),
+    });
+    app.update(Message::DismissDialog);
+    let effects = submit_creation(&mut app);
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(
+        matches!(app.dialog, Some(Dialog::StoreUnreadable { .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert!(!dir.path().join(heimdall_app::VAULT_FILE_NAME).exists());
+    assert_eq!(held(&system), before);
+}

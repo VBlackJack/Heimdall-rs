@@ -305,6 +305,8 @@ pub enum SystemCredentials {
 pub struct StoreFaults {
     /// While set, a read fails.
     pub reads: std::sync::atomic::AtomicBool,
+    /// While set, a read of an entry whose name starts with it fails.
+    pub reads_under: Mutex<Option<String>>,
     /// While set, a deletion fails.
     pub removals: std::sync::atomic::AtomicBool,
     /// While set, a write of an entry whose name starts with it fails.
@@ -317,6 +319,13 @@ impl StoreFaults {
     /// Makes reads fail, or work again.
     pub fn fail_reads(&self, on: bool) {
         self.reads.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Makes the reads of entries named from `prefix` fail; `None` makes them work again.
+    pub fn fail_reads_under(&self, prefix: Option<&str>) {
+        if let Ok(mut held) = self.reads_under.lock() {
+            *held = prefix.map(str::to_owned);
+        }
     }
 
     /// Makes deletions fail, or work again.
@@ -343,6 +352,14 @@ impl StoreFaults {
             held.as_deref()
                 .is_some_and(|prefix| name.starts_with(prefix))
         })
+    }
+
+    fn refuses_read(&self, name: &str) -> bool {
+        self.reads.load(std::sync::atomic::Ordering::SeqCst)
+            || self.reads_under.lock().is_ok_and(|held| {
+                held.as_deref()
+                    .is_some_and(|prefix| name.starts_with(prefix))
+            })
     }
 
     fn refuses_write(&self, name: &str) -> bool {
@@ -401,9 +418,7 @@ impl SystemCredentials {
         match self {
             Self::Unavailable => Ok(None),
             Self::Keyring(keyring) => keyring.get(name).map_err(|error| error.to_string()),
-            Self::MemoryFaulty { faults, .. }
-                if faults.reads.load(std::sync::atomic::Ordering::SeqCst) =>
-            {
+            Self::MemoryFaulty { faults, .. } if faults.refuses_read(name) => {
                 Err("the credential store could not be read".to_owned())
             }
             Self::Memory(_) | Self::MemoryFaulty { .. } => Ok(self
@@ -853,12 +868,24 @@ impl VaultState {
         vault.reload().map_err(|error| VaultProblem::from(&error))?;
         let mut written = Vec::new();
         if let Err(problem) = self.give_back(&vault, &mut written) {
-            self.remove_copies(&written);
+            self.roll_back(&written);
             return Err(problem);
         }
         self.remove_files();
         self.open = None;
         Ok(())
+    }
+
+    /// Takes out of the system's store what a removal of the vault that failed wrote there,
+    /// only while the vault file is still there: without it, those are the passwords left.
+    fn roll_back(&self, written: &[&str]) {
+        if self.path.is_file() {
+            self.remove_copies(written);
+        } else {
+            log::warn!(
+                "the vault file is gone: what was written to the system's store stays there"
+            );
+        }
     }
 
     /// The steps of [`Self::move_out`] that can fail; `written` takes the name of every
@@ -896,7 +923,10 @@ impl VaultState {
         // the vault is gone. As late as possible, so that a step before it failing never
         // leaves plain text beside a vault; a write error here aborts the removal.
         let presets_unsealed = self.unseal_presets(vault)?;
-        if let Err(error) = std::fs::remove_file(&self.path) {
+        // Already gone, deleted by another program, is what was asked for.
+        if let Err(error) = std::fs::remove_file(&self.path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
             // The vault stays: so does the seal.
             if presets_unsealed {
                 self.seal_presets(vault);
@@ -911,13 +941,13 @@ impl VaultState {
     /// Deletes from the system's store the entries under `names` that the vault holds too.
     /// Last first: the entries before the indexes that list them, so that a deletion that
     /// fails leaves the listing a later clean-up follows. A copy that cannot be deleted is
-    /// logged.
+    /// logged, and every other password is still tried.
     fn remove_copies(&self, names: &[&str]) {
         // Once a remembered password's copy stays, the indexes that list it stay too (and
         // the list of sources): a later clean-up follows them to the copy.
         let mut listing_kept = false;
         for name in names.iter().rev() {
-            if listing_kept && super::shared_passwords::is_shared_password_entry(name) {
+            if listing_kept && super::shared_passwords::is_shared_password_listing(name) {
                 continue;
             }
             // Left behind, it is only a copy the vault makes unused.
@@ -1199,6 +1229,24 @@ impl App {
         }
     }
 
+    /// Refuses to create a vault while the profile file could not be read at start: the
+    /// entries of its profiles are not known, so their passwords would stay in the system's
+    /// store, no longer read. Whether it refused; the dialog then says why.
+    fn refused_creation_on_recovery_store(&mut self) -> bool {
+        let creating = matches!(
+            &self.dialog,
+            Some(Dialog::Vault(dialog)) if dialog.mode == VaultMode::Create
+        );
+        let profiles_file = &self.config.profiles_file;
+        if !creating || self.store.path() == profiles_file {
+            return false;
+        }
+        self.dialog = Some(Dialog::StoreUnreadable {
+            detail: profiles_file.display().to_string(),
+        });
+        true
+    }
+
     /// Checks what was typed into the vault dialog, then has the vault opened, created or
     /// sealed again. `password` is the dialog's first field: the master password, or the new
     /// one when creating; `new` is the new one when changing it.
@@ -1208,6 +1256,9 @@ impl App {
         new: Option<Secret>,
         confirm: Option<&Secret>,
     ) -> Vec<Effect> {
+        if self.refused_creation_on_recovery_store() {
+            return Vec::new();
+        }
         let system_available = self.vault.system.available();
         let enrolling = self.vault_hello.enrolling();
         let waiting = match &self.dialog {
@@ -2056,5 +2107,59 @@ mod tests {
     fn another_port_on_the_same_host_is_another_server() {
         assert!(asked_endpoint(&rdp(None), &asked(3389)).is_some());
         assert!(asked_endpoint(&rdp(None), &asked(22)).is_none());
+    }
+
+    /// A vault state beside `dir`, over a faulty test store, and that store.
+    fn state_over(dir: &std::path::Path) -> (VaultState, SystemCredentials, Arc<StoreFaults>) {
+        let (system, faults) = SystemCredentials::memory_faulty();
+        let state = VaultState::beside(&dir.join("profiles.toml"), system.clone());
+        (state, system, faults)
+    }
+
+    #[test]
+    fn a_vault_file_gone_before_its_deletion_is_no_failure() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (state, system, _) = state_over(dir.path());
+        let mut vault = Vault::create(&state.path, b"master").expect("vault");
+        vault.set("profile/a", b"secret".to_vec());
+        std::fs::remove_file(&state.path).expect("removed");
+        let mut written = Vec::new();
+        state.give_back(&vault, &mut written).expect("given back");
+        assert!(system.get("profile/a").expect("read").is_some());
+    }
+
+    #[test]
+    fn what_a_failed_removal_wrote_is_taken_out_only_while_the_vault_file_is_there() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (state, system, _) = state_over(dir.path());
+        system.set("profile/a", b"secret").expect("set");
+        state.roll_back(&["profile/a"]);
+        assert!(
+            system.get("profile/a").expect("read").is_some(),
+            "the last one"
+        );
+        std::fs::write(&state.path, b"vault").expect("file");
+        state.roll_back(&["profile/a"]);
+        assert!(system.get("profile/a").expect("read").is_none());
+    }
+
+    #[test]
+    fn a_refused_deletion_keeps_the_listings_and_still_tries_every_password() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (state, system, faults) = state_over(dir.path());
+        let names = [
+            "shared-password-sources",
+            "shared-password-index/team",
+            "shared-password/team/a",
+            "shared-password/team/b",
+        ];
+        for name in names {
+            system.set(name, b"value").expect("set");
+        }
+        // The last name is tried first.
+        faults.fail_removals_under(Some(names[3]));
+        state.remove_copies(&names);
+        let held = names.map(|name| system.get(name).expect("read").is_some());
+        assert_eq!(held, [true, true, false, true]);
     }
 }
