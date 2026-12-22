@@ -6778,47 +6778,53 @@ impl Shell {
             ));
         }
         let sharing = self.app.share_status().is_some();
-        bar.push(tip(
-            container(
-                icons::button(Icon::FolderGlyph)
-                    .style(styles::subtle)
-                    .on_press(Message::App(AppMessage::Share(
-                        heimdall_app::ShareMessage::Toggle,
-                    ))),
-            )
-            .id(toolbar_share_id())
-            .into(),
-            if sharing {
-                fl!("ui-share-stop-tooltip")
-            } else {
-                fl!("ui-share-toggle-tooltip")
-            },
-        ))
-        .push(
-            styles::tip(
-                button(
-                    row![
-                        icons::icon(Icon::Zoom, Tint::Accent, font_size::BODY),
-                        // Dim, as the C# label (`TextSecondaryBrush`, `MainWindow.xaml:253`).
-                        text(fl!("ui-nav-quick-connect"))
-                            .size(font_size::CAPTION)
-                            .style(text::secondary),
-                    ]
-                    .spacing(QUICK_CONNECT_GAP)
-                    .align_y(iced::Alignment::Center),
+        let bar: Element<'_, Message> = bar
+            .push(tip(
+                container(
+                    icons::button(Icon::FolderGlyph)
+                        .style(styles::subtle)
+                        .on_press(Message::App(AppMessage::Share(
+                            heimdall_app::ShareMessage::Toggle,
+                        ))),
                 )
-                .padding(crate::tokens::BUTTON_COMPACT_PADDING)
-                .height(QUICK_CONNECT_HEIGHT)
-                .style(styles::secondary)
-                .on_press(Message::TreeShortcut(TreeShortcut::QuickConnect)),
-                text(fl!("ui-nav-quick-connect-tooltip")).size(font_size::CAPTION),
-                tooltip::Position::Bottom,
+                .id(toolbar_share_id())
+                .into(),
+                if sharing {
+                    fl!("ui-share-stop-tooltip")
+                } else {
+                    fl!("ui-share-toggle-tooltip")
+                },
+            ))
+            .push(
+                styles::tip(
+                    button(
+                        row![
+                            icons::icon(Icon::Zoom, Tint::Accent, font_size::BODY),
+                            // Dim, as the C# label (`TextSecondaryBrush`, `MainWindow.xaml:253`).
+                            // On one line, ended with "..." where the tabs leave it little
+                            // room: the whole of it is in the tooltip.
+                            crate::ellipsis::text(fl!("ui-nav-quick-connect"))
+                                .size(font_size::CAPTION)
+                                .style(text::secondary),
+                        ]
+                        .spacing(QUICK_CONNECT_GAP)
+                        .align_y(iced::Alignment::Center),
+                    )
+                    .padding(crate::tokens::BUTTON_COMPACT_PADDING)
+                    .height(QUICK_CONNECT_HEIGHT)
+                    .style(styles::secondary)
+                    .on_press(Message::TreeShortcut(TreeShortcut::QuickConnect)),
+                    text(fl!("ui-nav-quick-connect-tooltip")).size(font_size::CAPTION),
+                    tooltip::Position::Bottom,
+                )
+                .padding(styles::TOOLTIP_PADDING)
+                .style(styles::tooltip),
             )
-            .padding(styles::TOOLTIP_PADDING)
-            .style(styles::tooltip),
-        )
-        .push(iced::widget::space().width(QUICK_CONNECT_END))
-        .into()
+            .into();
+        // Padding and not a last item: kept whole when Quick Connect takes all the room.
+        container(bar)
+            .padding(iced::Padding::ZERO.right(QUICK_CONNECT_END + spacing::XS))
+            .into()
     }
 
     /// A tab still connecting: to what, through which gateways, and a way to stop.
