@@ -825,8 +825,13 @@ impl App {
     }
 }
 
-/// Whether `name` is an entry of the remembered shared passwords: one password, an index or
-/// the list of sources.
+/// Whether the entry `name` of the system's store lists remembered passwords: the list of
+/// sources, or a source's index.
+pub(super) fn is_shared_password_listing(name: &str) -> bool {
+    name == SOURCES_ENTRY || name.starts_with(&keys::index_entry(""))
+}
+
+/// Whether the entry `name` of the system's store belongs to the remembered passwords.
 pub(super) fn is_shared_password_entry(name: &str) -> bool {
     name == SOURCES_ENTRY || keys::is_entry_or_index(name)
 }
