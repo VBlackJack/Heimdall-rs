@@ -629,18 +629,24 @@ async fn cancelling_the_quit_question_while_locked_keeps_the_paste_asked_about()
             input: sink.clone(),
         },
     });
+    app.update(Message::LockVault);
+    // The clipboard read for a paste asked just before the lock arrives behind it.
     app.update(Message::ClipboardText {
         tab,
         text: Some("one\ntwo\n".to_owned()),
     });
-    assert!(matches!(app.dialog, Some(Dialog::ConfirmPaste { .. })));
-
-    app.update(Message::LockVault);
+    lock_screen(&app);
     app.update(Message::WindowCloseRequested);
     app.update(Message::DismissDialog);
     lock_screen(&app);
 
     submit(&mut app, MASTER, false).await;
+    assert!(
+        matches!(app.dialog, Some(Dialog::ConfirmPaste { .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert!(sink.0.lock().expect("sink").is_empty(), "not agreed to yet");
     app.update(Message::ConfirmDialog);
     assert_eq!(sink.0.lock().expect("sink").as_slice(), b"one\rtwo\r");
 }

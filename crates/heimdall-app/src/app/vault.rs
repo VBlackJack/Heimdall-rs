@@ -1385,6 +1385,9 @@ impl App {
         // Whoever unlocks it finds nothing of what was closed before, as nothing of the
         // sessions shown is drawn behind the lock screen.
         self.recently_closed.clear();
+        // The lock screen takes the place of the dialog shown: a paste asked about goes
+        // with its question.
+        self.pending_paste = None;
         log::info!("Workspace locked.");
         let dialog = self.vault_dialog(VaultMode::Locked);
         self.vault.lock.screen = Some(dialog.clone());
