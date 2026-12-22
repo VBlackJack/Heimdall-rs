@@ -764,6 +764,8 @@ ui-tree-copy-username = Copier l'identifiant
 ui-tree-copy-address = Copier l'adresse
 ui-tree-copy-ssh-command = Copier la commande SSH
 ui-tree-delete = Supprimer
+ui-tree-menu-move-up = Monter
+ui-tree-menu-move-down = Descendre
 ui-tree-add-session = Ajouter une session
 ui-tree-add-tool = Ajouter un outil
 ui-tree-tool-open = Ouvrir dans un onglet
@@ -1446,6 +1448,7 @@ ui-session-reconnecting-cancel = Annuler
 ui-folder-connect-all = Tout connecter ({ $count })
 ui-folder-new = Nouveau dossier
 ui-folder-sort = Trier de A à Z
+ui-folder-sort-top-level = Trier les dossiers de premier niveau de A à Z
 ui-folder-rename = Renommer
 ui-folder-move-to = Déplacer vers
 ui-folder-move-top = Premier niveau
@@ -2368,6 +2371,10 @@ ui-settings-show-properties-panel = Afficher le panneau des propriétés
 ui-settings-show-properties-panel-hint = Ancre sous l'arbre un panneau avec les détails de la session sélectionnée. Aussi dans le menu de filtre de l'arbre et sur Ctrl+Maj+B.
 ui-settings-show-gateway-badge = Afficher le badge passerelle
 ui-settings-show-gateway-badge-hint = Affiche sur chaque ligne de session la passerelle par laquelle elle passe. Aussi dans le menu de filtre de l'arbre.
+ui-settings-compact-session-tree = Arbre des sessions compact
+ui-settings-compact-session-tree-hint = Lignes plus serrées dans l'arbre des sessions, pour afficher davantage de sessions à l'écran. Désactivé par défaut.
+ui-settings-click-shows-open-tab = Un clic sur une session ouverte affiche son onglet
+ui-settings-click-shows-open-tab-hint = Un simple clic sur une session dont un onglet est déjà ouvert amène cet onglet au premier plan. Le double-clic et Entrée ouvrent toujours un nouvel onglet. Désactivé par défaut.
 ui-settings-prevent-sleep = Empêcher la mise en veille pendant les sessions actives
 ui-settings-prevent-sleep-hint = Empêche Windows de se mettre en veille tant qu'une session est connectée ; l'écran peut toujours s'éteindre ou se verrouiller.
 ui-settings-max-sessions = Avertir au-delà de ce nombre de sessions ouvertes
@@ -4305,6 +4312,8 @@ ui-tree-undo = Annuler
 ui-status-reordered-one = { $name } déplacé dans { $folder }
 ui-status-reordered = { $count } sessions déplacées dans { $folder }
 ui-status-folder-sorted = { $folder } trié de A à Z
+ui-status-top-level-sorted = Dossiers de premier niveau triés de A à Z
+ui-status-top-level-sort-failed = Impossible de trier les dossiers de premier niveau.
 ui-status-undo-conflict = Annulation impossible : les sessions ou dossiers concernés ont changé depuis cette action.
 ui-tree-no-folder-zone = Déposer ici pour le sortir de son dossier
 ui-tree-no-folder-zone-tooltip = Déposez une session ou un dossier ici pour le sortir de son dossier.
@@ -6472,6 +6481,8 @@ ui-tree-copy-username-disabled = Cette session n'a pas d'identifiant enregistré
 ui-tree-folder-count-filtered = { $shown }/{ $total }
 ## The keys said at the right of a menu's entries, as the C# InputGestureText.
 ui-menu-keys-rename = F2
+ui-menu-keys-move-up = Alt+Haut
+ui-menu-keys-move-down = Alt+Bas
 ui-menu-keys-edit = Ctrl+E
 ui-menu-keys-delete = Suppr
 ui-menu-keys-fullscreen = F11
@@ -6613,6 +6624,46 @@ ui-tab-folder-named = { $name } ({ $path })
 ui-tab-folder-chip-open = Onglets du dossier { $folder }, dépliés
 ui-tab-folder-chip-folded = Onglets du dossier { $folder }, repliés
 ui-tab-folder-chip-lone = Onglets du dossier { $folder }, dépliés ; ce sont les seuls onglets ouverts, ils ne peuvent pas être repliés
+ui-tab-menu-groups-own-row = Afficher les dossiers sur leur propre ligne
+ui-tab-group-tools = Outils
+ui-tab-menu-collapse-tools = Replier les onglets d'outils
+ui-tab-menu-expand-tools = Déplier les onglets d'outils
+ui-tab-menu-close-tools = Fermer les onglets d'outils
+ui-tab-tools-chip-open = Onglets d'outils, dépliés
+ui-tab-tools-chip-folded = Onglets d'outils, repliés
+ui-tab-tools-chip-lone = Onglets d'outils, dépliés ; ce sont les seuls onglets ouverts, ils ne peuvent pas être repliés
+ui-tab-group-header-shown = { $count ->
+    [one] Dossier { $folder }, { $count } onglet, affiché
+   *[other] Dossier { $folder }, { $count } onglets, affichés
+}
+ui-tab-group-header-hidden = { $count ->
+    [one] Dossier { $folder }, { $count } onglet, masqué ; sélectionner pour l'afficher
+   *[other] Dossier { $folder }, { $count } onglets, masqués ; sélectionner pour les afficher
+}
+ui-tab-group-header-hidden-failed = { $count ->
+    [one] Dossier { $folder }, { $count } onglet, masqué ; il a échoué, sélectionner pour l'afficher
+   *[other] Dossier { $folder }, { $count } onglets, masqués ; au moins un onglet a échoué, sélectionner pour les afficher
+}
+ui-tab-group-header-hidden-disconnected = { $count ->
+    [one] Dossier { $folder }, { $count } onglet, masqué ; il est déconnecté, sélectionner pour l'afficher
+   *[other] Dossier { $folder }, { $count } onglets, masqués ; au moins un onglet est déconnecté, sélectionner pour les afficher
+}
+ui-tab-tools-header-shown = { $count ->
+    [one] Onglets d'outils, { $count } onglet, affiché
+   *[other] Onglets d'outils, { $count } onglets, affichés
+}
+ui-tab-tools-header-hidden = { $count ->
+    [one] Onglets d'outils, { $count } onglet, masqué ; sélectionner pour l'afficher
+   *[other] Onglets d'outils, { $count } onglets, masqués ; sélectionner pour les afficher
+}
+ui-tab-tools-header-hidden-failed = { $count ->
+    [one] Onglets d'outils, { $count } onglet, masqué ; il a échoué, sélectionner pour l'afficher
+   *[other] Onglets d'outils, { $count } onglets, masqués ; au moins un onglet a échoué, sélectionner pour les afficher
+}
+ui-tab-tools-header-hidden-disconnected = { $count ->
+    [one] Onglets d'outils, { $count } onglet, masqué ; il est déconnecté, sélectionner pour l'afficher
+   *[other] Onglets d'outils, { $count } onglets, masqués ; au moins un onglet est déconnecté, sélectionner pour les afficher
+}
 ui-tab-list-tooltip = Tous les onglets ouverts
 ui-tab-list-entry = { $name } - { $state }
 

@@ -764,6 +764,8 @@ ui-tree-copy-username = Copiar usuario
 ui-tree-copy-address = Copiar dirección
 ui-tree-copy-ssh-command = Copiar comando SSH
 ui-tree-delete = Eliminar
+ui-tree-menu-move-up = Subir
+ui-tree-menu-move-down = Bajar
 ui-tree-add-session = Añadir sesión
 ui-tree-add-tool = Añadir herramienta
 ui-tree-tool-open = Abrir en una pestaña
@@ -1446,6 +1448,7 @@ ui-session-reconnecting-cancel = Cancelar
 ui-folder-connect-all = Conectar todo ({ $count })
 ui-folder-new = Nueva carpeta
 ui-folder-sort = Ordenar de la A a la Z
+ui-folder-sort-top-level = Ordenar las carpetas de primer nivel de la A a la Z
 ui-folder-rename = Renombrar
 ui-folder-move-to = Mover a
 ui-folder-move-top = Nivel superior
@@ -2365,6 +2368,10 @@ ui-settings-show-properties-panel = Mostrar el panel de propiedades
 ui-settings-show-properties-panel-hint = Acopla bajo el árbol un panel con los detalles de la sesión seleccionada. También en el menú de filtro del árbol y con Ctrl+Mayús+B.
 ui-settings-show-gateway-badge = Mostrar insignia de pasarela
 ui-settings-show-gateway-badge-hint = Muestra en cada fila de sesión la pasarela por la que pasa. También en el menú de filtro del árbol.
+ui-settings-compact-session-tree = Árbol de sesiones compacto
+ui-settings-compact-session-tree-hint = Filas más juntas en el árbol de sesiones, para que quepan más sesiones en pantalla. Desactivado de forma predeterminada.
+ui-settings-click-shows-open-tab = Un clic en una sesión abierta muestra su pestaña
+ui-settings-click-shows-open-tab-hint = Un solo clic en una sesión que ya tiene una pestaña abierta trae esa pestaña al frente. El doble clic e Intro siguen abriendo una pestaña nueva. Desactivado de forma predeterminada.
 ui-settings-prevent-sleep = Evitar la suspensión del sistema durante sesiones activas
 ui-settings-prevent-sleep-hint = Evita que Windows se suspenda mientras haya una sesión conectada; la pantalla puede seguir apagándose o bloqueándose.
 ui-settings-max-sessions = Avisar a partir de este número de sesiones abiertas
@@ -4299,6 +4306,8 @@ ui-tree-undo = Deshacer
 ui-status-reordered-one = Se movió { $name } dentro de { $folder }
 ui-status-reordered = Se movieron { $count } sesiones dentro de { $folder }
 ui-status-folder-sorted = Se ordenó { $folder } de la A a la Z
+ui-status-top-level-sorted = Carpetas de primer nivel ordenadas de la A a la Z
+ui-status-top-level-sort-failed = No se pudieron ordenar las carpetas de primer nivel.
 ui-status-undo-conflict = No se puede deshacer: las sesiones o carpetas afectadas han cambiado desde esta acción.
 ui-tree-no-folder-zone = Suelta aquí para sacarlo de su carpeta
 ui-tree-no-folder-zone-tooltip = Suelta una sesión o una carpeta aquí para sacarla de su carpeta.
@@ -6461,6 +6470,8 @@ ui-tree-copy-username-disabled = Esta sesión no tiene un nombre de usuario guar
 ui-tree-folder-count-filtered = { $shown }/{ $total }
 ## The keys said at the right of a menu's entries, as the C# InputGestureText.
 ui-menu-keys-rename = F2
+ui-menu-keys-move-up = Alt+Flecha arriba
+ui-menu-keys-move-down = Alt+Flecha abajo
 ui-menu-keys-edit = Ctrl+E
 ui-menu-keys-delete = Supr
 ui-menu-keys-fullscreen = F11
@@ -6602,6 +6613,46 @@ ui-tab-folder-named = { $name } ({ $path })
 ui-tab-folder-chip-open = Pestañas de la carpeta { $folder }, expandidas
 ui-tab-folder-chip-folded = Pestañas de la carpeta { $folder }, contraídas
 ui-tab-folder-chip-lone = Pestañas de la carpeta { $folder }, expandidas; son las únicas pestañas abiertas, no se pueden contraer
+ui-tab-menu-groups-own-row = Mostrar las carpetas en su propia fila
+ui-tab-group-tools = Herramientas
+ui-tab-menu-collapse-tools = Contraer las pestañas de herramientas
+ui-tab-menu-expand-tools = Expandir las pestañas de herramientas
+ui-tab-menu-close-tools = Cerrar las pestañas de herramientas
+ui-tab-tools-chip-open = Pestañas de herramientas, expandidas
+ui-tab-tools-chip-folded = Pestañas de herramientas, contraídas
+ui-tab-tools-chip-lone = Pestañas de herramientas, expandidas; son las únicas pestañas abiertas, no se pueden contraer
+ui-tab-group-header-shown = { $count ->
+    [one] Carpeta { $folder }, { $count } pestaña, visible
+   *[other] Carpeta { $folder }, { $count } pestañas, visibles
+}
+ui-tab-group-header-hidden = { $count ->
+    [one] Carpeta { $folder }, { $count } pestaña, oculta; seleccionar para mostrarla
+   *[other] Carpeta { $folder }, { $count } pestañas, ocultas; seleccionar para mostrarlas
+}
+ui-tab-group-header-hidden-failed = { $count ->
+    [one] Carpeta { $folder }, { $count } pestaña, oculta; ha fallado, seleccionar para mostrarla
+   *[other] Carpeta { $folder }, { $count } pestañas, ocultas; al menos una pestaña ha fallado, seleccionar para mostrarlas
+}
+ui-tab-group-header-hidden-disconnected = { $count ->
+    [one] Carpeta { $folder }, { $count } pestaña, oculta; está desconectada, seleccionar para mostrarla
+   *[other] Carpeta { $folder }, { $count } pestañas, ocultas; al menos una pestaña está desconectada, seleccionar para mostrarlas
+}
+ui-tab-tools-header-shown = { $count ->
+    [one] Pestañas de herramientas, { $count } pestaña, visible
+   *[other] Pestañas de herramientas, { $count } pestañas, visibles
+}
+ui-tab-tools-header-hidden = { $count ->
+    [one] Pestañas de herramientas, { $count } pestaña, oculta; seleccionar para mostrarla
+   *[other] Pestañas de herramientas, { $count } pestañas, ocultas; seleccionar para mostrarlas
+}
+ui-tab-tools-header-hidden-failed = { $count ->
+    [one] Pestañas de herramientas, { $count } pestaña, oculta; ha fallado, seleccionar para mostrarla
+   *[other] Pestañas de herramientas, { $count } pestañas, ocultas; al menos una pestaña ha fallado, seleccionar para mostrarlas
+}
+ui-tab-tools-header-hidden-disconnected = { $count ->
+    [one] Pestañas de herramientas, { $count } pestaña, oculta; está desconectada, seleccionar para mostrarla
+   *[other] Pestañas de herramientas, { $count } pestañas, ocultas; al menos una pestaña está desconectada, seleccionar para mostrarlas
+}
 ui-tab-list-tooltip = Todas las pestañas abiertas
 ui-tab-list-entry = { $name } - { $state }
 

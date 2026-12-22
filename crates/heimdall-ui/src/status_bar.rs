@@ -176,6 +176,8 @@ fn files_notice(notice: &Notice) -> String {
                 .as_deref()
                 .map_or_else(|| fl!("ui-sidebar-group-none"), server_text)
         ),
+        Notice::TopLevelSorted => fl!("ui-status-top-level-sorted"),
+        Notice::TopLevelSortFailed => fl!("ui-status-top-level-sort-failed"),
         Notice::PropertiesEditDiscarded(name) => {
             fl!("ui-properties-edit-discarded", name = server_text(name))
         }
@@ -438,6 +440,8 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::DropRefused
             | Notice::Reordered { .. }
             | Notice::FolderSorted(_)
+            | Notice::TopLevelSorted
+            | Notice::TopLevelSortFailed
             | Notice::PropertiesEditDiscarded(_)
             | Notice::PropertiesEditProtocolChanged(_)
             | Notice::PropertiesEditDiscardedInvalid(_)
