@@ -313,16 +313,24 @@ impl Vault {
     }
 
     /// Copies the file over the copy kept beside it, so that the copy does not keep an
-    /// earlier password; a copy that cannot be replaced is deleted.
+    /// earlier password; a copy that cannot be replaced is deleted, unless the file is gone:
+    /// the copy is then all that is left.
     ///
     /// # Errors
     ///
-    /// [`VaultError::Io`] when the copy can be neither replaced nor deleted.
+    /// [`VaultError::Io`] when the copy can be neither replaced nor deleted, or the file is
+    /// gone.
     pub fn refresh_backup(&self) -> Result<(), VaultError> {
         let backup = backup_path(&self.path);
         let Err(source) = fs::copy(&self.path, &backup) else {
             return Ok(());
         };
+        if !self.path.is_file() {
+            return Err(VaultError::Io {
+                path: backup,
+                source,
+            });
+        }
         match fs::remove_file(&backup) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(VaultError::Io {
                 path: backup,
@@ -491,6 +499,19 @@ mod tests {
         both(&held);
         held.save().expect("saved");
         both(&Vault::open(&path, b"pw").expect("reopened"));
+    }
+
+    #[test]
+    fn the_copy_is_kept_when_the_vault_file_is_gone() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vault.svlt");
+        let vault = Vault::create(&path, b"pw").expect("vault");
+        vault.save().expect("saved");
+        let backup = super::backup_path(&path);
+        let bytes = std::fs::read(&backup).expect("copy");
+        std::fs::remove_file(&path).expect("removed");
+        assert!(matches!(vault.refresh_backup(), Err(VaultError::Io { .. })));
+        assert_eq!(std::fs::read(&backup).expect("kept"), bytes);
     }
 
     #[test]

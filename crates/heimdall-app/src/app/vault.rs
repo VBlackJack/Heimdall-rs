@@ -829,6 +829,8 @@ impl VaultState {
         }
         vault.save().map_err(|error| VaultProblem::from(&error))?;
         settle_backup(&vault);
+        // Read back before the only other copies go: a file that vanished keeps them.
+        vault.reload().map_err(|error| VaultProblem::from(&error))?;
         self.remove_copies(&moved);
         self.open = Some(vault);
         Ok(())
@@ -955,7 +957,7 @@ impl VaultState {
 /// when neither can be done.
 fn settle_backup(vault: &Vault) {
     if let Err(error) = vault.refresh_backup() {
-        log::warn!("the copy beside the vault could not be replaced nor deleted: {error}");
+        log::warn!("the copy beside the vault could not be made the same as it: {error}");
     }
 }
 
@@ -2024,6 +2026,20 @@ mod tests {
         let mut written = Vec::new();
         state.give_back(&vault, &mut written).expect("given back");
         assert!(system.get("profile/a").expect("read").is_some());
+    }
+
+    #[test]
+    fn a_vault_file_that_cannot_be_deleted_is_a_failure() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (state, _, _) = state_over(dir.path());
+        let vault = Vault::create(dir.path().join("other.hvlt"), b"master").expect("vault");
+        // A folder where the vault file goes: no system deletes it as a file.
+        std::fs::create_dir(&state.path).expect("folder");
+        let mut written = Vec::new();
+        assert!(matches!(
+            state.give_back(&vault, &mut written),
+            Err(VaultProblem::System { .. })
+        ));
     }
 
     #[test]
