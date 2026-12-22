@@ -440,8 +440,9 @@ pub fn servers_text(patterns: &str) -> String {
     }
 }
 
-/// What the page says, until the next start, of the trust rules and of the startup merge:
-/// `report`, and how many authorities `~/.ssh/known_hosts` names that were not imported.
+/// What the page says of the trust rules and of the startup merge: that the rules read for
+/// the page cannot be used, while they cannot; then, until the next start, what `report` says
+/// of the rest, and how many authorities `~/.ssh/known_hosts` names that were not imported.
 #[must_use]
 pub fn trust_rule_notes(
     keys: &TrustedKeys,
@@ -449,20 +450,22 @@ pub fn trust_rule_notes(
     unimported: usize,
 ) -> Vec<String> {
     let mut notes = Vec::new();
-    let said_unusable =
-        report.is_some_and(|report| matches!(report.failure, Some(MergeFailure::Unusable(_))));
-    if let Some(detail) = keys.rules_unusable.as_deref()
-        && !said_unusable
-    {
+    if let Some(detail) = keys.rules_unusable.as_deref() {
         notes.push(fl!(
             "ui-status-revocations-policy-unusable",
             detail = detail
         ));
     }
-    if let Some(report) = report
-        && !report.is_quiet()
-    {
-        notes.push(crate::status_bar::revocations_text(report));
+    if let Some(report) = report {
+        let mut said = report.clone();
+        // What the start found unusable may have been repaired since: only the read above
+        // says whether it still is.
+        if matches!(said.failure, Some(MergeFailure::Unusable(_))) {
+            said.failure = None;
+        }
+        if !said.is_quiet() {
+            notes.push(crate::status_bar::revocations_text(&said));
+        }
     }
     if unimported > 0 {
         notes.push(fl!(

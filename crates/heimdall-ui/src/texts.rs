@@ -429,6 +429,10 @@ pub fn error(error: &UiError) -> String {
             fingerprint = fingerprint.as_str()
         ),
         UiError::KnownHosts { detail } => fl!("ui-error-known-hosts", detail = server_text(detail)),
+        // Not cut: the path of this computer may be long, and the line comes after it.
+        UiError::TrustRules { detail } => {
+            fl!("ui-error-trust-rules", detail = detail.as_str())
+        }
         UiError::KeyFile { problem, path } => key_problem(problem, path),
         UiError::CertificateFile { problem, path } => certificate_problem(problem, path),
         UiError::AuthenticationFailed {
@@ -1122,6 +1126,25 @@ mod tests {
         FileFailure, error, file_failure, file_failure_named, host_certificate_note, path_field,
         skip_reason, trust_switch, trust_switches,
     };
+
+    #[test]
+    fn a_trust_rules_error_keeps_its_line_however_long_the_path() {
+        let error_of = heimdall_ssh::KnownHostsError::PolicyCorrupt {
+            path: std::path::PathBuf::from("folder/".repeat(100)),
+            line: 7,
+        };
+        let said = error(&UiError::from(&error_of));
+        assert!(
+            said.starts_with("The trust rules file could not be used"),
+            "{said}"
+        );
+        assert!(said.contains("line 7 of the trust rules"), "{said}");
+        assert!(
+            said.contains("every authority and every revoked key"),
+            "{said}"
+        );
+        assert!(!said.contains("remove the file"), "{said}");
+    }
 
     #[test]
     fn a_gateway_s_refusal_says_what_the_agents_offered_as_the_csharp() {

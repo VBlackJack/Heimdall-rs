@@ -168,6 +168,11 @@ pub fn parse(text: &str) -> HostKeysParsed {
             });
             continue;
         };
+        // Never negotiated: its revocation would be inert, so it is never offered as trusted.
+        if matches!(key.algorithm(), Algorithm::Dsa | Algorithm::Other(_)) {
+            say(HostKeyNote::UnsupportedKey((*kind).to_owned()));
+            continue;
+        }
         for token in hosts
             .split(',')
             .map(str::trim)
@@ -476,13 +481,33 @@ pub fn import(
     chosen: &[HostKeyCandidate],
     store: &KnownHosts,
 ) -> Result<HostKeysImported, KnownHostsError> {
+    let (done, failed) = import_counting(chosen, store);
+    failed.map_or(Ok(done), Err)
+}
+
+/// [`import`], with what was done before a failure: the keys counted stay written.
+#[must_use]
+pub fn import_counting(
+    chosen: &[HostKeyCandidate],
+    store: &KnownHosts,
+) -> (HostKeysImported, Option<KnownHostsError>) {
+    let mut done = HostKeysImported::default();
+    let failed = write_chosen(chosen, store, &mut done).err();
+    (done, failed)
+}
+
+/// The writes of [`import`], each counted in `done` as it is made.
+fn write_chosen(
+    chosen: &[HostKeyCandidate],
+    store: &KnownHosts,
+    done: &mut HostKeysImported,
+) -> Result<(), KnownHostsError> {
     let statuses = assess(chosen, store)?;
     let lock = trust_files::lock();
     // Again under the lock: a key revoked since is not recorded.
     let revoked = HostPolicy::beside(store.path())
         .read()?
         .revoked_fingerprints();
-    let mut done = HostKeysImported::default();
     for (candidate, status) in chosen.iter().zip(statuses) {
         if is_revoked(&revoked, candidate) {
             continue;
@@ -507,7 +532,7 @@ pub fn import(
             },
         }
     }
-    Ok(done)
+    Ok(())
 }
 
 /// A key the import at startup left out, as the C# `KnownHostsImportConflict` says it.

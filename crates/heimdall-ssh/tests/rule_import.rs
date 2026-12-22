@@ -21,7 +21,7 @@ use std::fmt::Write as _;
 use std::fs;
 
 use data_encoding::BASE64;
-use heimdall_ssh::known_hosts_import::{HostKeyStatus, assess, import, parse};
+use heimdall_ssh::known_hosts_import::{HostKeyStatus, assess, import, import_counting, parse};
 use heimdall_ssh::{
     FileRule, FileRules, HostPolicy, KnownHosts, KnownHostsError, MAX_FILE_RULES, PublicKey,
     RuleKind, RuleStatus, RulesImported, is_broad,
@@ -498,4 +498,49 @@ fn a_removal_that_fails_keeps_the_revocation_held_in_memory() {
     // Without the file, what is still refused is what memory holds.
     fs::remove_file(trust.policy.path()).expect("removed");
     assert_eq!(trust.policy.read().expect("read").entries().len(), 1);
+}
+
+/// An `ssh-dss` key line's `type base64` part: sound to read, never negotiated.
+fn dsa() -> String {
+    let string = |bytes: &[u8]| {
+        let size = u32::try_from(bytes.len()).expect("short");
+        [&size.to_be_bytes()[..], bytes].concat()
+    };
+    let number = |length: usize| string(&vec![0x5b; length]);
+    let blob = [
+        string(b"ssh-dss"),
+        number(128),
+        number(20),
+        number(128),
+        number(128),
+    ]
+    .concat();
+    format!("ssh-dss {}", BASE64.encode(&blob))
+}
+
+#[test]
+fn a_dsa_key_is_never_offered_as_a_key_to_trust() {
+    let parsed = parse(&format!("web.lab {}\n", dsa()));
+    assert!(parsed.candidates.is_empty());
+    assert_eq!(parsed.diagnostics.len(), 1);
+}
+
+#[test]
+fn a_store_that_cannot_be_written_counts_no_key_recorded() {
+    let trust = trust(None);
+    fs::write(trust.store.path(), "").expect("empty");
+    let original = fs::metadata(trust.store.path())
+        .expect("metadata")
+        .permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(trust.store.path(), read_only).expect("read-only");
+    let candidates = parse(&format!("web.lab {}\n", key_text(ED25519))).candidates;
+    let (done, failure) = import_counting(&candidates, &trust.store);
+    fs::set_permissions(trust.store.path(), original).expect("writable again");
+    assert_eq!(done.imported, 0);
+    assert!(
+        matches!(failure, Some(KnownHostsError::WriteFailed { .. })),
+        "{failure:?}"
+    );
 }

@@ -266,7 +266,8 @@ impl App {
 
     /// Writes the chosen trust rules of `preview`, then trusts its chosen keys, each checked
     /// again as it is written. When the rules cannot be written, nothing is imported. While
-    /// the startup merge runs, no rule is imported: the preview stays and says why.
+    /// the startup merge runs, nothing is imported, keys alone included: the user's
+    /// revocations are not all read yet. The preview stays and says why.
     pub(super) fn import_hostkeys(&mut self, preview: &HostKeysPreview) {
         let rules: Vec<FileRule> = preview
             .rules
@@ -274,13 +275,14 @@ impl App {
             .filter(|row| row.chosen)
             .map(|row| row.rule.clone())
             .collect();
-        let added = if rules.is_empty() {
-            RulesImported::default()
-        } else if self.connections_wait_for_startup() {
+        if self.connections_wait_for_startup() {
             let mut kept = preview.clone();
             kept.waits_for_startup = true;
             self.dialog = Some(Dialog::HostKeysPreview(Box::new(kept)));
             return;
+        }
+        let added = if rules.is_empty() {
+            RulesImported::default()
         } else {
             match self.policy().import_rules(&rules) {
                 Ok(added) => added,
@@ -299,44 +301,61 @@ impl App {
             .filter(|row| row.chosen)
             .map(|row| row.candidate.clone())
             .collect();
-        let mut done = known_hosts_import::import(&chosen, &self.known_hosts());
-        let unwritten = done
-            .as_ref()
-            .map_or(0, |done| unwritten(preview, added, done.imported));
-        if let Ok(done) = &mut done {
-            // What was not chosen is counted as the C# counts it.
-            done.existing += preview
-                .rows
-                .iter()
-                .filter(|row| row.status == HostKeyStatus::Existing)
-                .count();
-            done.conflicts += preview
-                .rows
-                .iter()
-                .filter(|row| row.status == HostKeyStatus::Conflict)
-                .count();
-        }
+        let (mut done, failure) = known_hosts_import::import_counting(&chosen, &self.known_hosts());
         // The trusted keys page shows what was just trusted.
         self.read_trusted_keys();
-        self.dialog = Some(match done {
-            Ok(done) => Dialog::HostKeysDone {
-                done,
-                rules: added,
-                revoked: preview
-                    .rows
-                    .iter()
-                    .filter(|row| row.status == HostKeyStatus::Revoked)
-                    .count(),
-                unwritten,
-                warnings: preview
-                    .diagnostics
-                    .iter()
-                    .filter(|diagnostic| diagnostic.note.is_warning())
-                    .count(),
-            },
-            // The rules are written: what is said must not deny it.
-            Err(error) => failed(&error, added),
+        if let Some(error) = failure {
+            // The rules are written, and maybe keys: what is said must not deny it.
+            self.dialog = Some(keys_failed(&error, done.imported, added));
+            return;
+        }
+        let unwritten = unwritten(preview, added, done.imported);
+        // What was not chosen is counted as the C# counts it.
+        done.existing += preview
+            .rows
+            .iter()
+            .filter(|row| row.status == HostKeyStatus::Existing)
+            .count();
+        done.conflicts += preview
+            .rows
+            .iter()
+            .filter(|row| row.status == HostKeyStatus::Conflict)
+            .count();
+        self.dialog = Some(Dialog::HostKeysDone {
+            done,
+            rules: added,
+            revoked: preview
+                .rows
+                .iter()
+                .filter(|row| row.status == HostKeyStatus::Revoked)
+                .count(),
+            unwritten,
+            warnings: preview
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.note.is_warning())
+                .count(),
         });
+    }
+}
+
+/// What to say when the keys failed, `recorded` of them written first: a failed read with
+/// none written is said as [`failed`] says it, anything else as keys not recorded.
+fn keys_failed(error: &KnownHostsError, recorded: usize, rules: RulesImported) -> Dialog {
+    let read = matches!(
+        error,
+        KnownHostsError::Unreadable { .. }
+            | KnownHostsError::PolicyUnreadable { .. }
+            | KnownHostsError::PolicyCorrupt { .. }
+    );
+    if read && recorded == 0 {
+        failed(error, rules)
+    } else {
+        Dialog::HostKeysNotRecorded {
+            recorded,
+            detail: error.to_string(),
+            rules,
+        }
     }
 }
 

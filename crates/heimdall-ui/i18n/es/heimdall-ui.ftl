@@ -453,6 +453,7 @@ ui-hostcert-reason-no-principals = su certificado no nombra a ningún principal
 ui-hostcert-reason-principal-mismatch = su certificado no nombra a este servidor
 ui-hostcert-reason-key-not-offered = la clave que lleva su certificado es de un tipo que no se ofreció
 ui-error-known-hosts = No se pudo usar el archivo de hosts conocidos: { $detail }
+ui-error-trust-rules = No se pudo usar el archivo de reglas de confianza: { $detail }. Si una línea no es válida, corríjala. Apartar el archivo quita también todas las autoridades y todas las claves revocadas que contiene.
 ui-error-key-unreadable = No se pudo leer el archivo de clave { $path }.
 ui-error-key-unknown-format = El archivo { $path } no es una clave privada en un formato soportado.
 ui-error-key-needs-passphrase = La clave { $path } está cifrada y no se dio ninguna frase de contraseña.
@@ -997,7 +998,7 @@ ui-hostkeys-status-revoked = Revocada
 ui-hostkeys-note-existing = La misma huella ya es de confianza
 ui-hostkeys-note-conflict-store = Conflicto con la huella que ya es de confianza
 ui-hostkeys-note-conflict-file = Varias huellas distintas para este host en el archivo de origen
-ui-hostkeys-note-revoked = Esta clave está revocada: no se puede confiar en ella
+ui-hostkeys-note-revoked = Esta clave está revocada: no se importa
 ui-hostkeys-diag-hashed = La entrada de known_hosts con hash no es compatible (línea { $line }).
 ui-hostkeys-diag-pattern = Patrón de host no compatible en la línea { $line }: { $value }
 ui-hostkeys-diag-key-type = Tipo de clave no compatible en la línea { $line }: { $value }
@@ -1049,8 +1050,8 @@ ui-hostkeys-import-and-trust = { $count ->
 }
 ui-hostkeys-done-rules = Reglas de confianza añadidas: autoridades de certificación { $authorities }, claves revocadas { $revocations }.
 ui-hostkeys-summary-revoked = { $count ->
-    [one] { $count } revocada: nunca se confía en ella
-   *[other] { $count } revocadas: nunca se confía en ellas
+    [one] { $count } revocada: no se importa
+   *[other] { $count } revocadas: no se importan
 }
 ui-hostkeys-rules-more-unusable = { $count ->
     [one] y { $count } clave revocada más que nunca se usaría
@@ -1064,9 +1065,14 @@ ui-hostkeys-done-unwritten = { $count ->
     [one] No se escribió { $count } elemento marcado: revocado, registrado o contradicho desde la vista previa.
    *[other] No se escribieron { $count } elementos marcados: revocados, registrados o contradichos desde la vista previa.
 }
-ui-hostkeys-rules-failed = No se importó nada: el archivo de reglas de confianza no se puede usar. { $detail }
+ui-hostkeys-rules-failed = No se importó nada: el archivo de reglas de confianza no se puede usar. { $detail }. Si una línea no es válida, corríjala. Apartar el archivo quita también todas las autoridades y todas las claves revocadas que contiene.
 ui-hostkeys-keys-not-recorded = Las claves no se registraron. No se pudo leer el archivo: { $detail }
 ui-hostkeys-keys-not-recorded-rules = Las claves no se registraron: el archivo de reglas de confianza no se puede usar. { $detail }
+ui-hostkeys-keys-not-saved = Las claves no se registraron: { $detail }
+ui-hostkeys-keys-partly-recorded = { $count ->
+    [one] Se registró { $count } clave antes del fallo, las demás no: { $detail }
+   *[other] Se registraron { $count } claves antes del fallo, las demás no: { $detail }
+}
 ui-trusted-host-keys-import = Importar known_hosts
 ui-tree-add-tooltip = Añadir sesión
 ui-tree-more-tooltip = Más acciones
@@ -2368,7 +2374,7 @@ ui-status-revocations-lines = { $count ->
 ui-status-revocations-source-unreadable = { $path } existe pero no se puede leer, por lo que sus revocaciones solo se aplican tal como se leyeron la última vez, si es que llegaron a leerse.
 ui-status-revocations-not-saved = Las revocaciones de su known_hosts de OpenSSH se respetan en esta sesión, pero no se pudieron guardar: { $detail }
 ui-status-revocations-not-merged = No se pudieron aplicar las revocaciones de su known_hosts de OpenSSH, por lo que puede que no se respeten en esta sesión: { $detail }
-ui-status-revocations-policy-unusable = El archivo de reglas de confianza no se puede usar, por lo que no se establece ninguna conexión SSH hasta que se repare: { $detail }
+ui-status-revocations-policy-unusable = El archivo de reglas de confianza no se puede usar, por lo que no se establece ninguna conexión SSH hasta que se repare: { $detail }. Si una línea no es válida, corríjala. Apartar el archivo quita también todas las autoridades y todas las claves revocadas que contiene.
 ui-status-known-hosts-export-no-home = Falló la exportación de known_hosts: no se conoce la carpeta personal.
 ui-tree-favorite-add = Añadir a favoritos
 ui-tree-favorite-remove = Quitar de favoritos

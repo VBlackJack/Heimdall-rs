@@ -418,8 +418,11 @@ fn key_row<'a>(
         );
     row![
         container(tick).width(TICK_WIDTH),
-        cell(display_address(&candidate.host, candidate.port), COLUMNS[0]),
-        cell(candidate.key.algorithm().to_string(), COLUMNS[1]),
+        cell(
+            ascii_text(&display_address(&candidate.host, candidate.port)),
+            COLUMNS[0]
+        ),
+        cell(ascii_text(candidate.key.algorithm().as_str()), COLUMNS[1]),
         cell(row.fingerprint.clone(), COLUMNS[2]),
         cell(status, COLUMNS[3]),
         // The notes wrap rather than being cut: they are the reason a key is left out.
@@ -452,14 +455,14 @@ fn diagnostic_line(diagnostic: &HostKeyDiagnostic) -> Element<'_, Message> {
             fl!(
                 "ui-hostkeys-diag-pattern",
                 line = line,
-                value = value.as_str()
+                value = ascii_text(value)
             )
         }
         HostKeyNote::UnsupportedKey(value) => {
             fl!(
                 "ui-hostkeys-diag-key-type",
                 line = line,
-                value = value.as_str()
+                value = ascii_text(value)
             )
         }
         HostKeyNote::Malformed(why) => {
@@ -470,7 +473,7 @@ fn diagnostic_line(diagnostic: &HostKeyDiagnostic) -> Element<'_, Message> {
                 }
                 Malformed::BadKey => fl!("ui-hostkeys-malformed-bad-key"),
                 Malformed::Marker(marker) => {
-                    fl!("ui-hostkeys-malformed-marker", marker = marker.as_str())
+                    fl!("ui-hostkeys-malformed-marker", marker = ascii_text(marker))
                 }
             };
             fl!("ui-hostkeys-diag-malformed", line = line, value = value)
@@ -530,6 +533,26 @@ pub fn report_lines(dialog: &Dialog) -> Option<(String, Vec<String>)> {
                 lines.push(fl!("ui-hostkeys-done-unwritten", count = unwritten));
             }
             return Some((fl!("ui-hostkeys-title"), lines));
+        }
+        Dialog::HostKeysNotRecorded {
+            recorded,
+            detail,
+            rules,
+        } => {
+            let (count, detail) = (*recorded, detail.as_str());
+            let why = if count == 0 {
+                fl!("ui-hostkeys-keys-not-saved", detail = detail)
+            } else {
+                fl!(
+                    "ui-hostkeys-keys-partly-recorded",
+                    count = count,
+                    detail = detail
+                )
+            };
+            if *rules != RulesImported::default() {
+                return Some(after_rules(*rules, why));
+            }
+            why
         }
         Dialog::HostKeysRulesFailed { detail, rules } => {
             let detail = detail.as_str();
