@@ -239,3 +239,11 @@ fn a_host_is_valid_as_the_csharp_validator_reads_it() {
     assert!(!is_valid_ssh_host(&"a".repeat(64)), "a label over 63");
     assert!(is_valid_ssh_host(&"a".repeat(63)));
 }
+
+#[test]
+fn a_star_listener_is_refused_outside_the_openssh_import() {
+    assert_eq!(
+        LocalForward::parse("*:8080:db:80"),
+        Err(LocalForwardError::Host)
+    );
+}

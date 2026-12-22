@@ -540,3 +540,208 @@ fn a_session_can_move_only_where_its_folder_has_room() {
         "alone"
     );
 }
+
+fn sort_top_level(app: &mut App) {
+    folder(app, FolderMessage::SortTopLevel);
+}
+
+#[test]
+fn sorting_the_top_level_puts_its_folders_back_and_leaves_deeper_levels_and_sessions() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    gamma_arranged(&mut app);
+    nudge(&mut app, "Gamma", false);
+    assert!(app.can_sort_top_level_folders());
+    let sessions_before: Vec<(String, Option<i32>)> = app
+        .profile_summaries()
+        .into_iter()
+        .map(|profile| (profile.name, profile.metadata.sort_order))
+        .collect();
+    sort_top_level(&mut app);
+    assert_eq!(
+        folders_at(&app, 0),
+        ["alpha", "Beta", "Gamma", "Prod", "prod"]
+    );
+    assert_eq!(
+        folders_at(&app, 1),
+        ["Gamma/two", "Gamma/one"],
+        "the level under is left alone"
+    );
+    assert_eq!(
+        app.settings().folder_order,
+        strings(&["Gamma/two", "Gamma/one"]),
+        "only the entries without a parent are removed"
+    );
+    let sessions_after: Vec<(String, Option<i32>)> = app
+        .profile_summaries()
+        .into_iter()
+        .map(|profile| (profile.name, profile.metadata.sort_order))
+        .collect();
+    assert_eq!(sessions_after, sessions_before, "no session is touched");
+    assert_eq!(app.notice(), Some(&heimdall_app::Notice::TopLevelSorted));
+    assert!(!app.can_sort_top_level_folders(), "nothing left to clear");
+}
+
+#[test]
+fn undoing_the_top_level_sort_puts_its_entries_back() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma", false);
+    let shown = folders_at(&app, 0);
+    sort_top_level(&mut app);
+    assert_eq!(app.undo_offer(), Some(OrganizationChange::FolderSort));
+    app.update(Message::UndoMove);
+    assert_eq!(folders_at(&app, 0), shown);
+    assert_eq!(app.notice(), Some(&heimdall_app::Notice::SortUndone));
+}
+
+#[test]
+fn the_top_level_sort_is_not_offered_and_writes_nothing_when_nothing_is_arranged() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    // Only a deeper level and a session are arranged by hand.
+    gamma_arranged(&mut app);
+    app.update(Message::NudgeProfile {
+        id: ProfileId::new("g"),
+        down: false,
+    });
+    assert!(!app.can_sort_top_level_folders());
+    let ranked = app.settings().folder_order.clone();
+    let offered = app.undo_offer();
+    let said = app.notice().cloned();
+    sort_top_level(&mut app);
+    assert_eq!(app.settings().folder_order, ranked);
+    assert_eq!(app.undo_offer(), offered, "the change kept to undo stays");
+    assert_eq!(app.notice().cloned(), said, "nothing is said");
+}
+
+#[test]
+fn a_top_level_sort_that_cannot_be_saved_changes_nothing_and_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma", false);
+    let ranked = app.settings().folder_order.clone();
+    // The settings file can no longer be written: a folder where the file was.
+    let file = heimdall_core::settings::settings_path(&dir.path().join("profiles.toml"));
+    std::fs::remove_file(&file).expect("remove");
+    std::fs::create_dir(&file).expect("a folder in its place");
+    sort_top_level(&mut app);
+    assert_eq!(app.settings().folder_order, ranked, "left as it was");
+    assert_eq!(
+        app.notice(),
+        Some(&heimdall_app::Notice::TopLevelSortFailed)
+    );
+    assert_eq!(app.undo_offer(), None);
+}
+
+#[test]
+fn a_sorted_or_nudged_folder_takes_the_trees_cursor() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma/two", false);
+    let asked = app.folder_reveal().map(|(_, count)| count).expect("nudged");
+    assert_eq!(app.folder_reveal().map(|(path, _)| path), Some("Gamma/two"));
+    app.update(Message::SelectProfile(ProfileId::new("g")));
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically("Gamma".to_owned()),
+    );
+    assert_eq!(app.selected_folder.as_deref(), Some("Gamma"));
+    assert_eq!(app.selected_profile, None);
+    assert_eq!(app.folder_reveal(), Some(("Gamma", asked + 1)));
+}
+
+#[test]
+fn a_sort_of_no_folder_a_failed_save_and_the_top_level_move_no_cursor() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    gamma_arranged(&mut app);
+    nudge(&mut app, "Gamma", false);
+    for id in ["a", "b"] {
+        app.update(Message::ProfileMenu(
+            heimdall_app::ProfileMenuMessage::Move {
+                id: ProfileId::new(id),
+                to: None,
+            },
+        ));
+    }
+    app.update(Message::NudgeProfile {
+        id: ProfileId::new("a"),
+        down: true,
+    });
+    assert!(app.can_sort_folder(NO_FOLDER), "arranged by hand");
+    app.update(Message::SelectProfile(ProfileId::new("b")));
+    let asked = app.folder_reveals();
+    let unmoved = |app: &App| {
+        assert_eq!(app.selected_folder, None);
+        assert_eq!(app.selected_profile, Some(ProfileId::new("b")));
+        assert_eq!(app.folder_reveals(), asked);
+    };
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically(NO_FOLDER.to_owned()),
+    );
+    unmoved(&app);
+    sort_top_level(&mut app);
+    unmoved(&app);
+    // The profile file can no longer be written: a folder where the file was.
+    let file = dir.path().join("profiles.toml");
+    std::fs::remove_file(&file).expect("remove");
+    std::fs::create_dir(&file).expect("a folder in its place");
+    folder(
+        &mut app,
+        FolderMessage::SortAlphabetically("Gamma".to_owned()),
+    );
+    assert!(app.dialog.is_some(), "the save failed");
+    unmoved(&app);
+}
+
+#[test]
+fn a_folder_is_asked_into_view_only_while_it_has_the_cursor() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma/two", false);
+    assert!(app.folder_reveal().is_some());
+    app.update(Message::SelectProfile(ProfileId::new("g")));
+    assert_eq!(app.folder_reveal(), None, "the cursor moved off");
+    nudge(&mut app, "Gamma/two", true);
+    folder(
+        &mut app,
+        FolderMessage::RequestDelete("Gamma/two".to_owned()),
+    );
+    app.update(Message::ConfirmDialog);
+    folder(
+        &mut app,
+        FolderMessage::New {
+            parent: "Gamma".to_owned(),
+        },
+    );
+    folder(&mut app, FolderMessage::NameEdited("two".to_owned()));
+    app.update(Message::ConfirmDialog);
+    assert!(app.folder_paths().contains(&"Gamma/two".to_owned()));
+    assert_eq!(app.folder_reveal(), None, "another folder took the path");
+}
+
+#[test]
+fn a_folder_renamed_or_moved_is_no_longer_asked_into_view() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    nudge(&mut app, "Gamma/two", false);
+    assert!(app.folder_reveal().is_some());
+    folder(&mut app, FolderMessage::Rename("Gamma/two".to_owned()));
+    folder(&mut app, FolderMessage::NameEdited("three".to_owned()));
+    app.update(Message::ConfirmDialog);
+    assert!(app.folder_paths().contains(&"Gamma/three".to_owned()));
+    assert_eq!(app.folder_reveal(), None, "renamed");
+    nudge(&mut app, "Gamma/one", false);
+    assert!(app.folder_reveal().is_some());
+    folder(
+        &mut app,
+        FolderMessage::Move {
+            path: "Gamma/one".to_owned(),
+            to: "Beta".to_owned(),
+        },
+    );
+    assert!(app.folder_paths().contains(&"Beta/one".to_owned()));
+    assert_eq!(app.folder_reveal(), None, "moved");
+}
