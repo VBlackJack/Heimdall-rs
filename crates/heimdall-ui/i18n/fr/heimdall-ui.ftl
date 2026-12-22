@@ -2411,6 +2411,7 @@ ui-status-revocations-lines = { $count ->
        *[other] { $count } lignes @revoked de { $path } n'ont pas pu être lues et ne sont pas appliquées, dont les lignes { $lines }.
     }
 ui-status-revocations-source-unreadable = { $path } existe mais ne peut pas être lu : ses révocations ne s'appliquent que telles qu'elles ont été lues la dernière fois, si elles l'ont déjà été.
+ui-status-revocations-home-unknown = Le dossier personnel est inconnu : ~/.ssh/known_hosts n'a pas été lu à ce démarrage, une nouvelle révocation qui s'y trouverait n'est donc pas appliquée.
 ui-status-revocations-not-saved = Les révocations de votre known_hosts OpenSSH sont respectées durant cette session, mais n'ont pas pu être enregistrées : { $detail }
 ui-status-revocations-not-merged = Les révocations de votre known_hosts OpenSSH n'ont pas pu être appliquées et ne sont peut-être pas respectées durant cette session : { $detail }
 ui-status-revocations-policy-unusable = Le fichier des règles de confiance est inutilisable : aucune connexion SSH n'est établie tant qu'il n'est pas réparé : { $detail }. Si une ligne n'est pas valide, corrigez-la. Écarter le fichier retire aussi toutes les autorités et toutes les clés révoquées qu'il contient.

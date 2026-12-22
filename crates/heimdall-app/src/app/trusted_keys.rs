@@ -32,9 +32,6 @@ use heimdall_ssh::{
 use super::{App, Dialog, Effect, Notice};
 use crate::known_hosts_sync::MergeReport;
 
-/// How the user's `known_hosts` is named when the platform reports no home folder.
-const UNKNOWN_HOME_SOURCE: &str = "~/.ssh/known_hosts";
-
 /// The format of the C# "Trusted since", "First seen" and "Last seen" columns: the day and
 /// the minute, as its general format, in an order every language reads.
 const TRUSTED_SINCE_FORMAT: &str = "%Y-%m-%d %H:%M";
@@ -389,10 +386,9 @@ impl App {
         }
         let Some(source) = source else {
             log::warn!("known_hosts revocations not merged: the home folder is unknown");
-            // Said as a file that cannot be read: nothing of it is applied.
+            // Said in words of its own: whether the file exists is not known.
             let report = MergeReport {
-                source: PathBuf::from(UNKNOWN_HOME_SOURCE),
-                source_unreadable: true,
+                home_unknown: true,
                 ..MergeReport::default()
             };
             self.merge_report = Some(Box::new(report.clone()));

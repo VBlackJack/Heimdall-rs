@@ -899,6 +899,9 @@ pub(crate) fn revocations_text(report: &MergeReport) -> String {
             path = path.as_str()
         ));
     }
+    if report.home_unknown {
+        parts.push(fl!("ui-status-revocations-home-unknown"));
+    }
     parts.join(" ")
 }
 
@@ -1453,6 +1456,7 @@ mod tests {
             failure: Some(MergeFailure::Panicked("boom".to_owned())),
             unread: heimdall_ssh::UnreadRevocations::of("@revoked x\n@revoked y\n"),
             source_unreadable: true,
+            home_unknown: false,
             authorities: Vec::new(),
         };
         let said = status_text(

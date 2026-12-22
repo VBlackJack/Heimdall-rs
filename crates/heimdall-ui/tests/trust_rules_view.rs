@@ -324,6 +324,42 @@ fn a_file_repaired_since_the_start_is_no_longer_said_unusable() {
 }
 
 #[test]
+fn an_unusable_start_keeps_saying_the_revocations_it_could_not_read() {
+    let report = MergeReport {
+        failure: Some(MergeFailure::Unusable("line 3".to_owned())),
+        unread: heimdall_ssh::UnreadRevocations::of("@revoked x\n"),
+        ..MergeReport::default()
+    };
+    let keys = TrustedKeys {
+        rules_unusable: Some("line 9".to_owned()),
+        ..TrustedKeys::default()
+    };
+    let notes = trust_rule_notes(&keys, Some(&report), 0);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0].contains("line 9"), "{notes:?}");
+    assert!(
+        notes[1].contains("could not be read and is not applied"),
+        "{notes:?}"
+    );
+    assert!(!notes[1].contains("line 3"), "{notes:?}");
+}
+
+#[test]
+fn an_unknown_home_folder_is_not_said_a_file_that_exists() {
+    let report = MergeReport {
+        home_unknown: true,
+        ..MergeReport::default()
+    };
+    let notes = trust_rule_notes(&TrustedKeys::default(), Some(&report), 0);
+    assert_eq!(
+        notes,
+        [
+            "The home folder is not known, so ~/.ssh/known_hosts was not read at this start: a new revocation in it is not applied."
+        ]
+    );
+}
+
+#[test]
 fn the_question_before_removing_a_revocation_says_what_removing_it_does() {
     let rule = PolicyEntry {
         kind: RuleKind::Revoked,
