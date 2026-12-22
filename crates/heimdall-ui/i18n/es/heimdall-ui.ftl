@@ -847,6 +847,10 @@ ui-openssh-diag-shared-forward = { $value } se aplica a { $count ->
    *[other] { $count } hosts
 }: cada una de sus sesiones abre esta escucha
 ui-openssh-diag-too-large = Este archivo supera un límite de la importación (líneas, nombres o su longitud, hosts, patrones, redirecciones o cadenas de pasarelas): no se importa nada de él
+ui-openssh-diag-more = { $count ->
+    [one] { $count } nota más no se muestra
+   *[other] { $count } notas más no se muestran
+}
 ui-openssh-diag-certificate-dropped = CertificateFile no es una ruta absoluta o usa un token de OpenSSH; certificado no importado: { $value }
 ui-openssh-import-button = Importar
 ui-openssh-done = { $imported ->

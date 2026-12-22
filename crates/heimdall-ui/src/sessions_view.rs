@@ -366,6 +366,7 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
             )
         }
         Code::TooLarge => fl!("ui-openssh-diag-too-large"),
+        Code::MoreNotes { count } => fl!("ui-openssh-diag-more", count = count),
     };
     let warning = diagnostic.level == Level::Warning;
     // A line of an included file is told with the file it is in.

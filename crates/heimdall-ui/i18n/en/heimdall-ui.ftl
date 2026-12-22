@@ -982,6 +982,10 @@ ui-openssh-diag-shared-forward = { $value } applies to { $count ->
    *[other] { $count } hosts
 }: each of their sessions listens on it
 ui-openssh-diag-too-large = This file is past a limit of the import (lines, names or their length, hosts, patterns, forwards or gateway chains): nothing of it is imported
+ui-openssh-diag-more = { $count ->
+    [one] { $count } more note is not shown
+   *[other] { $count } more notes are not shown
+}
 ui-openssh-diag-certificate-dropped = CertificateFile is not an absolute path or uses an OpenSSH token; certificate not imported: { $value }
 ui-openssh-import-button = Import
 ui-openssh-done = { $imported } imported, { $duplicates } skipped (duplicates), { $warnings ->

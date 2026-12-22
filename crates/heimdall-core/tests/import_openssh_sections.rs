@@ -818,7 +818,7 @@ fn jump_certificates(config: &str) -> (Vec<usize>, Vec<Option<std::path::PathBuf
 #[test]
 fn the_certificate_of_a_jump_host_is_said_once_and_not_given_to_its_gateway() {
     let (lines, gateways) = jump_certificates(
-        "Host a b\n  ProxyJump gw\nHost gw\n  IdentityFile /keys/gw\n  CertificateFile /keys/other-cert.pub\n",
+        "Host a b\n  ProxyJump gw\nHost gw\n  IdentityFile C:/k/gw\n  CertificateFile C:/k/other-cert.pub\n",
     );
     assert_eq!(lines, [5]);
     assert_eq!(gateways, [None]);
@@ -827,7 +827,7 @@ fn the_certificate_of_a_jump_host_is_said_once_and_not_given_to_its_gateway() {
 #[test]
 fn a_certificate_beside_the_key_of_a_jump_host_is_not_said() {
     let (lines, gateways) = jump_certificates(
-        "Host a\n  ProxyJump gw\nHost gw\n  IdentityFile /keys/gw\n  CertificateFile /keys/gw-cert.pub\n",
+        "Host a\n  ProxyJump gw\nHost gw\n  IdentityFile C:/k/gw\n  CertificateFile C:/k/gw-cert.pub\n",
     );
     assert!(lines.is_empty());
     assert_eq!(gateways, [None]);
@@ -853,6 +853,7 @@ fn names_read_again_mark_the_hosts_without_a_route() {
         "CanonicalizeHostname true\n",
         "Match final all\n  User x\n",
         "Match !canonical\n  User x\n",
+        "Match user \"x\n  User y\n",
     ] {
         let config = format!("{first}Host app\nHost *.corp\n  ProxyJump gw\n");
         assert!(host(&read(&config), "app").route_hidden, "{config}");
@@ -924,4 +925,65 @@ fn jump_aliases_with_different_keys_get_a_gateway_each() {
 fn identity_file_none_is_no_key_and_takes_the_slot() {
     let parsed = read("Host app\n  IdentityFile none\nHost *\n  IdentityFile /keys/all\n");
     assert_eq!(host(&parsed, "app").identity_file, None);
+}
+
+#[test]
+fn a_host_name_longer_than_a_name_leaves_the_host_out() {
+    let long = "%h".repeat(100);
+    let parsed = read(&format!(
+        "Host app\n  HostName {long}\nHost db\n  ProxyJump gw\nHost gw\n  HostName {}\n",
+        "a".repeat(256)
+    ));
+    assert!(parsed.candidates.is_empty(), "{:?}", aliases(&parsed));
+    assert!(!said(&parsed, Code::HostNameToken).is_empty());
+}
+
+#[test]
+fn a_match_line_repeated_counts_as_one_scope() {
+    let config = format!(
+        "Host app\n{}",
+        "Match host x\n  ProxyJump g\n".repeat(1_500)
+    );
+    assert_eq!(aliases(&read(&config)), ["app"]);
+}
+
+#[test]
+fn notes_past_the_most_kept_are_counted_and_warnings_stay() {
+    let config = format!("Host app\n{}  Port 0\n", "  Foo x\n".repeat(1_500));
+    let parsed = read(&config);
+    assert_eq!(parsed.diagnostics.len(), 1_001);
+    assert_eq!(said(&parsed, Code::InvalidPort).len(), 1);
+    // 1,500 unknown directives, the port and the missing host name.
+    assert_eq!(
+        parsed.diagnostics[1_000].code,
+        Code::MoreNotes { count: 502 }
+    );
+}
+
+#[test]
+fn a_long_value_is_cut_where_it_is_shown() {
+    let parsed = read(&format!("Host app\n  LocalForward {}\n", "x".repeat(1_000)));
+    let shown = parsed
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == Code::LocalForwardNotImported)
+        .and_then(|diagnostic| diagnostic.context.clone())
+        .expect("said");
+    assert_eq!(shown, format!("app: {}...", "x".repeat(200)));
+}
+
+#[test]
+fn the_length_of_a_host_name_is_counted_in_the_matching_work() {
+    let wildcards = format!("Host *{}*\n", "a".repeat(200)).repeat(500);
+    let names: Vec<String> = (0..100).map(|n| format!("h{n}")).collect();
+    let config = |host_name: &str| {
+        format!(
+            "Host {}\n{wildcards}Host *\n  HostName {host_name}\n",
+            names.join(" ")
+        )
+    };
+    assert_eq!(aliases(&read(&config("h"))).len(), 100);
+    let refused = read(&config(&"h".repeat(250)));
+    assert!(refused.candidates.is_empty());
+    assert_eq!(said(&refused, Code::TooLarge).len(), 1);
 }

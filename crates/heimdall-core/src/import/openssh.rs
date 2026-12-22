@@ -187,6 +187,11 @@ pub enum Code {
     },
     /// The file is past a limit: nothing of it is imported. About the whole file, line 0.
     TooLarge,
+    /// Notes past the most that are kept. About the whole file, line 0.
+    MoreNotes {
+        /// How many are not shown.
+        count: usize,
+    },
 }
 
 /// Something the import says about a line of the file.
@@ -377,15 +382,36 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
     let Some(candidates) = candidates(&sections, &hidden, &mut diagnostics) else {
         return refused();
     };
+    let dropped = drop_past_the_limit(&mut diagnostics);
     // Said in the order read, whenever each was found.
     diagnostics.sort_by_key(|diagnostic| {
         let key = (diagnostic.file.as_deref().map(Arc::from), diagnostic.line);
         positions.get(&key).copied().unwrap_or(usize::MAX)
     });
+    if dropped > 0 {
+        diagnostics.push(Diagnostic {
+            level: Level::Info,
+            file: None,
+            line: 0,
+            code: Code::MoreNotes { count: dropped },
+            context: None,
+        });
+    }
     Parsed {
         candidates,
         diagnostics,
     }
+}
+
+/// Keeps at most [`limits::MAX_DIAGNOSTICS`] notes, the warnings before the plain ones; how
+/// many are dropped.
+fn drop_past_the_limit(diagnostics: &mut Vec<Diagnostic>) -> usize {
+    let dropped = diagnostics.len().saturating_sub(limits::MAX_DIAGNOSTICS);
+    if dropped > 0 {
+        diagnostics.sort_by_key(|diagnostic| diagnostic.level == Level::Info);
+        diagnostics.truncate(limits::MAX_DIAGNOSTICS);
+    }
+    dropped
 }
 
 /// When names are read again (`CanonicalizeHostname`, `Match final` or `canonical`, a
@@ -1020,6 +1046,7 @@ fn candidates(
         budget: Budget::new(sections),
         certificates_said: HashSet::new(),
     };
+    resolver.budget.scopes(hidden.len());
     resolver.budget.also(hidden::patterns(hidden));
     let mut found = Vec::new();
     let mut told = HashSet::new();
@@ -1051,6 +1078,8 @@ fn candidates(
             let Some(host_name) = host_name(alias, &block, &values, diagnostics) else {
                 continue;
             };
+            // Matched too, against what may hide a route.
+            resolver.budget.name(&host_name);
             let port = values.port.unwrap_or(DEFAULT_SSH_PORT);
             let server = (host_name.as_str(), port);
             let Some(route) = chain(alias, server, &values.proxy, &mut resolver, diagnostics)
@@ -1215,19 +1244,24 @@ fn host_name(
     expanded
 }
 
-/// `value` with `%h` as `alias` and `%%` as `%`; `None` for any other token.
+/// `value` with `%h` as `alias` and `%%` as `%`; `None` for any other token, and for a result
+/// longer than a name can be, stopped as soon as it is: `%h` repeated on a line makes a
+/// megabyte for each server.
 fn expand_tokens(value: &str, alias: &str) -> Option<String> {
-    let mut expanded = String::with_capacity(value.len() + alias.len());
+    let mut expanded = String::new();
     let mut chars = value.chars();
     while let Some(c) = chars.next() {
-        if c != TOKEN {
+        if c == TOKEN {
+            match chars.next() {
+                Some(TOKEN) => expanded.push(TOKEN),
+                Some(ALIAS_TOKEN) => expanded.push_str(alias),
+                _ => return None,
+            }
+        } else {
             expanded.push(c);
-            continue;
         }
-        match chars.next() {
-            Some(TOKEN) => expanded.push(TOKEN),
-            Some(ALIAS_TOKEN) => expanded.push_str(alias),
-            _ => return None,
+        if expanded.len() > limits::MAX_NAME_BYTES {
+            return None;
         }
     }
     Some(expanded)
@@ -1520,7 +1554,7 @@ fn split_directive(line: &str) -> Option<(String, String, bool)> {
 
 /// Whether a `Match` line with these arguments has the file read a second time.
 fn reads_again(arguments: &str) -> bool {
-    split_arguments(arguments).is_some_and(|words| {
+    split_arguments(arguments).is_none_or(|words| {
         words.iter().any(|word| {
             let criterion = word.text.trim_start_matches('!');
             criterion.eq_ignore_ascii_case("final") || criterion.eq_ignore_ascii_case("canonical")

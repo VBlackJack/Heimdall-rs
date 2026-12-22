@@ -24,6 +24,7 @@
 
 use std::sync::Arc;
 
+use super::limits::MAX_SHOWN_CHARS;
 use super::{Code, Diagnostic, Level};
 
 /// A value and where it was written.
@@ -138,7 +139,16 @@ impl Section {
         } else {
             &self.aliases
         };
-        format!("{}: {value}", names.join(", "))
+        format!("{}: {}", shown(&names.join(", ")), shown(value))
+    }
+}
+
+/// `text`, cut with `...` when too long to be shown: a note is kept for every line it is
+/// about, so a long `Host` line must not be copied whole into each.
+fn shown(text: &str) -> String {
+    match text.char_indices().nth(MAX_SHOWN_CHARS) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.to_owned(),
     }
 }
 
