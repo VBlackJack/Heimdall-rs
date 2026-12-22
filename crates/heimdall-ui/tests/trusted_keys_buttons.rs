@@ -95,6 +95,57 @@ fn holds(outer: Rectangle, inner: Rectangle) -> bool {
         && inner.y + inner.height <= outer.y + outer.height + SLACK
 }
 
+/// The words of the buttons: details, copy, remove, forget, forget the server.
+fn button_words(language: Language) -> [&'static str; 5] {
+    match language {
+        Language::French => [
+            "Détails",
+            "Copier l'empreinte",
+            "Supprimer",
+            "Oublier",
+            "Oublier le serveur",
+        ],
+        Language::Spanish => [
+            "Detalles",
+            "Copiar huella",
+            "Quitar",
+            "Olvidar",
+            "Olvidar el servidor",
+        ],
+        Language::English => [
+            "Details",
+            "Copy fingerprint",
+            "Remove",
+            "Forget",
+            "Forget server",
+        ],
+    }
+}
+
+/// The fingerprint of a certificate is one long word: broken inside its cell, in the smallest
+/// window the application takes too.
+fn check_fingerprint(shell: &mut Shell, language: Language) {
+    let _ = shell.update(Message::SettingsSection(SettingsSection::RdpCertificates));
+    let natural = common::all_bounds(&mut simulator(shell, WIDE_WINDOW), PIN_SHOWN)[0].width;
+    let subject = match language {
+        Language::French => "Sujet",
+        Language::Spanish => "Sujeto",
+        _ => "Subject",
+    };
+    for size in [WINDOW, MIN_WINDOW_SIZE] {
+        let mut ui = simulator(shell, size);
+        let next = ui.find(subject).expect("the next column").bounds();
+        let fingerprint = common::all_bounds(&mut ui, PIN_SHOWN)[0];
+        let lines = (fingerprint.height / LINE).round();
+        assert!(
+            fingerprint.x + fingerprint.width <= next.x
+                && fingerprint.width * lines >= natural - 1.0,
+            "{language:?} {size:?}: {fingerprint:?} on {lines} lines for {natural}, \
+             next column {next:?}"
+        );
+    }
+}
+
 #[test]
 fn every_button_of_the_trusted_tables_holds_its_text_and_stays_inside_its_table() {
     let dir = tempfile::tempdir().expect("dir");
@@ -112,29 +163,7 @@ fn every_button_of_the_trusted_tables_holds_its_text_and_stays_inside_its_table(
 
     for language in [Language::French, Language::English, Language::Spanish] {
         heimdall_ui::i18n::apply(Some(language));
-        let (details, copy, remove, forget, forget_server) = match language {
-            Language::French => (
-                "Détails",
-                "Copier l'empreinte",
-                "Supprimer",
-                "Oublier",
-                "Oublier le serveur",
-            ),
-            Language::Spanish => (
-                "Detalles",
-                "Copiar huella",
-                "Quitar",
-                "Olvidar",
-                "Olvidar el servidor",
-            ),
-            _ => (
-                "Details",
-                "Copy fingerprint",
-                "Remove",
-                "Forget",
-                "Forget server",
-            ),
-        };
+        let [details, copy, remove, forget, forget_server] = button_words(language);
         let ssh_tables = [
             TrustedList::HostKeys,
             TrustedList::FtpsCertificates,
@@ -191,26 +220,6 @@ fn every_button_of_the_trusted_tables_holds_its_text_and_stays_inside_its_table(
                 }
             }
         }
-        // The fingerprint of a certificate is one long word: broken inside its cell, in the
-        // smallest window the application takes too.
-        let _ = shell.update(Message::SettingsSection(SettingsSection::RdpCertificates));
-        let natural = common::all_bounds(&mut simulator(&shell, WIDE_WINDOW), PIN_SHOWN)[0].width;
-        let subject = match language {
-            Language::French => "Sujet",
-            Language::Spanish => "Sujeto",
-            _ => "Subject",
-        };
-        for size in [WINDOW, MIN_WINDOW_SIZE] {
-            let mut ui = simulator(&shell, size);
-            let next = ui.find(subject).expect("the next column").bounds();
-            let fingerprint = common::all_bounds(&mut ui, PIN_SHOWN)[0];
-            let lines = (fingerprint.height / LINE).round();
-            assert!(
-                fingerprint.x + fingerprint.width <= next.x
-                    && fingerprint.width * lines >= natural - 1.0,
-                "{language:?} {size:?}: {fingerprint:?} on {lines} lines for {natural}, \
-                 next column {next:?}"
-            );
-        }
+        check_fingerprint(&mut shell, language);
     }
 }
