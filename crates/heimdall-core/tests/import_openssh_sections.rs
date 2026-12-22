@@ -1093,3 +1093,13 @@ fn a_long_list_of_names_is_cut_in_a_note() {
         .expect("context");
     assert!(shown.ends_with("...: bad"), "{shown}");
 }
+
+#[test]
+fn warnings_past_the_most_kept_are_counted() {
+    let parsed = read(&format!("Host app\n{}", "Match all\n".repeat(1_500)));
+    assert_eq!(parsed.diagnostics.len(), 1_001);
+    assert_eq!(
+        parsed.diagnostics[1_000].code,
+        Code::MoreNotes { count: 501 }
+    );
+}

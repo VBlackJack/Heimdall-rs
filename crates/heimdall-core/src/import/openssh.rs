@@ -60,10 +60,12 @@ use crate::profile::{DEFAULT_SSH_PORT, Forwards, ProfileId, SshGateway, SshProfi
 mod hidden;
 mod include;
 mod limits;
+mod notes;
 mod sections;
 
 use hidden::Scope;
 use limits::Budget;
+use notes::Notes;
 use sections::{At, Certificate, Forward, Reading, Section, Values, merge};
 
 pub use include::{
@@ -318,7 +320,7 @@ pub fn parse(contents: &str, home: Option<&Path>) -> Parsed {
 pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -> Parsed {
     let mut reader = Reader {
         home,
-        diagnostics: Vec::new(),
+        diagnostics: Notes::default(),
         sections: Vec::new(),
         seen: HashMap::new(),
         current: Some(Section::everywhere()),
@@ -354,9 +356,9 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
                     break;
                 }
                 positions.entry((file.clone(), line)).or_insert(position);
-                let before = reader.diagnostics.len();
+                let before = reader.diagnostics.kept.len();
                 reader.read(file.as_ref(), line, &text);
-                for diagnostic in &mut reader.diagnostics[before..] {
+                for diagnostic in &mut reader.diagnostics.kept[before..] {
                     diagnostic.file = file.as_deref().map(str::to_owned);
                 }
             }
@@ -385,7 +387,7 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
     let Some(candidates) = candidates(&sections, &hidden, &mut diagnostics) else {
         return refused();
     };
-    let dropped = drop_past_the_limit(&mut diagnostics);
+    let (mut diagnostics, dropped) = diagnostics.finish();
     // Said in the order read, whenever each was found.
     diagnostics.sort_by_key(|diagnostic| {
         let key = (diagnostic.file.as_deref().map(Arc::from), diagnostic.line);
@@ -404,17 +406,6 @@ pub fn parse_lines(items: impl IntoIterator<Item = Item>, home: Option<&Path>) -
         candidates,
         diagnostics,
     }
-}
-
-/// Keeps at most [`limits::MAX_DIAGNOSTICS`] notes, the warnings before the plain ones; how
-/// many are dropped.
-fn drop_past_the_limit(diagnostics: &mut Vec<Diagnostic>) -> usize {
-    let dropped = diagnostics.len().saturating_sub(limits::MAX_DIAGNOSTICS);
-    if dropped > 0 {
-        diagnostics.sort_by_key(|diagnostic| diagnostic.level == Level::Info);
-        diagnostics.truncate(limits::MAX_DIAGNOSTICS);
-    }
-    dropped
 }
 
 /// When names are read again (`CanonicalizeHostname`, `Match final` or `canonical`, a
@@ -449,7 +440,7 @@ fn refused() -> Parsed {
 /// What reading the lines has found so far.
 struct Reader<'a> {
     home: Option<&'a Path>,
-    diagnostics: Vec<Diagnostic>,
+    diagnostics: Notes,
     sections: Vec<Section>,
     /// Each alias given a profile, lowercased, with its first spelling.
     seen: HashMap<String, String>,
@@ -604,7 +595,8 @@ impl Reader<'_> {
                 self.skip_match(raw, line);
             }
             "include" => {
-                self.say(Level::Warning, line, Code::IncludeIgnored, Some(&value));
+                let shown = sections::shown(&value);
+                self.say(Level::Warning, line, Code::IncludeIgnored, Some(&shown));
                 self.resolved_again = true;
                 // Read only by the servers of the block it stands in, when it has any.
                 if self
@@ -654,7 +646,7 @@ fn host_section(
     words: Vec<Argument<'_>>,
     file: Option<&Arc<str>>,
     line: usize,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut Notes,
     seen: &mut HashMap<String, String>,
 ) -> Section {
     let patterns: Vec<String> = words
@@ -697,7 +689,7 @@ fn apply(
     at: At<String>,
     quoted: bool,
     home: Option<&Path>,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut Notes,
 ) {
     let line = at.line;
     let mut say = |level, code, context: String| {
@@ -803,7 +795,7 @@ fn apply_forward(
     section: &mut Section,
     keyword: &str,
     at: At<String>,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut Notes,
 ) {
     let described = section.describe(&at.value);
     let line = at.line;
@@ -1037,13 +1029,6 @@ impl Resolver<'_> {
 /// The servers each shared `DynamicForward` is given to, by the file and line of it.
 type Given = HashMap<(Option<Arc<str>>, usize), usize>;
 
-/// Says `diagnostic` unless it was: a value shared by several servers is told once.
-fn say_once(diagnostics: &mut Vec<Diagnostic>, diagnostic: Diagnostic) {
-    if !diagnostics.contains(&diagnostic) {
-        diagnostics.push(diagnostic);
-    }
-}
-
 /// A diagnostic about the value `at`.
 fn about<T>(at: &At<T>, level: Level, code: Code, context: &str) -> Diagnostic {
     Diagnostic {
@@ -1059,7 +1044,7 @@ fn about<T>(at: &At<T>, level: Level, code: Code, context: &str) -> Diagnostic {
 fn candidates(
     sections: &[Section],
     hidden: &[Scope],
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut Notes,
 ) -> Option<Vec<Candidate>> {
     let mut resolver = Resolver {
         sections,
@@ -1175,7 +1160,7 @@ fn say_shared_forwards(
     sections: &[Section],
     found: &[Candidate],
     given: &Given,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut Notes,
 ) {
     for section in sections.iter().filter(|section| section.is_shared()) {
         let mut say = |at: &At<String>, hosts: usize| {
@@ -1210,7 +1195,7 @@ fn say_shared_forwards(
 fn say_unused_patterns(
     sections: &[Section],
     resolver: &Resolver<'_>,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut Notes,
 ) {
     let names: HashSet<&str> = sections
         .iter()
@@ -1253,7 +1238,7 @@ fn host_name(
     alias: &str,
     block: &At<()>,
     values: &Values,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut Notes,
 ) -> Option<String> {
     let Some(at) = values
         .host_name
@@ -1270,7 +1255,7 @@ fn host_name(
     };
     expand_tokens(&at.value, alias)
         .map_err(|code| {
-            say_once(diagnostics, about(at, Level::Warning, code, &at.value));
+            diagnostics.say_once(about(at, Level::Warning, code, &at.value));
         })
         .ok()
 }
@@ -1374,13 +1359,13 @@ fn chain(
     (host_name, port): (&str, u16),
     proxy: &sections::Proxy,
     resolver: &mut Resolver<'_>,
-    diagnostics: &mut Vec<Diagnostic>,
+    diagnostics: &mut Notes,
 ) -> Option<Route> {
     let (jump, mut next) = match written(proxy) {
         Ok(Some(route)) => (route.jump, route.hops),
         Ok(None) => return Some(Route::default()),
         Err(said) => {
-            say_once(diagnostics, said);
+            diagnostics.say_once(said);
             return Some(without_route());
         }
     };
@@ -1430,7 +1415,7 @@ fn chain(
             Ok(Some(route)) => route.hops,
             Ok(None) => break,
             Err(said) => {
-                say_once(diagnostics, said);
+                diagnostics.say_once(said);
                 return Some(without_route());
             }
         };

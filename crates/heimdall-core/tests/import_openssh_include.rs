@@ -665,3 +665,25 @@ fn a_lone_carriage_return_does_not_end_a_line() {
     let parsed = home.parse();
     assert_eq!(aliases(&parsed), ["app"]);
 }
+
+#[test]
+fn patterns_that_match_nothing_are_counted_and_refused_once() {
+    let home = Home::new();
+    home.file(
+        "config",
+        &format!("{}{}", "Include nothing*\n".repeat(100), host("app")),
+    );
+    let parsed = home.parse();
+    assert_eq!(with_code(&parsed, Code::IncludeRefused).len(), 1);
+    assert!(with_code(&parsed, Code::IncludeNoMatch).len() <= MAX_INCLUDED_FILES);
+}
+
+#[test]
+fn no_line_is_kept_past_the_most_read() {
+    let home = Home::new();
+    let path = home.file("config", &"\n".repeat(150_000));
+    let items = expand_file(&path, Some(&home.folder)).expect("expand");
+    assert_eq!(items.len(), 100_001);
+    let parsed = parse_lines(items, Some(&home.folder));
+    assert_eq!(parsed.diagnostics[0].code, Code::TooLarge);
+}

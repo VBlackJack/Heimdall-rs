@@ -41,6 +41,8 @@ use std::io::{ErrorKind, Read as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use super::limits;
+use super::sections::shown;
 use super::{
     Argument, BYTE_ORDER_MARK, Code, Diagnostic, Item, Level, Parsed, has_plain_keyword,
     parse_lines, split_arguments, split_directive, split_keyword, strip_comment,
@@ -180,6 +182,9 @@ pub fn expand_file(path: &Path, home: Option<&Path>) -> Result<Vec<Item>, Expand
         active: HashSet::from([key(&root)]),
         tried: 0,
         bytes: size,
+        lines: 0,
+        over: false,
+        full: false,
         items: Vec::new(),
     };
     expander.read_text(&text, None, 0);
@@ -230,6 +235,12 @@ struct Expander {
     /// The files tried: read or refused, so a folder of refused files has an end.
     tried: usize,
     bytes: u64,
+    /// The lines kept.
+    lines: usize,
+    /// A limit of lines is passed: nothing more is read.
+    over: bool,
+    /// The refusal of what comes past the most files is said.
+    full: bool,
     items: Vec<Item>,
 }
 
@@ -241,6 +252,9 @@ impl Expander {
         let text = text.replace("\r\n", "\n");
         let mut in_block = false;
         for (index, raw) in text.split('\n').enumerate() {
+            if self.over {
+                break;
+            }
             let line = index + 1;
             let meant = strip_comment(raw).trim();
             // A line that is not understood may open a block.
@@ -267,64 +281,93 @@ impl Expander {
                 line,
                 text: raw.to_owned(),
             });
+            // The line that passes a limit is the last one kept: the file is refused for it.
+            self.lines += 1;
+            self.over |= self.lines > limits::MAX_LINES || raw.len() > limits::MAX_LINE_BYTES;
         }
     }
 
     /// The files the arguments of one `Include` line name.
     fn follow(&mut self, arguments: &str, site: &Site, depth: usize) {
         let Some(arguments) = split_arguments(arguments) else {
-            self.say(Level::Warning, Code::QuoteNotClosed, site, "Include");
+            if !self.spent(site, "Include") {
+                self.tried += 1;
+                self.say(Level::Warning, Code::QuoteNotClosed, site, "Include");
+            }
             return;
         };
         if depth >= MAX_INCLUDE_DEPTH {
             let named: Vec<&str> = arguments.iter().map(|one| one.text.as_str()).collect();
-            self.say(Level::Warning, Code::IncludeRefused, site, &named.join(" "));
+            let named = named.join(" ");
+            if !self.spent(site, &named) {
+                self.tried += 1;
+                self.say(Level::Warning, Code::IncludeRefused, site, &named);
+            }
             return;
         }
-        for Argument {
-            text: pattern,
-            written,
-        } in arguments
-        {
-            if self.tried >= MAX_INCLUDED_FILES {
-                self.say(Level::Warning, Code::IncludeRefused, site, &pattern);
+        for argument in arguments {
+            if self.spent(site, &argument.text) {
                 return;
             }
-            // A network path is one as written too: reading its backslashes as escapes must
-            // not turn it into an ordinary name.
-            if written
-                .trim_start_matches(['"', '\''])
-                .replace('\\', "/")
-                .starts_with(NETWORK_PREFIX)
-            {
-                self.say(Level::Warning, Code::IncludeRefused, site, written);
-                continue;
-            }
-            // OpenSSH expands tokens and variables here: not done, so not read as a name.
-            if pattern.contains('%') || pattern.contains("${") {
-                self.say(Level::Warning, Code::IncludeRefused, site, &pattern);
-                continue;
-            }
-            // Said once for the pattern, whatever number of files it refused.
-            let mut refused = false;
-            match self.resolve(&pattern) {
-                Resolved::Refused => refused = true,
-                Resolved::NoMatch => self.say(Level::Info, Code::IncludeNoMatch, site, &pattern),
-                Resolved::Missing => {}
-                Resolved::Files(paths, links) => {
-                    refused = links > 0;
-                    for path in paths {
-                        if self.tried >= MAX_INCLUDED_FILES {
-                            refused = true;
-                            break;
-                        }
-                        refused |= self.include(&path, depth + 1) == Outcome::Refused;
+            // One that names no file is tried all the same: looking is not free.
+            let before = self.tried;
+            self.follow_one(&argument, site, depth);
+            self.tried = self.tried.max(before + 1);
+        }
+    }
+
+    /// Whether as many patterns and files as allowed have been tried; said the first time.
+    fn spent(&mut self, site: &Site, pattern: &str) -> bool {
+        if self.tried < MAX_INCLUDED_FILES {
+            return false;
+        }
+        if !self.full {
+            self.full = true;
+            self.say(Level::Warning, Code::IncludeRefused, site, pattern);
+        }
+        true
+    }
+
+    /// The files one pattern of an `Include` line names.
+    fn follow_one(&mut self, argument: &Argument<'_>, site: &Site, depth: usize) {
+        let Argument {
+            text: pattern,
+            written,
+        } = argument;
+        // A network path is one as written too: reading its backslashes as escapes must
+        // not turn it into an ordinary name.
+        if written
+            .trim_start_matches(['"', '\''])
+            .replace('\\', "/")
+            .starts_with(NETWORK_PREFIX)
+        {
+            self.say(Level::Warning, Code::IncludeRefused, site, written);
+            return;
+        }
+        // OpenSSH expands tokens and variables here: not done, so not read as a name.
+        if pattern.contains('%') || pattern.contains("${") {
+            self.say(Level::Warning, Code::IncludeRefused, site, pattern);
+            return;
+        }
+        // Said once for the pattern, whatever number of files it refused.
+        let mut refused = false;
+        match self.resolve(pattern) {
+            Resolved::Refused => refused = true,
+            Resolved::NoMatch => self.say(Level::Info, Code::IncludeNoMatch, site, pattern),
+            Resolved::Missing => {}
+            Resolved::Files(paths, links) => {
+                refused = links > 0;
+                for path in paths {
+                    if self.tried >= MAX_INCLUDED_FILES {
+                        refused = true;
+                        break;
                     }
+                    refused |= self.include(&path, depth + 1) == Outcome::Refused;
                 }
             }
-            if refused {
-                self.say(Level::Warning, Code::IncludeRefused, site, &pattern);
-            }
+        }
+        if refused {
+            self.say(Level::Warning, Code::IncludeRefused, site, pattern);
         }
     }
 
@@ -400,7 +443,7 @@ impl Expander {
             file: site.file.as_deref().map(str::to_owned),
             line: site.line,
             code,
-            context: Some(context.to_owned()),
+            context: Some(shown(context)),
         }));
     }
 
