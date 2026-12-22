@@ -135,7 +135,23 @@ impl Vault {
         Self::create_with(path.into(), password, KdfParams::FLOOR)
     }
 
+    /// An empty vault for `path`, sealed with `password`, not yet written: the key
+    /// derivation of [`Vault::create`] without its save, which [`Vault::save`] then does.
+    ///
+    /// # Errors
+    ///
+    /// [`VaultError::AlreadyExists`] when a file is there, [`VaultError::Randomness`].
+    pub fn prepare(path: impl Into<PathBuf>, password: &[u8]) -> Result<Self, VaultError> {
+        Self::prepare_with(path.into(), password, KdfParams::FLOOR)
+    }
+
     fn create_with(path: PathBuf, password: &[u8], params: KdfParams) -> Result<Self, VaultError> {
+        let vault = Self::prepare_with(path, password, params)?;
+        vault.save()?;
+        Ok(vault)
+    }
+
+    fn prepare_with(path: PathBuf, password: &[u8], params: KdfParams) -> Result<Self, VaultError> {
         if path.exists() {
             return Err(VaultError::AlreadyExists(path));
         }
@@ -149,8 +165,7 @@ impl Vault {
             data_key,
             entries: BTreeMap::new(),
         };
-        vault.wrap(password)?;
-        vault.save()?;
+        vault.rewrap(password)?;
         Ok(vault)
     }
 
@@ -275,12 +290,46 @@ impl Vault {
     /// [`VaultError::Io`], [`VaultError::Randomness`]; the file is then unchanged.
     pub fn change_password(&mut self, password: &[u8]) -> Result<(), VaultError> {
         let before = (self.salt, self.wrap_nonce, self.wrapped_key.clone());
-        self.wrap(password)?;
+        self.rewrap(password)?;
         if let Err(error) = self.save() {
             (self.salt, self.wrap_nonce, self.wrapped_key) = before;
             return Err(error);
         }
         Ok(())
+    }
+
+    /// Reads the file again with this vault's data key and takes its secrets, keeping this
+    /// vault's own wrapping: what another copy of it saved since is not lost by the next
+    /// [`Vault::save`].
+    ///
+    /// # Errors
+    ///
+    /// [`VaultError::Unreadable`] for a file with another data key or not an intact vault,
+    /// [`VaultError::Io`]; this vault is then unchanged.
+    pub fn reload(&mut self) -> Result<(), VaultError> {
+        let read = Self::open_with_data_key(&self.path, &self.data_key())?;
+        self.entries = read.entries;
+        Ok(())
+    }
+
+    /// Copies the file over the copy kept beside it, so that the copy does not keep an
+    /// earlier password; a copy that cannot be replaced is deleted.
+    ///
+    /// # Errors
+    ///
+    /// [`VaultError::Io`] when the copy can be neither replaced nor deleted.
+    pub fn refresh_backup(&self) -> Result<(), VaultError> {
+        let backup = backup_path(&self.path);
+        let Err(source) = fs::copy(&self.path, &backup) else {
+            return Ok(());
+        };
+        match fs::remove_file(&backup) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(VaultError::Io {
+                path: backup,
+                source,
+            }),
+            _ => Ok(()),
+        }
     }
 
     /// Writes the vault, sealed under a fresh nonce. The file is replaced whole, never left
@@ -310,8 +359,13 @@ impl Vault {
         self.write(&[header_bytes.as_slice(), &sealed].concat())
     }
 
-    /// A new salt, a key derived from `password` with it, and the data key wrapped by it.
-    fn wrap(&mut self, password: &[u8]) -> Result<(), VaultError> {
+    /// A new salt, a key derived from `password` with it, and the data key wrapped by it,
+    /// in memory only: [`Vault::save`] writes it.
+    ///
+    /// # Errors
+    ///
+    /// [`VaultError::Randomness`]; this vault is then unchanged.
+    pub fn rewrap(&mut self, password: &[u8]) -> Result<(), VaultError> {
         let salt: [u8; SALT_LEN] = random::array().map_err(VaultError::from_crypto)?;
         let wrap_nonce = FreshNonce::random().map_err(VaultError::from_crypto)?;
         let wrap_nonce_bytes: [u8; NONCE_LEN] = wrap_nonce.bytes();
@@ -408,6 +462,24 @@ fn read(path: &Path) -> Result<Vec<u8>, VaultError> {
 #[cfg(test)]
 mod tests {
     use super::{KdfParams, Vault, VaultError};
+
+    #[test]
+    fn reload_over_another_vaults_file_is_refused_and_changes_nothing() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("vault.svlt");
+        let mut held = Vault::create(&path, b"pw").expect("held");
+        held.set("kept", b"1".to_vec());
+        held.save().expect("saved");
+        std::fs::remove_file(&path).expect("removed");
+        let mut other = Vault::create(&path, b"pw").expect("other");
+        other.set("foreign", b"2".to_vec());
+        other.save().expect("saved");
+        let bytes = std::fs::read(&path).expect("read");
+        assert!(matches!(held.reload(), Err(VaultError::Unreadable)));
+        assert_eq!(held.get("kept"), Some(b"1".as_slice()));
+        assert_eq!(held.get("foreign"), None);
+        assert_eq!(std::fs::read(&path).expect("read"), bytes);
+    }
 
     #[test]
     fn a_file_asking_for_a_weak_derivation_is_refused() {

@@ -58,7 +58,7 @@ use sealvault::{Vault, VaultError};
 use zeroize::Zeroizing;
 
 use super::vault_hello::{VaultHelloMessage, VaultHelloState};
-use super::{App, Dialog, Effect, Message, Tab, TabProfile};
+use super::{App, Dialog, Effect, Message, Tab, TabProfile, UNLOCK_SECRET_ENTRY};
 use crate::citrix::CitrixRefusal;
 use crate::event::{Answer, QuestionKind};
 use crate::ids::TabId;
@@ -108,13 +108,15 @@ pub enum VaultMode {
     Disable,
 }
 
-/// What is done with the vault file away from the application's thread.
+/// What is done with the vault file away from the application's thread. Keys are derived
+/// and the file is read there, never written: only the application's thread writes it, so a
+/// result nobody waits for any more leaves nothing behind.
 pub enum VaultJob {
     /// Open it.
     Open,
-    /// Create it.
+    /// Prepare a new one.
     Create,
-    /// Open it, then seal it with this password.
+    /// Open it, then wrap its key again with this password.
     Rekey(Secret),
 }
 
@@ -239,8 +241,8 @@ impl std::fmt::Debug for OpenedVault {
     }
 }
 
-/// Opens, creates or seals again the vault at `path` with `password`: the key derivations
-/// run on a blocking thread.
+/// Opens or prepares the vault at `path` with `password`, or wraps its key for a new one:
+/// the key derivations run on a blocking thread, and nothing is written.
 ///
 /// # Errors
 ///
@@ -254,12 +256,9 @@ pub async fn open_vault(
         let password = password.expose().as_bytes();
         let vault = match job {
             VaultJob::Open => Vault::open(path, password),
-            VaultJob::Create => Vault::create(path, password),
+            VaultJob::Create => Vault::prepare(path, password),
             VaultJob::Rekey(new) => Vault::open(path, password).and_then(|mut vault| {
-                vault.change_password(new.expose().as_bytes())?;
-                // The copy kept beside the vault is the file before this change, sealed with
-                // the old password: saved once more, it is sealed with the new one too.
-                vault.save()?;
+                vault.rewrap(new.expose().as_bytes())?;
                 Ok(vault)
             }),
         };
@@ -709,9 +708,10 @@ impl VaultState {
     }
 
     /// The entry `name` of the system's store, whether or not a vault exists: for what is
-    /// moved into a vault being created.
-    pub(super) fn read_system(&self, name: &str) -> Option<Zeroizing<Vec<u8>>> {
-        self.system.get(name).ok().flatten()
+    /// moved into a vault being created. A store that cannot be read is an error, never an
+    /// entry that is not there.
+    pub(super) fn read_system(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        self.system.get(name)
     }
 
     /// Writes entry `name`, or removes it for `None`.
@@ -811,62 +811,83 @@ pub(super) struct ManyWritten {
 }
 
 impl VaultState {
-    /// Takes `vault`, just created, as where passwords are: those saved in the system's store
-    /// under `names` move into it. Nothing is lost on a failure: the new vault is removed and
-    /// the system's store left as it was.
+    /// Takes `vault`, just prepared and not yet written, as where passwords are: those
+    /// saved in the system's store under `names` move into it, then it is saved. Nothing is
+    /// written nor deleted before that: on a failure the system's store and the files stay
+    /// as they were.
     fn move_in(&mut self, mut vault: Vault, names: &[String]) -> Result<(), VaultProblem> {
         let mut moved = Vec::new();
-        let filled = names.iter().try_for_each(|name| {
-            if let Some(bytes) = self.system.get(name)? {
-                vault.set(name.clone(), bytes.to_vec());
-                moved.push(name);
-            }
-            Ok::<(), String>(())
-        });
-        if let Err(detail) = filled.and_then(|()| vault.save().map_err(|error| error.to_string())) {
-            drop(vault);
-            self.remove_files();
-            return Err(VaultProblem::System { detail });
+        names
+            .iter()
+            .try_for_each(|name| {
+                if let Some(bytes) = self.system.get(name)? {
+                    vault.set(name.clone(), bytes.to_vec());
+                    moved.push(name.as_str());
+                }
+                Ok::<(), String>(())
+            })
+            .map_err(|detail| VaultProblem::System { detail })?;
+        // A vault that appeared since this one was prepared is not replaced.
+        if self.path.exists() {
+            return Err(VaultProblem::AlreadyExists);
         }
-        // Last first: the entries before the indexes that list them, so that a deletion that
-        // fails leaves the listing a later clean-up follows.
-        // Once a remembered password's copy stays, the indexes that list it stay too (and
-        // the list of sources): a later clean-up follows them to the copy.
-        let mut listing_kept = false;
-        for name in moved.into_iter().rev() {
-            if listing_kept && super::shared_passwords::is_shared_password_entry(name) {
-                continue;
-            }
-            // Left behind, it is only a copy the vault makes unused.
-            if let Err(error) = self.system.remove(name) {
-                log::warn!("a password moved into the vault stays in the system's store: {error}");
-                listing_kept |= super::shared_passwords::is_shared_password_entry(name);
-            }
-        }
+        vault.save().map_err(|error| VaultProblem::from(&error))?;
+        settle_backup(&vault);
+        self.remove_copies(&moved);
         self.open = Some(vault);
         Ok(())
     }
 
-    /// Puts every password of `vault`, just opened with its master password, back in the
-    /// system's store, then deletes the vault. On a failure the vault stays where passwords
-    /// are, whole; trying again finishes.
-    fn move_out(&mut self, vault: &Vault) -> Result<(), VaultProblem> {
+    /// Takes `vault`, opened and wrapped again with the new master password, as where
+    /// passwords are: it reads what was saved since it was opened, then is saved. On a
+    /// failure the open vault and the file stay as they were.
+    fn change_over(&mut self, mut vault: Vault) -> Result<(), VaultProblem> {
+        vault
+            .reload()
+            .and_then(|()| vault.save())
+            .map_err(|error| VaultProblem::from(&error))?;
+        settle_backup(&vault);
+        self.open = Some(vault);
+        Ok(())
+    }
+
+    /// Puts every password of `vault`, just opened with its master password and read again,
+    /// back in the system's store, then deletes the vault. On a failure the vault stays
+    /// where passwords are, whole, and what was written is taken out again.
+    fn move_out(&mut self, mut vault: Vault) -> Result<(), VaultProblem> {
+        vault.reload().map_err(|error| VaultProblem::from(&error))?;
+        let mut written = Vec::new();
+        if let Err(problem) = self.give_back(&vault, &mut written) {
+            self.remove_copies(&written);
+            return Err(problem);
+        }
+        self.remove_files();
+        self.open = None;
+        Ok(())
+    }
+
+    /// The steps of [`Self::move_out`] that can fail; `written` takes the name of every
+    /// entry given to the system's store, the one that failed included.
+    fn give_back<'a>(
+        &self,
+        vault: &'a Vault,
+        written: &mut Vec<&'a str>,
+    ) -> Result<(), VaultProblem> {
+        let system = |detail| VaultProblem::System { detail };
         // Copies of remembered passwords a past `move_in` could not delete: forgotten in the
         // vault since, they must not come back to life in the system's store.
         let stale: Vec<String> = super::shared_passwords::system_entry_names(self)
+            .map_err(system)?
             .into_iter()
             .filter(|name| vault.get(name).is_none())
             .collect();
         for name in vault.names() {
             let bytes = vault.get(name).unwrap_or_default();
-            self.system
-                .set(name, bytes)
-                .map_err(|detail| VaultProblem::System { detail })?;
+            written.push(name);
+            self.system.set(name, bytes).map_err(system)?;
         }
         for name in &stale {
-            self.system
-                .remove(name)
-                .map_err(|detail| VaultProblem::System { detail })?;
+            self.system.remove(name).map_err(system)?;
         }
         // The Password Generator's presets go back to plain JSON while the key still opens
         // them, as the C# store's reverse pass: a file left sealed would be unreadable once
@@ -882,9 +903,29 @@ impl VaultState {
                 detail: error.to_string(),
             });
         }
-        self.remove_files();
-        self.open = None;
         Ok(())
+    }
+
+    /// Deletes from the system's store the entries under `names` that the vault holds too.
+    /// Last first: the entries before the indexes that list them, so that a deletion that
+    /// fails leaves the listing a later clean-up follows. A copy that cannot be deleted is
+    /// logged.
+    fn remove_copies(&self, names: &[&str]) {
+        // Once a remembered password's copy stays, the indexes that list it stay too (and
+        // the list of sources): a later clean-up follows them to the copy.
+        let mut listing_kept = false;
+        for name in names.iter().rev() {
+            if listing_kept && super::shared_passwords::is_shared_password_entry(name) {
+                continue;
+            }
+            // Left behind, it is only a copy the vault makes unused.
+            if let Err(error) = self.system.remove(name) {
+                log::warn!(
+                    "a copy of a password in the vault stays in the system's store: {error}"
+                );
+                listing_kept |= super::shared_passwords::is_shared_password_entry(name);
+            }
+        }
     }
 
     /// Deletes the vault and the copy kept beside it, whichever are there.
@@ -896,6 +937,14 @@ impl VaultState {
                 log::warn!("{} could not be deleted: {error}", path.display());
             }
         }
+    }
+}
+
+/// Makes the copy kept beside `vault`, just saved, the same as it, or deletes it; logged
+/// when neither can be done.
+fn settle_backup(vault: &Vault) {
+    if let Err(error) = vault.refresh_backup() {
+        log::warn!("the copy beside the vault could not be replaced nor deleted: {error}");
     }
 }
 
@@ -1227,21 +1276,16 @@ impl App {
             {
                 dialog.mode
             }
-            _ => return Vec::new(),
+            _ => {
+                log::info!("a vault job's result is no longer waited for: nothing was written");
+                return Vec::new();
+            }
         };
-        let names = self.password_entries();
         let done = result.and_then(|opened| {
             let vault = opened.take().ok_or_else(|| VaultProblem::System {
                 detail: "the vault was handed over twice".to_owned(),
             })?;
-            match mode {
-                VaultMode::Unlock | VaultMode::Locked | VaultMode::Change => {
-                    self.vault.open = Some(vault);
-                    Ok(())
-                }
-                VaultMode::Create => self.vault.move_in(vault, &names),
-                VaultMode::Disable => self.vault.move_out(&vault),
-            }
+            self.finish_vault_job(mode, vault)
         });
         if mode == VaultMode::Create
             && done.is_ok()
@@ -1282,6 +1326,25 @@ impl App {
             }
         }
         Vec::new()
+    }
+
+    /// What the job's `vault` is for in `mode`, done on the application's thread, the only
+    /// one that writes the vault file.
+    fn finish_vault_job(&mut self, mode: VaultMode, vault: Vault) -> Result<(), VaultProblem> {
+        match mode {
+            VaultMode::Unlock | VaultMode::Locked => {
+                self.vault.open = Some(vault);
+                Ok(())
+            }
+            VaultMode::Change => self.vault.change_over(vault),
+            VaultMode::Create => {
+                let names = self
+                    .password_entries()
+                    .map_err(|detail| VaultProblem::System { detail })?;
+                self.vault.move_in(vault, &names)
+            }
+            VaultMode::Disable => self.vault.move_out(vault),
+        }
     }
 
     /// The count of wrong master passwords `mode` keeps: at start, kept across runs; at the
@@ -1328,9 +1391,11 @@ impl App {
         done
     }
 
-    /// The entry of every secret a profile or gateway may have saved: its password, its key
-    /// passphrase, a Citrix profile's cache launch line. The system's store cannot be listed.
-    fn password_entries(&self) -> Vec<String> {
+    /// The entry of every secret this application may have saved: a profile's or gateway's
+    /// password, key passphrase and proxy password, a Citrix profile's cache launch line, the
+    /// remembered shared passwords, the recovered edits' key and the credential provider's
+    /// unlock secret. The system's store cannot be listed.
+    fn password_entries(&self) -> Result<Vec<String>, String> {
         let store = &self.store;
         let mut names: Vec<String> = store
             .ssh_profiles()
@@ -1339,6 +1404,7 @@ impl App {
             .chain(store.rdp_profiles().iter().map(|profile| &profile.id))
             .chain(store.vnc_profiles().iter().map(|profile| &profile.id))
             .chain(store.ftp_profiles().iter().map(|profile| &profile.id))
+            .chain(store.winrm_profiles().iter().map(|profile| &profile.id))
             .chain(store.gateways().iter().map(|gateway| &gateway.id))
             .flat_map(|id| {
                 [
@@ -1354,11 +1420,12 @@ impl App {
                     .map(|profile| citrix_launch_entry(&profile.id)),
             )
             .collect();
-        names.extend(self.shared_password_entries());
+        names.extend(self.shared_password_entries()?);
         // The key of the recovered edits moves with the passwords, into the vault being
         // made and back out of it.
         names.push(crate::recovered_edit::KEY_ENTRY.to_owned());
-        names
+        names.push(UNLOCK_SECRET_ENTRY.to_owned());
+        Ok(names)
     }
 
     /// Closes the vault: its saved passwords leave memory, and nothing is answered from it.

@@ -188,5 +188,8 @@ work can be followed. It is not usable yet and no official release is published.
 
 - A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
   master password asked at start: it is shown after the unlock.
+- Turning the master password on takes the WinRM passwords and the credential provider's secret
+  into the vault too; creating, changing and removing it no longer lose a password saved
+  meanwhile, nor act on a vault after Cancel or a lock.
 
 [Unreleased]: https://github.com/VBlackJack/Heimdall-rs/commits/master
