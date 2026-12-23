@@ -669,6 +669,7 @@ impl App {
 
     /// Opens what Quick Connect offered.
     pub(super) fn quick_connect(&mut self, result: QuickResult) -> Vec<Effect> {
+        let taken = self.taken_ids();
         let (profile, purpose) = match result {
             QuickResult::Profile(profile) => {
                 return self.update(Message::ConnectProfile(profile.id));
@@ -686,7 +687,7 @@ impl App {
             } => (
                 TabProfile::Ssh(SshProfile {
                     certificate_path: None,
-                    id: super::connect_as::transient_id(),
+                    id: super::connect_as::transient_id(&taken),
                     name: host.clone(),
                     group: None,
                     host,
@@ -715,7 +716,7 @@ impl App {
                 TabProfile::Rdp(RdpProfile {
                     remote_os: heimdall_core::profile::RemoteOs::default(),
                     extras: heimdall_core::profile::RdpExtras::default(),
-                    id: super::connect_as::transient_id(),
+                    id: super::connect_as::transient_id(&taken),
                     name: host.clone(),
                     group: None,
                     host,

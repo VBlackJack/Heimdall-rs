@@ -887,7 +887,13 @@ pub enum Message {
     /// Ask the SSH agents again what they hold, for the profile form's chip.
     RefreshAgents,
     /// What the SSH agents answered.
-    AgentsSurveyed(Vec<heimdall_ssh::AgentSurvey>),
+    AgentsSurveyed(u64, Vec<heimdall_ssh::AgentSurvey>),
+    /// The keys the agents hold, sent before the [`Self::AgentsSurveyed`] of the same
+    /// question.
+    AgentKeysListed(u64, Vec<heimdall_ssh::AgentKey>),
+    /// The agent key chosen in the profile form or the gateway dialog, by its fingerprint;
+    /// `None` for any key of the agent.
+    ChooseAgentKey(Option<String>),
     /// What a form's SSH user certificate was found to be, for the question of this
     /// generation: dropped when the form asked again since.
     CertificateInspected {
@@ -1293,7 +1299,9 @@ impl fmt::Debug for Message {
             Self::RouteStep { run, step } => write!(f, "RouteStep({run}, {step:?})"),
             Self::RouteTestDone { run } => write!(f, "RouteTestDone({run})"),
             Self::RefreshAgents => f.write_str("RefreshAgents"),
-            Self::AgentsSurveyed(found) => write!(f, "AgentsSurveyed({})", found.len()),
+            Self::AgentsSurveyed(_, found) => write!(f, "AgentsSurveyed({})", found.len()),
+            Self::AgentKeysListed(_, keys) => write!(f, "AgentKeysListed({})", keys.len()),
+            Self::ChooseAgentKey(_) => f.write_str("ChooseAgentKey"),
             Self::CertificateInspected { generation, .. } => {
                 write!(f, "CertificateInspected({generation})")
             }
@@ -1455,7 +1463,7 @@ pub enum Effect {
         request: Box<crate::route_test::RouteTestRequest>,
     },
     /// Ask the SSH agents of `0` what they hold, and say it as [`Message::AgentsSurveyed`].
-    SurveyAgents(AgentSource),
+    SurveyAgents(AgentSource, u64),
     /// Judge, off the UI thread, the SSH user certificate a form would offer with `key`: the
     /// one at `certificate`, else the one beside the key, for the account `user`; say it as
     /// [`Message::CertificateInspected`] under `generation`.
@@ -2200,7 +2208,7 @@ impl fmt::Debug for Effect {
             Self::CheckReachability { probes, .. } => {
                 write!(f, "CheckReachability({})", probes.len())
             }
-            Self::SurveyAgents(_) => f.write_str("SurveyAgents"),
+            Self::SurveyAgents(..) => f.write_str("SurveyAgents"),
             // Names no path and no account.
             Self::InspectCertificate { generation, .. } => {
                 write!(f, "InspectCertificate({generation})")
@@ -3031,6 +3039,9 @@ pub struct ImportSummary {
     /// For a Heimdall session document previewed, what each choice did, as the C# summary
     /// counts it.
     pub actions: Option<ImportActions>,
+    /// Saved sessions that were limited to one agent key and no longer are: the import
+    /// wrote its own session over them.
+    pub unlimited: usize,
 }
 
 /// One destination in a transfer's way, and the answer picked for it.
@@ -3793,6 +3804,14 @@ pub struct App {
     next_route_test: u64,
     /// What the profile form's SSH agent chip knows.
     agent_chip: AgentChip,
+    /// The keys the agents held when last asked, for the "Agent key" lists.
+    agent_keys: Vec<heimdall_ssh::AgentKey>,
+    /// The agent key each session opened this run was limited to, by the identifier it was
+    /// opened under: what its tabs connect again with once its profile is saved no more,
+    /// and what a session "Connect as..." opens is given.
+    kept_agent_keys: std::collections::HashMap<ProfileId, String>,
+    /// The survey of the agents now awaited: an answer carrying another number is dropped.
+    agent_survey_generation: u64,
     /// What the certificate chip of the profile form and the gateway dialog knows.
     certificate_chip: Box<certificate_chip::CertificateWatch>,
     /// The entries cut in a Files tab, waiting to be pasted.
@@ -4073,6 +4092,9 @@ impl App {
             route_test: None,
             next_route_test: 0,
             agent_chip: AgentChip::Unknown,
+            agent_keys: Vec::new(),
+            kept_agent_keys: std::collections::HashMap::new(),
+            agent_survey_generation: 0,
             certificate_chip: Box::default(),
             files_clipboard: None,
             local_copied: Vec::new(),
@@ -4246,7 +4268,15 @@ impl App {
     /// desktops it connected or ended go to the session events log.
     pub fn update(&mut self, message: Message) -> Vec<Effect> {
         let outermost = self.begin_batch();
+        // The lock screen is looked after around the whole message, what it applies in turn
+        // included.
+        if outermost {
+            self.note_lock_screen(&message);
+        }
         let mut effects = self.apply(message);
+        if outermost {
+            self.keep_lock_screen();
+        }
         // Whatever opened, closed or changed a form: the certificate chip asks again when its
         // question changed.
         effects.extend(self.watch_certificate());
@@ -4264,8 +4294,12 @@ impl App {
         self.follow_desktop_sessions();
         self.note_status();
         if effects.iter().any(|effect| matches!(effect, Effect::Exit)) {
-            // Asked and answered: the editors are discarded with the application.
-            self.forget_all_drafts();
+            // Asked and answered: the editors are discarded with the application. Not
+            // behind the lock screen, where no master password was given to delete the
+            // sealed copies of unsaved text: they stay, offered at the next start.
+            if !self.is_locked() {
+                self.forget_all_drafts();
+            }
             // Nothing of what was closed outlives the application, a share included.
             self.stop_share();
             self.recently_closed.clear();
@@ -4500,6 +4534,7 @@ impl App {
             | Message::ProfileToggle { .. }
             | Message::PostConnectEdit(_)
             | Message::ProfileChoice(_)
+            | Message::ChooseAgentKey(_)
             | Message::NewGateway
             | Message::EditGateway(_)
             | Message::GatewayField { .. }
@@ -4508,9 +4543,9 @@ impl App {
             | Message::ClearGatewayPassphrase
             | Message::SaveGateway { .. }
             | Message::ChooseGateway(_)) => self.profile_form_message(message),
-            message @ (Message::RefreshAgents | Message::AgentsSurveyed(_)) => {
-                self.agent_chip_message(message)
-            }
+            message @ (Message::RefreshAgents
+            | Message::AgentsSurveyed(..)
+            | Message::AgentKeysListed(..)) => self.agent_chip_message(message),
             Message::CertificateInspected {
                 generation,
                 inspection,
@@ -4780,6 +4815,12 @@ impl App {
         if self.dismiss_gateway() {
             return Vec::new();
         }
+        // Behind the lock screen, only the question about quitting is cancelled: what a
+        // dialog kept aside acts on stays, and nothing new is asked.
+        if self.is_locked() && matches!(self.dialog, Some(Dialog::ConfirmExit { .. })) {
+            self.dialog = None;
+            return Vec::new();
+        }
         let mut effects = Vec::new();
         match self.dialog.take() {
             Some(Dialog::FileConflicts { .. }) => effects = self.cancel_conflicts(),
@@ -4836,6 +4877,7 @@ impl App {
         // X11 programs.
         let x11 = (purpose == Purpose::Shell && profile.x11_forwarding)
             .then(|| X11Settings::of(&self.settings));
+        self.give_kept_agent_key(&mut options, &profile.id);
         Ok(ConnectRequest {
             profile: profile.clone(),
             route: route.iter().map(SshGateway::as_hop).collect(),
@@ -4889,6 +4931,7 @@ impl App {
         let tab_id = TabId::fresh();
         let attempt = AttemptId::fresh();
         let cancel = CancellationToken::new();
+        self.keep_agent_key(&profile.id);
         let request = self.connect_request(&profile, grid, cancel.clone(), purpose);
         let mut tab = Tab::new(
             self.terminal_palette(),
@@ -5146,6 +5189,10 @@ impl App {
                 self.tell(Notice::X11ServerNotFound);
                 Vec::new()
             }
+            ConnectionEvent::ChosenKeyUnused(unused) => {
+                self.tell(Notice::ChosenKeyUnused(unused));
+                Vec::new()
+            }
             ConnectionEvent::CertificateNotes(notes) => {
                 self.tell(Notice::CertificateNotes(notes));
                 Vec::new()
@@ -5346,6 +5393,7 @@ impl App {
         tab.phase = Phase::Connecting;
         tab.connect_grid = grid;
         let purpose = tab.purpose;
+        self.keep_agent_key(&profile.id);
         match self.connect_request(&profile, grid, cancel, purpose) {
             Ok(request) => vec![Effect::Connect {
                 tab: tab_id,
@@ -6178,9 +6226,8 @@ impl App {
         if !cfg!(windows) {
             file_import::distrust(&mut report);
         }
-        let host_keys = std::mem::take(&mut report.host_keys);
-        let scheduled = std::mem::take(&mut report.scheduled);
-        // Bound to the server of the profile that trusted them, as imported now.
+        // Bound to the server of the profile that trusted them, as imported now, under the
+        // identifier the C# file keys them by: taken before a session is given another.
         let rdp_targets: Vec<(String, String, u16)> = report
             .rdp
             .iter()
@@ -6192,6 +6239,10 @@ impl App {
                 )
             })
             .collect();
+        // Before the scheduled connections are read by identifier.
+        self.keep_imported_sessions_off(&mut report);
+        let host_keys = std::mem::take(&mut report.host_keys);
+        let scheduled = std::mem::take(&mut report.scheduled);
         // Saved before it is kept: a failed save leaves the list as its file is.
         if let Some(mut summary) = self.merge_import(report) {
             summary.scheduled = self.carry_scheduled(scheduled);

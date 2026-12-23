@@ -48,6 +48,7 @@ impl App {
                     let mut draft =
                         GatewayDraft::from_gateway(gateway).with_trusted_fingerprint(trusted);
                     draft.password_saved = self.password_saved(&id);
+                    draft.agent_key = self.store.agent_key(&id).map(str::to_owned);
                     draft.passphrase = SavedSecret::from_saved(self.passphrase_saved(&id));
                     draft.proxy.saved =
                         SavedSecret::from_saved(self.proxy_password_saved(&id, &gateway.proxy));
@@ -157,7 +158,11 @@ impl App {
         let id = gateway.id.clone();
         let key_path = gateway.key_path.clone();
         let proxy = gateway.proxy.clone();
-        if let Err(error) = self.store.apply(|store| store.merge_gateways([gateway])) {
+        let agent_key = draft.agent_key.clone();
+        if let Err(error) = self.store.apply(|store| {
+            store.merge_gateways([gateway]);
+            store.set_agent_key(&id, agent_key);
+        }) {
             self.dialog = Some(Dialog::save_failed(&error));
             return;
         }

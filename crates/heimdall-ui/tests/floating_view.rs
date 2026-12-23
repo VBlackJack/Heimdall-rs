@@ -1666,3 +1666,22 @@ fn awaited_listing(
         other => panic!("no listing asked for: {other:?}"),
     }
 }
+
+#[test]
+fn a_locked_workspace_names_no_session_in_a_window_title() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    create_vault(&mut core);
+    open(&mut core, "a");
+    let (b, _) = open(&mut core, "b");
+    let mut shell = Shell::with_app(core);
+    let _ = shell.update(Message::App(AppMessage::Float(FloatMessage::Detach(b))));
+    let window = shell.floating_window(b).expect("its own window");
+    let _ = shell.update(Message::LockKey);
+    assert!(shell.app().is_locked());
+    assert!(
+        !shell.window_title(window).contains("server b"),
+        "{}",
+        shell.window_title(window)
+    );
+}

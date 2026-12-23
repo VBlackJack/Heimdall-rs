@@ -110,6 +110,15 @@ impl App {
                     }
                 }
             }
+            Message::ChooseAgentKey(key) => {
+                if let Some(Dialog::EditProfile { draft, .. }) = self.dialog.as_mut() {
+                    draft.agent_key = key;
+                } else if let Some(Dialog::EditGateway { draft, .. }) = self.dialog.as_mut() {
+                    // What the test found was about the key it was limited to.
+                    draft.forget_route_test();
+                    draft.agent_key = key;
+                }
+            }
             Message::PostConnectEdit(edit) => {
                 if let Some(Dialog::EditProfile { draft, error }) = self.dialog.as_mut() {
                     draft.post_connect.apply(edit);
@@ -233,6 +242,7 @@ impl App {
                 Some(ProfileDraft::from_web(found))
             })?;
         let mut draft = Box::new(draft);
+        draft.agent_key = self.store.agent_key(id).map(str::to_owned);
         if self.store.is_favorite(id) {
             draft.toggle(ProfileToggle::Favorite, true);
         }
@@ -327,6 +337,8 @@ impl App {
             matches!(&profile, DraftProfile::WinRm(winrm) if winrm.username.is_none());
         let favorite = draft.is_on(ProfileToggle::Favorite);
         let gateway = saved_gateway(&draft);
+        // The agent key the SSH sign-in is limited to, `None` for any.
+        let agent_key = draft.agent_key.clone();
         // The outbound proxy whose password the form saves: an SSH profile's.
         let saved_proxy = match &profile {
             DraftProfile::Ssh(profile) => Some((profile.id.clone(), profile.proxy.clone())),
@@ -369,6 +381,7 @@ impl App {
                     // change keeps its mark: the sequence is approved, but that step still
                     // waits for an explicit Run (see `PostConnect::needs_approval`).
                     store.approve_post_connect(&saved, &steps);
+                    store.set_agent_key(&saved, agent_key);
                     report
                 }
                 DraftProfile::Rdp(profile) => {
@@ -513,6 +526,8 @@ impl App {
 
     /// Deletes a profile. Its open tabs keep their own copy and stay as they are.
     pub(super) fn delete_profile(&mut self, id: &ProfileId) {
+        // A tab still open follows the key saved last.
+        self.keep_agent_key(id);
         match self.store.apply(|store| store.remove(id)) {
             Ok(_) => {
                 self.give_up_changed_launches(id);

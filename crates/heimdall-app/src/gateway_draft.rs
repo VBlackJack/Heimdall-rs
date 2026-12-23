@@ -58,6 +58,9 @@ pub struct GatewayDraft {
     pub parent: Option<ProfileId>,
     /// The outbound proxy this gateway is reached through, as typed.
     pub proxy: ProxyDraft,
+    /// The agent key this gateway's sign-in is limited to, by its fingerprint; `None` for
+    /// any key of the agent.
+    pub agent_key: Option<String>,
     /// A password is saved for the gateway: the dialog says so, its field stays empty.
     pub password_saved: bool,
     /// The saved password is to be removed when the dialog is saved.
@@ -127,6 +130,7 @@ impl Default for GatewayDraft {
             certificate_path: String::new(),
             parent: None,
             proxy: ProxyDraft::default(),
+            agent_key: None,
             password_saved: false,
             clear_password: false,
             passphrase: SavedSecret::Absent,

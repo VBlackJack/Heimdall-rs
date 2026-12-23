@@ -101,13 +101,19 @@ fn app_with(dir: &Path, change: impl FnOnce(&mut SshProfile)) -> App {
 /// Opens the profile: the probe it asks for, checked against the application's own
 /// `known_hosts`.
 fn open(app: &mut App, dir: &Path) -> (PuttyProbeId, SshProfile) {
+    let (id, profile, _) = open_held(app, dir);
+    (id, profile)
+}
+
+/// As [`open`], with what cancels the probe.
+fn open_held(app: &mut App, dir: &Path) -> (PuttyProbeId, SshProfile, CancellationToken) {
     let effects = app.update(Message::OpenProfile(ProfileId::new("web")));
     let [
         Effect::ProbePuttyHostKey {
             id,
             profile,
             options,
-            ..
+            cancel,
         },
     ] = effects.as_slice()
     else {
@@ -115,7 +121,7 @@ fn open(app: &mut App, dir: &Path) -> (PuttyProbeId, SshProfile) {
     };
     assert_eq!(options.known_hosts, dir.join("known_hosts"));
     assert!(app.tabs.is_empty(), "no tab");
-    (*id, profile.as_ref().clone())
+    (*id, profile.as_ref().clone(), cancel.clone())
 }
 
 /// A change made to the profile saved.
@@ -794,6 +800,87 @@ fn a_direct_launch_given_up_while_it_is_prepared_starts_nothing() {
     let kept = launch_state(&app.update(trusted(id)));
     app.update(Message::CancelExternalLaunch(ProfileId::new("other")));
     assert!(kept.start());
+}
+
+/// Limits the saved profile to the agent key `key`, through its form.
+fn choose_key(app: &mut App, key: &str) {
+    app.update(Message::EditProfile(ProfileId::new("web")));
+    app.update(Message::ChooseAgentKey(Some(key.to_owned())));
+    app.update(Message::ConfirmDialog);
+    assert_eq!(app.dialog, None);
+}
+
+const CHOSEN: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+
+fn refused_for_the_chosen_key(app: &App) {
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::PuttyRefused(PuttyRefusal::ChosenAgentKey))
+    );
+    assert!(app.tabs.is_empty());
+}
+
+#[test]
+fn a_profile_limited_to_one_agent_key_is_not_opened_in_putty() {
+    // Direct, through a gateway, and a value that is no fingerprint.
+    let through_gateway: Change = |profile| profile.gateway = Some(ProfileId::new("jump"));
+    let direct: Change = |_| {};
+    for (change, key) in [
+        (direct, CHOSEN),
+        (through_gateway, CHOSEN),
+        (direct, "not a fingerprint"),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut app = app_with(dir.path(), change);
+        choose_key(&mut app, key);
+        let effects = app.update(Message::OpenProfile(ProfileId::new("web")));
+        assert!(effects.is_empty(), "{effects:?}");
+        refused_for_the_chosen_key(&app);
+    }
+}
+
+/// The probe `id` was given up by the save that chose the key: cancelled, said so, and its
+/// late answer, a key trusted or one never seen, starts and asks nothing.
+fn given_up_by_the_save(
+    app: &mut App,
+    id: PuttyProbeId,
+    profile: &SshProfile,
+    cancel: &CancellationToken,
+) {
+    assert!(cancel.is_cancelled());
+    for probe in [HostKeyProbe::Trusted(FINGERPRINT.to_owned()), unknown()] {
+        let effects = app.update(Message::PuttyHostKey {
+            id,
+            profile: Box::new(profile.clone()),
+            probe,
+        });
+        assert!(effects.is_empty(), "{effects:?}");
+        assert_eq!(app.dialog, None);
+        assert_eq!(app.notice(), Some(&putty_cancelled()));
+        assert!(app.tabs.is_empty());
+    }
+}
+
+#[test]
+fn a_key_chosen_while_the_probe_runs_stops_the_launch() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, profile, cancel) = open_held(&mut app, dir.path());
+    choose_key(&mut app, CHOSEN);
+    given_up_by_the_save(&mut app, id, &profile, &cancel);
+}
+
+#[test]
+fn a_host_key_accepted_opens_nothing_for_a_profile_limited_meanwhile() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with(dir.path(), |_| {});
+    let (id, profile, cancel) = open_held(&mut app, dir.path());
+    choose_key(&mut app, CHOSEN);
+    given_up_by_the_save(&mut app, id, &profile, &cancel);
+    let effects = app.update(Message::ConfirmDialog);
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(app.notice(), Some(&putty_cancelled()));
+    assert!(app.tabs.is_empty());
 }
 
 /// The form of "web" saved under another user name.

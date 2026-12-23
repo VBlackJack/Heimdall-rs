@@ -65,6 +65,9 @@ work can be followed. It is not usable yet and no official release is published.
 - OpenSSH config import: the `CertificateFile` of a jump host, not given to its gateway, is
   reported, `LocalForward *:port` is accepted on loopback, and a dropped `RemoteForward` bind address or an unexpanded token in
   `IdentityFile` is reported.
+- SSH agent key per session: a profile or gateway can be limited to one key of the SSH agents;
+  a key that is not loaded refuses the connection, and no other agent key is offered in its
+  place.
 - SSH security keys (FIDO/U2F): a key held on a security key signs in through an SSH agent,
   with a fourth agent key offered when the first security key lies beyond the third. An agent
   that does not sign ends the attempt with a message after 60 s for a security key's touch (the
@@ -194,5 +197,13 @@ work can be followed. It is not usable yet and no official release is published.
   checks (#447); Sysinternals/NirSoft/NanaRun detection (#450); WYSIWYG notes and a diagram
   canvas (#451, #452, by design: no embedded web engine); projects (#498); the C#'s timing
   settings (#499); screen reader support (iced has no AccessKit integration yet).
+
+### Fixed
+
+- Turning the master password on takes the WinRM passwords and the credential provider's secret
+  into the vault too; creating, changing and removing it no longer lose a password saved
+  meanwhile, nor act on a vault after Cancel or a lock.
+- A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
+  master password asked at start: it is shown after the unlock.
 
 [Unreleased]: https://github.com/VBlackJack/Heimdall-rs/commits/master

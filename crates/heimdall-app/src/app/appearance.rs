@@ -650,7 +650,7 @@ impl App {
             SettingsMessage::SshAgentPreference(preference) => {
                 self.settings.ssh_agent_preference = *preference;
                 // The agent chip says what the next connection reaches.
-                self.agent_chip = super::agent_chip::AgentChip::Unknown;
+                self.forget_agents();
             }
             SettingsMessage::RdpDefaults(defaults) => self.settings.rdp_defaults = *defaults,
             message @ (SettingsMessage::RdpConnectTimeout(_)
@@ -762,7 +762,7 @@ impl App {
                     );
                 // The agent preference may have changed: the chip says what the next
                 // connection reaches.
-                self.agent_chip = super::agent_chip::AgentChip::Unknown;
+                self.forget_agents();
             }
             SettingsMessage::TrustedKeys(_)
             | SettingsMessage::ApplySshModeToAll

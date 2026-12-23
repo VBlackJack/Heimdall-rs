@@ -74,6 +74,7 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::{self, Agent, AgentSignError, AgentSigner, Held, SignWait, fingerprint_of};
 use crate::certificate::{self, Explicit, LocalSignError, LocalSigner};
 use crate::client::{ClientHandler, ServerMessage, ask};
+use crate::connection::ChosenKeyFailure;
 use crate::error::{AuthMethod, ConnectError, is_too_many_auth_message};
 use crate::key_file::{KeyFile, KeyFileError};
 use crate::options::{AgentSource, ConnectOptions};
@@ -154,6 +155,10 @@ struct Attempts<'a, P: Prompter> {
     /// The key the profile's key file signed with or would sign with, once known: the chosen
     /// agent key is not offered again when it is this one.
     key_file_key: Option<KeyData>,
+    /// Set when the agent did not sign for the security key of the key file.
+    file_key_failure: Option<ChosenKeyFailure>,
+    /// Why the chosen agent key did not sign in, if it did not.
+    chosen_failure: Option<ChosenKeyFailure>,
     /// A method of this pass was accepted as one factor among several.
     partial: bool,
     /// Password questions asked on this connection, by either method.
@@ -302,14 +307,17 @@ fn sign_wait<'a, P: Prompter>(ctx: &AuthContext<'a, P>) -> SignWait<'a, P> {
     }
 }
 
-pub(crate) async fn authenticate<P: Prompter>(ctx: AuthContext<'_, P>) -> Result<(), ConnectError> {
+/// Signs in. On success, says why the chosen agent key did not, when another method did.
+pub(crate) async fn authenticate<P: Prompter>(
+    ctx: AuthContext<'_, P>,
+) -> Result<Option<ChosenKeyFailure>, ConnectError> {
     let first = ctx
         .handle
         .authenticate_none(ctx.username)
         .await
         .map_err(|error| request_failed(&ctx, 0, error))?;
     let methods = match first {
-        russh::client::AuthResult::Success => return Ok(()),
+        russh::client::AuthResult::Success => return Ok(None),
         russh::client::AuthResult::Failure {
             remaining_methods, ..
         } => remaining_methods,
@@ -325,12 +333,21 @@ pub(crate) async fn authenticate<P: Prompter>(ctx: AuthContext<'_, P>) -> Result
         agent_offered: Vec::new(),
         counting_offered: false,
         key_file_key: None,
+        file_key_failure: None,
+        chosen_failure: None,
         partial: false,
         password_questions: 0,
         password_refusals: 0,
     };
     attempts.ensure_open()?;
-    attempts.run().await
+    attempts.run().await?;
+    // A limited hop offers a key as soon as the server lists keys: none offered, it never did.
+    let not_accepted = attempts.ctx.agent_key.is_some()
+        && !attempts.tried_method(AuthMethod::Agent)
+        && !attempts.tried_method(AuthMethod::KeyFile);
+    Ok(attempts
+        .chosen_failure
+        .or(not_accepted.then_some(ChosenKeyFailure::NotAccepted)))
 }
 
 impl<P: Prompter> Attempts<'_, P> {
@@ -390,6 +407,16 @@ impl<P: Prompter> Attempts<'_, P> {
             && self.keyboard_interactive().await?
         {
             return Ok(true);
+        }
+        // Keys listed only after a first factor: a limited hop offers its key in the next
+        // pass, before a password could sign in without it.
+        if self.partial
+            && self.ctx.agent_key.is_some()
+            && self.allows(MethodKind::PublicKey)
+            && !self.tried_method(AuthMethod::Agent)
+            && !self.tried_method(AuthMethod::KeyFile)
+        {
+            return Ok(false);
         }
         Ok(self.allows(MethodKind::Password)
             && !self.tried_method(AuthMethod::Password)
@@ -642,7 +669,10 @@ impl<P: Prompter> Attempts<'_, P> {
                 Some(_) if self.partial => return Ok(false),
                 // The agent holding the security key did not sign: asking it again for the
                 // same key would only ask for another touch.
-                Some(Signed::Failed) if is_security_key_public(public) => return Ok(false),
+                Some(Signed::Failed) if is_security_key_public(public) => {
+                    self.file_key_failure = Some(ChosenKeyFailure::NotSigned);
+                    return Ok(false);
+                }
                 _ => {}
             }
             if !self.allows(MethodKind::PublicKey) {
@@ -653,6 +683,10 @@ impl<P: Prompter> Attempts<'_, P> {
                     Signed::Accepted => return Ok(true),
                     // The server saw the agent's signature and refused it.
                     Signed::Refused => return Ok(false),
+                    // A security key's file never signs: nothing reached the server's check.
+                    Signed::Failed if is_security_key_public(public) => {
+                        self.file_key_failure = Some(ChosenKeyFailure::NotSigned);
+                    }
                     Signed::Failed => {}
                 }
             }
@@ -820,7 +854,7 @@ impl<P: Prompter> Attempts<'_, P> {
     /// first when an agent holds one, then the key. Not offered when the profile's key file is
     /// that very key: the file's attempt was it.
     async fn chosen_agent_key(&mut self, fingerprint: &str) -> Result<bool, ConnectError> {
-        if self.partial || !self.allows(MethodKind::PublicKey) {
+        if self.partial {
             return Ok(false);
         }
         if self
@@ -828,10 +862,18 @@ impl<P: Prompter> Attempts<'_, P> {
             .as_ref()
             .is_some_and(|key| fingerprint_of(key) == fingerprint)
         {
+            // The key file's attempt was the chosen key's.
+            self.chosen_failure = Some(self.file_key_failure.unwrap_or(ChosenKeyFailure::Refused));
+            return Ok(false);
+        }
+        // The server stopped listing keys, the key file refused, before this one was offered.
+        if !self.allows(MethodKind::PublicKey) {
+            self.chosen_failure = Some(ChosenKeyFailure::NotAccepted);
             return Ok(false);
         }
         self.counting_offered = true;
         let mut unsigned = false;
+        let mut failure = None;
         for (index, held) in self.chosen_identities(fingerprint) {
             if !self.allows(MethodKind::PublicKey) {
                 break;
@@ -854,6 +896,16 @@ impl<P: Prompter> Attempts<'_, P> {
             if self.partial {
                 break;
             }
+            // Refused by the server says more than an identity the agent did not sign.
+            if signed == Signed::Refused {
+                failure = Some(ChosenKeyFailure::Refused);
+            } else {
+                failure.get_or_insert(ChosenKeyFailure::NotSigned);
+            }
+        }
+        // Accepted as one factor of several is the key used: nothing to say.
+        if !self.partial {
+            self.chosen_failure = failure;
         }
         Ok(false)
     }

@@ -19,11 +19,16 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
-use heimdall_app::{App, AppConfig, Effect, Message, SystemCredentials};
+use heimdall_app::{
+    App, AppConfig, ConnectAs, ConnectionEvent, Dialog, Effect, ImportFile, Message,
+    ProfileImportMessage, SessionsMessage, SystemCredentials, TabMenuMessage,
+};
+use heimdall_core::import::rdp_file::Conflict;
 use heimdall_core::profile::{ProfileId, SshGateway, SshProfile};
 use heimdall_core::store::ProfileStore;
-use heimdall_ssh::AgentSource;
+use heimdall_ssh::{AgentSource, PublicKey};
 use heimdall_term::GridSize;
 
 /// Fingerprints as `ssh-add -l` prints them, one per owner.
@@ -176,4 +181,182 @@ fn the_route_test_limits_the_gateway_under_test_and_its_parents_to_their_chosen_
         .map(|(owner, key)| (owner.as_str().to_owned(), key.clone()))
         .collect();
     assert_eq!(keys, map(&[("edge", EDGE_KEY), ("inner", INNER_KEY)]));
+}
+
+const HOST_KEY: &str = include_str!("../../heimdall-ssh/tests/fixtures/hostkeys/host-ed25519.pub");
+
+/// Opens `id`, lets its server present an unknown key, then runs `change` before the key
+/// is accepted; the agent keys the attempt made then is given.
+fn reconnected_after(id: &str, change: impl FnOnce(&mut App)) -> BTreeMap<String, String> {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let effects = app.update(Message::OpenProfile(ProfileId::new(id)));
+    let Some(Effect::Connect { tab, attempt, .. }) = effects.into_iter().next() else {
+        panic!("no attempt");
+    };
+    let key = Arc::new(PublicKey::from_openssh(HOST_KEY.trim()).expect("key"));
+    app.update(Message::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::UnknownHostKey {
+            host: format!("{id}.lab"),
+            port: 22,
+            fingerprint: "SHA256:x".to_owned(),
+            key,
+            certificate: None,
+        },
+    });
+    change(&mut app);
+    let effects = app.update(Message::HostKeyDecision { tab, accept: true });
+    let Some(Effect::Connect { request, .. }) = effects.first() else {
+        panic!("{effects:?}");
+    };
+    request
+        .options
+        .agent_keys
+        .iter()
+        .map(|(owner, key)| (owner.as_str().to_owned(), key.clone()))
+        .collect()
+}
+
+fn choose(app: &mut App, id: &str, key: Option<&str>) {
+    app.update(Message::EditProfile(ProfileId::new(id)));
+    app.update(Message::ChooseAgentKey(key.map(str::to_owned)));
+    app.update(Message::ConfirmDialog);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+}
+
+fn delete(app: &mut App, id: &str) {
+    app.update(Message::EditProfile(ProfileId::new(id)));
+    app.update(Message::DeleteProfile);
+    app.update(Message::ConfirmDialog);
+    assert!(
+        app.profiles()
+            .iter()
+            .all(|profile| profile.id.as_str() != id)
+    );
+}
+
+#[test]
+fn a_tab_of_a_deleted_session_connects_again_with_its_chosen_key() {
+    let given = reconnected_after("plain", |app| delete(app, "plain"));
+    assert_eq!(given, map(&[("plain", SERVER_KEY)]));
+}
+
+#[test]
+fn a_tab_of_a_saved_session_follows_a_key_changed_or_cleared() {
+    for chosen in [Some(EDGE_KEY), None] {
+        let given = reconnected_after("plain", |app| choose(app, "plain", chosen));
+        let expected: Vec<_> = chosen.map(|key| ("plain", key)).into_iter().collect();
+        assert_eq!(given, map(&expected));
+    }
+}
+
+#[test]
+fn a_tab_of_a_session_changed_then_deleted_keeps_the_key_saved_last() {
+    for (id, chosen) in [
+        ("plain", Some(EDGE_KEY)),
+        ("plain", None),
+        ("unlimited", Some(EDGE_KEY)),
+    ] {
+        let given = reconnected_after(id, |app| {
+            choose(app, id, chosen);
+            delete(app, id);
+        });
+        let expected: Vec<_> = chosen.map(|key| (id, key)).into_iter().collect();
+        assert_eq!(given, map(&expected));
+    }
+}
+
+/// Imports a file whose RDP session takes the place of the saved session `id`.
+fn replace_with_rdp(app: &mut App, id: &str) {
+    let text = format!(
+        r#"[{{"id":"{id}","displayName":"{id}","remoteServer":"{id}.lab","connectionType":"RDP"}}]"#
+    );
+    app.update(Message::Sessions(SessionsMessage::FileRead(Ok(
+        ImportFile {
+            name: "export.json".to_owned(),
+            text,
+            settings: None,
+            rename: "{name} ({n})".to_owned(),
+        },
+    ))));
+    app.update(Message::ProfileImport(ProfileImportMessage::Conflict(
+        0,
+        Conflict::Replace,
+    )));
+    app.update(Message::ConfirmDialog);
+    assert!(
+        app.profiles()
+            .iter()
+            .all(|profile| profile.id.as_str() != id),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[test]
+fn a_tab_of_a_session_an_import_replaces_keeps_the_choice_made_last() {
+    for (id, chosen) in [
+        ("plain", Some(EDGE_KEY)),
+        ("plain", None),
+        ("unlimited", Some(EDGE_KEY)),
+    ] {
+        let given = reconnected_after(id, |app| {
+            choose(app, id, chosen);
+            replace_with_rdp(app, id);
+        });
+        let expected: Vec<_> = chosen.map(|key| (id, key)).into_iter().collect();
+        assert_eq!(given, map(&expected));
+    }
+}
+
+#[test]
+fn a_session_connected_as_ssh_is_limited_as_the_profile_it_comes_from() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
+    let id = ProfileId::new("files");
+    store.merge([SshProfile {
+        sftp: true,
+        ..server("files", None)
+    }]);
+    // Saved under identifiers a session never saved would be given.
+    store.merge((1..=50).map(|number| server(&format!("connect-as:{number}"), None)));
+    assert!(store.set_agent_key(&id, Some(SERVER_KEY.to_owned())));
+    store.save().expect("save");
+    let mut app = App::new(AppConfig {
+        profiles_file: dir.path().join("profiles.toml"),
+        known_hosts: dir.path().join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.path().to_owned(),
+        system_credentials: SystemCredentials::memory(),
+    });
+    let effects = app.update(Message::ConnectAs {
+        id,
+        protocol: ConnectAs::Ssh,
+    });
+    let Some(Effect::Connect { request, .. }) = effects.first() else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(
+        request.options.agent_keys.get(&request.profile.id),
+        Some(&SERVER_KEY.to_owned())
+    );
+    assert!(
+        app.profiles()
+            .iter()
+            .all(|saved| saved.id != request.profile.id),
+        "{}",
+        request.profile.id
+    );
+    let Some(Effect::Connect { tab, .. }) = effects.first() else {
+        panic!("{effects:?}");
+    };
+    app.update(Message::TabMenu(TabMenuMessage::SaveAsProfile(*tab)));
+    let Some(Dialog::EditProfile { draft, .. }) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!(draft.agent_key.as_deref(), Some(SERVER_KEY));
 }

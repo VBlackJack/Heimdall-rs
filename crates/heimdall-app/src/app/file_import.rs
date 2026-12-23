@@ -355,6 +355,46 @@ impl App {
         }
     }
 
+    /// Reconciles the gateways of `report` with those saved. No session of the file is left
+    /// under a saved gateway's identifier, and no gateway of it under a session's, saved or
+    /// of the file: what is kept by identifier, the chosen agent key among others, would
+    /// pass from one to the other.
+    fn reconcile_import(&self, report: &mut ImportReport) -> gateways::Reconciliation {
+        self.keep_imported_sessions_off(report);
+        let saved = self.saved_profile_ids();
+        let existing = self.store.gateways();
+        gateways::reconcile_avoiding(report, existing, &saved, &mut || self.fresh_id())
+    }
+
+    /// Gives each session of `report` under a saved gateway's identifier another. Done
+    /// before anything is taken out of the report by identifier; a second time changes
+    /// nothing.
+    pub(super) fn keep_imported_sessions_off(&self, report: &mut ImportReport) {
+        let saved = self.saved_profile_ids();
+        gateways::keep_sessions_off(report, self.store.gateways(), &saved, &mut || {
+            self.fresh_id()
+        });
+    }
+
+    /// The saved SSH sessions limited to one agent key. What each is limited to now, a
+    /// limit cleared included, is kept first: the import may remove a session whose tab is
+    /// still open.
+    fn limited_sessions(&mut self) -> Vec<ProfileId> {
+        let sessions: Vec<ProfileId> = self
+            .store
+            .ssh_profiles()
+            .iter()
+            .map(|profile| profile.id.clone())
+            .collect();
+        for id in &sessions {
+            self.keep_agent_key(id);
+        }
+        sessions
+            .into_iter()
+            .filter(|id| self.store.agent_key(id).is_some())
+            .collect()
+    }
+
     /// Merges `report` into the store, saved before it is kept, its gateways reconciled with
     /// those saved; the summary of what it did, or `None` with the store's error shown.
     pub(super) fn merge_import(&mut self, report: ImportReport) -> Option<ImportSummary> {
@@ -389,6 +429,8 @@ impl App {
         } else {
             HashSet::new()
         };
+        // Before the report is read by identifier: a session or a gateway may be given another.
+        let reconciled = self.reconcile_import(&mut report);
         // A session found again keeps the user's own switches and paths, so what the file
         // would have had turned off is not said of it.
         let mut resets = std::mem::take(&mut report.trust_reset);
@@ -396,8 +438,7 @@ impl App {
             |item| !matches!(&item.subject, ResetSubject::Profile(id) if known.contains(id)),
         );
         let reset = trust_warnings(resets);
-        let reconciled =
-            gateways::reconcile(&mut report, self.store.gateways(), &mut || self.fresh_id());
+        let limited = self.limited_sessions();
         let merged = self.store.apply(|store| {
             for (id, elsewhere) in replacing {
                 if *elsewhere {
@@ -478,6 +519,10 @@ impl App {
                 certificates: None,
                 gateways: reconciled,
                 actions: None,
+                unlimited: limited
+                    .iter()
+                    .filter(|id| self.store.agent_key(id).is_none())
+                    .count(),
             }),
             Err(error) => {
                 self.dialog = Some(Dialog::save_failed(&error));
