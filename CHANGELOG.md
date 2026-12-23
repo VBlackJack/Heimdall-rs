@@ -195,4 +195,10 @@ work can be followed. It is not usable yet and no official release is published.
   canvas (#451, #452, by design: no embedded web engine); projects (#498); the C#'s timing
   settings (#499); screen reader support (iced has no AccessKit integration yet).
 
+### Fixed
+
+- Turning the master password on takes the WinRM passwords and the credential provider's secret
+  into the vault too; creating, changing and removing it no longer lose a password saved
+  meanwhile, nor act on a vault after Cancel or a lock.
+
 [Unreleased]: https://github.com/VBlackJack/Heimdall-rs/commits/master
