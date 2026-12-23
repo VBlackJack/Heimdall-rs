@@ -40,8 +40,9 @@ dupliqué.
 Seul le bouton **Importer des connexions** reprend les clés et certificats de confiance et les
 connexions planifiées du C# ; un fichier que vous choisissez par **Importer des sessions** ne
 les apporte pas. Sous Linux, il ne reprend ni les clés d'hôte SSH ni les connexions planifiées.
-Il reprend aussi les préférences du C#, comme le fait un fichier **Exporter les paramètres** du
-C# que vous choisissez par **Importer des paramètres...** sur la page **À propos**.
+Le bouton **Importer des connexions** reprend aussi les préférences du C#, comme le fait un
+fichier **Exporter les paramètres** du C# que vous choisissez par **Importer des paramètres...**
+sur la page **À propos**.
 
 Les valeurs par défaut des dossiers fonctionnent autrement : le C# les résout à la
 connexion, depuis le dossier du profil, le plus profond d'abord. Heimdall-rs les résout une
