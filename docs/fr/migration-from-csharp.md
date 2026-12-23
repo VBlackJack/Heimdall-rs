@@ -37,6 +37,10 @@ dupliqué.
 | Connexions planifiées | Reprises avec leur planning. |
 | Préférences du C# | Présentées d'abord pour relecture, appliquées seulement si vous confirmez. Une préférence que vous avez déjà changée dans Heimdall-rs est conservée. |
 
+Seul le bouton **Importer des connexions** reprend les clés et certificats de confiance, les
+connexions planifiées et les préférences du C# ; un fichier que vous choisissez ne les apporte
+pas. Sous Linux, il ne reprend ni les clés d'hôte SSH ni les connexions planifiées.
+
 Les valeurs par défaut des dossiers fonctionnent autrement : le C# les résout à la
 connexion, depuis le dossier du profil, le plus profond d'abord. Heimdall-rs les résout une
 seule fois, à l'import, et écrit le résultat dans chaque profil. Modifier ensuite une valeur

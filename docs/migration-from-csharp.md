@@ -35,6 +35,10 @@ Importing again is safe: a profile with the same ID is updated, not duplicated.
 | Scheduled connections | Carried over with their schedule. |
 | C# preferences | Shown for review first, and applied only when you confirm. A preference you already changed in Heimdall-rs is kept. |
 
+Only **Import Connections** brings the trusted keys and certificates, the scheduled
+connections and the C# preferences; a file you pick does not. On Linux it brings neither the
+SSH host keys nor the scheduled connections.
+
 Folder defaults work differently: the C# resolves them when it connects, from the folder
 of the profile, deepest folder first. Heimdall-rs resolves them once, at import, and
 writes the result into each profile. Changing a folder default in the C# afterwards does
