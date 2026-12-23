@@ -74,13 +74,15 @@ pub fn reconnect_retryable(error: &UiError) -> bool {
     match error {
         UiError::HostKeyChanged { .. }
         | UiError::HostKeyAlgorithmMismatch { .. }
-        | UiError::HostCertificateRefused
         | UiError::HostKeyRevoked { .. }
         | UiError::PinnedCertificateInvalid { .. }
         | UiError::KnownHosts { .. }
+        | UiError::TrustRules { .. }
         | UiError::AuthenticationFailed { .. }
         | UiError::AuthDisconnected { .. }
         | UiError::TooManyAuthFailures { .. }
+        // The key is not in the agent, and the next try would find the agent the same.
+        | UiError::AgentKeyNotLoaded { .. }
         // An unattended touch request stops after its time: asking again would only wait again.
         | UiError::AgentSignTimedOut { .. }
         | UiError::KeyFile { .. }
@@ -591,12 +593,21 @@ mod tests {
                 agent_keys: 3,
                 gateway: false,
             },
+            // The agent would still not hold the key, and no other key may take its place.
+            UiError::AgentKeyNotLoaded {
+                fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s".to_owned(),
+                gateway: false,
+            },
+            UiError::AgentKeyNotLoaded {
+                fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s".to_owned(),
+                gateway: true,
+            },
             UiError::HostKeyChanged {
                 target: None,
                 recorded: String::new(),
                 offered: String::new(),
+                certificate: None,
             },
-            UiError::HostCertificateRefused,
             // A certificate file that cannot be used stays so on the next try.
             UiError::CertificateFile {
                 problem: crate::CertificateProblem::NotFound,

@@ -725,10 +725,10 @@ fn a_route_in_a_match_block_marks_the_hosts_it_may_reach() {
 }
 
 #[test]
-fn an_include_left_inside_a_block_marks_the_hosts_of_that_block() {
+fn an_include_left_inside_a_block_marks_every_host_with_no_route() {
     let parsed = read("Host app\n  Include extra\nHost db\n");
     assert!(host(&parsed, "app").route_hidden);
-    assert!(!host(&parsed, "db").route_hidden);
+    assert!(host(&parsed, "db").route_hidden);
 }
 
 #[test]
@@ -884,13 +884,6 @@ fn a_blank_route_is_lost_and_a_quoted_keyword_or_none_command_is_read() {
     ] {
         let parsed = read(&format!("Host app\n  {line}\n"));
         assert!(host(&parsed, "app").route_lost, "{line}");
-    }
-    for line in ["\"ProxyJump\" gw"] {
-        let parsed = read(&format!("Host app\n  {line}\n"));
-        assert!(
-            !host(&parsed, "app").proxy_jump.is_empty() || host(&parsed, "app").route_lost,
-            "{line}"
-        );
     }
     let quoted = read("Host app\n  \"ProxyJump\" gw\n");
     assert_eq!(route(&quoted, "app"), ["gw"]);

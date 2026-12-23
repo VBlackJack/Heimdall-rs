@@ -149,9 +149,22 @@ fn sessions<'a>(
 fn gateway_card<'a>(entry: &GatewayEntry) -> Element<'a, Message> {
     let mut content = column![
         row![
-            text(server_text(&entry.name)).size(font_size::BODY),
-            text(address(&entry.host, entry.port)).size(font_size::CAPTION),
-            iced::widget::space::horizontal(),
+            // Laid out last, in what the count and the buttons leave: the address goes under
+            // the name, and either is broken, rather than a button squeezed.
+            container(
+                row![
+                    text(server_text(&entry.name))
+                        .size(font_size::BODY)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                    text(address(&entry.host, entry.port))
+                        .size(font_size::CAPTION)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                ]
+                .spacing(spacing::SM)
+                .align_y(Alignment::Center)
+                .wrap()
+            )
+            .width(Length::Fill),
             text(fl!("ui-gateways-sessions", count = entry.sessions.len()))
                 .size(font_size::CAPTION),
             button(text(fl!("ui-gateways-edit")))
@@ -204,7 +217,13 @@ fn missing_card<'a>(
     for (child, name) in missing.gateways {
         content = content.push(
             row![
-                text(fl!("ui-gateways-child", name = server_text(&name))).size(font_size::CAPTION),
+                // As in `gateway_card`: a long name is broken, rather than the button squeezed.
+                container(
+                    text(fl!("ui-gateways-child", name = server_text(&name)))
+                        .size(font_size::CAPTION)
+                        .wrapping(text::Wrapping::WordOrGlyph)
+                )
+                .width(Length::Fill),
                 button(text(fl!("ui-gateways-edit")).size(font_size::CAPTION))
                     .padding(crate::tokens::BUTTON_COMPACT_PADDING)
                     .style(styles::secondary)

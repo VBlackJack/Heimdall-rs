@@ -156,6 +156,53 @@ fn repeats_open(
     repeat
 }
 
+/// Whether a press on a session of `id` is a second click on it, within
+/// [`REPEAT_OPEN_WINDOW`] of the last one; `last` becomes this press either way, so a third
+/// quick click is still a repeat of the second.
+fn repeats_press(
+    last: &mut Option<(ProfileId, std::time::Instant)>,
+    id: &ProfileId,
+    now: std::time::Instant,
+) -> bool {
+    let repeat = last.as_ref().is_some_and(|(before, at)| {
+        before == id && now.saturating_duration_since(*at) < REPEAT_OPEN_WINDOW
+    });
+    *last = Some((id.clone(), now));
+    repeat
+}
+
+/// Whether a press on a session may, once released, show the tab it has open, as the C#
+/// `TreeClickActivationDecision`: the setting is on, no modifier is held, the session was
+/// not part of a selection of several, and it is the first click of a possible double click.
+fn tree_press_arms(
+    on: bool,
+    modifiers: keyboard::Modifiers,
+    in_selection: bool,
+    repeat: bool,
+) -> bool {
+    on && modifiers.is_empty() && !in_selection && !repeat
+}
+
+/// The session a release ends a click on: the press `armed` it and no drag began from it,
+/// pressed alone, released over its own row. A drag, however short, is no click.
+fn released_click(
+    drag: Option<&crate::tree_drag::TreeDrag>,
+    armed: Option<ProfileId>,
+) -> Option<ProfileId> {
+    let armed = armed?;
+    let drag = drag.filter(|drag| !drag.active)?;
+    // Released over another row, it was no click on this one.
+    if drag
+        .over
+        .as_ref()
+        .is_some_and(|over| *over != heimdall_app::DropTarget::Profile(armed.clone()))
+    {
+        return None;
+    }
+    matches!(&drag.source, crate::tree_drag::DragSource::Profiles(ids) if ids == std::slice::from_ref(&armed))
+        .then_some(armed)
+}
+
 const INITIAL_GRID: GridSize = GridSize { cols: 80, rows: 24 };
 
 /// Width of the profile list at a first start, in logical pixels: the width the C# window
@@ -1884,6 +1931,12 @@ pub struct Shell {
     /// The tool last opened from the sidebar or a card, and when: a second press on it within
     /// [`REPEAT_OPEN_WINDOW`] is the second click of a double click, not a second tab.
     last_tool_open: Option<(heimdall_app::tools::ToolId, std::time::Instant)>,
+    /// The session of the tree last pressed, and when: a second press on it within
+    /// [`REPEAT_OPEN_WINDOW`] is a double click, which opens a tab, never shows one.
+    last_tree_press: Option<(ProfileId, std::time::Instant)>,
+    /// The session whose press may show its open tab once released, as a click: set by a
+    /// plain press while the setting is on, spent by the release.
+    tree_press: Option<ProfileId>,
     /// Quick Connect, while open.
     palette: Option<Palette>,
     /// The terminal's search bar, while open.
@@ -2285,6 +2338,8 @@ impl Shell {
             vnc_certificate_search: String::new(),
             last_input: std::time::Instant::now(),
             last_tool_open: None,
+            last_tree_press: None,
+            tree_press: None,
             files_hovered: 0,
             drops: crate::drop_batch::DropBatches::default(),
             desktop_fit: HashMap::new(),
@@ -2382,7 +2437,10 @@ impl Shell {
     /// The title of the window `window`, as [`Self::window_title`] says it before a test
     /// data folder.
     fn own_window_title(&self, window: window::Id) -> String {
-        if let Some(tab) = self.floating_tab_of(window) {
+        // Behind the lock screen, no session is named.
+        if !self.gated()
+            && let Some(tab) = self.floating_tab_of(window)
+        {
             return fl!("ui-window-title-detached", tab = tab.display_title());
         }
         if from_main(self.main_window, window) {
@@ -2400,6 +2458,7 @@ impl Shell {
     /// saved.
     pub fn start_tasks(&mut self) -> Task<Message> {
         let mut effects = self.app.warm_credential_guard();
+        effects.extend(self.app.merge_revocations_at_startup());
         effects.extend(self.app.sync_known_hosts_at_startup());
         effects.extend(self.app.look_for_legacy_installation(paths::program_dir()));
         let tasks: Vec<Task<Message>> =
@@ -3220,6 +3279,7 @@ impl Shell {
         {
             return task;
         }
+        let asked = self.app.folder_reveals();
         let effects = match message {
             Message::App(message) => self.update_app(message),
             Message::Editor(message) => self.editors.update(message, &mut self.app),
@@ -3688,6 +3748,10 @@ impl Shell {
         if reveal {
             tasks.push(self.reveal_selection());
         }
+        // A folder took the tree's cursor: a range's moving end starts again from there.
+        if self.app.folder_reveals() != asked {
+            self.tree_focus = None;
+        }
         Task::batch(tasks)
     }
 
@@ -4055,6 +4119,7 @@ impl Shell {
             tunnel_problem: self.app.tunnel_problem(),
             share: self.app.share_info(),
             agent_chip: self.app.agent_chip(),
+            agent_keys: self.app.agent_keys(),
             certificate_chip: self.app.certificate_chip(),
             bulk_password: &self.bulk_password,
             passwords: self.password_store(),
@@ -4958,6 +5023,10 @@ impl Shell {
                 FilesKey::CancelLoad
             });
         }
+        // A dialog just put back by an unlock: Enter neither agrees to it nor declines it.
+        if confirm && self.app.enter_waits() {
+            return Vec::new();
+        }
         let enter_confirms = self
             .app
             .dialog
@@ -5412,7 +5481,7 @@ impl Shell {
             effect @ (Effect::TestReachability { .. }
             | Effect::WakeOnLan(_)
             | Effect::TestAddress { .. }
-            | Effect::SurveyAgents(_)
+            | Effect::SurveyAgents(..)
             | Effect::InspectCertificate { .. }) => probe_task(effect),
             Effect::ListShareAddresses => Task::perform(
                 async {
@@ -5598,17 +5667,31 @@ impl Shell {
                 // The check runs on a blocking thread of the runtime, bounded in time.
                 Message::App(AppMessage::CredentialGuard(detector.status().await))
             }),
-            Effect::SyncKnownHosts { source, store } => Task::future(async move {
+            Effect::SyncKnownHosts { source, store } => Task::future(
                 // Files read and written: off the UI thread, the window never waiting.
-                let _ = tokio::task::spawn_blocking(move || {
-                    heimdall_app::known_hosts_sync::run(
-                        &source,
-                        &heimdall_ssh::KnownHosts::new(store),
-                    )
-                })
-                .await;
-            })
+                heimdall_app::known_hosts_sync::run_detached(source, store),
+            )
             .discard(),
+            Effect::MergeRevocations {
+                source,
+                store,
+                release,
+            } => Task::batch([
+                // Files read and written: off the UI thread, the window never waiting.
+                // The connections go on once it ended, however it ended.
+                Task::future(async move {
+                    let report = heimdall_app::known_hosts_sync::merge_revocations_detached(
+                        source, store, release,
+                    )
+                    .await;
+                    Message::App(AppMessage::RevocationsMerged(Box::new(report)))
+                }),
+                // A merge that takes long is said on the cards waiting for it.
+                Task::future(async {
+                    tokio::time::sleep(heimdall_app::STARTUP_SLOW_AFTER).await;
+                    Message::App(AppMessage::StartupMergeSlow)
+                }),
+            ]),
             Effect::FindLegacyInstallation(start) => Task::future(async move {
                 // Folders walked and files read: off the UI thread.
                 let found =
@@ -5685,10 +5768,17 @@ impl Shell {
                 });
                 Message::App(AppMessage::ElevatedLaunched { tab, outcome })
             }),
-            Effect::ProbePuttyHostKey { profile, options } => Task::future(async move {
+            Effect::ProbePuttyHostKey {
+                id,
+                cancel,
+                profile,
+                options,
+            } => Task::future(async move {
                 let profile = *profile;
-                let probe = heimdall_app::putty::probe_host_key(profile.clone(), *options).await;
+                let probe =
+                    heimdall_app::putty::probe_host_key(profile.clone(), *options, cancel).await;
                 Message::App(AppMessage::PuttyHostKey {
+                    id,
                     profile: Box::new(profile),
                     probe,
                 })
@@ -5710,18 +5800,27 @@ impl Shell {
                     heimdall_app::ExternalToolMessage::Launched { name, result },
                 ))
             }),
-            Effect::LaunchPutty { name, launch } => Task::future(async move {
+            Effect::LaunchPutty {
+                name,
+                launch,
+                state,
+            } => Task::future(async move {
                 // Finding PuTTY, the X server and starting them wait on the system: off the
                 // UI thread, as Remote Desktop Connection.
-                let result =
-                    tokio::task::spawn_blocking(move || heimdall_app::putty::launch(&launch))
-                        .await
-                        .unwrap_or_else(|error| {
-                            Err(heimdall_app::putty::PuttyRefusal::NotStarted(
-                                error.to_string(),
-                            ))
-                        });
-                Message::App(AppMessage::PuttyLaunched { name, result })
+                tokio::task::spawn_blocking(move || heimdall_app::putty::launch(&launch, &state))
+                    .await
+                    .unwrap_or_else(|error| {
+                        Some(Err(heimdall_app::putty::PuttyRefusal::NotStarted(
+                            error.to_string(),
+                        )))
+                    })
+            })
+            // A launch given up before its program started says nothing.
+            .and_then(move |result| {
+                Task::done(Message::App(AppMessage::PuttyLaunched {
+                    name: name.clone(),
+                    result,
+                }))
             }),
             Effect::OpenPuttyRoute { id, request } => {
                 // Its end is PuTTY's: the stream ends once the forward is released.
@@ -6330,6 +6429,8 @@ impl Shell {
             }
         } else if matches!(menu, TreeMenu::TabList) {
             self.tab_list_menu()?
+        } else if matches!(menu, TreeMenu::TreeArea) {
+            tree_view::tree_area_entries(self.app.can_sort_top_level_folders())
         } else if let TreeMenu::Tool(tool) = *menu {
             tree_view::tool_menu_entries(tool, self.app.is_favorite_tool(tool))
         } else if let TreeMenu::Tunnel(id) = *menu {
@@ -6427,8 +6528,14 @@ impl Shell {
             tree_view::folder_menu_entries(
                 path,
                 self.app.folder_connectable(path),
-                self.app.can_sort_folder(path),
-                self.app.groups_tabs_by_folder(),
+                (
+                    self.app.can_sort_folder(path),
+                    self.app.groups_tabs_by_folder(),
+                ),
+                tree_view::MoveSteps {
+                    up: self.app.can_nudge_folder(path, false),
+                    down: self.app.can_nudge_folder(path, true),
+                },
             )
         } else if let TreeMenu::MoveFolder(path) = menu {
             tree_view::move_folder_entries(path, &self.app.folder_targets(path))
@@ -6514,6 +6621,7 @@ impl Shell {
             let profile = match menu {
                 TreeMenu::Profile(id) | TreeMenu::ConnectAs(id) => self.app.profile_summary(id),
                 TreeMenu::Add
+                | TreeMenu::TreeArea
                 | TreeMenu::More
                 | TreeMenu::Filter
                 | TreeMenu::FilterProtocols
@@ -6558,6 +6666,14 @@ impl Shell {
                 profile.as_ref(),
                 &connect_as,
                 (editable, splittable, tools),
+                tree_view::MoveSteps {
+                    up: profile
+                        .as_ref()
+                        .is_some_and(|p| self.app.can_nudge_profile(&p.id, false)),
+                    down: profile
+                        .as_ref()
+                        .is_some_and(|p| self.app.can_nudge_profile(&p.id, true)),
+                },
             )
         };
         Some(entries)
@@ -6692,16 +6808,28 @@ impl Shell {
         }
     }
 
-    /// The window's navigation, as the C# toolbar's: the application's name, then its pages.
-    fn navigation(&self) -> Element<'_, Message> {
-        let shown = match self.page {
+    /// The page of the navigation the window shows.
+    #[must_use]
+    pub fn destination(&self) -> Destination {
+        match self.page {
             Page::Tab => Destination::Sessions,
             Page::Tunnels => Destination::Tunnels,
             Page::Scheduled => Destination::Scheduled,
             Page::Tools => Destination::Tools,
             Page::About => Destination::About,
             Page::Settings { .. } => Destination::Settings,
-        };
+        }
+    }
+
+    /// The session tree has the keyboard, as after a click in it.
+    #[must_use]
+    pub fn tree_has_keyboard(&self) -> bool {
+        self.tree_focused
+    }
+
+    /// The window's navigation, as the C# toolbar's: the application's name, then its pages.
+    fn navigation(&self) -> Element<'_, Message> {
+        let shown = self.destination();
         let mut bar = row![
             container(
                 text(APP_NAME)
@@ -6778,47 +6906,53 @@ impl Shell {
             ));
         }
         let sharing = self.app.share_status().is_some();
-        bar.push(tip(
-            container(
-                icons::button(Icon::FolderGlyph)
-                    .style(styles::subtle)
-                    .on_press(Message::App(AppMessage::Share(
-                        heimdall_app::ShareMessage::Toggle,
-                    ))),
-            )
-            .id(toolbar_share_id())
-            .into(),
-            if sharing {
-                fl!("ui-share-stop-tooltip")
-            } else {
-                fl!("ui-share-toggle-tooltip")
-            },
-        ))
-        .push(
-            styles::tip(
-                button(
-                    row![
-                        icons::icon(Icon::Zoom, Tint::Accent, font_size::BODY),
-                        // Dim, as the C# label (`TextSecondaryBrush`, `MainWindow.xaml:253`).
-                        text(fl!("ui-nav-quick-connect"))
-                            .size(font_size::CAPTION)
-                            .style(text::secondary),
-                    ]
-                    .spacing(QUICK_CONNECT_GAP)
-                    .align_y(iced::Alignment::Center),
+        let bar: Element<'_, Message> = bar
+            .push(tip(
+                container(
+                    icons::button(Icon::FolderGlyph)
+                        .style(styles::subtle)
+                        .on_press(Message::App(AppMessage::Share(
+                            heimdall_app::ShareMessage::Toggle,
+                        ))),
                 )
-                .padding(crate::tokens::BUTTON_COMPACT_PADDING)
-                .height(QUICK_CONNECT_HEIGHT)
-                .style(styles::secondary)
-                .on_press(Message::TreeShortcut(TreeShortcut::QuickConnect)),
-                text(fl!("ui-nav-quick-connect-tooltip")).size(font_size::CAPTION),
-                tooltip::Position::Bottom,
+                .id(toolbar_share_id())
+                .into(),
+                if sharing {
+                    fl!("ui-share-stop-tooltip")
+                } else {
+                    fl!("ui-share-toggle-tooltip")
+                },
+            ))
+            .push(
+                styles::tip(
+                    button(
+                        row![
+                            icons::icon(Icon::Zoom, Tint::Accent, font_size::BODY),
+                            // Dim, as the C# label (`TextSecondaryBrush`, `MainWindow.xaml:253`).
+                            // On one line, ended with "..." where the tabs leave it little
+                            // room: the whole of it is in the tooltip.
+                            crate::ellipsis::text(fl!("ui-nav-quick-connect"))
+                                .size(font_size::CAPTION)
+                                .style(text::secondary),
+                        ]
+                        .spacing(QUICK_CONNECT_GAP)
+                        .align_y(iced::Alignment::Center),
+                    )
+                    .padding(crate::tokens::BUTTON_COMPACT_PADDING)
+                    .height(QUICK_CONNECT_HEIGHT)
+                    .style(styles::secondary)
+                    .on_press(Message::TreeShortcut(TreeShortcut::QuickConnect)),
+                    text(fl!("ui-nav-quick-connect-tooltip")).size(font_size::CAPTION),
+                    tooltip::Position::Bottom,
+                )
+                .padding(styles::TOOLTIP_PADDING)
+                .style(styles::tooltip),
             )
-            .padding(styles::TOOLTIP_PADDING)
-            .style(styles::tooltip),
-        )
-        .push(iced::widget::space().width(QUICK_CONNECT_END))
-        .into()
+            .into();
+        // Padding and not a last item: kept whole when Quick Connect takes all the room.
+        container(bar)
+            .padding(iced::Padding::ZERO.right(QUICK_CONNECT_END + spacing::XS))
+            .into()
     }
 
     /// A tab still connecting: to what, through which gateways, and a way to stop.
@@ -6849,6 +6983,12 @@ impl Shell {
                         ))
                         .size(font_size::CAPTION)
                         .style(text::secondary)),
+                    // The startup merge takes long: why nothing happens yet.
+                    self.app.says_startup_wait(&tab.profile).then(|| text(fl!(
+                        "ui-startup-reading-known-hosts"
+                    ))
+                    .size(font_size::CAPTION)
+                    .style(text::secondary)),
                     // A security key waits for its user: which hop, never a path or a key.
                     tab.security_key_touch
                         .as_ref()
@@ -6879,6 +7019,7 @@ impl Shell {
         let tunnels = self.app.live_tunnels();
         crate::status_bar::view(
             self.status_line(targets),
+            self.app.notice().is_some(),
             row(self.share_controls())
                 .push(self.tunnels_toggle())
                 .push(self.broadcast_controls(targets))
@@ -7115,7 +7256,7 @@ impl Shell {
                 .width(Length::Fill)
                 .height(Length::Fill),
         )
-        .on_right_press(Message::OpenTreeMenu(TreeMenu::Add));
+        .on_right_press(Message::OpenTreeMenu(TreeMenu::TreeArea));
         column![tree]
             .push(self.no_folder_zone())
             .push(self.selection_bar())
@@ -7440,7 +7581,7 @@ impl Shell {
     /// 0f5cd2f1. Every row is as wide as the widest or `viewport`, so the selection spans it.
     fn tree_scroll(&self, viewport: f32) -> Element<'_, Message> {
         let (capped, rows): (Vec<bool>, Vec<_>) = self.tree_list().into_iter().unzip();
-        styles::scroll(
+        let list = styles::scroll(
             EvenWidth::new(tree_view::ROW_GAP, viewport, styles::SCROLLBAR_WIDTH, rows)
                 .capped(capped),
         )
@@ -7451,8 +7592,10 @@ impl Shell {
         .direction(scrollable::Direction::Both {
             vertical: styles::scrollbar(),
             horizontal: styles::scrollbar(),
-        })
-        .into()
+        });
+        let reveal = self.app.folder_reveal();
+        crate::tab_scroller::revealing_down(list, reveal.map(|(_, count)| tree_reveal_id(count)))
+            .into()
     }
 
     /// The tree's rows, searched and filtered, and what it says when none passes; each with
@@ -7490,6 +7633,7 @@ impl Shell {
             ));
         }
         let badge = self.app.shows_gateway_badge();
+        let density = tree_view::TreeDensity::of(self.app.settings().compact_session_tree);
         // As the C# tree: folders nested and folded, sub-folders first, "(No Folder)" last.
         list.extend(rows.into_iter().map(|row| match row {
             TreeRow::Folder {
@@ -7506,21 +7650,20 @@ impl Shell {
                 let color = self.app.folder_color(&path);
                 let target = heimdall_app::DropTarget::Folder(path.clone());
                 let selected = self.app.selected_folder.as_deref() == Some(path.as_str());
-                (
-                    true,
-                    crate::tree_drag::drop_zone(
-                        tree_view::folder_row(
-                            path,
-                            name,
-                            (depth, open),
-                            (count, total),
-                            color,
-                            selected,
-                        ),
-                        target,
-                        self.tree_drag.as_ref(),
+                let shown = path.clone();
+                let row = crate::tree_drag::drop_zone(
+                    tree_view::folder_row(
+                        path,
+                        name,
+                        (depth, open),
+                        (count, total),
+                        color,
+                        (selected, density),
                     ),
-                )
+                    target,
+                    self.tree_drag.as_ref(),
+                );
+                (true, self.marked_for_reveal(&shown, row))
             }
             TreeRow::Profile { mut profile, depth } => {
                 if let Some(editor) =
@@ -7539,7 +7682,7 @@ impl Shell {
                 let target = heimdall_app::DropTarget::Profile(profile.id.clone());
                 let reach = self.app.reachability(&profile.id).cloned();
                 let row = tree_view::indented(
-                    tree_view::owned_row(&profile, selected, (state, reach), context),
+                    tree_view::owned_row(&profile, selected, (state, reach), (context, density)),
                     depth,
                 );
                 // Sessions dragged go before or after a session; a folder, into its folder.
@@ -7557,6 +7700,17 @@ impl Shell {
             list.push((false, shared));
         }
         list
+    }
+
+    /// `row`, the row of folder `path`, bearing the identifier the tree brings into view when
+    /// that folder is the one asked for.
+    fn marked_for_reveal<'a>(&self, path: &str, row: Element<'a, Message>) -> Element<'a, Message> {
+        match self.app.folder_reveal() {
+            Some((asked, count)) if asked == path => {
+                container(row).id(tree_reveal_id(count)).into()
+            }
+            _ => row,
+        }
     }
 
     /// Opens or closes the tree's menus; "Reset all filters" empties the search too, as the
@@ -8242,8 +8396,26 @@ impl Shell {
     fn tree_input(&mut self, message: Message) -> Vec<Effect> {
         match message {
             Message::TreeClick(id) => {
-                let effects = self.tree_click(id.clone());
-                self.press_profile(id);
+                let selected = self.app.selected_profiles();
+                let in_selection = selected.len() > 1 && selected.contains(&id);
+                let repeat =
+                    repeats_press(&mut self.last_tree_press, &id, std::time::Instant::now());
+                let armed = tree_press_arms(
+                    self.app.settings().activate_open_session_on_tree_click,
+                    self.modifiers,
+                    in_selection,
+                    repeat,
+                );
+                let mut effects = self.tree_click(id.clone());
+                self.press_profile(id.clone());
+                self.tree_press = armed.then_some(id);
+                // A press the window saw released already gets no release of its own: it was
+                // a click, answered now.
+                if self.cursor.released()
+                    && let Some(id) = self.tree_press.take()
+                {
+                    effects.extend(self.show_open_tab(&id));
+                }
                 effects
             }
             Message::TreeShortcut(shortcut) => self.tree_shortcut(shortcut),
@@ -8268,6 +8440,7 @@ impl Shell {
                 // click whose release the subscription missed, never a drag.
                 if self.cursor.released() && self.tree_drag.as_ref().is_some_and(|d| !d.active) {
                     self.tree_drag = None;
+                    self.tree_press = None;
                     return Vec::new();
                 }
                 let started = self.tree_drag.as_mut().is_some_and(|drag| drag.moved(at));
@@ -8281,14 +8454,16 @@ impl Shell {
             }
             Message::TreeDragCancel => {
                 self.tree_drag = None;
+                self.tree_press = None;
                 Vec::new()
             }
             Message::TreeDragEnd => {
-                match self
-                    .tree_drag
-                    .take()
-                    .and_then(crate::tree_drag::TreeDrag::drop_message)
-                {
+                let drag = self.tree_drag.take();
+                // The release of a click, not of a drag: the tab the session has open shows.
+                if let Some(id) = released_click(drag.as_ref(), self.tree_press.take()) {
+                    return self.show_open_tab(&id);
+                }
+                match drag.and_then(crate::tree_drag::TreeDrag::drop_message) {
                     Some(message) => self.app.update(message),
                     None => Vec::new(),
                 }
@@ -8365,6 +8540,30 @@ impl Shell {
             _ => {}
         }
         Vec::new()
+    }
+
+    /// The tab session `id` has open shown, as the C# click on a session of the tree does
+    /// while the setting is on: its page too, the keyboard left in the tree. Nothing when
+    /// the tab shown holds it already, or none does.
+    fn show_open_tab(&mut self, id: &ProfileId) -> Vec<Effect> {
+        if !self.app.settings().activate_open_session_on_tree_click
+            || self.app.dialog.is_some()
+            || self.gated()
+        {
+            return Vec::new();
+        }
+        let Some(tab) = self.app.tree_click_tab(id) else {
+            // The tab shown holds it already: only another page over it gives way.
+            if self.page != Page::Tab && self.app.shown_tab_holds(id) {
+                self.page = Page::Tab;
+            }
+            return Vec::new();
+        };
+        // A tab detached has its own window raised: the main window stays as it is.
+        if !self.app.is_floating(tab) {
+            self.page = Page::Tab;
+        }
+        self.app.update(AppMessage::SelectTab(tab))
     }
 
     /// A press on session `id`: the start of a drag of it, or of the sessions selected with
@@ -8613,11 +8812,14 @@ impl Shell {
         })
     }
 
-    /// The session the keyboard is on, one place up or `down`, as the C# Alt+Up and
-    /// Alt+Down; a folder does not move.
+    /// The session or the folder the keyboard is on, one place up or `down`, as the C#
+    /// Alt+Up and Alt+Down; "(No Folder)" does not move.
     fn nudge(&mut self, cursor: Option<TreeCursor>, down: bool) -> Vec<Effect> {
         match cursor {
             Some(TreeCursor::Profile(id)) => self.app.update(AppMessage::NudgeProfile { id, down }),
+            Some(TreeCursor::Folder(path)) if path != heimdall_app::NO_FOLDER => {
+                self.app.update(AppMessage::NudgeFolder { path, down })
+            }
             _ => Vec::new(),
         }
     }
@@ -8978,9 +9180,10 @@ impl Shell {
             can_reopen: self.app.can_reopen(tab),
             editable: profile.as_ref().is_some_and(|p| self.app.can_edit(&p.id)),
             profile,
-            folder: self.app.tab_folder(tab).map(|_| FolderEntries {
+            folder: self.app.tab_group_of(tab).map(|group| FolderEntries {
                 folded: self.app.folder_folded(tab),
                 other_folders: self.app.has_other_folder(id),
+                tools: matches!(group, heimdall_app::TabGroupKey::Tools),
             }),
             others: !self.app.tab_group(id, TabGroup::Others).is_empty(),
             right: !self.app.tab_group(id, TabGroup::Right).is_empty(),
@@ -8989,6 +9192,7 @@ impl Shell {
             health: (tab.health.shown || tab.health.available()).then_some(tab.health.shown),
             pinned: tab.pinned,
             grouped: self.app.groups_tabs_by_folder(),
+            own_row: self.app.groups_on_own_row_chosen(),
             reopen_closed: self.app.reopen_closed_count(),
             saveable: self.app.can_save_as_profile(tab),
             macros: self.app.macro_menu(tab).is_some(),
@@ -9224,10 +9428,12 @@ impl Shell {
                 host,
                 port,
                 fingerprint,
+                certificate,
             } => host_key_card(
                 tab.id,
                 (host, *port),
                 (fingerprint, tab.host_key_algorithm()),
+                certificate.map(crate::texts::host_certificate_note),
                 tab.asks_about_certificate().then(|| CertificateAsked {
                     name: tab.profile.name(),
                     context: tab.certificate_context.as_ref(),
@@ -10161,6 +10367,7 @@ fn host_key_card<'a>(
     tab: TabId,
     (host, port): (&'a str, u16),
     (fingerprint, algorithm): (&'a str, Option<String>),
+    certificate_note: Option<String>,
     certificate: Option<CertificateAsked<'a>>,
     owner: Option<String>,
 ) -> Element<'a, Message> {
@@ -10198,7 +10405,9 @@ fn host_key_card<'a>(
             // The key's algorithm, as the C# prompt's row.
             .push(algorithm.map(|algorithm| {
                 text(fl!("ui-hostkey-algorithm", algorithm = algorithm)).font(iced::Font::MONOSPACE)
-            })),
+            }))
+            // Why no host certificate was trusted, when an authority is named for the server.
+            .push(certificate_note.map(text)),
             fl!("ui-hostkey-fingerprint", fingerprint = fingerprint),
             [
                 fl!("ui-hostkey-reject-button"),
@@ -11107,6 +11316,23 @@ fn save_export(document: String, count: usize, main: Option<window::Id>) -> Task
     })
 }
 
+/// How loud the report of `dialog` is.
+fn report_severity(dialog: &Dialog) -> Severity {
+    match dialog {
+        Dialog::ExportFailed { .. }
+        | Dialog::ImportFailed { .. }
+        | Dialog::PasswordSaveFailed { .. }
+        | Dialog::PasswordForgetFailed { .. }
+        | Dialog::PasswordPurgeUnrecorded
+        | Dialog::StoreUnreadable { .. }
+        | Dialog::StoreError { .. }
+        | Dialog::HostKeysRulesFailed { .. }
+        | Dialog::HostKeysNotRecorded { .. } => Severity::Error,
+        Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
+        _ => Severity::Info,
+    }
+}
+
 /// A report under its title, closed by OK: how the export went, as the C# message box
 /// says it, or why the import or a password save failed, with the technical detail.
 fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element<'a, Message> {
@@ -11193,19 +11419,8 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
             (title, lines.into_iter().map(text).collect())
         }
     };
-    let severity = match dialog {
-        Dialog::ExportFailed { .. }
-        | Dialog::ImportFailed { .. }
-        | Dialog::PasswordSaveFailed { .. }
-        | Dialog::PasswordForgetFailed { .. }
-        | Dialog::PasswordPurgeUnrecorded
-        | Dialog::StoreUnreadable { .. }
-        | Dialog::StoreError { .. } => Severity::Error,
-        Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
-        _ => Severity::Info,
-    };
     dialog_parts::message(
-        severity,
+        report_severity(dialog),
         title,
         Column::with_children(lines.into_iter().map(Element::from)).spacing(spacing::SM),
         dialog_parts::buttons([ok]),
@@ -11239,12 +11454,12 @@ fn legacy_migration_done<'a>(
 }
 
 /// The preview of an import, a table of what the file gives to choose from.
-fn import_preview(dialog: &Dialog) -> Element<'_, Message> {
+fn import_preview(dialog: &Dialog, room: f32) -> Element<'_, Message> {
     match dialog {
-        Dialog::SessionsPreview(preview) => crate::sessions_view::preview(preview),
+        Dialog::SessionsPreview(preview) => crate::sessions_view::preview(preview, room),
         Dialog::RdpPreview(preview) => crate::rdp_view::preview(preview),
         Dialog::ProfileImportPreview(preview) => crate::profile_import_view::preview(preview),
-        Dialog::HostKeysPreview(preview) => crate::hostkeys_view::preview(preview),
+        Dialog::HostKeysPreview(preview) => crate::hostkeys_view::preview(preview, room),
         Dialog::ConfirmImportFile(_) | Dialog::ConfirmCitrixImport(_) => {
             let (title, body, action) = match dialog {
                 Dialog::ConfirmImportFile(pending) => crate::file_import_view::question(pending),
@@ -11452,6 +11667,9 @@ fn import_report_titled<'a>(
     ok: iced::widget::Button<'a, Message>,
 ) -> Element<'a, Message> {
     let mut content = import_counts(summary);
+    if let Some(line) = crate::file_import_view::unlimited_line(summary.unlimited) {
+        content = content.push(text(line).style(styles::warning_text));
+    }
     // The file's gateways on a line of their own, as the C# summary says them, then what to
     // do about the references none resolves (`ProfileImportService.cs:446-476`).
     let gateways = summary.gateways;
@@ -11566,6 +11784,8 @@ struct Forms<'a> {
     share: Option<&'a heimdall_app::share::ShareInfo>,
     /// What the SSH agent chip knows.
     agent_chip: &'a heimdall_app::AgentChip,
+    /// The keys the agents held when last asked.
+    agent_keys: &'a [heimdall_ssh::AgentKey],
     /// What the certificate chip knows, and whether it is about the gateway dialog.
     certificate_chip: (&'a heimdall_app::certificate_notice::CertificateChip, bool),
     /// Whether a password typed now can be saved.
@@ -12200,10 +12420,16 @@ fn note_labels() -> heimdall_app::notes::NoteLabels {
 /// agents, for the form's chip.
 fn probe_task(effect: Effect) -> Task<Message> {
     match effect {
-        Effect::SurveyAgents(source) => Task::perform(
-            async move { heimdall_ssh::survey_agents(&source).await },
-            |found| Message::App(AppMessage::AgentsSurveyed(found)),
-        ),
+        // Asked once: the keys first, then the agents, which ends the question.
+        Effect::SurveyAgents(source, generation) => {
+            Task::future(async move { heimdall_ssh::probe_agents(&source).await }).then(
+                move |(found, keys)| {
+                    Task::done(Message::App(AppMessage::AgentKeysListed(generation, keys))).chain(
+                        Task::done(Message::App(AppMessage::AgentsSurveyed(generation, found))),
+                    )
+                },
+            )
+        }
         Effect::InspectCertificate {
             generation,
             key,
@@ -12557,6 +12783,7 @@ fn gateway_dialog<'a>(
             },
             forms,
         ))
+        .push(gateway_agent_key(draft, forms))
         .push(parent_gateway(draft, forms))
         .push(crate::proxy_form::card(
             &draft.proxy,
@@ -12590,6 +12817,46 @@ fn gateway_dialog<'a>(
             ),
         ]),
     )
+}
+
+/// The "Agent key" list of a form signing in with SSH, under `label`.
+fn agent_key_list<'a>(
+    label: iced::widget::Text<'a>,
+    chosen: Option<&'a str>,
+    forwarding: bool,
+    forms: &Forms<'a>,
+) -> Element<'a, Message> {
+    crate::agent_key_view::view(crate::agent_key_view::AgentKeyList {
+        label,
+        keys: forms.agent_keys,
+        chosen,
+        asking: *forms.agent_chip == heimdall_app::AgentChip::Surveying,
+        forwarding,
+    })
+}
+
+/// The gateway dialog's "Agent key" list. A gateway forwards no agent.
+fn gateway_agent_key<'a>(draft: &'a GatewayDraft, forms: &Forms<'a>) -> Element<'a, Message> {
+    agent_key_list(
+        dialog_parts::dialog_label(fl!("ui-gateway-field-agent-key")),
+        draft.agent_key.as_deref(),
+        false,
+        forms,
+    )
+}
+
+/// What an SSH profile form says of the SSH agents: the chip, then the "Agent key" list.
+fn agent_fields<'a>(draft: &'a ProfileDraft, forms: &Forms<'a>) -> Column<'a, Message> {
+    let mut fields = Column::new().spacing(spacing::MD);
+    if let Some(chip) = crate::agent_chip_view::view(forms.agent_chip) {
+        fields = fields.push(chip);
+    }
+    fields.push(agent_key_list(
+        dialog_parts::label(fl!("ui-agent-key-label")),
+        draft.agent_key.as_deref(),
+        draft.is_on(ProfileToggle::ForwardAgent),
+        forms,
+    ))
 }
 
 /// The height the gateway form may take in a window `room` high: what the window leaves once
@@ -12878,10 +13145,8 @@ fn credentials_section<'a>(draft: &'a ProfileDraft, forms: &Forms<'a>) -> Column
         {
             form = form.push(certificate_field(draft, forms));
         }
-        if matches!(draft.protocol, DraftProtocol::Ssh | DraftProtocol::Sftp)
-            && let Some(chip) = crate::agent_chip_view::view(forms.agent_chip)
-        {
-            form = form.push(chip);
+        if matches!(draft.protocol, DraftProtocol::Ssh | DraftProtocol::Sftp) {
+            form = form.push(agent_fields(draft, forms));
         }
         if draft.protocol.has_key_file() {
             form = form.push(passphrase_field(
@@ -13100,8 +13365,8 @@ fn rdp_sub_tabs<'a>(
 }
 
 /// What the options chosen in `draft` weaken, each said under them: the legacy algorithms,
-/// X11 forwarding, which lets the server's X clients reach this computer's display, and
-/// NLA turned off.
+/// X11 forwarding, which lets the server's X clients reach this computer's display, agent
+/// forwarding beside a chosen agent key, and NLA turned off.
 fn option_warnings(draft: &ProfileDraft) -> Vec<String> {
     let mut warnings = Vec::new();
     if matches!(draft.protocol, DraftProtocol::Ssh | DraftProtocol::Sftp)
@@ -13111,6 +13376,12 @@ fn option_warnings(draft: &ProfileDraft) -> Vec<String> {
     }
     if draft.warns_x11() {
         warnings.push(fl!("ui-profile-x11-warning"));
+    }
+    if draft.protocol == DraftProtocol::Ssh
+        && draft.is_on(ProfileToggle::ForwardAgent)
+        && draft.agent_key.is_some()
+    {
+        warnings.push(fl!("ui-agent-key-forwarding-warning"));
     }
     if draft.protocol == DraftProtocol::Rdp && !draft.is_on(ProfileToggle::Nla) {
         warnings.push(fl!("ui-profile-nla-off-hint"));
@@ -15197,6 +15468,18 @@ pub fn tree_add_id() -> iced::widget::Id {
     iced::widget::Id::new("tree-add")
 }
 
+/// Widget identifier of the button listing every tab, which shows a glyph alone.
+#[must_use]
+pub fn tab_list_id() -> iced::widget::Id {
+    iced::widget::Id::new("tab-list")
+}
+
+/// Widget identifier of the folder row the tree brings into view for its request `count`.
+#[must_use]
+pub fn tree_reveal_id(count: u64) -> iced::widget::Id {
+    iced::widget::Id::from(format!("tree-reveal-{count}"))
+}
+
 /// Widget identifier of tab `tab` on the strip.
 #[must_use]
 pub fn tab_id(tab: TabId) -> iced::widget::Id {
@@ -15804,7 +16087,14 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
             port,
             fingerprint,
             algorithm,
-        } => crate::tunnels_view::host_key(host, *port, fingerprint, algorithm),
+            certificate,
+        } => crate::tunnels_view::host_key(
+            host,
+            *port,
+            fingerprint,
+            algorithm,
+            certificate.map(crate::texts::host_certificate_note),
+        ),
         Dialog::ShareFolder(form) => crate::share_view::dialog(form),
         Dialog::MaskedCopy(state) => crate::masked_copy_view::dialog(state),
         Dialog::CastExport(state) => crate::cast_export::dialog(state),
@@ -15822,6 +16112,13 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         Dialog::ConfirmRemoteForward(confirmation) => remote_forward_dialog(confirmation),
         Dialog::ForgetTrustedKey(key) => crate::trusted_keys_view::forget_question(key),
         Dialog::TrustedHostKeyDetails(entry) => crate::trusted_keys_view::details(entry),
+        Dialog::RemoveTrustRule {
+            rule,
+            authority_returns,
+            still_trusted,
+        } => {
+            crate::trusted_keys_view::remove_rule_question(rule, *authority_returns, still_trusted)
+        }
         Dialog::ForgetTrustedServer { key, count } => {
             crate::trusted_keys_view::forget_server_question(key, *count)
         }
@@ -15860,6 +16157,8 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::RdpDone(_)
         | Dialog::HostKeysUnreadable { .. }
         | Dialog::HostKeysEmpty
+        | Dialog::HostKeysRulesFailed { .. }
+        | Dialog::HostKeysNotRecorded { .. }
         | Dialog::HostKeysDone { .. }
         | Dialog::ImportNothing { .. }
         | Dialog::CitrixImportNothing { .. }
@@ -15876,7 +16175,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::HostKeysPreview(_)
         | Dialog::ConfirmImportFile(_)
         | Dialog::ProfileImportPreview(_)
-        | Dialog::ConfirmCitrixImport(_) => import_preview(dialog),
+        | Dialog::ConfirmCitrixImport(_) => import_preview(dialog, room),
         Dialog::NetworkScan(scan) => crate::network_scan_view::dialog(scan),
         Dialog::Vault(vault) => vault_dialog(vault, forms.vault),
         Dialog::BulkPassword {
@@ -15908,6 +16207,29 @@ mod tests {
         assert!(!repeats_open(&mut last, ToolId::Ping, soon));
         let later = soon + REPEAT_OPEN_WINDOW;
         assert!(!repeats_open(&mut last, ToolId::Ping, later));
+    }
+
+    #[test]
+    fn the_window_of_a_double_click_slides_with_each_press() {
+        let start = std::time::Instant::now();
+        let id = ProfileId::new("a");
+        let mut last = None;
+        assert!(!repeats_press(&mut last, &id, start));
+        let step = REPEAT_OPEN_WINDOW * 3 / 4;
+        assert!(repeats_press(&mut last, &id, start + step));
+        // Past the window of the first press, within that of the second: still a repeat.
+        assert!(repeats_press(&mut last, &id, start + step * 2));
+        assert!(!repeats_press(
+            &mut last,
+            &id,
+            start + step * 2 + REPEAT_OPEN_WINDOW * 2
+        ));
+        // Another session is a press of its own.
+        assert!(!repeats_press(
+            &mut last,
+            &ProfileId::new("b"),
+            start + step * 2 + REPEAT_OPEN_WINDOW * 2
+        ));
     }
 
     #[test]

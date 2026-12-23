@@ -19,6 +19,7 @@
 pub mod about_view;
 pub mod address_test_view;
 pub mod agent_chip_view;
+pub mod agent_key_view;
 pub mod browse;
 pub mod build_date;
 mod cast_export;
@@ -126,6 +127,10 @@ pub mod terminal_view;
 #[cfg(feature = "test-data-dir")]
 pub mod test_data;
 mod texts;
+pub use texts::{
+    TabChipState, TabHeaderGroup, TabHeaderMark, tab_group_close_entry, tab_group_fold_entry,
+    tab_group_header_tooltip, tab_group_tools_name, tab_tools_chip_text, tree_move_entry,
+};
 pub mod themes;
 mod title_bar;
 pub mod tokens;

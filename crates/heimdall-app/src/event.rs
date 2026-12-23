@@ -132,6 +132,9 @@ pub enum ConnectionEvent {
         fingerprint: String,
         /// The key, to record if the user accepts it.
         key: Arc<PublicKey>,
+        /// Why no host certificate was trusted, when a certification authority is named
+        /// for the server: the question says it. `None` for a server with no authority.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// The RDP server's certificate is not recorded: the attempt stopped, the user decides.
     UnknownRdpCertificate {
@@ -188,6 +191,9 @@ pub enum ConnectionEvent {
     /// The connection opened, and a certificate of its route is about to expire or was not
     /// offered: the notice to tell.
     CertificateNotes(Vec<crate::certificate_notice::CertificateNote>),
+    /// The session opened, and a hop of its route did not sign in with its chosen agent
+    /// key: the notice to tell.
+    ChosenKeyUnused(Vec<heimdall_ssh::ChosenKeyUnused>),
     /// The files copied on this side were not offered to the RDP server.
     RdpFilesRefused(CopyRefusal),
     /// The RDP server's clipboard holds files to save here, or no longer.
@@ -337,6 +343,7 @@ impl fmt::Debug for ConnectionEvent {
             Self::X11ServerNotFound => f.write_str("X11ServerNotFound"),
             // Names no path, no account and no gateway.
             Self::CertificateNotes(notes) => write!(f, "CertificateNotes({})", notes.len()),
+            Self::ChosenKeyUnused(unused) => write!(f, "ChosenKeyUnused({})", unused.len()),
             Self::RdpFilesRefused(refusal) => write!(f, "RdpFilesRefused({refusal:?})"),
             Self::RdpRemoteFiles(available) => write!(f, "RdpRemoteFiles({available})"),
             Self::RdpSaveProgress { saved, total } => {

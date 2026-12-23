@@ -28,9 +28,10 @@ use heimdall_core::import::openssh::{
 };
 use heimdall_core::import::putty;
 use heimdall_core::paths;
-use iced::widget::{Column, checkbox, column, container, row, text, tooltip};
-use iced::{Element, Length, Theme};
+use iced::widget::{self, Column, checkbox, column, container, row, text, tooltip};
+use iced::{Element, Length, Padding, Theme};
 
+use crate::ellipsis;
 use crate::file_dialog::{self, FileDialog};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -49,8 +50,32 @@ const ROWS_HEIGHT: f32 = 300.0;
 /// Tallest the diagnostics grow before they scroll.
 const DIAGNOSTICS_HEIGHT: f32 = 130.0;
 
-/// Widths of the columns: tick, alias, host, port, user, key, gateway chain, status.
-const COLUMNS: [f32; 8] = [50.0, 130.0, 160.0, 55.0, 100.0, 130.0, 250.0, 85.0];
+/// Height the preview takes besides its two lists: title, summary, hint, "import all",
+/// header, buttons and the gaps between them.
+const CHROME_HEIGHT: f32 = 170.0;
+
+/// Height the diagnostics add besides their list: their count and its gaps.
+const DIAGNOSTICS_HEADING_HEIGHT: f32 = 34.0;
+
+/// Width of the column of ticks.
+const TICK_WIDTH: f32 = 50.0;
+
+/// Shares of the room left by the ticks: alias, host, port, user, key, gateway chain and
+/// status, in the proportions of the C# columns' widths, but for a port a little wider, taken
+/// from the chain, so that "Puerto" is whole in the smallest window.
+const COLUMNS: [u16; 7] = [130, 160, 60, 100, 130, 245, 85];
+
+/// Room after a column's text, keeping it clear of the next one. The last column has none:
+/// nothing follows it.
+const COLUMN_GAP: f32 = 4.0;
+
+/// Room kept free at the right of a list for its scrollbar, which is drawn over it.
+const SCROLLBAR_ROOM: Padding = Padding {
+    top: 0.0,
+    right: styles::SCROLLBAR_WIDTH,
+    bottom: 0.0,
+    left: 0.0,
+};
 
 /// The file the user picks in the open dialog, once it closes; `None` when cancelled.
 pub type Pick = file_dialog::Pick<PathBuf>;
@@ -135,26 +160,37 @@ fn app(message: SessionsMessage) -> Message {
     Message::App(AppMessage::Sessions(message))
 }
 
-/// A cell of `width`, its text on one line and cut at its edge.
-fn cell<'a>(value: impl Into<String>, width: f32) -> Element<'a, Message> {
-    container(
-        text(value.into())
-            .size(font_size::BODY)
-            .wrapping(text::Wrapping::None),
-    )
-    .width(width)
-    .clip(true)
-    .into()
+/// `content` in the column `column` of [`COLUMNS`].
+fn cell<'a>(content: impl Into<Element<'a, Message>>, column: usize) -> Element<'a, Message> {
+    let gap = if column + 1 < COLUMNS.len() {
+        COLUMN_GAP
+    } else {
+        0.0
+    };
+    container(content)
+        .width(Length::FillPortion(COLUMNS[column]))
+        .padding(Padding {
+            right: gap,
+            ..Padding::ZERO
+        })
+        .into()
 }
 
-/// A [`cell`] whose whole text is its tooltip, so that a long name cannot hide its end.
-fn whole_cell<'a>(value: String, width: f32) -> Element<'a, Message> {
+/// A [`cell`] of one line, ended with an ellipsis where its column ends.
+fn line_cell<'a>(value: impl Into<String>, column: usize) -> Element<'a, Message> {
+    cell(ellipsis::text(value).size(font_size::BODY), column)
+}
+
+/// A [`line_cell`] whose whole text is its tooltip, so that a long name cannot hide its end.
+fn whole_cell<'a>(value: String, column: usize) -> Element<'a, Message> {
     if value.is_empty() {
-        return cell(value, width);
+        return line_cell(value, column);
     }
     styles::tip(
-        cell(value.clone(), width),
-        text(value).size(font_size::CAPTION),
+        line_cell(value.clone(), column),
+        text(value)
+            .size(font_size::CAPTION)
+            .wrapping(text::Wrapping::WordOrGlyph),
         tooltip::Position::FollowCursor,
     )
     .padding(styles::TOOLTIP_PADDING)
@@ -162,9 +198,49 @@ fn whole_cell<'a>(value: String, width: f32) -> Element<'a, Message> {
     .into()
 }
 
-/// The preview, as the C# `ImportSessionsPreviewDialog`.
+/// A [`cell`] whose text is shown whole, on as many lines as it needs.
+fn wrapped_cell<'a>(value: String, column: usize) -> Element<'a, Message> {
+    cell(
+        text(value)
+            .size(font_size::BODY)
+            .wrapping(text::Wrapping::WordOrGlyph),
+        column,
+    )
+}
+
+/// The list of servers, to find it in the window.
 #[must_use]
-pub fn preview(preview: &SessionsPreview) -> Element<'_, Message> {
+pub fn rows_id() -> widget::Id {
+    widget::Id::new("sessions-preview-rows")
+}
+
+/// The list of diagnostics, to find it in the window.
+#[must_use]
+pub fn diagnostics_id() -> widget::Id {
+    widget::Id::new("sessions-preview-diagnostics")
+}
+
+/// The heights of the list of servers and of the list of diagnostics, in a dialog layer
+/// `room` high: the most each takes, or, in a window too low for both, what is left shared
+/// in the same proportion, so that the buttons stay in the window.
+fn list_heights(room: f32, diagnostics: bool) -> (f32, f32) {
+    // A margin of a spacing above and below the card, then the card's own padding.
+    let left = room - 4.0 * spacing::LG - CHROME_HEIGHT;
+    let (left, most) = if diagnostics {
+        (
+            left - DIAGNOSTICS_HEADING_HEIGHT,
+            ROWS_HEIGHT + DIAGNOSTICS_HEIGHT,
+        )
+    } else {
+        (left, ROWS_HEIGHT)
+    };
+    let share = (left / most).clamp(0.0, 1.0);
+    (ROWS_HEIGHT * share, DIAGNOSTICS_HEIGHT * share)
+}
+
+/// The preview, as the C# `ImportSessionsPreviewDialog`, in a dialog layer `room` high.
+#[must_use]
+pub fn preview(preview: &SessionsPreview, room: f32) -> Element<'_, Message> {
     let (total, new, duplicate, invalid) = preview.counts();
     let summary = if invalid > 0 {
         fl!(
@@ -183,15 +259,16 @@ pub fn preview(preview: &SessionsPreview) -> Element<'_, Message> {
         )
     };
     let header = row![
-        cell("", COLUMNS[0]),
-        cell(fl!("ui-openssh-column-alias"), COLUMNS[1]),
-        cell(fl!("ui-openssh-column-host"), COLUMNS[2]),
-        cell(fl!("ui-openssh-column-port"), COLUMNS[3]),
-        cell(fl!("ui-openssh-column-user"), COLUMNS[4]),
-        cell(fl!("ui-openssh-column-key"), COLUMNS[5]),
-        cell(fl!("ui-openssh-column-chain"), COLUMNS[6]),
-        cell(fl!("ui-openssh-column-status"), COLUMNS[7]),
-    ];
+        container("").width(TICK_WIDTH),
+        line_cell(fl!("ui-openssh-column-alias"), 0),
+        line_cell(fl!("ui-openssh-column-host"), 1),
+        line_cell(fl!("ui-openssh-column-port"), 2),
+        line_cell(fl!("ui-openssh-column-user"), 3),
+        line_cell(fl!("ui-openssh-column-key"), 4),
+        line_cell(fl!("ui-openssh-column-chain"), 5),
+        line_cell(fl!("ui-openssh-column-status"), 6),
+    ]
+    .padding(SCROLLBAR_ROOM);
     let rows = Column::with_children(
         preview
             .rows
@@ -199,12 +276,21 @@ pub fn preview(preview: &SessionsPreview) -> Element<'_, Message> {
             .enumerate()
             .map(|(index, row)| server_row(index, row)),
     )
-    .spacing(2.0);
+    .spacing(2.0)
+    .width(Length::Fill)
+    .padding(SCROLLBAR_ROOM);
     let mut content = column![
         crate::dialog_parts::list_title(title(preview.source)),
         crate::dialog_parts::note(summary),
     ]
     .spacing(spacing::SM);
+    let said: Vec<Element<'_, Message>> = preview
+        .diagnostics
+        .iter()
+        .map(diagnostic_line)
+        .chain(preview.putty_diagnostics.iter().map(putty_line))
+        .collect();
+    let (rows_height, diagnostics_height) = list_heights(room, !said.is_empty());
     // The C# hint is about ProxyJump, which only an OpenSSH file has.
     if preview.source == SessionsSource::OpenSsh {
         content = content.push(text(fl!("ui-openssh-hint")).size(font_size::BODY));
@@ -217,22 +303,22 @@ pub fn preview(preview: &SessionsPreview) -> Element<'_, Message> {
                 .text_size(font_size::BODY)
                 .on_toggle(|on| app(SessionsMessage::ChooseAll(on))),
             header,
-            styles::scroll(rows)
-                .height(Length::Shrink)
-                .height(ROWS_HEIGHT),
+            styles::scroll(rows).id(rows_id()).height(rows_height),
         ]
         .spacing(spacing::SM),
     );
-    let said: Vec<Element<'_, Message>> = preview
-        .diagnostics
-        .iter()
-        .map(diagnostic_line)
-        .chain(preview.putty_diagnostics.iter().map(putty_line))
-        .collect();
     if !said.is_empty() {
         content = content
             .push(text(fl!("ui-openssh-diagnostics", count = said.len())).size(font_size::BODY))
-            .push(styles::scroll(Column::with_children(said)).height(DIAGNOSTICS_HEIGHT));
+            .push(
+                styles::scroll(
+                    Column::with_children(said)
+                        .width(Length::Fill)
+                        .padding(SCROLLBAR_ROOM),
+                )
+                .id(diagnostics_id())
+                .height(diagnostics_height),
+            );
     }
     content
         .push(crate::dialog_parts::buttons([
@@ -266,25 +352,23 @@ fn server_row(index: usize, row: &SessionsRow) -> Element<'_, Message> {
     } else {
         candidate.host_name.clone()
     };
+    // Why a row is not ticked is read whole; a chain can be long and is cut.
     let route = if candidate.route_lost {
-        fl!("ui-openssh-route-lost")
+        wrapped_cell(fl!("ui-openssh-route-lost"), 5)
     } else if candidate.route_hidden {
-        fl!("ui-openssh-route-hidden")
+        wrapped_cell(fl!("ui-openssh-route-hidden"), 5)
     } else {
-        chain(&row.assessment.gateways)
+        whole_cell(chain(&row.assessment.gateways), 5)
     };
     row![
-        container(tick).width(COLUMNS[0]),
-        cell(candidate.alias.clone(), COLUMNS[1]),
-        whole_cell(host, COLUMNS[2]),
-        cell(candidate.port.to_string(), COLUMNS[3]),
-        cell(candidate.user.clone().unwrap_or_default(), COLUMNS[4]),
-        cell(
-            candidate.identity_file.clone().unwrap_or_default(),
-            COLUMNS[5]
-        ),
-        whole_cell(route, COLUMNS[6]),
-        cell(status, COLUMNS[7]),
+        container(tick).width(TICK_WIDTH),
+        whole_cell(candidate.alias.clone(), 0),
+        whole_cell(host, 1),
+        line_cell(candidate.port.to_string(), 2),
+        whole_cell(candidate.user.clone().unwrap_or_default(), 3),
+        whole_cell(candidate.identity_file.clone().unwrap_or_default(), 4),
+        route,
+        line_cell(status, 6),
     ]
     .align_y(iced::Alignment::Center)
     .into()
@@ -384,6 +468,7 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
     };
     text(located)
         .size(font_size::BODY)
+        .wrapping(text::Wrapping::WordOrGlyph)
         .style(move |theme: &Theme| text::Style {
             color: warning.then(|| styles::error_text_color(theme)),
         })
@@ -413,6 +498,7 @@ fn putty_line(diagnostic: &putty::Diagnostic) -> Element<'_, Message> {
     let warning = diagnostic.level == putty::Level::Warning;
     text(said)
         .size(font_size::BODY)
+        .wrapping(text::Wrapping::WordOrGlyph)
         .style(move |theme: &Theme| text::Style {
             color: warning.then(|| styles::error_text_color(theme)),
         })

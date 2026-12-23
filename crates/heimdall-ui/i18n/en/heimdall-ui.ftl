@@ -331,6 +331,11 @@ ui-status-putty-key-file = The key file { $path } is missing or not named by an 
 ui-status-putty-host-key = PuTTY was not opened: { $reason }
 ui-status-putty-gateway = PuTTY was not opened, its SSH gateway not reached: { $reason }
 ui-status-putty-forward = PuTTY was not opened, no local port could be opened for its SSH gateway: { $reason }
+ui-status-putty-chosen-agent-key = PuTTY was not opened: this session uses one chosen agent key, and Heimdall cannot guarantee that PuTTY offers only that one. Open it in a tab, or clear the chosen key.
+ui-status-agent-key-refused = Signed in without the chosen SSH agent key: the server refused it, and another method was used.
+ui-status-agent-key-not-signed = Signed in without the chosen SSH agent key: the agent did not sign with it, and another method was used.
+ui-status-agent-key-not-accepted = Signed in without the chosen SSH agent key: this server does not accept keys, and another method was used.
+ui-status-agent-key-at-gateway = At the gateway { $name }: { $reason }
 ui-status-putty-not-found = PuTTY not found. Set the path in Settings or install PuTTY in a folder of PATH.
 ui-status-putty-not-started = PuTTY did not start: { $reason }
 ui-status-x11-server-not-found = No X11 server found. Install VcXsrv or Xming for X11 forwarding support.
@@ -522,9 +527,21 @@ ui-error-timeout = The server did not answer in time.
 ui-error-hostkey-changed = The server's key is not the one on record. Someone may be intercepting the connection. Recorded: { $recorded }. Presented: { $offered }. If the change is expected, forget this server: its new key is then asked about.
 ui-error-hostkey-algorithm = The server no longer offers the key type on record ({ $recorded }).
 ui-error-pinned-certificate-invalid = The certificate trusted for { $target } is no longer valid: connection refused. { $issue } Valid until: { $until }. Key: { $fingerprint }. If the server has a new certificate, forget this server: its certificate is then asked about.
-ui-error-host-certificate = The server presented a host certificate; certificates are not supported yet.
+ui-hostcert-reason = Host certificate not trusted: { $reason }.
+ui-hostcert-reason-not-presented = an authority is named for this server, but it presented a key and no certificate
+ui-hostcert-reason-unknown-authority = its certificate is not signed by an authority named for this server
+ui-hostcert-reason-not-host = its certificate is not a host certificate
+ui-hostcert-reason-critical-options = its certificate carries critical options
+ui-hostcert-reason-weak-signature = its certificate is signed with a weak or unknown algorithm
+ui-hostcert-reason-bad-signature = the signature of its certificate does not verify
+ui-hostcert-reason-not-yet-valid = its certificate is not valid yet
+ui-hostcert-reason-expired = its certificate has expired
+ui-hostcert-reason-no-principals = its certificate names no principal
+ui-hostcert-reason-principal-mismatch = its certificate does not name this server
+ui-hostcert-reason-key-not-offered = the key its certificate carries is of a type that was not offered
 ui-error-hostkey-revoked = The host key of { $target } is revoked: the connection was refused. Key: { $fingerprint }.
 ui-error-known-hosts = The known hosts file could not be used: { $detail }
+ui-error-trust-rules = The trust rules file could not be used: { $detail }. If a line is not valid, correct it. Moving the file away also removes every authority and every revoked key it holds.
 ui-error-key-unreadable = The key file { $path } could not be read.
 ui-error-key-unknown-format = The file { $path } is not a private key in a supported format.
 ui-error-key-needs-passphrase = The key { $path } is encrypted and no passphrase was given.
@@ -586,6 +603,11 @@ ui-dialog-import-title = Import finished
 ui-dialog-scan-added-title = Sessions added
 ui-dialog-import-counts = Added: { $added }. Updated: { $updated }. Unchanged: { $unchanged }.
 ui-dialog-import-actions = { $imported } imported, { $replaced } replaced, { $renamed } auto-renamed, { $skipped } skipped.
+ui-dialog-import-agent-key-unlimited =
+    { $count ->
+        [one] { $count } session is no longer limited to one agent key.
+       *[other] { $count } sessions are no longer limited to one agent key.
+    }
 ui-dialog-import-gateways = SSH gateways: { $created } created, { $merged } merged, { $orphans ->
     [one] { $orphans } orphan reference
    *[other] { $orphans } orphan references
@@ -902,6 +924,8 @@ ui-tree-copy-username = Copy username
 ui-tree-copy-address = Copy address
 ui-tree-copy-ssh-command = Copy SSH command
 ui-tree-delete = Delete
+ui-tree-menu-move-up = Move up
+ui-tree-menu-move-down = Move down
 ui-tree-add-session = Add Session
 ui-tree-add-tool = Add Tool
 ui-tree-tool-open = Open in tab
@@ -1106,12 +1130,12 @@ ui-hostkeys-column-notes = Notes
 ui-hostkeys-status-new = New
 ui-hostkeys-status-existing = Already trusted
 ui-hostkeys-status-conflict = Conflict
+ui-hostkeys-status-revoked = Revoked
 ui-hostkeys-note-existing = Same fingerprint already trusted
 ui-hostkeys-note-conflict-store = Conflict with the fingerprint already trusted
 ui-hostkeys-note-conflict-file = Multiple different fingerprints for this host in the source file
+ui-hostkeys-note-revoked = This key is revoked: not imported
 ui-hostkeys-diag-hashed = Hashed known_hosts entry is not supported (line { $line }).
-ui-hostkeys-diag-cert-authority = @cert-authority marker is not supported (line { $line }).
-ui-hostkeys-diag-revoked = @revoked marker is not supported (line { $line }).
 ui-hostkeys-diag-pattern = Unsupported host pattern on line { $line }: { $value }
 ui-hostkeys-diag-key-type = Unsupported key type on line { $line }: { $value }
 ui-hostkeys-diag-malformed = Malformed line { $line }: { $value }
@@ -1129,6 +1153,62 @@ ui-hostkeys-done = { $imported } imported, { $existing } skipped (already truste
 ui-hostkeys-empty = No usable entries were found in the selected known_hosts file.
 ui-hostkeys-unreadable = The file could not be read: { $detail }
 ui-hostkeys-too-large = The file is too large to import ({ $size } bytes).
+ui-hostkeys-undecodable = its byte order mark does not match its content
+ui-hostkeys-choose-all = Import all new keys
+ui-hostkeys-rules-title = Trust rules in the file
+ui-hostkeys-rules-intro = A certificate authority is a key that vouches for servers: Heimdall accepts the servers it signed without asking you. None is ticked. Revoked keys are ticked: Heimdall refuses them.
+ui-hostkeys-rules-too-many = This file has more than { $max } trust rules: none of them is offered.
+ui-hostkeys-rules-unread-revoked = { $count ->
+    [one] { $count } @revoked line of this file could not be read: what it revokes is not refused.
+   *[other] { $count } @revoked lines of this file could not be read: what they revoke is not refused.
+}
+ui-hostkeys-rules-unread-authorities = { $count ->
+    [one] { $count } @cert-authority line of this file could not be read and is not offered.
+   *[other] { $count } @cert-authority lines of this file could not be read and are not offered.
+}
+ui-hostkeys-rules-more-revoked = { $count ->
+    [one] and { $count } more revoked key, imported too
+   *[other] and { $count } more revoked keys, imported too
+}
+ui-hostkeys-rules-existing = { $count ->
+    [one] { $count } revoked key is already in your rules.
+   *[other] { $count } revoked keys are already in your rules.
+}
+ui-hostkeys-rule-existing = Already in your rules
+ui-hostkeys-rule-revoked = Revoked: cannot be trusted
+ui-hostkeys-rule-key-type = Key type { $kind } is not supported: it would never be used
+ui-hostkeys-rule-small-key = This RSA key is under 1024 bits: it would never be used
+ui-hostkeys-rule-warning = If you tick this, Heimdall accepts any server named here that this key signed, even if the server's own key changed. Compare the fingerprint with the one your administrator gave you. Servers named: { $servers }.
+ui-hostkeys-rule-broad = This covers every server you connect to. Whoever holds this key can pose as any of them.
+ui-hostkeys-import-and-trust = { $count ->
+    [one] Import and trust { $count } authority
+   *[other] Import and trust { $count } authorities
+}
+ui-hostkeys-done-rules = Trust rules added: certificate authorities { $authorities }, revoked keys { $revocations }.
+ui-hostkeys-summary-revoked = { $count ->
+    [one] { $count } revoked: not imported
+   *[other] { $count } revoked: not imported
+}
+ui-hostkeys-rules-more-unusable = { $count ->
+    [one] and { $count } more revoked key that would never be used
+   *[other] and { $count } more revoked keys that would never be used
+}
+ui-hostkeys-done-revoked = { $count ->
+    [one] { $count } key skipped (revoked)
+   *[other] { $count } keys skipped (revoked)
+}
+ui-hostkeys-done-unwritten = { $count ->
+    [one] { $count } ticked entry was not written: revoked, recorded or contradicted since the preview.
+   *[other] { $count } ticked entries were not written: revoked, recorded or contradicted since the preview.
+}
+ui-hostkeys-rules-failed = Nothing was imported: the trust rules file cannot be used. { $detail }. If a line is not valid, correct it. Moving the file away also removes every authority and every revoked key it holds.
+ui-hostkeys-keys-not-recorded = The keys were not recorded. The file could not be read: { $detail }
+ui-hostkeys-keys-not-recorded-rules = The keys were not recorded: the trust rules file cannot be used. { $detail }
+ui-hostkeys-keys-not-saved = The keys were not recorded: { $detail }
+ui-hostkeys-keys-partly-recorded = { $count ->
+    [one] { $count } key was recorded before the failure, the others were not: { $detail }
+   *[other] { $count } keys were recorded before the failure, the others were not: { $detail }
+}
 ui-trusted-host-keys-import = Import known_hosts
 ui-tree-add-tooltip = Add session
 ui-tree-more-tooltip = More actions
@@ -1598,6 +1678,7 @@ ui-session-reconnecting-cancel = Cancel
 ui-folder-connect-all = Connect all ({ $count })
 ui-folder-new = New folder
 ui-folder-sort = Sort A to Z
+ui-folder-sort-top-level = Sort top-level folders A to Z
 ui-folder-rename = Rename
 ui-folder-move-to = Move to
 ui-folder-move-top = Top level
@@ -2007,6 +2088,34 @@ ui-trusted-vnc-certificates-hint = Certificates you accepted for a VNC server en
 ui-trusted-vnc-certificates-empty-title = No trusted VNC certificates
 ui-trusted-vnc-certificates-empty-body = Certificates you accept when connecting to a VNC server over TLS are listed here, and can be revoked from here.
 ui-trusted-keys-unreadable = The trusted keys could not all be read: { $detail }
+ui-trust-rules-title = Certificate authorities and revoked keys
+ui-trust-rules-hint = An authority vouches for servers, so you are not asked about each one. A revoked key is refused for the servers named.
+ui-trust-rules-authority = Certificate authority for { $servers }
+ui-trust-rules-revoked = Revoked key for { $servers }
+ui-trust-rules-every-server = every server (*)
+ui-trust-rules-hidden-server = one server, its name is hidden in the file
+ui-trust-rules-authority-also-revoked = Its key is also revoked: it is not trusted for the servers that revocation names.
+ui-trust-rules-more = { $count ->
+    [one] { $count } more revoked key
+   *[other] { $count } more revoked keys
+}
+ui-trust-rules-empty-title = No authority is trusted and no key is revoked
+ui-trust-rules-empty-body = Most people need none: if your company signs its servers' keys, import the known_hosts file it gave you, the one with a line starting with @cert-authority.
+ui-trust-rules-authorities-not-imported = { $count ->
+    [one] ~/.ssh/known_hosts names { $count } certificate authority that was not imported. To review it, use "Import known_hosts" and pick that file.
+   *[other] ~/.ssh/known_hosts names { $count } certificate authorities that were not imported. To review them, use "Import known_hosts" and pick that file.
+}
+ui-dialog-remove-authority-title = Stop trusting this authority?
+ui-dialog-remove-revocation-title = Stop refusing this key?
+ui-dialog-remove-authority-body = Heimdall will check each server's own key again, and ask you about those it does not know. Open sessions stay open.
+ui-dialog-remove-authority-servers = It vouches for these servers:
+ui-dialog-remove-authority-still = Another rule still trusts this authority for { $servers }.
+ui-dialog-remove-revocation-body = A server using this key can be trusted again, without a question if its key is still in your list.
+ui-dialog-remove-revocation-servers = It was marked as unsafe for these servers:
+ui-dialog-remove-rule-every-server = This rule covers every server.
+ui-dialog-remove-fingerprint = Fingerprint: { $fingerprint }
+ui-dialog-remove-revocation-authority = The certificate authority with the same key will be trusted again.
+ui-dialog-remove-revocation-returns = If the line is still in ~/.ssh/known_hosts, this rule comes back at the next start: delete it there too.
 ui-dialog-forget-host-key-title = Remove trusted host key
 ui-dialog-forget-host-key-body = Remove the trusted host key for { $server }?
 ui-dialog-forget-host-key-fingerprint = Fingerprint: { $fingerprint }
@@ -2134,6 +2243,8 @@ ui-error-too-many-auth-agent = { $count ->
    *[other] Too many authentication failures: { $count } SSH agent keys were offered and refused, each counting against the server's limit (MaxAuthTries). Give the session its own key file, or raise MaxAuthTries on the server.
 }
 ui-error-too-many-auth-at-gateway = At a gateway on the way: { $reason }
+ui-error-agent-key-not-loaded = The SSH agent key { $fingerprint } is not loaded in any agent. This session uses only that key, so no other agent key was tried. Load it in the agent, or choose another key in the settings of the session or gateway, then connect again.
+ui-error-agent-key-not-loaded-at-gateway = At a gateway on the way: { $reason }
 
 ## "Test address" in the profile form, as the C# dialog says it.
 ui-address-test-button = Test address
@@ -2473,6 +2584,16 @@ ui-status-known-hosts-export-skipped = { $count ->
    *[other] { $count } entries skipped (no public key captured - reconnect to enable export).
 }
 ui-status-known-hosts-export-failed = known_hosts export failed: { $detail }
+ui-startup-reading-known-hosts = Still reading ~/.ssh/known_hosts. SSH connections start when it is done.
+ui-status-revocations-lines = { $count ->
+        [one] { $count } @revoked line of { $path } could not be read and is not applied: line { $lines }.
+       *[other] { $count } @revoked lines of { $path } could not be read and are not applied, among them lines { $lines }.
+    }
+ui-status-revocations-source-unreadable = { $path } exists but cannot be read, so its revocations apply only as they were last read, if they ever were.
+ui-status-revocations-home-unknown = The home folder is not known, so ~/.ssh/known_hosts was not read at this start: a new revocation in it is not applied.
+ui-status-revocations-not-saved = The revocations of your OpenSSH known_hosts are enforced for this session, but could not be saved: { $detail }
+ui-status-revocations-not-merged = The revocations of your OpenSSH known_hosts could not be applied, so they may not be enforced in this session: { $detail }
+ui-status-revocations-policy-unusable = The trust rules file cannot be used, so no SSH connection is made until it is fixed: { $detail }. If a line is not valid, correct it. Moving the file away also removes every authority and every revoked key it holds.
 ui-status-known-hosts-export-no-home = known_hosts export failed: the home folder is not known.
 ui-tree-favorite-add = Add to favorites
 ui-tree-favorite-remove = Remove from favorites
@@ -2561,6 +2682,10 @@ ui-settings-show-properties-panel = Show properties panel
 ui-settings-show-properties-panel-hint = Docks a panel with the selected session's details under the tree. Also in the tree filter menu and on Ctrl+Shift+B.
 ui-settings-show-gateway-badge = Show gateway badge
 ui-settings-show-gateway-badge-hint = Shows on each session row the gateway it goes through. Also in the tree filter menu.
+ui-settings-compact-session-tree = Compact session tree
+ui-settings-compact-session-tree-hint = Tighter rows in the session tree, so more sessions fit on screen. Off by default.
+ui-settings-click-shows-open-tab = A click on an open session shows its tab
+ui-settings-click-shows-open-tab-hint = A single click on a session that already has a tab open brings that tab to the front. Double click and Enter still open a new tab. Off by default.
 ui-settings-prevent-sleep = Prevent system sleep during active sessions
 ui-settings-prevent-sleep-hint = Keeps Windows from sleeping while a session is connected; the screen may still turn off or lock.
 ui-settings-max-sessions = Warn above this many open sessions
@@ -4223,6 +4348,8 @@ ui-tree-undo = Undo
 ui-status-reordered-one = Moved { $name } within { $folder }
 ui-status-reordered = Moved { $count } sessions within { $folder }
 ui-status-folder-sorted = Sorted { $folder } from A to Z
+ui-status-top-level-sorted = Top-level folders sorted from A to Z
+ui-status-top-level-sort-failed = Could not sort the top-level folders.
 ui-status-undo-conflict = Cannot undo: the affected sessions or folders have changed since this action.
 ui-tree-no-folder-zone = Drop here to take it out of its folder
 ui-tree-no-folder-zone-tooltip = Drop a session or a folder here to take it out of its folder.
@@ -6431,6 +6558,8 @@ ui-tree-copy-username-disabled = This session has no saved username.
 ui-tree-folder-count-filtered = { $shown }/{ $total }
 ## The keys said at the right of a menu's entries, as the C# InputGestureText.
 ui-menu-keys-rename = F2
+ui-menu-keys-move-up = Alt+Up
+ui-menu-keys-move-down = Alt+Down
 ui-menu-keys-edit = Ctrl+E
 ui-menu-keys-delete = Del
 ui-menu-keys-fullscreen = F11
@@ -6572,6 +6701,46 @@ ui-tab-folder-named = { $name } ({ $path })
 ui-tab-folder-chip-open = Tabs of folder { $folder }, expanded
 ui-tab-folder-chip-folded = Tabs of folder { $folder }, collapsed
 ui-tab-folder-chip-lone = Tabs of folder { $folder }, expanded; they are the only tabs open, so they cannot be folded away
+ui-tab-menu-groups-own-row = Show folders on their own row
+ui-tab-group-tools = Tools
+ui-tab-menu-collapse-tools = Collapse the tool tabs
+ui-tab-menu-expand-tools = Expand the tool tabs
+ui-tab-menu-close-tools = Close the tool tabs
+ui-tab-tools-chip-open = Tool tabs, expanded
+ui-tab-tools-chip-folded = Tool tabs, collapsed
+ui-tab-tools-chip-lone = Tool tabs, expanded; they are the only tabs open, so they cannot be folded away
+ui-tab-group-header-shown = { $count ->
+    [one] Folder { $folder }, { $count } tab, shown
+   *[other] Folder { $folder }, { $count } tabs, shown
+}
+ui-tab-group-header-hidden = { $count ->
+    [one] Folder { $folder }, { $count } tab, hidden; select to show it
+   *[other] Folder { $folder }, { $count } tabs, hidden; select to show them
+}
+ui-tab-group-header-hidden-failed = { $count ->
+    [one] Folder { $folder }, { $count } tab, hidden; it failed, select to show it
+   *[other] Folder { $folder }, { $count } tabs, hidden; at least one tab failed, select to show them
+}
+ui-tab-group-header-hidden-disconnected = { $count ->
+    [one] Folder { $folder }, { $count } tab, hidden; it is disconnected, select to show it
+   *[other] Folder { $folder }, { $count } tabs, hidden; at least one tab is disconnected, select to show them
+}
+ui-tab-tools-header-shown = { $count ->
+    [one] Tool tabs, { $count } tab, shown
+   *[other] Tool tabs, { $count } tabs, shown
+}
+ui-tab-tools-header-hidden = { $count ->
+    [one] Tool tabs, { $count } tab, hidden; select to show it
+   *[other] Tool tabs, { $count } tabs, hidden; select to show them
+}
+ui-tab-tools-header-hidden-failed = { $count ->
+    [one] Tool tabs, { $count } tab, hidden; it failed, select to show it
+   *[other] Tool tabs, { $count } tabs, hidden; at least one tab failed, select to show them
+}
+ui-tab-tools-header-hidden-disconnected = { $count ->
+    [one] Tool tabs, { $count } tab, hidden; it is disconnected, select to show it
+   *[other] Tool tabs, { $count } tabs, hidden; at least one tab is disconnected, select to show them
+}
 ui-tab-list-tooltip = All open tabs
 ui-tab-list-entry = { $name } - { $state }
 
@@ -7001,3 +7170,14 @@ ui-ssh-certificate-file-too-large = The certificate file is too large to be a ce
 ui-ssh-certificate-file-not-a-certificate = The file is not an OpenSSH user certificate.
 ui-ssh-certificate-file-key-mismatch = The certificate is for another key than the key file.
 ui-error-auth-with-certificates = { $refused } { $certificates }
+
+ui-agent-key-label = Agent key
+ui-gateway-field-agent-key = SSH Agent Key
+ui-agent-key-any = Any key (default)
+ui-agent-key-item = { $fingerprint } - { $kind } - { $comment }
+ui-agent-key-item-short = { $fingerprint } - { $kind }
+ui-agent-key-no-comment = (no comment)
+ui-agent-key-not-loaded = Not loaded now
+ui-agent-key-refresh = Refresh
+ui-agent-key-hint = This is the only agent key offered to the server. If it is not loaded in the agent, the connection is refused.
+ui-agent-key-forwarding-warning = Agent forwarding is on: the remote host can still use every key of the agent, not only the chosen one.

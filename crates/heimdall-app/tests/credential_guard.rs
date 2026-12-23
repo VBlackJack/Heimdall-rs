@@ -410,6 +410,7 @@ fn trusted_key_after(dir: &Path, status: Option<Status>) -> (App, Vec<Effect>) {
             port: 22,
             fingerprint: "SHA256:x".to_owned(),
             key: std::sync::Arc::new(key),
+            certificate: None,
         }),
     });
     assert!(checks(&app.update(Message::Settings(

@@ -300,7 +300,8 @@ pub fn view<'a>(ok: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
 /// secondary text, as the C#'s.
 pub fn hint<'a>(size: f32) -> Element<'a, Message> {
     button(
-        text(fl!("ui-shortcuts-hint"))
+        // Ends with "..." rather than wrap, where the status bar leaves it little room.
+        crate::ellipsis::text(fl!("ui-shortcuts-hint"))
             .size(size)
             .style(text::secondary),
     )

@@ -125,8 +125,65 @@ impl App {
         passwords
     }
 
+    /// The SSH agent keys the hops of one connection are limited to, and no others: the key
+    /// of `own` (when it is an SSH profile) and the key of each gateway on the route that ends
+    /// at `gateway`. A hop with no chosen key has no entry.
+    fn agent_keys_for(
+        &self,
+        own: Option<&SshProfile>,
+        gateway: Option<&ProfileId>,
+    ) -> HashMap<ProfileId, String> {
+        let mut keys = HashMap::new();
+        let mut give = |id: &ProfileId| {
+            if let Some(key) = self.store.agent_key(id) {
+                keys.insert(id.clone(), key.to_owned());
+            }
+        };
+        if let Some(profile) = own {
+            give(&profile.id);
+        }
+        if gateway.is_some() {
+            // A route that cannot be followed gets no connection at all, so none is needed.
+            for hop in self.store.route(gateway).unwrap_or_default() {
+                give(&hop.id);
+            }
+        }
+        keys
+    }
+
+    /// Whether `id` is a saved SSH profile.
+    fn saved_ssh(&self, id: &ProfileId) -> bool {
+        self.store
+            .ssh_profiles()
+            .iter()
+            .any(|profile| profile.id == *id)
+    }
+
+    /// Keeps the agent key the saved SSH profile `id` is limited to as it connects, a key
+    /// cleared forgotten. Nothing changes for a session saved no more.
+    pub(super) fn keep_agent_key(&mut self, id: &ProfileId) {
+        if !self.saved_ssh(id) {
+            return;
+        }
+        match self.store.agent_key(id).map(str::to_owned) {
+            Some(key) => self.kept_agent_keys.insert(id.clone(), key),
+            None => self.kept_agent_keys.remove(id),
+        };
+    }
+
+    /// Limits `options` to the key kept for `id` when its profile is not saved: the tab of a
+    /// deleted session is not freed of its limit. A saved profile's choice is followed.
+    pub(super) fn give_kept_agent_key(&self, options: &mut ConnectOptions, id: &ProfileId) {
+        if !self.saved_ssh(id)
+            && let Some(key) = self.kept_agent_keys.get(id)
+        {
+            options.agent_keys.insert(id.clone(), key.clone());
+        }
+    }
+
     /// The options of a connection of `own` (when it is an SSH profile) through `gateway`:
-    /// [`App::ssh_options`] and the proxy passwords of that route alone.
+    /// [`App::ssh_options`], the proxy passwords of that route alone and the agent keys its
+    /// hops are limited to.
     pub(super) fn ssh_options_for(
         &self,
         own: Option<&SshProfile>,
@@ -134,6 +191,7 @@ impl App {
     ) -> ConnectOptions {
         let mut options = self.ssh_options();
         options.proxy_passwords = self.proxy_passwords_for(own, gateway);
+        options.agent_keys = self.agent_keys_for(own, gateway);
         options
     }
 
