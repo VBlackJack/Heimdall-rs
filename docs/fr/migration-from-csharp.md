@@ -164,6 +164,6 @@ Toute version accepte `--data-dir <chemin complet>` : Heimdall-rs garde alors sa
 configuration et ses données sous ce dossier, et tourne à côté de votre propre instance sans
 jamais toucher à ses profils ni à ses identifiants. Sans mot de passe maître, les mots de passe
 qu'il enregistre ne sont pas dans le dossier mais dans le magasin d'identifiants du système,
-sous un nom à part (`Heimdall-rs-data-...`) : supprimez-les là quand vous supprimez le dossier.
+dans des entrées dont le nom contient `Heimdall-rs-data-` : supprimez-les là quand vous supprimez le dossier.
 Servez-vous-en pour essayer d'abord l'import sur une copie de vos données. Voir
 [`--data-dir` dans une version normale](test-data-folder.md#--data-dir-dans-une-version-normale).

@@ -154,7 +154,7 @@ leaves them as they were in the C#: check them before you connect.
 Any build takes `--data-dir <full path>`: Heimdall-rs then keeps its configuration and data
 under that folder, and runs beside your own instance without ever touching its profiles or
 credentials. Without a master password, the passwords it saves are not in the folder but in
-the system's credential store, under a name of their own (`Heimdall-rs-data-...`): remove
+the system's credential store, in entries whose name contains `Heimdall-rs-data-`: remove
 them there when you delete the folder. Use it to try the import on a copy of your data
 first. See
 [`--data-dir` in a normal build](test-data-folder.md#--data-dir-in-a-normal-build).
