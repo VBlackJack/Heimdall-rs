@@ -352,7 +352,11 @@ async fn a_password_that_a_locked_vault_keeps_is_said_in_the_summary() {
     };
     let result = heimdall_app::open_vault(path, password, job).await;
     app.update(Message::VaultOpened(ticket, result));
-    app.update(Message::LockVault);
+    // The vault closed without the lock screen, which takes every dialog: started again, the
+    // start's unlock left aside.
+    drop(app);
+    let mut app = self::app(dir.path());
+    app.dialog = None;
 
     let moved = "[Bookmarks]\nSubRep=Lab\nweb= #109#0%other.lab%22%root\n\
                  dc= #91#4%dc.lab%3389%admin\n";

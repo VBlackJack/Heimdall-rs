@@ -19,14 +19,18 @@
 //! which the C# keeps out of sight in its settings file, and the VNC ones, which the C# never
 //! asks about, listed and forgotten the same way.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use heimdall_core::profile::display_address;
 use heimdall_rdp::{KnownRdpHost, KnownRdpHosts};
-use heimdall_ssh::{KnownHostEntry, KnownHosts, KnownHostsError};
+use heimdall_ssh::{
+    HostPolicy, KnownHostEntry, KnownHosts, KnownHostsError, PolicyEntry, RuleKind,
+};
 
 use super::{App, Dialog, Effect, Notice};
+use crate::known_hosts_sync::MergeReport;
 
 /// The format of the C# "Trusted since", "First seen" and "Last seen" columns: the day and
 /// the minute, as its general format, in an order every language reads.
@@ -102,9 +106,25 @@ pub struct TrustedKeys {
     pub vnc: Vec<KnownRdpHost>,
     /// Why a file could not be read, when one could not: its list is then empty.
     pub unreadable: Option<String>,
+    /// The certification authorities and revoked keys of the trust rules, each once, in the
+    /// order of their file.
+    pub rules: Vec<PolicyEntry>,
+    /// Why the trust rules cannot be used, when they cannot: every SSH connection is then
+    /// refused. It names the file.
+    pub rules_unusable: Option<String>,
 }
 
 impl TrustedKeys {
+    /// Whether a revocation names the key of the authority `rule`: it is then not trusted
+    /// for the servers that revocation names.
+    #[must_use]
+    pub fn is_revoked_authority(&self, rule: &PolicyEntry) -> bool {
+        rule.kind == RuleKind::CertAuthority
+            && self.rules.iter().any(|other| {
+                other.kind == RuleKind::Revoked && other.fingerprint == rule.fingerprint
+            })
+    }
+
     /// How many keys are trusted for the server of `key`, `key` among them, in its list.
     #[must_use]
     pub fn keys_of_server(&self, key: &TrustedKey) -> usize {
@@ -133,6 +153,10 @@ pub enum TrustedKeysMessage {
     Refresh,
     /// Copy the whole fingerprint of a key.
     CopyFingerprint(TrustedKey),
+    /// Copy the whole fingerprint of the key of a trust rule.
+    CopyRuleFingerprint(PolicyEntry),
+    /// Ask whether to remove a certification authority or a revocation.
+    RequestRemoveRule(PolicyEntry),
     /// Show all that is known of an SSH host key, as the C# "Details" dialog.
     ShowDetails(KnownHostEntry),
     /// Ask whether to forget a key.
@@ -186,6 +210,16 @@ impl App {
                 self.tell(Notice::FingerprintCopied(key.address()));
                 vec![Effect::WriteClipboard(key.fingerprint())]
             }
+            TrustedKeysMessage::CopyRuleFingerprint(rule) => {
+                self.tell(Notice::FingerprintCopied(crate::text::ascii_text(
+                    &rule.patterns,
+                )));
+                vec![Effect::WriteClipboard(rule.fingerprint.clone())]
+            }
+            TrustedKeysMessage::RequestRemoveRule(rule) => {
+                self.request_remove_rule(rule);
+                Vec::new()
+            }
             TrustedKeysMessage::ShowDetails(entry) => {
                 self.dialog = Some(Dialog::TrustedHostKeyDetails(Box::new(entry.clone())));
                 Vec::new()
@@ -212,6 +246,87 @@ impl App {
                 Vec::new()
             }
         }
+    }
+
+    /// Asks before removing `rule`; while the startup merge runs, only says that the file is
+    /// still being read.
+    fn request_remove_rule(&mut self, rule: &PolicyEntry) {
+        if self.connections_wait_for_startup() {
+            self.tell(Notice::StartupStillReading);
+            return;
+        }
+        let authority_returns = rule.kind == RuleKind::Revoked
+            && self.trusted_keys.rules.iter().any(|other| {
+                other.kind == RuleKind::CertAuthority && other.fingerprint == rule.fingerprint
+            });
+        let still_trusted = self
+            .trusted_keys
+            .rules
+            .iter()
+            .filter(|other| {
+                rule.kind == RuleKind::CertAuthority
+                    && other.kind == RuleKind::CertAuthority
+                    && other.fingerprint == rule.fingerprint
+                    && other.patterns != rule.patterns
+            })
+            .map(|other| other.patterns.clone())
+            .collect();
+        self.dialog = Some(Dialog::RemoveTrustRule {
+            rule: rule.clone(),
+            authority_returns,
+            still_trusted,
+        });
+    }
+
+    /// Removes `rule` from the trust rules and from those held, as confirmed. When the file
+    /// cannot be written, the rule stays in force.
+    pub(super) fn remove_trust_rule(&mut self, rule: &PolicyEntry) {
+        if self.connections_wait_for_startup() {
+            self.tell(Notice::StartupStillReading);
+            return;
+        }
+        let removed = HostPolicy::beside(&self.config.known_hosts).remove(
+            rule.kind,
+            &rule.patterns,
+            &rule.fingerprint,
+        );
+        self.read_trusted_keys();
+        if let Err(error) = removed {
+            self.dialog = Some(Dialog::StoreError {
+                detail: error.to_string(),
+            });
+        }
+    }
+
+    /// What the startup merge of the user's revocations reported, kept until the next start.
+    #[must_use]
+    pub fn startup_report(&self) -> Option<&MergeReport> {
+        self.merge_report.as_deref()
+    }
+
+    /// How many authorities the user's `known_hosts` named at startup that the trust rules
+    /// still do not hold.
+    #[must_use]
+    pub fn unimported_authorities(&self) -> usize {
+        let Some(report) = &self.merge_report else {
+            return 0;
+        };
+        let held = |patterns: &str, fingerprint: &str| {
+            self.trusted_keys.rules.iter().any(|rule| {
+                rule.kind == RuleKind::CertAuthority
+                    && rule.patterns == patterns
+                    && rule.fingerprint == fingerprint
+            })
+        };
+        report
+            .authorities
+            .iter()
+            .filter(|named| {
+                named
+                    .as_ref()
+                    .is_none_or(|(patterns, fingerprint)| !held(patterns, fingerprint))
+            })
+            .count()
     }
 
     /// The import of the user's OpenSSH `known_hosts` at startup, as the C#
@@ -271,6 +386,13 @@ impl App {
         }
         let Some(source) = source else {
             log::warn!("known_hosts revocations not merged: the home folder is unknown");
+            // Said in words of its own: whether the file exists is not known.
+            let report = MergeReport {
+                home_unknown: true,
+                ..MergeReport::default()
+            };
+            self.merge_report = Some(Box::new(report.clone()));
+            self.tell(Notice::Revocations(Box::new(report)));
             return Vec::new();
         };
         let (gate, release) = heimdall_ssh::StartupGate::closed();
@@ -306,7 +428,7 @@ impl App {
         self.tell(notice);
     }
 
-    /// Reads the four files of trusted keys.
+    /// Reads the four files of trusted keys, and the trust rules.
     pub(super) fn read_trusted_keys(&mut self) {
         let mut unreadable = Vec::new();
         let ssh = KnownHosts::new(&self.config.known_hosts)
@@ -318,7 +440,24 @@ impl App {
         let rdp = read_certificates(&self.known_rdp_hosts(), &mut unreadable);
         let ftps = read_certificates(&self.known_ftps_hosts(), &mut unreadable);
         let vnc = read_certificates(&self.known_vnc_hosts(), &mut unreadable);
+        let mut rules: Vec<PolicyEntry> = Vec::new();
+        let mut rules_unusable = None;
+        match HostPolicy::beside(&self.config.known_hosts).read() {
+            Ok(snapshot) => {
+                let mut seen = HashSet::new();
+                rules = snapshot
+                    .entries()
+                    .into_iter()
+                    .filter(|rule| {
+                        seen.insert((rule.kind, rule.patterns.clone(), rule.fingerprint.clone()))
+                    })
+                    .collect();
+            }
+            Err(error) => rules_unusable = Some(error.to_string()),
+        }
         self.trusted_keys = TrustedKeys {
+            rules,
+            rules_unusable,
             ssh,
             rdp,
             ftps,

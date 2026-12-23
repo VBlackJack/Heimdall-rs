@@ -357,6 +357,7 @@ impl App {
                     lockout.reset();
                 }
                 self.dialog = None;
+                self.vault.end_lock();
                 if mode == VaultMode::Unlock {
                     let _ = self.settings.save(&self.settings_file);
                     log::info!("Vault unlock gate satisfied.");

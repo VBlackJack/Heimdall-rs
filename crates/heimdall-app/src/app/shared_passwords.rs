@@ -710,7 +710,7 @@ impl App {
     /// The name of every entry the remembered shared passwords occupy in the system's store,
     /// for moving them into a vault being created; the system's store cannot be listed. Read
     /// from the system's store itself: the vault file already exists by then, still closed.
-    pub(super) fn shared_password_entries(&self) -> Vec<String> {
+    pub(super) fn shared_password_entries(&self) -> Result<Vec<String>, String> {
         system_entry_names(&self.vault)
     }
 
@@ -825,32 +825,47 @@ impl App {
     }
 }
 
-/// Whether `name` is an entry of the remembered shared passwords: one password, an index or
-/// the list of sources.
+/// Whether the entry `name` of the system's store lists remembered passwords: the list of
+/// sources, or a source's index.
+pub(super) fn is_shared_password_listing(name: &str) -> bool {
+    name == SOURCES_ENTRY || name.starts_with(&keys::index_entry(""))
+}
+
+/// Whether the entry `name` of the system's store belongs to the remembered passwords.
 pub(super) fn is_shared_password_entry(name: &str) -> bool {
     name == SOURCES_ENTRY || keys::is_entry_or_index(name)
 }
 
 /// The name of every entry the remembered shared passwords occupy in the system's store, as
 /// far as its own list of sources and indexes tell; read from the system's store itself,
-/// whether or not a vault exists.
-pub(super) fn system_entry_names(vault: &VaultState) -> Vec<String> {
-    let read = |name: &str| vault.read_system(name);
-    let sources = read(SOURCES_ENTRY)
-        .and_then(|bytes| decode_sources(&bytes))
-        .unwrap_or_default();
+/// whether or not a vault exists. A list that does not decode is logged and names nothing; a
+/// store that cannot be read is an error.
+pub(super) fn system_entry_names(vault: &VaultState) -> Result<Vec<String>, String> {
+    let unreadable = || log::warn!("a list of remembered passwords could not be understood");
+    let Some(bytes) = vault.read_system(SOURCES_ENTRY)? else {
+        return Ok(Vec::new());
+    };
+    let Some(sources) = decode_sources(&bytes) else {
+        unreadable();
+        return Ok(Vec::new());
+    };
     if sources.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut names = vec![SOURCES_ENTRY.to_owned()];
     for source in &sources {
         names.push(keys::index_entry(source));
-        let index = read(&keys::index_entry(source))
-            .and_then(|bytes| decode_index(&bytes))
-            .unwrap_or_default();
-        names.extend(index.iter().map(|digest| keys::entry_name(source, digest)));
+        let Some(bytes) = vault.read_system(&keys::index_entry(source))? else {
+            continue;
+        };
+        match decode_index(&bytes) {
+            Some(index) => {
+                names.extend(index.iter().map(|digest| keys::entry_name(source, digest)));
+            }
+            None => unreadable(),
+        }
     }
-    names
+    Ok(names)
 }
 
 #[cfg(test)]

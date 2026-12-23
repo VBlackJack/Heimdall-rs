@@ -2437,7 +2437,10 @@ impl Shell {
     /// The title of the window `window`, as [`Self::window_title`] says it before a test
     /// data folder.
     fn own_window_title(&self, window: window::Id) -> String {
-        if let Some(tab) = self.floating_tab_of(window) {
+        // Behind the lock screen, no session is named.
+        if !self.gated()
+            && let Some(tab) = self.floating_tab_of(window)
+        {
             return fl!("ui-window-title-detached", tab = tab.display_title());
         }
         if from_main(self.main_window, window) {
@@ -5020,6 +5023,10 @@ impl Shell {
                 FilesKey::CancelLoad
             });
         }
+        // A dialog just put back by an unlock: Enter neither agrees to it nor declines it.
+        if confirm && self.app.enter_waits() {
+            return Vec::new();
+        }
         let enter_confirms = self
             .app
             .dialog
@@ -6899,47 +6906,53 @@ impl Shell {
             ));
         }
         let sharing = self.app.share_status().is_some();
-        bar.push(tip(
-            container(
-                icons::button(Icon::FolderGlyph)
-                    .style(styles::subtle)
-                    .on_press(Message::App(AppMessage::Share(
-                        heimdall_app::ShareMessage::Toggle,
-                    ))),
-            )
-            .id(toolbar_share_id())
-            .into(),
-            if sharing {
-                fl!("ui-share-stop-tooltip")
-            } else {
-                fl!("ui-share-toggle-tooltip")
-            },
-        ))
-        .push(
-            styles::tip(
-                button(
-                    row![
-                        icons::icon(Icon::Zoom, Tint::Accent, font_size::BODY),
-                        // Dim, as the C# label (`TextSecondaryBrush`, `MainWindow.xaml:253`).
-                        text(fl!("ui-nav-quick-connect"))
-                            .size(font_size::CAPTION)
-                            .style(text::secondary),
-                    ]
-                    .spacing(QUICK_CONNECT_GAP)
-                    .align_y(iced::Alignment::Center),
+        let bar: Element<'_, Message> = bar
+            .push(tip(
+                container(
+                    icons::button(Icon::FolderGlyph)
+                        .style(styles::subtle)
+                        .on_press(Message::App(AppMessage::Share(
+                            heimdall_app::ShareMessage::Toggle,
+                        ))),
                 )
-                .padding(crate::tokens::BUTTON_COMPACT_PADDING)
-                .height(QUICK_CONNECT_HEIGHT)
-                .style(styles::secondary)
-                .on_press(Message::TreeShortcut(TreeShortcut::QuickConnect)),
-                text(fl!("ui-nav-quick-connect-tooltip")).size(font_size::CAPTION),
-                tooltip::Position::Bottom,
+                .id(toolbar_share_id())
+                .into(),
+                if sharing {
+                    fl!("ui-share-stop-tooltip")
+                } else {
+                    fl!("ui-share-toggle-tooltip")
+                },
+            ))
+            .push(
+                styles::tip(
+                    button(
+                        row![
+                            icons::icon(Icon::Zoom, Tint::Accent, font_size::BODY),
+                            // Dim, as the C# label (`TextSecondaryBrush`, `MainWindow.xaml:253`).
+                            // On one line, ended with "..." where the tabs leave it little
+                            // room: the whole of it is in the tooltip.
+                            crate::ellipsis::text(fl!("ui-nav-quick-connect"))
+                                .size(font_size::CAPTION)
+                                .style(text::secondary),
+                        ]
+                        .spacing(QUICK_CONNECT_GAP)
+                        .align_y(iced::Alignment::Center),
+                    )
+                    .padding(crate::tokens::BUTTON_COMPACT_PADDING)
+                    .height(QUICK_CONNECT_HEIGHT)
+                    .style(styles::secondary)
+                    .on_press(Message::TreeShortcut(TreeShortcut::QuickConnect)),
+                    text(fl!("ui-nav-quick-connect-tooltip")).size(font_size::CAPTION),
+                    tooltip::Position::Bottom,
+                )
+                .padding(styles::TOOLTIP_PADDING)
+                .style(styles::tooltip),
             )
-            .padding(styles::TOOLTIP_PADDING)
-            .style(styles::tooltip),
-        )
-        .push(iced::widget::space().width(QUICK_CONNECT_END))
-        .into()
+            .into();
+        // Padding and not a last item: kept whole when Quick Connect takes all the room.
+        container(bar)
+            .padding(iced::Padding::ZERO.right(QUICK_CONNECT_END + spacing::XS))
+            .into()
     }
 
     /// A tab still connecting: to what, through which gateways, and a way to stop.
@@ -7006,6 +7019,7 @@ impl Shell {
         let tunnels = self.app.live_tunnels();
         crate::status_bar::view(
             self.status_line(targets),
+            self.app.notice().is_some(),
             row(self.share_controls())
                 .push(self.tunnels_toggle())
                 .push(self.broadcast_controls(targets))
@@ -11302,6 +11316,23 @@ fn save_export(document: String, count: usize, main: Option<window::Id>) -> Task
     })
 }
 
+/// How loud the report of `dialog` is.
+fn report_severity(dialog: &Dialog) -> Severity {
+    match dialog {
+        Dialog::ExportFailed { .. }
+        | Dialog::ImportFailed { .. }
+        | Dialog::PasswordSaveFailed { .. }
+        | Dialog::PasswordForgetFailed { .. }
+        | Dialog::PasswordPurgeUnrecorded
+        | Dialog::StoreUnreadable { .. }
+        | Dialog::StoreError { .. }
+        | Dialog::HostKeysRulesFailed { .. }
+        | Dialog::HostKeysNotRecorded { .. } => Severity::Error,
+        Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
+        _ => Severity::Info,
+    }
+}
+
 /// A report under its title, closed by OK: how the export went, as the C# message box
 /// says it, or why the import or a password save failed, with the technical detail.
 fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element<'a, Message> {
@@ -11388,19 +11419,8 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
             (title, lines.into_iter().map(text).collect())
         }
     };
-    let severity = match dialog {
-        Dialog::ExportFailed { .. }
-        | Dialog::ImportFailed { .. }
-        | Dialog::PasswordSaveFailed { .. }
-        | Dialog::PasswordForgetFailed { .. }
-        | Dialog::PasswordPurgeUnrecorded
-        | Dialog::StoreUnreadable { .. }
-        | Dialog::StoreError { .. } => Severity::Error,
-        Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
-        _ => Severity::Info,
-    };
     dialog_parts::message(
-        severity,
+        report_severity(dialog),
         title,
         Column::with_children(lines.into_iter().map(Element::from)).spacing(spacing::SM),
         dialog_parts::buttons([ok]),
@@ -11439,7 +11459,7 @@ fn import_preview(dialog: &Dialog, room: f32) -> Element<'_, Message> {
         Dialog::SessionsPreview(preview) => crate::sessions_view::preview(preview, room),
         Dialog::RdpPreview(preview) => crate::rdp_view::preview(preview),
         Dialog::ProfileImportPreview(preview) => crate::profile_import_view::preview(preview),
-        Dialog::HostKeysPreview(preview) => crate::hostkeys_view::preview(preview),
+        Dialog::HostKeysPreview(preview) => crate::hostkeys_view::preview(preview, room),
         Dialog::ConfirmImportFile(_) | Dialog::ConfirmCitrixImport(_) => {
             let (title, body, action) = match dialog {
                 Dialog::ConfirmImportFile(pending) => crate::file_import_view::question(pending),
@@ -16092,6 +16112,13 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         Dialog::ConfirmRemoteForward(confirmation) => remote_forward_dialog(confirmation),
         Dialog::ForgetTrustedKey(key) => crate::trusted_keys_view::forget_question(key),
         Dialog::TrustedHostKeyDetails(entry) => crate::trusted_keys_view::details(entry),
+        Dialog::RemoveTrustRule {
+            rule,
+            authority_returns,
+            still_trusted,
+        } => {
+            crate::trusted_keys_view::remove_rule_question(rule, *authority_returns, still_trusted)
+        }
         Dialog::ForgetTrustedServer { key, count } => {
             crate::trusted_keys_view::forget_server_question(key, *count)
         }
@@ -16130,6 +16157,8 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::RdpDone(_)
         | Dialog::HostKeysUnreadable { .. }
         | Dialog::HostKeysEmpty
+        | Dialog::HostKeysRulesFailed { .. }
+        | Dialog::HostKeysNotRecorded { .. }
         | Dialog::HostKeysDone { .. }
         | Dialog::ImportNothing { .. }
         | Dialog::CitrixImportNothing { .. }

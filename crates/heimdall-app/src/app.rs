@@ -206,7 +206,7 @@ pub use folders::{NO_FOLDER, TreeRow};
 pub use gateway_overview::{
     GatewayEntry, GatewayOverview, GatewaysMessage, MissingGateway, RoutedSession,
 };
-pub use hostkeys_import::{HostKeyRow, HostKeysMessage, HostKeysOutcome, HostKeysPreview};
+pub use hostkeys_import::{HostKeyRow, HostKeysMessage, HostKeysOutcome, HostKeysPreview, RuleRow};
 pub use idle_lock::{IDLE_POLL, should_auto_lock};
 pub use legacy_migration::{LegacyMigrationDone, LegacyMigrationMessage};
 pub use local_tab::{ElevatedPane, ElevatedState, LocalConfirmation};
@@ -3448,13 +3448,37 @@ pub enum Dialog {
     HostKeysUnreadable {
         /// Technical detail.
         detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
     },
     /// The `known_hosts` file picked gives no key.
     HostKeysEmpty,
+    /// Keys of the import could not be written: how many were before the failure.
+    HostKeysNotRecorded {
+        /// Keys written before it failed: they stay.
+        recorded: usize,
+        /// Technical detail.
+        detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
+    },
+    /// The trust rules cannot be used: nothing was imported.
+    HostKeysRulesFailed {
+        /// Technical detail, naming the rules file.
+        detail: String,
+        /// The trust rules written before it failed.
+        rules: heimdall_ssh::RulesImported,
+    },
     /// What the `known_hosts` import did.
     HostKeysDone {
         /// Keys imported, trusted already, in conflict.
         done: HostKeysOutcome,
+        /// The trust rules added.
+        rules: heimdall_ssh::RulesImported,
+        /// Keys of the file left out as revoked.
+        revoked: usize,
+        /// Ticked rules and keys that were not written.
+        unwritten: usize,
         /// Lines the file could not be read at.
         warnings: usize,
     },
@@ -3491,6 +3515,16 @@ pub enum Dialog {
     },
     /// Forget a key trusted for a server?
     ForgetTrustedKey(TrustedKey),
+    /// Remove a certification authority or a revocation from the trust rules?
+    RemoveTrustRule {
+        /// The rule.
+        rule: heimdall_ssh::PolicyEntry,
+        /// An authority of the rules has the revoked key: removing the revocation trusts it
+        /// again.
+        authority_returns: bool,
+        /// The patterns of the other rules that trust the authority removed.
+        still_trusted: Vec<String>,
+    },
     /// All that is known of an SSH host key, as the C# "Trusted host key details".
     TrustedHostKeyDetails(Box<heimdall_ssh::KnownHostEntry>),
     /// Forget every certificate trusted for the server of this one?
@@ -3654,6 +3688,8 @@ impl Dialog {
     pub fn confirms_on_enter(&self) -> bool {
         // The vault's and the PIN's fields submit themselves.
         !self.declines_on_enter()
+            // An authority is trusted by a click on the button that says so, never by Enter.
+            && !matches!(self, Self::HostKeysPreview(preview) if preview.chosen_authorities() > 0)
             && !matches!(
                 self,
                 Self::ConfirmLocalCommand(_)
@@ -3700,6 +3736,7 @@ impl Dialog {
                 | Self::ConfirmDeleteScheduled { .. }
                 | Self::ForgetTrustedKey(_)
                 | Self::ForgetTrustedServer { .. }
+                | Self::RemoveTrustRule { .. }
                 | Self::ConfirmResetAllSettings
                 | Self::ConfirmResetRdpDefaults
                 | Self::ConfirmSendCommand(_)
@@ -3844,6 +3881,8 @@ pub struct App {
     revocations_merge: trusted_keys::MergeAsked,
     /// Closed while that merge runs: the SSH connections wait at it.
     startup_gate: heimdall_ssh::StartupGate,
+    /// What the startup merge reported, once it ended.
+    merge_report: Option<Box<crate::known_hosts_sync::MergeReport>>,
     /// Whether the startup merge has run for [`STARTUP_SLOW_AFTER`].
     merge_pace: trusted_keys::MergePace,
     /// The migration from the legacy PowerShell Heimdall offered at start.
@@ -4087,6 +4126,7 @@ impl App {
             known_hosts_synced: false,
             revocations_merge: trusted_keys::MergeAsked::default(),
             startup_gate: heimdall_ssh::StartupGate::default(),
+            merge_report: None,
             merge_pace: trusted_keys::MergePace::default(),
             legacy_migration: legacy_migration::LegacyMigrationState::default(),
             hello: hello_gate::HelloGate::default(),
@@ -4228,7 +4268,15 @@ impl App {
     /// desktops it connected or ended go to the session events log.
     pub fn update(&mut self, message: Message) -> Vec<Effect> {
         let outermost = self.begin_batch();
+        // The lock screen is looked after around the whole message, what it applies in turn
+        // included.
+        if outermost {
+            self.note_lock_screen(&message);
+        }
         let mut effects = self.apply(message);
+        if outermost {
+            self.keep_lock_screen();
+        }
         // Whatever opened, closed or changed a form: the certificate chip asks again when its
         // question changed.
         effects.extend(self.watch_certificate());
@@ -4246,8 +4294,12 @@ impl App {
         self.follow_desktop_sessions();
         self.note_status();
         if effects.iter().any(|effect| matches!(effect, Effect::Exit)) {
-            // Asked and answered: the editors are discarded with the application.
-            self.forget_all_drafts();
+            // Asked and answered: the editors are discarded with the application. Not
+            // behind the lock screen, where no master password was given to delete the
+            // sealed copies of unsaved text: they stay, offered at the next start.
+            if !self.is_locked() {
+                self.forget_all_drafts();
+            }
             // Nothing of what was closed outlives the application, a share included.
             self.stop_share();
             self.recently_closed.clear();
@@ -4574,6 +4626,12 @@ impl App {
                 Vec::new()
             }
             Message::RevocationsMerged(report) => {
+                // Kept for the Trusted keys page, whatever it says; its rules may be new.
+                self.merge_report = Some(report.clone());
+                self.read_trusted_keys();
+                if let Some(Dialog::HostKeysPreview(preview)) = &mut self.dialog {
+                    preview.waits_for_startup = false;
+                }
                 if !report.is_quiet() {
                     self.tell(Notice::Revocations(report));
                 } else if matches!(self.notice, Some((Notice::StartupStillReading, _))) {
@@ -4755,6 +4813,12 @@ impl App {
     /// session's form it was opened from.
     fn dismiss_dialog(&mut self) -> Vec<Effect> {
         if self.dismiss_gateway() {
+            return Vec::new();
+        }
+        // Behind the lock screen, only the question about quitting is cancelled: what a
+        // dialog kept aside acts on stays, and nothing new is asked.
+        if self.is_locked() && matches!(self.dialog, Some(Dialog::ConfirmExit { .. })) {
+            self.dialog = None;
             return Vec::new();
         }
         let mut effects = Vec::new();
@@ -5925,6 +5989,10 @@ impl App {
                 self.forget_trusted_key(&key);
                 Vec::new()
             }
+            Some(Dialog::RemoveTrustRule { rule, .. }) => {
+                self.remove_trust_rule(&rule);
+                Vec::new()
+            }
             Some(Dialog::ForgetTrustedServer { key, .. }) => {
                 self.forget_server_of(&key);
                 Vec::new()
@@ -6006,6 +6074,8 @@ impl App {
                 | Dialog::CitrixImportDone(_)
                 | Dialog::HostKeysUnreadable { .. }
                 | Dialog::HostKeysEmpty
+                | Dialog::HostKeysRulesFailed { .. }
+                | Dialog::HostKeysNotRecorded { .. }
                 | Dialog::HostKeysDone { .. }
                 | Dialog::StoreUnreadable { .. }
                 | Dialog::StoreError { .. }
