@@ -11525,9 +11525,7 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
     let lines = Column::with_children(lines.into_iter().map(Element::from)).spacing(spacing::SM);
     // Two files that cannot be used are said in more lines than a small window holds.
     let body: Element<'a, Message> = if matches!(dialog, Dialog::StoreUnreadable { .. }) {
-        container(styles::scroll(lines))
-            .max_height(LONG_REPORT_HEIGHT)
-            .into()
+        scrolled_report(lines)
     } else {
         lines.into()
     };
@@ -11537,6 +11535,18 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
         body,
         dialog_parts::buttons([ok]),
     )
+}
+
+/// `lines` scrolled past [`LONG_REPORT_HEIGHT`].
+fn scrolled_report(lines: Column<'_, Message>) -> Element<'_, Message> {
+    // The bar is drawn over its content: its width stays free beside the text.
+    let lines = container(lines).padding(iced::Padding {
+        right: styles::SCROLLBAR_WIDTH,
+        ..iced::Padding::ZERO
+    });
+    container(styles::scroll(lines))
+        .max_height(LONG_REPORT_HEIGHT)
+        .into()
 }
 
 /// Height a long report scrolls past, the result of the legacy migration or the files that

@@ -45,6 +45,7 @@ use heimdall_ui::terminal_view::FONTS;
 use heimdall_ui::terminal_view::keys::WindowShortcut;
 use iced::keyboard::key::Named;
 use iced::{Settings, Size, event};
+use iced_test::selector::Candidate;
 
 const GRID: GridSize = GridSize { cols: 80, rows: 24 };
 
@@ -7435,27 +7436,42 @@ fn unlock_vault(core: &mut App) {
     core.update(AppMessage::VaultOpened(ticket, result));
 }
 
-#[test]
-fn the_report_of_both_files_unusable_keeps_its_button_in_a_small_window() {
-    let dir = tempfile::tempdir().expect("dir");
+/// A shell started on `dir` with neither the profiles nor the settings usable, each
+/// reopening its readable recovery copy: the longest report of unusable files.
+fn started_on_both_files_unusable(dir: &Path) -> Shell {
     for name in ["profiles", "settings"] {
-        std::fs::write(dir.path().join(format!("{name}.toml")), "version = [").expect("broken");
+        std::fs::write(dir.join(format!("{name}.toml")), "version = [").expect("broken");
         std::fs::write(
-            dir.path().join(format!("{name}.recovered.toml.bak")),
+            dir.join(format!("{name}.recovered.toml.bak")),
             "version = 1\n",
         )
         .expect("copy");
     }
-    let mut shell = started_on(dir.path());
-    let size = Size::new(800.0, 600.0);
+    started_on(dir)
+}
+
+/// A window too small for the whole of a long report.
+const SMALL_WINDOW: Size = Size::new(800.0, 600.0);
+
+fn in_small_window(shell: &Shell) -> common::Drawn<'_> {
+    let settings = Settings {
+        fonts: FONTS.iter().map(|face| (*face).into()).collect(),
+        ..Settings::default()
+    };
+    common::simulator(settings, SMALL_WINDOW, shell.view())
+}
+
+#[test]
+fn the_report_of_both_files_unusable_keeps_its_button_in_a_small_window() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = started_on_both_files_unusable(dir.path());
     let messages: Vec<Message> = {
-        let settings = Settings {
-            fonts: FONTS.iter().map(|face| (*face).into()).collect(),
-            ..Settings::default()
-        };
-        let mut ui = common::simulator(settings, size, shell.view());
+        let mut ui = in_small_window(&shell);
         let ok = ui.find("OK").expect("the button").bounds();
-        assert!(ok.y + ok.height <= size.height, "out of the window: {ok:?}");
+        assert!(
+            ok.y + ok.height <= SMALL_WINDOW.height,
+            "out of the window: {ok:?}"
+        );
         ui.click("OK").expect("clicked");
         ui.into_messages().collect()
     };
@@ -7464,6 +7480,71 @@ fn the_report_of_both_files_unusable_keeps_its_button_in_a_small_window() {
         let _ = shell.update(message);
     }
     assert_eq!(shell.app().dialog, None);
+}
+
+/// Width of a scrollbar's track, `SCROLLBAR_WIDTH` of the crate's styles, which the tests
+/// cannot reach.
+const SCROLLBAR_WIDTH: f32 = 12.0;
+
+#[test]
+fn the_report_of_both_files_unusable_keeps_its_lines_clear_of_the_scrollbar() {
+    let dir = tempfile::tempdir().expect("dir");
+    let shell = started_on_both_files_unusable(dir.path());
+    let Some(Dialog::StoreUnreadable { files, .. }) = &shell.app().dialog else {
+        panic!("expected the report of unusable files");
+    };
+    // The technical details are lines of the report too, worded by the parser.
+    let mut lines: Vec<String> = files
+        .iter()
+        .map(|file| format!("Detail: {}", file.detail))
+        .collect();
+    for name in ["profiles", "settings"] {
+        let file = format!("{name}.toml");
+        let saved = format!("{name}.recovered.toml");
+        lines.push(format!(
+            "{file} could not be used and is left untouched. Heimdall opened {saved} instead, \
+             where your changes were saved after an earlier start like this one, and goes on \
+             saving there."
+        ));
+        lines.push(format!(
+            "{saved} could not be read or was missing, and was loaded from its last good copy: \
+             changes saved after that copy was made may be missing."
+        ));
+        lines.push(format!(
+            "Once {file} can be used again, it is opened alone: what {saved} holds is not \
+             added to it."
+        ));
+    }
+
+    let mut ui = in_small_window(&shell);
+    let label = ui.find("OK").expect("the button").bounds();
+    // The text found is the button's label. The button, which ends where the dialog's
+    // content does, is the wider container centred on it.
+    let button = ui
+        .find(move |candidate: Candidate<'_>| match candidate {
+            Candidate::Container { bounds, .. }
+                if bounds.width > label.width
+                    && (bounds.center_x() - label.center_x()).abs() < 1.0
+                    && (bounds.center_y() - label.center_y()).abs() < 1.0 =>
+            {
+                Some(bounds)
+            }
+            _ => None,
+        })
+        .expect("the button around its label");
+    let limit = button.x + button.width - SCROLLBAR_WIDTH;
+    let under: Vec<String> = lines
+        .iter()
+        .filter_map(|line| {
+            let bounds = ui
+                .find(line.as_str())
+                .unwrap_or_else(|_| panic!("missing: {line}"))
+                .bounds();
+            let right = bounds.x + bounds.width;
+            (right > limit).then(|| format!("ends at {right}, past {limit}: {line}"))
+        })
+        .collect();
+    assert!(under.is_empty(), "under the scrollbar: {under:#?}");
 }
 
 #[test]
