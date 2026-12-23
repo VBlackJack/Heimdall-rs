@@ -31,6 +31,7 @@
 //! Pageant answers: the bounds below free the task, not that thread, so an agent that never
 //! answers costs one thread for as long as it stays silent.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -110,20 +111,65 @@ pub struct AgentSurvey {
     pub keys: usize,
 }
 
+/// A key the agents hold, one a session can be limited to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentKey {
+    /// The comment the agent lists it with; the agent's own text, possibly empty.
+    pub comment: String,
+    /// Its algorithm, as `ssh-ed25519`.
+    pub key_type: String,
+    /// Its OpenSSH SHA-256 fingerprint.
+    pub fingerprint: String,
+}
+
 /// Every agent `source` designates that answers, in the order their keys would be offered,
 /// with how many keys each holds, as the C# agent chip asks them.
 pub async fn survey(source: &AgentSource) -> Vec<AgentSurvey> {
+    probe(source).await.0
+}
+
+/// As [`survey`], with the keys the agents hold, asked once for both. A certificate is
+/// listed as the key it certifies, and a key held twice, or by two agents, once, as the C#
+/// `MergeKeysByFingerprint`.
+pub async fn probe(source: &AgentSource) -> (Vec<AgentSurvey>, Vec<AgentKey>) {
     let mut found = Vec::new();
+    let mut held = Vec::new();
     for place in places(source) {
         if let Some(mut agent) = bounded(reach(&place)).await {
-            let keys = identities(&mut agent).await.len();
+            let listed = listed(&mut agent).await;
+            let keys = listed
+                .iter()
+                .filter(|identity| matches!(identity, AgentIdentity::PublicKey { .. }))
+                .count();
             found.push(AgentSurvey {
                 name: name(&place),
                 keys,
             });
+            merge_keys(&mut held, &listed);
         }
     }
-    found
+    (found, held)
+}
+
+/// Adds to `keys` those of `listed` whose fingerprint it does not hold yet.
+fn merge_keys(keys: &mut Vec<AgentKey>, listed: &[AgentIdentity]) {
+    for identity in listed {
+        let (data, comment) = match identity {
+            AgentIdentity::PublicKey { key, comment } => (key.key_data(), comment),
+            AgentIdentity::Certificate {
+                certificate,
+                comment,
+            } => (certificate.public_key(), comment),
+        };
+        let fingerprint = fingerprint_of(data);
+        if keys.iter().all(|key| key.fingerprint != fingerprint) {
+            keys.push(AgentKey {
+                comment: comment.clone(),
+                key_type: data.algorithm().as_str().to_owned(),
+                fingerprint,
+            });
+        }
+    }
 }
 
 /// What the user knows `place` as.
@@ -302,18 +348,6 @@ async fn listed(agent: &mut Agent) -> Vec<AgentIdentity> {
         .unwrap_or_default()
 }
 
-/// Public keys the agent holds; certificates are left out.
-pub(crate) async fn identities(agent: &mut Agent) -> Vec<PublicKey> {
-    listed(agent)
-        .await
-        .into_iter()
-        .filter_map(|identity| match identity {
-            AgentIdentity::PublicKey { key, .. } => Some(key),
-            AgentIdentity::Certificate { .. } => None,
-        })
-        .collect()
-}
-
 /// What an agent holds: a plain key, or a certificate with the key it certifies.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Held {
@@ -323,8 +357,7 @@ pub(crate) enum Held {
     Certificate(Box<Certificate>),
 }
 
-/// Every key and certificate the agent holds, in the order it lists them. [`identities`]
-/// leaves the certificates out, for what only counts keys.
+/// Every key and certificate the agent holds, in the order it lists them.
 pub(crate) async fn held_identities(agent: &mut Agent) -> Vec<Held> {
     listed(agent)
         .await
@@ -338,7 +371,39 @@ pub(crate) async fn held_identities(agent: &mut Agent) -> Vec<Held> {
         .collect()
 }
 
+/// The OpenSSH SHA-256 fingerprint of `key`, as `ssh-add -l` prints it (`SHA256:...`).
+pub(crate) fn fingerprint_of(key: &KeyData) -> String {
+    PublicKey::from(key.clone())
+        .fingerprint(HashAlg::Sha256)
+        .to_string()
+}
+
+/// The fingerprints of every key an agent `source` designates holds, a certificate counted as
+/// the key it certifies. Each agent is reached and asked within its own limits, so the whole is
+/// bounded by them.
+///
+/// A certificate is counted whatever its window and principals: the sign-in drops the ones no
+/// server accepts (it knows the user name, which this does not), so a key held only through
+/// such a certificate passes this check and fails closed when signing in, with the same error.
+pub(crate) async fn held_fingerprints(source: &AgentSource) -> HashSet<String> {
+    let mut found = HashSet::new();
+    for mut agent in connect_all(source).await {
+        found.extend(
+            held_identities(&mut agent)
+                .await
+                .iter()
+                .map(Held::fingerprint),
+        );
+    }
+    found
+}
+
 impl Held {
+    /// The OpenSSH SHA-256 fingerprint of the key, or of the key the certificate certifies.
+    pub(crate) fn fingerprint(&self) -> String {
+        fingerprint_of(self.key_data())
+    }
+
     /// The key, or the key the certificate certifies.
     pub(crate) fn key_data(&self) -> &KeyData {
         match self {
@@ -566,8 +631,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Held, OPENSSH_AGENT_PIPE, Place, WindowsPlace, candidate_pipes, is_security_key, name,
-        sign_limit, windows_places,
+        AgentKey, Held, OPENSSH_AGENT_PIPE, Place, WindowsPlace, candidate_pipes, fingerprint_of,
+        is_security_key, merge_keys, name, sign_limit, windows_places,
     };
 
     const APPLICATION: &str = "ssh:";
@@ -624,6 +689,44 @@ mod tests {
             certificate: certify(subject),
             comment: String::new(),
         }
+    }
+
+    #[test]
+    fn a_key_listed_twice_or_through_its_certificate_is_one_choice_named_once() {
+        let first = software_key();
+        let other = ed25519_security_key();
+        let listed = [
+            AgentIdentity::Certificate {
+                certificate: certify(&first),
+                comment: "work".to_owned(),
+            },
+            AgentIdentity::PublicKey {
+                key: first.clone(),
+                comment: "again".to_owned(),
+            },
+            AgentIdentity::PublicKey {
+                key: other.clone(),
+                comment: String::new(),
+            },
+        ];
+        let mut keys = Vec::new();
+        merge_keys(&mut keys, &listed);
+        merge_keys(&mut keys, &listed);
+        assert_eq!(
+            keys,
+            [
+                AgentKey {
+                    comment: "work".to_owned(),
+                    key_type: first.algorithm().as_str().to_owned(),
+                    fingerprint: fingerprint_of(first.key_data()),
+                },
+                AgentKey {
+                    comment: String::new(),
+                    key_type: other.algorithm().as_str().to_owned(),
+                    fingerprint: fingerprint_of(other.key_data()),
+                },
+            ]
+        );
     }
 
     #[test]

@@ -959,7 +959,11 @@ fn with_the_vault_locked_the_form_says_to_unlock_it() {
     let dir = tempfile::tempdir().expect("dir");
     let mut core = app(dir.path());
     create_vault(&mut core);
-    core.update(AppMessage::LockVault);
+    // The vault closed without the lock screen, which takes every dialog: started again, the
+    // start's unlock left aside.
+    drop(core);
+    let mut core = app(dir.path());
+    core.dialog = None;
     core.update(AppMessage::EditProfile(ProfileId::new("a")));
     let shell = Shell::with_app(core);
     let mut ui = simulator(&shell);
@@ -4382,6 +4386,7 @@ fn a_migration_says_how_many_scheduled_connections_it_carried_over() {
         certificates: None,
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
+        unlimited: 0,
         dropped: vec![("web".to_owned(), vec![Dropped::ScheduledTime])],
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -4418,6 +4423,7 @@ fn the_network_scanner_report_has_a_title_of_its_own() {
         preferences: None,
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
+        unlimited: 0,
         dropped: Vec::new(),
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -4450,6 +4456,7 @@ fn an_import_says_which_settings_it_left_out_of_which_profile() {
         certificates: None,
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
+        unlimited: 0,
         dropped: vec![(
             "desk".to_owned(),
             vec![Dropped::RdpPrinters, Dropped::RdpSmartCards],
@@ -4493,6 +4500,7 @@ fn an_import_counts_the_gateways_it_created_and_merged_as_the_csharp_summary() {
         },
         dropped: Vec::new(),
         actions: None,
+        unlimited: 0,
     }));
     let shell = Shell::with_app(core);
     let mut ui = simulator(&shell);
@@ -4532,6 +4540,7 @@ fn an_import_with_orphan_gateway_references_counts_them_and_says_what_to_do_as_t
         },
         dropped: Vec::new(),
         actions: None,
+        unlimited: 0,
     }));
     let shell = Shell::with_app(core);
     let mut ui = simulator(&shell);
@@ -6720,6 +6729,7 @@ fn a_migration_says_which_csharp_preferences_it_carried_over_and_offers_their_re
         certificates: None,
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
+        unlimited: 0,
         dropped: Vec::new(),
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -6777,6 +6787,7 @@ fn a_migration_says_how_many_csharp_certificates_it_carried_over_or_why_not() {
         certificates: Some(certificates),
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
+        unlimited: 0,
         dropped: Vec::new(),
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -7222,4 +7233,79 @@ fn the_connecting_card_tells_which_hop_waits_for_a_security_key_touch() {
         simulator(&shell).find(TOUCH_LINE).is_err(),
         "the touch is over"
     );
+}
+
+#[test]
+fn an_import_says_how_many_sessions_lost_their_agent_key_limit() {
+    for (unlimited, line) in [
+        (1, "1 session is no longer limited to one agent key."),
+        (2, "2 sessions are no longer limited to one agent key."),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut core = app(dir.path());
+        core.dialog = Some(Dialog::ImportDone(heimdall_app::ImportSummary {
+            merged: heimdall_core::store::MergeReport::default(),
+            skipped: Vec::new(),
+            warnings: Vec::new(),
+            stored_credentials: None,
+            dropped: Vec::new(),
+            host_keys: None,
+            scheduled: None,
+            settings_unreadable: None,
+            preferences: None,
+            certificates: None,
+            gateways: heimdall_core::import::gateways::Reconciliation::default(),
+            actions: None,
+            unlimited,
+        }));
+        let shell = Shell::with_app(core);
+        let mut ui = simulator(&shell);
+        ui.find(line).expect("said");
+    }
+}
+
+#[test]
+fn enter_does_not_answer_a_dialog_put_back_by_the_unlock() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    create_vault(&mut core);
+    core.update(AppMessage::LockVault);
+    core.update(AppMessage::ExportFinished(
+        heimdall_app::ExportOutcome::Failed("access denied".to_owned()),
+    ));
+    unlock_vault(&mut core);
+    assert!(core.dialog.is_some(), "put back");
+    let mut shell = Shell::with_app(core);
+    let _ = shell.update(Message::DialogKey { confirm: true });
+    assert!(shell.app().dialog.is_some(), "Enter does nothing");
+    let _ = shell.update(Message::DialogKey { confirm: false });
+    assert!(shell.app().dialog.is_none(), "Escape still cancels");
+}
+
+/// Answers the lock screen of `core` with the master password of [`create_vault`].
+fn unlock_vault(core: &mut App) {
+    use heimdall_app::{Effect, open_vault};
+    use heimdall_ssh::Secret;
+
+    let effects = core.update(AppMessage::SubmitVault {
+        password: Secret::new("correct horse battery staple".to_owned()),
+        new: None,
+        confirm: None,
+    });
+    let Ok(
+        [
+            Effect::OpenVault {
+                path,
+                password,
+                job,
+                ticket,
+            },
+        ],
+    ) = <[Effect; 1]>::try_from(effects)
+    else {
+        panic!("expected OpenVault");
+    };
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let result = runtime.block_on(open_vault(path, password, job));
+    core.update(AppMessage::VaultOpened(ticket, result));
 }

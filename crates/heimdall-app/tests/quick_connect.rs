@@ -660,3 +660,31 @@ fn a_bare_word_matching_no_tool_is_still_a_host() {
         Some(QuickResult::Ssh { host, .. }) if host == "zzhost"
     ));
 }
+
+#[test]
+fn a_session_never_saved_takes_no_saved_profile_s_identifier() {
+    let dir = tempfile::tempdir().expect("dir");
+    // Saved under the identifiers a session never saved would be given.
+    let saved = (1..=200)
+        .map(|number| {
+            let id = format!("connect-as:{number}");
+            ssh(&id, &id, "saved.lab", None)
+        })
+        .collect();
+    let mut app = app_with(dir.path(), saved);
+    let effects = app.update(Message::QuickConnect(QuickResult::Ssh {
+        username: None,
+        host: "jump.lab".to_owned(),
+        port: 22,
+    }));
+    let [Effect::Connect { request, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    assert!(
+        app.profiles()
+            .iter()
+            .all(|profile| profile.id != request.profile.id),
+        "{}",
+        request.profile.id
+    );
+}

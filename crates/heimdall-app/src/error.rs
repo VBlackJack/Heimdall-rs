@@ -383,6 +383,14 @@ pub enum UiError {
         /// Whether a gateway on the way closed the connection, rather than the server itself.
         gateway: bool,
     },
+    /// The SSH agent key the session is limited to is not loaded in any agent. Never
+    /// retried by itself, and no other agent key is tried in its place.
+    AgentKeyNotLoaded {
+        /// The fingerprint the session is limited to (`SHA256:...`).
+        fingerprint: String,
+        /// Whether the key belongs to a gateway on the way, rather than to the server itself.
+        gateway: bool,
+    },
     /// The connection went away under a live session that the server never closed: the
     /// network dropped, or keepalives went unanswered.
     ConnectionLost,
@@ -658,6 +666,13 @@ impl From<ConnectError> for UiError {
                 agent_keys,
                 gateway,
             },
+            ConnectError::AgentKeyNotLoaded {
+                fingerprint,
+                gateway,
+            } => Self::AgentKeyNotLoaded {
+                fingerprint,
+                gateway,
+            },
             ConnectError::AgentSignTimedOut { security_key } => {
                 Self::AgentSignTimedOut { security_key }
             }
@@ -761,6 +776,25 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_chosen_agent_key_that_is_not_loaded_keeps_its_fingerprint_and_where_it_belongs() {
+        for gateway in [false, true] {
+            assert_eq!(
+                UiError::from(heimdall_ssh::ConnectError::AgentKeyNotLoaded {
+                    fingerprint: CHOSEN_FINGERPRINT.to_owned(),
+                    gateway,
+                }),
+                UiError::AgentKeyNotLoaded {
+                    fingerprint: CHOSEN_FINGERPRINT.to_owned(),
+                    gateway,
+                }
+            );
+        }
+    }
+
+    /// A fingerprint as `ssh-add -l` prints it.
+    const CHOSEN_FINGERPRINT: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
 
     #[test]
     fn a_disconnect_that_says_too_many_failures_is_told_apart_from_any_other() {

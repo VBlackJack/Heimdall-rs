@@ -1162,3 +1162,36 @@ async fn editing_without_selection(app: &mut App) -> (TabId, AttemptId) {
     ready(app, tab, attempt).await;
     (tab, attempt)
 }
+
+#[tokio::test]
+async fn a_quit_while_locked_keeps_the_sealed_copies() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let mut app = app(dir.path(), &system);
+    unlock(&mut app, MASTER).await;
+    let (tab, id) = editing(&mut app).await;
+    files(
+        &mut app,
+        FilesMessage::EditorChanged {
+            tab,
+            id,
+            dirty: true,
+        },
+    );
+    files(
+        &mut app,
+        FilesMessage::EditorTexts {
+            texts: vec![(tab, id, TEXT.to_owned())],
+        },
+    );
+    app.update(Message::LockVault);
+    assert_eq!(on_disk(dir.path()).len(), 1);
+
+    app.update(Message::WindowCloseRequested);
+    let effects = app.update(Message::ConfirmDialog);
+    assert!(
+        effects.iter().any(|effect| matches!(effect, Effect::Exit)),
+        "{effects:?}"
+    );
+    assert_eq!(on_disk(dir.path()).len(), 1, "no master password was given");
+}

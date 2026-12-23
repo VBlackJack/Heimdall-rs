@@ -19,6 +19,7 @@
 pub mod about_view;
 pub mod address_test_view;
 pub mod agent_chip_view;
+pub mod agent_key_view;
 pub mod browse;
 pub mod build_date;
 mod cast_export;

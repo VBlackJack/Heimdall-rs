@@ -595,6 +595,9 @@ pub struct ProfileDraft {
     pub vault_entry: String,
     /// SSH: the outbound proxy the connection leaves through, as typed.
     pub proxy: ProxyDraft,
+    /// SSH: the agent key the sign-in is limited to, by its fingerprint; `None` for any key
+    /// of the agent. Kept apart from the profile, in the store's own table.
+    pub agent_key: Option<String>,
     /// The SOCKS proxy's local port, as typed; empty or 0 opens none, as the C# 0.
     pub socks_port: String,
     /// The remote forward's gateway port, as typed; empty or 0 opens none.

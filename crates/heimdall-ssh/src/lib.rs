@@ -55,7 +55,7 @@ mod trust_files;
 mod x11;
 mod xauthority;
 
-pub use agent::{AgentSurvey, survey as survey_agents};
+pub use agent::{AgentKey, AgentSurvey, probe as probe_agents, survey as survey_agents};
 pub use certificate::{
     Assessment as CertificateAssessment, EXPIRING_SOON_DAYS as CERTIFICATE_EXPIRING_SOON_DAYS,
     FileProblem as CertificateFileProblem, Inspection as CertificateInspection,
@@ -67,7 +67,8 @@ pub use client::{
     trusted_host_key, trusted_host_key_via,
 };
 pub use connection::{
-    ChannelBytes, CommandEnd, Connection, OUTPUT_LIMIT, SubsystemStream, Tunnel, WeakConnection,
+    ChannelBytes, ChosenKeyFailure, ChosenKeyUnused, CommandEnd, Connection, OUTPUT_LIMIT,
+    SubsystemStream, Tunnel, WeakConnection,
 };
 pub use diagnose::{HopSecrets, Outcome, Step, StepOf, diagnose_route, has_trusted_key};
 pub use error::{AuthMethod, ConnectError, ProxyFailure, is_too_many_auth_message};
