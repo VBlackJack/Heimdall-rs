@@ -24,6 +24,17 @@ meant for users is published separately.
   counts them as skipped. Certificates that v2026.122301 carried over stay trusted: forget them
   on the Trusted keys page if you do not want them.
 
+### Fixed
+
+- Changes saved while `profiles.toml` or `settings.toml` cannot be used are opened again at the
+  next starts instead of being replaced: they are kept in `profiles.recovered.toml` or
+  `settings.recovered.toml`, and a recovery file that cannot be used either is left as it is and
+  the next one numbered. A start that does not read the settings from `settings.toml` itself
+  cleans up neither the passwords and offline copies of shared sources nor old transcripts. A
+  missing file is read from its last good copy, as the C# Heimdall does, and the message names
+  the files. Deleting `settings.toml` alone no longer resets the settings, a PIN included, as
+  its `.bak` is read: delete both to start afresh.
+
 ### Documentation
 
 - Host certificates: the Linux location of `known_hosts.policy`.

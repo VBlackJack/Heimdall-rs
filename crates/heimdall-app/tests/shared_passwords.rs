@@ -2083,3 +2083,249 @@ async fn a_password_remembered_while_the_vault_is_being_removed_reaches_the_syst
     assert_eq!(app.vault_status(), heimdall_app::VaultStatus::Missing);
     assert!(store_holds(&system, PASSWORD), "{:?}", entries(&system));
 }
+
+/// A file with one SSH session named `name` at `host`.
+fn one_session(name: &str, host: &str) -> String {
+    format!(
+        "[Bookmarks]\r\nSubRep=Ops\r\n{}",
+        line(name, 0, &[(0, host), (1, "22"), (2, LOGIN)])
+    )
+}
+
+/// Opens session `name` at `host`, types `PASSWORD` with the box ticked and lets the server
+/// accept it.
+fn remember_on(app: &mut App, name: &str, host: &str) {
+    let (tab, attempt) = open(app, name);
+    let asked = ask(app, tab, attempt, password_question(host, 22, LOGIN, 1));
+    type_password(app, tab, asked.question, PASSWORD, Some(true));
+    signed_in(app, tab, attempt);
+}
+
+/// The application over `dir` started on the files as they are.
+fn restart(dir: &Path, system: &SystemCredentials) -> App {
+    let mut app = App::new(AppConfig {
+        profiles_file: dir.join("profiles.toml"),
+        known_hosts: dir.join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.to_owned(),
+        system_credentials: system.clone(),
+    });
+    app.update(Message::DismissDialog);
+    app.update(Message::SharedTick);
+    app
+}
+
+#[test]
+fn settings_that_cannot_be_used_keep_the_passwords_of_the_sources_they_listed() {
+    capture_logs();
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let mut app = app_over(
+        dir.path(),
+        &[
+            ("a", &one_session("one", "one.example.com")),
+            ("b", &one_session("two", "two.example.com")),
+        ],
+        &system,
+    );
+    remember_on(&mut app, "one", "one.example.com");
+    remember_on(&mut app, "two", "two.example.com");
+    drop(app);
+    let kept = entries(&system);
+    let settings = settings_path(&dir.path().join("profiles.toml"));
+    let original = std::fs::read(&settings).expect("settings");
+    std::fs::remove_file(heimdall_core::last_good_copy::backup_path(&settings)).ok();
+    std::fs::write(&settings, "version = [").expect("broken");
+
+    let added = dir.path().join("x.mxtsessions");
+    std::fs::write(&added, one_session("three", "three.example.com")).expect("write");
+    let mut app = restart(dir.path(), &system);
+    app.update(Message::Settings(SettingsMessage::SharedSources(vec![
+        source("x", &added),
+    ])));
+    app.update(Message::SharedTick);
+    remember_on(&mut app, "three", "three.example.com");
+    drop(app);
+    let with_added = entries(&system);
+    assert!(with_added.len() > kept.len(), "{with_added:?}");
+
+    let mut app = restart(dir.path(), &system);
+    assert_eq!(entries(&system), with_added, "nothing deleted at start");
+    app.update(Message::Settings(
+        SettingsMessage::SharedSources(Vec::new()),
+    ));
+    app.update(Message::SharedTick);
+    assert_eq!(entries(&system), kept, "the one taken out alone");
+    drop(app);
+
+    std::fs::write(&settings, original).expect("back");
+    drop(restart(dir.path(), &system));
+    assert_eq!(entries(&system), kept);
+    assert_nothing_logged();
+}
+
+/// Passwords remembered for the sources `a` and `b` of `dir`, the application closed.
+fn remembered_for_a_and_b(dir: &Path, system: &SystemCredentials) {
+    let mut app = app_over(
+        dir,
+        &[
+            ("a", &one_session("one", "one.example.com")),
+            ("b", &one_session("two", "two.example.com")),
+        ],
+        system,
+    );
+    remember_on(&mut app, "one", "one.example.com");
+    remember_on(&mut app, "two", "two.example.com");
+}
+
+/// The source `id` of `dir`, as [`app_over`] wrote its file.
+fn written_source(dir: &Path, id: &str) -> SharedSource {
+    source(id, &dir.join(format!("{id}.mxtsessions")))
+}
+
+/// Makes the settings of `dir` unusable, with no last good copy to read.
+fn break_settings(dir: &Path) {
+    let settings = settings_path(&dir.join("profiles.toml"));
+    std::fs::remove_file(heimdall_core::last_good_copy::backup_path(&settings)).ok();
+    std::fs::write(&settings, "version = [").expect("broken");
+}
+
+/// Leaves beside the settings of `dir` a last good copy listing the source `a` alone.
+fn copy_listing_a_alone(dir: &Path) -> std::path::PathBuf {
+    let settings = settings_path(&dir.join("profiles.toml"));
+    let copy = heimdall_core::last_good_copy::backup_path(&settings);
+    Settings {
+        shared_sources: vec![written_source(dir, "a")],
+        ..Settings::default()
+    }
+    .save(&copy)
+    .expect("copy");
+    settings
+}
+
+fn choose(app: &mut App, sources: Vec<SharedSource>) {
+    app.update(Message::Settings(SettingsMessage::SharedSources(sources)));
+    app.update(Message::SharedTick);
+}
+
+#[test]
+fn missing_settings_read_from_their_copy_delete_no_password() {
+    capture_logs();
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    remembered_for_a_and_b(dir.path(), &system);
+    let kept = entries(&system);
+    let settings = copy_listing_a_alone(dir.path());
+    std::fs::remove_file(settings).expect("missing");
+    drop(restart(dir.path(), &system));
+    assert_eq!(entries(&system), kept);
+}
+
+#[test]
+fn damaged_settings_read_from_their_copy_delete_no_password() {
+    capture_logs();
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    remembered_for_a_and_b(dir.path(), &system);
+    let kept = entries(&system);
+    let settings = copy_listing_a_alone(dir.path());
+    std::fs::write(settings, "version = [").expect("damaged");
+    drop(restart(dir.path(), &system));
+    assert_eq!(entries(&system), kept);
+}
+
+/// The sources that have an offline copy beside the settings of `dir`, sorted.
+fn offline_copies(dir: &Path) -> Vec<String> {
+    let mut ids: Vec<String> = std::fs::read_dir(dir.join("SharedSessionCache"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    path.file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn settings_that_cannot_be_used_keep_the_offline_copies_but_of_the_sources_taken_out() {
+    capture_logs();
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    remembered_for_a_and_b(dir.path(), &system);
+    assert_eq!(offline_copies(dir.path()), ["a", "b"]);
+    break_settings(dir.path());
+
+    let mut app = restart(dir.path(), &system);
+    assert_eq!(offline_copies(dir.path()), ["a", "b"], "kept at start");
+    let a = written_source(dir.path(), "a");
+    choose(&mut app, vec![a]);
+    choose(&mut app, Vec::new());
+    assert_eq!(offline_copies(dir.path()), ["b"], "the one taken out alone");
+}
+
+#[tokio::test]
+async fn a_source_taken_out_while_the_vault_is_locked_is_cleaned_once_it_opens() {
+    capture_logs();
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    remembered_for_a_and_b(dir.path(), &system);
+    let mut app = restart(dir.path(), &system);
+    unlock(&mut app, MASTER).await;
+    drop(app);
+    break_settings(dir.path());
+
+    let mut app = restart(dir.path(), &system);
+    let both = || {
+        vec![
+            written_source(dir.path(), "a"),
+            written_source(dir.path(), "b"),
+        ]
+    };
+    choose(&mut app, vec![written_source(dir.path(), "a")]);
+    choose(&mut app, Vec::new());
+    unlock(&mut app, MASTER).await;
+    app.update(Message::SharedTick);
+    choose(&mut app, both());
+    assert_eq!(app.shared_password_count("a"), 0, "taken out");
+    assert_eq!(app.shared_password_count("b"), 1, "never taken out");
+}
+
+#[test]
+fn a_source_listed_again_while_recovering_has_its_count_at_once() {
+    capture_logs();
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    remembered_for_a_and_b(dir.path(), &system);
+    break_settings(dir.path());
+    let mut app = restart(dir.path(), &system);
+    choose(&mut app, vec![written_source(dir.path(), "a")]);
+    assert_eq!(app.shared_password_count("a"), 1);
+}
+
+#[test]
+fn a_settings_line_that_does_not_parse_is_never_logged() {
+    capture_logs();
+    let dir = tempfile::tempdir().expect("dir");
+    let marker = "LOGGED-LINE-MARKER";
+    for name in ["settings.toml", "settings.recovered.toml"] {
+        std::fs::write(dir.path().join(name), format!("{marker} = [")).expect("broken");
+    }
+    drop(restart(dir.path(), &SystemCredentials::memory()));
+    // Not asserted under the lock: a failure would poison it for every other test.
+    let found = LOGGED
+        .0
+        .lock()
+        .expect("log")
+        .iter()
+        .find(|line| line.contains(marker))
+        .cloned();
+    assert_eq!(found, None);
+}

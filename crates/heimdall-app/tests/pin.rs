@@ -376,3 +376,14 @@ fn a_pin_that_cannot_be_saved_is_not_set() {
         "still no PIN"
     );
 }
+
+#[test]
+fn a_pin_set_while_the_settings_cannot_be_used_is_asked_at_the_next_start() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(dir.path().join(SETTINGS_FILE_NAME), "version = [").expect("broken");
+    let mut first = app(dir.path());
+    first.update(Message::DismissDialog);
+    configure(&mut first, "", PIN, PIN);
+    assert_eq!(first.dialog, None, "set");
+    assert!(app(dir.path()).pin_asked());
+}

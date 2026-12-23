@@ -276,6 +276,9 @@ pub struct SharedSessions {
     sources: Vec<Loaded>,
     /// Where the offline copies are kept; none, and none is made or used.
     cache: Option<SourceCache>,
+    /// A copy of a source the settings do not list is kept: the settings are not those of
+    /// their own file.
+    keeps_unlisted_copies: bool,
 }
 
 impl SharedSessions {
@@ -366,8 +369,21 @@ impl SharedSessions {
         // A source taken out of the settings leaves no copy behind, as the C#.
         if let Some(cache) = &cache {
             let kept: Vec<&str> = sources.iter().map(|source| source.id.as_str()).collect();
-            cache.delete_all_except(&kept);
+            if self.keeps_unlisted_copies {
+                // Only the sources held until now, so taken out during this run.
+                for id in previous.keys().filter(|id| !kept.contains(&id.as_str())) {
+                    cache.delete(id);
+                }
+            } else {
+                cache.delete_all_except(&kept);
+            }
         }
+    }
+
+    /// Keeps, or not, the copies of the sources never listed during this run: kept while the
+    /// settings are not those of their own file.
+    pub(crate) fn keep_unlisted_copies(&mut self, keep: bool) {
+        self.keeps_unlisted_copies = keep;
     }
 
     /// Reads again the sources whose file changed and settled since it was read, appeared

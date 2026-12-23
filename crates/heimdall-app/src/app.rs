@@ -33,6 +33,7 @@ use heimdall_core::profile::{
     FtpProfile, LocalProfile, ProfileId, RdpProfile, SshGateway, SshProfile, TelnetProfile,
     VncProfile, WinRmProfile,
 };
+use heimdall_core::recovery_file::{RecoveryFile, log_unopened, open_recovery};
 use heimdall_core::settings::Settings;
 use heimdall_core::store::{MergeReport, ProfileStore, StoreError};
 use heimdall_core::winrm_diagnostic::{Diagnostic, EarlyOutput};
@@ -277,9 +278,6 @@ pub const STARTUP_SLOW_AFTER: std::time::Duration = std::time::Duration::from_se
 
 /// History lines scrolled per wheel notch when the wheel scrolls locally.
 pub const WHEEL_LINES: i32 = 3;
-
-/// Extension of the file profiles are saved to when the profile file is unreadable.
-const RECOVERY_EXTENSION: &str = "recovered.toml";
 
 /// Where the application keeps its files, and how it connects.
 #[derive(Debug, Clone)]
@@ -3063,6 +3061,107 @@ pub struct ConflictRow {
     pub existing: Option<heimdall_files::Stamp>,
 }
 
+/// Where the settings were read from at start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsSource {
+    /// Their own file, or none yet.
+    OwnFile,
+    /// A recovery file or a last good copy: they may be older than what was remembered, so
+    /// nothing is cleaned up on their word.
+    Elsewhere,
+}
+
+/// A profile or settings file that could not be used at start, and the recovery file changes
+/// are saved to instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusableFile {
+    /// The name of the file that could not be used.
+    pub file: String,
+    /// The name of the recovery file.
+    pub saved_in: String,
+    /// What the recovery file started with.
+    pub start: RecoveryStart,
+    /// Technical detail.
+    pub detail: String,
+}
+
+impl UnusableFile {
+    /// `original`, refused with `error`, saved to the recovery file `found`; `from_copy` when
+    /// that one was read from its last good copy.
+    fn new<T>(
+        original: &std::path::Path,
+        found: &RecoveryFile<T>,
+        from_copy: bool,
+        error: &StoreError,
+    ) -> Self {
+        let start = match &found.unusable {
+            _ if found.content.is_none() => RecoveryStart::Nowhere,
+            Some(previous) => RecoveryStart::After {
+                previous: file_name(previous),
+            },
+            None if found.reopened => RecoveryStart::Reopened { from_copy },
+            None => RecoveryStart::Empty,
+        };
+        Self {
+            file: file_name(original),
+            saved_in: file_name(&found.path),
+            start,
+            detail: error.to_string(),
+        }
+    }
+}
+
+/// What a recovery file started with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoveryStart {
+    /// Nothing was there yet.
+    Empty,
+    /// Saved after an earlier start like this one, and opened again.
+    Reopened {
+        /// Read from its own last good copy.
+        from_copy: bool,
+    },
+    /// Started empty beside a recovery file that cannot be used either.
+    After {
+        /// The name of that recovery file, left as it is.
+        previous: String,
+    },
+    /// Nothing can be read or saved there either, a folder of that name: changes are not
+    /// saved.
+    Nowhere,
+}
+
+/// The name of the file at `path`, as messages say it.
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The profiles of `path`, or else of its recovery file, with what is said of it: the
+/// unusable file is never written over.
+fn open_profiles(path: &std::path::Path) -> (ProfileStore, Option<UnusableFile>) {
+    let error = match ProfileStore::open(path) {
+        Ok(store) => {
+            log_unopened(path, path);
+            return (store, None);
+        }
+        Err(error) => error,
+    };
+    log::error!("{}", error.loggable());
+    let found = open_recovery(path, |path| ProfileStore::open(path));
+    log_unopened(path, &found.path);
+    let from_copy = found
+        .content
+        .as_ref()
+        .is_some_and(ProfileStore::recovered_from_backup);
+    let unusable = UnusableFile::new(path, &found, from_copy, &error);
+    let store = found
+        .content
+        .unwrap_or_else(|| ProfileStore::absent(found.path));
+    (store, Some(unusable))
+}
+
 /// A modal decision that concerns the whole window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dialog {
@@ -3489,14 +3588,19 @@ pub enum Dialog {
         /// What it did.
         counts: SessionsCounts,
     },
-    /// The profile or settings file could not be read at start: started without it, saving
-    /// beside it.
+    /// The profile or settings file could not be used at start: started without it, saving
+    /// to a recovery file beside it.
     StoreUnreadable {
-        /// Technical detail.
-        detail: String,
+        /// Each file that could not be used, the profiles first.
+        files: Vec<UnusableFile>,
+        /// The other files read from their last good copy, which would otherwise not be
+        /// said.
+        restored: Vec<String>,
+        /// Said again because no vault is created while the profiles cannot be used.
+        vault_refused: bool,
     },
-    /// The profile or settings files named were unreadable at start and were read from
-    /// their last good copy, as the C# `ConfigRecoveredFromBackupMessage` says: what was
+    /// The profile or settings files named were unreadable or missing at start and were read
+    /// from their last good copy, as the C# `ConfigRecoveredFromBackupMessage` says: what was
     /// saved after that copy may be missing.
     ConfigRecovered {
         /// The files' names, in the order read.
@@ -3927,6 +4031,10 @@ pub struct App {
     /// What the Settings page changes, and the file it is saved to.
     settings: Settings,
     settings_file: std::path::PathBuf,
+    /// Where the settings were read from at start, for the whole run.
+    settings_source: SettingsSource,
+    /// The files that could not be used at start, the profiles first.
+    unusable_files: Vec<UnusableFile>,
     /// What the Files tabs keep between runs: bookmarks, the last download folder.
     files_state: heimdall_core::files_state::FilesState,
     /// The splits made between saved profiles, as the C# `SplitLayoutMemory`: the share a
@@ -4043,31 +4151,30 @@ impl App {
     }
 
     /// The application with the profiles of `config.profiles_file`. A store that cannot
-    /// be read starts empty and the problem is shown.
+    /// be used is replaced by its recovery file and the problem is shown.
     #[must_use]
     #[expect(clippy::too_many_lines, reason = "one line per piece of state")]
     pub fn new(config: AppConfig) -> Self {
         let pending_restore = heimdall_core::session_snapshot::load(
             &heimdall_core::session_snapshot::snapshot_path(&config.profiles_file),
         );
-        let (store, dialog) = match ProfileStore::open(&config.profiles_file) {
-            Ok(store) => (store, None),
-            // Start empty, saving beside the unreadable file so it is never overwritten.
-            Err(error) => (
-                ProfileStore::empty(config.profiles_file.with_extension(RECOVERY_EXTENSION)),
-                Some(Dialog::StoreUnreadable {
-                    detail: error.to_string(),
-                }),
-            ),
-        };
+        let (store, unusable) = open_profiles(&config.profiles_file);
         let vault = VaultState::beside(&config.profiles_file, config.system_credentials.clone());
-        let (settings, settings_file, dialog) = appearance::load_settings(&config, dialog, &store);
+        let appearance::LoadedSettings {
+            settings,
+            file: settings_file,
+            source: settings_source,
+            unusable: unusable_files,
+            dialog,
+        } = appearance::load_settings(&config, unusable, &store);
         let tunnels_panel = !settings.collapse_tunnels_panel;
         let (macros, files_state, split_layouts) = side_files(&config.profiles_file);
         let scheduler = scheduled::Scheduler::open(&config.profiles_file);
         let mut app = Self {
             settings,
             settings_file,
+            settings_source,
+            unusable_files,
             files_state,
             split_layouts,
             transcript_lines: None,

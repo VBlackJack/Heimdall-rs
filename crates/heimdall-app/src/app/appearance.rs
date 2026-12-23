@@ -21,6 +21,7 @@ use std::path::PathBuf;
 
 use heimdall_core::import::citrix_cache;
 use heimdall_core::profile::{RdpDefaults, RdpMode, SshMode};
+use heimdall_core::recovery_file::{log_unopened, open_recovery};
 use heimdall_core::settings::{
     Accent, AppTheme, ColorScheme, Language, Settings, TerminalMinimumContrast,
     anti_idle_interval_accepted, auto_lock_idle_minutes_accepted, max_sessions_accepted,
@@ -36,7 +37,7 @@ use heimdall_core::settings::{
 use heimdall_core::store::ProfileStore;
 use heimdall_term::{MinimumContrast, Palette};
 
-use super::{App, AppConfig, Dialog, Effect, RECOVERY_EXTENSION, TrustedKeysMessage};
+use super::{App, AppConfig, Dialog, Effect, SettingsSource, TrustedKeysMessage, UnusableFile};
 
 /// A change from the Settings page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,40 +240,81 @@ pub fn palette_with_contrast(scheme: ColorScheme, contrast: TerminalMinimumContr
     palette(scheme).with_minimum_contrast(contrast.tenths().map(MinimumContrast::from_tenths))
 }
 
-/// The settings beside the profiles of `config`, the file they are saved to, and the
-/// dialog to show at start: `dialog`, or else the reason the settings could not be read, or
-/// else the files of `store` and the settings read from their last good copy, as the C# says
-/// it at start. Unreadable with no usable copy, the defaults are used and saved beside the
-/// file, never over it.
+/// The settings as the start found them.
+pub(super) struct LoadedSettings {
+    /// What they are.
+    pub settings: Settings,
+    /// The file they are saved to.
+    pub file: PathBuf,
+    /// Where they were read from.
+    pub source: SettingsSource,
+    /// The files that could not be used, the profiles first.
+    pub unusable: Vec<UnusableFile>,
+    /// What to show at start.
+    pub dialog: Option<Dialog>,
+}
+
+/// The settings beside the profiles of `config`, with the dialog to show at start: the files
+/// that could not be used, `profiles` first, or else the files of `store` and the settings
+/// read from their last good copy, as the C# says it at start. Settings that cannot be used
+/// are saved to a recovery file beside them, never over them, and are what that file held,
+/// the defaults at first.
 pub(super) fn load_settings(
     config: &AppConfig,
-    dialog: Option<Dialog>,
+    profiles: Option<UnusableFile>,
     store: &ProfileStore,
-) -> (Settings, PathBuf, Option<Dialog>) {
+) -> LoadedSettings {
     let path = settings_path(&config.profiles_file);
-    let (settings, file, settings_recovered, dialog) = match Settings::load_recovering(&path) {
-        Ok((settings, recovered)) => (settings, path, recovered, dialog),
-        Err(error) => (
-            Settings::default(),
-            path.with_extension(RECOVERY_EXTENSION),
-            false,
-            dialog.or(Some(Dialog::StoreUnreadable {
-                detail: error.to_string(),
-            })),
-        ),
+    // Profiles read from their recovery file's copy are said with that file, not here.
+    let profiles_restored = profiles.is_none() && store.recovered_from_backup();
+    let mut files: Vec<UnusableFile> = profiles.into_iter().collect();
+    let (settings, file, settings_restored) = match Settings::load_recovering(&path) {
+        Ok((settings, recovered)) => {
+            log_unopened(&path, &path);
+            (settings, path, recovered)
+        }
+        Err(error) => {
+            log::error!("{}", error.loggable());
+            let found = open_recovery(&path, Settings::load_recovering);
+            log_unopened(&path, &found.path);
+            let from_copy = matches!(found.content, Some((_, true)));
+            files.push(UnusableFile::new(&path, &found, from_copy, &error));
+            let settings = found.content.map(|(settings, _)| settings);
+            (settings.unwrap_or_default(), found.path, false)
+        }
     };
-    let documents: Vec<String> = [
-        (store.recovered_from_backup(), store.path()),
-        (settings_recovered, file.as_path()),
+    let from_elsewhere = settings_restored || file != settings_path(&config.profiles_file);
+    let source = if from_elsewhere {
+        SettingsSource::Elsewhere
+    } else {
+        SettingsSource::OwnFile
+    };
+    let restored: Vec<String> = [
+        (profiles_restored, store.path()),
+        (settings_restored, file.as_path()),
     ]
     .into_iter()
-    .filter(|(recovered, _)| *recovered)
-    .filter_map(|(_, path)| path.file_name())
-    .map(|name| name.to_string_lossy().into_owned())
+    .filter(|(restored, _)| *restored)
+    .map(|(_, path)| super::file_name(path))
     .collect();
-    let dialog =
-        dialog.or_else(|| (!documents.is_empty()).then_some(Dialog::ConfigRecovered { documents }));
-    (settings, file, dialog)
+    let dialog = if files.is_empty() {
+        (!restored.is_empty()).then_some(Dialog::ConfigRecovered {
+            documents: restored,
+        })
+    } else {
+        Some(Dialog::StoreUnreadable {
+            files: files.clone(),
+            restored,
+            vault_refused: false,
+        })
+    };
+    LoadedSettings {
+        settings,
+        file,
+        source,
+        unusable: files,
+        dialog,
+    }
 }
 
 impl App {

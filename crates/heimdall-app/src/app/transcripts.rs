@@ -19,10 +19,11 @@
 //! its profile says not; `WinRM` only by hand, its `PowerShell` host able to echo what sets
 //! it up. Any session of text by hand, from its tab's menu; each ends with its session.
 
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use super::reconnect::Reopen;
-use super::{App, Notice, Phase, ProfileKind, Tab, TabProfile};
+use super::{App, Notice, Phase, ProfileKind, SettingsSource, Tab, TabProfile};
 use crate::driver::Purpose;
 use crate::ids::TabId;
 use crate::transcript::{
@@ -38,14 +39,22 @@ impl App {
         self.transcript_lines = Some(lines);
     }
 
-    /// Removes, on a thread of its own, the transcripts of the settings' folder older than
-    /// the retention they give, as the C# does at start; nothing when every one is kept.
-    pub fn prune_transcripts(&self) {
+    /// The folder whose old transcripts go and the days they are kept: none when every one is
+    /// kept, or when the settings were not read from their own file, which may keep them
+    /// longer.
+    #[must_use]
+    pub fn transcripts_to_prune(&self) -> Option<(PathBuf, u32)> {
         let days = self.settings.session_log_retention_days;
-        if days == 0 {
+        (days != 0 && self.settings_source == SettingsSource::OwnFile)
+            .then(|| (self.settings.session_log_folder(&self.settings_file), days))
+    }
+
+    /// Removes, on a thread of its own, the transcripts older than the retention, as the C#
+    /// does at start; see [`Self::transcripts_to_prune`].
+    pub fn prune_transcripts(&self) {
+        let Some((folder, days)) = self.transcripts_to_prune() else {
             return;
-        }
-        let folder = self.settings.session_log_folder(&self.settings_file);
+        };
         std::thread::spawn(move || prune_expired(&folder, days, SystemTime::now()));
     }
 

@@ -188,8 +188,8 @@ impl MetadataEntry {
 /// since was written by something else, another instance or an editor.
 #[derive(Clone)]
 enum OnDisk {
-    /// Not known, the store having been made without reading its file: whatever is there
-    /// is replaced, as by a store saving beside an unreadable file.
+    /// Not known, the store having been made without reading its file, or having read its
+    /// last good copy because the file is damaged: whatever is there is replaced.
     Unknown,
     /// There was no file.
     Absent,
@@ -251,6 +251,23 @@ pub enum StoreError {
     },
 }
 
+impl StoreError {
+    /// What may be written to the log: as the error reads, but for a file that does not
+    /// parse, whose error quotes the line, and so what the file holds.
+    #[must_use]
+    pub fn loggable(&self) -> String {
+        match self {
+            Self::Parse { path, .. } => {
+                format!("{}: the file does not parse", path.display())
+            }
+            Self::Io { .. }
+            | Self::Serialize(_)
+            | Self::UnsupportedVersion { .. }
+            | Self::ChangedOutside { .. } => self.to_string(),
+        }
+    }
+}
+
 /// Outcome of [`ProfileStore::merge`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MergeReport {
@@ -260,6 +277,56 @@ pub struct MergeReport {
     pub updated: usize,
     /// Profiles already in the store with the same content.
     pub unchanged: usize,
+}
+
+/// What reading a profile file gave.
+struct ReadFile {
+    /// Its content.
+    file: ProfileFile,
+    /// The text it was read from.
+    text: String,
+    /// That text is the last good copy's.
+    recovered: bool,
+    /// The file itself was not there.
+    missing: bool,
+}
+
+/// Reads the profile file at `path`, or its last good copy; `None` when neither is there.
+///
+/// # Errors
+///
+/// As [`ProfileStore::open`], naming the copy when it is the one at fault.
+fn read_profile_file(path: &Path) -> Result<Option<ReadFile>, StoreError> {
+    let (text, recovered, missing) = match last_good_copy::read_document(path) {
+        Ok(Document::Read(text)) => (text, false, false),
+        Ok(Document::Recovered(text)) => (text, true, false),
+        Ok(Document::Restored(text)) => (text, true, true),
+        Ok(Document::Missing) => return Ok(None),
+        Err(source) => {
+            let path = last_good_copy::file_in_error(path, false);
+            return Err(StoreError::Io { path, source });
+        }
+    };
+    let file: ProfileFile = match toml::from_str(&text) {
+        Ok(file) => file,
+        Err(source) => {
+            let path = last_good_copy::file_in_error(path, recovered);
+            return Err(StoreError::Parse { path, source });
+        }
+    };
+    if !(OLDEST_READ_VERSION..=PROFILE_FILE_VERSION).contains(&file.version) {
+        return Err(StoreError::UnsupportedVersion {
+            path: last_good_copy::file_in_error(path, recovered),
+            found: file.version,
+            expected: PROFILE_FILE_VERSION,
+        });
+    }
+    Ok(Some(ReadFile {
+        file,
+        text,
+        recovered,
+        missing,
+    }))
 }
 
 /// Profiles held in one file.
@@ -313,7 +380,7 @@ pub struct ProfileStore {
     /// What the file held when last read or written here, for a change made outside to be
     /// kept rather than overwritten.
     on_disk: OnDisk,
-    /// The file was unreadable and its last good copy was read instead.
+    /// The file was unreadable or missing and its last good copy was read instead.
     recovered: bool,
 }
 
@@ -344,9 +411,8 @@ pub enum RouteError {
 }
 
 impl ProfileStore {
-    /// An empty store that will save to `path`, without reading it. For when the existing
-    /// file is unreadable: saving then writes to `path`, never over the unreadable file,
-    /// provided the caller passes another path.
+    /// An empty store that will save to `path`, without reading it: whatever is there is
+    /// replaced at the first save.
     #[must_use]
     pub fn empty(path: impl Into<PathBuf>) -> Self {
         Self {
@@ -377,10 +443,20 @@ impl ProfileStore {
         }
     }
 
-    /// Opens the store at `path`; a missing file is an empty store. A file that is not
-    /// readable is read from its last good copy when there is one, as the C# `ConfigManager`
-    /// reads `servers.json`: [`Self::recovered_from_backup`] then says so, and the next save
-    /// replaces the damaged file.
+    /// An empty store over `path`, where nothing can be read or saved now: a file that
+    /// appears there meanwhile is refused at the next save rather than overwritten.
+    #[must_use]
+    pub fn absent(path: impl Into<PathBuf>) -> Self {
+        Self {
+            on_disk: OnDisk::Absent,
+            ..Self::empty(path)
+        }
+    }
+
+    /// Opens the store at `path`; a missing file with no readable copy is an empty store. A
+    /// file that is not readable, or that is missing, is read from its last good copy when
+    /// there is one, as the C# `ConfigManager` reads `servers.json`:
+    /// [`Self::recovered_from_backup`] then says so, and the next save writes the file again.
     ///
     /// # Errors
     ///
@@ -388,28 +464,15 @@ impl ProfileStore {
     /// another format version.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, StoreError> {
         let path = path.into();
-        let (text, recovered) = match last_good_copy::read_document(&path) {
-            Ok(Document::Read(text)) => (text, false),
-            Ok(Document::Recovered(text)) => (text, true),
-            Ok(Document::Missing) => {
-                return Ok(Self {
-                    on_disk: OnDisk::Absent,
-                    ..Self::empty(path)
-                });
-            }
-            Err(source) => return Err(StoreError::Io { path, source }),
+        let Some(ReadFile {
+            file,
+            text,
+            recovered,
+            missing,
+        }) = read_profile_file(&path)?
+        else {
+            return Ok(Self::absent(path));
         };
-        let file: ProfileFile = match toml::from_str(&text) {
-            Ok(file) => file,
-            Err(source) => return Err(StoreError::Parse { path, source }),
-        };
-        if !(OLDEST_READ_VERSION..=PROFILE_FILE_VERSION).contains(&file.version) {
-            return Err(StoreError::UnsupportedVersion {
-                path,
-                found: file.version,
-                expected: PROFILE_FILE_VERSION,
-            });
-        }
         let approved_ica = file.citrix_ica_approved;
         let mut store = Self {
             path,
@@ -470,8 +533,11 @@ impl ProfileStore {
                     (!path.is_empty() && !defaults.is_empty()).then_some((path, defaults))
                 })
                 .collect(),
-            // The damaged file is not what the store holds: the next save replaces it.
-            on_disk: if recovered {
+            // A file created where none was is not overwritten; the damaged one is not what
+            // the store holds, and the next save replaces it.
+            on_disk: if missing {
+                OnDisk::Absent
+            } else if recovered {
                 OnDisk::Unknown
             } else {
                 OnDisk::Text(text)
@@ -625,8 +691,8 @@ impl ProfileStore {
         }
     }
 
-    /// Whether the file was unreadable when opened and its last good copy was read instead,
-    /// as the C# `DocumentsRecoveredFromBackup` says it.
+    /// Whether the file was unreadable or missing when opened and its last good copy was read
+    /// instead, as the C# `DocumentsRecoveredFromBackup` says it.
     #[must_use]
     pub fn recovered_from_backup(&self) -> bool {
         self.recovered

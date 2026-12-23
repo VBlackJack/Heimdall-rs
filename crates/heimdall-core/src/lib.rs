@@ -50,6 +50,7 @@ pub mod post_connect;
 pub mod powershell;
 pub mod profile;
 pub mod proxy;
+pub mod recovery_file;
 pub mod redaction;
 pub mod scheduled;
 pub mod session_snapshot;
