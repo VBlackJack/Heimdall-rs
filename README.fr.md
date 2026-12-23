@@ -192,7 +192,7 @@ Toute version, release comprise, lance une instance alternative (un test à la m
 de démonstration) à côté de celle de l'utilisateur avec `--data-dir <chemin complet>`, comme
 le Heimdall C# : sa propre configuration et ses données sous ce dossier. Ses mots de passe
 enregistrés, sans mot de passe maître, ne sont pas dans le dossier mais dans le magasin
-d'identifiants du système, sous un nom à part (`Heimdall-rs-data-...`) : supprimez-les là
+d'identifiants du système, dans des entrées dont le nom contient `Heimdall-rs-data-` : supprimez-les là
 quand vous supprimez le dossier. Voir
 [`--data-dir` dans une version normale](docs/fr/test-data-folder.md#--data-dir-dans-une-version-normale).
 

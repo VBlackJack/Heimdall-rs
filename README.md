@@ -176,7 +176,7 @@ never on the real profiles, vault or saved passwords: see
 Any build, release included, runs an alternate instance (a hand test, a demo profile) beside
 the user's own with `--data-dir <full path>`, as the C# Heimdall does: its own configuration
 and data under that folder. Its saved passwords, without a master password, are not in the
-folder but in the system's credential store, under a name of their own (`Heimdall-rs-data-...`):
+folder but in the system's credential store, in entries whose name contains `Heimdall-rs-data-`:
 remove them there when you delete the folder. See
 [`--data-dir` in a normal build](docs/test-data-folder.md#--data-dir-in-a-normal-build).
 
