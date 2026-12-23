@@ -81,6 +81,12 @@ if [ "$system" = linux ]; then
     [ -x "$top/$exe" ] || fail "$exe has no executable bit"
 fi
 
+# The index is read by people: plain text, each crate and version once.
+index=$top/third-party-licenses/INDEX.txt
+if LC_ALL=C grep -q $'\033' "$index"; then fail "INDEX.txt holds colour codes"; fi
+repeated=$(cut -f1,2 "$index" | LC_ALL=C sort | uniq -d)
+[ -z "$repeated" ] || fail "INDEX.txt lists these crates twice: $repeated"
+
 # Every link of the release notes to a file at this tag must name a path of the repository.
 broken=0
 for notes in "docs/release-notes/$tag.md" "docs/fr/release-notes/$tag.md"; do

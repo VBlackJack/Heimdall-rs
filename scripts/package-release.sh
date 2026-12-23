@@ -59,7 +59,8 @@ INFO
 licences=$stage/third-party-licenses
 # With forward slashes: a Windows path holds backslashes, which a pattern reads as escapes.
 registry=$(printf '%s' "${CARGO_HOME:-$HOME/.cargo}" | tr '\\' '/')/registry/src
-list=$(cargo tree --locked -p heimdall-ui --target "$target" -e no-build,no-dev,no-proc-macro \
+# No colour, whatever CARGO_TERM_COLOR says: a coloured (*) would escape the sed below.
+list=$(cargo tree --color never --locked -p heimdall-ui --target "$target" -e no-build,no-dev,no-proc-macro \
     --prefix none --format '{p}|{l}|{r}' | sed 's/ (\*)$//' | LC_ALL=C sort -u)
 [ -n "$list" ] || fail "cargo tree listed no crate"
 
