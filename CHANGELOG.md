@@ -11,6 +11,10 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+## [2026.122302] - 2026-12-23
+
+Unsigned pre-release, for testing only.
+
 ### Security
 
 - Import of a picked file, and the automatic C# import on Linux: a profile whose own session
@@ -18,11 +22,12 @@ meant for users is published separately.
   without a word, so its sessions were written to a transcript in clear from the first
   connection. A profile set to Off stays off, and the automatic import of this computer's own
   C# data on Windows keeps what it had. Profiles that v2026.122301 imported with it on stay on:
-  set them to Inherit in the profile if you do not want their transcripts.
+  set them to Off in the profile if you do not want their transcripts, as Inherit follows the
+  general setting.
 - Automatic C# import on Linux: the RDP and FTPS certificates of the C# folder, a copy made by
   hand there, are no longer trusted, as its SSH host keys already were not. The import summary
   counts them as skipped. Certificates that v2026.122301 carried over stay trusted: forget them
-  on the Trusted keys page if you do not want them.
+  in the settings if you do not want them (RDP, Certificates; SSH, Host keys for FTPS).
 
 ### Fixed
 
@@ -276,5 +281,6 @@ release is published.
 - A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
   master password asked at start: it is shown after the unlock.
 
-[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122301...master
+[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...master
+[2026.122302]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122301...v2026.122302
 [2026.122301]: https://github.com/VBlackJack/Heimdall-rs/releases/tag/v2026.122301

@@ -60,7 +60,7 @@ publiée : [`vendor/ironrdp-session`](vendor/ironrdp-session).
 ## iced_widget 0.14.2, éditeur de texte, modifié
 
 Le widget de texte de l'éditeur intégré,
-[`crates/heimdall-ui/src/code_editor.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122301/crates/heimdall-ui/src/code_editor.rs), est
+[`crates/heimdall-ui/src/code_editor.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122302/crates/heimdall-ui/src/code_editor.rs), est
 dérivé de l'éditeur de texte d'iced (`src/text_editor.rs` d'iced_widget 0.14.2), avec une
 marge de numéros de ligne et un défilement horizontal ajoutés.
 
@@ -96,8 +96,8 @@ Compilé dans les exécutables, sans modification.
 ## Palette Dracula Theme
 
 Les couleurs du thème Dracula de la fenêtre et de la palette Dracula des terminaux,
-reproduites dans [`crates/heimdall-ui/src/themes.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122301/crates/heimdall-ui/src/themes.rs) et
-[`crates/heimdall-term/src/palette.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122301/crates/heimdall-term/src/palette.rs). Le thème
+reproduites dans [`crates/heimdall-ui/src/themes.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122302/crates/heimdall-ui/src/themes.rs) et
+[`crates/heimdall-term/src/palette.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122302/crates/heimdall-term/src/palette.rs). Le thème
 Drakul en est dérivé, sa couleur de commentaire éclaircie pour rester lisible.
 
 Source : [Dracula Theme](https://github.com/dracula/dracula-theme), sous licence MIT. Sa
