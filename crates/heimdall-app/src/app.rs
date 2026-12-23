@@ -6223,7 +6223,8 @@ impl App {
         // This computer's own C# store keeps its trust decisions on Windows: they were made
         // here. Elsewhere the folder is a copy made by hand, which decided nothing here, and
         // is read as a picked file is.
-        if !cfg!(windows) {
+        let own_store = cfg!(windows);
+        if !own_store {
             file_import::distrust(&mut report);
         }
         // Bound to the server of the profile that trusted them, as imported now, under the
@@ -6265,7 +6266,7 @@ impl App {
                         read => Some(read),
                     });
             summary.certificates = settings.as_deref().and_then(|text| {
-                match self.carry_certificates(text, &rdp_targets) {
+                match self.carry_certificates(text, &rdp_targets, own_store) {
                     Err(_) if settings_unreadable.is_some() => None,
                     carried => Some(carried),
                 }

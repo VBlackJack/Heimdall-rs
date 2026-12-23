@@ -19,21 +19,32 @@
 //! that give a remote host a reach into this computer are turned off, and a key or ICA file
 //! path that names a network share or a device is cleared, so a file written elsewhere
 //! chooses neither. Each profile that lost something is listed, for the import summary.
+//!
+//! One switch is ours, which the C# has not: a profile's own session logging writes what the
+//! terminal shows, typed input included, to a file in clear, so a file written elsewhere never
+//! turns it on by itself. The profile then follows the user's own setting.
 
 use super::csharp::ImportReport;
-use crate::profile::{CitrixProfile, ProfileId, RdpDefaults, RdpProfile, SshGateway, SshProfile};
+use crate::profile::{
+    CitrixProfile, LocalProfile, ProfileId, RdpDefaults, RdpProfile, SshGateway, SshProfile,
+    TelnetProfile,
+};
 
 /// The NT object-manager prefix, also accepted as a device path.
 const NT_OBJECT_PREFIX: &str = r"\??\";
 
-/// A switch of the C# `ImportedTrustFlags` denylist: turning it on lets the far end reach this
-/// computer, so an import never leaves it on. Smart cards, printers and the clipboard are kept.
+/// A switch the import of a file written elsewhere never leaves on. Those of the C#
+/// `ImportedTrustFlags` denylist let the far end reach this computer; smart cards, printers and
+/// the clipboard are kept. [`TrustSwitch::SessionLogging`] is an addition of ours that the C#
+/// has not: it writes what the terminal shows, typed input included, to a file in clear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrustSwitch {
     /// SSH agent forwarding.
     AgentForwarding,
     /// X11 forwarding.
     X11Forwarding,
+    /// The profile's own recording of its sessions in clear.
+    SessionLogging,
     /// Drive redirection.
     Drives,
     /// USB device redirection.
@@ -112,6 +123,16 @@ fn is_separator(c: char) -> bool {
     c == '\\' || c == '/'
 }
 
+/// Puts a session logging choice turned on back to the user's own setting, saying whether it
+/// was on. One turned off is kept.
+fn reset_session_logging(session_logging: &mut Option<bool>) -> bool {
+    let on = *session_logging == Some(true);
+    if on {
+        *session_logging = None;
+    }
+    on
+}
+
 /// Turns off the switches of `profile` that are on, returning them.
 pub fn reset_ssh(profile: &mut SshProfile) -> Vec<TrustSwitch> {
     let mut turned_off = Vec::new();
@@ -120,6 +141,11 @@ pub fn reset_ssh(profile: &mut SshProfile) -> Vec<TrustSwitch> {
     }
     if std::mem::take(&mut profile.x11_forwarding) {
         turned_off.push(TrustSwitch::X11Forwarding);
+    }
+    // An SFTP profile's form neither shows nor saves this choice: reset without listing it,
+    // as there is nothing the user could turn back on.
+    if reset_session_logging(&mut profile.session_logging) && !profile.sftp {
+        turned_off.push(TrustSwitch::SessionLogging);
     }
     turned_off
 }
@@ -227,6 +253,28 @@ pub fn reset_ssh_profile(profile: &mut SshProfile) -> Option<TrustReset> {
     })
 }
 
+/// What a Telnet or local shell profile lost: its own session logging, the only switch it has.
+fn reset_logging_only(
+    id: &ProfileId,
+    name: &str,
+    session_logging: &mut Option<bool>,
+) -> Option<TrustReset> {
+    reset_session_logging(session_logging).then(|| TrustReset {
+        subject: ResetSubject::Profile(id.clone()),
+        name: name.to_owned(),
+        switches: vec![TrustSwitch::SessionLogging],
+        cleared: Vec::new(),
+    })
+}
+
+fn reset_telnet(profile: &mut TelnetProfile) -> Option<TrustReset> {
+    reset_logging_only(&profile.id, &profile.name, &mut profile.session_logging)
+}
+
+fn reset_local(profile: &mut LocalProfile) -> Option<TrustReset> {
+    reset_logging_only(&profile.id, &profile.name, &mut profile.session_logging)
+}
+
 fn reset_citrix(profile: &mut CitrixProfile) -> Option<TrustReset> {
     let mut cleared = Vec::new();
     clear_path(&mut profile.ica_file, PathField::IcaFile, &mut cleared);
@@ -254,8 +302,9 @@ fn reset_folder(
 
 impl ImportReport {
     /// Takes away what a file written elsewhere may not decide: the trust switches are turned
-    /// off, a key or ICA path on a network share or a device is cleared, and each profile or
-    /// gateway that lost something is listed in [`ImportReport::trust_reset`].
+    /// off, a profile's own session logging turned on is put back to the user's own setting, a
+    /// key or ICA path on a network share or a device is cleared, and each profile or gateway
+    /// that lost something is listed in [`ImportReport::trust_reset`].
     pub fn reset_trust(&mut self) {
         let mut listed = Vec::new();
         listed.extend(self.profiles.iter_mut().filter_map(reset_ssh_profile));
@@ -270,6 +319,8 @@ impl ImportReport {
                 });
             }
         }
+        listed.extend(self.telnet.iter_mut().filter_map(reset_telnet));
+        listed.extend(self.local.iter_mut().filter_map(reset_local));
         listed.extend(self.citrix.iter_mut().filter_map(reset_citrix));
         listed.extend(self.gateways.iter_mut().filter_map(reset_gateway));
         listed.extend(

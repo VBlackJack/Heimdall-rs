@@ -15,7 +15,8 @@
  */
 
 //! The migration of this computer's C# store carrying over its trusted RDP and FTPS
-//! certificates into the trust stores the RDP and FTPS clients use.
+//! certificates into the trust stores the RDP and FTPS clients use, on Windows only: elsewhere
+//! the C# folder is a copy made by hand, and none of them is trusted.
 
 use std::path::Path;
 
@@ -26,7 +27,9 @@ use heimdall_app::{
 use heimdall_core::profile::{ProfileId, SshGateway};
 use heimdall_core::proxy::ProxySettings;
 use heimdall_core::store::ProfileStore;
-use heimdall_rdp::{CertificateHash, CertificateVerdict, Fingerprint, KnownRdpHosts};
+use heimdall_rdp::{
+    CarriedCertificate, CertificateHash, CertificateVerdict, Fingerprint, KnownRdpHosts,
+};
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
 
@@ -58,6 +61,30 @@ fn config(dir: &Path, settings: &str) -> AppConfig {
         files_start: dir.to_owned(),
         system_credentials: SystemCredentials::memory(),
     }
+}
+
+/// `windows` where the C# store is this computer's own, `elsewhere` where it is a copy.
+fn on_windows<T>(windows: T, elsewhere: T) -> T {
+    if cfg!(windows) { windows } else { elsewhere }
+}
+
+/// What importing `settings()` says of its certificates: off Windows, every one that reads is
+/// left out.
+fn carried_from_settings() -> CarriedCertificates {
+    on_windows(
+        CarriedCertificates {
+            rdp: 1,
+            ftps: 2,
+            skipped: 2,
+            invalid: 1,
+        },
+        CarriedCertificates {
+            rdp: 0,
+            ftps: 0,
+            skipped: 5,
+            invalid: 1,
+        },
+    )
 }
 
 /// The report of the import just run.
@@ -96,31 +123,33 @@ fn the_csharp_certificates_are_trusted_as_the_csharp_bound_them() {
     app.update(Message::ImportLegacy);
     assert_eq!(
         report(&app).certificates,
-        Some(Ok(CarriedCertificates {
-            rdp: 1,
-            ftps: 2,
-            skipped: 2,
-            invalid: 1,
-        })),
-        "the profile not imported and the certificate the system validated skipped"
+        Some(Ok(carried_from_settings())),
+        "on Windows, the profile not imported and the certificate the system validated skipped"
     );
     let rdp = KnownRdpHosts::new(dir.path().join("known_rdp_hosts"));
-    let rdp_hash = CertificateHash::from_sha256([1; 32]);
-    assert_eq!(
-        rdp.certificate_verdict("dc.lab", 3390, &any_key(), &rdp_hash)
-            .expect("read"),
-        CertificateVerdict::Known,
-        "bound to the server of the profile that trusted it, whatever its case"
-    );
     let ftps = KnownRdpHosts::new(dir.path().join("known_ftps_hosts"));
-    let ftps_hash = CertificateHash::from_sha256([2; 32]);
-    for (host, port) in [("files.lab", 990), ("fe80::1", 990)] {
+    if cfg!(windows) {
+        let rdp_hash = CertificateHash::from_sha256([1; 32]);
         assert_eq!(
-            ftps.certificate_verdict(host, port, &any_key(), &ftps_hash)
+            rdp.certificate_verdict("dc.lab", 3390, &any_key(), &rdp_hash)
                 .expect("read"),
             CertificateVerdict::Known,
-            "{host}"
+            "bound to the server of the profile that trusted it, whatever its case"
         );
+        let ftps_hash = CertificateHash::from_sha256([2; 32]);
+        for (host, port) in [("files.lab", 990), ("fe80::1", 990)] {
+            assert_eq!(
+                ftps.certificate_verdict(host, port, &any_key(), &ftps_hash)
+                    .expect("read"),
+                CertificateVerdict::Known,
+                "{host}"
+            );
+        }
+    } else {
+        assert!(!rdp.knows("dc.lab", 3390).expect("read"));
+        for host in ["files.lab", "fe80::1"] {
+            assert!(!ftps.knows(host, 990).expect("read"), "{host}");
+        }
     }
     assert!(
         !ftps.knows("public.lab", 990).expect("read"),
@@ -134,6 +163,20 @@ fn a_certificate_carried_over_is_listed_and_forgotten_as_any() {
     let mut app = App::new(config(dir.path(), &settings()));
     app.update(Message::ImportLegacy);
     app.update(Message::DismissDialog);
+    if !cfg!(windows) {
+        // The import trusts nothing here: the certificate is carried over directly, so that
+        // listing and forgetting it are checked on every system.
+        KnownRdpHosts::new(dir.path().join("known_rdp_hosts"))
+            .carry_over(&[CarriedCertificate {
+                host: "dc.lab".to_owned(),
+                port: 3390,
+                certificate: CertificateHash::from_sha256([1; 32]),
+                trusted: None,
+                subject: Some("CN=dc.lab".to_owned()),
+                issuer: None,
+            }])
+            .expect("carry over");
+    }
     app.update(Message::Settings(SettingsMessage::TrustedKeys(
         TrustedKeysMessage::Refresh,
     )));
@@ -160,12 +203,26 @@ fn a_server_trusted_here_is_left_as_it_is_by_a_second_import() {
     app.update(Message::ImportLegacy);
     assert_eq!(
         report(&app).certificates,
-        Some(Ok(CarriedCertificates {
-            rdp: 1,
-            ftps: 1,
-            skipped: 3,
-            invalid: 1,
-        }))
+        Some(Ok(on_windows(
+            CarriedCertificates {
+                rdp: 1,
+                ftps: 1,
+                skipped: 3,
+                invalid: 1,
+            },
+            carried_from_settings(),
+        )))
+    );
+    let rdp = KnownRdpHosts::new(dir.path().join("known_rdp_hosts"));
+    assert_eq!(
+        rdp.knows("dc.lab", 3390).expect("read"),
+        cfg!(windows),
+        "trusted on Windows only"
+    );
+    assert_eq!(
+        ftps.knows("fe80::1", 990).expect("read"),
+        cfg!(windows),
+        "trusted on Windows only"
     );
     assert_eq!(
         ftps.certificate_verdict(
@@ -216,10 +273,13 @@ fn a_part_the_profiles_cannot_read_leaves_the_certificates_read() {
     assert_eq!(
         summary.certificates,
         Some(Ok(CarriedCertificates {
-            ftps: 1,
+            ftps: on_windows(1, 0),
+            skipped: on_windows(0, 1),
             ..CarriedCertificates::default()
         }))
     );
+    let ftps = KnownRdpHosts::new(dir.path().join("known_ftps_hosts"));
+    assert_eq!(ftps.knows("files.lab", 990).expect("read"), cfg!(windows));
 }
 
 #[test]
@@ -243,7 +303,7 @@ fn a_certificate_follows_its_session_renamed_off_a_gateway_s_identifier() {
     assert!(
         matches!(
             report(&app).certificates,
-            Some(Ok(CarriedCertificates { rdp: 1, .. }))
+            Some(Ok(CarriedCertificates { rdp, .. })) if rdp == on_windows(1, 0)
         ),
         "{:?}",
         report(&app).certificates
