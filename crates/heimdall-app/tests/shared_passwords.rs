@@ -1057,7 +1057,15 @@ async fn reset_to_defaults_with_a_locked_vault_forgets_them_once_it_opens() {
     app.update(Message::SharedTick);
     assert_eq!(app.shared_password_count("team"), 1);
 
-    app.update(Message::LockVault);
+    // The vault closed without the lock screen, which takes every dialog: started again, the
+    // start's unlock left aside.
+    drop(app);
+    let mut app = app_over(
+        dir.path(),
+        &[("team", &file(HOST, 22, LOGIN, 5901))],
+        &system,
+    );
+    app.dialog = None;
     reset_to_defaults(&mut app);
     assert!(app.watches_shared_sources(), "the deletion waits");
 
@@ -1283,7 +1291,11 @@ async fn a_reset_with_a_locked_vault_is_still_done_after_the_application_restart
     let mut app = app_over(dir.path(), &listed, &system);
     unlock(&mut app, MASTER).await;
     remember_on_web(&mut app, HOST, 22, LOGIN);
-    app.update(Message::LockVault);
+    // The vault closed without the lock screen, which takes every dialog: started again, the
+    // start's unlock left aside.
+    drop(app);
+    let mut app = app_over(dir.path(), &listed, &system);
+    app.dialog = None;
     reset_to_defaults(&mut app);
     drop(app);
 
@@ -1307,7 +1319,15 @@ async fn a_password_is_not_given_between_a_reset_and_its_deletion() {
     );
     unlock(&mut app, MASTER).await;
     remember_on_web(&mut app, HOST, 22, LOGIN);
-    app.update(Message::LockVault);
+    // The vault closed without the lock screen, which takes every dialog: started again, the
+    // start's unlock left aside.
+    drop(app);
+    let mut app = app_over(
+        dir.path(),
+        &[("team", &file(HOST, 22, LOGIN, 5901))],
+        &system,
+    );
+    app.dialog = None;
     reset_to_defaults(&mut app);
 
     // Opened, and connected to at once, before any look at the files.
@@ -1717,7 +1737,15 @@ async fn a_deferred_reset_that_cannot_be_noted_for_a_restart_is_reported() {
     );
     unlock(&mut app, MASTER).await;
     remember_on_web(&mut app, HOST, 22, LOGIN);
-    app.update(Message::LockVault);
+    // The vault closed without the lock screen, which takes every dialog: started again, the
+    // start's unlock left aside.
+    drop(app);
+    let mut app = app_over(
+        dir.path(),
+        &[("team", &file(HOST, 22, LOGIN, 5901))],
+        &system,
+    );
+    app.dialog = None;
     // A folder where the note would be written: the write fails.
     std::fs::create_dir(dir.path().join("shared-passwords-purge.pending")).expect("folder");
     reset_to_defaults(&mut app);

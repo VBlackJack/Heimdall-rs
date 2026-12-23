@@ -388,6 +388,28 @@ async fn the_lock_screen_offers_windows_hello_and_it_unlocks_the_workspace() {
 }
 
 #[tokio::test]
+async fn windows_hello_at_the_lock_screen_shows_what_was_kept_aside() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let fake = Fake::available();
+    let mut app = open_vault_in(dir.path(), &system, &fake).await;
+    hello(&mut app, &fake, VaultHelloMessage::Enable).await;
+
+    app.update(Message::LockVault);
+    app.update(Message::ExportFinished(
+        heimdall_app::ExportOutcome::Failed("access denied".to_owned()),
+    ));
+    assert!(hello_offered(&app), "the lock screen: {:?}", app.dialog);
+    hello(&mut app, &fake, VaultHelloMessage::Unlock).await;
+    assert!(!app.is_locked());
+    assert!(
+        matches!(app.dialog, Some(Dialog::ExportFailed { .. })),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[tokio::test]
 async fn without_an_enrolment_nothing_is_offered_and_unlock_does_nothing() {
     let dir = tempfile::tempdir().expect("dir");
     let system = SystemCredentials::memory();
@@ -1111,4 +1133,26 @@ fn a_tool_is_read_within_its_time_and_stopped_past_it() {
         vault_hello::run_within(&mut silent, Duration::from_millis(300)),
         None
     );
+}
+
+#[tokio::test]
+async fn windows_hello_answering_under_the_quit_question_unlocks() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let fake = Fake::available();
+    let mut app = open_vault_in(dir.path(), &system, &fake).await;
+    hello(&mut app, &fake, VaultHelloMessage::Enable).await;
+    app.update(Message::LockVault);
+
+    let effects = app.update(Message::VaultHello(VaultHelloMessage::Unlock));
+    // Something arrives, then the window asks to close, Windows Hello still up.
+    app.update(Message::ExportFinished(
+        heimdall_app::ExportOutcome::Failed("access denied".to_owned()),
+    ));
+    app.dialog = Some(Dialog::ConfirmExit {
+        live: 1,
+        unsaved: 0,
+    });
+    run_hello(&mut app, &fake, effects).await;
+    assert!(!app.is_locked(), "{:?}", app.dialog);
 }

@@ -57,7 +57,7 @@ use heimdall_ssh::Secret;
 use sealvault::{Vault, VaultError};
 use zeroize::Zeroizing;
 
-use super::vault_hello::VaultHelloState;
+use super::vault_hello::{VaultHelloMessage, VaultHelloState};
 use super::{App, Dialog, Effect, Message, Tab, TabProfile, UNLOCK_SECRET_ENTRY};
 use crate::citrix::CitrixRefusal;
 use crate::event::{Answer, QuestionKind};
@@ -501,6 +501,21 @@ pub(super) struct VaultState {
     last_ticket: u64,
     /// The passwords of shared sessions remembered in it, and what is known of them.
     pub(super) shared: super::shared_passwords::Remembered,
+    /// The workspace locked.
+    lock: LockState,
+}
+
+/// The master password asked, on the lock screen or at start: a state of its own, which no
+/// dialog raised over it ends.
+#[derive(Debug, Default)]
+struct LockState {
+    /// The lock screen, or the start's unlock, as it was last shown, to be put back; `Some`
+    /// while the workspace is locked or the start waits for the master password.
+    screen: Option<VaultDialog>,
+    /// The last dialog raised meanwhile, shown once unlocked.
+    held: Option<Dialog>,
+    /// That dialog as the unlock showed it, while the user has changed nothing in it.
+    released: Option<Dialog>,
 }
 
 impl VaultState {
@@ -519,6 +534,7 @@ impl VaultState {
             lock_screen: Lockout::default(),
             last_ticket: 0,
             shared: super::shared_passwords::Remembered::default(),
+            lock: LockState::default(),
         }
     }
 
@@ -541,6 +557,11 @@ impl VaultState {
     /// Takes `vault`, opened another way than with the master password, as the open one.
     pub(super) fn put_open(&mut self, vault: Vault) {
         self.open = Some(vault);
+    }
+
+    /// Ends the wait for the master password: the vault is open.
+    pub(super) fn end_lock(&mut self) {
+        self.lock.screen = None;
     }
 
     /// The Windows Hello envelope the system's store keeps for this vault, when it reads.
@@ -1332,6 +1353,7 @@ impl App {
         match done {
             Ok(()) => {
                 self.dialog = None;
+                self.vault.end_lock();
                 match mode {
                     VaultMode::Unlock => self.vault_opened_with_master_password(),
                     VaultMode::Locked => {
@@ -1484,15 +1506,95 @@ impl App {
         // Whoever unlocks it finds nothing of what was closed before, as nothing of the
         // sessions shown is drawn behind the lock screen.
         self.recently_closed.clear();
+        // The lock screen takes the place of the dialog shown: a paste asked about goes
+        // with its question.
+        self.pending_paste = None;
         log::info!("Workspace locked.");
         let dialog = self.vault_dialog(VaultMode::Locked);
+        self.vault.lock.screen = Some(dialog.clone());
         self.dialog = Some(Dialog::Vault(dialog));
     }
 
     /// Whether the workspace is locked: the vault closed behind the lock screen.
     #[must_use]
     pub fn is_locked(&self) -> bool {
-        matches!(&self.dialog, Some(Dialog::Vault(dialog)) if dialog.mode == VaultMode::Locked)
+        matches!(&self.vault.lock.screen, Some(screen) if screen.mode == VaultMode::Locked)
+    }
+
+    /// Before `message` is applied: notes the lock screen, or the start's unlock, as it is,
+    /// to put it back as it was. The answer to a try under way goes to it: it takes the place
+    /// of a question about quitting asked over it meanwhile.
+    pub(super) fn note_lock_screen(&mut self, message: &Message) {
+        let lock = &mut self.vault.lock;
+        match &self.dialog {
+            Some(Dialog::Vault(shown))
+                if matches!(shown.mode, VaultMode::Unlock | VaultMode::Locked) =>
+            {
+                lock.screen = Some(shown.clone());
+            }
+            Some(Dialog::ConfirmExit { .. }) => {
+                if let Some(screen) = &lock.screen
+                    && matches!(
+                        message,
+                        Message::VaultOpened(..)
+                            | Message::VaultHello(VaultHelloMessage::Unlocked(_))
+                    )
+                {
+                    self.dialog = Some(Dialog::Vault(screen.clone()));
+                }
+            }
+            // The start's unlock lasts as long as it is the dialog shown; the lock does not.
+            _ => {
+                if matches!(&lock.screen, Some(screen) if screen.mode == VaultMode::Unlock) {
+                    lock.screen = None;
+                }
+            }
+        }
+    }
+
+    /// After a message is applied. While the master password is awaited, only its dialog, or
+    /// a question about quitting, which names nothing, is shown: any other dialog is kept
+    /// aside, neither drawn nor answered, and the password's goes back. Once unlocked, what
+    /// was kept aside is shown once no other dialog is.
+    pub(super) fn keep_lock_screen(&mut self) {
+        let Some(screen) = &self.vault.lock.screen else {
+            if self.dialog.is_none() {
+                self.dialog = self.vault.lock.held.take();
+                self.vault.lock.released.clone_from(&self.dialog);
+            } else if self.vault.lock.released != self.dialog {
+                self.vault.lock.released = None;
+            }
+            return;
+        };
+        let kept = match &self.dialog {
+            Some(Dialog::Vault(shown)) => shown.mode == screen.mode,
+            Some(Dialog::ConfirmExit { .. }) => true,
+            _ => false,
+        };
+        if kept {
+            return;
+        }
+        let screen = Dialog::Vault(screen.clone());
+        match self.dialog.replace(screen) {
+            // A vault's dialog asks what the lock screen asks, or needs the vault open:
+            // nothing is left of it after the unlock.
+            None | Some(Dialog::Vault(_)) => {}
+            raised => self.vault.lock.held = raised,
+        }
+    }
+
+    /// Whether the dialog shown was put back by an unlock and nothing in it changed since:
+    /// Enter, which may be one more meant for the master password, must not answer it.
+    #[must_use]
+    pub fn enter_waits(&self) -> bool {
+        self.dialog.is_some() && self.dialog == self.vault.lock.released
+    }
+
+    /// Drops the card of a share that ended while kept aside: it has nothing left to show.
+    pub(super) fn drop_held_share_card(&mut self) {
+        if matches!(self.vault.lock.held, Some(Dialog::ShareStarted)) {
+            self.vault.lock.held = None;
+        }
     }
 
     /// Dismisses the vault dialog as its Cancel does: at start the application quits, the
@@ -1506,6 +1608,8 @@ impl App {
             VaultMode::Unlock => {
                 log::info!("Vault unlock gate not satisfied; exiting.");
                 self.dialog = None;
+                // Nothing kept aside is shown on the way out.
+                self.vault.lock = LockState::default();
                 Some(vec![Effect::Exit])
             }
             VaultMode::Create | VaultMode::Change | VaultMode::Disable => {
