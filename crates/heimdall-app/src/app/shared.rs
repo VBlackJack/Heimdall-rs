@@ -34,7 +34,7 @@ use heimdall_core::store::StoreError;
 
 use super::connect_as::transient_id;
 use super::reconnect::Reopen;
-use super::{App, Effect, TabProfile};
+use super::{App, Effect, SettingsSource, TabProfile};
 use crate::driver::Purpose;
 use crate::shared_sessions::{SharedSession, SharedSessions, SharedTarget};
 
@@ -56,6 +56,8 @@ impl App {
             .parent()
             .map(|folder| folder.join(crate::shared_cache::DIRECTORY_NAME));
         self.shared.set_cache_directory(cache);
+        self.shared
+            .keep_unlisted_copies(self.settings_source == SettingsSource::Elsewhere);
         self.resume_shared_purge();
         self.shared.load(&sources, &variables);
         self.sync_shared_gateways();

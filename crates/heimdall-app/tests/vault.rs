@@ -1872,3 +1872,33 @@ async fn no_vault_is_created_while_the_profiles_could_not_be_read() {
     assert!(!dir.path().join(heimdall_app::VAULT_FILE_NAME).exists());
     assert_eq!(held(&system), before);
 }
+
+#[test]
+fn the_refusal_to_create_a_vault_names_the_unusable_profile_file() {
+    let dir = tempfile::tempdir().expect("dir");
+    let profiles_file = dir.path().join("profiles.toml");
+    std::fs::write(&profiles_file, b"this is [ not toml").expect("file");
+    std::fs::write(dir.path().join("settings.toml"), b"this is [ not toml").expect("file");
+    let mut app = App::new(AppConfig {
+        profiles_file,
+        known_hosts: dir.path().join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.path().to_owned(),
+        system_credentials: SystemCredentials::memory(),
+    });
+    app.update(Message::DismissDialog);
+    assert!(submit_creation(&mut app).is_empty());
+    let Some(Dialog::StoreUnreadable {
+        files,
+        restored,
+        vault_refused: true,
+    }) = &app.dialog
+    else {
+        panic!("{:?}", app.dialog);
+    };
+    assert!(restored.is_empty());
+    let files: Vec<&str> = files.iter().map(|file| file.file.as_str()).collect();
+    assert_eq!(files, ["profiles.toml"]);
+}

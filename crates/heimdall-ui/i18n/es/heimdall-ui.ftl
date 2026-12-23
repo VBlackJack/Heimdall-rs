@@ -584,14 +584,20 @@ ui-import-mobaxterm-passwords-detected = { $count ->
     [one] Se detectó { $count } contraseña almacenada en el archivo de MobaXterm. MobaXterm la cifra con un algoritmo propietario, así que no se importó; vuelve a introducir las credenciales de la sesión afectada.
    *[other] Se detectaron { $count } contraseñas almacenadas en el archivo de MobaXterm. MobaXterm las cifra con un algoritmo propietario, así que no se importaron; vuelve a introducir las credenciales de las sesiones afectadas.
 }
-ui-dialog-store-title = No se pudo usar el archivo de perfiles
-ui-dialog-store-body = Heimdall arrancó sin perfiles; los cambios se guardan junto al archivo ilegible, que queda intacto.
+ui-dialog-store-title = No se pudo usar un archivo de configuración
+ui-dialog-store-body = No se pudo usar { $file }, que queda intacto. Heimdall arrancó sin él. Sus cambios se guardan en { $saved }, que se vuelve a abrir en cada arranque mientras no se pueda usar { $file }.
+ui-dialog-store-body-reopened = No se pudo usar { $file }, que queda intacto. Heimdall abrió en su lugar { $saved }, donde se guardaron sus cambios tras un arranque similar, y sigue guardando ahí.
+ui-dialog-store-body-copy = No se pudo leer { $saved } o no existía, y se cargó desde su última copia válida: pueden faltar los cambios guardados después de esa copia.
+ui-dialog-store-body-next = No se pudieron usar { $file } ni { $previous }, que quedan intactos. Heimdall arrancó sin ellos. Sus cambios se guardan en { $saved }, que se vuelve a abrir en cada arranque mientras no se pueda usar { $file }.
+ui-dialog-store-body-nowhere = No se pudo usar { $file }, que queda intacto. Heimdall arrancó sin él. Sus cambios no se pueden guardar: tampoco se puede usar { $saved }.
+ui-dialog-store-return = Cuando { $file } se pueda usar de nuevo, solo se abrirá ese archivo: el contenido de { $saved } no se le añade.
+ui-dialog-store-vault = No se definió ninguna contraseña maestra: Heimdall no conoce las contraseñas de los perfiles de { $file }.
 ui-dialog-save-failed-title = Error al guardar
 ui-dialog-save-failed-body = No se pudo guardar: { $detail }
 ui-dialog-store-changed-title = Perfiles no guardados
 ui-dialog-store-changed-body = El archivo de perfiles fue modificado por otro programa u otro Heimdall desde que se leyó, así que este cambio no se guardó y el archivo quedó como estaba. Vuelva a abrir Heimdall para cargar el archivo actual y luego repita el cambio.
 ui-dialog-config-recovered-title = Configuración restaurada
-ui-dialog-config-recovered-body = No se pudo leer { $documents } y se cargó desde su última copia válida. Pueden faltar los cambios guardados después de esa copia.
+ui-dialog-config-recovered-body = No se pudo leer { $documents } o no existía, y se cargó desde su última copia válida. Pueden faltar los cambios guardados después de esa copia. Para volver a los valores predeterminados, cierre Heimdall y elimine el archivo y su copia .bak.
 ui-dialog-config-recovered-separator = {", "}
 ui-dialog-detail = Detalle: { $detail }
 

@@ -19,9 +19,9 @@
 
 use std::path::Path;
 
-use heimdall_app::{App, AppConfig, Dialog, Message, SettingsMessage};
+use heimdall_app::{App, AppConfig, Dialog, Message, RecoveryStart, SettingsMessage};
 use heimdall_core::profile::{ProfileId, SshProfile};
-use heimdall_core::settings::{ColorScheme, SETTINGS_FILE_NAME};
+use heimdall_core::settings::{ColorScheme, SETTINGS_FILE_NAME, Settings};
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::AgentSource;
 use heimdall_term::{GridSize, Palette, Rgb};
@@ -135,6 +135,38 @@ fn an_unreadable_settings_file_is_said_and_never_written_over() {
         "the unreadable file is left as it was"
     );
     assert!(dir.path().join("settings.recovered.toml").is_file());
+}
+
+#[test]
+fn settings_saved_beside_an_unreadable_file_are_those_of_the_next_start() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(
+        dir.path().join(SETTINGS_FILE_NAME),
+        "version = 1\nterminal = [",
+    )
+    .expect("written");
+    let mut first = app(dir.path());
+    first.update(Message::DismissDialog);
+    first.update(Message::Settings(SettingsMessage::ColorScheme(
+        ColorScheme::Monokai,
+    )));
+    first.update(Message::Settings(SettingsMessage::TerminalFontSize(20)));
+    drop(first);
+
+    let mut second = app(dir.path());
+    second.update(Message::DismissDialog);
+    second.update(Message::Settings(SettingsMessage::TerminalFontSize(21)));
+    second.update(Message::Settings(SettingsMessage::TerminalFontSize(22)));
+    drop(second);
+
+    let kept = std::fs::read_dir(dir.path())
+        .expect("dir")
+        .filter_map(|entry| std::fs::read_to_string(entry.expect("entry").path()).ok())
+        .any(|content| content.to_lowercase().contains("monokai"));
+    assert!(
+        kept,
+        "the scheme chosen in the first run is in no file any more"
+    );
 }
 
 #[test]
@@ -417,4 +449,162 @@ fn the_citrix_workspace_settings_are_checked_before_they_are_kept() {
     assert!(app.settings().citrix_self_service_path.is_empty());
     assert!(app.settings().citrix_cache_directory.is_empty());
     assert!(app.settings().citrix_cache_store_prefix.is_empty());
+}
+
+/// The application over `dir` as it is, nothing saved first.
+fn start(dir: &Path) -> App {
+    App::new(AppConfig {
+        profiles_file: dir.join("profiles.toml"),
+        known_hosts: dir.join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.to_owned(),
+        system_credentials: heimdall_app::SystemCredentials::memory(),
+    })
+}
+
+/// The files the start said it could not use, and the others it said were restored.
+fn said(app: &App) -> (Vec<(String, String, RecoveryStart)>, Vec<String>) {
+    match &app.dialog {
+        Some(Dialog::StoreUnreadable {
+            files,
+            restored,
+            vault_refused: false,
+        }) => (
+            files
+                .iter()
+                .map(|file| (file.file.clone(), file.saved_in.clone(), file.start.clone()))
+                .collect(),
+            restored.clone(),
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn entry(file: &str, saved_in: &str, start: RecoveryStart) -> (String, String, RecoveryStart) {
+    (file.to_owned(), saved_in.to_owned(), start)
+}
+
+#[test]
+fn the_settings_of_a_recovery_file_are_those_of_the_next_start() {
+    let dir = tempfile::tempdir().expect("dir");
+    let settings = dir.path().join(SETTINGS_FILE_NAME);
+    std::fs::write(&settings, "version = [").expect("written");
+    let mut first = start(dir.path());
+    first.update(Message::DismissDialog);
+    first.update(Message::Settings(SettingsMessage::ColorScheme(
+        ColorScheme::Monokai,
+    )));
+    first.update(Message::Settings(SettingsMessage::TerminalFontSize(20)));
+
+    let second = start(dir.path());
+    assert_eq!(second.settings().color_scheme, ColorScheme::Monokai);
+    assert_eq!(second.settings().terminal_font_size, 20);
+    assert_eq!(
+        said(&second).0,
+        [entry(
+            SETTINGS_FILE_NAME,
+            "settings.recovered.toml",
+            RecoveryStart::Reopened { from_copy: false }
+        )]
+    );
+
+    // Both of the recovery file broken: the next one, the others left.
+    let recovery = dir.path().join("settings.recovered.toml");
+    std::fs::write(&recovery, "version = [[").expect("broken");
+    std::fs::remove_file(dir.path().join("settings.recovered.toml.bak")).expect("copy gone");
+    let mut third = start(dir.path());
+    assert_eq!(
+        said(&third).0,
+        [entry(
+            SETTINGS_FILE_NAME,
+            "settings.recovered-2.toml",
+            RecoveryStart::After {
+                previous: "settings.recovered.toml".to_owned()
+            }
+        )]
+    );
+    third.update(Message::DismissDialog);
+    third.update(Message::Settings(SettingsMessage::TerminalFontSize(21)));
+    assert!(dir.path().join("settings.recovered-2.toml").is_file());
+    assert_eq!(std::fs::read(&recovery).expect("left"), b"version = [[");
+    assert_eq!(std::fs::read(&settings).expect("left"), b"version = [");
+}
+
+#[test]
+fn settings_read_from_their_copy_prune_no_transcript() {
+    let dir = tempfile::tempdir().expect("dir");
+    let settings = dir.path().join(SETTINGS_FILE_NAME);
+    Settings {
+        session_log_retention_days: 7,
+        ..Settings::default()
+    }
+    .save(&settings)
+    .expect("saved");
+    let read = start(dir.path()).transcripts_to_prune();
+    assert_eq!(read.map(|(_, days)| days), Some(7), "read from their file");
+    std::fs::rename(
+        &settings,
+        heimdall_core::last_good_copy::backup_path(&settings),
+    )
+    .expect("the copy alone");
+    let restarted = start(dir.path());
+    assert_eq!(restarted.settings().session_log_retention_days, 7);
+    assert_eq!(restarted.transcripts_to_prune(), None);
+}
+
+#[test]
+fn a_folder_in_the_place_of_the_recovery_file_is_said_as_nowhere_to_save() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(dir.path().join(SETTINGS_FILE_NAME), "version = [").expect("written");
+    std::fs::create_dir(dir.path().join("settings.recovered.toml")).expect("folder");
+    assert_eq!(
+        said(&start(dir.path())).0,
+        [entry(
+            SETTINGS_FILE_NAME,
+            "settings.recovered.toml",
+            RecoveryStart::Nowhere
+        )]
+    );
+}
+
+#[test]
+fn both_files_unusable_are_said_together_the_profiles_first() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(dir.path().join("profiles.toml"), "version = [").expect("written");
+    std::fs::write(dir.path().join(SETTINGS_FILE_NAME), "version = [").expect("written");
+    assert_eq!(
+        said(&start(dir.path())),
+        (
+            vec![
+                entry(
+                    "profiles.toml",
+                    "profiles.recovered.toml",
+                    RecoveryStart::Empty
+                ),
+                entry(
+                    SETTINGS_FILE_NAME,
+                    "settings.recovered.toml",
+                    RecoveryStart::Empty
+                ),
+            ],
+            Vec::new()
+        )
+    );
+}
+
+#[test]
+fn settings_read_from_their_copy_are_still_said_beside_unusable_profiles() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut first = app(dir.path());
+    for scheme in [ColorScheme::Nord, ColorScheme::Monokai] {
+        first.update(Message::Settings(SettingsMessage::ColorScheme(scheme)));
+    }
+    std::fs::write(dir.path().join(SETTINGS_FILE_NAME), "").expect("emptied");
+    std::fs::write(dir.path().join("profiles.toml"), "version = [").expect("written");
+    std::fs::remove_file(dir.path().join("profiles.toml.bak")).ok();
+    let (files, restored) = said(&start(dir.path()));
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(restored, [SETTINGS_FILE_NAME]);
 }

@@ -2520,7 +2520,7 @@ impl Settings {
         *self = kept;
     }
 
-    /// Reads the settings at `path`; a missing file holds the defaults.
+    /// Reads the settings at `path`; a missing file with no readable copy holds the defaults.
     ///
     /// # Errors
     ///
@@ -2530,10 +2530,10 @@ impl Settings {
         Self::load_recovering(path).map(|(settings, _)| settings)
     }
 
-    /// Reads the settings at `path` as [`Self::load`] does, a file that is not readable read
-    /// from its last good copy when there is one, as the C# `ConfigManager` reads
+    /// Reads the settings at `path` as [`Self::load`] does, a file that is not readable or is
+    /// missing read from its last good copy when there is one, as the C# `ConfigManager` reads
     /// `settings.json`; with whether it was, for the application to say so. The next save
-    /// replaces the damaged file.
+    /// writes the file again.
     ///
     /// # Errors
     ///
@@ -2541,22 +2541,22 @@ impl Settings {
     pub fn load_recovering(path: &Path) -> Result<(Self, bool), StoreError> {
         let (text, recovered) = match crate::last_good_copy::read_document(path) {
             Ok(Document::Read(text)) => (text, false),
-            Ok(Document::Recovered(text)) => (text, true),
+            Ok(Document::Recovered(text) | Document::Restored(text)) => (text, true),
             Ok(Document::Missing) => return Ok((Self::default(), false)),
             Err(source) => {
                 return Err(StoreError::Io {
-                    path: path.to_owned(),
+                    path: crate::last_good_copy::file_in_error(path, false),
                     source,
                 });
             }
         };
         let file: SettingsFile = toml::from_str(&text).map_err(|source| StoreError::Parse {
-            path: path.to_owned(),
+            path: crate::last_good_copy::file_in_error(path, recovered),
             source,
         })?;
         if file.version > SETTINGS_FILE_VERSION {
             return Err(StoreError::UnsupportedVersion {
-                path: path.to_owned(),
+                path: crate::last_good_copy::file_in_error(path, recovered),
                 found: file.version,
                 expected: SETTINGS_FILE_VERSION,
             });

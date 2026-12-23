@@ -1243,8 +1243,11 @@ impl App {
         if !creating || self.store.path() == profiles_file {
             return false;
         }
+        // The profiles are not in their file: their entry is the first.
         self.dialog = Some(Dialog::StoreUnreadable {
-            detail: profiles_file.display().to_string(),
+            files: self.unusable_files.first().cloned().into_iter().collect(),
+            restored: Vec::new(),
+            vault_refused: true,
         });
         true
     }
