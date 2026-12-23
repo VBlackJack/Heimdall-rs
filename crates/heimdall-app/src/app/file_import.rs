@@ -618,9 +618,10 @@ pub(super) fn trust_warnings(reset: Vec<TrustReset>) -> Vec<FileWarning> {
 /// `report` without the trust decisions made on the machine that wrote its file: skipping the
 /// check of a `WinRM` host's certificate is decided here, by whoever imports, and so are the
 /// switches that give a remote host a reach into this computer (agent and X11 forwarding,
-/// drives, USB, webcam, serial ports, turned off) and a key or ICA path on a share or a device
-/// (cleared), listed in the summary. This is the reset of every picked file, a `servers.json`
-/// or the C# export included: re-importing your own export resets them.
+/// drives, USB, webcam, serial ports, turned off), a profile's own session logging (put back to
+/// the user's own setting) and a key or ICA path on a share or a device (cleared), listed in the
+/// summary. This is the reset of every picked file, a `servers.json` or the C# export included:
+/// re-importing your own export resets them.
 pub(super) fn distrust(report: &mut ImportReport) {
     report.reset_trust();
     // Servers trusted elsewhere are not trusted here: only this computer's own C# store

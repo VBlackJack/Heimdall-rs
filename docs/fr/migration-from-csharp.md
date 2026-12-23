@@ -33,16 +33,17 @@ dupliqué.
 | Passerelles SSH | Créées ou fusionnées ; un profil qui référençait une passerelle absente est signalé. |
 | Chemin du certificat utilisateur SSH | Le chemin du certificat d'un profil et d'une passerelle est repris (voir [Certificats utilisateur SSH](ssh-user-certificates.md)). |
 | Clés d'hôte SSH de confiance | Clés et empreintes sont reprises : les serveurs connus ne redemandent rien. |
-| Certificats RDP et FTPS de confiance | Par le bouton **Importer des connexions** seulement : ceux que vous aviez confirmés dans le C# pour un profil RDP ou un serveur FTPS sont repris, et ces serveurs ne redemandent rien tant qu'ils gardent le même certificat. Avec un autre, RDP pose la question, et FTPS, sauf si le système lui fait confiance, refuse tant que vous n'avez pas oublié l'ancien. Un certificat RDP confirmé pour une adresse saisie à la main n'est pas repris. La boîte d'import les compte. |
+| Certificats RDP et FTPS de confiance | Par le bouton **Importer des connexions**, sous Windows seulement : ceux que vous aviez confirmés dans le C# pour un profil RDP ou un serveur FTPS sont repris, et ces serveurs ne redemandent rien tant qu'ils gardent le même certificat. Avec un autre, RDP pose la question, et FTPS, sauf si le système lui fait confiance, refuse tant que vous n'avez pas oublié l'ancien. Un certificat RDP confirmé pour une adresse saisie à la main n'est pas repris. Sous Linux, aucun n'est approuvé. La boîte d'import les compte, ceux laissés de côté comme ignorés. |
 | Connexions planifiées | Reprises avec leur planning. |
 | Préférences du C# | Présentées d'abord pour relecture, appliquées seulement si vous confirmez. Une préférence que vous avez déjà changée dans Heimdall-rs est conservée. |
 
 Seul le bouton **Importer des connexions** reprend les clés et certificats de confiance et les
 connexions planifiées du C# ; un fichier que vous choisissez par **Importer des sessions** ne
-les apporte pas. Sous Linux, il ne reprend ni les clés d'hôte SSH ni les connexions planifiées.
-Le bouton **Importer des connexions** reprend aussi les préférences du C#, comme le fait un
-fichier **Exporter les paramètres** du C# que vous choisissez par **Importer des paramètres...**
-sur la page **À propos**.
+les apporte pas. Sous Linux, il n'en reprend aucun : le dossier C# y est une copie faite à la
+main, qui n'a rien décidé sur cet ordinateur, donc ses clés d'hôte SSH, ses certificats RDP et
+FTPS et ses connexions planifiées sont laissés de côté. Le bouton **Importer des connexions**
+reprend aussi les préférences du C#, comme le fait un fichier **Exporter les paramètres** du C#
+que vous choisissez par **Importer des paramètres...** sur la page **À propos**.
 
 Les valeurs par défaut des dossiers fonctionnent autrement : le C# les résout à la
 connexion, depuis le dossier du profil, le plus profond d'abord. Heimdall-rs les résout une
@@ -54,9 +55,11 @@ Importer un fichier que vous avez choisi, y compris votre propre export C# ou `s
 réinitialise les réglages qui donnent à un hôte distant une prise sur cet ordinateur : le
 transfert de l'agent SSH, le transfert X11 et la redirection RDP des lecteurs, de l'USB, de
 la webcam et des ports série sont désactivés, et un chemin de clé, de certificat ou de fichier ICA sur un
-partage réseau ou un périphérique est effacé. Réimporter votre propre export réinitialise donc
-ces réglages ; le résumé d'import les liste par profil, et vous les réactivez dans le profil.
-Sous Windows, le bouton **Importer des connexions**, qui lit les données C# de cet ordinateur,
+partage réseau ou un périphérique est effacé. Un profil dont la **Journalisation des sessions** est
+sur **Activé** arrive sur **Hériter** : ses sessions ne sont écrites en clair dans une transcription
+que si votre propre réglage le demande. Un profil sur **Désactivé** le reste. Réimporter votre propre
+export réinitialise donc ces réglages ; le résumé d'import les liste par profil, et vous les
+réactivez dans le profil. Sous Windows, le bouton **Importer des connexions**, qui lit les données C# de cet ordinateur,
 les conserve.
 
 ### Réimporter un fichier MobaXterm
@@ -123,6 +126,7 @@ comme ils étaient dans le C# : vérifiez-les avant de vous connecter.
 | NOTES | Les notes de travail sont des fichiers Markdown, éditées en texte brut ; une note peut être copiée en Markdown ou en page HTML. | Pas de moteur web embarqué. |
 | DIAGRAM | Un éditeur de texte pour la source (Mermaid, Graphviz DOT, PlantUML, ASCII). Il ne dessine pas le diagramme : affichez-le dans un outil externe. | Pas de moteur web embarqué. |
 | CERT | Lit aussi le certificat d'un serveur TLS 1.0 à 1.2, pour affichage seulement, avec un avertissement. Heimdall-rs ne négocie jamais ces versions pour une vraie connexion. | Permet d'inspecter et d'auditer d'anciens serveurs sans affaiblir aucune connexion. |
+| Journalisation des sessions d'un profil importé | Un fichier que vous choisissez ou, sous Linux, le dossier C# n'active jamais de lui-même les transcriptions d'un profil : sa **Journalisation des sessions** passe de **Activé** à **Hériter**, et le résumé d'import liste le profil. Le C# la laisse activée. | Une transcription garde en clair ce qu'affiche le terminal, votre saisie comprise : l'enregistrer est votre décision. |
 | Commandes importées ou partagées | Une commande qui vient de l'extérieur (import C# ou MobaXterm, fichier de sessions partagées) n'est jamais tapée avant que vous appuyiez sur **Exécuter et mémoriser** dans la confirmation, et chaque étape de ce genre est demandée à part : modifier une autre étape, un délai, l'ordre ou l'activation ne la rend pas fiable, et enregistrer le formulaire du profil non plus. L'approbation mémorisée d'une session partagée est liée au texte exact de la commande, à la destination (hôte, port, compte, passerelle) et au fichier partagé, et n'est pas mémorisée du tout pour une session dont le compte est demandé à la connexion. | Le C# approuvait les commandes importées à l'enregistrement du formulaire du profil, et un fichier partagé est modifié par d'autres personnes : une commande ne doit jamais s'exécuter parce qu'autre chose a été enregistré. |
 | Programmes locaux et fichiers ICA importés | Un profil de shell ou de programme local qui vient d'un import ne s'exécute qu'une fois approuvé, et un profil Citrix importé qui désigne un fichier ICA demande avant son premier lancement, en montrant le fichier ; **Autoriser et lancer** approuve exactement ce fichier, et la question revient si le profil désigne un autre fichier. Enregistrer le formulaire d'un profil n'approuve une commande, un programme, un dossier, la case administrateur ou un chemin ICA que si vous l'y avez écrit ou modifié : un renommage, un déplacement de dossier ou tout autre champ n'approuve rien. Un profil Citrix enregistré par une version plus ancienne est demandé une fois. Le C# n'approuve que par **Autoriser l'exécution** sur l'avis ou sur la question posée à la connexion, jamais en modifiant le champ. | Une approbation nomme ce que vous avez vu. Saisir une nouvelle commande dans le formulaire est un acte délibéré, et le formulaire la montre entière ; ouvrir un profil pour le renommer n'est pas un accord pour ce qu'un import y a mis. |
 | Mots de passe des sessions partagées | Le mot de passe d'une session partagée SSH, SFTP ou VNC peut être mémorisé sur cet ordinateur : cochez **Mémoriser ce mot de passe sur cet ordinateur** quand il est demandé (la case est décochée au départ). Il est conservé une fois que le serveur l'a accepté, dans le magasin d'identifiants du système ou dans le coffre, jamais dans les paramètres, un export, la copie hors ligne ni un journal. Il est classé par protocole, hôte, port et identifiant, pas par session : un fichier partagé qui déplace une session vers un autre serveur ou un autre compte ne trouve aucun mot de passe et il vous est redemandé. Un mot de passe refusé par le serveur est oublié, et **Oublier les mots de passe mémorisés** dans les sources partagées des paramètres oublie toute une source. Un bastion sur la route et les sessions RDP ne mémorisent rien. | Un fichier partagé est modifié par d'autres personnes : un mot de passe ne doit jamais suivre une session vers un serveur pour lequel il n'a pas été saisi. |

@@ -606,6 +606,7 @@ ui-import-trust-switches-off = { $profile } : désactivés par l'import : { $swi
 ui-import-path-cleared = { $profile } : le chemin { $field } pointait vers un partage réseau ou un périphérique et a été effacé ({ $value }). Saisissez-le de nouveau dans le profil si vous faites confiance à cet emplacement.
 ui-import-trust-agent = transfert de l'agent SSH
 ui-import-trust-x11 = transfert X11
+ui-import-trust-session-logging = journalisation des sessions propre au profil (désormais sur Hériter)
 ui-import-trust-drives = redirection des lecteurs
 ui-import-trust-usb = redirection USB
 ui-import-trust-webcam = redirection de la webcam

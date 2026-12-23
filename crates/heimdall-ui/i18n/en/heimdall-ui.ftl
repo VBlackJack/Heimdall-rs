@@ -731,6 +731,7 @@ ui-import-trust-switches-off = { $profile }: turned off { $switches }. Turn them
 ui-import-path-cleared = { $profile }: the { $field } pointed at a network share or a device and was cleared ({ $value }). Enter it again in the profile if you trust that location.
 ui-import-trust-agent = SSH agent forwarding
 ui-import-trust-x11 = X11 forwarding
+ui-import-trust-session-logging = the profile's own session logging (now set to Inherit)
 ui-import-trust-drives = drive redirection
 ui-import-trust-usb = USB redirection
 ui-import-trust-webcam = webcam redirection
