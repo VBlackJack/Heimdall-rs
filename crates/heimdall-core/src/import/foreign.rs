@@ -162,8 +162,8 @@ pub enum FileWarning {
         host: String,
     },
     /// A profile written elsewhere came with switches turned on that give a remote host a
-    /// reach into this computer; the import turned them off
-    /// ([`super::trust::TrustSwitch`]).
+    /// reach into this computer, or with its own session logging on; the import turned them
+    /// off ([`super::trust::TrustSwitch`]).
     TrustSwitchesTurnedOff {
         /// The profile's name.
         profile: String,

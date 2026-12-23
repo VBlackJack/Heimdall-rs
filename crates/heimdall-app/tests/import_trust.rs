@@ -16,7 +16,8 @@
 
 //! What an import of a picked file turns off, as the C# Heimdall 2026.12: agent and X11
 //! forwarding, drive, USB, webcam and serial port redirection, and a key or ICA path on a
-//! share or a device, listed per profile in the summary; the `.rdp` import turns off the same
+//! share or a device, listed per profile in the summary; a profile's own session logging, which
+//! the C# keeps, put back to the user's setting too; the `.rdp` import turns off the same
 //! redirections and its preview says a file that turns NLA off; the automatic import of this
 //! computer's own C# data keeps its switches on Windows only.
 
@@ -331,4 +332,68 @@ fn a_replace_row_of_the_preview_lists_only_what_it_turns_on() {
         [TrustSwitch::Usb],
         "the drive was the user's"
     );
+}
+
+/// Sessions of text whose file asks for a transcript of each, in clear, by the profile itself.
+const RECORDED: &str = r#"[
+  {"id":"s1","displayName":"shell","remoteServer":"s.lab","connectionType":"SSH",
+   "sessionLoggingOverride":true},
+  {"id":"t1","displayName":"switch","remoteServer":"t.lab","connectionType":"Telnet",
+   "sessionLoggingOverride":true},
+  {"id":"l1","displayName":"prompt","connectionType":"LOCAL","localShellExecutable":"pwsh",
+   "sessionLoggingOverride":true}
+]"#;
+
+/// The session logging choices of the SSH, Telnet and local profiles of `app`.
+fn session_logging(app: &App) -> [Option<bool>; 3] {
+    [
+        app.profiles()[0].session_logging,
+        app.telnet_profiles()[0].session_logging,
+        app.local_profiles()[0].session_logging,
+    ]
+}
+
+fn assert_session_logging_listed(warnings: &[FileWarning]) {
+    for name in ["shell", "switch", "prompt"] {
+        assert!(
+            warnings.contains(&FileWarning::TrustSwitchesTurnedOff {
+                profile: name.to_owned(),
+                switches: vec![TrustSwitch::SessionLogging],
+            }),
+            "{name}: {warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_picked_file_never_turns_session_transcripts_on_and_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = App::new(config(dir.path()));
+    read(&mut app, "servers.json", RECORDED);
+    app.update(Message::ConfirmDialog);
+    assert_eq!(session_logging(&app), [None; 3]);
+    assert_session_logging_listed(summary_warnings(&app));
+}
+
+#[test]
+fn the_automatic_import_keeps_session_transcripts_on_windows_only() {
+    let dir = tempfile::tempdir().expect("dir");
+    let legacy = dir.path().join("legacy");
+    std::fs::create_dir(&legacy).expect("legacy");
+    std::fs::write(legacy.join("servers.json"), RECORDED).expect("servers");
+    let mut config = config(dir.path());
+    config.legacy_dir = Some(legacy);
+    let mut app = App::new(config);
+    app.update(Message::ImportLegacy);
+    if cfg!(windows) {
+        assert_eq!(session_logging(&app), [Some(true); 3]);
+        assert!(
+            summary_warnings(&app).is_empty(),
+            "this computer's own data lists nothing: {:?}",
+            summary_warnings(&app)
+        );
+    } else {
+        assert_eq!(session_logging(&app), [None; 3]);
+        assert_session_logging_listed(summary_warnings(&app));
+    }
 }

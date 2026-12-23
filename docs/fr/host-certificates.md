@@ -159,6 +159,8 @@ Les règles sont dans un fichier à part, à côté du `known_hosts` de Heimdall
 `~/.ssh` :
 
 - Windows : `%APPDATA%\Heimdall-rs\config\known_hosts.policy`
+- Linux : `~/.config/heimdall-rs/known_hosts.policy`, ou `heimdall-rs/known_hosts.policy` sous
+  `$XDG_CONFIG_HOME` si vous le définissez
 - avec `--data-dir` : `config\known_hosts.policy` sous ce dossier
 
 Une règle par ligne : un marqueur, les motifs de serveur, puis une clé ou une empreinte
