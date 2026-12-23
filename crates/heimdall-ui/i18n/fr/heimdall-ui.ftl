@@ -2753,6 +2753,10 @@ ui-dialog-save-macro-prompt = { $count ->
    *[other] { $count } saisies enregistrées. Nommez la macro :
 }
 ui-dialog-save-macro-confirm = Enregistrer
+ui-dialog-macros-title = Macros
+ui-dialog-macros-copied = Ce que contenait macros.toml a d'abord été copié dans { $copy }, dans le même dossier. Une macro absente de la liste, ou remplacée par une autre du même nom, peut se trouver dans cette copie.
+ui-dialog-macros-copied-passwords = Cette copie peut contenir des mots de passe tapés dans les macros : supprimez-la quand vous n'en avez plus besoin.
+ui-dialog-macros-run = macros.toml a été écrit par une version plus récente de Heimdall et est laissé tel quel. Cette modification dure jusqu'à la fermeture de Heimdall.
 ui-status-macro-nothing = Rien n'a été saisi : aucune macro enregistrée.
 ui-status-macro-saved = Macro "{ $name }" enregistrée.
 ui-status-macro-deleted = Macro "{ $name }" supprimée.

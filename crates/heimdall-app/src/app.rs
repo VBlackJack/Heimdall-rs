@@ -3354,7 +3354,17 @@ pub enum Dialog {
         name: String,
         /// What was recorded.
         entries: Vec<heimdall_core::macros::MacroEntry>,
+        /// Why the last try could not be saved.
+        problem: Option<String>,
     },
+    /// A change of the macros was saved after what their file held was copied aside.
+    MacrosCopied {
+        /// The copy.
+        copy: std::path::PathBuf,
+    },
+    /// The macros' file is of a newer version and left as it is: the change lasts for the
+    /// run.
+    MacrosForTheRun,
     /// Whether the settings exported take the paths under this computer's user's folder,
     /// as the C# asks: this many.
     ConfirmSettingsExportPaths {
@@ -4126,11 +4136,7 @@ fn side_files(
     heimdall_core::split_layouts::SplitLayouts,
 ) {
     let macros =
-        heimdall_core::macros::Macros::load(&heimdall_core::macros::macros_path(profiles_file))
-            .unwrap_or_else(|error| {
-                log::warn!("macros not read: {error}");
-                heimdall_core::macros::Macros::default()
-            });
+        heimdall_core::macros::Macros::open(&heimdall_core::macros::macros_path(profiles_file));
     let files_state = heimdall_core::files_state::FilesState::open(
         profiles_file.with_file_name(heimdall_core::files_state::FILES_STATE_FILE_NAME),
     );
@@ -6082,7 +6088,7 @@ impl App {
                 self.delete_macro(&name);
                 Vec::new()
             }
-            Some(Dialog::SaveMacro { name, entries }) => {
+            Some(Dialog::SaveMacro { name, entries, .. }) => {
                 self.save_macro(&name, entries);
                 Vec::new()
             }
@@ -6186,6 +6192,8 @@ impl App {
                 | Dialog::HostKeysDone { .. }
                 | Dialog::StoreUnreadable { .. }
                 | Dialog::StoreError { .. }
+                | Dialog::MacrosCopied { .. }
+                | Dialog::MacrosForTheRun
                 | Dialog::StoreChanged { .. }
                 | Dialog::ConfigRecovered { .. }
                 | Dialog::PasswordSaveFailed { .. }

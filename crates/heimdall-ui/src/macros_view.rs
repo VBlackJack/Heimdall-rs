@@ -39,6 +39,13 @@ const CARD_WIDTH: f32 = 720.0;
 const NUMBER_WIDTH: f32 = 90.0;
 /// Tallest the editor's list of inputs grows before it scrolls.
 const ENTRIES_HEIGHT: f32 = 420.0;
+/// Height the list keeps however low the window.
+const ENTRIES_MIN_HEIGHT: f32 = 120.0;
+/// What the editor takes around its list in a window: its card, title, name, hint and
+/// buttons.
+const EDITOR_CHROME_HEIGHT: f32 = 310.0;
+/// What a problem of a few lines takes more.
+const EDITOR_PROBLEM_HEIGHT: f32 = 50.0;
 
 /// Why the macros' file is not in use, as the page says it.
 fn unusable_text(unusable: Unusable) -> String {
@@ -236,9 +243,16 @@ fn entry_card(index: usize, count: usize, entry: &EntryDraft) -> Element<'_, Mes
 }
 
 /// The macro editor, as the C# one: the name, the inputs, a step added waiting for text or
-/// not, what is wrong when it cannot be kept; Delete macro, Cancel and Save.
-pub fn editor(edited: &MacroDraft) -> Element<'_, Message> {
+/// not, what is wrong when it cannot be kept; Delete macro, Cancel and Save. The list of
+/// inputs gives up height in a window `room` high, so that the buttons stay in it.
+pub fn editor(edited: &MacroDraft, room: f32) -> Element<'_, Message> {
     let count = edited.entries.len();
+    let around = EDITOR_CHROME_HEIGHT
+        + if edited.problem.is_some() {
+            EDITOR_PROBLEM_HEIGHT
+        } else {
+            0.0
+        };
     let mut entries = Column::new().spacing(spacing::SM);
     for (index, entry) in edited.entries.iter().enumerate() {
         entries = entries.push(entry_card(index, count, entry));
@@ -255,7 +269,7 @@ pub fn editor(edited: &MacroDraft) -> Element<'_, Message> {
         .spacing(spacing::SM)
         .align_y(Alignment::Center),
         crate::dialog_parts::hint(fl!("ui-macro-editor-input-hint")),
-        styles::scroll(entries).height(ENTRIES_HEIGHT),
+        styles::scroll(entries).height((room - around).clamp(ENTRIES_MIN_HEIGHT, ENTRIES_HEIGHT)),
         row![
             button(text(fl!("ui-macro-editor-add-expect")))
                 .padding(crate::tokens::BUTTON_PADDING)
@@ -270,7 +284,10 @@ pub fn editor(edited: &MacroDraft) -> Element<'_, Message> {
     ]
     .spacing(spacing::SM);
     if let Some(problem) = &edited.problem {
-        page = page.push(crate::dialog_parts::error(problem_text(problem)));
+        // A path has no space to break at: never cut, however long.
+        page = page.push(
+            crate::dialog_parts::error(problem_text(problem)).wrapping(text::Wrapping::WordOrGlyph),
+        );
     }
     let mut actions = row![].spacing(spacing::SM);
     if let Some(original) = &edited.original {

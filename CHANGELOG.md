@@ -34,6 +34,13 @@ meant for users is published separately.
   missing file is read from its last good copy, as the C# Heimdall does, and the message names
   the files. Deleting `settings.toml` alone no longer resets the settings, a PIN included, as
   its `.bak` is read: delete both to start afresh.
+- The macros of a `macros.toml` that is damaged or of a newer version are no longer lost at the
+  next macro saved: a damaged file is first copied to `macros.unreadable.toml` (then `-2`...), one
+  of a newer version is left as it is and the macros recorded meanwhile last for the run, one that
+  cannot be read is never written over. The file is read again before each change. The Macros
+  page, the tab's Macros menu and a message say so. A recording or an edit that cannot be saved is
+  asked about again, with the reason, instead of being dropped, and the log no longer quotes the
+  faulty line of the file.
 
 ### Documentation
 

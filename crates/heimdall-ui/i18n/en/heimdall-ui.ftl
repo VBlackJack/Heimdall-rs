@@ -2918,6 +2918,10 @@ ui-dialog-save-macro-prompt = { $count ->
    *[other] { $count } inputs recorded. Name the macro:
 }
 ui-dialog-save-macro-confirm = Save
+ui-dialog-macros-title = Macros
+ui-dialog-macros-copied = What macros.toml held was first copied to { $copy }, in the same folder. A macro missing from the list, or replaced by one of the same name, may be found in that copy.
+ui-dialog-macros-copied-passwords = That copy can hold passwords typed in macros: delete it once you no longer need it.
+ui-dialog-macros-run = macros.toml was written by a newer version of Heimdall and is left as it is. This change lasts until Heimdall closes.
 ui-status-macro-nothing = Nothing was typed: no macro was recorded.
 ui-status-macro-saved = Macro "{ $name }" saved.
 ui-status-macro-deleted = Macro "{ $name }" deleted.

@@ -6417,30 +6417,16 @@ fn a_tab_menus_macro_is_edited_from_it_and_deleted_from_its_editor_as_the_csharp
 
 #[test]
 fn a_tab_menu_says_that_the_macros_file_could_not_be_used() {
-    use heimdall_app::MacroMessage;
-    use heimdall_core::macros::{Macros, TerminalMacro, macros_path};
+    use heimdall_core::macros::macros_path;
     use heimdall_ui::tree_view::TreeMenu;
 
     let dir = tempfile::tempdir().expect("dir");
-    let mut macros = Macros::default();
-    macros.put(TerminalMacro {
-        name: "deploy".to_owned(),
-        entries: Vec::new(),
-    });
-    macros
-        .save(&macros_path(&dir.path().join("profiles.toml")))
-        .expect("saved");
-    let (mut shell, tab, _) = connected_shell(dir.path());
     std::fs::write(
         macros_path(&dir.path().join("profiles.toml")),
         "version = 99\n",
     )
     .expect("written");
-    // Saving over a newer file is what tells the application about it.
-    let _ = shell.update(Message::App(AppMessage::Macro(MacroMessage::Edit(
-        "deploy".to_owned(),
-    ))));
-    let _ = shell.update(Message::App(AppMessage::ConfirmDialog));
+    let (mut shell, tab, _) = connected_shell(dir.path());
     let _ = shell.update(Message::OpenTreeMenu(TreeMenu::Macros(tab)));
     let mut ui = simulator(&shell);
     ui.find("macros.toml could not be used")

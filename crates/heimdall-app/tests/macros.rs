@@ -426,6 +426,80 @@ fn a_newer_macros_file_keeps_its_bytes_and_the_macro_lasts_for_the_run() {
     assert_eq!(app.macros_unusable(), Some(Unusable::Newer { version: 99 }));
     let menu = app.macro_menu(app.tab(tab).expect("tab")).expect("menu");
     assert!(menu.unusable);
+    assert_eq!(app.dialog, Some(Dialog::MacrosForTheRun));
+    assert!(
+        !matches!(app.notice(), Some(Notice::MacroSaved(_))),
+        "in no file: not said saved"
+    );
+    app.update(Message::ConfirmDialog);
+    assert_eq!(app.dialog, None, "Enter closes it");
+}
+
+/// A macros' file that does not parse, its fault on the fourth line.
+const DAMAGED: &str = "version = 1\n\n[[macro]]\nname = \n";
+
+#[test]
+fn a_damaged_macros_file_is_said_unusable_from_the_start() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(macros_path(&dir.path().join("profiles.toml")), DAMAGED).expect("written");
+    let mut app = app(dir.path());
+    let (tab, _, _) = connected(&mut app);
+    assert_eq!(
+        app.macros_unusable(),
+        Some(Unusable::Damaged { line: Some(4) })
+    );
+    let menu = app.macro_menu(app.tab(tab).expect("tab")).expect("menu");
+    assert!(menu.unusable);
+}
+
+#[test]
+fn recording_over_a_damaged_macros_file_names_the_copy_made_first() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(macros_path(&dir.path().join("profiles.toml")), DAMAGED).expect("written");
+    let mut app = app(dir.path());
+    let (tab, _, _) = connected(&mut app);
+    recorded(&mut app, tab);
+    let copy = dir.path().join("macros.unreadable.toml");
+    assert_eq!(std::fs::read_to_string(&copy).expect("copied"), DAMAGED);
+    assert_eq!(app.dialog, Some(Dialog::MacrosCopied { copy }));
+    assert_eq!(app.notice(), Some(&Notice::MacroSaved("who".to_owned())));
+    app.update(Message::ConfirmDialog);
+    assert_eq!(app.dialog, None, "Enter closes it");
+}
+
+#[test]
+fn a_recording_that_cannot_be_saved_is_asked_about_again_with_the_reason() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = macros_path(&dir.path().join("profiles.toml"));
+    let mut app = app(dir.path());
+    let (tab, _, _) = connected(&mut app);
+    std::fs::create_dir(&path).expect("folder");
+    recorded(&mut app, tab);
+    let kept = match &app.dialog {
+        Some(Dialog::SaveMacro {
+            name,
+            entries,
+            problem: Some(_),
+        }) => {
+            assert_eq!(name, "who", "as typed");
+            entries.clone()
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].input, "id\r");
+    assert!(app.macros().is_empty());
+
+    macros(&mut app, MacroMessage::NameEdited("whoami".to_owned()));
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::SaveMacro { problem: None, .. })
+    ));
+    std::fs::remove_dir(&path).expect("removed");
+    app.update(Message::ConfirmDialog);
+    assert_eq!(app.dialog, None);
+    let saved = Macros::load(&path).expect("saved");
+    assert_eq!(saved.get("whoami").expect("by name").entries, kept);
 }
 
 #[test]
