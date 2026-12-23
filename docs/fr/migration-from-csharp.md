@@ -33,6 +33,7 @@ dupliqué.
 | Passerelles SSH | Créées ou fusionnées ; un profil qui référençait une passerelle absente est signalé. |
 | Chemin du certificat utilisateur SSH | Le chemin du certificat d'un profil et d'une passerelle est repris (voir [Certificats utilisateur SSH](ssh-user-certificates.md)). |
 | Clés d'hôte SSH de confiance | Clés et empreintes sont reprises : les serveurs connus ne redemandent rien. |
+| Certificats RDP et FTPS de confiance | Par l'import automatique : ceux que vous aviez confirmés dans le C# sont repris, et ces serveurs ne redemandent rien. La boîte d'import les compte. |
 | Connexions planifiées | Reprises avec leur planning. |
 | Préférences du C# | Présentées d'abord pour relecture, appliquées seulement si vous confirmez. Une préférence que vous avez déjà changée dans Heimdall-rs est conservée. |
 
@@ -95,9 +96,13 @@ fois.
   fournisseur d'identifiants, parmi les préférences.
 - Les chemins qui appartiennent à l'installation du C#, et les valeurs de préférences que
   Heimdall-rs ne lit pas. La boîte de relecture les nomme.
-- Certains réglages que le client intégré n'utilise pas encore (redirection X11,
-  imprimantes RDP, ports série, cartes à puce, webcam, USB, plusieurs moniteurs). La boîte
-  d'import les liste par profil.
+
+Les imprimantes RDP, les ports série, les cartes à puce, le microphone, la webcam, l'USB et
+les moniteurs multiples sont conservés dans le profil, mais seule Connexion Bureau à distance
+(`mstsc.exe`) s'en sert ; la boîte d'import les liste. La redirection X11 est importée pour les
+terminaux SSH, pas pour les profils SFTP. Un fichier que vous choisissez désactive certains de
+ces réglages (voir plus haut) ; sous Windows, l'import automatique les laisse comme ils étaient
+dans le C# : vérifiez-les avant de vous connecter.
 
 ## Différences volontaires
 
@@ -134,7 +139,7 @@ fois.
 | Import d'une configuration OpenSSH, route cachée | Un hôte est listé non coché, avec la mention **Route peut-être incomplète : vérifiez votre fichier**, quand un `ProxyJump` ou un `ProxyCommand` peut venir de lignes non importées, pour lui ou pour son premier hôte de rebond : un bloc `Match`, un `Include` refusé ou placé dans un bloc, une ligne dont le mot-clé n'est pas lu, une ligne `Host` illisible, ou des noms lus une seconde fois (`CanonicalizeHostname`, `Match final` ou `canonical`, un `HostName` dans un bloc `Match`). **Tout importer** ne le coche pas. | Une route qui n'a pas été lue ne doit pas devenir une connexion directe sans que vous le demandiez. |
 | Certificats d'hôte SSH et règles de confiance | Une autorité de certification importée n'est approuvée qu'après que vous l'avez cochée. Les clés révoquées de `~/.ssh/known_hosts` sont copiées à chaque démarrage, et les connexions SSH attendent cette copie. Une clé révoquée pour un serveur n'est importée comme approuvée pour aucun autre. Un fichier de règles inutilisable refuse toute connexion SSH. Voir [Certificats d'hôte et règles de confiance](host-certificates.md). | Une révocation ne doit jamais être manquée, et approuver une autorité est votre décision. |
 | Clé d'agent SSH par session | Le formulaire de profil et celui de passerelle proposent le même choix d'une clé d'agent, mais la clé choisie dans le C# n'est pas reprise par l'import : choisissez-la de nouveau. Voir [Une clé d'agent SSH par session](ssh-agent-key.md). | Aucun import n'apporte un choix de clé. |
-| Moteur SSH | SSH passe toujours par le moteur intégré. Le C# peut aussi lancer le `ssh.exe` externe (OpenSSH pour Windows) ; ce moteur n'est pas porté, et les fonctions d'un environnement d'entreprise (certificats utilisateur, puis clés FIDO) sont intégrées au moteur intégré. | Un seul moteur à sécuriser et à tester, le même sous Windows et sous Linux. |
+| Moteur SSH | SSH passe par le moteur intégré, ou par PuTTY pour un profil réglé sur le client externe. Le C# peut aussi lancer le `ssh.exe` externe (OpenSSH pour Windows) ; ce moteur n'est pas porté, et les fonctions d'un environnement d'entreprise (certificats utilisateur, et clés de sécurité détenues par un agent SSH) sont intégrées au moteur intégré. | Un seul moteur à sécuriser et à tester, le même sous Windows et sous Linux. |
 
 ## Pas encore porté
 

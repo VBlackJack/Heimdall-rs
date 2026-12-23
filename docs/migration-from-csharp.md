@@ -31,6 +31,7 @@ Importing again is safe: a profile with the same ID is updated, not duplicated.
 | SSH gateways | Created or merged; a profile that referenced a missing gateway is reported. |
 | SSH user certificate path | The certificate path of a profile and of a gateway is carried over (see [SSH user certificates](ssh-user-certificates.md)). |
 | Trusted SSH host keys | Keys and fingerprints are carried over, so known servers do not ask again. |
+| Trusted RDP and FTPS certificates | By the automatic import: those you confirmed in the C# are carried over, so these servers do not ask again. The import dialog counts them. |
 | Scheduled connections | Carried over with their schedule. |
 | C# preferences | Shown for review first, and applied only when you confirm. A preference you already changed in Heimdall-rs is kept. |
 
@@ -87,9 +88,12 @@ as the C# does, so importing the same file twice adds its sessions twice.
   unlock secret, from the preferences.
 - Paths that belong to the C# installation, and preference values Heimdall-rs does not
   read. The review dialog names them.
-- Some settings the built-in client does not use yet (X11 forwarding, RDP printers, serial
-  ports, smart cards, webcam, USB, several monitors). The import dialog lists them per
-  profile.
+
+RDP printers, serial ports, smart cards, microphone, webcam, USB and several monitors are
+kept in the profile, but only Remote Desktop Connection (`mstsc.exe`) uses them; the import
+dialog lists them. X11 forwarding is imported for SSH terminals, not for SFTP profiles. A
+file you pick turns some of these switches off (see above); on Windows the automatic import
+leaves them as they were in the C#: check them before you connect.
 
 ## Differences on purpose
 
@@ -126,7 +130,7 @@ as the C# does, so importing the same file twice adds its sessions twice.
 | OpenSSH config import, hidden route | A host is listed unticked, marked **Route may be incomplete: check your file**, when a `ProxyJump` or `ProxyCommand` may come from lines that are not imported, for itself or for its first jump host: a `Match` block, an `Include` refused or placed inside a block, a line whose keyword is not read, a `Host` line that cannot be read, or names read a second time (`CanonicalizeHostname`, `Match final` or `canonical`, a `HostName` in a `Match` block). **Import all** does not tick it. | A route that was not read must not become a direct connection without you asking for it. |
 | SSH host certificates and trust rules | An imported certificate authority is trusted only after you tick it. Revoked keys of `~/.ssh/known_hosts` are copied at every start, and SSH connections wait for that. A key revoked for one server is not imported as trusted for any other. A rules file that cannot be used refuses every SSH connection. See [Host certificates and trust rules](host-certificates.md). | A revocation must never be missed, and trusting an authority is your decision. |
 | SSH agent key per session | The profile form and the gateway dialog offer the same choice of one agent key, but the key chosen in the C# is not carried over by the import: choose it again. See [One SSH agent key per session](ssh-agent-key.md). | An import never brings a choice of key. |
-| SSH engine | SSH always goes through the built-in engine. The C# can also run the external `ssh.exe` (OpenSSH for Windows); that engine is not ported, and the features of an enterprise setup (user certificates, and later FIDO keys) are built into the built-in one. | One engine to secure and to test, the same on Windows and Linux. |
+| SSH engine | SSH goes through the built-in engine, or through PuTTY for a profile set to the external client. The C# can also run the external `ssh.exe` (OpenSSH for Windows); that engine is not ported, and the features of an enterprise setup (user certificates, and security keys held by an SSH agent) are built into the built-in one. | One engine to secure and to test, the same on Windows and Linux. |
 
 ## Not ported yet
 
