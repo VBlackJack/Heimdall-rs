@@ -1,0 +1,231 @@
+# Copyright 2026 Julien Bombled
+# Licensed under the Apache License, Version 2.0. See LICENSE.
+
+name: Release
+
+# A push to a release/** branch is the dry run: it builds, packages and checks, and creates
+# nothing. A tag does the same, then creates the draft release.
+on:
+  push:
+    branches: ['release/**']
+    tags: ['v[0-9][0-9][0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  # A newer push of a branch replaces its dry run; a tag's run is never cancelled.
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  package:
+    name: Package (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          # The oldest hosted Ubuntu, for the glibc the executable asks of a user's system:
+          # ubuntu-latest would require a much newer one. ubuntu-22.04 is retired on
+          # 2027-04-17.
+          - system: linux
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag, the version and the release notes
+        run: |
+          echo "commit: $GITHUB_SHA"
+          tag=${GITHUB_REF_NAME#release/}
+          [[ $tag =~ ^v[0-9]{4}\.[0-9]{6}$ ]] || { echo "not a release tag: $tag"; exit 1; }
+          read -r year minor < <(sed -n 's/^version = "\([0-9]*\)\.\([0-9]*\)\.0"$/\1 \2/p' Cargo.toml)
+          expected=$(printf 'v%s.%06d' "$year" "$((10#$minor))")
+          [ "$tag" = "$expected" ] || { echo "tag $tag, but Cargo.toml says $expected"; exit 1; }
+          for notes in "docs/release-notes/$tag.md" "docs/fr/release-notes/$tag.md"; do
+            [ -f "$notes" ] || { echo "no release notes: $notes"; exit 1; }
+          done
+          # The English notes: tab, line feed and printable ASCII only.
+          others=$(LC_ALL=C tr -d '\11\12\40-\176' < "docs/release-notes/$tag.md" | wc -c)
+          [ "$others" -eq 0 ] || { echo "$others bytes of the English notes are not ASCII"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            git merge-base --is-ancestor HEAD origin/master || { echo "the tag is not on master"; exit 1; }
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Install Linux build and start dependencies
+        if: runner.os == 'Linux'
+        # A package mirror that stops answering held a run six hours.
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libfontconfig-dev \
+            libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1
+
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      # No build cache: what is published is compiled from the sources of this run.
+      - name: Build
+        env:
+          HEIMDALL_RELEASE: ${{ env.TAG }}
+        run: cargo build --release --locked -p heimdall-ui
+
+      - name: Check the newest glibc asked for
+        if: runner.os == 'Linux'
+        env:
+          GLIBC_MAX: '2.35'
+        run: |
+          newest=$(objdump -T target/release/heimdall-rs | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' |
+            sed 's/^GLIBC_//' | sort -uV | tail -n 1)
+          echo "newest glibc asked for: $newest (at most $GLIBC_MAX)"
+          [ -n "$newest" ]
+          [ "$(printf '%s\n%s\n' "$newest" "$GLIBC_MAX" | sort -V | tail -n 1)" = "$GLIBC_MAX" ]
+
+      - name: List the Visual C++ runtime DLLs named
+        if: runner.os == 'Windows'
+        run: |
+          grep -aoi 'vcruntime140[_0-9a-z]*\.dll' target/release/heimdall-rs.exe | sort -fu ||
+            echo "no vcruntime140 DLL named"
+
+      - name: Package
+        run: bash scripts/package-release.sh "$TAG" "$TARGET"
+
+      - name: Unpack the archive and check its content
+        run: |
+          work=$RUNNER_TEMP
+          if [ "$RUNNER_OS" = Windows ]; then work=$(cygpath -u "$RUNNER_TEMP"); fi
+          mkdir -p "$work/unpacked"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z x -o"$(cygpath -w "$work/unpacked")" dist/Heimdall-rs_*.zip > /dev/null
+          else
+            tar -C "$work/unpacked" -xzf dist/Heimdall-rs_*.tar.gz
+          fi
+          bash scripts/check-release-package.sh "$TAG" "$TARGET" "$work/unpacked"
+          echo "WORK=$work" >> "$GITHUB_ENV"
+
+      # The unpacked executable must still run after 20 seconds, log the release's exact
+      # version and leave no crash report. The runners have no graphics card: the renderer
+      # is left to iced's own choice.
+      - name: Start the packaged executable
+        timeout-minutes: 5
+        run: |
+          data=$WORK/data
+          mkdir -p "$data"
+          set -m
+          if [ "$RUNNER_OS" = Windows ]; then
+            "$WORK"/unpacked/*/heimdall-rs.exe --data-dir "$(cygpath -w "$data")" &
+          else
+            xvfb-run -a "$WORK"/unpacked/*/heimdall-rs --data-dir "$data" &
+          fi
+          pid=$!
+          sleep 20
+          alive=0
+          if kill -0 "$pid" 2>/dev/null; then alive=1; fi
+          if [ "$alive" -eq 1 ]; then
+            # On Linux the whole group: xvfb-run, its X server and the application.
+            if [ "$RUNNER_OS" = Windows ]; then kill "$pid"; else kill -- "-$pid"; fi
+          fi
+          wait "$pid" 2>/dev/null || true
+          log=$data/data/logs/heimdall.log
+          cat "$log" || true
+          [ "$alive" -eq 1 ] || { echo "not alive after 20 s"; exit 1; }
+          echo "still alive after 20 s"
+          # The space after the version matters: a development build writes a longer one.
+          grep -F "Heimdall ${TAG#v} started on " "$log" || { echo "version line not found"; exit 1; }
+          crashes=$(find "$data" -name 'crash-*.txt')
+          [ -z "$crashes" ] || { cat $crashes; exit 1; }
+          echo "no crash report"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ github.ref_type == 'tag' && format('release-{0}', matrix.system) || format('dry-run-{0}-{1}', matrix.system, github.sha) }}
+          # The archive only: a pattern that also matches a folder sends all it holds.
+          path: |
+            dist/Heimdall-rs_*.zip
+            dist/Heimdall-rs_*.tar.gz
+          retention-days: ${{ github.ref_type == 'tag' && 14 || 1 }}
+          if-no-files-found: error
+
+  # Runs on a branch too, so that everything but the creation of the release is tried there.
+  checksums:
+    name: Checksums
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: ${{ github.ref_type == 'tag' && 'release-*' || 'dry-run-*' }}
+          path: assets
+          merge-multiple: true
+
+      - name: Write and verify SHA256SUMS.txt
+        run: |
+          version=${GITHUB_REF_NAME#release/}
+          version=${version#v}
+          expected=$(printf '%s\n' "Heimdall-rs_${version}_linux-x86_64.tar.gz" "Heimdall-rs_${version}_windows-x86_64.zip")
+          cd assets
+          found=$(ls -A | LC_ALL=C sort)
+          [ "$found" = "$expected" ] || { echo "expected the two archives, found:"; echo "$found"; exit 1; }
+          sha256sum Heimdall-rs_* > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          # A name the download patterns above do not match.
+          name: ${{ github.ref_type == 'tag' && 'checksummed-release' || format('checksummed-dry-run-{0}', github.sha) }}
+          path: assets/
+          retention-days: ${{ github.ref_type == 'tag' && 14 || 1 }}
+          if-no-files-found: error
+
+  publish:
+    name: Create the draft release
+    if: github.ref_type == 'tag'
+    needs: checksums
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: checksummed-release
+          path: assets
+
+      # --prerelease stays until the files are signed (issue 454). The release is a draft:
+      # it is published by hand, once its files have been checked.
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # gh accepts a second draft for a tag: stop on any release of it, drafts included.
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.tag_name == env.TAG) | .html_url')
+          [ -z "$existing" ] || { echo "a release already exists for $TAG: $existing"; exit 1; }
+          gh release create "$TAG" --draft --prerelease --latest=false --verify-tag \
+            --title "$TAG" --notes-file "docs/release-notes/$TAG.md" \
+            assets/Heimdall-rs_*.zip assets/Heimdall-rs_*.tar.gz assets/SHA256SUMS.txt

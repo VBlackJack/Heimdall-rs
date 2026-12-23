@@ -98,12 +98,12 @@ profil ne l'approuve pas. Voir [Passer de Heimdall (C#)](migration-from-csharp.m
   passe par lui : le bastion est défini par le fichier partagé, pour les seules sessions
   partagées, et n'apparaît jamais dans vos propres passerelles. Deux sessions par le même hôte,
   port et utilisateur partagent un seul bastion.
-- **RD Gateway.** Une session RDP réglée sur " toujours utiliser une RD Gateway ", dont la
+- **RD Gateway.** Une session RDP réglée sur "toujours utiliser une RD Gateway", dont la
   connexion à la passerelle se fait par mot de passe (comme le serveur final, invite, ou un
   login), garde sa passerelle. Le client RDP intégré ne passe pas par une RD Gateway : la
   session s'ouvre donc dans Connexion Bureau à distance avec la passerelle réglée, et vous vous
   connectez à la passerelle avec un mot de passe. Le login de la passerelle n'est pas repris.
-  Une session réglée sur " Never " ou " Detect " ne stocke aucun serveur de passerelle et se
+  Une session réglée sur "Never" ou "Detect" ne stocke aucun serveur de passerelle et se
   connecte directement, comme dans MobaXterm.
 - **Jamais en contournant une route.** Une session dont Heimdall-rs ne sait pas suivre la route
   est écartée, jamais ouverte en connexion directe, car une connexion directe atteindrait le
@@ -133,7 +133,7 @@ mot de passe du serveur sur cet ordinateur :
   passe ne suit jamais une session vers un serveur pour lequel il n'a pas été saisi.
 - **Premier essai seulement.** Un mot de passe retenu répond au premier essai d'une connexion.
   Si le serveur le redemande, celui qui est stocké est oublié et vous le saisissez.
-- **Où il vit.** Dans le coffre d'identifiants du système, ou dans le coffre-fort une fois un
+- **Où il vit.** Dans le magasin d'identifiants du système, ou dans le coffre une fois un
   mot de passe maître défini. Il n'est jamais écrit dans le fichier partagé, la copie hors
   ligne, les réglages, un export ni le journal, et le journal ne dit pas qu'un mot de passe est
   retenu.

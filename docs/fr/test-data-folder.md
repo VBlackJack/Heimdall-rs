@@ -139,7 +139,7 @@ Heimdall C#. Ce n'est pas le bac à sable décrit plus haut :
   hors de tout dossier.
 - Les dossiers personnel, Documents et temporaire restent ceux de l'utilisateur, comme dans le
   C# : l'instance lit le vrai `~/.ssh/known_hosts` pour un import, les sessions PuTTY et les
-  données du Heimdall C# pour une migration. Une entrée du Gestionnaire d'identifiants Windows
+  données du Heimdall C# pour une migration. Une entrée du Gestionnaire d'identification Windows
   nommée par un profil est seulement lue, comme dans le C#.
 - Le dossier est vérifié comme le dossier de données de test : un chemin complet, créé s'il
   n'existe pas, qui n'est ni ne contient ni ne se trouve dans un dossier de Heimdall-rs ou du

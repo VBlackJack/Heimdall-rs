@@ -11,15 +11,21 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+## [2026.122301] - 2026-12-23
+
+Unsigned pre-release, for testing only.
+
 Heimdall-rs is a rewrite of the C# Heimdall in Rust, for Windows and Linux, published so its
-work can be followed. It is not usable yet and no official release is published.
+work can be followed. It does not yet do everything the C# Heimdall does, and no official
+release is published.
+
+### Added
 
 - SSH certificate authorities and revoked keys: "Import known_hosts" offers the file's
   `@cert-authority` and `@revoked` lines. No authority is ticked, each says what trusting it
   does, and Enter imports nothing while one is; an authority or key revoked for any server
   cannot be chosen.
   The Trusted keys page lists the rules and removes them after a question.
-
 - Core: server profiles in `profiles.toml`, imported from the C# Heimdall, their secrets in
   the encrypted vault (`sealvault`) or the system's credential store, with the settings,
   folder layout and defaults mirrored from the C#.
@@ -128,18 +134,44 @@ work can be followed. It is not usable yet and no official release is published.
   checks of an import. A copy newer here than the repository's is kept and listed. See
   `docs/command-library-git-sync.md`.
 - Command Library sync tombstones: deletes travel in a root `_deleted.json` in the C# shape (union, never pruned, 4 MiB cap); every Rust client on a shared library must upgrade, as older clients ignore tombstones and resurrect deleted items.
-- RDP and VNC: remote desktop sessions, with an `mstsc` fallback on Windows.
+- RDP and VNC: remote desktop sessions.
 - Protocols: SSH tunnels, jump hosts, agents (Pageant and the Windows OpenSSH agent included)
   and X11 forwarding; FTP/FTPS file panes and a sudo mode in the file panes; the built-in RDP
-  client with clipboard, drives and audio, `mstsc.exe` kept for the options it lacks; Telnet;
+  client with clipboard, drives and, on Windows, audio (the Linux package plays no sound);
+  `mstsc.exe` for a profile with an RD Gateway, or set to the external client; Telnet;
   WinRM (PowerShell remoting in a local ConPTY); local shell; Citrix launched in Citrix
   Workspace, not embedded; web consoles opened in the system's browser, through the gateway's
   tunnel when one is set.
 - Credentials: Windows Credential Manager and Secret Service, Windows Hello, external
   credential provider commands (KeePassXC, Bitwarden, 1Password and pass presets), PIN and
   lockout, folder ACLs.
-- Tools: the network and security tools ported from the C#; 57 built-in tools in all, the
-  C#'s 58th, the Privilege Launcher, not ported.
+- Tools: the network and security tools ported from the C#; 59 built-in tools in all: the
+  C#'s 59 but its Privilege Launcher, plus the `authorized_keys` manager. The ten of the
+  Audit and reconnaissance pack (scanning, enumeration, audits and the list of default
+  credentials, which are never tried) are off until it is turned on in Settings, under Tool
+  packs.
+- Tool packs: Essentials, Network diagnostics, Administration, and Audit and reconnaissance
+  are switched on and off in Settings (the Core tools stay). On Windows an administrator can
+  forbid a pack with a `REG_DWORD` value of 0 named `ToolPackEssentials`,
+  `ToolPackNetworkDiagnostics`, `ToolPackAdministration` or `ToolPackAudit`, under
+  `HKLM\Software\Policies\Heimdall`, as the C#; it is read at start. A convenience, not a
+  security boundary: the tools stay in the binary.
+- SSH Server Audit: reads the banner and the algorithm lists of a host and port without
+  signing in, grades them (ANSSI/SecNumCloud, post-quantum, strict key exchange), exports
+  HTML and CSV reports, and copies a text report and an `sshd_config` hardening drop-in to
+  the clipboard. It connects from this computer only; the C#'s fleet audit is not ported.
+- Authorized keys: on an open SSH session, lists the keys of the files the server's `sshd`
+  reads for the account, adds one, and removes one after a question.
+- Integrated editor: "Edit" in a Files tab opens the server's file in place, with syntax
+  colouring, and saves only over the file it was opened from. Unsaved text is kept sealed on
+  disk, so that a lock or a crash does not lose it, and is offered again.
+- Session tree: two settings, off by default and imported from the C#: "Compact session tree"
+  and "A click on an open session shows its tab". A folder's menu moves it up or down.
+- Tab strip: with the tabs grouped by folder, the tool tabs in no folder form a "Tools"
+  group, and "Show folders on their own row" puts the folders on a row above the tabs.
+- SSH agent key picker: the profile form and the gateway dialog list the keys the agents
+  hold to choose one from; an import says when it frees a session of its one key, and
+  external PuTTY is refused for a session limited to one.
 - Command Library: the 527 shipped actions, runbooks, history, import and export.
 - Command Library: the shipped catalogue and the debloat pack resynchronised with the C# seed
   as of its commit `edb753df` (2026-10-28, the v2026.102702 seed plus its later fixes);
@@ -190,7 +222,7 @@ work can be followed. It is not usable yet and no official release is published.
   A session missing from the file is not removed. mRemoteNG and RDCMan still give every
   import new identifiers.
 - No official release is published until the build artifacts are signed (issue #454).
-  Unsigned pre-release builds exist for personal testing only.
+  This pre-release is unsigned and for testing only.
 - Not in place: signed release artifacts and a first official release (#454, #514); Citrix
   window embedding (#449); built-in RDP smart cards, RD Gateway, microphone, printers (#443 to
   #446); TFTP in the file share (#494); gsudo in-tab elevation (#448); OCSP/CRL revocation
@@ -200,10 +232,14 @@ work can be followed. It is not usable yet and no official release is published.
 
 ### Fixed
 
+- Small windows and long messages: the buttons of the OpenSSH import preview, of the gateway
+  cards and of the Trusted keys page stay whole, and a status bar notice takes up to ten
+  lines.
 - Turning the master password on takes the WinRM passwords and the credential provider's secret
   into the vault too; creating, changing and removing it no longer lose a password saved
   meanwhile, nor act on a vault after Cancel or a lock.
 - A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
   master password asked at start: it is shown after the unlock.
 
-[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/commits/master
+[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122301...master
+[2026.122301]: https://github.com/VBlackJack/Heimdall-rs/releases/tag/v2026.122301

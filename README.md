@@ -7,24 +7,29 @@ remote connection manager, in Rust, for Windows and Linux.
 
 ## Status
 
-> **Not usable yet.** This is a rewrite in progress, published so its work can be
-> followed. It does not yet do what the C# Heimdall does, its formats may change without
-> notice, and it is not released. Use [Heimdall](https://github.com/VBlackJack/Heimdall).
+> **Pre-release, for testing only.** Heimdall-rs is a rewrite in progress. It does not yet
+> do everything the C# Heimdall does, its formats may change without notice, and its files
+> are not signed. Keep [Heimdall](https://github.com/VBlackJack/Heimdall) for daily work.
 
-State on 2026-10-28. What follows is in place and tested automatically on Linux and
-Windows; none of it is in an official release yet.
+State of v2026.122301. What follows is in place; the automated tests run on Linux and
+Windows. No official release is published yet: it waits for signed files (#454).
 
 - **Protocols:** SSH (terminal, tunnels, jump hosts, agents including Pageant and the
   Windows OpenSSH agent, OpenSSH user certificates, X11 forwarding); SFTP and FTP/FTPS file panes with transfers, edits
-  and a sudo mode; RDP (a built-in client with clipboard, drives and audio, and an
-  `mstsc.exe` fallback on Windows for the options it lacks); VNC; Telnet; WinRM (PowerShell
+  and a sudo mode; RDP (a built-in client with clipboard, drives and, on Windows,
+  audio (the Linux package plays no sound); on Windows a profile with an RD Gateway opens in
+  `mstsc.exe` by itself, while for the other options the built-in client lacks, such as smart
+  cards, microphone and printers, the profile has to be
+  set to the external client); VNC; Telnet; WinRM (PowerShell
   remoting in a local ConPTY); local shell; Citrix (launched in Citrix Workspace, not
   embedded); web consoles (opened in the system's browser, through the gateway's tunnel when
   one is set).
 - **Credentials:** the credential vault (`sealvault`), the system credential store (Windows
   Credential Manager, Secret Service), Windows Hello, external credential provider commands
   (KeePassXC, Bitwarden, 1Password and pass presets), PIN and lockout, folder ACLs.
-- **Built-in tools:** 57; the C# Heimdall has 58, its Privilege Launcher is not ported.
+- **Built-in tools:** 59; ten of them are off until the Audit and reconnaissance pack is turned
+  on in Settings, under Tool packs. All of the C# Heimdall's 59 are ported but its Privilege
+  Launcher, and the `authorized_keys` manager, a menu entry in the C#, is a tool here.
 - **Command Library:** the 527 shipped actions, runbooks, history, capture from a terminal,
   import and export, Git synchronization.
 - **Imports:** the C# Heimdall's data, MobaXterm, mRemoteNG, RDCMan, PuTTY sessions, OpenSSH
@@ -67,9 +72,7 @@ Team on MobaXterm? See [MobaXterm shared session sources](docs/MOBAXTERM-SHARED-
 Sharing the Command Library through Git? See [Command Library: Git synchronization](docs/command-library-git-sync.md).
 Signing in to SSH with a certificate? See [SSH user certificates](docs/ssh-user-certificates.md).
 Servers with host certificates or revoked keys? See [Host certificates and trust rules](docs/host-certificates.md).
-
 An SSH agent with many keys? See [One SSH agent key per session](docs/ssh-agent-key.md).
-
 Coming with an OpenSSH `config` file? See [Importing an OpenSSH configuration](docs/openssh-import.md).
 Stripping a personal Windows workstation? See [Windows workstation debloat pack](docs/windows-debloat-pack.md).
 
@@ -83,10 +86,13 @@ Stripping a personal Windows workstation? See [Windows workstation debloat pack]
 | `heimdall-net` | TCP connections to a host by name, Happy Eyeballs (RFC 8305) |
 | `heimdall-ssh` | SSH sessions, tunnels, jump hosts |
 | `heimdall-sftp` | SFTP, FTP and FTPS |
+| `heimdall-files` | The remote file operations of the Files tab, whatever the protocol; the HTTP file share |
+| `heimdall-keyring` | Named secrets in the system's credential store |
+| `sealvault` | The cryptography behind one API, and the password-sealed file of secrets |
 | `heimdall-term` | Terminal emulation and local pseudo-terminals |
 | `heimdall-rdp` | RDP sessions |
 | `heimdall-twinshell` | Placeholder, empty; the command library lives in `heimdall-core` |
-| `heimdall-remote` | VNC, Telnet, serial |
+| `heimdall-remote` | VNC and Telnet |
 | `heimdall-tls` | Server certificate check of FTPS and VNC over TLS |
 | `heimdall-dragout` | Local files dragged out to Explorer; unsafe code, an approved exception (Windows shell calls) |
 | `heimdall-test-ftp` | The FTP and FTPS server the Files tests run against; a dev-dependency, never in the application |
@@ -94,18 +100,26 @@ Stripping a personal Windows workstation? See [Windows workstation debloat pack]
 | `heimdall-ui` | The desktop application |
 | `xtask` | Developer tooling |
 
-Only `heimdall-ui` depends on iced. Protocol crates depend on `heimdall-core` and
-`heimdall-net` only.
+Only `heimdall-ui` depends on iced; no protocol crate depends on the application or the
+interface.
 
 ## Built-in Tools
 
-Heimdall-rs embeds 57 sysadmin and security assessment tools, in the five categories
-of the C# Heimdall (which has 58: its Privilege Launcher is not ported). Not all of them
-are offline: the network tools, such as the TLS Auditor, DNS Security Checker, SMB
-Enumerator and SecNumCloud Audit, connect to the hosts you give them; the others run
-fully offline. The network tools can route through an SSH gateway.
+Heimdall-rs embeds 59 sysadmin and security assessment tools, in the five categories
+of the C# Heimdall (which also has 59: its Privilege Launcher is not ported, and the
+`authorized_keys` manager is a tool here). Ten of them are off until the Audit and
+reconnaissance pack is turned on in Settings, under Tool packs. Not all of them are
+offline: the network tools, such as the TLS Auditor, DNS Security Checker, SMB
+Enumerator and SecNumCloud Audit, connect to the hosts you give them, and the
+`authorized_keys` manager works on an open SSH session; the others work on this computer,
+apart from the Command Library's Git synchronization. Most TCP tools can route through an
+SSH gateway.
 
-The CVE Lookup uses an embedded, hand-curated database of 68 entries (63 distinct
+Tools are grouped in packs, which a user can switch off and, on Windows, an administrator
+can forbid; this is a convenience, not a security boundary, since the tools stay in the
+binary.
+
+The CVE Lookup uses an embedded, hand-curated database of 67 entries (63 distinct
 CVEs) for common infrastructure software, spanning 2015 to 2024. It carries no
 CISA KEV (Known Exploited Vulnerabilities) data and is not a live feed.
 
@@ -114,10 +128,20 @@ product or service; unlike the upstream C# tool, it never attempts a login, to a
 account lockouts and unauthorized login attempts.
 
 - **Network (17):** Ping Monitor, DNS Lookup, Certificate Inspector, Port Scanner, Subnet Calculator, IP Address Converter, HTTP Status Codes, WHOIS Lookup, HTTP Header Analyzer, Banner Grabber, Traceroute, SNMP Walker, ARP Monitor, Firewall Tester, Network Cartography, Network Calculator, TCP Ping.
-- **Security (15):** Hash Generator, HMAC Generator, Password Generator, SSH Key Generator, Certificate Generator, JWT Parser, TOTP Generator, Password Auditor, SSH Key Auditor, TLS Auditor, DNS Security Checker (DNSSEC/DANE), SMB Enumerator, Default Credential Scanner, CVE Lookup, SecNumCloud Audit (ANSSI v3.2).
+- **Security (17):** Hash Generator, HMAC Generator, Password Generator, SSH Key Generator, Certificate Generator, JWT Parser, TOTP Generator, Password Auditor, SSH Key Auditor, Authorized Keys, SSH Server Audit, TLS Auditor, DNS Security Checker (DNSSEC/DANE), SMB Enumerator, Default Credential Scanner, CVE Lookup, SecNumCloud Audit (ANSSI v3.2).
 - **Encoding (6):** Base64 Encoder / Decoder, URL Encoder / Decoder, JSON Formatter, Regex Tester, Text Diff, Text Case Converter.
 - **System (13):** Chmod Calculator, DateTime Converter, UUID Generator, ULID Generator, Crontab Builder, SSH Config Generator, Hosts File Editor, Service Status Dashboard, Log Viewer, Cron Job Manager, Notes, Diagram Editor, Command Library.
 - **External (6):** Wake-on-LAN, DNS Batch Resolver, Open Ports, Network Interfaces, Route Table, WiFi Networks.
+
+## Download
+
+Pre-releases are on the [releases page](https://github.com/VBlackJack/Heimdall-rs/releases), with two archives,
+`Heimdall-rs_<version>_windows-x86_64.zip` and `Heimdall-rs_<version>_linux-x86_64.tar.gz`,
+and `SHA256SUMS.txt` to check them against. The files are not signed.
+
+Windows needs the latest x64 Microsoft Visual C++ Redistributable. Linux needs the libraries
+and the glibc version of [Native libraries](docs/native-libraries.md). The update check does
+not announce pre-releases: watch the releases page.
 
 ## Build
 
@@ -150,13 +174,16 @@ never on the real profiles, vault or saved passwords: see
 [Test data folder](docs/test-data-folder.md).
 
 Any build, release included, runs an alternate instance (a hand test, a demo profile) beside
-the user's own with `--data-dir <full path>`, as the C# Heimdall does: its own configuration,
-data and saved passwords under that folder. See
+the user's own with `--data-dir <full path>`, as the C# Heimdall does: its own configuration
+and data under that folder. Its saved passwords, without a master password, are not in the
+folder but in the system's credential store, in entries whose name contains `Heimdall-rs-data-`:
+remove them there when you delete the folder. See
 [`--data-dir` in a normal build](docs/test-data-folder.md#--data-dir-in-a-normal-build).
 
-A published release is compiled with `HEIMDALL_RELEASE` set to its release tag, such as
-`v2026.100901`: the update check compares it with the latest release on GitHub and offers
-a newer one. A build without it, such as `cargo run` or the two scripts, never checks.
+The published packages are compiled with `HEIMDALL_RELEASE` set to their tag, such as
+`v2026.122301`: the update check compares it with the latest official release on GitHub,
+which leaves pre-releases out, and offers a newer one. A build without it, such as
+`cargo run` or the two scripts, never checks.
 
 ```bash
 cargo test --workspace

@@ -16,6 +16,13 @@ Inventaire établi depuis le `Cargo.lock` du commit `49ee6f4` (`master`, 2026-10
 `x86_64-unknown-linux-gnu`, profil de publication, fonctionnalités par défaut. Une mise à jour de dépendance peut le
 changer : voir [Garder cette page exacte](#garder-cette-page-exacte).
 
+## Paquets publiés
+
+Les paquets sont compilés pour x86-64. Celui de Linux est compilé sur Ubuntu 22.04 : la version
+de glibc la plus récente qu'il demande est au plus 2.35, ce que vérifie le workflow de
+publication ; il fonctionne donc avec la glibc 2.35 ou une version plus récente. Celui de Windows
+a besoin du dernier Microsoft Visual C++ Redistributable x64 (voir [Windows](#windows)).
+
 ## Résumé
 
 | Catégorie | Bibliothèques |

@@ -15,6 +15,13 @@ Inventory taken from `Cargo.lock` at commit `49ee6f4` (`master`, 2026-10-13), ta
 `x86_64-unknown-linux-gnu`, release profile, default features. A dependency bump can change it: see
 [Keeping this page true](#keeping-this-page-true).
 
+## Published packages
+
+The packages are built for x86-64. The Linux one is built on Ubuntu 22.04: the newest glibc
+version it asks for is at most 2.35, checked by the release workflow, so it runs with glibc 2.35
+or later. The Windows one needs the latest x64 Microsoft Visual C++ Redistributable (see
+[Windows](#windows)).
+
 ## Summary
 
 | Category | Libraries |
