@@ -19,14 +19,17 @@
 //! tunnels' and broadcast input's buttons, then how many sessions and tunnels there are.
 
 use heimdall_app::files::DragOutFailure;
+use heimdall_app::known_hosts_sync::{MergeFailure, MergeReport};
 use heimdall_app::windows_hello::HelloRefusal;
 use heimdall_app::{Announced, Announcement, Notice, SessionStatus, server_text};
 use heimdall_core::settings::BroadcastScope;
-use iced::widget::{Button, button, container, row, space, text};
+use iced::widget::{Button, button, container, row, text, tooltip};
 use iced::{Element, Length};
 
+use crate::ellipsis;
 use crate::i18n::fl;
 use crate::icons::{self, Icon, Tint};
+use crate::priority_row::PriorityRow;
 use crate::shell::Message;
 use crate::styles;
 use crate::tokens::{
@@ -40,6 +43,11 @@ const PADDING: [f32; 2] = [STATUS_PILL_MARGIN, spacing::SM];
 
 /// Space between a button's glyph and its words, as the C#'s.
 const GLYPH_GAP: f32 = 3.0;
+
+/// Most lines a notice takes in the bar. Ten: a notice that lists the numbers of lines and
+/// also says why something could not be saved or used can need up to nine at 800 px in
+/// French, and every number must show. The bar still stays bounded.
+const NOTICE_LINES: u8 = 10;
 
 /// Between the forwards of a profile that could not be opened, in the one notice that says
 /// them, as the C# joins them.
@@ -176,6 +184,8 @@ fn files_notice(notice: &Notice) -> String {
                 .as_deref()
                 .map_or_else(|| fl!("ui-sidebar-group-none"), server_text)
         ),
+        Notice::TopLevelSorted => fl!("ui-status-top-level-sorted"),
+        Notice::TopLevelSortFailed => fl!("ui-status-top-level-sort-failed"),
         Notice::PropertiesEditDiscarded(name) => {
             fl!("ui-properties-edit-discarded", name = server_text(name))
         }
@@ -319,6 +329,33 @@ fn rdp_external_notice(notice: &Notice) -> String {
     }
 }
 
+/// Which hops signed in without their chosen agent key, and why, a gateway named.
+fn unused_keys_text(unused: &[heimdall_ssh::ChosenKeyUnused]) -> String {
+    let said: Vec<String> = unused
+        .iter()
+        .map(|unused| {
+            let reason = match unused.failure {
+                heimdall_ssh::ChosenKeyFailure::Refused => fl!("ui-status-agent-key-refused"),
+                heimdall_ssh::ChosenKeyFailure::NotSigned => {
+                    fl!("ui-status-agent-key-not-signed")
+                }
+                heimdall_ssh::ChosenKeyFailure::NotAccepted => {
+                    fl!("ui-status-agent-key-not-accepted")
+                }
+            };
+            match &unused.gateway {
+                Some(name) => fl!(
+                    "ui-status-agent-key-at-gateway",
+                    name = server_text(name),
+                    reason = reason
+                ),
+                None => reason,
+            }
+        })
+        .collect();
+    said.join(" ")
+}
+
 /// What the bar says of an SSH profile opened in `PuTTY`, or not, and of its X server.
 fn putty_notice(notice: &Notice) -> String {
     use heimdall_app::putty::PuttyRefusal;
@@ -351,6 +388,7 @@ fn putty_notice(notice: &Notice) -> String {
                 reason = crate::texts::error(error)
             ),
             PuttyRefusal::ProxyUnsupported => fl!("ui-status-putty-proxy"),
+            PuttyRefusal::ChosenAgentKey => fl!("ui-status-putty-chosen-agent-key"),
             PuttyRefusal::NotFound => fl!("ui-status-putty-not-found"),
             PuttyRefusal::NotStarted(reason) => {
                 fl!("ui-status-putty-not-started", reason = server_text(reason))
@@ -438,6 +476,8 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::DropRefused
             | Notice::Reordered { .. }
             | Notice::FolderSorted(_)
+            | Notice::TopLevelSorted
+            | Notice::TopLevelSortFailed
             | Notice::PropertiesEditDiscarded(_)
             | Notice::PropertiesEditProtocolChanged(_)
             | Notice::PropertiesEditDiscardedInvalid(_)
@@ -621,6 +661,8 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
                     detail = detail.as_str()
                 )
             }
+            Notice::StartupStillReading => fl!("ui-startup-reading-known-hosts"),
+            Notice::Revocations(report) => revocations_text(report),
             Notice::SplitMaxPanesReached(max) => fl!("ui-split-max-panes-reached", max = (*max)),
             Notice::DetachSplitRefused => fl!("ui-status-detach-split-refused"),
             Notice::ScreenshotCopied => fl!("ui-status-screenshot-copied"),
@@ -737,6 +779,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             Notice::WebRefused(refusal) => crate::texts::web_refusal(refusal),
             Notice::UnknownTool(tool) => fl!("ui-status-tool-unknown", tool = server_text(tool)),
             Notice::CertificateNotes(notes) => crate::certificate_view::notes_text(notes),
+            Notice::ChosenKeyUnused(unused) => unused_keys_text(unused),
             notice @ (Notice::PuttyLaunched(_)
             | Notice::PuttyLaunchedThrough { .. }
             | Notice::PuttyRefused(_)
@@ -823,6 +866,52 @@ pub fn count_text(shown: usize, total: usize, filtering: bool) -> String {
     }
 }
 
+/// Everything the startup merge of the revocations has to tell, one sentence after the
+/// other, so that no part hides another.
+pub(crate) fn revocations_text(report: &MergeReport) -> String {
+    let path = report.source.display().to_string();
+    let mut parts = Vec::new();
+    match &report.failure {
+        Some(MergeFailure::Unusable(detail)) => parts.push(fl!(
+            "ui-status-revocations-policy-unusable",
+            detail = detail.as_str()
+        )),
+        Some(MergeFailure::NotWritten(detail)) => parts.push(fl!(
+            "ui-status-revocations-not-saved",
+            detail = detail.as_str()
+        )),
+        Some(MergeFailure::Panicked(detail)) => parts.push(fl!(
+            "ui-status-revocations-not-merged",
+            detail = detail.as_str()
+        )),
+        None => {}
+    }
+    if report.unread.count > 0 {
+        let lines: Vec<String> = report
+            .unread
+            .lines
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        parts.push(fl!(
+            "ui-status-revocations-lines",
+            count = report.unread.count,
+            path = path.as_str(),
+            lines = lines.join(", ")
+        ));
+    }
+    if report.source_unreadable {
+        parts.push(fl!(
+            "ui-status-revocations-source-unreadable",
+            path = path.as_str()
+        ));
+    }
+    if report.home_unknown {
+        parts.push(fl!("ui-status-revocations-home-unknown"));
+    }
+    parts.join(" ")
+}
+
 /// A button of the bar's right, a pill as the C#'s: `icon` in `tint` before `label`, its
 /// action its caller's. A pill is [`STATUS_PILL_HEIGHT`] high, its words centred in it.
 #[must_use]
@@ -840,11 +929,35 @@ pub fn glyph_button(icon: Icon, tint: Tint, label: Element<'_, Message>) -> Butt
     .style(styles::status_pill)
 }
 
-/// The bar: `left` and the shortcuts' hint, then at the right `controls`, the tunnels' and
-/// broadcast input's, and `sessions` and `tunnels` counted, as the C# runs say them.
+/// What the left of the bar draws of `said`. At rest it keeps to one line; a notice wraps on
+/// [`NOTICE_LINES`] at most, its whole text in a tooltip.
+fn message<'a>(said: String, notice: bool) -> Element<'a, Message> {
+    let drawn = ellipsis::text(said.clone())
+        .size(font_size::CAPTION)
+        .style(text::secondary);
+    if !notice {
+        return drawn.into();
+    }
+    styles::tip(
+        drawn.max_lines(NOTICE_LINES),
+        text(said)
+            .size(font_size::CAPTION)
+            .wrapping(text::Wrapping::WordOrGlyph),
+        tooltip::Position::Top,
+    )
+    .padding(styles::TOOLTIP_PADDING)
+    .style(styles::tooltip)
+    .into()
+}
+
+/// The bar: `left`, a `notice` of what was just done or the state at rest, and the shortcuts'
+/// hint, then at the right `controls`, the tunnels' and broadcast input's, and `sessions` and
+/// `tunnels` counted, as the C# runs say them. The right keeps its width: the left has the
+/// room that remains, the hint giving way before the message.
 #[must_use]
 pub fn view(
     left: String,
+    notice: bool,
     controls: Element<'_, Message>,
     sessions: String,
     tunnels: String,
@@ -862,12 +975,14 @@ pub fn view(
     .padding(STATUS_PILL_PADDING)
     .center_y(Length::Fixed(STATUS_PILL_HEIGHT))
     .style(styles::status_counter);
+    let said = PriorityRow::new(STATUS_PILL_GAP)
+        .push(0, message(left, notice))
+        .push(1, crate::shortcuts_view::hint(font_size::SMALL_CAPTION));
     // The C# status bar: the window's background, its edge above it.
     let bar = container(
         row![
-            text(left).size(font_size::CAPTION).style(text::secondary),
-            crate::shortcuts_view::hint(font_size::SMALL_CAPTION),
-            space::horizontal(),
+            // The one part that fills: laid out after the right, in what it leaves.
+            container(said).width(Length::Fill),
             controls,
             counts,
         ]
@@ -1143,6 +1258,28 @@ mod tests {
     }
 
     #[test]
+    fn a_passed_over_agent_key_says_why_and_names_its_gateway() {
+        use heimdall_ssh::{ChosenKeyFailure, ChosenKeyUnused};
+
+        let said = |gateway: Option<&str>, failure| {
+            let unused = ChosenKeyUnused {
+                gateway: gateway.map(named),
+                failure,
+            };
+            let notice = Notice::ChosenKeyUnused(vec![unused]);
+            status_text(&SessionStatus::Ready, Some(&notice), 0)
+        };
+        let refused = said(None, ChosenKeyFailure::Refused);
+        assert!(refused.contains("the server refused it"), "{refused}");
+        let unsigned = said(None, ChosenKeyFailure::NotSigned);
+        assert!(unsigned.contains("the agent did not sign"), "{unsigned}");
+        let unaccepted = said(None, ChosenKeyFailure::NotAccepted);
+        assert!(unaccepted.contains("does not accept keys"), "{unaccepted}");
+        let gateway = said(Some("JUMP"), ChosenKeyFailure::Refused);
+        assert!(gateway.starts_with("At the gateway JUMP: "), "{gateway}");
+    }
+
+    #[test]
     fn a_reachability_test_is_said_as_the_csharp_status_line() {
         let said = |notice: Notice| status_text(&SessionStatus::Ready, Some(&notice), 0);
         assert_eq!(
@@ -1343,5 +1480,56 @@ mod tests {
         );
         assert_eq!(count_text(1, 3, true), "1 of 3 sessions");
         assert_eq!(count_text(0, 1, true), "0 of 1 session");
+    }
+
+    #[test]
+    fn the_startup_merge_says_every_part_and_that_a_panic_is_not_enforced() {
+        let report = MergeReport {
+            source: "/home/ops/.ssh/known_hosts".into(),
+            failure: Some(MergeFailure::Panicked("boom".to_owned())),
+            unread: heimdall_ssh::UnreadRevocations::of("@revoked x\n@revoked y\n"),
+            source_unreadable: true,
+            home_unknown: false,
+            authorities: Vec::new(),
+        };
+        let said = status_text(
+            &SessionStatus::Ready,
+            Some(&Notice::Revocations(Box::new(report))),
+            0,
+        );
+        for part in [
+            "may not be enforced in this session",
+            "boom",
+            "lines 1, 2",
+            "exists but cannot be read",
+            "/home/ops/.ssh/known_hosts",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_failed_save_and_an_unusable_file_of_rules_each_have_their_words() {
+        for (failure, words) in [
+            (
+                MergeFailure::NotWritten("disk full".to_owned()),
+                "could not be saved: disk full",
+            ),
+            (
+                MergeFailure::Unusable("line 3".to_owned()),
+                "no SSH connection is made until it is fixed: line 3",
+            ),
+        ] {
+            let report = MergeReport {
+                failure: Some(failure),
+                ..MergeReport::default()
+            };
+            let said = status_text(
+                &SessionStatus::Ready,
+                Some(&Notice::Revocations(Box::new(report))),
+                0,
+            );
+            assert!(said.contains(words), "{words}: {said}");
+        }
     }
 }

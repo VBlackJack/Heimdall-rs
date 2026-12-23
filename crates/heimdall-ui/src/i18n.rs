@@ -39,6 +39,18 @@ pub static LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
     loader
 });
 
+/// A loader of its own on `language`, so a test reads each language without changing the
+/// one the shared [`LOADER`] shows under the other tests.
+#[cfg(test)]
+pub(crate) fn loader_in(language: &str) -> FluentLanguageLoader {
+    let loader: FluentLanguageLoader = fluent_language_loader!();
+    loader
+        .load_fallback_language(&Localizations)
+        .expect("the fallback language is embedded at build time");
+    select(&loader, &[language.parse().expect("language tag")]);
+    loader
+}
+
 /// Looks a key up in [`LOADER`]; an unknown key fails the build.
 macro_rules! fl {
     ($id:literal) => {{ i18n_embed_fl::fl!($crate::i18n::LOADER, $id) }};

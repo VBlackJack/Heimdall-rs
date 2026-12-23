@@ -25,6 +25,7 @@
 //! long it waits, is a [`SignMode`]; no touch is needed, none is simulated.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -84,6 +85,9 @@ pub struct Behaviour {
     pub silent_listing: bool,
     /// Where it writes "sign-request" when one arrives, to be told from what a prompter saw.
     pub log: Option<EventLog>,
+    /// Stops listing its first entry once it was asked for its keys this many times, as an
+    /// agent whose key was removed between two listings.
+    pub forget_first_after_listings: Option<usize>,
 }
 
 /// What the agent holds: a key listed as a plain public key, or a key listed through its
@@ -217,6 +221,8 @@ struct State {
     entries: Vec<Entry>,
     behaviour: Behaviour,
     requests: Mutex<Vec<SignRequest>>,
+    /// How many times the agent was asked for its keys.
+    listings: AtomicUsize,
 }
 
 /// A running agent.
@@ -261,6 +267,7 @@ pub fn start_with(dir: &Path, entries: Vec<Entry>, behaviour: Behaviour) -> Fake
         entries,
         behaviour,
         requests: Mutex::new(Vec::new()),
+        listings: AtomicUsize::new(0),
     });
     let source = listen(dir, state.clone());
     FakeAgent { source, state }
@@ -268,8 +275,6 @@ pub fn start_with(dir: &Path, entries: Vec<Entry>, behaviour: Behaviour) -> Fake
 
 #[cfg(unix)]
 fn listen(dir: &Path, state: Arc<State>) -> AgentSource {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let socket = dir.join(format!(
         "fake-agent-{}.sock",
@@ -286,8 +291,6 @@ fn listen(dir: &Path, state: Arc<State>) -> AgentSource {
 
 #[cfg(windows)]
 fn listen(_dir: &Path, state: Arc<State>) -> AgentSource {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     use tokio::net::windows::named_pipe::ServerOptions;
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -388,13 +391,16 @@ impl State {
     }
 
     fn identities(&self) -> Vec<u8> {
-        let mut reply = vec![IDENTITIES_ANSWER];
-        reply.extend(
-            u32::try_from(self.entries.len())
-                .expect("count")
-                .to_be_bytes(),
+        let asked = self.listings.fetch_add(1, Ordering::SeqCst);
+        let forgotten = usize::from(
+            self.behaviour
+                .forget_first_after_listings
+                .is_some_and(|listings| asked >= listings),
         );
-        for entry in &self.entries {
+        let listed = &self.entries[forgotten.min(self.entries.len())..];
+        let mut reply = vec![IDENTITIES_ANSWER];
+        reply.extend(u32::try_from(listed.len()).expect("count").to_be_bytes());
+        for entry in listed {
             put_string(&mut reply, &entry.blob());
             put_string(&mut reply, b"");
         }

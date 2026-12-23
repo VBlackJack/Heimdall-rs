@@ -228,6 +228,7 @@ fn events_of_an_abandoned_attempt_are_ignored_and_its_session_closed() {
             port: 22,
             fingerprint: "SHA256:x".to_owned(),
             key,
+            certificate: None,
         },
     );
     let effects = app.update(Message::HostKeyDecision { tab, accept: true });
@@ -295,6 +296,7 @@ fn unknown_key_event(key: &str) -> ConnectionEvent {
         port: 22,
         fingerprint: "SHA256:x".to_owned(),
         key: Arc::new(PublicKey::from_openssh(key.trim()).expect("key")),
+        certificate: None,
     }
 }
 
@@ -433,6 +435,7 @@ fn a_pin_carried_over_while_the_question_is_open_refuses_acceptance_as_a_changed
                 target: Some(target),
                 recorded,
                 offered: presented,
+                certificate: None,
             }) if target.host == "a.lab" && target.port == 22
                 && *recorded == pinned && *presented == offered
         ),
@@ -1121,6 +1124,55 @@ fn importing_the_csharp_profiles_merges_and_saves_them() {
     assert_eq!(reopened.vnc_profiles()[0].host, "v.lab");
     assert_eq!(app.winrm_profiles().len(), 1);
     assert_eq!(reopened.winrm_profiles()[0].host, "w.lab");
+}
+
+#[test]
+fn a_scheduled_connection_follows_a_session_renamed_off_a_gateway_s_identifier() {
+    use heimdall_core::scheduled::{self, ScheduledTasks};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = config(dir.path());
+    let mut store = ProfileStore::open(&config.profiles_file).expect("store");
+    store.merge_gateways([heimdall_core::profile::SshGateway {
+        certificate_path: None,
+        id: ProfileId::new("x"),
+        name: "Edge".to_owned(),
+        host: "edge.lab".to_owned(),
+        port: 22,
+        username: Some("ops".to_owned()),
+        key_path: None,
+        parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
+    store.save().expect("save");
+    let legacy = dir.path().join("legacy");
+    std::fs::create_dir(&legacy).expect("legacy");
+    std::fs::write(
+        legacy.join("servers.json"),
+        r#"{"servers":[{"id":"x","displayName":"X","remoteServer":"x.lab","connectionType":"SSH"}]}"#,
+    )
+    .expect("servers");
+    std::fs::write(
+        legacy.join("settings.json"),
+        r#"{"scheduledTasks":[{"id":"t1","serverId":"x","serverName":"X","timeOfDay":"06:15"}]}"#,
+    )
+    .expect("settings");
+    config.legacy_dir = Some(legacy);
+    let path = scheduled::scheduled_path(&config.profiles_file);
+    let mut app = App::new(config.clone());
+    app.update(Message::ImportLegacy);
+    if !cfg!(windows) {
+        // Off Windows no connection is carried over.
+        return;
+    }
+    let store = ProfileStore::open(&config.profiles_file).expect("saved");
+    let session = store
+        .ssh_profiles()
+        .iter()
+        .find(|profile| profile.name == "X")
+        .expect("imported");
+    assert_ne!(session.id, ProfileId::new("x"), "off the gateway's");
+    let tasks = ScheduledTasks::load(&path).expect("written");
+    assert_eq!(tasks.tasks()[0].server_id.as_ref(), Some(&session.id));
 }
 
 #[test]

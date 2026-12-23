@@ -253,3 +253,32 @@ async fn the_agents_answering_are_named_with_how_many_keys_each_holds() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn the_keys_of_every_agent_are_listed_once_each() {
+    let dir = tempfile::tempdir().expect("dir");
+    let shared = fixture_private_key("ed25519-openssh");
+    let other = fixture_private_key("ed25519-openssh-encrypted");
+    let first = start_named_agent(dir.path(), "first.sock", std::slice::from_ref(&shared)).await;
+    let second = start_named_agent(dir.path(), "second.sock", &[shared, other]).await;
+    let (found, keys) = heimdall_ssh::probe_agents(&AgentSource::Paths(vec![first, second])).await;
+    assert_eq!(
+        found.iter().map(|agent| agent.keys).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(
+        keys.iter()
+            .map(|key| (key.key_type.as_str(), key.fingerprint.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "ssh-ed25519",
+                "SHA256:T4mtd9F82fHC/2siuv/eSzmN3c3Y6tiGOOxaMC2fHqo"
+            ),
+            (
+                "ssh-ed25519",
+                "SHA256:mU+uwYrzPHotSgs6groz2x8QRhVKw21A56NSjNOeP0U"
+            ),
+        ]
+    );
+}

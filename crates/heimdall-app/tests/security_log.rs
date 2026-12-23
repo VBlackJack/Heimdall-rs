@@ -243,6 +243,7 @@ fn each_answer_about_an_unknown_host_key_is_logged_with_its_fingerprint() {
                 port: 22,
                 fingerprint: presented.clone(),
                 key: Arc::clone(&key),
+                certificate: None,
             },
         });
         tab

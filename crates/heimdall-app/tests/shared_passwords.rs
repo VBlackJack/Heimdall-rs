@@ -1984,3 +1984,102 @@ async fn a_shared_vnc_password_is_remembered_once_accepted_given_again_and_forgo
     assert!(!store_holds(&system, VNC_PASSWORD), "unticked: not kept");
     assert_nothing_logged();
 }
+
+/// Types `PASSWORD` for `web` with the box ticked; the server has not accepted it yet.
+fn typed_on_web(app: &mut App) -> (TabId, AttemptId) {
+    let (tab, attempt) = open(app, "web");
+    let asked = ask(app, tab, attempt, password_question(HOST, 22, LOGIN, 1));
+    type_password(app, tab, asked.question, PASSWORD, Some(true));
+    (tab, attempt)
+}
+
+#[tokio::test]
+async fn a_password_remembered_while_the_vault_is_prepared_moves_into_it() {
+    capture_logs();
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let mut app = app_over(
+        dir.path(),
+        &[("team", &file(HOST, 22, LOGIN, 5901))],
+        &system,
+    );
+    let (tab, attempt) = typed_on_web(&mut app);
+    app.update(Message::ShowVault);
+    let effects = app.update(Message::SubmitVault {
+        password: Secret::new(MASTER.to_owned()),
+        new: None,
+        confirm: Some(Secret::new(MASTER.to_owned())),
+    });
+    let (ticket, result) = open_vault_job(effects).await;
+    signed_in(&mut app, tab, attempt);
+    assert!(store_holds(&system, PASSWORD), "saved before the result");
+    app.update(Message::VaultOpened(ticket, result));
+    assert!(entries(&system).is_empty(), "{:?}", entries(&system));
+    assert_eq!(
+        web_answer(&mut app, HOST, 22, LOGIN).as_deref(),
+        Some(PASSWORD)
+    );
+}
+
+#[tokio::test]
+async fn a_password_remembered_during_a_change_of_the_master_password_is_kept() {
+    const NEW_MASTER: &str = "another horse battery staple";
+    capture_logs();
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_over(
+        dir.path(),
+        &[("team", &file(HOST, 22, LOGIN, 5901))],
+        &SystemCredentials::memory(),
+    );
+    unlock(&mut app, MASTER).await;
+    let path = dir.path().join(heimdall_app::VAULT_FILE_NAME);
+    let key = sealvault::Vault::open(&path, MASTER.as_bytes())
+        .expect("open")
+        .data_key();
+    let (tab, attempt) = typed_on_web(&mut app);
+    app.update(Message::ChangeMasterPassword);
+    let effects = app.update(Message::SubmitVault {
+        password: Secret::new(MASTER.to_owned()),
+        new: Some(Secret::new(NEW_MASTER.to_owned())),
+        confirm: Some(Secret::new(NEW_MASTER.to_owned())),
+    });
+    let (ticket, result) = open_vault_job(effects).await;
+    signed_in(&mut app, tab, attempt);
+    app.update(Message::VaultOpened(ticket, result));
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert_eq!(
+        web_answer(&mut app, HOST, 22, LOGIN).as_deref(),
+        Some(PASSWORD)
+    );
+    let backup = sealvault::backup_path(&path);
+    for file in [&path, &backup] {
+        assert!(sealvault::Vault::open(file, MASTER.as_bytes()).is_err());
+        assert!(sealvault::Vault::open(file, NEW_MASTER.as_bytes()).is_ok());
+    }
+    assert!(sealvault::Vault::open_with_data_key(&path, &key).is_ok());
+}
+
+#[tokio::test]
+async fn a_password_remembered_while_the_vault_is_being_removed_reaches_the_system_store() {
+    capture_logs();
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let mut app = app_over(
+        dir.path(),
+        &[("team", &file(HOST, 22, LOGIN, 5901))],
+        &system,
+    );
+    unlock(&mut app, MASTER).await;
+    let (tab, attempt) = typed_on_web(&mut app);
+    app.update(Message::DisableMasterPassword);
+    let effects = app.update(Message::SubmitVault {
+        password: Secret::new(MASTER.to_owned()),
+        new: None,
+        confirm: None,
+    });
+    let (ticket, result) = open_vault_job(effects).await;
+    signed_in(&mut app, tab, attempt);
+    app.update(Message::VaultOpened(ticket, result));
+    assert_eq!(app.vault_status(), heimdall_app::VaultStatus::Missing);
+    assert!(store_holds(&system, PASSWORD), "{:?}", entries(&system));
+}

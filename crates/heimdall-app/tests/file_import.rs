@@ -115,6 +115,7 @@ fn a_mobaxterm_file_is_asked_about_then_merged_under_ids_built_from_its_folders_
             certificates: None,
             gateways: heimdall_core::import::gateways::Reconciliation::default(),
             actions: None,
+            unlimited: 0,
         }))
     );
     let web = &app.profiles()[0];
@@ -1036,4 +1037,103 @@ fn a_session_found_again_with_agent_forwarding_in_its_line_says_nothing_was_turn
         "{:?}",
         again.warnings
     );
+}
+
+#[test]
+fn an_imported_gateway_never_takes_the_agent_key_of_a_saved_profile_with_its_identifier() {
+    use heimdall_core::store::ProfileStore;
+
+    const KEY: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+    let dir = tempfile::tempdir().expect("dir");
+    let profiles_file = dir.path().join("profiles.toml");
+    // The file's gateway "theirs" carries the identifier of a saved profile.
+    let taken = ProfileId::new("theirs");
+    let mut draft = heimdall_app::profile_draft::ProfileDraft::new_for(
+        heimdall_app::profile_draft::DraftProtocol::Ssh,
+    );
+    draft.set(
+        heimdall_app::profile_draft::ProfileField::Name,
+        "Mine".into(),
+    );
+    draft.set(
+        heimdall_app::profile_draft::ProfileField::Host,
+        "mine.lab".into(),
+    );
+    let mine = draft.to_profile(taken.clone()).expect("a valid form");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge([mine]);
+    assert!(store.set_agent_key(&taken, Some(KEY.to_owned())));
+    store.save().expect("save");
+
+    let mut app = app(dir.path());
+    read(&mut app, "servers.json", SHARED_BASTION, None);
+    app.update(Message::ConfirmDialog);
+
+    let saved = ProfileStore::open(&profiles_file).expect("saved");
+    assert!(
+        saved.gateways().iter().all(|gateway| gateway.id != taken),
+        "given an identifier of its own"
+    );
+    assert!(
+        saved
+            .gateways()
+            .iter()
+            .all(|gateway| saved.agent_key(&gateway.id).is_none()),
+        "and no key"
+    );
+    assert_eq!(
+        saved.agent_key(&taken),
+        Some(KEY),
+        "the profile keeps its own"
+    );
+    let through = saved
+        .ssh_profiles()
+        .iter()
+        .find(|profile| profile.id.as_str() == "db")
+        .and_then(|profile| profile.gateway.clone())
+        .expect("a gateway");
+    assert!(
+        saved.gateways().iter().any(|gateway| gateway.id == through),
+        "rewired to the renamed one"
+    );
+}
+
+#[test]
+fn an_imported_session_never_takes_a_saved_gateway_s_identifier_nor_clears_its_key() {
+    use heimdall_core::profile::SshGateway;
+    use heimdall_core::store::ProfileStore;
+
+    const KEY: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
+    // The identifier the MobaXterm file's session is built under.
+    let first = tempfile::tempdir().expect("dir");
+    let mut scratch = app(first.path());
+    read(&mut scratch, "sessions.mxtsessions", MOBA, None);
+    scratch.update(Message::ConfirmDialog);
+    let id = scratch.profiles().first().expect("a session").id.clone();
+
+    let dir = tempfile::tempdir().expect("dir");
+    let profiles_file = dir.path().join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge_gateways([SshGateway {
+        certificate_path: None,
+        id: id.clone(),
+        name: "Edge".to_owned(),
+        host: "edge.lab".to_owned(),
+        port: 22,
+        username: Some("ops".to_owned()),
+        key_path: None,
+        parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
+    assert!(store.set_agent_key(&id, Some(KEY.to_owned())));
+    store.save().expect("save");
+
+    let mut app = app(dir.path());
+    read(&mut app, "sessions.mxtsessions", MOBA, None);
+    app.update(Message::ConfirmDialog);
+
+    let saved = ProfileStore::open(&profiles_file).expect("saved");
+    assert_eq!(saved.ssh_profiles().len(), 1, "imported all the same");
+    assert_ne!(saved.ssh_profiles()[0].id, id);
+    assert_eq!(saved.agent_key(&id), Some(KEY), "the gateway keeps its key");
 }

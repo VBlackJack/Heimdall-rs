@@ -288,6 +288,10 @@ pub enum UiError {
         recorded: String,
         /// SHA-256 fingerprint presented.
         offered: String,
+        /// Why no host certificate was trusted, when a certification authority is named for
+        /// the server: the error says it. `None` for a server with no authority, and for
+        /// the other protocols.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
     /// The certificate the user trusted for the server, pinned or for this run, is no
     /// longer valid: refused, as the C# refuses a pinned FTPS certificate that fails its
@@ -306,19 +310,21 @@ pub enum UiError {
     HostKeyAlgorithmMismatch {
         /// Recorded algorithms.
         recorded: Vec<String>,
+        /// Why no host certificate was trusted, when a certification authority is named for
+        /// the server: the error says it.
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     },
-    /// The server presented a certificate; not supported.
-    ///
-    /// No longer produced: the engine trusts certificates signed by an authority the user
-    /// named, and judges the others by the key they carry. Kept until the interface lot
-    /// removes it with its text.
-    HostCertificateRefused,
     /// The server's key, or the authority that signed its certificate, is revoked for it.
     HostKeyRevoked {
         /// The SSH server concerned: the tab's own, or a gateway on the way.
         target: ServerAddress,
         /// SHA-256 fingerprint of the revoked key.
         fingerprint: String,
+    },
+    /// The file of trust rules could not be used.
+    TrustRules {
+        /// What went wrong, technically: the file, and the line when one is not valid.
+        detail: String,
     },
     /// The `known_hosts` file could not be used.
     KnownHosts {
@@ -375,6 +381,14 @@ pub enum UiError {
         /// was.
         agent_keys: usize,
         /// Whether a gateway on the way closed the connection, rather than the server itself.
+        gateway: bool,
+    },
+    /// The SSH agent key the session is limited to is not loaded in any agent. Never
+    /// retried by itself, and no other agent key is tried in its place.
+    AgentKeyNotLoaded {
+        /// The fingerprint the session is limited to (`SHA256:...`).
+        fingerprint: String,
+        /// Whether the key belongs to a gateway on the way, rather than to the server itself.
         gateway: bool,
     },
     /// The connection went away under a live session that the server never closed: the
@@ -460,6 +474,11 @@ impl From<&KnownHostsError> for UiError {
     fn from(error: &KnownHostsError) -> Self {
         match error {
             KnownHostsError::InvalidHost => Self::InvalidHost,
+            KnownHostsError::PolicyUnreadable { .. }
+            | KnownHostsError::PolicyCorrupt { .. }
+            | KnownHostsError::PolicyWriteFailed { .. } => Self::TrustRules {
+                detail: error.to_string(),
+            },
             other => Self::KnownHosts {
                 detail: other.to_string(),
             },
@@ -540,6 +559,7 @@ impl UiError {
         host: &str,
         port: u16,
         offered: &PublicKey,
+        certificate: Option<heimdall_ssh::HostCertificateProblem>,
     ) -> Self {
         match contradiction {
             Contradiction::Changed(recorded) | Contradiction::Pinned(recorded) => {
@@ -550,10 +570,12 @@ impl UiError {
                     }),
                     recorded,
                     offered: fingerprint(offered),
+                    certificate,
                 }
             }
             Contradiction::OtherAlgorithm(recorded) => Self::HostKeyAlgorithmMismatch {
                 recorded: recorded.iter().map(ToString::to_string).collect(),
+                certificate,
             },
         }
     }
@@ -583,15 +605,21 @@ impl From<ConnectError> for UiError {
                 port,
                 recorded,
                 offered,
-                ..
+                certificate,
             } => Self::HostKeyChanged {
                 target: Some(ServerAddress { host, port }),
                 recorded,
                 offered,
+                certificate,
             },
-            ConnectError::HostKeyAlgorithmMismatch { recorded, .. } => {
-                Self::HostKeyAlgorithmMismatch { recorded }
-            }
+            ConnectError::HostKeyAlgorithmMismatch {
+                recorded,
+                certificate,
+                ..
+            } => Self::HostKeyAlgorithmMismatch {
+                recorded,
+                certificate,
+            },
             ConnectError::HostKeyRevoked {
                 host,
                 port,
@@ -638,6 +666,13 @@ impl From<ConnectError> for UiError {
                 agent_keys,
                 gateway,
             },
+            ConnectError::AgentKeyNotLoaded {
+                fingerprint,
+                gateway,
+            } => Self::AgentKeyNotLoaded {
+                fingerprint,
+                gateway,
+            },
             ConnectError::AgentSignTimedOut { security_key } => {
                 Self::AgentSignTimedOut { security_key }
             }
@@ -671,6 +706,33 @@ mod tests {
     use std::net::{Ipv4Addr, TcpStream};
 
     use super::{NetworkFailure, UiError};
+
+    #[test]
+    fn a_key_contradicted_while_asked_keeps_the_reason_no_certificate_was_trusted() {
+        use heimdall_ssh::HostCertificateProblem::Expired;
+        use heimdall_ssh::known_hosts_import::Contradiction;
+        let key = heimdall_ssh::PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdv/0kqpfKUkuXCpQIlyU34zlRbf2MM2wBP+uTTnDTR",
+        )
+        .expect("key");
+        let said = |contradiction| {
+            UiError::host_key_contradicted(contradiction, "a.lab", 22, &key, Some(Expired))
+        };
+        assert!(matches!(
+            said(Contradiction::Changed("SHA256:old".to_owned())),
+            UiError::HostKeyChanged {
+                certificate: Some(Expired),
+                ..
+            }
+        ));
+        assert!(matches!(
+            said(Contradiction::OtherAlgorithm(Vec::new())),
+            UiError::HostKeyAlgorithmMismatch {
+                certificate: Some(Expired),
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn what_the_agents_offered_is_kept_for_a_gateway_s_refusal_only() {
@@ -714,6 +776,25 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_chosen_agent_key_that_is_not_loaded_keeps_its_fingerprint_and_where_it_belongs() {
+        for gateway in [false, true] {
+            assert_eq!(
+                UiError::from(heimdall_ssh::ConnectError::AgentKeyNotLoaded {
+                    fingerprint: CHOSEN_FINGERPRINT.to_owned(),
+                    gateway,
+                }),
+                UiError::AgentKeyNotLoaded {
+                    fingerprint: CHOSEN_FINGERPRINT.to_owned(),
+                    gateway,
+                }
+            );
+        }
+    }
+
+    /// A fingerprint as `ssh-add -l` prints it.
+    const CHOSEN_FINGERPRINT: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
 
     #[test]
     fn a_disconnect_that_says_too_many_failures_is_told_apart_from_any_other() {
