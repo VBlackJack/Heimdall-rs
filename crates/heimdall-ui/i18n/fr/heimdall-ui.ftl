@@ -2735,6 +2735,11 @@ ui-macros-stop = Arrêter "{ $name }"
 ui-macros-play = Lire "{ $name }"
 ui-macros-none = Aucune macro enregistrée
 ui-macros-empty = Aucune macro pour l'instant. Enregistrez-en une depuis le menu d'un onglet de terminal : Macros, Enregistrer une macro.
+ui-macros-unusable-damaged-line = macros.toml est endommagé à la ligne { $line } : ses macros ne sont pas affichées. Il est copié avant que la prochaine modification ne le remplace.
+ui-macros-unusable-damaged = macros.toml est endommagé : ses macros ne sont pas affichées. Il est copié avant que la prochaine modification ne le remplace.
+ui-macros-unusable-newer = macros.toml a été écrit par une version plus récente de Heimdall et est laissé tel quel. Les macros enregistrées entre-temps durent jusqu'à la fermeture de Heimdall.
+ui-macros-unusable-unreadable = macros.toml n'a pas pu être lu : ses macros ne sont pas affichées, et rien n'est écrit par-dessus tant qu'il ne peut pas être lu.
+ui-macros-unusable-menu = macros.toml n'a pas pu être utilisé
 ui-macros-inputs = { $count ->
     [one] { $count } saisie
    *[other] { $count } saisies
@@ -2748,6 +2753,10 @@ ui-dialog-save-macro-prompt = { $count ->
    *[other] { $count } saisies enregistrées. Nommez la macro :
 }
 ui-dialog-save-macro-confirm = Enregistrer
+ui-dialog-macros-title = Macros
+ui-dialog-macros-copied = Ce que contenait macros.toml a d'abord été copié dans { $copy }, dans le même dossier. Une macro absente de la liste, ou remplacée par une autre du même nom, peut se trouver dans cette copie.
+ui-dialog-macros-copied-passwords = Cette copie peut contenir des mots de passe tapés dans les macros : supprimez-la quand vous n'en avez plus besoin.
+ui-dialog-macros-run = macros.toml a été écrit par une version plus récente de Heimdall et est laissé tel quel. Cette modification dure jusqu'à la fermeture de Heimdall.
 ui-status-macro-nothing = Rien n'a été saisi : aucune macro enregistrée.
 ui-status-macro-saved = Macro "{ $name }" enregistrée.
 ui-status-macro-deleted = Macro "{ $name }" supprimée.
@@ -2783,6 +2792,7 @@ ui-macro-editor-input-escape = \{ $escape } n'est pas un échappement connu de l
 ui-macro-editor-delay-invalid = le délai n'est pas un nombre de millisecondes.
 ui-macro-editor-timeout-range = Plage : { $min }-{ $max } ms
 ui-macro-editor-regex-invalid = Regex invalide : { $reason }
+ui-macro-editor-not-saved = Non enregistrée : { $detail }
 ui-about-section-settings-file = Fichier de paramètres
 ui-about-export-settings = Exporter les paramètres...
 ui-about-import-settings = Importer des paramètres...

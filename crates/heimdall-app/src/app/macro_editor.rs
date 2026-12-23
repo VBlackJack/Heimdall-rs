@@ -131,6 +131,8 @@ pub enum MacroProblem {
         /// What is wrong.
         problem: EntryProblem,
     },
+    /// Its file could not be written, for this reason.
+    NotSaved(String),
 }
 
 /// The macro being edited.
@@ -279,13 +281,21 @@ impl App {
                 self.dialog = Some(Dialog::EditMacro(Box::new(draft)));
             }
             Ok(edited) => {
-                let mut kept = self.macros.clone();
-                if let Some(original) = &draft.original {
-                    kept.remove(original);
-                }
+                let original = draft.original.clone();
                 let name = edited.name.clone();
-                kept.put(edited);
-                self.keep_macros(kept, Notice::MacroSaved(name));
+                let saved = self.keep_macros(
+                    |macros| {
+                        if let Some(original) = &original {
+                            macros.remove(original);
+                        }
+                        macros.put(edited);
+                    },
+                    Notice::MacroSaved(name),
+                );
+                if let Err(error) = saved {
+                    draft.problem = Some(MacroProblem::NotSaved(error.to_string()));
+                    self.dialog = Some(Dialog::EditMacro(Box::new(draft)));
+                }
             }
         }
     }

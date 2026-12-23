@@ -11329,7 +11329,10 @@ fn report_severity(dialog: &Dialog) -> Severity {
         | Dialog::StoreError { .. }
         | Dialog::HostKeysRulesFailed { .. }
         | Dialog::HostKeysNotRecorded { .. } => Severity::Error,
-        Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
+        Dialog::StoreChanged { .. }
+        | Dialog::ConfigRecovered { .. }
+        | Dialog::MacrosCopied { .. }
+        | Dialog::MacrosForTheRun => Severity::Warning,
         _ => Severity::Info,
     }
 }
@@ -11405,6 +11408,30 @@ fn store_unreadable_lines<'a>(
         lines.push(text(config_recovered_line(restored)));
     }
     lines
+}
+
+/// What the report of a change of the macros that needed care says: the copy made of their
+/// file first, or that the change is in no file.
+fn macros_report<'a>(dialog: &Dialog) -> (String, Vec<iced::widget::Text<'a>>) {
+    let lines = match dialog {
+        Dialog::MacrosCopied { copy } => {
+            let file = copy
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let path = copy.display().to_string();
+            vec![
+                text(fl!("ui-dialog-macros-copied", copy = file)),
+                text(fl!("ui-dialog-macros-copied-passwords")),
+                // A path has no space to break at: never cut, however long.
+                text(fl!("ui-dialog-detail", detail = path))
+                    .size(font_size::CAPTION)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            ]
+        }
+        _ => vec![text(fl!("ui-dialog-macros-run"))],
+    };
+    (fl!("ui-dialog-macros-title"), lines)
 }
 
 /// A report under its title, closed by OK: how the export went, as the C# message box
@@ -11483,6 +11510,7 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
             fl!("ui-dialog-config-recovered-title"),
             vec![text(config_recovered_line(documents))],
         ),
+        Dialog::MacrosCopied { .. } | Dialog::MacrosForTheRun => macros_report(dialog),
         other => {
             let (title, lines) = crate::rdp_view::report_lines(other)
                 .map(|lines| (fl!("ui-rdp-title"), lines))
@@ -14149,7 +14177,11 @@ fn properties_unsaved_dialog(name: &str) -> Element<'_, Message> {
 fn tab_dialog(dialog: &Dialog) -> Element<'_, Message> {
     let (severity, title, body, action) = match dialog {
         Dialog::RenameTab { value, .. } => return rename_tab_dialog(value),
-        Dialog::SaveMacro { name, entries } => return save_macro_dialog(name, entries.len()),
+        Dialog::SaveMacro {
+            name,
+            entries,
+            problem,
+        } => return save_macro_dialog(name, entries.len(), problem.as_deref()),
         Dialog::CustomResolution { value, .. } => return custom_resolution_dialog(value),
         Dialog::ConfirmPaste {
             lines,
@@ -14460,14 +14492,25 @@ fn custom_resolution_dialog(value: &str) -> Element<'_, Message> {
 }
 
 /// The name of the macro just recorded, of `count` inputs, asked before it is kept.
-fn save_macro_dialog(value: &str, count: usize) -> Element<'_, Message> {
+fn save_macro_dialog<'a>(
+    value: &'a str,
+    count: usize,
+    problem: Option<&str>,
+) -> Element<'a, Message> {
+    let mut prompt = column![
+        dialog_parts::prompt(fl!("ui-dialog-save-macro-prompt", count = count)),
+        dialog_parts::hint(fl!("ui-dialog-save-macro-warning")),
+    ]
+    .spacing(spacing::XS);
+    if let Some(detail) = problem {
+        prompt = prompt.push(
+            dialog_parts::error(fl!("ui-macro-editor-not-saved", detail = detail))
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
+    }
     input_dialog(
         fl!("ui-dialog-save-macro-title"),
-        column![
-            dialog_parts::prompt(fl!("ui-dialog-save-macro-prompt", count = count)),
-            dialog_parts::hint(fl!("ui-dialog-save-macro-warning")),
-        ]
-        .spacing(spacing::XS),
+        prompt,
         styles::field(&fl!("ui-dialog-name-placeholder"), value).on_input(|value| {
             Message::App(AppMessage::Macro(heimdall_app::MacroMessage::NameEdited(
                 value,
@@ -16164,7 +16207,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         }
         Dialog::ConfirmSettingsImport(read) => crate::settings_file::import_question(read),
         Dialog::FileConflicts { rows, .. } => crate::conflicts_view::view(rows),
-        Dialog::EditMacro(edited) => crate::macros_view::editor(edited),
+        Dialog::EditMacro(edited) => crate::macros_view::editor(edited, room),
         Dialog::ScheduledTask(form) => {
             let (choices, preview) = forms.scheduled.as_ref().map_or((&[][..], None), |inputs| {
                 (inputs.choices.as_slice(), inputs.preview)
@@ -16263,7 +16306,9 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::StoreUnreadable { .. }
         | Dialog::StoreError { .. }
         | Dialog::StoreChanged { .. }
-        | Dialog::ConfigRecovered { .. } => report(dialog, ok_button()),
+        | Dialog::ConfigRecovered { .. }
+        | Dialog::MacrosCopied { .. }
+        | Dialog::MacrosForTheRun => report(dialog, ok_button()),
         Dialog::SessionsPreview(_)
         | Dialog::RdpPreview(_)
         | Dialog::HostKeysPreview(_)

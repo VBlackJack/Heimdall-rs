@@ -2729,6 +2729,11 @@ ui-macros-stop = Detener "{ $name }"
 ui-macros-play = Reproducir "{ $name }"
 ui-macros-none = Aún no hay macros grabadas
 ui-macros-empty = Aún no hay macros. Graba una desde el menú de una pestaña de terminal: Macros, Grabar macro.
+ui-macros-unusable-damaged-line = macros.toml está dañado en la línea { $line }: sus macros no se muestran. Se copia antes de que el próximo cambio lo sustituya.
+ui-macros-unusable-damaged = macros.toml está dañado: sus macros no se muestran. Se copia antes de que el próximo cambio lo sustituya.
+ui-macros-unusable-newer = macros.toml lo escribió una versión más reciente de Heimdall y se deja como está. Las macros grabadas mientras tanto duran hasta que Heimdall se cierre.
+ui-macros-unusable-unreadable = No se pudo leer macros.toml: sus macros no se muestran, y no se escribe nada encima mientras no se pueda leer.
+ui-macros-unusable-menu = No se pudo usar macros.toml
 ui-macros-inputs = { $count ->
     [one] { $count } entrada
    *[other] { $count } entradas
@@ -2742,6 +2747,10 @@ ui-dialog-save-macro-prompt = { $count ->
    *[other] { $count } entradas grabadas. Nombra la macro:
 }
 ui-dialog-save-macro-confirm = Guardar
+ui-dialog-macros-title = Macros
+ui-dialog-macros-copied = Lo que contenía macros.toml se copió primero en { $copy }, en la misma carpeta. Una macro que falta en la lista, o sustituida por otra del mismo nombre, puede estar en esa copia.
+ui-dialog-macros-copied-passwords = Esa copia puede contener contraseñas escritas en las macros: elimínala cuando ya no la necesites.
+ui-dialog-macros-run = macros.toml lo escribió una versión más reciente de Heimdall y se deja como está. Este cambio dura hasta que Heimdall se cierre.
 ui-status-macro-nothing = No se escribió nada: no se grabó ninguna macro.
 ui-status-macro-saved = Macro "{ $name }" guardada.
 ui-status-macro-deleted = Macro "{ $name }" eliminada.
@@ -2777,6 +2786,7 @@ ui-macro-editor-input-escape = \{ $escape } no es un escape que el editor conozc
 ui-macro-editor-delay-invalid = el retraso no es un número de milisegundos.
 ui-macro-editor-timeout-range = Rango: { $min }-{ $max } ms
 ui-macro-editor-regex-invalid = Expresión regular no válida: { $reason }
+ui-macro-editor-not-saved = No guardada: { $detail }
 ui-about-section-settings-file = Archivo de ajustes
 ui-about-export-settings = Exportar ajustes...
 ui-about-import-settings = Importar ajustes...

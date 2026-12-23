@@ -20,8 +20,9 @@
 
 use std::time::{Duration, Instant};
 
-use heimdall_core::macros::{MacroEntry, TerminalMacro, macros_path};
+use heimdall_core::macros::{Kept, MacroEntry, Macros, TerminalMacro, Unusable, macros_path};
 use heimdall_core::redaction::is_hidden_input_prompt;
+use heimdall_core::store::StoreError;
 use heimdall_term::Terminal;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -187,6 +188,8 @@ pub struct MacroMenu {
     pub playing: Option<String>,
     /// The macros kept, by name.
     pub macros: Vec<String>,
+    /// Their file is not in use.
+    pub unusable: bool,
 }
 
 /// Whether macros can be recorded and typed in `tab`: a terminal connected.
@@ -204,6 +207,12 @@ impl App {
         self.macros.all()
     }
 
+    /// Why the macros' file is not in use, when it is not.
+    #[must_use]
+    pub fn macros_unusable(&self) -> Option<Unusable> {
+        self.macros.unusable()
+    }
+
     /// What `tab`'s Macros menu offers; `None` for a tab that takes no macro.
     #[must_use]
     pub fn macro_menu(&self, tab: &Tab) -> Option<MacroMenu> {
@@ -219,6 +228,7 @@ impl App {
                 .iter()
                 .map(|kept| kept.name.clone())
                 .collect(),
+            unusable: self.macros.unusable().is_some(),
         })
     }
 
@@ -238,6 +248,7 @@ impl App {
                         self.dialog = Some(Dialog::SaveMacro {
                             name: String::new(),
                             entries: recorded.entries,
+                            problem: None,
                         });
                     }
                     Some(_) => self.tell(Notice::MacroNothingRecorded),
@@ -246,8 +257,9 @@ impl App {
                 Vec::new()
             }
             MacroMessage::NameEdited(typed) => {
-                if let Some(Dialog::SaveMacro { name, .. }) = self.dialog.as_mut() {
+                if let Some(Dialog::SaveMacro { name, problem, .. }) = self.dialog.as_mut() {
                     *name = typed;
+                    *problem = None;
                 }
                 Vec::new()
             }
@@ -287,42 +299,73 @@ impl App {
 
     /// The macro `name` forgotten, as the user agreed to.
     pub(super) fn delete_macro(&mut self, name: &str) {
-        let mut kept = self.macros.clone();
-        if kept.remove(name) {
-            self.keep_macros(kept, Notice::MacroDeleted(name.to_owned()));
+        if self.macros.get(name).is_none() {
+            return;
+        }
+        let deleted = self.keep_macros(
+            |macros| {
+                macros.remove(name);
+            },
+            Notice::MacroDeleted(name.to_owned()),
+        );
+        if let Err(error) = deleted {
+            self.dialog = Some(Dialog::save_failed(&error));
         }
     }
 
     /// The macro recorded, named as the user typed: kept, in place of one of that name.
-    pub(super) fn save_macro(&mut self, name: &str, entries: Vec<MacroEntry>) {
-        let name = name.trim();
+    pub(super) fn save_macro(&mut self, typed: &str, entries: Vec<MacroEntry>) {
+        let name = typed.trim();
         if name.is_empty() {
             // Asked again, nothing lost.
             self.dialog = Some(Dialog::SaveMacro {
                 name: String::new(),
                 entries,
+                problem: None,
             });
             return;
         }
-        let mut kept = self.macros.clone();
-        kept.put(TerminalMacro {
+        let recorded = TerminalMacro {
             name: name.to_owned(),
-            entries,
-        });
-        self.keep_macros(kept, Notice::MacroSaved(name.to_owned()));
+            entries: entries.clone(),
+        };
+        let saved = self.keep_macros(
+            |macros| macros.put(recorded),
+            Notice::MacroSaved(name.to_owned()),
+        );
+        if let Err(error) = saved {
+            // What was recorded is in no file yet: asked again, to try once more.
+            self.dialog = Some(Dialog::SaveMacro {
+                name: typed.to_owned(),
+                entries,
+                problem: Some(error.to_string()),
+            });
+        }
     }
 
-    /// `kept` saved beside the profiles, then in use, `done` said; a failure said instead.
-    pub(super) fn keep_macros(&mut self, kept: heimdall_core::macros::Macros, done: Notice) {
-        match kept.save(&macros_path(&self.config.profiles_file)) {
-            Ok(()) => {
-                self.macros = kept;
+    /// `change` made to the macros kept beside the profiles, then `done` said; a dialog
+    /// tells of a copy made first, or that the change is in no file, `done` then unsaid.
+    ///
+    /// # Errors
+    ///
+    /// The file could not be read, copied or written: nothing changed.
+    pub(super) fn keep_macros(
+        &mut self,
+        change: impl FnOnce(&mut Macros),
+        done: Notice,
+    ) -> Result<(), StoreError> {
+        match self
+            .macros
+            .change(&macros_path(&self.config.profiles_file), change)?
+        {
+            Kept::InFile => self.tell(done),
+            Kept::InFileAfterCopy(copy) => {
                 self.tell(done);
+                self.dialog = Some(Dialog::MacrosCopied { copy });
             }
-            Err(error) => {
-                self.dialog = Some(Dialog::save_failed(&error));
-            }
+            Kept::ForTheRun => self.dialog = Some(Dialog::MacrosForTheRun),
         }
+        Ok(())
     }
 
     /// The macro `name` typed into `tab`, one at a time.
