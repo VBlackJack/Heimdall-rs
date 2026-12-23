@@ -222,6 +222,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          # gh accepts a second draft for a tag: stop on any release of it, drafts included.
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.tag_name == env.TAG) | .html_url')
+          [ -z "$existing" ] || { echo "a release already exists for $TAG: $existing"; exit 1; }
           gh release create "$TAG" --draft --prerelease --latest=false --verify-tag \
             --title "$TAG" --notes-file "docs/release-notes/$TAG.md" \
             assets/Heimdall-rs_*.zip assets/Heimdall-rs_*.tar.gz assets/SHA256SUMS.txt
