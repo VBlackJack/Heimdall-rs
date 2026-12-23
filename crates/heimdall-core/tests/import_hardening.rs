@@ -149,6 +149,51 @@ fn resetting_trust_turns_the_switches_off_clears_the_paths_and_lists_each_profil
 }
 
 #[test]
+fn a_profile_s_own_session_logging_turned_on_goes_back_to_inherit() {
+    let servers = [
+        r#"{"id":"s","displayName":"shell","remoteServer":"s.lab","connectionType":"SSH","sessionLoggingOverride":true}"#,
+        r#"{"id":"o","displayName":"off","remoteServer":"o.lab","connectionType":"SSH","sessionLoggingOverride":false}"#,
+        r#"{"id":"f","displayName":"files","remoteServer":"f.lab","connectionType":"SFTP","sessionLoggingOverride":true}"#,
+        r#"{"id":"t","displayName":"switch","remoteServer":"t.lab","connectionType":"Telnet","sessionLoggingOverride":true}"#,
+        r#"{"id":"l","displayName":"prompt","connectionType":"LOCAL","localShellExecutable":"pwsh","sessionLoggingOverride":true}"#,
+    ];
+    let mut report = csharp::import(&document(&servers, "[]"), None).expect("document");
+    report.reset_trust();
+
+    let ssh: Vec<_> = report
+        .profiles
+        .iter()
+        .map(|profile| (profile.id.as_str(), profile.sftp, profile.session_logging))
+        .collect();
+    assert_eq!(
+        ssh,
+        [
+            ("s", false, None),
+            ("o", false, Some(false)),
+            ("f", true, None),
+        ]
+    );
+    assert_eq!(report.telnet[0].session_logging, None);
+    assert_eq!(report.local[0].session_logging, None);
+
+    let listed = |id: &str, name: &str| TrustReset {
+        subject: ResetSubject::Profile(ProfileId::new(id)),
+        name: name.to_owned(),
+        switches: vec![TrustSwitch::SessionLogging],
+        cleared: Vec::new(),
+    };
+    assert_eq!(
+        report.trust_reset,
+        [
+            listed("s", "shell"),
+            listed("t", "switch"),
+            listed("l", "prompt"),
+        ],
+        "an SFTP profile has no such choice to turn back on"
+    );
+}
+
+#[test]
 fn a_local_key_and_profiles_without_switches_are_left_alone() {
     let local = r#"{"id":"l","displayName":"l","remoteServer":"l.lab","connectionType":"SSH","sshKeyPath":"C:\\keys\\id"}"#;
     let mut report = csharp::import(&document(&[local], "[]"), None).expect("document");

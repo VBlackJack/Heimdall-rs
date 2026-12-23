@@ -17,7 +17,8 @@
 //! What the migration of this computer's C# store carries over from its `settings.json`
 //! besides the profiles: its preferences, offered for review as a settings file's import
 //! shows them and taken only once confirmed, and its trusted RDP and FTPS certificates,
-//! trusted here as the C# trusted them, as its trusted SSH servers are.
+//! trusted here as the C# trusted them, as its trusted SSH servers are. Off Windows the folder
+//! is a copy made by hand, and none of its certificates is trusted.
 
 use heimdall_core::import::csharp_settings::{
     self, PreferenceOutcome, PreferenceRow, TrustedCertificate,
@@ -58,7 +59,8 @@ pub struct CarriedCertificates {
     /// FTPS certificates now trusted.
     pub ftps: usize,
     /// Certificates left out that read: their server already trusted here, their RDP
-    /// profile not imported, a destination typed by hand, or one the user never confirmed.
+    /// profile not imported, a destination typed by hand, or one the user never confirmed; or
+    /// any of a copy of the C# folder made by hand, off Windows.
     pub skipped: usize,
     /// Certificates left out that do not read.
     pub invalid: usize,
@@ -100,10 +102,13 @@ impl App {
 
     /// Trusts the RDP and FTPS certificates of the C# `settings.json` `text`, the RDP ones
     /// for the server of the profile of `rdp` that trusted them; or why they could not be.
+    /// Unless `own_store`, the folder is a copy made by hand: the text is read all the same,
+    /// nothing is written or trusted, and what reads is counted as left out.
     pub(super) fn carry_certificates(
         &self,
         text: &str,
         rdp: &[RdpTarget],
+        own_store: bool,
     ) -> Result<CarriedCertificates, String> {
         let targets: Vec<csharp_settings::RdpTarget<'_>> = rdp
             .iter()
@@ -111,6 +116,14 @@ impl App {
             .collect();
         let read = csharp_settings::trusted_certificates(text, &targets)
             .map_err(|error| error.to_string())?;
+        if !own_store {
+            return Ok(CarriedCertificates {
+                rdp: 0,
+                ftps: 0,
+                skipped: read.skipped + read.rdp.len() + read.ftps.len(),
+                invalid: read.invalid,
+            });
+        }
         let failed = |error: std::io::Error| error.to_string();
         let to_carry = |list: &[TrustedCertificate]| -> Vec<CarriedCertificate> {
             list.iter().map(carried).collect()
@@ -142,5 +155,79 @@ impl App {
         if let Some(review) = review {
             self.dialog = Some(Dialog::ConfirmSettingsImport(review));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use heimdall_rdp::KnownRdpHosts;
+    use heimdall_ssh::AgentSource;
+    use heimdall_term::GridSize;
+
+    use super::CarriedCertificates;
+    use crate::{App, AppConfig, SystemCredentials};
+
+    fn app(dir: &Path) -> App {
+        App::new(AppConfig {
+            profiles_file: dir.join("profiles.toml"),
+            known_hosts: dir.join("known_hosts"),
+            legacy_dir: None,
+            agent: AgentSource::Disabled,
+            initial_grid: GridSize { cols: 80, rows: 24 },
+            files_start: dir.to_owned(),
+            system_credentials: SystemCredentials::memory(),
+        })
+    }
+
+    /// One RDP and one FTPS certificate to trust, and one that does not read.
+    fn settings() -> String {
+        let thumbprint = format!("SHA256:{}", ["01"; 32].join(":"));
+        format!(
+            r#"{{"trustedRdpCertificates": {{"r": [{{"thumbprint": "{thumbprint}"}}]}},
+                "trustedFtpsCertificates": {{
+                    "files.lab:990": {{"fingerprint": "{thumbprint}", "source": "UserConfirmed"}},
+                    "broken.lab:990": {{"fingerprint": "SHA1:AB:CD", "source": "UserConfirmed"}}}}}}"#
+        )
+    }
+
+    /// Carries `settings()` over in a fresh application: what it says, and whether the RDP and
+    /// the FTPS server are then known.
+    fn carry(own_store: bool) -> (CarriedCertificates, bool, bool) {
+        let dir = tempfile::tempdir().expect("dir");
+        let target = ("r".to_owned(), "dc.lab".to_owned(), 3390);
+        let carried = app(dir.path())
+            .carry_certificates(&settings(), &[target], own_store)
+            .expect("read");
+        let rdp = KnownRdpHosts::new(dir.path().join("known_rdp_hosts"));
+        let ftps = KnownRdpHosts::new(dir.path().join("known_ftps_hosts"));
+        (
+            carried,
+            rdp.knows("dc.lab", 3390).expect("read"),
+            ftps.knows("files.lab", 990).expect("read"),
+        )
+    }
+
+    #[test]
+    fn this_computer_s_own_store_has_its_certificates_trusted() {
+        let expected = CarriedCertificates {
+            rdp: 1,
+            ftps: 1,
+            skipped: 0,
+            invalid: 1,
+        };
+        assert_eq!(carry(true), (expected, true, true));
+    }
+
+    #[test]
+    fn a_copy_made_by_hand_has_none_of_its_certificates_trusted() {
+        let expected = CarriedCertificates {
+            rdp: 0,
+            ftps: 0,
+            skipped: 2,
+            invalid: 1,
+        };
+        assert_eq!(carry(false), (expected, false, false));
     }
 }

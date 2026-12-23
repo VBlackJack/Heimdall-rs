@@ -611,6 +611,7 @@ ui-import-trust-switches-off = { $profile }: desactivados por la importación: {
 ui-import-path-cleared = { $profile }: la ruta { $field } apuntaba a un recurso compartido de red o a un dispositivo y se borró ({ $value }). Vuelva a introducirla en el perfil si confía en esa ubicación.
 ui-import-trust-agent = reenvío del agente SSH
 ui-import-trust-x11 = reenvío X11
+ui-import-trust-session-logging = registro de sesión propio del perfil (ahora en Heredar)
 ui-import-trust-drives = redirección de unidades
 ui-import-trust-usb = redirección USB
 ui-import-trust-webcam = redirección de la cámara web
