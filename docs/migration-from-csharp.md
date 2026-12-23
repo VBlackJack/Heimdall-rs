@@ -31,7 +31,7 @@ Importing again is safe: a profile with the same ID is updated, not duplicated.
 | SSH gateways | Created or merged; a profile that referenced a missing gateway is reported. |
 | SSH user certificate path | The certificate path of a profile and of a gateway is carried over (see [SSH user certificates](ssh-user-certificates.md)). |
 | Trusted SSH host keys | Keys and fingerprints are carried over, so known servers do not ask again. |
-| Trusted RDP and FTPS certificates | By the automatic import: those you confirmed in the C# are carried over, so these servers do not ask again. The import dialog counts them. |
+| Trusted RDP and FTPS certificates | By **Import Connections** only: those you confirmed in the C# for an RDP profile or an FTPS server are carried over, so these servers do not ask again while they keep the same certificate. With another one, RDP asks, and FTPS, unless the system trusts it, refuses until you forget the old one. An RDP certificate confirmed for an address typed by hand is not carried over. The import dialog counts them. |
 | Scheduled connections | Carried over with their schedule. |
 | C# preferences | Shown for review first, and applied only when you confirm. A preference you already changed in Heimdall-rs is kept. |
 

@@ -33,7 +33,7 @@ dupliqué.
 | Passerelles SSH | Créées ou fusionnées ; un profil qui référençait une passerelle absente est signalé. |
 | Chemin du certificat utilisateur SSH | Le chemin du certificat d'un profil et d'une passerelle est repris (voir [Certificats utilisateur SSH](ssh-user-certificates.md)). |
 | Clés d'hôte SSH de confiance | Clés et empreintes sont reprises : les serveurs connus ne redemandent rien. |
-| Certificats RDP et FTPS de confiance | Par l'import automatique : ceux que vous aviez confirmés dans le C# sont repris, et ces serveurs ne redemandent rien. La boîte d'import les compte. |
+| Certificats RDP et FTPS de confiance | Par le bouton **Importer des connexions** seulement : ceux que vous aviez confirmés dans le C# pour un profil RDP ou un serveur FTPS sont repris, et ces serveurs ne redemandent rien tant qu'ils gardent le même certificat. Avec un autre, RDP pose la question, et FTPS, sauf si le système lui fait confiance, refuse tant que vous n'avez pas oublié l'ancien. Un certificat RDP confirmé pour une adresse saisie à la main n'est pas repris. La boîte d'import les compte. |
 | Connexions planifiées | Reprises avec leur planning. |
 | Préférences du C# | Présentées d'abord pour relecture, appliquées seulement si vous confirmez. Une préférence que vous avez déjà changée dans Heimdall-rs est conservée. |
 
@@ -101,8 +101,8 @@ Les imprimantes RDP, les ports série, les cartes à puce, le microphone, la web
 les moniteurs multiples sont conservés dans le profil, mais seule Connexion Bureau à distance
 (`mstsc.exe`) s'en sert ; la boîte d'import les liste. La redirection X11 est importée pour les
 terminaux SSH, pas pour les profils SFTP. Un fichier que vous choisissez désactive certains de
-ces réglages (voir plus haut) ; sous Windows, l'import automatique les laisse comme ils étaient
-dans le C# : vérifiez-les avant de vous connecter.
+ces réglages (voir plus haut) ; sous Windows, le bouton **Importer des connexions** les laisse
+comme ils étaient dans le C# : vérifiez-les avant de vous connecter.
 
 ## Différences volontaires
 
