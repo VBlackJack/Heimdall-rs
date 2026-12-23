@@ -23,7 +23,7 @@ use heimdall_app::{
     Message as AppMessage, Notice, server_text,
 };
 use heimdall_core::macros::{
-    EXPECT_TIMEOUT_MAX, EXPECT_TIMEOUT_MIN, InputError, OnTimeout, TerminalMacro,
+    EXPECT_TIMEOUT_MAX, EXPECT_TIMEOUT_MIN, InputError, OnTimeout, TerminalMacro, Unusable,
 };
 use iced::widget::{Column, button, checkbox, column, container, pick_list, row, text};
 use iced::{Alignment, Element, Length};
@@ -40,10 +40,25 @@ const NUMBER_WIDTH: f32 = 90.0;
 /// Tallest the editor's list of inputs grows before it scrolls.
 const ENTRIES_HEIGHT: f32 = 420.0;
 
-/// The macros kept, each with how many inputs it types, Edit and Delete.
-pub fn card(macros: &[TerminalMacro]) -> Element<'_, Message> {
+/// Why the macros' file is not in use, as the page says it.
+fn unusable_text(unusable: Unusable) -> String {
+    match unusable {
+        Unusable::Damaged { line: Some(line) } => {
+            fl!("ui-macros-unusable-damaged-line", line = line)
+        }
+        Unusable::Damaged { line: None } => fl!("ui-macros-unusable-damaged"),
+        Unusable::Newer { .. } => fl!("ui-macros-unusable-newer"),
+        Unusable::Unreadable(_) => fl!("ui-macros-unusable-unreadable"),
+    }
+}
+
+/// The macros kept, each with how many inputs it types, Edit and Delete; first why their
+/// file is not in use, when it is not.
+pub fn card(macros: &[TerminalMacro], unusable: Option<Unusable>) -> Element<'_, Message> {
     let mut content = Column::new().spacing(spacing::SM);
-    if macros.is_empty() {
+    if let Some(unusable) = unusable {
+        content = content.push(crate::dialog_parts::warning_card(unusable_text(unusable)));
+    } else if macros.is_empty() {
         content = content.push(text(fl!("ui-macros-empty")).size(font_size::CAPTION));
     }
     for kept in macros {
@@ -103,6 +118,9 @@ impl std::fmt::Display for TimeoutChoice {
 fn problem_text(problem: &MacroProblem) -> String {
     match problem {
         MacroProblem::NameRequired => fl!("ui-macro-editor-name-required"),
+        MacroProblem::NotSaved(detail) => {
+            fl!("ui-macro-editor-not-saved", detail = detail.as_str())
+        }
         MacroProblem::Entry { entry, problem } => {
             let reason = match problem {
                 EntryProblem::Input(InputError::TrailingEscape) => {

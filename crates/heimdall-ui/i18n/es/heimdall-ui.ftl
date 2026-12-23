@@ -2722,6 +2722,11 @@ ui-macros-stop = Detener "{ $name }"
 ui-macros-play = Reproducir "{ $name }"
 ui-macros-none = Aún no hay macros grabadas
 ui-macros-empty = Aún no hay macros. Graba una desde el menú de una pestaña de terminal: Macros, Grabar macro.
+ui-macros-unusable-damaged-line = macros.toml está dañado en la línea { $line }: sus macros no se muestran. Se copia antes de que el próximo cambio lo sustituya.
+ui-macros-unusable-damaged = macros.toml está dañado: sus macros no se muestran. Se copia antes de que el próximo cambio lo sustituya.
+ui-macros-unusable-newer = macros.toml lo escribió una versión más reciente de Heimdall y se deja como está. Las macros grabadas mientras tanto duran hasta que Heimdall se cierre.
+ui-macros-unusable-unreadable = No se pudo leer macros.toml: sus macros no se muestran, y no se escribe nada encima mientras no se pueda leer.
+ui-macros-unusable-menu = No se pudo usar macros.toml
 ui-macros-inputs = { $count ->
     [one] { $count } entrada
    *[other] { $count } entradas
@@ -2770,6 +2775,7 @@ ui-macro-editor-input-escape = \{ $escape } no es un escape que el editor conozc
 ui-macro-editor-delay-invalid = el retraso no es un número de milisegundos.
 ui-macro-editor-timeout-range = Rango: { $min }-{ $max } ms
 ui-macro-editor-regex-invalid = Expresión regular no válida: { $reason }
+ui-macro-editor-not-saved = No guardada: { $detail }
 ui-about-section-settings-file = Archivo de ajustes
 ui-about-export-settings = Exportar ajustes...
 ui-about-import-settings = Importar ajustes...

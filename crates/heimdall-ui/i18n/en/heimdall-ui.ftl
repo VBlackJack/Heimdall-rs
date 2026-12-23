@@ -2893,6 +2893,11 @@ ui-macros-stop = Stop "{ $name }"
 ui-macros-play = Play "{ $name }"
 ui-macros-none = No macros recorded yet
 ui-macros-empty = No macros yet. Record one from a terminal tab's menu: Macros, Record macro.
+ui-macros-unusable-damaged-line = macros.toml is damaged at line { $line }: its macros are not shown. It is copied before the next change replaces it.
+ui-macros-unusable-damaged = macros.toml is damaged: its macros are not shown. It is copied before the next change replaces it.
+ui-macros-unusable-newer = macros.toml was written by a newer version of Heimdall and is left as it is. The macros recorded meanwhile last until Heimdall closes.
+ui-macros-unusable-unreadable = macros.toml could not be read: its macros are not shown, and nothing is written over it while it cannot be read.
+ui-macros-unusable-menu = macros.toml could not be used
 ui-macros-inputs = { $count ->
     [one] { $count } input
    *[other] { $count } inputs
@@ -2941,6 +2946,7 @@ ui-macro-editor-input-escape = \{ $escape } is not an escape the editor knows.
 ui-macro-editor-delay-invalid = the delay is not a number of milliseconds.
 ui-macro-editor-timeout-range = Range: { $min }-{ $max } ms
 ui-macro-editor-regex-invalid = Invalid regex: { $reason }
+ui-macro-editor-not-saved = Not saved: { $detail }
 ui-about-section-settings-file = Settings file
 ui-about-export-settings = Export settings...
 ui-about-import-settings = Import settings...

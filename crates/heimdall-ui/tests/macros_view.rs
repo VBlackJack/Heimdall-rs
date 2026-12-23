@@ -21,9 +21,13 @@ mod common;
 use std::path::Path;
 
 use heimdall_app::{App, AppConfig, MacroMessage, Message as AppMessage, SystemCredentials};
-use heimdall_core::macros::{Expect, MacroEntry, Macros, OnTimeout, TerminalMacro, macros_path};
+use heimdall_core::macros::{
+    Expect, MacroEntry, Macros, OnTimeout, TerminalMacro, Unusable, macros_path,
+};
+use heimdall_core::settings::Language;
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
+use heimdall_ui::i18n::apply;
 use heimdall_ui::shell::{Message, SettingsTab, Shell};
 use heimdall_ui::terminal_view::FONTS;
 use iced::{Settings, Size};
@@ -116,6 +120,8 @@ fn macro_messages(ui: common::Drawn<'_>) -> Vec<MacroMessage> {
 
 #[test]
 fn the_macros_kept_are_listed_and_one_is_edited_with_what_it_waits_for() {
+    // Held throughout: the other test changes the language shown.
+    let _turn = common::render_turn();
     let dir = tempfile::tempdir().expect("dir");
     let mut shell = shell(dir.path());
     {
@@ -144,4 +150,46 @@ fn the_macros_kept_are_listed_and_one_is_edited_with_what_it_waits_for() {
     ] {
         ui.find(label).expect(label);
     }
+}
+
+#[test]
+fn the_page_says_why_the_macros_file_is_not_in_use() {
+    let _turn = common::render_turn();
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = shell(dir.path());
+    std::fs::write(
+        macros_path(&dir.path().join("profiles.toml")),
+        "version = 99\n",
+    )
+    .expect("written");
+    // Saving over a newer file is what tells the application about it.
+    let _ = shell.update(Message::App(AppMessage::Macro(MacroMessage::Edit(
+        "deploy".to_owned(),
+    ))));
+    let _ = shell.update(Message::App(AppMessage::ConfirmDialog));
+    assert_eq!(
+        shell.app().macros_unusable(),
+        Some(Unusable::Newer { version: 99 })
+    );
+    for (language, said) in [
+        (
+            Language::English,
+            "macros.toml was written by a newer version of Heimdall and is left as it is. The macros recorded meanwhile last until Heimdall closes.",
+        ),
+        (
+            Language::French,
+            "macros.toml a été écrit par une version plus récente de Heimdall et est laissé tel quel. Les macros enregistrées entre-temps durent jusqu'à la fermeture de Heimdall.",
+        ),
+        (
+            Language::Spanish,
+            "macros.toml lo escribió una versión más reciente de Heimdall y se deja como está. Las macros grabadas mientras tanto duran hasta que Heimdall se cierre.",
+        ),
+    ] {
+        apply(Some(language));
+        let mut ui = simulator(&shell);
+        ui.find(said).expect(said);
+        ui.find("deploy")
+            .expect("the macros of the run still listed");
+    }
+    apply(Some(Language::English));
 }
