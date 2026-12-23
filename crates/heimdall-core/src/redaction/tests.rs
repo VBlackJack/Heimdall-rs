@@ -1078,7 +1078,7 @@ fn secrets_survive_nowhere_in_the_output_of_the_mixed_sample() {
     }
 }
 
-// Codex review of PR #534: masking is best effort, and each input below leaked before.
+// Review of PR #534: masking is best effort, and each input below leaked before.
 
 fn assert_absent(output: &str, leaked: &[&str]) {
     for piece in leaked {
@@ -1329,7 +1329,7 @@ fn documentation_states_best_effort_and_never_promises_safety() {
     assert!(!module_doc.to_lowercase().contains("safe to share"));
 }
 
-// Codex review of PR #534, round 1: each input below leaked or misbehaved before.
+// Review of PR #534, round 1: each input below leaked or misbehaved before.
 
 #[test]
 fn authorization_fold_after_trailing_blanks_is_masked() {

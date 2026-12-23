@@ -7,18 +7,22 @@ gestionnaire de connexions distantes multi-protocoles, pour Windows et Linux.
 
 ## État
 
-> **Pas encore utilisable.** C'est une réécriture en cours, publiée pour que son travail
-> puisse être suivi. Elle ne fait pas encore ce que fait Heimdall en C#, ses formats peuvent
-> changer sans préavis, et elle n'est pas publiée en version. Utilisez
-> [Heimdall](https://github.com/VBlackJack/Heimdall).
+> **Préversion, pour essai seulement.** Heimdall-rs est une réécriture en cours. Elle ne fait
+> pas encore tout ce que fait Heimdall en C#, ses formats peuvent changer sans préavis, et ses
+> fichiers ne sont pas signés. Gardez [Heimdall](https://github.com/VBlackJack/Heimdall) pour
+> le travail quotidien.
 
-État au 2026-10-28. Ce qui suit est en place et testé automatiquement sous Linux et
-Windows ; rien de cela n'est encore dans une version officielle.
+État de la v2026.122301. Ce qui suit est en place ; les tests automatisés s'exécutent sous
+Linux et Windows. Aucune version officielle n'est encore publiée : elle attend des fichiers
+signés (#454).
 
 - **Protocoles :** SSH (terminal, tunnels, rebonds, agents dont Pageant et l'agent OpenSSH de
   Windows, certificats utilisateur OpenSSH, redirection X11) ; volets de fichiers SFTP et FTP/FTPS avec transferts, édition et
-  mode sudo ; RDP (un client intégré avec presse-papiers, lecteurs et son, et un repli sur
-  `mstsc.exe` sous Windows pour les options qui lui manquent) ; VNC ; Telnet ; WinRM
+  mode sudo ; RDP (un client intégré avec presse-papiers, lecteurs et, sous Windows,
+  le son (le paquet Linux n'en joue pas) ; sous Windows, un profil avec une passerelle RD Gateway
+  s'ouvre de lui-même dans `mstsc.exe`, tandis que
+  pour les autres options qui manquent au client intégré, comme les cartes à puce, le
+  microphone et les imprimantes, le profil doit être réglé sur le client externe) ; VNC ; Telnet ; WinRM
   (PowerShell à distance dans un ConPTY local) ; shell local ; Citrix (lancé dans Citrix
   Workspace, pas intégré) ; consoles web (ouvertes dans le navigateur du système, par le
   tunnel de la passerelle quand il y en a une).
@@ -26,7 +30,10 @@ Windows ; rien de cela n'est encore dans une version officielle.
   système (Gestionnaire d'identification Windows, Secret Service), Windows Hello, les
   commandes de fournisseurs d'identifiants externes (préréglages KeePassXC, Bitwarden,
   1Password et pass), code PIN et verrouillage, ACL de dossiers.
-- **Outils intégrés :** 57 ; Heimdall en C# en a 58, son Privilege Launcher n'est pas porté.
+- **Outils intégrés :** 59 ; dix d'entre eux sont désactivés tant que le pack Audit et
+  reconnaissance n'est pas activé dans les Paramètres, sous Packs d'outils. Les 59 outils de
+  Heimdall en C# sont portés sauf son Privilege Launcher, et le gestionnaire
+  d'`authorized_keys`, une entrée de menu en C#, est ici un outil.
 - **Bibliothèque de commandes :** les 527 actions livrées, les runbooks, l'historique, la
   capture depuis un terminal, l'import et l'export, la synchronisation Git.
 - **Imports :** les données de Heimdall en C#, MobaXterm, mRemoteNG, RDCMan, les sessions
@@ -71,9 +78,7 @@ Une équipe sur MobaXterm ? Voir [Sources de sessions partagées MobaXterm](docs
 Partager la bibliothèque de commandes par Git ? Voir [Bibliothèque de commandes : synchronisation Git](docs/fr/command-library-git-sync.md).
 Se connecter en SSH avec un certificat ? Voir [Certificats utilisateur SSH](docs/fr/ssh-user-certificates.md).
 Des serveurs avec certificats d'hôte ou des clés révoquées ? Voir [Certificats d'hôte et règles de confiance](docs/fr/host-certificates.md).
-
 Un agent SSH avec beaucoup de clés ? Voir [Une clé d'agent SSH par session](docs/fr/ssh-agent-key.md).
-
 Vous avez un fichier `config` OpenSSH ? Voir [Importer une configuration OpenSSH](docs/fr/openssh-import.md).
 Alléger un poste Windows personnel ? Voir [Pack de nettoyage d'un poste Windows](docs/fr/windows-debloat-pack.md).
 
@@ -87,10 +92,13 @@ Alléger un poste Windows personnel ? Voir [Pack de nettoyage d'un poste Windows
 | `heimdall-net` | Connexions TCP à un hôte par son nom, Happy Eyeballs (RFC 8305) |
 | `heimdall-ssh` | Sessions SSH, tunnels, rebonds |
 | `heimdall-sftp` | SFTP, FTP et FTPS |
+| `heimdall-files` | Les opérations sur les fichiers distants de l'onglet Fichiers, quel que soit le protocole ; le partage de fichiers HTTP |
+| `heimdall-keyring` | Secrets nommés dans le magasin d'identifiants du système |
+| `sealvault` | La cryptographie derrière une seule API, et le fichier de secrets scellé par mot de passe |
 | `heimdall-term` | Émulation de terminal et pseudo-terminaux locaux |
 | `heimdall-rdp` | Sessions RDP |
 | `heimdall-twinshell` | Réservé, vide ; la bibliothèque de commandes est dans `heimdall-core` |
-| `heimdall-remote` | VNC, Telnet, série |
+| `heimdall-remote` | VNC et Telnet |
 | `heimdall-tls` | Vérification du certificat serveur de FTPS et de VNC sur TLS |
 | `heimdall-dragout` | Fichiers locaux glissés vers l'Explorateur ; code unsafe, exception approuvée (appels au shell Windows) |
 | `heimdall-test-ftp` | Le serveur FTP et FTPS contre lequel tournent les tests de Fichiers ; dépendance de développement, jamais dans l'application |
@@ -98,19 +106,26 @@ Alléger un poste Windows personnel ? Voir [Pack de nettoyage d'un poste Windows
 | `heimdall-ui` | L'application de bureau |
 | `xtask` | Outillage de développement |
 
-Seul `heimdall-ui` dépend d'iced. Les crates de protocole ne dépendent que de
-`heimdall-core` et `heimdall-net`.
+Seul `heimdall-ui` dépend d'iced ; aucune crate de protocole ne dépend de l'application ni
+de l'interface.
 
 ## Outils intégrés
 
-Heimdall-rs intègre 57 outils d'administration système et d'audit de sécurité, dans
-les cinq catégories de Heimdall en C# (qui en a 58 : son Privilege Launcher n'est pas
-porté). Tous ne sont pas hors-ligne : les outils réseau, comme l'Auditeur TLS, le
-Vérificateur de sécurité DNS, l'Énumérateur SMB et l'Audit SecNumCloud, se connectent
-aux hôtes que vous indiquez ; les autres fonctionnent entièrement hors-ligne. Les
-outils réseau peuvent passer par une passerelle SSH.
+Heimdall-rs intègre 59 outils d'administration système et d'audit de sécurité, dans
+les cinq catégories de Heimdall en C# (qui en a aussi 59 : son Privilege Launcher n'est pas
+porté, et le gestionnaire d'`authorized_keys` est ici un outil). Dix d'entre eux sont
+désactivés tant que le pack Audit et reconnaissance n'est pas activé dans les Paramètres,
+sous Packs d'outils. Tous ne sont pas hors-ligne : les outils réseau, comme l'Auditeur TLS,
+le Vérificateur de sécurité DNS, l'Énumérateur SMB et l'Audit SecNumCloud, se connectent
+aux hôtes que vous indiquez, et le gestionnaire d'`authorized_keys` agit sur une session
+SSH ouverte ; les autres travaillent sur cet ordinateur, hormis la synchronisation Git de la
+bibliothèque de commandes. La plupart des outils TCP peuvent passer par une passerelle SSH.
 
-La Recherche CVE utilise une base embarquée et constituée à la main de 68 entrées
+Les outils sont groupés en packs, qu'un utilisateur peut désactiver et que, sous Windows, un
+administrateur peut interdire ; c'est une commodité, pas une barrière de sécurité, car les
+outils restent dans le binaire.
+
+La Recherche CVE utilise une base embarquée et constituée à la main de 67 entrées
 (63 CVE distinctes) pour des logiciels d'infrastructure courants, couvrant 2015 à
 2024. Elle ne contient aucune donnée CISA KEV (Known Exploited Vulnerabilities) et
 n'est pas un flux en direct.
@@ -121,10 +136,21 @@ il ne tente jamais de connexion, pour éviter les verrouillages de compte et les
 tentatives de connexion non autorisées.
 
 - **Réseau (17) :** Moniteur Ping, Recherche DNS, Inspecteur de certificat, Scanneur de ports, Calculateur de sous-réseau, Convertisseur d'adresses IP, Codes de statut HTTP, Recherche WHOIS, Analyseur d'en-têtes HTTP, Capture de bannières, Traceroute, SNMP Walker, Moniteur ARP, Testeur de pare-feu, Cartographie réseau, Calculateur réseau, TCP Ping.
-- **Sécurité (15) :** Générateur de hachage, Générateur HMAC, Générateur de mots de passe, Générateur de clé SSH, Générateur de certificats, Analyseur JWT, Générateur TOTP, Auditeur de mot de passe, Auditeur de clé SSH, Auditeur TLS, Vérificateur de sécurité DNS (DNSSEC/DANE), Énumérateur SMB, Scanner d'identifiants par défaut, Recherche CVE, Audit SecNumCloud (ANSSI v3.2).
+- **Sécurité (17) :** Générateur de hachage, Générateur HMAC, Générateur de mots de passe, Générateur de clé SSH, Générateur de certificats, Analyseur JWT, Générateur TOTP, Auditeur de mot de passe, Auditeur de clé SSH, Clés autorisées, Audit de serveur SSH, Auditeur TLS, Vérificateur de sécurité DNS (DNSSEC/DANE), Énumérateur SMB, Scanner d'identifiants par défaut, Recherche CVE, Audit SecNumCloud (ANSSI v3.2).
 - **Encodage (6) :** Encodeur / Décodeur Base64, Encodeur / Décodeur URL, Formateur JSON, Testeur Regex, Comparaison de texte, Convertisseur de casse.
 - **Système (13) :** Calculateur Chmod, Convertisseur Date/Heure, Générateur UUID, Générateur d'ULID, Constructeur Crontab, Générateur de config SSH, Éditeur du fichier hosts, Tableau de bord des services, Visionneuse de logs, Gestionnaire de tâches cron, Notes, Éditeur de diagrammes, Bibliothèque de commandes.
 - **Externe (6) :** Wake-on-LAN, Résolution DNS en lot, Ports ouverts, Interfaces réseau, Table de routage, Réseaux WiFi.
+
+## Téléchargement
+
+Les préversions sont sur la [page des releases](https://github.com/VBlackJack/Heimdall-rs/releases), avec deux archives,
+`Heimdall-rs_<version>_windows-x86_64.zip` et `Heimdall-rs_<version>_linux-x86_64.tar.gz`,
+et `SHA256SUMS.txt` pour les vérifier. Les fichiers ne sont pas signés.
+
+Windows demande la dernière version x64 de Microsoft Visual C++ Redistributable. Linux demande
+les bibliothèques et la version de la glibc indiquées dans
+[Bibliothèques natives](docs/fr/native-libraries.md). La vérification des mises à jour
+n'annonce pas les préversions : surveillez la page des releases.
 
 ## Compilation
 
@@ -164,14 +190,16 @@ de passe enregistrés : voir [Dossier de données de test](docs/fr/test-data-fol
 
 Toute version, release comprise, lance une instance alternative (un test à la main, un profil
 de démonstration) à côté de celle de l'utilisateur avec `--data-dir <chemin complet>`, comme
-le Heimdall C# : sa propre configuration, ses données et ses mots de passe enregistrés sous ce
-dossier. Voir
+le Heimdall C# : sa propre configuration et ses données sous ce dossier. Ses mots de passe
+enregistrés, sans mot de passe maître, ne sont pas dans le dossier mais dans le magasin
+d'identifiants du système, dans des entrées dont le nom contient `Heimdall-rs-data-` : supprimez-les là
+quand vous supprimez le dossier. Voir
 [`--data-dir` dans une version normale](docs/fr/test-data-folder.md#--data-dir-dans-une-version-normale).
 
-Une release publiée est compilée avec `HEIMDALL_RELEASE` réglé sur son tag, par exemple
-`v2026.100901` : la vérification des mises à jour le compare à la dernière release publiée
-sur GitHub et propose une version plus récente. Une compilation sans elle, comme
-`cargo run` ou les deux scripts, ne vérifie jamais.
+Les paquets publiés sont compilés avec `HEIMDALL_RELEASE` réglé sur leur tag, par exemple
+`v2026.122301` : la vérification des mises à jour le compare à la dernière release
+officielle sur GitHub, qui écarte les préversions, et propose une version plus récente. Une
+compilation sans elle, comme `cargo run` ou les deux scripts, ne vérifie jamais.
 
 ```bash
 cargo test --workspace

@@ -31,8 +31,15 @@ Importing again is safe: a profile with the same ID is updated, not duplicated.
 | SSH gateways | Created or merged; a profile that referenced a missing gateway is reported. |
 | SSH user certificate path | The certificate path of a profile and of a gateway is carried over (see [SSH user certificates](ssh-user-certificates.md)). |
 | Trusted SSH host keys | Keys and fingerprints are carried over, so known servers do not ask again. |
+| Trusted RDP and FTPS certificates | By **Import Connections** only: those you confirmed in the C# for an RDP profile or an FTPS server are carried over, so these servers do not ask again while they keep the same certificate. With another one, RDP asks, and FTPS, unless the system trusts it, refuses until you forget the old one. An RDP certificate confirmed for an address typed by hand is not carried over. The import dialog counts them. |
 | Scheduled connections | Carried over with their schedule. |
 | C# preferences | Shown for review first, and applied only when you confirm. A preference you already changed in Heimdall-rs is kept. |
+
+Only **Import Connections** brings the trusted keys and certificates and the scheduled
+connections of the C#; a file you pick with **Import Sessions** does not. On Linux it brings
+neither the SSH host keys nor the scheduled connections. **Import Connections** also brings the
+C# preferences, as does a C# **Export settings** file you pick with **Import settings...** on
+the **About** page.
 
 Folder defaults work differently: the C# resolves them when it connects, from the folder
 of the profile, deepest folder first. Heimdall-rs resolves them once, at import, and
@@ -87,9 +94,12 @@ as the C# does, so importing the same file twice adds its sessions twice.
   unlock secret, from the preferences.
 - Paths that belong to the C# installation, and preference values Heimdall-rs does not
   read. The review dialog names them.
-- Some settings the built-in client does not use yet (X11 forwarding, RDP printers, serial
-  ports, smart cards, webcam, USB, several monitors). The import dialog lists them per
-  profile.
+
+RDP printers, serial ports, smart cards, microphone, webcam, USB and several monitors are
+kept in the profile, but only Remote Desktop Connection (`mstsc.exe`) uses them; the import
+dialog lists them. X11 forwarding is imported for SSH terminals, not for SFTP profiles. A
+file you pick turns some of these switches off (see above); on Windows the automatic import
+leaves them as they were in the C#: check them before you connect.
 
 ## Differences on purpose
 
@@ -109,12 +119,12 @@ as the C# does, so importing the same file twice adds its sessions twice.
 | Field in focus | The border of the field you are typing in is 2 px, in the accent colour (yellow in high contrast). The C# draws 1 px. | The keyboard's field is seen at a glance, in every theme. |
 | Share folder (links) | A symbolic link, a junction or any other Windows reparse point (a OneDrive placeholder, a deduplicated file) under the shared folder is never served and never followed. The listing shows it with the reason "not served: Windows link or cloud placeholder", a request for it gets a 403 page that says the same, and the status bar counts the refusals and shows the last refused path up to the link (never what lies below it, nor any content); under a flood of requests the count is a lower bound. TFTP is not ported. | The C# server followed links, so a link could serve a file from outside the folder. Heimdall-rs refuses them all, visibly, without any native call. To share such a file, copy it into the shared folder. |
 | Session tree, long names | When a name is wider than the sidebar, the tree scrolls sideways (a thin bar, shown only then) and the name stays whole. The gateway badge keeps the name-first rule: it gets what the name leaves and is hidden below 56 px. The C# turned its horizontal bar off on 2026-10-01 and ends a long name with an ellipsis. | Every character of a name stays reachable. |
-| Default theme | A new installation, a settings file with no theme, or an unknown theme name starts in Magellan. The C# default is Drakul. A theme you chose is kept, and an imported C# theme (Drakul included) is kept as it is. **Reset to defaults** on the theme goes back to Magellan. | The owner's decision of 2026-10-25. |
+| Default theme | A new installation, a settings file with no theme, or an unknown theme name starts in Magellan. The C# default is Drakul. A theme you chose is kept, and an imported C# theme (Drakul included) is kept as it is. **Reset** on the theme goes back to Magellan. | The owner's decision of 2026-10-25. |
 | Window title | The main window is always titled "Heimdall-rs", whatever tab is active; the C# is titled "Heimdall - Remote Access Control Center". A terminal's own title (set by the shell) never replaces the session name in the tab, the pane header or the status bar, as in the C#. | The visible name stays "Heimdall-rs", never plain "Heimdall", so both apps can run side by side; the welcome screen says "Heimdall-rs" for the same reason. |
-| Settings | Every setting applies as soon as it is changed. There is no **Save settings** / **Undo changes** toolbar; only **Reset to defaults** exists. | Intentional: nothing waits to be saved, so nothing is lost by closing the window. |
+| Settings | Every setting applies as soon as it is changed. There is no **Save settings** / **Undo changes** toolbar; **Reset** on a setting marked **Modified** puts that one back, and **Reset defaults** puts back every tab, language and theme aside. | Intentional: nothing waits to be saved, so nothing is lost by closing the window. |
 | Web consoles (WEB profiles) | Opened in the system's browser, never embedded in a tab; the C# opens them in an embedded WebView2 tab. Behind an SSH gateway, a console is reached through a tunnel on this computer's loopback network, each console on a loopback address of its own: the browser then shows that address and the tunnel's port, not the console's name, which a console checking its own name, or a certificate naming it, notices. The C# "Open with an external program" of a profile (its program and `WebExternalArguments`) is not read, and the import dialog names each profile whose program is left out. | No embedded web engine. An address of its own per console keeps each console's cookies apart in the browser. |
 | Citrix | A published application or desktop is launched in Citrix Workspace (its `storebrowse.exe` or `SelfService.exe` on Windows; on Linux, an ICA file is opened with `xdg-open`), and its window stays Citrix's own: it is never embedded. The tab shows the launch and whether the Citrix client (`wfica32.exe`) runs. The C# can embed the client's window in its tab. Embedding is tracked by issue #449. | Taking another program's window into a tab needs Win32 calls this build does not make. |
-| Update check | A build compiled with `HEIMDALL_RELEASE` set (a published release) asks GitHub for the latest release of Heimdall-rs and offers a newer one as a link to its release page. Nothing is downloaded and nothing is installed. A development build never looks. The C# downloads and installs a verified installer. | Installing from inside the application waits on signed release artifacts (issue #454). A development build cannot tell an older release from a newer one. |
+| Update check | A build compiled with `HEIMDALL_RELEASE` set (a published release) asks GitHub for the latest release of Heimdall-rs and offers a newer one as a link to its release page. A pre-release is never offered: GitHub does not count one as the latest release. Nothing is downloaded and nothing is installed. A development build never looks. The C# downloads and installs a verified installer. | Installing from inside the application waits on signed release artifacts (issue #454). A development build cannot tell an older release from a newer one. |
 | Local shell elevation | **Run as administrator** on a local shell profile (Windows only) starts the shell in a window of its own, through the Windows elevation prompt, as the C# "External window" mode (Runas); the tab only says where it runs. A declined prompt runs nothing: never an unelevated shell in its place. The C# modes Auto and gsudo, which keep the elevated shell in the tab, are imported as **Run as administrator**, and the import dialog names each elevated profile, Runas included; None stays unelevated. gsudo in the tab is issue #448. | Windows hands back no process to follow for an elevated start, so the shell cannot live in a tab without a helper such as gsudo, which is not ported yet. |
 | Screen readers | No screen reader support: iced, the toolkit Heimdall-rs is drawn with, exposes no accessibility tree yet, so no control has a name a screen reader can read. **Ctrl+Shift+A** copies what the status bar said lately to the clipboard, for a screen reader to read. The keyboard moves between controls, a high contrast theme is taken while Windows high contrast is on, and Windows reduced motion stops the cursor blinking and the tab dot pulsing. The C# is WCAG 2.1 AA through UI Automation (accessible names, live regions). | A limit of the toolkit, not a choice. |
 | Timing settings | The time limits, delays and retry counts the C# exposes as close to thirty settings (`ExternalToolTimeoutMs`, `HostKeyProbeTimeoutMs`, `TelnetConnectTimeoutMs`, `TunnelRetryDelayMs`, `SftpUploadDebounceMs`, `SharedSourceReloadRetryCount`, `ProcessKillTimeoutMs`, `SleepPreventionIntervalSeconds` and the like) are fixed values in Heimdall-rs. A C# settings import does not read them: the review of a C# **Export settings** file lists each as having no equivalent here, and from `settings.json` they are left out without a line. | Not exposed yet: issue #499 decides which become settings. |
@@ -126,11 +136,11 @@ as the C# does, so importing the same file twice adds its sessions twice.
 | OpenSSH config import, hidden route | A host is listed unticked, marked **Route may be incomplete: check your file**, when a `ProxyJump` or `ProxyCommand` may come from lines that are not imported, for itself or for its first jump host: a `Match` block, an `Include` refused or placed inside a block, a line whose keyword is not read, a `Host` line that cannot be read, or names read a second time (`CanonicalizeHostname`, `Match final` or `canonical`, a `HostName` in a `Match` block). **Import all** does not tick it. | A route that was not read must not become a direct connection without you asking for it. |
 | SSH host certificates and trust rules | An imported certificate authority is trusted only after you tick it. Revoked keys of `~/.ssh/known_hosts` are copied at every start, and SSH connections wait for that. A key revoked for one server is not imported as trusted for any other. A rules file that cannot be used refuses every SSH connection. See [Host certificates and trust rules](host-certificates.md). | A revocation must never be missed, and trusting an authority is your decision. |
 | SSH agent key per session | The profile form and the gateway dialog offer the same choice of one agent key, but the key chosen in the C# is not carried over by the import: choose it again. See [One SSH agent key per session](ssh-agent-key.md). | An import never brings a choice of key. |
-| SSH engine | SSH always goes through the built-in engine. The C# can also run the external `ssh.exe` (OpenSSH for Windows); that engine is not ported, and the features of an enterprise setup (user certificates, and later FIDO keys) are built into the built-in one. | One engine to secure and to test, the same on Windows and Linux. |
+| SSH engine | SSH goes through the built-in engine, or through PuTTY for a profile set to the external client. The C# can also run the external `ssh.exe` (OpenSSH for Windows); that engine is not ported, and the features of an enterprise setup (user certificates, and security keys held by an SSH agent) are built into the built-in one. | No second OpenSSH engine to secure and to test; the built-in one is the same on Windows and Linux. |
 
 ## Not ported yet
 
-- **Privilege Launcher** (`PRIVLAUNCH`), the 58th C# tool: this build has the other 57. A C# tool entry for it is imported and kept, and opening it says the tool is not in this build. No issue yet.
+- **Privilege Launcher** (`PRIVLAUNCH`): the C# has 59 tools, this build has the other 58. With the `authorized_keys` manager, a menu entry in the C# and a tool here, this build has 59 as well. A C# tool entry for it is imported and kept, and opening it says the tool is not in this build. No issue yet.
 - **Recipes** (user-defined program tools of the C#): not ported, by decision. The C# restricts them with Windows file permissions and job objects, which need native calls this build does not make, and there is no equivalent rule on Linux. The external tool launchers are available.
 - **Asciinema (`.cast`) player**: not ported, by decision. Heimdall-rs does not play a recording back inside the application; open a `.cast` file in an external player.
 - **Retry as root with consent** (the C# setting that offers to repeat a refused file operation as root: Ask, Automatic, Never): not ported, by decision. Root access in the file panel goes only through the sudo mode, which you switch on yourself; `SftpSudoFallbackMax` is not read.
@@ -143,7 +153,10 @@ as the C# does, so importing the same file twice adds its sessions twice.
 
 ## Run a separate profile for testing
 
-Any build takes `--data-dir <full path>`: Heimdall-rs then keeps its configuration, data and
-saved passwords under that folder, and runs beside your own instance without ever touching
-its profiles or credentials. Use it to try the import on a copy of your data first. See
+Any build takes `--data-dir <full path>`: Heimdall-rs then keeps its configuration and data
+under that folder, and runs beside your own instance without ever touching its profiles or
+credentials. Without a master password, the passwords it saves are not in the folder but in
+the system's credential store, in entries whose name contains `Heimdall-rs-data-`: remove
+them there when you delete the folder. Use it to try the import on a copy of your data
+first. See
 [`--data-dir` in a normal build](test-data-folder.md#--data-dir-in-a-normal-build).

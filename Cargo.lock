@@ -2216,7 +2216,7 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "heimdall-app"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "heimdall-core",
  "heimdall-files",
@@ -2253,7 +2253,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-core"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "data-encoding",
  "directories",
@@ -2279,7 +2279,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-dragout"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -2289,7 +2289,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-files"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "heimdall-net",
  "heimdall-sftp",
@@ -2308,14 +2308,14 @@ dependencies = [
 
 [[package]]
 name = "heimdall-i18n"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "fluent-syntax",
 ]
 
 [[package]]
 name = "heimdall-keyring"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "keyring-core",
  "thiserror 2.0.21",
@@ -2326,7 +2326,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-net"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "log",
  "socket2",
@@ -2336,7 +2336,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-rdp"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "cpal",
  "data-encoding",
@@ -2360,7 +2360,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-remote"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "flate2",
  "heimdall-net",
@@ -2377,7 +2377,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-sftp"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "log",
  "tempfile",
@@ -2388,7 +2388,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-ssh"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "data-encoding",
  "heimdall-core",
@@ -2408,7 +2408,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-term"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "alacritty_terminal",
  "heimdall-core",
@@ -2420,7 +2420,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-test-ftp"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "tokio",
  "tokio-rustls",
@@ -2428,14 +2428,14 @@ dependencies = [
 
 [[package]]
 name = "heimdall-titlebar"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "toml 1.1.6+spec-1.1.0",
 ]
 
 [[package]]
 name = "heimdall-tls"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "log",
  "rcgen",
@@ -2446,11 +2446,11 @@ dependencies = [
 
 [[package]]
 name = "heimdall-twinshell"
-version = "2026.101701.0"
+version = "2026.122301.0"
 
 [[package]]
 name = "heimdall-ui"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "clipboard-win",
  "heimdall-app",
@@ -5788,7 +5788,7 @@ dependencies = [
 
 [[package]]
 name = "sealvault"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -8072,7 +8072,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "2026.101701.0"
+version = "2026.122301.0"
 dependencies = [
  "heimdall-i18n",
  "serde_json",
