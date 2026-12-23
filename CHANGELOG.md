@@ -11,6 +11,34 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Security
+
+- Import of a picked file, and the automatic C# import on Linux: a profile whose own session
+  logging is on comes in set to Inherit, and the import summary lists it. It used to stay on
+  without a word, so its sessions were written to a transcript in clear from the first
+  connection. A profile set to Off stays off, and the automatic import of this computer's own
+  C# data on Windows keeps what it had. Profiles that v2026.122301 imported with it on stay on:
+  set them to Inherit in the profile if you do not want their transcripts.
+- Automatic C# import on Linux: the RDP and FTPS certificates of the C# folder, a copy made by
+  hand there, are no longer trusted, as its SSH host keys already were not. The import summary
+  counts them as skipped. Certificates that v2026.122301 carried over stay trusted: forget them
+  on the Trusted keys page if you do not want them.
+
+### Fixed
+
+- Changes saved while `profiles.toml` or `settings.toml` cannot be used are opened again at the
+  next starts instead of being replaced: they are kept in `profiles.recovered.toml` or
+  `settings.recovered.toml`, and a recovery file that cannot be used either is left as it is and
+  the next one numbered. A start that does not read the settings from `settings.toml` itself
+  cleans up neither the passwords and offline copies of shared sources nor old transcripts. A
+  missing file is read from its last good copy, as the C# Heimdall does, and the message names
+  the files. Deleting `settings.toml` alone no longer resets the settings, a PIN included, as
+  its `.bak` is read: delete both to start afresh.
+
+### Documentation
+
+- Host certificates: the Linux location of `known_hosts.policy`.
+
 ## [2026.122301] - 2026-12-23
 
 Unsigned pre-release, for testing only.

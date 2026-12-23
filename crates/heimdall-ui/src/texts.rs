@@ -667,6 +667,7 @@ pub fn trust_switch(switch: TrustSwitch) -> String {
     match switch {
         TrustSwitch::AgentForwarding => fl!("ui-import-trust-agent"),
         TrustSwitch::X11Forwarding => fl!("ui-import-trust-x11"),
+        TrustSwitch::SessionLogging => fl!("ui-import-trust-session-logging"),
         TrustSwitch::Drives => fl!("ui-import-trust-drives"),
         TrustSwitch::Usb => fl!("ui-import-trust-usb"),
         TrustSwitch::Webcam => fl!("ui-import-trust-webcam"),
@@ -1735,6 +1736,7 @@ mod tests {
         let all = [
             TrustSwitch::AgentForwarding,
             TrustSwitch::X11Forwarding,
+            TrustSwitch::SessionLogging,
             TrustSwitch::Drives,
             TrustSwitch::Usb,
             TrustSwitch::Webcam,

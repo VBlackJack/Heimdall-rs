@@ -584,14 +584,20 @@ ui-import-mobaxterm-passwords-detected = { $count ->
     [one] { $count } mot de passe stocké détecté dans le fichier MobaXterm. MobaXterm le chiffre avec un algorithme propriétaire : il n'a pas été importé - veuillez ressaisir les identifiants de la session concernée.
    *[other] { $count } mots de passe stockés détectés dans le fichier MobaXterm. MobaXterm les chiffre avec un algorithme propriétaire : ils n'ont pas été importés - veuillez ressaisir les identifiants des sessions concernées.
 }
-ui-dialog-store-title = Le fichier des profils est inutilisable
-ui-dialog-store-body = Heimdall a démarré sans profil ; les changements sont enregistrés à côté du fichier illisible, qui reste intact.
+ui-dialog-store-title = Un fichier de configuration est inutilisable
+ui-dialog-store-body = { $file } est inutilisable et reste intact. Heimdall a démarré sans lui. Vos changements sont enregistrés dans { $saved }, rouvert à chaque démarrage tant que { $file } reste inutilisable.
+ui-dialog-store-body-reopened = { $file } est inutilisable et reste intact. Heimdall a ouvert à la place { $saved }, où vos changements ont été enregistrés après un démarrage semblable, et continue d'y enregistrer.
+ui-dialog-store-body-copy = { $saved } était illisible ou absent, et a été chargé depuis sa dernière copie valide : les changements enregistrés après cette copie peuvent manquer.
+ui-dialog-store-body-next = { $file } et { $previous } sont inutilisables et restent intacts. Heimdall a démarré sans eux. Vos changements sont enregistrés dans { $saved }, rouvert à chaque démarrage tant que { $file } reste inutilisable.
+ui-dialog-store-body-nowhere = { $file } est inutilisable et reste intact. Heimdall a démarré sans lui. Vos changements ne peuvent pas être enregistrés : { $saved } est inutilisable aussi.
+ui-dialog-store-return = Dès que { $file } sera de nouveau utilisable, il sera ouvert seul : le contenu de { $saved } n'y sera pas ajouté.
+ui-dialog-store-vault = Aucun mot de passe maître n'a été défini : Heimdall ne connaît pas les mots de passe des profils de { $file }.
 ui-dialog-save-failed-title = Erreur de sauvegarde
 ui-dialog-save-failed-body = Échec de la sauvegarde : { $detail }
 ui-dialog-store-changed-title = Profils non enregistrés
 ui-dialog-store-changed-body = Le fichier des profils a été modifié par un autre programme ou un autre Heimdall depuis sa lecture : ce changement n'a donc pas été enregistré et le fichier est resté tel quel. Rouvrez Heimdall pour charger le fichier actuel, puis refaites le changement.
 ui-dialog-config-recovered-title = Configuration restaurée
-ui-dialog-config-recovered-body = { $documents } était illisible et a été chargé depuis sa dernière copie valide. Les changements enregistrés après cette copie peuvent manquer.
+ui-dialog-config-recovered-body = { $documents } était illisible ou absent, et a été chargé depuis sa dernière copie valide. Les changements enregistrés après cette copie peuvent manquer. Pour revenir aux réglages par défaut, fermez Heimdall et supprimez le fichier et sa copie .bak.
 ui-dialog-config-recovered-separator = {", "}
 ui-dialog-detail = Détail : { $detail }
 
@@ -605,6 +611,7 @@ ui-import-trust-switches-off = { $profile } : désactivés par l'import : { $swi
 ui-import-path-cleared = { $profile } : le chemin { $field } pointait vers un partage réseau ou un périphérique et a été effacé ({ $value }). Saisissez-le de nouveau dans le profil si vous faites confiance à cet emplacement.
 ui-import-trust-agent = transfert de l'agent SSH
 ui-import-trust-x11 = transfert X11
+ui-import-trust-session-logging = journalisation des sessions propre au profil (désormais sur Hériter)
 ui-import-trust-drives = redirection des lecteurs
 ui-import-trust-usb = redirection USB
 ui-import-trust-webcam = redirection de la webcam

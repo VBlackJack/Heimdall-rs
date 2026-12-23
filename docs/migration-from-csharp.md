@@ -31,15 +31,16 @@ Importing again is safe: a profile with the same ID is updated, not duplicated.
 | SSH gateways | Created or merged; a profile that referenced a missing gateway is reported. |
 | SSH user certificate path | The certificate path of a profile and of a gateway is carried over (see [SSH user certificates](ssh-user-certificates.md)). |
 | Trusted SSH host keys | Keys and fingerprints are carried over, so known servers do not ask again. |
-| Trusted RDP and FTPS certificates | By **Import Connections** only: those you confirmed in the C# for an RDP profile or an FTPS server are carried over, so these servers do not ask again while they keep the same certificate. With another one, RDP asks, and FTPS, unless the system trusts it, refuses until you forget the old one. An RDP certificate confirmed for an address typed by hand is not carried over. The import dialog counts them. |
+| Trusted RDP and FTPS certificates | By **Import Connections** on Windows only: those you confirmed in the C# for an RDP profile or an FTPS server are carried over, so these servers do not ask again while they keep the same certificate. With another one, RDP asks, and FTPS, unless the system trusts it, refuses until you forget the old one. An RDP certificate confirmed for an address typed by hand is not carried over. On Linux none is trusted. The import dialog counts them, those left out as skipped. |
 | Scheduled connections | Carried over with their schedule. |
 | C# preferences | Shown for review first, and applied only when you confirm. A preference you already changed in Heimdall-rs is kept. |
 
 Only **Import Connections** brings the trusted keys and certificates and the scheduled
 connections of the C#; a file you pick with **Import Sessions** does not. On Linux it brings
-neither the SSH host keys nor the scheduled connections. **Import Connections** also brings the
-C# preferences, as does a C# **Export settings** file you pick with **Import settings...** on
-the **About** page.
+none of them: the C# folder there is a copy made by hand, which decided nothing on this
+computer, so its SSH host keys, RDP and FTPS certificates and scheduled connections are left out.
+**Import Connections** also brings the C# preferences, as does a C# **Export settings** file you
+pick with **Import settings...** on the **About** page.
 
 Folder defaults work differently: the C# resolves them when it connects, from the folder
 of the profile, deepest folder first. Heimdall-rs resolves them once, at import, and
@@ -49,7 +50,9 @@ not change the profiles already imported; import again to take it over.
 Importing a file you picked, your own C# export or `servers.json` included, resets the
 switches that give a remote host a reach into this computer: SSH agent forwarding, X11
 forwarding, and RDP drive, USB, webcam and serial port redirection are turned off, and a
-key, certificate or ICA file path on a network share or a device is cleared. Re-importing your own
+key, certificate or ICA file path on a network share or a device is cleared. A profile whose own
+**Session logging** is **On** comes in set to **Inherit**: its sessions are written to a transcript,
+in clear, only if your own setting says so. One set to **Off** stays off. Re-importing your own
 export therefore resets these switches; the import summary lists them per profile, and you
 turn them back on in the profile. The automatic **Import Connections** of this computer's
 own C# data on Windows keeps them.
@@ -113,6 +116,7 @@ leaves them as they were in the C#: check them before you connect.
 | NOTES | Work notes are Markdown files, edited as plain text; a note can be copied as Markdown or as an HTML page. | No embedded web engine. |
 | DIAGRAM | A text editor for the source (Mermaid, Graphviz DOT, PlantUML, ASCII). It does not draw the diagram: render it in an external tool. | No embedded web engine. |
 | CERT | Also reads the certificate of a TLS 1.0 to 1.2 server, for display only, with a warning. Heimdall-rs never negotiates those versions for a real connection. | Lets you inspect and audit old servers without weakening any connection. |
+| Session logging of an imported profile | A file you pick or, on Linux, the C# folder never turns on the transcripts of a profile by itself: its **Session logging** goes from **On** to **Inherit**, and the import summary lists the profile. The C# keeps it on. | A transcript keeps in clear what the terminal shows, what you type included: recording it is your decision. |
 | Commands imported or shared | A command that arrives from outside (a C# or MobaXterm import, a shared session file) is never typed until you press **Run and remember** in the confirmation, and each such step is asked about on its own: changing another step, a delay, the order or the enabled flag does not trust it, and saving the profile form does not either. A remembered approval of a shared session is bound to the exact text of the command, the destination (host, port, account, gateway) and the shared file, and is not remembered at all for a session whose account is asked at connection. | The C# approved imported commands when the profile form was saved, and a shared file is edited by other people: a command must never run because something else was saved. |
 | Imported local programs and Citrix ICA files | A local shell or program profile that arrives from an import runs only once approved, and an imported Citrix profile that names an ICA file asks before its first launch, showing the file; **Allow and run** approves exactly that file, and the question comes back if the profile names another file. Saving the profile form approves a command, a program, a folder, the administrator box or an ICA path only when you wrote or changed it there: a rename, a folder move or any other field does not approve anything. A Citrix profile saved by an older build is asked once. The C# approves only through **Allow to run** on the notice or the question asked at connection, never by editing the field. | An approval names what you saw. Typing a new command in the form is a deliberate act, and the form shows it whole; opening a profile to rename it is not consent to what an import put there. |
 | Passwords of shared sessions | The password of a shared SSH, SFTP or VNC session can be remembered on this computer: tick **Remember this password on this computer** when it is asked (the box starts cleared). It is kept once the server accepted it, in the system's credential store or in the vault, never in the settings, an export, the offline copy or a log. It is filed under the protocol, host, port and login, not under the session: a shared file that moves a session to another server or account finds no password and you are asked again. A password the server refuses is forgotten, and **Forget remembered passwords** in the shared sources settings forgets a whole source. A bastion on the route and RDP sessions remember nothing. | A shared file is edited by other people: a password must never follow a session to a server it was not typed for. |

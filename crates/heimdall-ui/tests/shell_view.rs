@@ -6262,11 +6262,118 @@ fn a_file_read_from_its_last_good_copy_is_said_at_start_in_the_csharp_words() {
     let mut ui = simulator(&shell);
     ui.find("Configuration restored").expect("the C# title");
     ui.find(
-        "profiles.toml could not be read and was loaded from its last good copy. Changes saved \
-         after that copy was made may be missing.",
+        "profiles.toml could not be read or was missing, and was loaded from its last good copy. \
+         Changes saved after that copy was made may be missing. To reset to defaults instead, \
+         close Heimdall and delete both the file and its .bak copy.",
     )
     .expect("the C# message");
     ui.find("server a").expect("the profiles of the copy");
+}
+
+/// The window started on the files of `dir` as they are.
+fn started_on(dir: &Path) -> Shell {
+    Shell::with_app(App::new(AppConfig {
+        profiles_file: dir.join("profiles.toml"),
+        known_hosts: dir.join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GRID,
+        files_start: dir.to_owned(),
+        system_credentials: heimdall_app::SystemCredentials::memory(),
+    }))
+}
+
+/// Fails unless the dialog shown has each of `lines`.
+fn assert_shows(shell: &Shell, lines: &[&str]) {
+    let mut ui = simulator(shell);
+    ui.find("A configuration file could not be used")
+        .expect("the title");
+    for line in lines {
+        ui.find(*line).unwrap_or_else(|_| panic!("missing: {line}"));
+    }
+}
+
+/// The line saying the original comes back alone.
+const COMES_BACK: &str = "Once profiles.toml can be used again, it is opened alone: what \
+                          profiles.recovered.toml holds is not added to it.";
+
+#[test]
+fn an_unusable_file_is_said_with_the_file_the_changes_go_to() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(dir.path().join("profiles.toml"), "version = [").expect("broken");
+    assert_shows(
+        &started_on(dir.path()),
+        &[
+            "profiles.toml could not be used and is left untouched. Heimdall started without \
+             it. Your changes are saved in profiles.recovered.toml, opened again at each start \
+             until profiles.toml can be used.",
+            COMES_BACK,
+        ],
+    );
+
+    let recovery = dir.path().join("profiles.recovered.toml");
+    std::fs::write(&recovery, "version = 1\n").expect("written");
+    let reopened = "profiles.toml could not be used and is left untouched. Heimdall opened \
+                    profiles.recovered.toml instead, where your changes were saved after an \
+                    earlier start like this one, and goes on saving there.";
+    assert_shows(&started_on(dir.path()), &[reopened, COMES_BACK]);
+
+    std::fs::rename(&recovery, dir.path().join("profiles.recovered.toml.bak")).expect("copy only");
+    assert_shows(
+        &started_on(dir.path()),
+        &[
+            reopened,
+            "profiles.recovered.toml could not be read or was missing, and was loaded from its \
+             last good copy: changes saved after that copy was made may be missing.",
+        ],
+    );
+
+    std::fs::remove_file(dir.path().join("profiles.recovered.toml.bak")).expect("copy gone");
+    std::fs::write(&recovery, "version = [").expect("broken too");
+    assert_shows(
+        &started_on(dir.path()),
+        &[
+            "profiles.toml and profiles.recovered.toml could not be used and are left \
+             untouched. Heimdall started without them. Your changes are saved in \
+             profiles.recovered-2.toml, opened again at each start until profiles.toml can be \
+             used.",
+        ],
+    );
+}
+
+#[test]
+fn the_report_of_an_unusable_file_says_the_refused_vault_and_the_restored_files() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(dir.path().join("profiles.toml"), "version = [").expect("broken");
+    std::fs::write(dir.path().join("settings.toml.bak"), "version = 1\n").expect("copy");
+    let mut shell = started_on(dir.path());
+    assert_shows(
+        &shell,
+        &[
+            COMES_BACK,
+            "settings.toml could not be read or was missing, and was loaded from its last good \
+             copy. Changes saved after that copy was made may be missing. To reset to defaults \
+             instead, close Heimdall and delete both the file and its .bak copy.",
+        ],
+    );
+
+    let _ = shell.update(Message::App(AppMessage::DismissDialog));
+    let _ = shell.update(Message::App(AppMessage::ShowVault));
+    let _ = shell.update(Message::App(AppMessage::SubmitVault {
+        password: heimdall_ssh::Secret::new("correct horse battery staple".to_owned()),
+        new: None,
+        confirm: Some(heimdall_ssh::Secret::new(
+            "correct horse battery staple".to_owned(),
+        )),
+    }));
+    assert_shows(
+        &shell,
+        &[
+            "No master password was set: Heimdall does not know the passwords of the profiles \
+             in profiles.toml.",
+            COMES_BACK,
+        ],
+    );
 }
 
 #[test]
@@ -7340,4 +7447,51 @@ fn unlock_vault(core: &mut App) {
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let result = runtime.block_on(open_vault(path, password, job));
     core.update(AppMessage::VaultOpened(ticket, result));
+}
+
+#[test]
+fn the_report_of_both_files_unusable_keeps_its_button_in_a_small_window() {
+    let dir = tempfile::tempdir().expect("dir");
+    for name in ["profiles", "settings"] {
+        std::fs::write(dir.path().join(format!("{name}.toml")), "version = [").expect("broken");
+        std::fs::write(
+            dir.path().join(format!("{name}.recovered.toml.bak")),
+            "version = 1\n",
+        )
+        .expect("copy");
+    }
+    let mut shell = started_on(dir.path());
+    let size = Size::new(800.0, 600.0);
+    let messages: Vec<Message> = {
+        let settings = Settings {
+            fonts: FONTS.iter().map(|face| (*face).into()).collect(),
+            ..Settings::default()
+        };
+        let mut ui = common::simulator(settings, size, shell.view());
+        let ok = ui.find("OK").expect("the button").bounds();
+        assert!(ok.y + ok.height <= size.height, "out of the window: {ok:?}");
+        ui.click("OK").expect("clicked");
+        ui.into_messages().collect()
+    };
+    snapshot(&shell, "unusable_files.png");
+    for message in messages {
+        let _ = shell.update(message);
+    }
+    assert_eq!(shell.app().dialog, None);
+}
+
+#[test]
+fn a_folder_in_the_place_of_the_recovery_file_is_said_as_changes_not_saved() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(dir.path().join("profiles.toml"), "version = [").expect("broken");
+    std::fs::create_dir(dir.path().join("profiles.recovered.toml")).expect("folder");
+    let shell = started_on(dir.path());
+    assert_shows(
+        &shell,
+        &[
+            "profiles.toml could not be used and is left untouched. Heimdall started without \
+             it. Your changes cannot be saved: profiles.recovered.toml cannot be used either.",
+        ],
+    );
+    assert!(simulator(&shell).find(COMES_BACK).is_err());
 }
