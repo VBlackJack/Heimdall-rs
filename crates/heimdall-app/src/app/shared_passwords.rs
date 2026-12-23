@@ -48,6 +48,7 @@ use zeroize::Zeroizing;
 
 use super::App;
 use super::Dialog;
+use super::SettingsSource;
 use super::vault::{VaultState, asked_endpoint, try_number};
 use crate::error::UiError;
 use crate::event::{Answer, QuestionKind};
@@ -145,7 +146,7 @@ impl std::fmt::Debug for TabPasswords {
 /// What the remembered passwords amount to, for the Settings page and the clean-up of the
 /// sources taken out.
 #[derive(Debug, Default)]
-// Four independent flags, each a fact about the store, not states of one machine.
+// Five independent flags, each a fact about the store, not states of one machine.
 #[allow(clippy::struct_excessive_bools)]
 pub(super) struct Remembered {
     /// The source each shared SSH, SFTP or VNC tab's profile was opened from, by the
@@ -162,6 +163,10 @@ pub(super) struct Remembered {
     sources_seen: Option<Vec<String>>,
     /// A clean-up of the sources taken out waits for the store to be readable.
     cleanup_pending: bool,
+    /// That clean-up was already waiting when the run started.
+    cleanup_earlier: bool,
+    /// The sources taken out during this run whose passwords may not all be deleted yet.
+    taken_out: HashSet<String>,
     /// Whether the store could be read when last looked at: the counts follow its opening
     /// and closing.
     readable: bool,
@@ -642,6 +647,7 @@ impl App {
         let (purge, cleanup) = (marked(PURGE_MARKER_FILE), marked(CLEANUP_MARKER_FILE));
         self.vault.shared.purge_pending |= purge;
         self.vault.shared.cleanup_pending |= cleanup;
+        self.vault.shared.cleanup_earlier |= cleanup;
     }
 
     /// Finishes a reset's deletion that was waiting for the store, if it can be done now:
@@ -747,6 +753,10 @@ impl App {
     /// Follows the settings' list of sources: the passwords of a source taken out are
     /// forgotten, as the C# `ForgetAllExceptAsync`, and the counts for the Settings kept.
     ///
+    /// While the settings were not read from their own file, a source they do not list may well
+    /// be one that file lists: only the passwords of a source taken out during this run are
+    /// forgotten, and a clean-up already waiting from an earlier run goes on waiting.
+    ///
     /// Nothing is read before the list changes, or while no source is configured at start, so
     /// an application that never used shared sessions never touches the credential store for
     /// them.
@@ -770,10 +780,30 @@ impl App {
         let before = self.vault.shared.sources_seen.replace(listed.clone());
         // A source taken out withdraws its consent at once, whether or not the store can be
         // read yet.
-        for gone in before.iter().flatten().filter(|id| !listed.contains(id)) {
+        let taken_out: Vec<String> = before
+            .iter()
+            .flatten()
+            .filter(|id| !listed.contains(id))
+            .cloned()
+            .collect();
+        for gone in &taken_out {
             self.revoke_source_consent(gone);
         }
+        let waiting = &mut self.vault.shared.taken_out;
+        waiting.extend(taken_out.iter().cloned());
+        waiting.retain(|id| !listed.contains(id));
         self.settle_pending_purge();
+        let from_elsewhere = self.settings_source == SettingsSource::Elsewhere;
+        if from_elsewhere && self.vault.shared.taken_out.is_empty() {
+            // Listed again before it could be deleted: nothing of this run waits any more.
+            if self.vault.shared.cleanup_pending && !self.vault.shared.cleanup_earlier {
+                self.set_cleanup_pending(false, true);
+            }
+            if before.as_ref() != Some(&listed) {
+                self.refresh_shared_password_counts();
+            }
+            return;
+        }
         match &before {
             None if listed.is_empty() && !self.vault.shared.cleanup_pending => return,
             Some(seen) if *seen == listed && !self.vault.shared.cleanup_pending => return,
@@ -781,23 +811,39 @@ impl App {
         }
         if !self.vault.usable() {
             // Only a source really taken out is worth keeping across a restart.
-            let removed = before.iter().flatten().any(|id| !listed.contains(id));
-            let persist = removed || self.vault.shared.cleanup_pending;
+            let persist = !taken_out.is_empty() || self.vault.shared.cleanup_pending;
             self.set_cleanup_pending(true, persist);
             return;
         }
+        let still_waiting = from_elsewhere && self.vault.shared.cleanup_earlier;
         let mut remaining = 0;
         match self.sources_with_passwords() {
-            Ok(sources) => {
-                for source in sources.iter().filter(|source| !listed.contains(source)) {
-                    remaining += self.forget_source_entries(source);
+            Ok(mut sources) => {
+                sources.retain(|source| {
+                    if from_elsewhere {
+                        self.vault.shared.taken_out.contains(source)
+                    } else {
+                        !listed.contains(source)
+                    }
+                });
+                let mut failed = HashSet::new();
+                for source in sources {
+                    let left = self.forget_source_entries(&source);
+                    if left > 0 {
+                        remaining += left;
+                        failed.insert(source);
+                    }
                 }
+                self.vault
+                    .shared
+                    .taken_out
+                    .retain(|source| failed.contains(source));
             }
             // Unknown: tried again at the next look.
             Err(_) => remaining += 1,
         }
         // Kept listed, they are tried again at the next look.
-        self.set_cleanup_pending(remaining > 0, true);
+        self.set_cleanup_pending(remaining > 0 || still_waiting, true);
         self.report_incomplete_forget(remaining, false);
         self.refresh_shared_password_counts();
     }

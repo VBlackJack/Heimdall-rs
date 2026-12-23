@@ -311,3 +311,30 @@ fn accepted_the_profiles_and_settings_are_imported_without_any_secret_and_report
     app.offer_legacy_migration();
     assert_eq!(app.dialog, None);
 }
+
+#[test]
+fn a_deleted_profile_file_with_a_last_good_copy_is_never_taken_for_an_empty_one() {
+    let dir = tempfile::tempdir().expect("dir");
+    let profiles_file = dir.path().join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    let report = heimdall_core::import::csharp::import(
+        r#"[{"id": "mine", "displayName": "Mine", "remoteServer": "h", "connectionType": "SSH"}]"#,
+        None,
+    )
+    .expect("profile");
+    store.merge(report.profiles);
+    store.save().expect("saved");
+    store.save().expect("saved again, the first kept");
+    fs::remove_file(&profiles_file).expect("deleted");
+
+    let mut used = app(dir.path());
+    assert!(
+        used.look_for_legacy_installation(Some(dir.path().to_owned()))
+            .is_empty()
+    );
+    installed(dir.path(), SETTINGS, SERVERS);
+    used.update(Message::DismissDialog);
+    used.update(found(dir.path()));
+    used.offer_legacy_migration();
+    assert_eq!(used.dialog, None);
+}

@@ -585,14 +585,20 @@ ui-import-mobaxterm-passwords-detected = { $count ->
     [one] { $count } mot de passe stocké détecté dans le fichier MobaXterm. MobaXterm le chiffre avec un algorithme propriétaire : il n'a pas été importé - veuillez ressaisir les identifiants de la session concernée.
    *[other] { $count } mots de passe stockés détectés dans le fichier MobaXterm. MobaXterm les chiffre avec un algorithme propriétaire : ils n'ont pas été importés - veuillez ressaisir les identifiants des sessions concernées.
 }
-ui-dialog-store-title = Le fichier des profils est inutilisable
-ui-dialog-store-body = Heimdall a démarré sans profil ; les changements sont enregistrés à côté du fichier illisible, qui reste intact.
+ui-dialog-store-title = Un fichier de configuration est inutilisable
+ui-dialog-store-body = { $file } est inutilisable et reste intact. Heimdall a démarré sans lui. Vos changements sont enregistrés dans { $saved }, rouvert à chaque démarrage tant que { $file } reste inutilisable.
+ui-dialog-store-body-reopened = { $file } est inutilisable et reste intact. Heimdall a ouvert à la place { $saved }, où vos changements ont été enregistrés après un démarrage semblable, et continue d'y enregistrer.
+ui-dialog-store-body-copy = { $saved } était illisible ou absent, et a été chargé depuis sa dernière copie valide : les changements enregistrés après cette copie peuvent manquer.
+ui-dialog-store-body-next = { $file } et { $previous } sont inutilisables et restent intacts. Heimdall a démarré sans eux. Vos changements sont enregistrés dans { $saved }, rouvert à chaque démarrage tant que { $file } reste inutilisable.
+ui-dialog-store-body-nowhere = { $file } est inutilisable et reste intact. Heimdall a démarré sans lui. Vos changements ne peuvent pas être enregistrés : { $saved } est inutilisable aussi.
+ui-dialog-store-return = Dès que { $file } sera de nouveau utilisable, il sera ouvert seul : le contenu de { $saved } n'y sera pas ajouté.
+ui-dialog-store-vault = Aucun mot de passe maître n'a été défini : Heimdall ne connaît pas les mots de passe des profils de { $file }.
 ui-dialog-save-failed-title = Erreur de sauvegarde
 ui-dialog-save-failed-body = Échec de la sauvegarde : { $detail }
 ui-dialog-store-changed-title = Profils non enregistrés
 ui-dialog-store-changed-body = Le fichier des profils a été modifié par un autre programme ou un autre Heimdall depuis sa lecture : ce changement n'a donc pas été enregistré et le fichier est resté tel quel. Rouvrez Heimdall pour charger le fichier actuel, puis refaites le changement.
 ui-dialog-config-recovered-title = Configuration restaurée
-ui-dialog-config-recovered-body = { $documents } était illisible et a été chargé depuis sa dernière copie valide. Les changements enregistrés après cette copie peuvent manquer.
+ui-dialog-config-recovered-body = { $documents } était illisible ou absent, et a été chargé depuis sa dernière copie valide. Les changements enregistrés après cette copie peuvent manquer. Pour revenir aux réglages par défaut, fermez Heimdall et supprimez le fichier et sa copie .bak.
 ui-dialog-config-recovered-separator = {", "}
 ui-dialog-detail = Détail : { $detail }
 
@@ -2730,6 +2736,11 @@ ui-macros-stop = Arrêter "{ $name }"
 ui-macros-play = Lire "{ $name }"
 ui-macros-none = Aucune macro enregistrée
 ui-macros-empty = Aucune macro pour l'instant. Enregistrez-en une depuis le menu d'un onglet de terminal : Macros, Enregistrer une macro.
+ui-macros-unusable-damaged-line = macros.toml est endommagé à la ligne { $line } : ses macros ne sont pas affichées. Il est copié avant que la prochaine modification ne le remplace.
+ui-macros-unusable-damaged = macros.toml est endommagé : ses macros ne sont pas affichées. Il est copié avant que la prochaine modification ne le remplace.
+ui-macros-unusable-newer = macros.toml a été écrit par une version plus récente de Heimdall et est laissé tel quel. Les macros enregistrées entre-temps durent jusqu'à la fermeture de Heimdall.
+ui-macros-unusable-unreadable = macros.toml n'a pas pu être lu : ses macros ne sont pas affichées, et rien n'est écrit par-dessus tant qu'il ne peut pas être lu.
+ui-macros-unusable-menu = macros.toml n'a pas pu être utilisé
 ui-macros-inputs = { $count ->
     [one] { $count } saisie
    *[other] { $count } saisies
@@ -2743,6 +2754,10 @@ ui-dialog-save-macro-prompt = { $count ->
    *[other] { $count } saisies enregistrées. Nommez la macro :
 }
 ui-dialog-save-macro-confirm = Enregistrer
+ui-dialog-macros-title = Macros
+ui-dialog-macros-copied = Ce que contenait macros.toml a d'abord été copié dans { $copy }, dans le même dossier. Une macro absente de la liste, ou remplacée par une autre du même nom, peut se trouver dans cette copie.
+ui-dialog-macros-copied-passwords = Cette copie peut contenir des mots de passe tapés dans les macros : supprimez-la quand vous n'en avez plus besoin.
+ui-dialog-macros-run = macros.toml a été écrit par une version plus récente de Heimdall et est laissé tel quel. Cette modification dure jusqu'à la fermeture de Heimdall.
 ui-status-macro-nothing = Rien n'a été saisi : aucune macro enregistrée.
 ui-status-macro-saved = Macro "{ $name }" enregistrée.
 ui-status-macro-deleted = Macro "{ $name }" supprimée.
@@ -2778,6 +2793,7 @@ ui-macro-editor-input-escape = \{ $escape } n'est pas un échappement connu de l
 ui-macro-editor-delay-invalid = le délai n'est pas un nombre de millisecondes.
 ui-macro-editor-timeout-range = Plage : { $min }-{ $max } ms
 ui-macro-editor-regex-invalid = Regex invalide : { $reason }
+ui-macro-editor-not-saved = Non enregistrée : { $detail }
 ui-about-section-settings-file = Fichier de paramètres
 ui-about-export-settings = Exporter les paramètres...
 ui-about-import-settings = Importer des paramètres...

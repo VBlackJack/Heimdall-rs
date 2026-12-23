@@ -2372,7 +2372,9 @@ impl Shell {
             ))
             .max_width(SETTINGS_WIDTH)
             .into(),
-            SettingRow::Macros => crate::macros_view::card(self.app.macros()),
+            SettingRow::Macros => {
+                crate::macros_view::card(self.app.macros(), self.app.macros_unusable())
+            }
             SettingRow::Gateways => crate::gateways_view::view(
                 self.app.gateway_overview(),
                 self.app.gateways(),

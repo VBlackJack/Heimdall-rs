@@ -23,7 +23,7 @@ use heimdall_app::{
     Message as AppMessage, Notice, server_text,
 };
 use heimdall_core::macros::{
-    EXPECT_TIMEOUT_MAX, EXPECT_TIMEOUT_MIN, InputError, OnTimeout, TerminalMacro,
+    EXPECT_TIMEOUT_MAX, EXPECT_TIMEOUT_MIN, InputError, OnTimeout, TerminalMacro, Unusable,
 };
 use iced::widget::{Column, button, checkbox, column, container, pick_list, row, text};
 use iced::{Alignment, Element, Length};
@@ -39,11 +39,33 @@ const CARD_WIDTH: f32 = 720.0;
 const NUMBER_WIDTH: f32 = 90.0;
 /// Tallest the editor's list of inputs grows before it scrolls.
 const ENTRIES_HEIGHT: f32 = 420.0;
+/// Height the list keeps however low the window.
+const ENTRIES_MIN_HEIGHT: f32 = 120.0;
+/// What the editor takes around its list in a window: its card, title, name, hint and
+/// buttons.
+const EDITOR_CHROME_HEIGHT: f32 = 310.0;
+/// What a problem of a few lines takes more.
+const EDITOR_PROBLEM_HEIGHT: f32 = 50.0;
 
-/// The macros kept, each with how many inputs it types, Edit and Delete.
-pub fn card(macros: &[TerminalMacro]) -> Element<'_, Message> {
+/// Why the macros' file is not in use, as the page says it.
+fn unusable_text(unusable: Unusable) -> String {
+    match unusable {
+        Unusable::Damaged { line: Some(line) } => {
+            fl!("ui-macros-unusable-damaged-line", line = line)
+        }
+        Unusable::Damaged { line: None } => fl!("ui-macros-unusable-damaged"),
+        Unusable::Newer { .. } => fl!("ui-macros-unusable-newer"),
+        Unusable::Unreadable(_) => fl!("ui-macros-unusable-unreadable"),
+    }
+}
+
+/// The macros kept, each with how many inputs it types, Edit and Delete; first why their
+/// file is not in use, when it is not.
+pub fn card(macros: &[TerminalMacro], unusable: Option<Unusable>) -> Element<'_, Message> {
     let mut content = Column::new().spacing(spacing::SM);
-    if macros.is_empty() {
+    if let Some(unusable) = unusable {
+        content = content.push(crate::dialog_parts::warning_card(unusable_text(unusable)));
+    } else if macros.is_empty() {
         content = content.push(text(fl!("ui-macros-empty")).size(font_size::CAPTION));
     }
     for kept in macros {
@@ -103,6 +125,9 @@ impl std::fmt::Display for TimeoutChoice {
 fn problem_text(problem: &MacroProblem) -> String {
     match problem {
         MacroProblem::NameRequired => fl!("ui-macro-editor-name-required"),
+        MacroProblem::NotSaved(detail) => {
+            fl!("ui-macro-editor-not-saved", detail = detail.as_str())
+        }
         MacroProblem::Entry { entry, problem } => {
             let reason = match problem {
                 EntryProblem::Input(InputError::TrailingEscape) => {
@@ -218,9 +243,16 @@ fn entry_card(index: usize, count: usize, entry: &EntryDraft) -> Element<'_, Mes
 }
 
 /// The macro editor, as the C# one: the name, the inputs, a step added waiting for text or
-/// not, what is wrong when it cannot be kept; Delete macro, Cancel and Save.
-pub fn editor(edited: &MacroDraft) -> Element<'_, Message> {
+/// not, what is wrong when it cannot be kept; Delete macro, Cancel and Save. The list of
+/// inputs gives up height in a window `room` high, so that the buttons stay in it.
+pub fn editor(edited: &MacroDraft, room: f32) -> Element<'_, Message> {
     let count = edited.entries.len();
+    let around = EDITOR_CHROME_HEIGHT
+        + if edited.problem.is_some() {
+            EDITOR_PROBLEM_HEIGHT
+        } else {
+            0.0
+        };
     let mut entries = Column::new().spacing(spacing::SM);
     for (index, entry) in edited.entries.iter().enumerate() {
         entries = entries.push(entry_card(index, count, entry));
@@ -237,7 +269,7 @@ pub fn editor(edited: &MacroDraft) -> Element<'_, Message> {
         .spacing(spacing::SM)
         .align_y(Alignment::Center),
         crate::dialog_parts::hint(fl!("ui-macro-editor-input-hint")),
-        styles::scroll(entries).height(ENTRIES_HEIGHT),
+        styles::scroll(entries).height((room - around).clamp(ENTRIES_MIN_HEIGHT, ENTRIES_HEIGHT)),
         row![
             button(text(fl!("ui-macro-editor-add-expect")))
                 .padding(crate::tokens::BUTTON_PADDING)
@@ -252,7 +284,10 @@ pub fn editor(edited: &MacroDraft) -> Element<'_, Message> {
     ]
     .spacing(spacing::SM);
     if let Some(problem) = &edited.problem {
-        page = page.push(crate::dialog_parts::error(problem_text(problem)));
+        // A path has no space to break at: never cut, however long.
+        page = page.push(
+            crate::dialog_parts::error(problem_text(problem)).wrapping(text::Wrapping::WordOrGlyph),
+        );
     }
     let mut actions = row![].spacing(spacing::SM);
     if let Some(original) = &edited.original {

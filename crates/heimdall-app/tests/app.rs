@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use heimdall_app::{
     Answer, App, AppConfig, AttemptId, ConnectionEvent, Dialog, Effect, InputSink, KeyInput,
-    Message, Phase, PointerInput, QuestionId, QuestionKind, TabId, UiError,
+    Message, Phase, PointerInput, QuestionId, QuestionKind, RecoveryStart, TabId, UiError,
 };
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
@@ -1089,6 +1089,55 @@ fn an_unreadable_profile_file_is_reported_and_never_overwritten() {
     );
 }
 
+/// A start of the application on `config`, one profile named `id` brought in from the C#
+/// Heimdall's file, as any change saved during that run.
+fn a_run_adding(config: &AppConfig, id: &str) {
+    let legacy = config.legacy_dir.as_deref().expect("legacy folder");
+    std::fs::create_dir_all(legacy).expect("legacy");
+    std::fs::write(
+        legacy.join("servers.json"),
+        format!(
+            r#"{{"servers":[{{"id":"{id}","remoteServer":"{id}.lab","connectionType":"SSH"}}]}}"#
+        ),
+    )
+    .expect("servers");
+    let mut app = App::new(config.clone());
+    assert!(matches!(app.dialog, Some(Dialog::StoreUnreadable { .. })));
+    app.update(Message::DismissDialog);
+    app.update(Message::ImportLegacy);
+    assert!(
+        app.profiles()
+            .iter()
+            .any(|profile| profile.id.as_str() == id),
+        "{id} is added"
+    );
+}
+
+/// Whether some file of `dir` still holds `text`.
+fn kept_somewhere(dir: &Path, text: &str) -> bool {
+    std::fs::read_dir(dir)
+        .expect("dir")
+        .filter_map(|entry| std::fs::read_to_string(entry.expect("entry").path()).ok())
+        .any(|content| content.contains(text))
+}
+
+#[test]
+fn profiles_saved_beside_an_unreadable_file_survive_the_next_starts() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = config(dir.path());
+    std::fs::write(&config.profiles_file, "version = [").expect("corrupt");
+    config.legacy_dir = Some(dir.path().join("legacy"));
+
+    for id in ["first", "second", "third"] {
+        a_run_adding(&config, id);
+    }
+    let lost: Vec<&str> = ["first", "second", "third"]
+        .into_iter()
+        .filter(|id| !kept_somewhere(dir.path(), &format!("{id}.lab")))
+        .collect();
+    assert!(lost.is_empty(), "in no file any more: {lost:?}");
+}
+
 #[test]
 fn importing_the_csharp_profiles_merges_and_saves_them() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -1605,4 +1654,115 @@ fn a_ctrl_click_on_a_hyperlink_shows_where_it_leads_before_opening_it() {
             .is_empty()
     );
     assert!(app.dialog.is_none());
+}
+
+/// What the start said of the files it could not use: what each recovery file started with.
+fn starts(app: &App) -> Vec<RecoveryStart> {
+    match &app.dialog {
+        Some(Dialog::StoreUnreadable { files, .. }) => {
+            files.iter().map(|file| file.start.clone()).collect()
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The identifiers of the SSH profiles shown, sorted.
+fn shown(app: &App) -> Vec<String> {
+    let mut ids: Vec<String> = app
+        .profiles()
+        .iter()
+        .map(|profile| profile.id.as_str().to_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn the_recovery_file_is_opened_again_until_the_profile_file_reads_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = config(dir.path());
+    std::fs::write(&config.profiles_file, "version = [").expect("corrupt");
+    config.legacy_dir = Some(dir.path().join("legacy"));
+    assert_eq!(starts(&App::new(config.clone())), [RecoveryStart::Empty]);
+    a_run_adding(&config, "first");
+
+    let second = App::new(config.clone());
+    assert_eq!(shown(&second), ["first"]);
+    assert_eq!(
+        starts(&second),
+        [RecoveryStart::Reopened { from_copy: false }]
+    );
+
+    std::fs::write(&config.profiles_file, "version = 1\n").expect("repaired");
+    let recovery = dir.path().join("profiles.recovered.toml");
+    let left = std::fs::read(&recovery).expect("there");
+    let repaired = App::new(config.clone());
+    assert_eq!(repaired.dialog, None);
+    assert!(shown(&repaired).is_empty(), "the original alone");
+    assert_eq!(std::fs::read(&recovery).expect("left"), left);
+}
+
+#[test]
+fn a_recovery_file_that_cannot_be_used_is_left_and_the_next_one_taken() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = config(dir.path());
+    let first = dir.path().join("profiles.recovered.toml");
+    std::fs::write(&config.profiles_file, "version = [").expect("corrupt");
+    std::fs::write(&first, "version = [[").expect("corrupt too");
+    config.legacy_dir = Some(dir.path().join("legacy"));
+    assert_eq!(
+        starts(&App::new(config.clone())),
+        [RecoveryStart::After {
+            previous: "profiles.recovered.toml".to_owned()
+        }]
+    );
+    a_run_adding(&config, "second");
+    assert!(dir.path().join("profiles.recovered-2.toml").is_file());
+    assert_eq!(
+        std::fs::read(&config.profiles_file).expect("left"),
+        b"version = ["
+    );
+    assert_eq!(std::fs::read(&first).expect("left"), b"version = [[");
+
+    let third = App::new(config);
+    assert_eq!(shown(&third), ["second"]);
+    assert_eq!(
+        starts(&third),
+        [RecoveryStart::Reopened { from_copy: false }]
+    );
+}
+
+#[test]
+fn a_deleted_profile_file_keeps_its_last_good_copy_through_an_import() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = config(dir.path());
+    let mut store = ProfileStore::open(&config.profiles_file).expect("store");
+    store
+        .apply(|store| store.merge([profile("web")]))
+        .expect("first save");
+    store
+        .apply(|store| store.merge([profile("db")]))
+        .expect("second save");
+    store
+        .apply(|store| store.merge([profile("mail")]))
+        .expect("third save, the copy without the last");
+    std::fs::remove_file(&config.profiles_file).expect("deleted");
+    let legacy = dir.path().join("legacy");
+    std::fs::create_dir(&legacy).expect("legacy");
+    std::fs::write(
+        legacy.join("servers.json"),
+        r#"{"servers":[{"id":"x","remoteServer":"x.lab","connectionType":"SSH"}]}"#,
+    )
+    .expect("servers");
+    config.legacy_dir = Some(legacy);
+
+    let mut app = App::new(config.clone());
+    app.update(Message::DismissDialog);
+    app.update(Message::ImportLegacy);
+    assert_eq!(shown(&app), ["a", "b", "db", "web", "x"]);
+    let saved = ProfileStore::open(&config.profiles_file).expect("saved");
+    assert_eq!(saved.ssh_profiles().len(), 5);
+    let copy = heimdall_core::last_good_copy::backup_path(&config.profiles_file);
+    let copy = ProfileStore::open(copy).expect("the copy still reads");
+    assert_eq!(copy.ssh_profiles().len(), 4);
 }

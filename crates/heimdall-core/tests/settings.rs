@@ -3147,3 +3147,29 @@ fn minimum_contrast_is_off_by_default_and_is_kept_and_carried() {
         TerminalMinimumContrast::Standard
     );
 }
+
+#[test]
+fn missing_settings_are_read_from_their_last_good_copy_and_two_saves_keep_them() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(SETTINGS_FILE_NAME);
+    let mut settings = Settings {
+        color_scheme: ColorScheme::Nord,
+        ..Settings::default()
+    };
+    settings.save(&path).expect("first save");
+    settings.color_scheme = ColorScheme::Monokai;
+    settings.save(&path).expect("second save, the first kept");
+    std::fs::remove_file(&path).expect("removed");
+
+    let (read, _) = Settings::load_recovering(&path).expect("reads");
+    read.save(&path).expect("saves");
+    read.save(&path).expect("saves again");
+    let kept = [path.clone(), backup_path(&path)]
+        .iter()
+        .filter_map(|file| Settings::load(file).ok())
+        .any(|settings| settings.color_scheme == ColorScheme::Nord);
+    assert!(
+        kept,
+        "what the copy held is in neither the file nor its copy"
+    );
+}

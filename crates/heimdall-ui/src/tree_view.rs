@@ -2054,7 +2054,9 @@ pub fn macro_entries<'a>(tab: TabId, menu: &heimdall_app::MacroMenu) -> Element<
         ));
     }
     entries = entries.push(separator());
-    if menu.macros.is_empty() {
+    if menu.unusable {
+        entries = entries.push(entry(fl!("ui-macros-unusable-menu"), None));
+    } else if menu.macros.is_empty() {
         entries = entries.push(entry(fl!("ui-macros-none"), None));
     }
     // One at a time, and not into what is being recorded.

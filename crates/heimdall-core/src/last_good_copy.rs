@@ -20,8 +20,11 @@
 //! Each save first copies the file it replaces to its backup, when that file is readable:
 //! a damaged file never replaces the one good copy there is. A file left empty or zeroed by
 //! a power cut is then read from its backup instead, and the application says so; the
-//! damaged file itself is replaced by the next save. With no usable backup the file fails
-//! as it always did. The vault keeps its own backup and is not concerned.
+//! damaged file itself is replaced by the next save. A missing file whose backup is readable
+//! is read from it the same way, as the C# `ReadLastGoodCopyAsync` with
+//! `MissingDocumentState`; a copy that is there and refuses to be read is then an error.
+//! With no usable backup the file fails as it always did, and a missing one is missing. The
+//! vault keeps its own backup and is not concerned.
 
 use std::fs;
 use std::io;
@@ -30,7 +33,7 @@ use std::path::{Path, PathBuf};
 use crate::store::{StoreError, write_atomic};
 
 /// What is added to a file's name to name its last good copy, as the C# `BackupPathFor`.
-const BACKUP_SUFFIX: &str = ".bak";
+pub(crate) const BACKUP_SUFFIX: &str = ".bak";
 
 /// The last good copy kept beside `path`: its name with `.bak` added, as the C#
 /// `BackupPathFor`.
@@ -44,12 +47,14 @@ pub fn backup_path(path: &Path) -> PathBuf {
 /// What reading a profiles or settings file found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Document {
-    /// No file there.
+    /// No file there, and no readable copy of it.
     Missing,
     /// The file's text: readable, or unreadable with no usable copy, to fail as before.
     Read(String),
     /// The file was unreadable: the text of its last good copy.
     Recovered(String),
+    /// The file was missing: the text of its last good copy.
+    Restored(String),
 }
 
 /// Whether `text` is readable TOML, as the C# `IsReadableJson`: neither blank nor broken.
@@ -58,7 +63,7 @@ fn readable(text: &str) -> bool {
 }
 
 /// The text of `path`'s last good copy, when there is one and it is readable.
-fn last_good_text(path: &Path) -> Option<String> {
+pub(crate) fn last_good_text(path: &Path) -> Option<String> {
     fs::read_to_string(backup_path(path))
         .ok()
         .filter(|text| readable(text))
@@ -66,16 +71,18 @@ fn last_good_text(path: &Path) -> Option<String> {
 
 /// Reads the file at `path`, falling back to its last good copy when the file itself is not
 /// readable, as the C# `ReadDocumentTextAsync`: the copy is only read here, the damaged file
-/// being replaced by the next save.
+/// being replaced by the next save. A missing file is read from its copy too, when that one is
+/// readable.
 ///
 /// # Errors
 ///
-/// The error reading the file, other than its absence; a file that is not UTF-8 with no
+/// The error reading the file, other than its absence, or reading the copy of a missing
+/// file; a file that is not UTF-8 with no
 /// usable copy is [`io::ErrorKind::InvalidData`], as reading it as text always said.
 pub(crate) fn read_document(path: &Path) -> io::Result<Document> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Document::Missing),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return restore(path),
         Err(error) => return Err(error),
     };
     match String::from_utf8(bytes) {
@@ -94,6 +101,51 @@ pub(crate) fn read_document(path: &Path) -> io::Result<Document> {
                 .map(Document::Read)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
         },
+    }
+}
+
+/// What a missing file at `path` is read as: its last good copy when that one is readable,
+/// as the C# `ReadLastGoodCopyAsync`.
+///
+/// # Errors
+///
+/// The error reading a copy that is there, a locked one or one refusing access.
+fn restore(path: &Path) -> io::Result<Document> {
+    let copy = backup_path(path);
+    let bytes = match fs::read(&copy) {
+        Ok(bytes) => bytes,
+        Err(error)
+            if error.kind() != io::ErrorKind::NotFound
+                && fs::metadata(&copy).is_ok_and(|metadata| metadata.is_file()) =>
+        {
+            return Err(error);
+        }
+        // No copy, or a folder of that name.
+        Err(_) => return Ok(Document::Missing),
+    };
+    match String::from_utf8(bytes) {
+        Ok(text) if readable(&text) => {
+            log::error!(
+                "{} is missing; loaded the last good copy from {}. The file is written again \
+                 at the next save.",
+                path.display(),
+                copy.display()
+            );
+            Ok(Document::Restored(text))
+        }
+        _ => Ok(Document::Missing),
+    }
+}
+
+/// The file an error reading `path` is about: its last good copy when `from_copy`, or when
+/// the file itself is missing.
+pub(crate) fn file_in_error(path: &Path, from_copy: bool) -> PathBuf {
+    let missing =
+        matches!(fs::metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound);
+    if from_copy || missing {
+        backup_path(path)
+    } else {
+        path.to_owned()
     }
 }
 
@@ -170,6 +222,20 @@ mod tests {
             "version = 1\n",
             "the damaged file did not replace the good copy"
         );
+    }
+
+    #[test]
+    fn a_missing_file_is_read_from_its_copy_when_that_one_is_readable() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("profiles.toml");
+        fs::write(backup_path(&path), "broken = ").expect("broken copy");
+        assert_eq!(read_document(&path).expect("read"), Document::Missing);
+        fs::write(backup_path(&path), "version = 1\n").expect("good copy");
+        assert_eq!(
+            read_document(&path).expect("read"),
+            Document::Restored("version = 1\n".to_owned())
+        );
+        assert!(!path.exists(), "only read");
     }
 
     #[test]

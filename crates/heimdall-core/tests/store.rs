@@ -24,6 +24,7 @@ use heimdall_core::profile::{
     Forwards, LocalApproval, LocalArguments, LocalCommand, LocalProfile, ProfileId, RdpProfile,
     SshGateway, SshProfile, TelnetProfile, VncProfile, WinRmProfile,
 };
+use heimdall_core::recovery_file::open_recovery;
 use heimdall_core::store::{
     MergeReport, PROFILE_FILE_VERSION, ProfileStore, RouteError, StoreError, replace_file,
     replace_user_file,
@@ -2048,4 +2049,137 @@ fn an_import_forgets_the_remote_forward_approval_of_every_id_it_brings() {
             "a profile the file does not bring keeps its approval"
         );
     }
+}
+
+#[test]
+fn a_missing_file_opens_its_last_good_copy_and_two_saves_keep_what_it_held() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    let mut store = ProfileStore::open(&path).expect("opens");
+    store
+        .apply(|store| store.merge([profile("web", "web.lab")]))
+        .expect("first save");
+    store
+        .apply(|store| store.merge([profile("db", "db.lab")]))
+        .expect("second save, the first kept");
+    fs::remove_file(&path).expect("removed");
+
+    let mut reopened = ProfileStore::open(&path).expect("opens");
+    for (id, host) in [("app", "app.lab"), ("mail", "mail.lab")] {
+        reopened
+            .apply(|store| store.merge([profile(id, host)]))
+            .expect("saves");
+    }
+    let kept = [path.clone(), backup_path(&path)]
+        .iter()
+        .filter_map(|file| fs::read_to_string(file).ok())
+        .any(|content| content.contains("web.lab"));
+    assert!(
+        kept,
+        "what the copy held is in neither the file nor its copy"
+    );
+}
+
+#[test]
+fn a_file_created_where_none_was_is_refused_after_a_copy_was_read_or_nothing() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    fs::write(
+        backup_path(&path),
+        format!("version = {PROFILE_FILE_VERSION}\n"),
+    )
+    .expect("copy");
+    let restored = ProfileStore::open(&path).expect("read from the copy");
+    assert!(restored.recovered_from_backup());
+    for mut store in [restored, ProfileStore::absent(&path)] {
+        fs::write(&path, format!("version = {PROFILE_FILE_VERSION}\n")).expect("meanwhile");
+        let refused = store.apply(|store| store.merge([profile("a", "h1")]));
+        assert!(
+            matches!(refused, Err(StoreError::ChangedOutside { .. })),
+            "{refused:?}"
+        );
+        fs::remove_file(&path).expect("removed");
+    }
+}
+
+#[test]
+fn a_broken_copy_alone_beside_no_recovery_file_is_left_and_the_next_number_taken() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    let copy = backup_path(&dir.path().join("profiles.recovered.toml"));
+    fs::write(&copy, "version = [").expect("broken copy");
+    let found = open_recovery(&path, |path| ProfileStore::open(path));
+    assert_eq!(found.path, dir.path().join("profiles.recovered-2.toml"));
+    let mut store = found.content.expect("usable");
+    for id in ["a", "b"] {
+        store
+            .apply(|store| store.merge([profile(id, "h")]))
+            .expect("saves");
+    }
+    assert_eq!(fs::read(&copy).expect("left"), b"version = [");
+}
+
+/// Makes `path` refuse to be read until what is returned is dropped; `None` when this user
+/// reads it anyway, as root does.
+#[cfg(windows)]
+fn locked(path: &std::path::Path) -> Option<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .ok()
+}
+
+/// A file refusing to be read until this is dropped.
+#[cfg(unix)]
+struct Unreadable(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&self.0, fs::Permissions::from_mode(0o600)).expect("mode");
+    }
+}
+
+/// Makes `path` refuse to be read until what is returned is dropped; `None` when this user
+/// reads it anyway, as root does.
+#[cfg(unix)]
+fn locked(path: &std::path::Path) -> Option<Unreadable> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("mode");
+    let held = Unreadable(path.to_owned());
+    fs::read(path).is_err().then_some(held)
+}
+
+#[test]
+fn a_missing_file_whose_copy_cannot_be_opened_is_refused_and_the_copy_left() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    let copy = backup_path(&path);
+    let text = format!("version = {PROFILE_FILE_VERSION}\n");
+    fs::write(&copy, &text).expect("copy");
+    let Some(held) = locked(&copy) else {
+        return;
+    };
+    let error = ProfileStore::open(&path).expect_err("refused");
+    assert!(error.to_string().contains(".toml.bak"), "{error}");
+    let found = open_recovery(&path, |path| ProfileStore::open(path));
+    assert_eq!(found.path, dir.path().join("profiles.recovered.toml"));
+    drop(held);
+    assert_eq!(fs::read_to_string(&copy).expect("left"), text);
+}
+
+#[test]
+fn a_copy_of_a_newer_version_beside_no_file_is_named() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    fs::write(
+        backup_path(&path),
+        format!("version = {}\n", PROFILE_FILE_VERSION + 1),
+    )
+    .expect("copy");
+    let error = ProfileStore::open(&path).expect_err("newer");
+    assert!(error.to_string().contains(".toml.bak"), "{error}");
 }

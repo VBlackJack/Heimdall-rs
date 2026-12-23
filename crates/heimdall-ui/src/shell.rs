@@ -62,8 +62,9 @@ use heimdall_app::{
     master_password_problem, open_vault, server_text,
 };
 use heimdall_app::{
-    BroadcastConfirmation, LegacyMigrationMessage, QuickRow, RemoteForwardConfirmation,
-    SendConfirmation, ToolsMessage, VaultHelloMessage, VaultTicket, vault_hello, windows_hello,
+    BroadcastConfirmation, LegacyMigrationMessage, QuickRow, RecoveryStart,
+    RemoteForwardConfirmation, SendConfirmation, ToolsMessage, UnusableFile, VaultHelloMessage,
+    VaultTicket, vault_hello, windows_hello,
 };
 use heimdall_core::folder::FolderError;
 use heimdall_core::folder_defaults::InheritedField;
@@ -11328,9 +11329,109 @@ fn report_severity(dialog: &Dialog) -> Severity {
         | Dialog::StoreError { .. }
         | Dialog::HostKeysRulesFailed { .. }
         | Dialog::HostKeysNotRecorded { .. } => Severity::Error,
-        Dialog::StoreChanged { .. } | Dialog::ConfigRecovered { .. } => Severity::Warning,
+        Dialog::StoreChanged { .. }
+        | Dialog::ConfigRecovered { .. }
+        | Dialog::MacrosCopied { .. }
+        | Dialog::MacrosForTheRun => Severity::Warning,
         _ => Severity::Info,
     }
+}
+
+/// The line naming the `documents` read from their last good copy.
+fn config_recovered_line(documents: &[String]) -> String {
+    fl!(
+        "ui-dialog-config-recovered-body",
+        documents = documents.join(&fl!("ui-dialog-config-recovered-separator"))
+    )
+}
+
+/// What the report of the files that could not be used says: that no vault was created when
+/// that was asked, then for each of `files` where the changes go, that it comes back alone
+/// and the technical detail, then the `restored` files.
+fn store_unreadable_lines<'a>(
+    files: &[UnusableFile],
+    restored: &[String],
+    vault_refused: bool,
+) -> Vec<iced::widget::Text<'a>> {
+    let mut lines = Vec::new();
+    // The profiles come first.
+    if vault_refused && let Some(profiles) = files.first() {
+        lines.push(text(fl!(
+            "ui-dialog-store-vault",
+            file = profiles.file.as_str()
+        )));
+    }
+    for unusable in files {
+        let file = unusable.file.as_str();
+        let saved = unusable.saved_in.as_str();
+        match &unusable.start {
+            RecoveryStart::Nowhere => lines.push(text(fl!(
+                "ui-dialog-store-body-nowhere",
+                file = file,
+                saved = saved
+            ))),
+            RecoveryStart::Empty => lines.push(text(fl!(
+                "ui-dialog-store-body",
+                file = file,
+                saved = saved
+            ))),
+            RecoveryStart::Reopened { from_copy } => {
+                lines.push(text(fl!(
+                    "ui-dialog-store-body-reopened",
+                    file = file,
+                    saved = saved
+                )));
+                if *from_copy {
+                    lines.push(text(fl!("ui-dialog-store-body-copy", saved = saved)));
+                }
+            }
+            RecoveryStart::After { previous } => lines.push(text(fl!(
+                "ui-dialog-store-body-next",
+                file = file,
+                previous = previous.as_str(),
+                saved = saved
+            ))),
+        }
+        if unusable.start != RecoveryStart::Nowhere {
+            lines.push(text(fl!(
+                "ui-dialog-store-return",
+                file = file,
+                saved = saved
+            )));
+        }
+        lines.push(
+            text(fl!("ui-dialog-detail", detail = unusable.detail.as_str()))
+                .size(font_size::CAPTION),
+        );
+    }
+    if !restored.is_empty() {
+        lines.push(text(config_recovered_line(restored)));
+    }
+    lines
+}
+
+/// What the report of a change of the macros that needed care says: the copy made of their
+/// file first, or that the change is in no file.
+fn macros_report<'a>(dialog: &Dialog) -> (String, Vec<iced::widget::Text<'a>>) {
+    let lines = match dialog {
+        Dialog::MacrosCopied { copy } => {
+            let file = copy
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let path = copy.display().to_string();
+            vec![
+                text(fl!("ui-dialog-macros-copied", copy = file)),
+                text(fl!("ui-dialog-macros-copied-passwords")),
+                // A path has no space to break at: never cut, however long.
+                text(fl!("ui-dialog-detail", detail = path))
+                    .size(font_size::CAPTION)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            ]
+        }
+        _ => vec![text(fl!("ui-dialog-macros-run"))],
+    };
+    (fl!("ui-dialog-macros-title"), lines)
 }
 
 /// A report under its title, closed by OK: how the export went, as the C# message box
@@ -11389,9 +11490,13 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
                 .map(text)
                 .collect(),
         ),
-        Dialog::StoreUnreadable { detail: technical } => (
+        Dialog::StoreUnreadable {
+            files,
+            restored,
+            vault_refused,
+        } => (
             fl!("ui-dialog-store-title"),
-            vec![text(fl!("ui-dialog-store-body")), detail(technical)],
+            store_unreadable_lines(files, restored, *vault_refused),
         ),
         Dialog::StoreError { detail: technical } => (
             fl!("ui-dialog-save-failed-title"),
@@ -11403,11 +11508,9 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
         ),
         Dialog::ConfigRecovered { documents } => (
             fl!("ui-dialog-config-recovered-title"),
-            vec![text(fl!(
-                "ui-dialog-config-recovered-body",
-                documents = documents.join(&fl!("ui-dialog-config-recovered-separator"))
-            ))],
+            vec![text(config_recovered_line(documents))],
         ),
+        Dialog::MacrosCopied { .. } | Dialog::MacrosForTheRun => macros_report(dialog),
         other => {
             let (title, lines) = crate::rdp_view::report_lines(other)
                 .map(|lines| (fl!("ui-rdp-title"), lines))
@@ -11419,17 +11522,36 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
             (title, lines.into_iter().map(text).collect())
         }
     };
+    let lines = Column::with_children(lines.into_iter().map(Element::from)).spacing(spacing::SM);
+    // Two files that cannot be used are said in more lines than a small window holds.
+    let body: Element<'a, Message> = if matches!(dialog, Dialog::StoreUnreadable { .. }) {
+        scrolled_report(lines)
+    } else {
+        lines.into()
+    };
     dialog_parts::message(
         report_severity(dialog),
         title,
-        Column::with_children(lines.into_iter().map(Element::from)).spacing(spacing::SM),
+        body,
         dialog_parts::buttons([ok]),
     )
 }
 
-/// Height the result of the legacy migration scrolls past, as the C# message box grows no
-/// taller than the screen allows.
-const LEGACY_MIGRATION_RESULT_HEIGHT: f32 = 360.0;
+/// `lines` scrolled past [`LONG_REPORT_HEIGHT`].
+fn scrolled_report(lines: Column<'_, Message>) -> Element<'_, Message> {
+    // The bar is drawn over its content: its width stays free beside the text.
+    let lines = container(lines).padding(iced::Padding {
+        right: styles::SCROLLBAR_WIDTH,
+        ..iced::Padding::ZERO
+    });
+    container(styles::scroll(lines))
+        .max_height(LONG_REPORT_HEIGHT)
+        .into()
+}
+
+/// Height a long report scrolls past, the result of the legacy migration or the files that
+/// could not be used, as the C# message box grows no taller than the screen allows.
+const LONG_REPORT_HEIGHT: f32 = 360.0;
 
 /// What the migration from the legacy PowerShell Heimdall did: a warning when something was
 /// left out, as the C# `MigrationPresentationPolicy`.
@@ -11448,7 +11570,7 @@ fn legacy_migration_done<'a>(
     dialog_parts::message(
         severity,
         title,
-        container(styles::scroll(lines)).max_height(LEGACY_MIGRATION_RESULT_HEIGHT),
+        container(styles::scroll(lines)).max_height(LONG_REPORT_HEIGHT),
         dialog_parts::buttons([ok]),
     )
 }
@@ -14055,7 +14177,11 @@ fn properties_unsaved_dialog(name: &str) -> Element<'_, Message> {
 fn tab_dialog(dialog: &Dialog) -> Element<'_, Message> {
     let (severity, title, body, action) = match dialog {
         Dialog::RenameTab { value, .. } => return rename_tab_dialog(value),
-        Dialog::SaveMacro { name, entries } => return save_macro_dialog(name, entries.len()),
+        Dialog::SaveMacro {
+            name,
+            entries,
+            problem,
+        } => return save_macro_dialog(name, entries.len(), problem.as_deref()),
         Dialog::CustomResolution { value, .. } => return custom_resolution_dialog(value),
         Dialog::ConfirmPaste {
             lines,
@@ -14366,14 +14492,25 @@ fn custom_resolution_dialog(value: &str) -> Element<'_, Message> {
 }
 
 /// The name of the macro just recorded, of `count` inputs, asked before it is kept.
-fn save_macro_dialog(value: &str, count: usize) -> Element<'_, Message> {
+fn save_macro_dialog<'a>(
+    value: &'a str,
+    count: usize,
+    problem: Option<&str>,
+) -> Element<'a, Message> {
+    let mut prompt = column![
+        dialog_parts::prompt(fl!("ui-dialog-save-macro-prompt", count = count)),
+        dialog_parts::hint(fl!("ui-dialog-save-macro-warning")),
+    ]
+    .spacing(spacing::XS);
+    if let Some(detail) = problem {
+        prompt = prompt.push(
+            dialog_parts::error(fl!("ui-macro-editor-not-saved", detail = detail))
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
+    }
     input_dialog(
         fl!("ui-dialog-save-macro-title"),
-        column![
-            dialog_parts::prompt(fl!("ui-dialog-save-macro-prompt", count = count)),
-            dialog_parts::hint(fl!("ui-dialog-save-macro-warning")),
-        ]
-        .spacing(spacing::XS),
+        prompt,
         styles::field(&fl!("ui-dialog-name-placeholder"), value).on_input(|value| {
             Message::App(AppMessage::Macro(heimdall_app::MacroMessage::NameEdited(
                 value,
@@ -16071,7 +16208,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         }
         Dialog::ConfirmSettingsImport(read) => crate::settings_file::import_question(read),
         Dialog::FileConflicts { rows, .. } => crate::conflicts_view::view(rows),
-        Dialog::EditMacro(edited) => crate::macros_view::editor(edited),
+        Dialog::EditMacro(edited) => crate::macros_view::editor(edited, room),
         Dialog::ScheduledTask(form) => {
             let (choices, preview) = forms.scheduled.as_ref().map_or((&[][..], None), |inputs| {
                 (inputs.choices.as_slice(), inputs.preview)
@@ -16170,7 +16307,9 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::StoreUnreadable { .. }
         | Dialog::StoreError { .. }
         | Dialog::StoreChanged { .. }
-        | Dialog::ConfigRecovered { .. } => report(dialog, ok_button()),
+        | Dialog::ConfigRecovered { .. }
+        | Dialog::MacrosCopied { .. }
+        | Dialog::MacrosForTheRun => report(dialog, ok_button()),
         Dialog::SessionsPreview(_)
         | Dialog::RdpPreview(_)
         | Dialog::HostKeysPreview(_)
