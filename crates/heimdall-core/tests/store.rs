@@ -294,6 +294,10 @@ fn a_file_left_unreadable_is_read_from_its_last_good_copy_then_replaced_at_the_n
     reopened
         .apply(|store| store.merge([profile("app", "app.lab")]))
         .expect("the damaged file is replaced");
+    assert!(
+        !path.with_file_name("profiles.unreadable.toml").exists(),
+        "a zeroed file holds nothing to copy"
+    );
     let again = ProfileStore::open(&path).expect("reads");
     assert!(!again.recovered_from_backup());
     assert_eq!(again.ssh_profiles().len(), 2);
@@ -2182,4 +2186,140 @@ fn a_copy_of_a_newer_version_beside_no_file_is_named() {
     .expect("copy");
     let error = ProfileStore::open(&path).expect_err("newer");
     assert!(error.to_string().contains(".toml.bak"), "{error}");
+}
+
+/// A store on the last good copy of one profile, `profiles.toml` holding `damaged`.
+fn on_the_copy_of(damaged: &[u8]) -> (tempfile::TempDir, PathBuf, ProfileStore) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    let mut store = ProfileStore::open(&path).expect("opens");
+    store
+        .apply(|store| store.merge([profile("web", "web.lab")]))
+        .expect("first save");
+    store
+        .apply(|store| store.merge([profile("db", "db.lab")]))
+        .expect("second save");
+    fs::write(&path, damaged).expect("damaged");
+    let reopened = ProfileStore::open(&path).expect("read from the copy");
+    assert!(reopened.recovered_from_backup());
+    (dir, path, reopened)
+}
+
+const BROKEN: &[u8] = b"version = [ # typed by hand";
+const NOT_TEXT: &[u8] = &[0xff, 0xfe, b'v', 0x00];
+
+#[test]
+fn a_damaged_file_that_holds_something_is_copied_byte_for_byte_before_being_replaced() {
+    for damaged in [BROKEN, NOT_TEXT] {
+        let (_dir, path, mut store) = on_the_copy_of(damaged);
+        let copy = path.with_file_name("profiles.unreadable.toml");
+        assert!(!copy.exists(), "copied at the save, not at start");
+        store
+            .apply(|store| store.merge([profile("app", "app.lab")]))
+            .expect("saves");
+        assert_eq!(fs::read(&copy).expect("copy"), damaged);
+        store
+            .apply(|store| store.merge([profile("ci", "ci.lab")]))
+            .expect("the second save");
+        assert!(!path.with_file_name("profiles.unreadable-2.toml").exists());
+    }
+}
+
+#[test]
+fn the_same_damaged_bytes_are_copied_once_and_others_beside_them() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    let store = ProfileStore::empty(&path);
+    for damaged in [BROKEN, BROKEN, NOT_TEXT] {
+        fs::write(&path, damaged).expect("damaged");
+        store.save().expect("saves");
+    }
+    assert_eq!(
+        fs::read(path.with_file_name("profiles.unreadable.toml")).expect("first"),
+        BROKEN
+    );
+    assert_eq!(
+        fs::read(path.with_file_name("profiles.unreadable-2.toml")).expect("second"),
+        NOT_TEXT
+    );
+    assert!(!path.with_file_name("profiles.unreadable-3.toml").exists());
+}
+
+#[test]
+fn a_blank_file_is_replaced_without_a_copy() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(PROFILES_FILE_NAME);
+    for blank in [&b""[..], b" \r\n\t", b"\0\0\n\0"] {
+        fs::write(&path, blank).expect("blank");
+        ProfileStore::empty(&path).save().expect("saves");
+        assert!(!path.with_file_name("profiles.unreadable.toml").exists());
+    }
+}
+
+#[test]
+fn a_damaged_file_that_cannot_be_copied_is_not_replaced() {
+    let (_dir, path, mut store) = on_the_copy_of(BROKEN);
+    fs::write(path.with_file_name("profiles.unreadable.toml"), "taken").expect("writes");
+    for number in 2..=99 {
+        let name = format!("profiles.unreadable-{number}.toml");
+        fs::write(path.with_file_name(name), "taken").expect("writes");
+    }
+
+    let refused = store.apply(|store| store.merge([profile("app", "app.lab")]));
+
+    assert!(matches!(refused, Err(StoreError::Io { .. })), "{refused:?}");
+    assert_eq!(fs::read(&path).expect("there"), BROKEN);
+    assert_eq!(store.ssh_profiles().len(), 1, "the store is left as it was");
+}
+
+#[test]
+fn a_damaged_file_changed_during_the_run_is_not_overwritten() {
+    let repaired = format!("version = {PROFILE_FILE_VERSION}\n").into_bytes();
+    for (damaged, now) in [
+        (BROKEN, repaired.as_slice()),
+        (NOT_TEXT, repaired.as_slice()),
+        (BROKEN, NOT_TEXT),
+    ] {
+        let (_dir, path, mut store) = on_the_copy_of(damaged);
+        fs::write(&path, now).expect("changed by hand");
+
+        let refused = store.apply(|store| store.merge([profile("app", "app.lab")]));
+
+        assert!(
+            matches!(refused, Err(StoreError::ChangedOutside { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read(&path).expect("there"), now);
+    }
+}
+
+#[test]
+fn a_damaged_file_removed_since_is_written_again() {
+    let (_dir, path, mut store) = on_the_copy_of(BROKEN);
+    fs::remove_file(&path).expect("removed");
+    store
+        .apply(|store| store.merge([profile("app", "app.lab")]))
+        .expect("nothing there is lost");
+    assert!(!path.with_file_name("profiles.unreadable.toml").exists());
+}
+
+#[test]
+fn bytes_that_are_not_text_written_outside_are_not_overwritten() {
+    for read_intact in [true, false] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join(PROFILES_FILE_NAME);
+        if read_intact {
+            fs::write(&path, format!("version = {PROFILE_FILE_VERSION}\n")).expect("writes");
+        }
+        let mut store = ProfileStore::open(&path).expect("opens");
+        fs::write(&path, NOT_TEXT).expect("changed outside");
+
+        let refused = store.apply(|store| store.merge([profile("a", "h1")]));
+
+        assert!(
+            matches!(refused, Err(StoreError::ChangedOutside { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read(&path).expect("there"), NOT_TEXT);
+    }
 }

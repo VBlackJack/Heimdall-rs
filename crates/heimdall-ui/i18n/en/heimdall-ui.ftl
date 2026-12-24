@@ -723,7 +723,7 @@ ui-dialog-save-failed-body = Failed to save: { $detail }
 ui-dialog-store-changed-title = Profiles not saved
 ui-dialog-store-changed-body = The profile file was changed by another program or another Heimdall since it was read, so this change was not saved and the file was left as it is. Reopen Heimdall to load the current file, then make the change again.
 ui-dialog-config-recovered-title = Configuration restored
-ui-dialog-config-recovered-body = { $documents } could not be read or was missing, and was loaded from its last good copy. Changes saved after that copy was made may be missing. To reset to defaults instead, close Heimdall and delete both the file and its .bak copy.
+ui-dialog-config-recovered-body = { $documents } could not be read or was missing, and was loaded from its last good copy. Changes saved after that copy was made may be missing. A damaged file that is not blank is copied beside it, under a name containing .unreadable, before being replaced. To reset to defaults instead, close Heimdall and delete both the file and its .bak copy. To erase everything, delete any .unreadable copy too.
 ui-dialog-config-recovered-separator = {", "}
 ui-dialog-detail = Detail: { $detail }
 

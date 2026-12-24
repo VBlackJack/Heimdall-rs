@@ -20,12 +20,14 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tempfile::NamedTempFile;
 
+#[cfg(test)]
+use crate::set_aside::COPIES_MAX;
+use crate::set_aside::copy_aside;
 use crate::store::{StoreError, write_atomic};
 
 /// Name of the macros' file, beside the profiles.
@@ -33,13 +35,6 @@ pub const MACROS_FILE_NAME: &str = "macros.toml";
 
 /// Version of the macros' file this build writes and reads.
 const MACROS_FILE_VERSION: u32 = 1;
-
-/// Name of the first copy of a macros' file set aside, without its extension; the next ones
-/// are numbered from 2.
-const COPY_STEM: &str = "macros.unreadable";
-
-/// Copies of a macros' file kept beside it at most.
-const COPIES_MAX: u32 = 99;
 
 /// Milliseconds an expectation waits by default, as the C# `DefaultExpectTimeoutMs`.
 pub const EXPECT_TIMEOUT_DEFAULT: u32 = 30_000;
@@ -206,49 +201,6 @@ fn parse(bytes: &[u8]) -> Result<Vec<TerminalMacro>, Refused> {
     }
     let file: MacrosFile = toml::from_str(text).map_err(refused)?;
     Ok(file.macros)
-}
-
-/// Copies `bytes` beside `path` under a name of [`COPY_STEM`], replacing no file; a copy
-/// that already holds them is used again. The copy is private to its owner, as a macro can
-/// hold a password.
-fn copy_aside(path: &Path, bytes: &[u8]) -> Result<PathBuf, StoreError> {
-    let folder = match path.parent() {
-        Some(folder) if !folder.as_os_str().is_empty() => folder,
-        _ => Path::new("."),
-    };
-    let mut copy = path.to_owned();
-    for number in 1..=COPIES_MAX {
-        copy = path.with_file_name(if number == 1 {
-            format!("{COPY_STEM}.toml")
-        } else {
-            format!("{COPY_STEM}-{number}.toml")
-        });
-        let failed = |source| StoreError::Io {
-            path: copy.clone(),
-            source,
-        };
-        match fs::read(&copy) {
-            Ok(there) if there == bytes => return Ok(copy),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            // Something else is there, or what cannot be read: left alone.
-            _ => continue,
-        }
-        let mut file = NamedTempFile::new_in(folder).map_err(failed)?;
-        file.write_all(bytes).map_err(failed)?;
-        file.as_file().sync_all().map_err(failed)?;
-        match file.persist_noclobber(&copy) {
-            Ok(_) => {
-                log::warn!("{}: copied to {}", path.display(), copy.display());
-                return Ok(copy);
-            }
-            Err(refused) if refused.error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(refused) => return Err(failed(refused.error)),
-        }
-    }
-    Err(StoreError::Io {
-        path: copy,
-        source: io::ErrorKind::AlreadyExists.into(),
-    })
 }
 
 impl Macros {

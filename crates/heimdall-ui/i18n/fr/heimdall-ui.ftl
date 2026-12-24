@@ -598,7 +598,7 @@ ui-dialog-save-failed-body = Échec de la sauvegarde : { $detail }
 ui-dialog-store-changed-title = Profils non enregistrés
 ui-dialog-store-changed-body = Le fichier des profils a été modifié par un autre programme ou un autre Heimdall depuis sa lecture : ce changement n'a donc pas été enregistré et le fichier est resté tel quel. Rouvrez Heimdall pour charger le fichier actuel, puis refaites le changement.
 ui-dialog-config-recovered-title = Configuration restaurée
-ui-dialog-config-recovered-body = { $documents } était illisible ou absent, et a été chargé depuis sa dernière copie valide. Les changements enregistrés après cette copie peuvent manquer. Pour revenir aux réglages par défaut, fermez Heimdall et supprimez le fichier et sa copie .bak.
+ui-dialog-config-recovered-body = { $documents } était illisible ou absent, et a été chargé depuis sa dernière copie valide. Les changements enregistrés après cette copie peuvent manquer. Un fichier abîmé qui n'est pas vide est copié à côté, sous un nom contenant .unreadable, avant d'être remplacé. Pour revenir aux réglages par défaut, fermez Heimdall et supprimez le fichier et sa copie .bak. Pour tout effacer, supprimez aussi les copies .unreadable.
 ui-dialog-config-recovered-separator = {", "}
 ui-dialog-detail = Détail : { $detail }
 

@@ -28,7 +28,7 @@ use thiserror::Error;
 use crate::folder::{self, FolderColor, FolderError};
 use crate::folder_defaults::{DefaultsEntry, FolderDefaults, InheritedField, ResolvedDefaults};
 use crate::gateway_parents::MAX_GATEWAY_CHAIN_DEPTH;
-use crate::last_good_copy::{self, Document};
+use crate::last_good_copy::{self, Document, Uncopied};
 use crate::metadata::{Environment, MacAddress, ProfileMetadata, ProfileOrigin};
 use crate::post_connect::PostConnectStep;
 use crate::profile::{
@@ -188,9 +188,11 @@ impl MetadataEntry {
 /// since was written by something else, another instance or an editor.
 #[derive(Clone)]
 enum OnDisk {
-    /// Not known, the store having been made without reading its file, or having read its
-    /// last good copy because the file is damaged: whatever is there is replaced.
+    /// Not known, the store having been made without reading its file: whatever is there is
+    /// replaced.
     Unknown,
+    /// These bytes, not usable: the store holds the last good copy instead.
+    Damaged(Vec<u8>),
     /// There was no file.
     Absent,
     /// This text.
@@ -202,6 +204,7 @@ impl fmt::Debug for OnDisk {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unknown => f.write_str("Unknown"),
+            Self::Damaged(bytes) => write!(f, "Damaged({} bytes)", bytes.len()),
             Self::Absent => f.write_str("Absent"),
             Self::Text(text) => write!(f, "Text({} bytes)", text.len()),
         }
@@ -464,6 +467,9 @@ impl ProfileStore {
     /// another format version.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, StoreError> {
         let path = path.into();
+        // Taken before the file is read: should it change in between, the next save is
+        // refused rather than the change lost.
+        let held = fs::read(&path).ok();
         let Some(ReadFile {
             file,
             text,
@@ -533,12 +539,12 @@ impl ProfileStore {
                     (!path.is_empty() && !defaults.is_empty()).then_some((path, defaults))
                 })
                 .collect(),
-            // A file created where none was is not overwritten; the damaged one is not what
-            // the store holds, and the next save replaces it.
+            // A file created where none was is not overwritten; a damaged one is replaced
+            // at the next save, unless it changed meanwhile: repaired by hand, say.
             on_disk: if missing {
                 OnDisk::Absent
             } else if recovered {
-                OnDisk::Unknown
+                held.map_or(OnDisk::Unknown, OnDisk::Damaged)
             } else {
                 OnDisk::Text(text)
             },
@@ -1933,13 +1939,14 @@ impl ProfileStore {
     /// removed since, or one that cannot be read now, is written as before: nothing of it is
     /// lost, or the write tells what is wrong.
     fn check_unchanged(&self) -> Result<(), StoreError> {
-        let Ok(now) = fs::read_to_string(&self.path) else {
+        let Ok(now) = fs::read(&self.path) else {
             return Ok(());
         };
         let changed = match &self.on_disk {
             OnDisk::Unknown => false,
             OnDisk::Absent => true,
-            OnDisk::Text(known) => *known != now,
+            OnDisk::Damaged(known) => *known != now,
+            OnDisk::Text(known) => known.as_bytes() != now,
         };
         if changed {
             return Err(StoreError::ChangedOutside {
@@ -1953,7 +1960,8 @@ impl ProfileStore {
     /// holds now: [`Self::apply`] is what looks for a change made outside.
     ///
     /// The content goes to a temporary file in the same directory, which then replaces the
-    /// profile file, so an interruption never leaves a truncated file behind.
+    /// profile file, so an interruption never leaves a truncated file behind. A damaged file
+    /// is first copied aside, and is not replaced when that fails.
     ///
     /// # Errors
     ///
@@ -2025,7 +2033,7 @@ impl ProfileStore {
                 .collect(),
             agent_key: self.agent_keys_to_save(),
         })?;
-        last_good_copy::write_keeping_copy(&self.path, &text)?;
+        last_good_copy::write_keeping_copy(&self.path, &text, Uncopied::Refuse)?;
         Ok(text)
     }
 }

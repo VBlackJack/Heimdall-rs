@@ -6264,8 +6264,10 @@ fn a_file_read_from_its_last_good_copy_is_said_at_start_in_the_csharp_words() {
     ui.find("Configuration restored").expect("the C# title");
     ui.find(
         "profiles.toml could not be read or was missing, and was loaded from its last good copy. \
-         Changes saved after that copy was made may be missing. To reset to defaults instead, \
-         close Heimdall and delete both the file and its .bak copy.",
+         Changes saved after that copy was made may be missing. A damaged file that is not \
+         blank is copied beside it, under a name containing .unreadable, before being \
+         replaced. To reset to defaults instead, close Heimdall and delete both the file and \
+         its .bak copy. To erase everything, delete any .unreadable copy too.",
     )
     .expect("the C# message");
     ui.find("server a").expect("the profiles of the copy");
@@ -6353,8 +6355,10 @@ fn the_report_of_an_unusable_file_says_the_refused_vault_and_the_restored_files(
         &[
             COMES_BACK,
             "settings.toml could not be read or was missing, and was loaded from its last good \
-             copy. Changes saved after that copy was made may be missing. To reset to defaults \
-             instead, close Heimdall and delete both the file and its .bak copy.",
+             copy. Changes saved after that copy was made may be missing. A damaged file that is \
+             not blank is copied beside it, under a name containing .unreadable, before being \
+             replaced. To reset to defaults instead, close Heimdall and delete both the file \
+             and its .bak copy. To erase everything, delete any .unreadable copy too.",
         ],
     );
 

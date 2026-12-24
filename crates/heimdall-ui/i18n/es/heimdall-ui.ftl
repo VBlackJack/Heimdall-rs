@@ -598,7 +598,7 @@ ui-dialog-save-failed-body = No se pudo guardar: { $detail }
 ui-dialog-store-changed-title = Perfiles no guardados
 ui-dialog-store-changed-body = El archivo de perfiles fue modificado por otro programa u otro Heimdall desde que se leyó, así que este cambio no se guardó y el archivo quedó como estaba. Vuelva a abrir Heimdall para cargar el archivo actual y luego repita el cambio.
 ui-dialog-config-recovered-title = Configuración restaurada
-ui-dialog-config-recovered-body = No se pudo leer { $documents } o no existía, y se cargó desde su última copia válida. Pueden faltar los cambios guardados después de esa copia. Para volver a los valores predeterminados, cierre Heimdall y elimine el archivo y su copia .bak.
+ui-dialog-config-recovered-body = No se pudo leer { $documents } o no existía, y se cargó desde su última copia válida. Pueden faltar los cambios guardados después de esa copia. Un archivo dañado que no está vacío se copia a su lado, con un nombre que contiene .unreadable, antes de ser reemplazado. Para volver a los valores predeterminados, cierre Heimdall y elimine el archivo y su copia .bak. Para borrarlo todo, elimine también las copias .unreadable.
 ui-dialog-config-recovered-separator = {", "}
 ui-dialog-detail = Detalle: { $detail }
 
