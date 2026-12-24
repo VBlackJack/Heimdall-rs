@@ -54,6 +54,7 @@ pub mod recovery_file;
 pub mod redaction;
 pub mod scheduled;
 pub mod session_snapshot;
+mod set_aside;
 pub mod settings;
 pub mod shared_passwords;
 pub mod shared_sessions;

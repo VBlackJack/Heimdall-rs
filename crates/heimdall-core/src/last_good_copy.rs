@@ -20,7 +20,8 @@
 //! Each save first copies the file it replaces to its backup, when that file is readable:
 //! a damaged file never replaces the one good copy there is. A file left empty or zeroed by
 //! a power cut is then read from its backup instead, and the application says so; the
-//! damaged file itself is replaced by the next save. A missing file whose backup is readable
+//! damaged file itself is replaced by the next save, after being copied beside it when it
+//! still holds something ([`crate::set_aside`]). A missing file whose backup is readable
 //! is read from it the same way, as the C# `ReadLastGoodCopyAsync` with
 //! `MissingDocumentState`; a copy that is there and refuses to be read is then an error.
 //! With no usable backup the file fails as it always did, and a missing one is missing. The
@@ -30,6 +31,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::set_aside::{blank, copy_aside};
 use crate::store::{StoreError, write_atomic};
 
 /// What is added to a file's name to name its last good copy, as the C# `BackupPathFor`.
@@ -149,37 +151,67 @@ pub(crate) fn file_in_error(path: &Path, from_copy: bool) -> PathBuf {
     }
 }
 
-/// Writes `text` to `path` as [`write_atomic`] does, the file it replaces kept first as its
-/// last good copy when it is readable, as the C# `WriteTextAsync`. The copy is written the
-/// same way, through a temporary file beside it. A copy that cannot be kept is logged and
-/// the save goes ahead: a missing backup must not cost the user a save.
+/// What a save does when the damaged file it replaces cannot be copied aside first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Uncopied {
+    /// The save fails and the file is left as it is.
+    Refuse,
+    /// The save goes ahead, and the loss is logged.
+    SaveAnyway,
+}
+
+/// Writes `text` to `path` as [`write_atomic`] does, the file it replaces kept first: as its
+/// last good copy when it is readable, as the C# `WriteTextAsync`, the copy written the same
+/// way, through a temporary file beside it; aside, byte for byte, when it is damaged and not
+/// blank. A backup that cannot be kept is logged and the save goes ahead: a missing backup
+/// must not cost the user a save. A damaged file that cannot be copied is what `uncopied`
+/// says.
 ///
 /// # Errors
 ///
-/// [`StoreError`] when writing `path` fails.
-pub(crate) fn write_keeping_copy(path: &Path, text: &str) -> Result<(), StoreError> {
-    keep_copy(path);
+/// [`StoreError`] when writing `path` fails, or when the damaged file cannot be copied and
+/// `uncopied` is [`Uncopied::Refuse`].
+pub(crate) fn write_keeping_copy(
+    path: &Path,
+    text: &str,
+    uncopied: Uncopied,
+) -> Result<(), StoreError> {
+    if let Err(error) = keep_copy(path) {
+        match uncopied {
+            Uncopied::Refuse => return Err(error),
+            Uncopied::SaveAnyway => log::error!(
+                "{} is damaged, could not be copied and is replaced: {}",
+                path.display(),
+                error.loggable()
+            ),
+        }
+    }
     write_atomic(path, text)
 }
 
-/// Copies the file at `path` to its backup, when it is readable.
-fn keep_copy(path: &Path) {
+/// Copies the file at `path` to its backup when it is readable, aside when it is damaged.
+///
+/// # Errors
+///
+/// [`StoreError`] when a damaged file cannot be copied.
+fn keep_copy(path: &Path) -> Result<(), StoreError> {
     let current = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => {
             log::warn!("could not keep a backup of {}: {error}", path.display());
-            return;
+            return Ok(());
         }
     };
-    let Ok(current) = String::from_utf8(current) else {
-        return;
-    };
-    if !readable(&current) {
-        return;
-    }
-    if let Err(error) = write_atomic(&backup_path(path), &current) {
-        log::warn!("could not keep a backup of {}: {error}", path.display());
+    match std::str::from_utf8(&current) {
+        Ok(text) if readable(text) => {
+            if let Err(error) = write_atomic(&backup_path(path), text) {
+                log::warn!("could not keep a backup of {}: {error}", path.display());
+            }
+            Ok(())
+        }
+        _ if blank(&current) => Ok(()),
+        _ => copy_aside(path, &current).map(drop),
     }
 }
 
@@ -208,15 +240,15 @@ mod tests {
     fn a_save_keeps_the_readable_file_it_replaces_and_never_a_damaged_one() {
         let dir = tempfile::tempdir().expect("dir");
         let path = dir.path().join("settings.toml");
-        write_keeping_copy(&path, "version = 1\n").expect("first save");
+        write_keeping_copy(&path, "version = 1\n", Uncopied::Refuse).expect("first save");
         assert!(!backup_path(&path).exists(), "nothing replaced yet");
-        write_keeping_copy(&path, "version = 2\n").expect("second save");
+        write_keeping_copy(&path, "version = 2\n", Uncopied::Refuse).expect("second save");
         assert_eq!(
             fs::read_to_string(backup_path(&path)).expect("copy"),
             "version = 1\n"
         );
         fs::write(&path, "\0\0\0").expect("damaged");
-        write_keeping_copy(&path, "version = 3\n").expect("third save");
+        write_keeping_copy(&path, "version = 3\n", Uncopied::Refuse).expect("third save");
         assert_eq!(
             fs::read_to_string(backup_path(&path)).expect("copy"),
             "version = 1\n",

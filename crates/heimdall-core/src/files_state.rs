@@ -17,13 +17,18 @@
 //! What the Files tabs keep between runs, as the C# `SftpBrowserStateStore`: the folders
 //! bookmarked on each server, and the folder the last download went to. One small file
 //! beside the profiles; losing it loses no session.
+//!
+//! A damaged file is copied aside before it is written over; a blank one is just written
+//! over. A file of a newer version, or one that cannot be read, is never written over.
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::set_aside::{blank, copy_aside};
 use crate::store::{StoreError, write_atomic};
 
 /// Name of the file, beside the profile file.
@@ -44,6 +49,32 @@ struct FilesStateFile {
     last_download_folder: Option<PathBuf>,
 }
 
+/// The version of the file, read alone.
+#[derive(Deserialize)]
+struct FileVersion {
+    #[serde(default)]
+    version: u32,
+}
+
+/// Why the bytes of a file give no state. It never holds anything of the file.
+enum Refused {
+    Damaged,
+    Newer(u32),
+}
+
+/// The state `bytes` hold.
+fn parse(bytes: &[u8]) -> Result<FilesStateFile, Refused> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Refused::Damaged)?;
+    // The version first: a newer file need not have a shape this build reads.
+    let version = toml::from_str::<FileVersion>(text)
+        .map_err(|_| Refused::Damaged)?
+        .version;
+    if version > FILES_STATE_VERSION {
+        return Err(Refused::Newer(version));
+    }
+    toml::from_str(text).map_err(|_| Refused::Damaged)
+}
+
 /// The Files tabs' state, read once and written on each change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilesState {
@@ -53,18 +84,44 @@ pub struct FilesState {
 
 impl FilesState {
     /// The state kept at `path`: empty when there is none yet, or when it cannot be read,
-    /// as the C# store treats a failed read.
+    /// as the C# store treats a failed read. A file of a newer version, or one that cannot
+    /// be read, is left as it is for the whole run. What is logged holds none of the file.
     #[must_use]
     pub fn open(path: impl Into<PathBuf>) -> Self {
-        let path = path.into();
-        let file = fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| toml::from_str(&text).ok())
-            .unwrap_or_default();
+        let mut path = path.into();
+        let mut ours = true;
+        let file = match fs::read(&path) {
+            Ok(bytes) => match parse(&bytes) {
+                Ok(file) => file,
+                Err(Refused::Newer(version)) => {
+                    log::warn!(
+                        "{}: format version {version}, left as it is",
+                        path.display()
+                    );
+                    ours = false;
+                    FilesStateFile::default()
+                }
+                Err(Refused::Damaged) => {
+                    if !blank(&bytes) {
+                        log::warn!("{}: the file does not parse", path.display());
+                    }
+                    FilesStateFile::default()
+                }
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => FilesStateFile::default(),
+            Err(error) => {
+                log::warn!("{}: {error}, left as it is", path.display());
+                ours = false;
+                FilesStateFile::default()
+            }
+        };
+        if !ours {
+            path = PathBuf::new();
+        }
         Self { path, file }
     }
 
-    /// The file it is kept in.
+    /// The file it is kept in; empty while what it remembers lasts as long as the run.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
@@ -76,7 +133,8 @@ impl FilesState {
         self.file.bookmarks.get(server).map_or(&[], Vec::as_slice)
     }
 
-    /// Replaces the folders bookmarked on `server`, and writes the file.
+    /// Replaces the folders bookmarked on `server`, and writes the file, unless it is one
+    /// this build does not write over.
     ///
     /// # Errors
     ///
@@ -112,11 +170,43 @@ impl FilesState {
         if self.file.last_download_folder.as_deref() == Some(folder) {
             return Ok(());
         }
-        self.file.last_download_folder = Some(folder.to_owned());
+        let before = self.file.last_download_folder.replace(folder.to_owned());
+        // Not written: put back, so that choosing the folder again tries again.
         self.save()
+            .inspect_err(|_| self.file.last_download_folder = before)
     }
 
     fn save(&mut self) -> Result<(), StoreError> {
+        // Kept nowhere.
+        if self.path.as_os_str().is_empty() {
+            return Ok(());
+        }
+        // What the file holds now, not at start, says whether it may be written over.
+        match fs::read(&self.path) {
+            Ok(bytes) => match parse(&bytes) {
+                Ok(_) => {}
+                Err(Refused::Newer(version)) => {
+                    log::warn!(
+                        "{}: format version {version}, left as it is",
+                        self.path.display()
+                    );
+                    self.path = PathBuf::new();
+                    return Ok(());
+                }
+                Err(Refused::Damaged) => {
+                    if !blank(&bytes) {
+                        copy_aside(&self.path, &bytes)?;
+                    }
+                }
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(StoreError::Io {
+                    path: self.path.clone(),
+                    source,
+                });
+            }
+        }
         self.file.version = FILES_STATE_VERSION;
         let text = toml::to_string_pretty(&self.file)?;
         write_atomic(&self.path, &text)
@@ -171,5 +261,99 @@ mod tests {
         let path = dir.path().join(FILES_STATE_FILE_NAME);
         std::fs::write(&path, "not = [toml").expect("written");
         assert!(FilesState::open(&path).bookmarks("sftp://a").is_empty());
+    }
+
+    fn remember(state: &mut FilesState) -> Result<(), crate::store::StoreError> {
+        state.set_bookmarks("sftp://a", vec!["/srv".to_owned()])
+    }
+
+    #[test]
+    fn a_damaged_file_is_copied_before_being_replaced_and_a_blank_one_is_not() {
+        for (held, copied) in [
+            (&b"not = [toml"[..], true),
+            (b"version = 1\nbookmarks = 3\n", true),
+            (&[0xff, 0xfe, b'v', 0x00], true),
+            (b"\0\0\0\0", false),
+            (b" \n", false),
+        ] {
+            let dir = tempfile::tempdir().expect("dir");
+            let path = dir.path().join(FILES_STATE_FILE_NAME);
+            std::fs::write(&path, held).expect("written");
+            let mut state = FilesState::open(&path);
+            let copy = path.with_file_name("files-state.unreadable.toml");
+            assert!(!copy.exists(), "copied at the save, not at start");
+            remember(&mut state).expect("saved");
+            assert_eq!(std::fs::read(&copy).ok(), copied.then(|| held.to_vec()));
+            assert_eq!(FilesState::open(&path).bookmarks("sftp://a"), ["/srv"]);
+        }
+    }
+
+    #[test]
+    fn a_save_whose_copy_fails_leaves_the_file_and_is_tried_again() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join(FILES_STATE_FILE_NAME);
+        std::fs::write(&path, "not = [toml").expect("written");
+        let taken: Vec<_> = (1..=crate::set_aside::COPIES_MAX)
+            .map(|number| {
+                path.with_file_name(if number == 1 {
+                    "files-state.unreadable.toml".to_owned()
+                } else {
+                    format!("files-state.unreadable-{number}.toml")
+                })
+            })
+            .collect();
+        for copy in &taken {
+            std::fs::write(copy, "taken").expect("written");
+        }
+        let mut state = FilesState::open(&path);
+        let refused = state.set_last_download_folder(dir.path());
+        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("there"),
+            "not = [toml"
+        );
+        std::fs::remove_file(&taken[0]).expect("removed");
+        state
+            .set_last_download_folder(dir.path())
+            .expect("the same folder again is written");
+        assert_eq!(
+            FilesState::open(&path).last_download_folder(),
+            Some(dir.path())
+        );
+    }
+
+    #[test]
+    fn a_newer_file_is_never_written_over_whenever_it_appears() {
+        let newer = "version = 2\nbookmarks = 3\n";
+        for at_start in [true, false] {
+            let dir = tempfile::tempdir().expect("dir");
+            let path = dir.path().join(FILES_STATE_FILE_NAME);
+            if at_start {
+                std::fs::write(&path, newer).expect("written");
+            }
+            let mut state = FilesState::open(&path);
+            std::fs::write(&path, newer).expect("written");
+            remember(&mut state).expect("kept for the run");
+            state.set_last_download_folder(dir.path()).expect("kept");
+            assert_eq!(state.bookmarks("sftp://a"), ["/srv"]);
+            assert_eq!(std::fs::read_to_string(&path).expect("there"), newer);
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_at_start_is_never_written_over() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join(FILES_STATE_FILE_NAME);
+        // A folder of that name is there and refuses to be read.
+        std::fs::create_dir(&path).expect("folder");
+        let mut state = FilesState::open(&path);
+        std::fs::remove_dir(&path).expect("removed");
+        std::fs::write(&path, "version = 1\n").expect("readable again");
+        remember(&mut state).expect("kept for the run");
+        assert_eq!(state.bookmarks("sftp://a"), ["/srv"]);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("there"),
+            "version = 1\n"
+        );
     }
 }

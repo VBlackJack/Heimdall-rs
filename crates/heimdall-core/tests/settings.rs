@@ -16,6 +16,7 @@
 
 //! The settings file, beside the profiles.
 
+use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -3172,4 +3173,48 @@ fn missing_settings_are_read_from_their_last_good_copy_and_two_saves_keep_them()
         kept,
         "what the copy held is in neither the file nor its copy"
     );
+}
+
+/// A `settings.toml` that holds something and does not read.
+const BROKEN_SETTINGS: &[u8] = b"version = [ # typed by hand";
+
+#[test]
+fn a_damaged_settings_file_is_copied_byte_for_byte_before_being_replaced() {
+    for damaged in [BROKEN_SETTINGS, &[0xff, 0xfe, b'v', 0x00]] {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join(SETTINGS_FILE_NAME);
+        fs::write(&path, damaged).expect("damaged");
+        Settings::default().save(&path).expect("saved");
+        let copy = path.with_file_name("settings.unreadable.toml");
+        assert_eq!(fs::read(copy).expect("copy"), damaged);
+        Settings::load(&path).expect("replaced");
+    }
+}
+
+#[test]
+fn a_blank_settings_file_is_replaced_without_a_copy() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(SETTINGS_FILE_NAME);
+    fs::write(&path, b"\0\0\0").expect("zeroed");
+    Settings::default().save(&path).expect("saved");
+    assert!(!path.with_file_name("settings.unreadable.toml").exists());
+}
+
+#[test]
+fn the_wrong_pins_are_still_counted_when_a_damaged_file_cannot_be_copied() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(SETTINGS_FILE_NAME);
+    fs::write(&path, BROKEN_SETTINGS).expect("damaged");
+    fs::write(path.with_file_name("settings.unreadable.toml"), "taken").expect("written");
+    for number in 2..=99 {
+        let name = format!("settings.unreadable-{number}.toml");
+        fs::write(path.with_file_name(name), "taken").expect("written");
+    }
+    let mut settings = Settings::default();
+    settings.pin_unlock.register_failure(SystemTime::now());
+
+    settings.save(&path).expect("saved all the same");
+
+    let read = Settings::load(&path).expect("reads");
+    assert_eq!(read.pin_unlock.failures(), 1);
 }
