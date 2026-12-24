@@ -11539,13 +11539,18 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
 
 /// `lines` scrolled past [`LONG_REPORT_HEIGHT`].
 fn scrolled_report(lines: Column<'_, Message>) -> Element<'_, Message> {
+    scrolled(lines, LONG_REPORT_HEIGHT)
+}
+
+/// `lines` scrolled past `max_height`, the bar at the right edge of the width given.
+fn scrolled(lines: Column<'_, Message>, max_height: f32) -> Element<'_, Message> {
     // The bar is drawn over its content: its width stays free beside the text.
     let lines = container(lines).padding(iced::Padding {
         right: styles::SCROLLBAR_WIDTH,
         ..iced::Padding::ZERO
     });
-    container(styles::scroll(lines))
-        .max_height(LONG_REPORT_HEIGHT)
+    container(styles::scroll(lines).width(Length::Fill))
+        .max_height(max_height)
         .into()
 }
 
@@ -11567,11 +11572,16 @@ fn legacy_migration_done<'a>(
     };
     let lines =
         Column::with_children(lines.into_iter().map(|line| text(line).into())).spacing(spacing::SM);
+    // The settings left off are turned on only once reviewed, as the C# preferences.
+    let review = done.review.is_some().then(|| {
+        dialog_parts::action(fl!("ui-legacy-migration-review"), styles::secondary)
+            .on_press(Message::App(AppMessage::ReviewCsharpPreferences))
+    });
     dialog_parts::message(
         severity,
         title,
-        container(styles::scroll(lines)).max_height(LONG_REPORT_HEIGHT),
-        dialog_parts::buttons([ok]),
+        scrolled_report(lines),
+        dialog_parts::buttons(review.into_iter().chain([ok])),
     )
 }
 
@@ -11782,6 +11792,11 @@ fn import_report<'a>(
     import_report_titled(summary, fl!("ui-dialog-import-title"), ok)
 }
 
+/// A list of an import report, scrolled past [`SKIPPED_LIST_HEIGHT`].
+fn scrolled_list(lines: Column<'_, Message>) -> Element<'_, Message> {
+    scrolled(lines, SKIPPED_LIST_HEIGHT)
+}
+
 /// As [`import_report`], under `title`.
 fn import_report_titled<'a>(
     summary: &'a heimdall_app::ImportSummary,
@@ -11826,7 +11841,7 @@ fn import_report_titled<'a>(
         );
         content = content
             .push(text(fl!("ui-dialog-import-skipped")))
-            .push(container(styles::scroll(skipped)).max_height(SKIPPED_LIST_HEIGHT));
+            .push(scrolled_list(skipped));
     }
     if !summary.dropped.is_empty() {
         let dropped = summary.dropped.iter().fold(
@@ -11848,18 +11863,25 @@ fn import_report_titled<'a>(
         );
         content = content
             .push(text(fl!("ui-dialog-import-dropped")))
-            .push(container(styles::scroll(dropped)).max_height(SKIPPED_LIST_HEIGHT));
+            .push(scrolled_list(dropped));
     }
     for line in migration_lines(summary) {
         content = content.push(line);
     }
+    if let Some(line) = crate::legacy_migration_view::recording_line(&summary.recording) {
+        content = content.push(text(line).size(font_size::CAPTION));
+    }
     // What the file said, and for `MobaXterm` that its passwords must be entered again.
-    for line in crate::file_import_view::warning_lines(&summary.warnings)
-        .into_iter()
-        .chain(crate::file_import_view::password_notice(
-            summary.stored_credentials,
-        ))
-    {
+    // A file can say something of each of its sessions: the lines scroll, OK stays in view.
+    if !summary.warnings.is_empty() {
+        let warnings = crate::file_import_view::warning_lines(&summary.warnings)
+            .into_iter()
+            .fold(Column::new().spacing(spacing::XS), |list, line| {
+                list.push(text(line).size(font_size::CAPTION))
+            });
+        content = content.push(scrolled_list(warnings));
+    }
+    if let Some(line) = crate::file_import_view::password_notice(summary.stored_credentials) {
         content = content.push(text(line).size(font_size::CAPTION));
     }
     // The C# preferences carried over are taken only once reviewed, as a settings file's.

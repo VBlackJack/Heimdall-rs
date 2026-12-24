@@ -219,7 +219,7 @@ fn shown(value: Option<&SettingValue>, full: bool) -> String {
 }
 
 /// One change: the setting, its value now and the file's.
-fn change_line(change: &SettingChange) -> String {
+pub(crate) fn change_line(change: &SettingChange) -> String {
     // As the C#, a flagged setting is shown at full length, whatever its size.
     let full = change.sensitivity.is_some();
     fl!(

@@ -35,10 +35,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use heimdall_core::import::csharp::{ImportReport, SkipReason};
 use heimdall_core::import::rdp_file::{self, Conflict};
-use heimdall_core::import::trust::ResetSubject;
 use heimdall_core::profile::ProfileId;
 use heimdall_core::store::ProfileStore;
 
+use super::file_import::distrust;
 use super::{App, Dialog, ProfileKind};
 
 /// Placeholders of the rename template, as [`super::RdpNames::rename`] holds them.
@@ -630,7 +630,10 @@ impl App {
                 }
             }
         }
-        let (report, replacing) = self.chosen_report(report, &rows, &writes, &replaced);
+        let (mut report, replacing) = self.chosen_report(report, &rows, &writes, &replaced);
+        // Once the rows are chosen: each thing taken is then said of the profile written,
+        // however many entries of the file share its identifier and name.
+        distrust(&mut report);
         if let Some(mut summary) = self.merge_import_replacing(report, &replacing) {
             summary.actions = Some(actions);
             self.dialog = Some(Dialog::ImportDone(summary));
@@ -671,7 +674,8 @@ impl App {
     ) -> (ImportReport, Vec<(ProfileId, bool)>) {
         let mut by_slot: HashMap<Slot, (ProfileId, String)> = HashMap::new();
         let mut renamed: HashMap<ProfileId, ProfileId> = HashMap::new();
-        let mut names: HashSet<String> = HashSet::new();
+        // The names written, by the name each entry has in the file.
+        let mut names: HashMap<String, Vec<String>> = HashMap::new();
         let mut replacing = Vec::new();
         for (row, write) in rows.iter().zip(writes) {
             let (Some(slot), Some((id, name))) = (row.slot, write) else {
@@ -679,7 +683,10 @@ impl App {
             };
             let original = Self::slot_id(&mut report, slot).clone();
             renamed.entry(original).or_insert_with(|| id.clone());
-            names.insert(row.name.clone());
+            names
+                .entry(row.name.clone())
+                .or_default()
+                .push(name.clone());
             if replaced.contains(id) {
                 let elsewhere =
                     List::in_store(&self.store, id).is_some_and(|list| list != slot.list);
@@ -718,7 +725,14 @@ impl App {
             dropped: report
                 .dropped
                 .into_iter()
-                .filter(|dropped| names.contains(dropped.name.trim()))
+                .filter_map(|mut dropped| {
+                    // Said under the name written, as the trust lines are; entries the file
+                    // names alike cannot be told apart here and keep its name.
+                    if let [written] = names.get(dropped.name.trim())?.as_slice() {
+                        dropped.name.clone_from(written);
+                    }
+                    Some(dropped)
+                })
                 .collect(),
             host_keys: Vec::new(),
             skipped: report.skipped,
@@ -727,18 +741,8 @@ impl App {
             folder_colors: report.folder_colors,
             folder_defaults: report.folder_defaults,
             scheduled: Vec::new(),
-            // What was taken from the profiles written (by the identifier the file gave
-            // them), from the file's gateways when one is written, as `gateways` above, and
-            // from the folders' defaults, which are kept whole.
-            trust_reset: report
-                .trust_reset
-                .into_iter()
-                .filter(|reset| match &reset.subject {
-                    ResetSubject::Profile(id) => renamed.contains_key(id),
-                    ResetSubject::Gateway => written_any,
-                    ResetSubject::Folder => true,
-                })
-                .collect(),
+            // Nothing is taken yet: the caller resets what is written.
+            trust_reset: Vec::new(),
         };
         (chosen, replacing)
     }

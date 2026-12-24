@@ -4388,6 +4388,7 @@ fn a_migration_says_how_many_scheduled_connections_it_carried_over() {
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
         unlimited: 0,
+        recording: Box::default(),
         dropped: vec![("web".to_owned(), vec![Dropped::ScheduledTime])],
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -4425,6 +4426,7 @@ fn the_network_scanner_report_has_a_title_of_its_own() {
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
         unlimited: 0,
+        recording: Box::default(),
         dropped: Vec::new(),
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -4458,6 +4460,7 @@ fn an_import_says_which_settings_it_left_out_of_which_profile() {
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
         unlimited: 0,
+        recording: Box::default(),
         dropped: vec![(
             "desk".to_owned(),
             vec![Dropped::RdpPrinters, Dropped::RdpSmartCards],
@@ -4502,6 +4505,7 @@ fn an_import_counts_the_gateways_it_created_and_merged_as_the_csharp_summary() {
         dropped: Vec::new(),
         actions: None,
         unlimited: 0,
+        recording: Box::default(),
     }));
     let shell = Shell::with_app(core);
     let mut ui = simulator(&shell);
@@ -4542,6 +4546,7 @@ fn an_import_with_orphan_gateway_references_counts_them_and_says_what_to_do_as_t
         dropped: Vec::new(),
         actions: None,
         unlimited: 0,
+        recording: Box::default(),
     }));
     let shell = Shell::with_app(core);
     let mut ui = simulator(&shell);
@@ -6860,6 +6865,7 @@ fn a_migration_says_which_csharp_preferences_it_carried_over_and_offers_their_re
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
         unlimited: 0,
+        recording: Box::default(),
         dropped: Vec::new(),
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -6918,6 +6924,7 @@ fn a_migration_says_how_many_csharp_certificates_it_carried_over_or_why_not() {
         gateways: heimdall_core::import::gateways::Reconciliation::default(),
         actions: None,
         unlimited: 0,
+        recording: Box::default(),
         dropped: Vec::new(),
     };
     let dir = tempfile::tempdir().expect("dir");
@@ -7387,6 +7394,7 @@ fn an_import_says_how_many_sessions_lost_their_agent_key_limit() {
             gateways: heimdall_core::import::gateways::Reconciliation::default(),
             actions: None,
             unlimited,
+            recording: Box::default(),
         }));
         let shell = Shell::with_app(core);
         let mut ui = simulator(&shell);
@@ -7565,4 +7573,168 @@ fn a_folder_in_the_place_of_the_recovery_file_is_said_as_changes_not_saved() {
         ],
     );
     assert!(simulator(&shell).find(COMES_BACK).is_err());
+}
+
+#[test]
+fn a_legacy_migration_offers_the_review_of_the_settings_left_off() {
+    let review = heimdall_core::settings::Settings::default()
+        .import(
+            r#"{"format": "heimdall-settings", "version": 1,
+                "settings": {"session_log": {"enabled": true}}}"#,
+        )
+        .expect("settings");
+    let done = |review| {
+        Box::new(heimdall_app::LegacyMigrationDone {
+            examined: 0,
+            imported: 0,
+            left_out: Vec::new(),
+            projects: 0,
+            key_paths_left_out: 0,
+            summary: heimdall_app::ImportSummary {
+                merged: heimdall_core::store::MergeReport::default(),
+                skipped: Vec::new(),
+                warnings: Vec::new(),
+                stored_credentials: None,
+                dropped: Vec::new(),
+                host_keys: None,
+                scheduled: None,
+                settings_unreadable: None,
+                preferences: None,
+                certificates: None,
+                gateways: heimdall_core::import::gateways::Reconciliation::default(),
+                actions: None,
+                unlimited: 0,
+                recording: Box::default(),
+            },
+            settings_saved: true,
+            review,
+            kept: Vec::new(),
+            exposed: Vec::new(),
+        })
+    };
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    core.dialog = Some(Dialog::LegacyMigrationDone(done(Some(Box::new(review)))));
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    ui.click("Review settings").expect("the review offered");
+    assert!(
+        ui.into_messages()
+            .any(|message| matches!(message, Message::App(AppMessage::ReviewCsharpPreferences)))
+    );
+
+    let mut core = app(dir.path());
+    core.dialog = Some(Dialog::LegacyMigrationDone(done(None)));
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    assert!(ui.find("Review settings").is_err(), "nothing to review");
+}
+
+#[test]
+fn a_wrapped_line_of_a_migration_report_stays_clear_of_the_scrollbar() {
+    // The width of the bar, `styles::SCROLLBAR_WIDTH`, which the crate keeps to itself.
+    const SCROLLBAR_WIDTH: f32 = 12.0;
+    // Short words: each wrapped line ends within one of them of the room it has.
+    let names = "i ".repeat(150);
+    let line = format!("Kept as changed here: {names}");
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    core.dialog = Some(Dialog::LegacyMigrationDone(Box::new(
+        heimdall_app::LegacyMigrationDone {
+            examined: 0,
+            imported: 0,
+            left_out: Vec::new(),
+            projects: 0,
+            key_paths_left_out: 0,
+            summary: heimdall_app::ImportSummary {
+                merged: heimdall_core::store::MergeReport::default(),
+                skipped: Vec::new(),
+                warnings: Vec::new(),
+                stored_credentials: None,
+                dropped: Vec::new(),
+                host_keys: None,
+                scheduled: None,
+                settings_unreadable: None,
+                preferences: None,
+                certificates: None,
+                gateways: heimdall_core::import::gateways::Reconciliation::default(),
+                actions: None,
+                unlimited: 0,
+                recording: Box::default(),
+            },
+            settings_saved: true,
+            review: None,
+            kept: vec![names],
+            exposed: Vec::new(),
+        },
+    )));
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    let bounds = ui.find(line.as_str()).expect("the line").bounds();
+    // The card is centred: its content ends as far from the right as the line starts.
+    let content_right = WINDOW.width - bounds.x;
+    assert!(
+        bounds.x + bounds.width <= content_right - SCROLLBAR_WIDTH,
+        "{bounds:?}"
+    );
+}
+
+#[test]
+fn an_import_names_the_profiles_that_record_their_sessions() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    core.dialog = Some(Dialog::ImportDone(heimdall_app::ImportSummary {
+        merged: heimdall_core::store::MergeReport::default(),
+        skipped: Vec::new(),
+        warnings: Vec::new(),
+        stored_credentials: None,
+        dropped: Vec::new(),
+        host_keys: None,
+        scheduled: None,
+        settings_unreadable: None,
+        preferences: None,
+        certificates: None,
+        gateways: heimdall_core::import::gateways::Reconciliation::default(),
+        actions: None,
+        unlimited: 0,
+        recording: vec!["shell".to_owned()].into_boxed_slice(),
+    }));
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    ui.find("Profiles that record their sessions: shell")
+        .expect("said");
+}
+
+#[test]
+fn an_import_with_many_lines_keeps_ok_on_screen() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    core.dialog = Some(Dialog::ImportDone(heimdall_app::ImportSummary {
+        merged: heimdall_core::store::MergeReport::default(),
+        skipped: Vec::new(),
+        warnings: (0..200)
+            .map(
+                |index| heimdall_core::import::foreign::FileWarning::PasswordNotCleared {
+                    profile: format!("server {index}"),
+                },
+            )
+            .collect(),
+        stored_credentials: None,
+        dropped: Vec::new(),
+        host_keys: None,
+        scheduled: None,
+        settings_unreadable: None,
+        preferences: None,
+        certificates: None,
+        gateways: heimdall_core::import::gateways::Reconciliation::default(),
+        actions: None,
+        unlimited: 0,
+        recording: Box::default(),
+    }));
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    let ok = ui.find("OK").expect("OK").bounds();
+    assert!(ok.y + ok.height <= WINDOW.height, "{ok:?}");
+    ui.click("OK").expect("reachable");
+    assert!(ui.into_messages().next().is_some(), "pressed");
 }

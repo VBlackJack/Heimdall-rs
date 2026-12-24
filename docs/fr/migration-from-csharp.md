@@ -10,9 +10,11 @@ connexions, ce qui ne passe pas, et les endroits où Heimdall-rs diffère volont
 
 1. Le Heimdall C# peut rester installé et garder ses données : Heimdall-rs ne fait que les
    lire.
-2. Lancez Heimdall-rs. Sur la page d'accueil, **Importer des connexions** est actif quand les
-   données du C# sont trouvées : `servers.json` (et `settings.json` à côté) dans
-   `%LOCALAPPDATA%\Heimdall`. Il est grisé quand ce fichier n'existe pas.
+2. Lancez Heimdall-rs. Tant qu'aucune session n'est enregistrée, la page d'accueil affiche
+   **Importer des connexions**. Quand les données du C# sont trouvées (`servers.json`, et
+   `settings.json` à côté, dans `%LOCALAPPDATA%\Heimdall`), le bouton les importe ; sans elles,
+   il ouvre le sélecteur de fichier. La page d'accueil n'est plus affichée dès qu'une session
+   est enregistrée.
 3. Cliquez dessus. Une boîte de dialogue indique ce qui a été ajouté, mis à jour et laissé
    de côté, avec la raison pour chaque profil ignoré.
 
@@ -22,6 +24,23 @@ Vous pouvez aussi utiliser **Importer des sessions** dans l'arbre des sessions e
 
 Importer de nouveau est sans risque : un profil de même identifiant est mis à jour, pas
 dupliqué.
+
+Après un import des données C# sous Windows, la boîte de dialogue nomme aussi les profils dont
+la **Journalisation des sessions** est sur **Activé** : leurs sessions sont enregistrées. Elle en
+nomme cinq au plus, puis dit combien il en reste. Les sessions SFTP, les shells ouverts dans
+PuTTY et les shells exécutés en administrateur ne sont pas enregistrés et ne sont pas nommés.
+Rien n'est modifié.
+
+### Remplacer un profil avec Importer des sessions
+
+Dans l'aperçu d'un fichier Heimdall, **Remplacer** écrit le profil du fichier sur celui qui est
+enregistré. Quand les deux utilisent le même protocole, ce qui est plus strict sur le profil
+enregistré reste : la **Journalisation des sessions** sur **Désactivé**, l'authentification au
+niveau du réseau, l'authentification stricte du serveur, et en VNC l'exigence de TLS et le refus
+d'un serveur qui ne demande pas de mot de passe. Le résumé liste ce qui est resté comme
+enregistré. Un profil RDP enregistré qui suit les valeurs par défaut est comparé tel qu'il se
+connecte. Le profil remplacé a ensuite les valeurs propres du fichier et ne suit plus les valeurs
+par défaut : un fichier C# donne toujours à chaque profil RDP ses propres valeurs.
 
 ### Ce qui est importé
 

@@ -28,9 +28,12 @@ use heimdall_app::{
 };
 use heimdall_core::import::csharp;
 use heimdall_core::import::csharp::SkipReason;
+use heimdall_core::import::foreign::FileWarning;
 use heimdall_core::import::gateways::Reconciliation;
 use heimdall_core::import::rdp_file::Conflict;
+use heimdall_core::import::trust::{KeptSetting, TrustSwitch};
 use heimdall_core::profile::ProfileId;
+use heimdall_core::settings::{SETTINGS_FILE_NAME, Settings};
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
@@ -742,5 +745,295 @@ fn replacing_a_session_limited_to_one_agent_key_is_counted() {
         done(&app).unlimited,
         1,
         "the one replaced, not the one left"
+    );
+}
+
+/// A C# profile of every protocol that holds something a replace keeps, each written as `extra`
+/// says, `[ssh, telnet, local, rdp, vnc]`.
+fn guarded(extra: [&str; 5]) -> Vec<String> {
+    let [ssh, telnet, local, rdp, vnc] = extra;
+    vec![
+        format!(
+            r#"{{"id":"s","displayName":"shell","remoteServer":"s.lab","connectionType":"SSH"{ssh}}}"#
+        ),
+        format!(
+            r#"{{"id":"t","displayName":"switch","remoteServer":"t.lab","connectionType":"Telnet"{telnet}}}"#
+        ),
+        format!(
+            r#"{{"id":"l","displayName":"prompt","connectionType":"LOCAL","localShellExecutable":"pwsh"{local}}}"#
+        ),
+        format!(
+            r#"{{"id":"r","displayName":"desk","remoteServer":"r.lab","connectionType":"RDP","rdpUseGlobalDefaults":false{rdp}}}"#
+        ),
+        format!(
+            r#"{{"id":"v","displayName":"screen","remoteServer":"v.lab","connectionType":"VNC"{vnc}}}"#
+        ),
+    ]
+}
+
+const LOGGING_OFF: &str = r#","sessionLoggingOverride":false"#;
+const LOGGING_ON: &str = r#","sessionLoggingOverride":true"#;
+const RDP_STRICT: &str = r#","rdpNla":true,"rdpStrictServerAuthentication":true"#;
+const RDP_LOOSE: &str = r#","rdpNla":false,"rdpStrictServerAuthentication":false"#;
+const VNC_STRICT: &str = r#","vncRequireTls":true,"vncAllowNoPassword":false"#;
+const VNC_LOOSE: &str = r#","vncRequireTls":false,"vncAllowNoPassword":true"#;
+
+/// The profiles of `servers` saved, with the general session logging on, what `more` does to
+/// the store, then the file `file` imported, every clash replaced.
+fn replaced(
+    dir: &Path,
+    servers: &[String],
+    more: impl FnOnce(&mut ProfileStore),
+    file: &[String],
+) -> App {
+    let settings = Settings {
+        session_logging: true,
+        ..Settings::default()
+    };
+    settings
+        .save(&dir.join(SETTINGS_FILE_NAME))
+        .expect("settings");
+    let report = csharp::import(&document(servers), None).expect("document");
+    let mut store = ProfileStore::open(dir.join("profiles.toml")).expect("store");
+    store.merge(report.profiles);
+    store.merge_rdp(report.rdp);
+    store.merge_telnet(report.telnet);
+    store.merge_vnc(report.vnc);
+    store.merge_local(report.local);
+    more(&mut store);
+    store.save().expect("save");
+    let mut app = app(dir);
+    read(&mut app, &document(file));
+    message(
+        &mut app,
+        ProfileImportMessage::ConflictAll(Conflict::Replace),
+    );
+    app.update(Message::ConfirmDialog);
+    app
+}
+
+/// What the summary says each profile keeps, by name.
+fn kept(app: &App) -> Vec<(String, Vec<KeptSetting>)> {
+    done(app)
+        .warnings
+        .iter()
+        .filter_map(|warning| match warning {
+            FileWarning::KeptAsSaved { profile, settings } => {
+                Some((profile.clone(), settings.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn logging(dir: &Path) -> [Option<bool>; 3] {
+    let store = saved(dir);
+    [
+        store.ssh_profiles()[0].session_logging,
+        store.telnet_profiles()[0].session_logging,
+        store.local_profiles()[0].session_logging,
+    ]
+}
+
+/// The NLA-less, strict authentication, TLS and no-password choices saved.
+fn checks(dir: &Path) -> [bool; 4] {
+    let store = saved(dir);
+    let (rdp, vnc) = (&store.rdp_profiles()[0], &store.vnc_profiles()[0]);
+    [
+        rdp.allow_tls_only,
+        rdp.extras.strict_server_authentication,
+        vnc.require_tls,
+        vnc.allow_no_password,
+    ]
+}
+
+fn everything_kept() -> Vec<(String, Vec<KeptSetting>)> {
+    let logged = vec![KeptSetting::SessionLogging];
+    vec![
+        ("shell".to_owned(), logged.clone()),
+        ("switch".to_owned(), logged.clone()),
+        ("prompt".to_owned(), logged),
+        (
+            "desk".to_owned(),
+            vec![KeptSetting::Nla, KeptSetting::StrictServerAuthentication],
+        ),
+        (
+            "screen".to_owned(),
+            vec![KeptSetting::VncEncryption, KeptSetting::VncPassword],
+        ),
+    ]
+}
+
+#[test]
+fn replace_keeps_logging_off_and_the_stricter_checks_and_says_so() {
+    let strict = guarded([
+        LOGGING_OFF,
+        LOGGING_OFF,
+        LOGGING_OFF,
+        RDP_STRICT,
+        VNC_STRICT,
+    ]);
+    // Found by identifier; the file turns the logging on, or says nothing of it.
+    for loose in [
+        guarded([LOGGING_ON, LOGGING_ON, LOGGING_ON, RDP_LOOSE, VNC_LOOSE]),
+        guarded(["", "", "", RDP_LOOSE, VNC_LOOSE]),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let app = replaced(dir.path(), &strict, |_| {}, &loose);
+        assert_eq!(logging(dir.path()), [Some(false); 3]);
+        assert_eq!(checks(dir.path()), [false, true, true, false]);
+        assert_eq!(kept(&app), everything_kept());
+        assert!(
+            done(&app)
+                .warnings
+                .iter()
+                .all(|warning| !matches!(warning, FileWarning::TrustSwitchesTurnedOff { .. })),
+            "not also said to be on Inherit: {:?}",
+            done(&app).warnings
+        );
+    }
+}
+
+#[test]
+fn replace_keeps_what_is_stricter_on_a_profile_found_by_its_name() {
+    let dir = tempfile::tempdir().expect("dir");
+    let strict = guarded([
+        LOGGING_OFF,
+        LOGGING_OFF,
+        LOGGING_OFF,
+        RDP_STRICT,
+        VNC_STRICT,
+    ]);
+    let file: Vec<String> = guarded([LOGGING_ON, LOGGING_ON, LOGGING_ON, RDP_LOOSE, VNC_LOOSE])
+        .iter()
+        .map(|server| server.replacen(r#""id":""#, r#""id":"file-"#, 1))
+        .collect();
+    let app = replaced(dir.path(), &strict, |_| {}, &file);
+    assert_eq!(saved(dir.path()).rdp_profiles()[0].id.as_str(), "r");
+    assert_eq!(logging(dir.path()), [Some(false); 3]);
+    assert_eq!(checks(dir.path()), [false, true, true, false]);
+    assert_eq!(kept(&app), everything_kept());
+    assert!(
+        done(&app)
+            .warnings
+            .iter()
+            .all(|warning| !matches!(warning, FileWarning::TrustSwitchesTurnedOff { .. })),
+        "{:?}",
+        done(&app).warnings
+    );
+}
+
+#[test]
+fn replace_takes_the_file_where_the_saved_profile_is_not_stricter() {
+    let dir = tempfile::tempdir().expect("dir");
+    let loose = guarded([LOGGING_ON, LOGGING_ON, LOGGING_ON, RDP_LOOSE, VNC_LOOSE]);
+    let file: Vec<String> = guarded([LOGGING_ON, "", "", RDP_STRICT, VNC_STRICT])
+        .iter()
+        .map(|server| server.replace(".lab", ".new"))
+        .collect();
+    let app = replaced(dir.path(), &loose, |_| {}, &file);
+    // As a picked file is read: its own logging is never turned on.
+    assert_eq!(logging(dir.path()), [None; 3]);
+    assert_eq!(checks(dir.path()), [false, true, true, false]);
+    assert_eq!(kept(&app), []);
+    let store = saved(dir.path());
+    assert_eq!(store.ssh_profiles()[0].host, "s.new");
+    assert_eq!(store.vnc_profiles()[0].host, "v.new");
+}
+
+#[test]
+fn replace_compares_a_saved_profile_that_follows_the_defaults_as_it_connects() {
+    let dir = tempfile::tempdir().expect("dir");
+    let saved_as = guarded(["", "", "", RDP_LOOSE, ""]);
+    let file = guarded(["", "", "", RDP_LOOSE, ""]);
+    let app = replaced(
+        dir.path(),
+        &saved_as,
+        |store| {
+            // Its own values are loose, the defaults it follows require NLA.
+            let mut desk = store.rdp_profiles()[0].clone();
+            desk.follow_defaults = true;
+            store.merge_rdp([desk]);
+        },
+        &file,
+    );
+    assert!(!saved(dir.path()).rdp_profiles()[0].allow_tls_only);
+    assert_eq!(kept(&app), [("desk".to_owned(), vec![KeptSetting::Nla])]);
+}
+
+#[test]
+fn a_profile_of_another_protocol_keeps_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let saved_as = [
+        r#"{"id":"x","displayName":"box","remoteServer":"x.lab","connectionType":"SSH","sessionLoggingOverride":false}"#.to_owned(),
+    ];
+    let file = [
+        r#"{"id":"x","displayName":"box","remoteServer":"x.lab","connectionType":"Telnet"}"#
+            .to_owned(),
+    ];
+    let app = replaced(dir.path(), &saved_as, |_| {}, &file);
+    assert_eq!(saved(dir.path()).telnet_profiles()[0].session_logging, None);
+    assert_eq!(kept(&app), []);
+}
+
+#[test]
+fn two_entries_with_one_identifier_and_name_each_have_their_own_line() {
+    let dir = tempfile::tempdir().expect("dir");
+    let entry = |logging: &str| {
+        format!(
+            r#"{{"id":"s","displayName":"shell","remoteServer":"s.lab","connectionType":"SSH"{logging}}}"#
+        )
+    };
+    seed(dir.path(), &[entry(LOGGING_OFF)], |_| {});
+    let mut app = app(dir.path());
+    // The first says nothing of logging, the second turns it on.
+    read(&mut app, &document(&[entry(""), entry(LOGGING_ON)]));
+    message(
+        &mut app,
+        ProfileImportMessage::Conflict(0, Conflict::Replace),
+    );
+    message(
+        &mut app,
+        ProfileImportMessage::Conflict(1, Conflict::AutoRename),
+    );
+    app.update(Message::ConfirmDialog);
+    assert_eq!(
+        kept(&app),
+        [("shell".to_owned(), vec![KeptSetting::SessionLogging])]
+    );
+    let renamed = RENAME.replace("{name}", "shell").replace("{n}", "2");
+    assert!(
+        done(&app)
+            .warnings
+            .contains(&FileWarning::TrustSwitchesTurnedOff {
+                profile: renamed,
+                switches: vec![TrustSwitch::SessionLogging],
+            }),
+        "{:?}",
+        done(&app).warnings
+    );
+}
+
+#[test]
+fn a_renamed_profile_says_what_was_left_out_under_the_name_written() {
+    let dir = tempfile::tempdir().expect("dir");
+    let entry = r#"{"id":"s","displayName":"shell","remoteServer":"s.lab","connectionType":"SSH","postConnectSteps":[{"input":"uptime","commandLibraryId":"c1"}]}"#
+        .to_owned();
+    seed(dir.path(), std::slice::from_ref(&entry), |_| {});
+    let mut app = app(dir.path());
+    read(&mut app, &document(&[entry]));
+    message(
+        &mut app,
+        ProfileImportMessage::ConflictAll(Conflict::AutoRename),
+    );
+    app.update(Message::ConfirmDialog);
+    let names: Vec<_> = done(&app)
+        .dropped
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    assert_eq!(
+        names,
+        [RENAME.replace("{name}", "shell").replace("{n}", "2")]
     );
 }

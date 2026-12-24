@@ -610,6 +610,13 @@ ui-import-skip-invalid-local-port = le port du tunnel local { $port } doit être
 ui-import-skip-invalid-host = l'hôte "{ $host }" n'est ni un nom d'hôte ni une adresse
 ui-import-trust-switches-off = { $profile } : désactivés par l'import : { $switches }. Réactivez-les dans le profil si vous faites confiance à sa source.
 ui-import-path-cleared = { $profile } : le chemin { $field } pointait vers un partage réseau ou un périphérique et a été effacé ({ $value }). Saisissez-le de nouveau dans le profil si vous faites confiance à cet emplacement.
+ui-import-kept-as-saved = { $profile } : conservé comme enregistré ici : { $settings }.
+ui-import-kept-session-logging = journalisation des sessions désactivée
+ui-import-kept-nla = authentification au niveau du réseau exigée
+ui-import-kept-strict-server-auth = authentification stricte du serveur
+ui-import-kept-vnc-tls = TLS exigé
+ui-import-kept-vnc-password = mot de passe exigé
+ui-dialog-import-recording = Profils qui enregistrent leurs sessions : { $names }
 ui-import-trust-agent = transfert de l'agent SSH
 ui-import-trust-x11 = transfert X11
 ui-import-trust-session-logging = journalisation des sessions propre au profil (désormais sur Hériter)
@@ -4522,6 +4529,10 @@ ui-legacy-migration-partial = Migration terminée avec des profils ignorés : { 
    *[other] { $skipped } ignorés
 }.
 ui-legacy-migration-partial-item = # { $index } - { $name } : { $reason }
+ui-legacy-migration-left-off = Paramètres non modifiés, car le changement affaiblirait la sécurité :
+ui-legacy-migration-exposed = Profils qui partagent des lecteurs, l'USB, la webcam ou des ports série, ou dont NLA est désactivé : { $names }
+ui-legacy-migration-review = Vérifier les paramètres
+ui-legacy-migration-kept = Conservés car modifiés ici : { $names }
 ui-legacy-migration-unnamed = Profil sans nom
 ui-legacy-migration-invalid-field = valeur de champ hérité invalide
 ui-legacy-migration-omitted = { $count ->

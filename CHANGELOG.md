@@ -16,8 +16,25 @@ meant for users is published separately.
 - Vault: while it is open, each saved secret stays sealed in memory under a random key of
   the run, opened only when it is used or the vault saved; the file format is unchanged.
 
+## [2026.122401] - 2026-12-24
+
+Unsigned pre-release, for testing only.
+
 ### Fixed
 
+- The migration from the PowerShell Heimdall no longer changes a setting when the change would
+  weaken security: the result shows each such setting with the value the old file asked for, and
+  **Review settings** applies them once confirmed. A setting already changed here is kept, and
+  named. The result also names up to five imported RDP profiles that share drives, USB, webcam
+  or serial ports or have NLA off, then counts the rest.
+- **Import Sessions** of a Heimdall file, **Replace** on a profile of the same protocol:
+  **Session logging** saved as **Off**, NLA, strict server authentication, and the VNC TLS and
+  password requirements stay as saved when the file is less strict. The summary lists them.
+  Replacing from an `.rdp` file is not changed: it takes NLA and strict server authentication
+  from the file.
+- The import of the C# data on Windows now names up to five profiles that record their sessions
+  by their own setting, then counts the rest. Nothing else changes in what it imports.
+- The import summary scrolls its warning lines, so that **OK** stays on screen.
 - A damaged `profiles.toml` or `settings.toml` is now copied beside it before being replaced.
   Unless it is blank, it is copied byte for byte to `profiles.unreadable.toml` or
   `settings.unreadable.toml` (`-2`, `-3` and so on when that name is taken). A copy that cannot
@@ -305,6 +322,7 @@ release is published.
 - A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
   master password asked at start: it is shown after the unlock.
 
-[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...master
+[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122401...master
+[2026.122401]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...v2026.122401
 [2026.122302]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122301...v2026.122302
 [2026.122301]: https://github.com/VBlackJack/Heimdall-rs/releases/tag/v2026.122301
