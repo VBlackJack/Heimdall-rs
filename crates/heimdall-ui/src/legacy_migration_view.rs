@@ -28,6 +28,32 @@ use crate::texts;
 /// Profiles left out named at most, as the C# `MaxDisplayedWarnings`.
 pub const MAX_LEFT_OUT_SHOWN: usize = 5;
 
+/// Between the names of a list.
+const NAMES_SEPARATOR: &str = ", ";
+
+/// `names` on one line: at most [`MAX_LEFT_OUT_SHOWN`] of them, then how many more.
+#[must_use]
+pub(crate) fn names_line(names: &[String]) -> String {
+    let mut line = names
+        .iter()
+        .take(MAX_LEFT_OUT_SHOWN)
+        .map(|name| server_text(name))
+        .collect::<Vec<_>>()
+        .join(NAMES_SEPARATOR);
+    let rest = names.len().saturating_sub(MAX_LEFT_OUT_SHOWN);
+    if rest > 0 {
+        line.push_str(NAMES_SEPARATOR);
+        line.push_str(&fl!("ui-dialog-settings-import-more", count = rest));
+    }
+    line
+}
+
+/// The line naming the profiles recorded by their own setting; `None` when there is none.
+#[must_use]
+pub(crate) fn recording_line(names: &[String]) -> Option<String> {
+    (!names.is_empty()).then(|| fl!("ui-dialog-import-recording", names = names_line(names)))
+}
+
 /// The title, question, decline and action of the offer `offer`.
 #[must_use]
 pub fn offer(offer: &Offer) -> (String, String, String, String) {
@@ -45,7 +71,7 @@ pub fn offer(offer: &Offer) -> (String, String, String, String) {
 }
 
 /// The title and lines of what the migration `done` did, and whether they warn: something
-/// left out, or the settings not saved.
+/// left out, the settings not saved, a setting not changed, or a profile to look at.
 #[must_use]
 pub fn done(done: &LegacyMigrationDone) -> (String, Vec<String>, bool) {
     let mut lines = Vec::new();
@@ -111,10 +137,32 @@ pub fn done(done: &LegacyMigrationDone) -> (String, Vec<String>, bool) {
             count = done.key_paths_left_out
         ));
     }
+    if !done.kept.is_empty() {
+        lines.push(fl!(
+            "ui-legacy-migration-kept",
+            names = done.kept.join(NAMES_SEPARATOR)
+        ));
+    }
     if !done.settings_saved {
         lines.push(fl!("ui-legacy-migration-settings-not-saved"));
     }
-    (fl!("ui-legacy-migration-title"), lines, done.partial())
+    // First, what the user has to look at: the settings not changed, each with its value
+    // here and the old file's as the review shows them, then the profiles that expose this
+    // computer or their password.
+    let mut first = Vec::new();
+    if let Some(review) = &done.review {
+        first.push(fl!("ui-legacy-migration-left-off"));
+        first.extend(review.changes.iter().map(crate::settings_file::change_line));
+    }
+    if !done.exposed.is_empty() {
+        first.push(fl!(
+            "ui-legacy-migration-exposed",
+            names = names_line(&done.exposed)
+        ));
+    }
+    let warns = done.partial() || !first.is_empty();
+    first.append(&mut lines);
+    (fl!("ui-legacy-migration-title"), first, warns)
 }
 
 /// A profile left out, as the C# `MigrationPartialItem`: its place, its name, why.

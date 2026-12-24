@@ -3040,6 +3040,9 @@ pub struct ImportSummary {
     /// Saved sessions that were limited to one agent key and no longer are: the import
     /// wrote its own session over them.
     pub unlimited: usize,
+    /// For the import of this computer's C# store, the profiles whose sessions are recorded
+    /// by their own setting, by name, made safe: said, nothing is changed.
+    pub recording: Box<[String]>,
 }
 
 /// One destination in a transfer's way, and the answer picked for it.
@@ -6355,12 +6358,14 @@ impl App {
                 )
             })
             .collect();
+        let recording = file_import::recording_names(&report);
         // Before the scheduled connections are read by identifier.
         self.keep_imported_sessions_off(&mut report);
         let host_keys = std::mem::take(&mut report.host_keys);
         let scheduled = std::mem::take(&mut report.scheduled);
         // Saved before it is kept: a failed save leaves the list as its file is.
         if let Some(mut summary) = self.merge_import(report) {
+            summary.recording = recording.into_boxed_slice();
             summary.scheduled = self.carry_scheduled(scheduled);
             // This computer's own C# store: its trusted servers are trusted here too.
             summary.host_keys = Some(

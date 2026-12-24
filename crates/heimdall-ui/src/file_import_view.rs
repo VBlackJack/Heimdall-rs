@@ -251,6 +251,11 @@ pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {
                 profile = profile.as_str(),
                 switches = crate::texts::trust_switches(switches)
             ),
+            FileWarning::KeptAsSaved { profile, settings } => fl!(
+                "ui-import-kept-as-saved",
+                profile = profile.as_str(),
+                settings = crate::texts::kept_settings(settings)
+            ),
             FileWarning::PathCleared {
                 profile,
                 field,

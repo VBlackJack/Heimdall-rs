@@ -183,3 +183,53 @@ fn the_profiles_left_out_are_named_by_place_five_at_most() {
         "# 2 - Profil sans nom : valeur de champ hérité invalide"
     );
 }
+
+#[test]
+fn the_result_names_what_was_left_off_and_the_profiles_to_look_at() {
+    let _english = english();
+    let dir = tempfile::tempdir().expect("dir");
+    let mut done = migrated(
+        dir.path(),
+        offer(
+            dir.path(),
+            r#"{"RdpDefaultRedirectDrives": true, "SessionLoggingEnabled": true,
+                "RdpDefaultNla": false}"#,
+            "[]",
+        ),
+    );
+    done.exposed = (1..=7).map(|index| format!("desk{index}")).collect();
+    done.kept = vec!["general.theme".to_owned()];
+    let (_, lines, warns) = legacy_migration_view::done(&done);
+    assert!(warns, "something to look at");
+    let lines: Vec<String> = lines.iter().map(|line| plain(line)).collect();
+    // First, in this order: each setting not changed with the value the old file asked for.
+    assert_eq!(
+        lines[..5],
+        [
+            "Settings not changed, because the change would weaken security:",
+            "session_log.enabled: Off -> On",
+            "rdp.nla: On -> Off",
+            "rdp.redirect_drives: Off -> On",
+            "Profiles that share drives, USB, webcam or serial ports, or have NLA off: desk1, desk2, desk3, desk4, desk5, and 2 more",
+        ]
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line == "Kept as changed here: general.theme"),
+        "{lines:?}"
+    );
+
+    // A profile to look at warns on its own.
+    done.review = None;
+    assert!(legacy_migration_view::done(&done).2);
+    done.exposed.clear();
+    assert!(!legacy_migration_view::done(&done).2);
+}
+
+/// `line` without the isolation marks around the values put in it.
+fn plain(line: &str) -> String {
+    line.chars()
+        .filter(|c| !matches!(c, '\u{2068}' | '\u{2069}'))
+        .collect()
+}

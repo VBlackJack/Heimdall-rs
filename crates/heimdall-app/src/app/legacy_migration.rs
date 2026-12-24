@@ -24,14 +24,16 @@
 //! application is asked, and the store it would write to is open. It names the folder found
 //! and what it holds. Declined, it is not made again for the same files; accepted, the
 //! profiles and the settings Heimdall-rs has are imported, and the result says what was left
-//! out.
+//! out. A setting that weakens a security check or runs something is not turned on: the
+//! result names it and offers its review, as for the C# preferences.
 
 use std::path::PathBuf;
 
+use heimdall_core::import::csharp::ImportReport;
 use heimdall_core::import::rdpmanager::LeftOut;
-use heimdall_core::settings::LegacyMigration;
+use heimdall_core::settings::{LegacyMigration, SettingsImport};
 
-use super::{App, Dialog, Effect, ImportSummary, Notice};
+use super::{App, Dialog, Effect, ImportSummary, Notice, server_text};
 use crate::rdpmanager::{OFFER_VERSION, Offer};
 
 /// What is done about the migration from the legacy PowerShell Heimdall.
@@ -72,6 +74,32 @@ pub struct LegacyMigrationDone {
     pub summary: ImportSummary,
     /// The settings taken were saved.
     pub settings_saved: bool,
+    /// The settings left off, as they weaken a security check or run something, to be
+    /// reviewed; `None` when there is none, or once opened.
+    pub review: Option<Box<SettingsImport>>,
+    /// The settings the old files ask to change, kept as already changed here.
+    pub kept: Vec<String>,
+    /// The RDP profiles imported that share drives, USB, webcam or serial ports, or have
+    /// Network Level Authentication off, by name, made safe.
+    pub exposed: Vec<String>,
+}
+
+/// The names, made safe, of the RDP profiles of `report` that share a device of this computer
+/// or have Network Level Authentication off: an imported one holds its own values.
+fn exposed_names(report: &ImportReport) -> Vec<String> {
+    report
+        .rdp
+        .iter()
+        .filter(|profile| {
+            let extras = &profile.extras;
+            profile.redirect_drives
+                || extras.redirect_usb
+                || extras.redirect_webcam
+                || extras.redirect_com_ports
+                || profile.allow_tls_only
+        })
+        .map(|profile| server_text(&profile.name))
+        .collect()
 }
 
 impl LegacyMigrationDone {
@@ -167,11 +195,18 @@ impl App {
         if !cfg!(windows) {
             super::file_import::distrust(&mut report);
         }
+        let exposed = exposed_names(&report);
         let Some(summary) = self.merge_import(report) else {
             log::error!("Legacy migration failed: the profiles could not be saved.");
             return;
         };
-        conversion.settings.apply_to(&mut self.settings);
+        let mut laid = self.settings.clone();
+        conversion.settings.apply_to(&mut laid);
+        let (plain, review, kept) = self.settings.migration_import(laid);
+        // Unreadable as settings, nothing is taken rather than all of it.
+        if let Some(taken) = self.settings.with_changes_of(&plain) {
+            self.settings = taken;
+        }
         let settings_saved = match self.settings.save(&self.settings_file) {
             Ok(()) => true,
             Err(error) => {
@@ -193,6 +228,9 @@ impl App {
             key_paths_left_out: conversion.key_paths_left_out,
             summary,
             settings_saved,
+            review: (!review.changes.is_empty()).then(|| Box::new(review)),
+            kept,
+            exposed,
         })));
     }
 

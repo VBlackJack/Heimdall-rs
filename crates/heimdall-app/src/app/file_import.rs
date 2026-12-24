@@ -43,10 +43,14 @@ use heimdall_core::folder;
 use heimdall_core::import::csharp::{self, Dropped, ImportReport};
 use heimdall_core::import::foreign::{FileWarning, Parsed};
 use heimdall_core::import::gateways;
-use heimdall_core::import::trust::{ResetSubject, TrustReset};
+use heimdall_core::import::trust::{
+    self, Incoming, KeptProfile, KeptSetting, ResetSubject, TrustReset, TrustSwitch,
+};
 use heimdall_core::import::{mobaxterm, mremoteng, rdcman};
 use heimdall_core::metadata::{ProfileMetadata, ProfileOrigin};
-use heimdall_core::profile::{ProfileId, RdpProfile, SshProfile, TelnetProfile, VncProfile};
+use heimdall_core::profile::{
+    ProfileId, RdpDefaults, RdpProfile, SshMode, SshProfile, TelnetProfile, VncProfile,
+};
 use heimdall_core::store::{MergeReport, ProfileStore};
 
 use super::{App, Dialog, Effect, ImportSummary, server_text};
@@ -168,8 +172,8 @@ impl App {
         let kind = FileKind::of(&file.name, &file.text);
         let mut pending = match kind {
             FileKind::Heimdall => match csharp::import(&file.text, file.settings.as_deref()) {
-                Ok(mut report) => {
-                    distrust(&mut report);
+                Ok(report) => {
+                    // What the import takes away is taken once the rows are chosen.
                     // As the C# `ImportJsonProfilesAsync`: nothing in the file is said, the
                     // rest previewed profile by profile.
                     self.dialog = Some(if report_count(&report) == 0 {
@@ -437,17 +441,16 @@ impl App {
         resets.retain(
             |item| !matches!(&item.subject, ResetSubject::Profile(id) if known.contains(id)),
         );
-        let reset = trust_warnings(resets);
         let limited = self.limited_sessions();
         let merged = self.store.apply(|store| {
-            for (id, elsewhere) in replacing {
-                if *elsewhere {
-                    store.remove(id);
-                } else {
-                    store.set_favorite(id, false);
-                    store.set_metadata(id, ProfileMetadata::default());
-                }
-            }
+            let incoming = Incoming {
+                ssh: &mut report.profiles,
+                rdp: &mut report.rdp,
+                telnet: &mut report.telnet,
+                vnc: &mut report.vnc,
+                local: &mut report.local,
+            };
+            let kept = make_room(store, replacing, incoming, &self.settings.rdp_defaults);
             let (sessions, moved) = merge_sessions(
                 store,
                 mobaxterm,
@@ -486,10 +489,10 @@ impl App {
                     updated: total.updated + one.updated,
                     unchanged: total.unchanged + one.unchanged,
                 });
-            (merged, created_folders, moved)
+            (merged, created_folders, moved, kept)
         });
         match merged {
-            Ok((merged, created_folders, moved)) => Some(ImportSummary {
+            Ok((merged, created_folders, moved, kept)) => Some(ImportSummary {
                 merged,
                 skipped: report
                     .skipped
@@ -497,7 +500,7 @@ impl App {
                     .map(|skipped| (server_text(&skipped.name), skipped.reason))
                     .collect(),
                 warnings: {
-                    let mut warnings = reset;
+                    let mut warnings = reset_and_kept_warnings(resets, kept);
                     warnings.extend(self.forget_moved_passwords(&moved));
                     if created_folders > 0 {
                         warnings.push(FileWarning::EmptyFoldersCreated {
@@ -507,6 +510,7 @@ impl App {
                     warnings
                 },
                 stored_credentials: None,
+                recording: Box::default(),
                 dropped: report
                     .dropped
                     .into_iter()
@@ -530,6 +534,59 @@ impl App {
             }
         }
     }
+}
+
+/// Makes the saved profiles of `replacing` ready for the file's profile written under their
+/// identifier: one of another protocol is removed; one of the same protocol loses its favorite
+/// mark and its description, and what is stricter on it goes onto the profile of `incoming`,
+/// returned.
+fn make_room(
+    store: &mut ProfileStore,
+    replacing: &[(ProfileId, bool)],
+    incoming: Incoming<'_>,
+    defaults: &RdpDefaults,
+) -> Vec<KeptProfile> {
+    let same_protocol: Vec<&ProfileId> = replacing
+        .iter()
+        .filter_map(|(id, elsewhere)| (!elsewhere).then_some(id))
+        .collect();
+    // Before anything is written: the saved profiles are read as they are.
+    let kept = trust::keep_stricter(store, &same_protocol, incoming, defaults);
+    for (id, elsewhere) in replacing {
+        if *elsewhere {
+            store.remove(id);
+        } else {
+            store.set_favorite(id, false);
+            store.set_metadata(id, ProfileMetadata::default());
+        }
+    }
+    kept
+}
+
+/// The lines of what `resets` took from the profiles, then of what each of `kept` keeps as
+/// saved here. Session logging kept off is not also said to be back on Inherit.
+fn reset_and_kept_warnings(
+    mut resets: Vec<TrustReset>,
+    kept: Vec<KeptProfile>,
+) -> Vec<FileWarning> {
+    for profile in kept
+        .iter()
+        .filter(|profile| profile.settings.contains(&KeptSetting::SessionLogging))
+    {
+        for reset in &mut resets {
+            if matches!(&reset.subject, ResetSubject::Profile(id) if *id == profile.id) {
+                reset
+                    .switches
+                    .retain(|switch| *switch != TrustSwitch::SessionLogging);
+            }
+        }
+    }
+    let mut warnings = trust_warnings(resets);
+    warnings.extend(kept.into_iter().map(|profile| FileWarning::KeptAsSaved {
+        profile: server_text(&profile.name),
+        settings: profile.settings,
+    }));
+    warnings
 }
 
 /// The SSH, RDP, Telnet and VNC sessions of `report` merged into `store`, what was done in all,
@@ -561,6 +618,31 @@ fn merge_sessions(
         unchanged: total.unchanged + one.unchanged,
     });
     (merged, Vec::new())
+}
+
+/// The names, made safe, of the profiles of `report` whose sessions are recorded by their own
+/// setting. Only a shell in a tab has a transcript: not an SFTP session, not a shell opened in
+/// `PuTTY`, not one run as administrator in a window of its own.
+pub(super) fn recording_names(report: &ImportReport) -> Vec<String> {
+    let ssh = report
+        .profiles
+        .iter()
+        .filter(|profile| !profile.sftp && profile.ssh_mode == SshMode::Embedded)
+        .map(|profile| (&profile.name, profile.session_logging));
+    let telnet = report
+        .telnet
+        .iter()
+        .map(|profile| (&profile.name, profile.session_logging));
+    let local = report
+        .local
+        .iter()
+        .filter(|profile| !profile.command.run_as_administrator)
+        .map(|profile| (&profile.name, profile.session_logging));
+    ssh.chain(telnet)
+        .chain(local)
+        .filter(|(_, logging)| *logging == Some(true))
+        .map(|(name, _)| server_text(name))
+        .collect()
 }
 
 /// How many sessions `report` would add or update.

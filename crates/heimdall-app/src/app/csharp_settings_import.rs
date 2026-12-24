@@ -142,14 +142,16 @@ impl App {
         })
     }
 
-    /// The import report's "Review": the preferences carried over shown as a settings
-    /// file's import shows them, taken once confirmed. Nothing when there is none.
+    /// The import report's "Review", and the legacy migration's: the preferences carried
+    /// over, or the settings left off, shown as a settings file's import shows them, taken
+    /// once confirmed. Nothing when there is none.
     pub(super) fn review_csharp_preferences(&mut self) {
         let review = match &mut self.dialog {
             Some(Dialog::ImportDone(summary)) => match &mut summary.preferences {
                 Some(Ok(preferences)) => preferences.review.take(),
                 _ => None,
             },
+            Some(Dialog::LegacyMigrationDone(done)) => done.review.take(),
             _ => None,
         };
         if let Some(review) = review {

@@ -9,9 +9,10 @@ connections over, what does not cross, and the places where Heimdall-rs differs 
 ## Import your connections
 
 1. The C# Heimdall can stay installed and keep its data: Heimdall-rs only reads it.
-2. Start Heimdall-rs. On the home page, **Import Connections** is enabled when the C#
-   data is found: `servers.json` (and `settings.json` beside it) in
-   `%LOCALAPPDATA%\Heimdall`. It is greyed out when that file does not exist.
+2. Start Heimdall-rs. While no session is saved, the welcome page shows **Import
+   Connections**. When the C# data is found (`servers.json`, and `settings.json` beside it, in
+   `%LOCALAPPDATA%\Heimdall`), it imports that data; without it, it opens the file picker.
+   The welcome page is no longer shown once a session is saved.
 3. Press it. A dialog reports what was added, updated and left out, with the reason for
    each profile that was skipped.
 
@@ -20,6 +21,21 @@ You can also use **Import Sessions** in the session tree and pick a `servers.jso
 beside it.
 
 Importing again is safe: a profile with the same ID is updated, not duplicated.
+
+After an import of the C# data on Windows, the dialog also names the profiles whose own
+**Session logging** is **On**: their sessions are recorded. It names five at most, then says how
+many more there are. SFTP sessions, shells opened in PuTTY and shells run as administrator are
+not recorded and are not named. Nothing is changed.
+
+### Replacing a profile with Import Sessions
+
+In the preview of a Heimdall file, **Replace** writes the file's profile onto the saved one.
+When both use the same protocol, what is stricter on the saved profile stays: **Session
+logging** set to **Off**, Network Level Authentication, strict server authentication, and for
+VNC the TLS requirement and the refusal of a server that asks no password. The summary lists
+what was left as saved. A saved RDP profile that follows the defaults is compared as it
+connects. The replaced profile then holds the file's own values and follows the defaults no
+longer: a C# file always gives each RDP profile its own values.
 
 ### What is imported
 

@@ -26,7 +26,7 @@ use heimdall_app::{
     CertificateProblem, KeyProblem, NetworkFailure, ProxyReason, StepStatus, UiError, server_text,
 };
 use heimdall_core::import::csharp::{Dropped, LegacyElevation, SkipReason};
-use heimdall_core::import::trust::{PathField, TrustSwitch};
+use heimdall_core::import::trust::{KeptSetting, PathField, TrustSwitch};
 use heimdall_core::profile::{FIXED_HEIGHT_MAX, FIXED_SIDE_MIN, FIXED_WIDTH_MAX, display_address};
 use heimdall_core::scheduled::{FailureKind, RefusalKind};
 use heimdall_core::settings::{RDP_RESIZE_ENABLE_DELAY_MAX_MS, RDP_RESIZE_ENABLE_DELAY_MIN_MS};
@@ -681,6 +681,22 @@ pub fn trust_switches(switches: &[TrustSwitch]) -> String {
     switches
         .iter()
         .map(|switch| trust_switch(*switch))
+        .collect::<Vec<_>>()
+        .join(&fl!("ui-dialog-import-dropped-separator"))
+}
+
+/// The settings a replaced profile keeps as saved here, named and joined.
+#[must_use]
+pub fn kept_settings(settings: &[KeptSetting]) -> String {
+    settings
+        .iter()
+        .map(|setting| match setting {
+            KeptSetting::SessionLogging => fl!("ui-import-kept-session-logging"),
+            KeptSetting::Nla => fl!("ui-import-kept-nla"),
+            KeptSetting::StrictServerAuthentication => fl!("ui-import-kept-strict-server-auth"),
+            KeptSetting::VncEncryption => fl!("ui-import-kept-vnc-tls"),
+            KeptSetting::VncPassword => fl!("ui-import-kept-vnc-password"),
+        })
         .collect::<Vec<_>>()
         .join(&fl!("ui-dialog-import-dropped-separator"))
 }
