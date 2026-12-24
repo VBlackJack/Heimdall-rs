@@ -7631,6 +7631,55 @@ fn a_legacy_migration_offers_the_review_of_the_settings_left_off() {
 }
 
 #[test]
+fn a_wrapped_line_of_a_migration_report_stays_clear_of_the_scrollbar() {
+    // The width of the bar, `styles::SCROLLBAR_WIDTH`, which the crate keeps to itself.
+    const SCROLLBAR_WIDTH: f32 = 12.0;
+    // Short words: each wrapped line ends within one of them of the room it has.
+    let names = "i ".repeat(150);
+    let line = format!("Kept as changed here: {names}");
+    let dir = tempfile::tempdir().expect("dir");
+    let mut core = app(dir.path());
+    core.dialog = Some(Dialog::LegacyMigrationDone(Box::new(
+        heimdall_app::LegacyMigrationDone {
+            examined: 0,
+            imported: 0,
+            left_out: Vec::new(),
+            projects: 0,
+            key_paths_left_out: 0,
+            summary: heimdall_app::ImportSummary {
+                merged: heimdall_core::store::MergeReport::default(),
+                skipped: Vec::new(),
+                warnings: Vec::new(),
+                stored_credentials: None,
+                dropped: Vec::new(),
+                host_keys: None,
+                scheduled: None,
+                settings_unreadable: None,
+                preferences: None,
+                certificates: None,
+                gateways: heimdall_core::import::gateways::Reconciliation::default(),
+                actions: None,
+                unlimited: 0,
+                recording: Box::default(),
+            },
+            settings_saved: true,
+            review: None,
+            kept: vec![names],
+            exposed: Vec::new(),
+        },
+    )));
+    let shell = Shell::with_app(core);
+    let mut ui = simulator(&shell);
+    let bounds = ui.find(line.as_str()).expect("the line").bounds();
+    // The card is centred: its content ends as far from the right as the line starts.
+    let content_right = WINDOW.width - bounds.x;
+    assert!(
+        bounds.x + bounds.width <= content_right - SCROLLBAR_WIDTH,
+        "{bounds:?}"
+    );
+}
+
+#[test]
 fn an_import_names_the_profiles_that_record_their_sessions() {
     let dir = tempfile::tempdir().expect("dir");
     let mut core = app(dir.path());

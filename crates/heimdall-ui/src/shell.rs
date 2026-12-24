@@ -11539,13 +11539,18 @@ fn report<'a>(dialog: &Dialog, ok: iced::widget::Button<'a, Message>) -> Element
 
 /// `lines` scrolled past [`LONG_REPORT_HEIGHT`].
 fn scrolled_report(lines: Column<'_, Message>) -> Element<'_, Message> {
+    scrolled(lines, LONG_REPORT_HEIGHT)
+}
+
+/// `lines` scrolled past `max_height`, the bar at the right edge of the width given.
+fn scrolled(lines: Column<'_, Message>, max_height: f32) -> Element<'_, Message> {
     // The bar is drawn over its content: its width stays free beside the text.
     let lines = container(lines).padding(iced::Padding {
         right: styles::SCROLLBAR_WIDTH,
         ..iced::Padding::ZERO
     });
-    container(styles::scroll(lines))
-        .max_height(LONG_REPORT_HEIGHT)
+    container(styles::scroll(lines).width(Length::Fill))
+        .max_height(max_height)
         .into()
 }
 
@@ -11575,7 +11580,7 @@ fn legacy_migration_done<'a>(
     dialog_parts::message(
         severity,
         title,
-        container(styles::scroll(lines)).max_height(LONG_REPORT_HEIGHT),
+        scrolled_report(lines),
         dialog_parts::buttons(review.into_iter().chain([ok])),
     )
 }
@@ -11789,14 +11794,7 @@ fn import_report<'a>(
 
 /// A list of an import report, scrolled past [`SKIPPED_LIST_HEIGHT`].
 fn scrolled_list(lines: Column<'_, Message>) -> Element<'_, Message> {
-    // The bar is drawn over its content: its width stays free beside the text.
-    let lines = container(lines).padding(iced::Padding {
-        right: styles::SCROLLBAR_WIDTH,
-        ..iced::Padding::ZERO
-    });
-    container(styles::scroll(lines))
-        .max_height(SKIPPED_LIST_HEIGHT)
-        .into()
+    scrolled(lines, SKIPPED_LIST_HEIGHT)
 }
 
 /// As [`import_report`], under `title`.
