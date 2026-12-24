@@ -260,7 +260,7 @@ async fn open_vault_in(dir: &Path, system: &SystemCredentials, fake: &Fake) -> A
 /// A vault created, Windows Hello enrolled for it, then the application started again: the
 /// unlock dialog shown at start.
 async fn enrolled_then_restarted(dir: &Path, system: &SystemCredentials, fake: &Fake) -> App {
-    let mut app = open_vault_in(dir, system, fake).await;
+    let mut app = Box::pin(open_vault_in(dir, system, fake)).await;
     hello(&mut app, fake, VaultHelloMessage::Enable).await;
     assert_eq!(
         app.vault_hello_card().status,
