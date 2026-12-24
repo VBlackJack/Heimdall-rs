@@ -350,4 +350,21 @@ mod tests {
         assert!(found.content.is_none());
         assert_eq!(found.unusable, None);
     }
+
+    #[test]
+    fn the_copy_set_aside_of_a_recovery_file_is_not_a_recovery_file() {
+        let dir = tempfile::tempdir().expect("dir");
+        let first = dir.path().join("profiles.recovered.toml");
+        fs::write(&first, "version = [").expect("damaged");
+        ProfileStore::empty(&first).save().expect("saves");
+        assert!(
+            dir.path()
+                .join("profiles.recovered.unreadable.toml")
+                .is_file(),
+            "named after the recovery file"
+        );
+        let found = open(dir.path());
+        assert_eq!(found.path, first);
+        assert!(unopened(&dir.path().join("profiles.toml"), &first).is_empty());
+    }
 }

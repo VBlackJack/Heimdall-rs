@@ -11,6 +11,25 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Fixed
+
+- A damaged `profiles.toml` or `settings.toml` is now copied beside it before being replaced.
+  Unless it is blank, it is copied byte for byte to `profiles.unreadable.toml` or
+  `settings.unreadable.toml` (`-2`, `-3` and so on when that name is taken). A copy that cannot
+  be written refuses the save of the profiles; the settings are saved all the same, so that
+  wrong PINs and vault passwords go on being counted, and the loss is logged. A `profiles.toml`
+  or `settings.toml` that cannot even be read at that moment gets no copy: it is logged and the
+  save is attempted as before, which writes over the file if the system allows it. The
+  "Configuration restored" message speaks of the copies; to erase everything, delete them too.
+- A `profiles.toml` repaired by hand while Heimdall-rs runs on its `.bak` copy is no longer
+  overwritten: the save is refused as for any file changed outside. `settings.toml` has no such
+  check: repair it by hand with Heimdall-rs closed.
+- `files-state.toml` (Files bookmarks, last download folder): a file of a newer version, or one
+  that cannot be read, is no longer overwritten, and a damaged one is copied to
+  `files-state.unreadable.toml` before being replaced. It has no check for a change made by
+  hand while Heimdall-rs runs either: repair it with Heimdall-rs closed.
+- `split-layouts.toml`: a file of a newer version whose shape differs is no longer replaced.
+
 ## [2026.122302] - 2026-12-23
 
 Unsigned pre-release, for testing only.

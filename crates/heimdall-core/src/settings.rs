@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::credential_provider::{MAX_TIMEOUT, MIN_TIMEOUT, ProviderKind, ProviderSettings};
 use crate::external_tools::ExternalTool;
-use crate::last_good_copy::Document;
+use crate::last_good_copy::{Document, Uncopied};
 use crate::lockout::{LOCKOUT_DURATION, Lockout};
 use crate::pin::PinHash;
 use crate::post_connect::PostConnectStep;
@@ -2940,14 +2940,16 @@ impl Settings {
     }
 
     /// Writes the settings to `path`, through a temporary file, the file it replaces kept
-    /// as its last good copy when readable, as the C# `ConfigManager` keeps one.
+    /// as its last good copy when readable, as the C# `ConfigManager` keeps one. A damaged
+    /// file is first copied aside; a copy that fails is logged and the settings are saved
+    /// all the same, as the counts of wrong PINs and vault passwords are kept in them.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError`] when serialisation or any file operation fails.
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
         let text = toml::to_string_pretty(&self.file())?;
-        crate::last_good_copy::write_keeping_copy(path, &text)
+        crate::last_good_copy::write_keeping_copy(path, &text, Uncopied::SaveAnyway)
     }
 
     /// The settings as their file holds them.

@@ -100,6 +100,13 @@ struct SplitLayoutsFile {
     entries: Vec<SplitLayoutEntry>,
 }
 
+/// The version of the file, read alone.
+#[derive(Deserialize)]
+struct FileVersion {
+    #[serde(default)]
+    version: u32,
+}
+
 /// The splits remembered, read once and written on each one recorded.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SplitLayouts {
@@ -129,17 +136,22 @@ impl SplitLayouts {
                 });
             }
         };
-        let file: SplitLayoutsFile = toml::from_str(&text).map_err(|source| StoreError::Parse {
+        let parse_error = |source| StoreError::Parse {
             path: path.to_owned(),
             source,
-        })?;
-        if file.version > SPLIT_LAYOUTS_VERSION {
+        };
+        // The version first: a newer file need not have a shape this build reads.
+        let version = toml::from_str::<FileVersion>(&text)
+            .map_err(parse_error)?
+            .version;
+        if version > SPLIT_LAYOUTS_VERSION {
             return Err(StoreError::UnsupportedVersion {
                 path: path.to_owned(),
-                found: file.version,
+                found: version,
                 expected: SPLIT_LAYOUTS_VERSION,
             });
         }
+        let file: SplitLayoutsFile = toml::from_str(&text).map_err(parse_error)?;
         let mut entries = file.entries;
         entries.truncate(MAX_ENTRIES);
         Ok(Self {
@@ -405,5 +417,22 @@ mod tests {
             .expect("kept nowhere");
         assert_eq!(layouts.ratio(&id("a"), &id("c")), Some(0.4));
         assert_eq!(fs::read_to_string(&path).expect("text"), newer, "untouched");
+    }
+
+    #[test]
+    fn a_newer_file_of_another_shape_is_never_written_over() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = path(&dir);
+        let newer = format!("version = {}\nentry = 3\n", SPLIT_LAYOUTS_VERSION + 1);
+        fs::write(&path, &newer).expect("written");
+        let (mut layouts, unread) = SplitLayouts::open(&path);
+        assert!(
+            matches!(unread, Some(StoreError::UnsupportedVersion { .. })),
+            "{unread:?}"
+        );
+        layouts
+            .record(&id("a"), &id("b"), Orientation::Stacked, 0.5)
+            .expect("kept for the run");
+        assert_eq!(fs::read_to_string(&path).expect("there"), newer);
     }
 }
