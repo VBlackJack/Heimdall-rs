@@ -11,6 +11,10 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+## [2026.122401] - 2026-12-24
+
+Unsigned pre-release, for testing only.
+
 ### Fixed
 
 - The migration from the PowerShell Heimdall no longer changes a setting when the change would
@@ -18,9 +22,11 @@ meant for users is published separately.
   **Review settings** applies them once confirmed. A setting already changed here is kept, and
   named. The result also names up to five imported RDP profiles that share drives, USB, webcam
   or serial ports or have NLA off, then counts the rest.
-- **Import Sessions**, **Replace** on a profile of the same protocol: **Session logging** saved
-  as **Off**, NLA, strict server authentication, and the VNC TLS and password requirements stay
-  as saved when the file is less strict. The summary lists them.
+- **Import Sessions** of a Heimdall file, **Replace** on a profile of the same protocol:
+  **Session logging** saved as **Off**, NLA, strict server authentication, and the VNC TLS and
+  password requirements stay as saved when the file is less strict. The summary lists them.
+  Replacing from an `.rdp` file is not changed: it takes NLA and strict server authentication
+  from the file.
 - The import of the C# data on Windows now names up to five profiles that record their sessions
   by their own setting, then counts the rest. Nothing else changes in what it imports.
 - The import summary scrolls its warning lines, so that **OK** stays on screen.
@@ -311,6 +317,7 @@ release is published.
 - A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
   master password asked at start: it is shown after the unlock.
 
-[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...master
+[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122401...master
+[2026.122401]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...v2026.122401
 [2026.122302]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122301...v2026.122302
 [2026.122301]: https://github.com/VBlackJack/Heimdall-rs/releases/tag/v2026.122301
