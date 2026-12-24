@@ -11,6 +11,10 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+## [2026.122401] - 2026-12-24
+
+Unsigned pre-release, for testing only.
+
 ### Fixed
 
 - The migration from the PowerShell Heimdall no longer changes a setting when the change would
@@ -311,6 +315,7 @@ release is published.
 - A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
   master password asked at start: it is shown after the unlock.
 
-[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...master
+[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122401...master
+[2026.122401]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...v2026.122401
 [2026.122302]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122301...v2026.122302
 [2026.122301]: https://github.com/VBlackJack/Heimdall-rs/releases/tag/v2026.122301
