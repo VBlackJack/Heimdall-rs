@@ -27,8 +27,9 @@
 use super::csharp::ImportReport;
 use crate::profile::{
     CitrixProfile, LocalProfile, ProfileId, RdpDefaults, RdpProfile, SshGateway, SshProfile,
-    TelnetProfile,
+    TelnetProfile, VncProfile,
 };
+use crate::store::ProfileStore;
 
 /// The NT object-manager prefix, also accepted as a device path.
 const NT_OBJECT_PREFIX: &str = r"\??\";
@@ -199,6 +200,166 @@ pub fn reset_turned_on(
     turned_off
 }
 
+/// A setting a replaced profile keeps as it is saved here, being stricter than the file's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptSetting {
+    /// The profile's own session logging, saved as off.
+    SessionLogging,
+    /// Network Level Authentication, required.
+    Nla,
+    /// A server whose identity cannot be checked, refused.
+    StrictServerAuthentication,
+    /// A VNC connection that must be encrypted.
+    VncEncryption,
+    /// A VNC server that asks no password, refused.
+    VncPassword,
+}
+
+/// A replaced profile that keeps something of what is saved here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptProfile {
+    /// The identifier it is written under.
+    pub id: ProfileId,
+    /// Its name, as written.
+    pub name: String,
+    /// What it keeps.
+    pub settings: Vec<KeptSetting>,
+}
+
+/// The profiles of a file about to be written, of the protocols that hold a setting a replace
+/// may keep.
+pub struct Incoming<'a> {
+    /// SSH and SFTP profiles.
+    pub ssh: &'a mut [SshProfile],
+    /// RDP profiles.
+    pub rdp: &'a mut [RdpProfile],
+    /// Telnet profiles.
+    pub telnet: &'a mut [TelnetProfile],
+    /// VNC profiles.
+    pub vnc: &'a mut [VncProfile],
+    /// Local shells and programs.
+    pub local: &'a mut [LocalProfile],
+}
+
+/// Keeps, on each profile of `incoming` about to replace the profile of the same protocol
+/// saved in `store` under one of the `replaced` identifiers, the session logging saved as off
+/// and the security checks that are stricter there. Returns what was kept, per profile.
+#[must_use]
+pub fn keep_stricter(
+    store: &ProfileStore,
+    replaced: &[&ProfileId],
+    incoming: Incoming<'_>,
+    defaults: &RdpDefaults,
+) -> Vec<KeptProfile> {
+    let mut kept = Vec::new();
+    let mut note = |id: &ProfileId, name: &str, settings: Vec<KeptSetting>| {
+        if !settings.is_empty() {
+            kept.push(KeptProfile {
+                id: id.clone(),
+                name: name.to_owned(),
+                settings,
+            });
+        }
+    };
+    for after in incoming.ssh {
+        let saved = store.ssh_profiles().iter().find(|p| p.id == after.id);
+        if let Some(before) = saved.filter(|_| replaced.contains(&&after.id))
+            && keep_logging_off(before.session_logging, &mut after.session_logging)
+            // An SFTP session has no transcript: nothing to say of it.
+            && !after.sftp
+        {
+            note(&after.id, &after.name, vec![KeptSetting::SessionLogging]);
+        }
+    }
+    for after in incoming.telnet {
+        let saved = store.telnet_profiles().iter().find(|p| p.id == after.id);
+        if let Some(before) = saved.filter(|_| replaced.contains(&&after.id))
+            && keep_logging_off(before.session_logging, &mut after.session_logging)
+        {
+            note(&after.id, &after.name, vec![KeptSetting::SessionLogging]);
+        }
+    }
+    for after in incoming.local {
+        let saved = store.local_profiles().iter().find(|p| p.id == after.id);
+        if let Some(before) = saved.filter(|_| replaced.contains(&&after.id))
+            && keep_logging_off(before.session_logging, &mut after.session_logging)
+        {
+            note(&after.id, &after.name, vec![KeptSetting::SessionLogging]);
+        }
+    }
+    for after in incoming.rdp {
+        let saved = store.rdp_profiles().iter().find(|p| p.id == after.id);
+        if let Some(before) = saved.filter(|_| replaced.contains(&&after.id)) {
+            let settings = keep_rdp_checks(before, after, defaults);
+            note(&after.id, &after.name, settings);
+        }
+    }
+    for after in incoming.vnc {
+        let saved = store.vnc_profiles().iter().find(|p| p.id == after.id);
+        if let Some(before) = saved.filter(|_| replaced.contains(&&after.id)) {
+            let settings = keep_vnc_checks(before, after);
+            note(&after.id, &after.name, settings);
+        }
+    }
+    kept
+}
+
+/// Leaves session logging off on `after` when `before` has it off and `after` does not say
+/// so, saying whether it did.
+fn keep_logging_off(before: Option<bool>, after: &mut Option<bool>) -> bool {
+    let keep = before == Some(false) && *after != Some(false);
+    if keep {
+        *after = Some(false);
+    }
+    keep
+}
+
+/// Keeps on `after` the NLA and the strict server authentication of `before` where it is the
+/// stricter, each compared as a session would have it. A profile that follows the defaults
+/// ignores its own values: one that must keep a value takes them as its own and follows them
+/// no longer.
+fn keep_rdp_checks(
+    before: &RdpProfile,
+    after: &mut RdpProfile,
+    defaults: &RdpDefaults,
+) -> Vec<KeptSetting> {
+    let before = before.clone().effective(defaults);
+    let now = after.clone().effective(defaults);
+    let nla = now.allow_tls_only && !before.allow_tls_only;
+    let strict =
+        before.extras.strict_server_authentication && !now.extras.strict_server_authentication;
+    let mut kept = Vec::new();
+    // A defence: no importer produces a profile that follows the defaults today.
+    if (nla || strict) && after.follow_defaults {
+        *after = now;
+        after.follow_defaults = false;
+    }
+    if nla {
+        after.allow_tls_only = false;
+        kept.push(KeptSetting::Nla);
+    }
+    if strict {
+        after.extras.strict_server_authentication = true;
+        kept.push(KeptSetting::StrictServerAuthentication);
+    }
+    kept
+}
+
+/// Keeps on `after` the checks of `before` that are stricter: encryption required, and a
+/// server asking no password refused.
+fn keep_vnc_checks(before: &VncProfile, after: &mut VncProfile) -> Vec<KeptSetting> {
+    let mut kept = Vec::new();
+    if before.require_tls && !after.require_tls {
+        after.require_tls = true;
+        kept.push(KeptSetting::VncEncryption);
+    }
+    if !before.allow_no_password && after.allow_no_password {
+        after.allow_no_password = false;
+        kept.push(KeptSetting::VncPassword);
+    }
+    kept
+}
+
 /// Clears `path` when it names a network share or a device, saying so in `cleared`.
 fn clear_path<T: AsRef<std::ffi::OsStr>>(
     path: &mut Option<T>,
@@ -360,5 +521,54 @@ mod tests {
         ] {
             assert!(!is_network_or_device_path(path), "{path}");
         }
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::{KeptSetting, keep_rdp_checks};
+    use crate::profile::{ProfileId, RdpDefaults, RdpProfile};
+
+    fn desk() -> RdpProfile {
+        let report = crate::import::csharp::import(
+            r#"[{"id":"r","displayName":"desk","remoteServer":"r.lab","connectionType":"RDP",
+                 "rdpUseGlobalDefaults":false,"rdpNla":true}]"#,
+            None,
+        )
+        .expect("profile");
+        let desk = report.rdp.into_iter().next().expect("rdp");
+        assert_eq!(desk.id, ProfileId::new("r"));
+        desk
+    }
+
+    #[test]
+    fn a_kept_check_is_used_by_a_profile_that_followed_looser_defaults() {
+        let defaults = RdpDefaults {
+            nla: false,
+            redirect_drives: true,
+            ..RdpDefaults::default()
+        };
+        let saved = desk();
+        let mut incoming = desk();
+        incoming.follow_defaults = true;
+        assert_eq!(
+            keep_rdp_checks(&saved, &mut incoming, &defaults),
+            [KeptSetting::Nla]
+        );
+        let used = incoming.effective(&defaults);
+        assert!(!used.allow_tls_only, "NLA is the value used");
+        assert!(used.redirect_drives, "the rest as the defaults gave it");
+    }
+
+    #[test]
+    fn a_profile_with_nothing_to_keep_goes_on_following_the_defaults() {
+        let saved = desk();
+        let mut incoming = desk();
+        incoming.follow_defaults = true;
+        assert_eq!(
+            keep_rdp_checks(&saved, &mut incoming, &RdpDefaults::default()),
+            []
+        );
+        assert!(incoming.follow_defaults);
     }
 }

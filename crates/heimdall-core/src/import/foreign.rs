@@ -139,6 +139,13 @@ pub enum FileWarning {
         /// The session's name.
         profile: String,
     },
+    /// A replaced profile keeps settings as saved here, stricter than the file's.
+    KeptAsSaved {
+        /// The profile's name.
+        profile: String,
+        /// What it keeps.
+        settings: Vec<crate::import::trust::KeptSetting>,
+    },
     /// An `mRemoteNG` file holds more folders than are kept: only the first `limit`, in the
     /// file's order, are created; the sessions are all imported.
     TooManyFolders {

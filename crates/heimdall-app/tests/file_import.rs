@@ -116,6 +116,7 @@ fn a_mobaxterm_file_is_asked_about_then_merged_under_ids_built_from_its_folders_
             gateways: heimdall_core::import::gateways::Reconciliation::default(),
             actions: None,
             unlimited: 0,
+            recording: Box::default(),
         }))
     );
     let web = &app.profiles()[0];

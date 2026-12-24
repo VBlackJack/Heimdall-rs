@@ -397,3 +397,58 @@ fn the_automatic_import_keeps_session_transcripts_on_windows_only() {
         assert_session_logging_listed(summary_warnings(&app));
     }
 }
+
+#[test]
+fn the_automatic_import_names_the_profiles_recorded_by_their_own_setting() {
+    let dir = tempfile::tempdir().expect("dir");
+    let legacy = dir.path().join("legacy");
+    std::fs::create_dir(&legacy).expect("legacy");
+    std::fs::write(legacy.join("servers.json"), RECORDED).expect("servers");
+    let mut config = config(dir.path());
+    config.legacy_dir = Some(legacy);
+    let mut app = App::new(config);
+    app.update(Message::ImportLegacy);
+    let Some(Dialog::ImportDone(summary)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    let recording: &[&str] = if cfg!(windows) {
+        &["shell", "switch", "prompt"]
+    } else {
+        &[]
+    };
+    assert_eq!(&*summary.recording, recording);
+    if cfg!(windows) {
+        assert!(summary.warnings.is_empty(), "{:?}", summary.warnings);
+    }
+}
+
+#[test]
+fn a_shell_outside_a_tab_is_not_named_as_recorded() {
+    let dir = tempfile::tempdir().expect("dir");
+    let legacy = dir.path().join("legacy");
+    std::fs::create_dir(&legacy).expect("legacy");
+    std::fs::write(
+        legacy.join("servers.json"),
+        r#"[
+          {"id":"p1","displayName":"putty","remoteServer":"p.lab","connectionType":"SSH",
+           "sshMode":"External","sessionLoggingOverride":true},
+          {"id":"f1","displayName":"files","remoteServer":"f.lab","connectionType":"SFTP",
+           "sessionLoggingOverride":true},
+          {"id":"a1","displayName":"admin","connectionType":"LOCAL","localShellExecutable":"pwsh",
+           "localShellElevated":true,"sessionLoggingOverride":true},
+          {"id":"s1","displayName":"tab","remoteServer":"s.lab","connectionType":"SSH",
+           "sessionLoggingOverride":true}
+        ]"#,
+    )
+    .expect("servers");
+    let mut config = config(dir.path());
+    config.legacy_dir = Some(legacy);
+    let mut app = App::new(config);
+    app.update(Message::ImportLegacy);
+    assert!(app.local_profiles()[0].command.run_as_administrator);
+    let Some(Dialog::ImportDone(summary)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    let recording: &[&str] = if cfg!(windows) { &["tab"] } else { &[] };
+    assert_eq!(&*summary.recording, recording);
+}

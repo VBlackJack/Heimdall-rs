@@ -338,3 +338,214 @@ fn a_deleted_profile_file_with_a_last_good_copy_is_never_taken_for_an_empty_one(
     used.offer_legacy_migration();
     assert_eq!(used.dialog, None);
 }
+
+/// Every setting an import asks about, turned on, then two plain ones.
+const SENSITIVE: &str = r#"{
+  "DefaultTheme": "Tarn",
+  "PreventSleepDuringSession": true,
+  "SessionLoggingEnabled": true,
+  "RdpDefaultRedirectDrives": true,
+  "RdpDefaultRedirectPrinters": true,
+  "RdpDefaultRedirectComPorts": true,
+  "RdpDefaultRedirectSmartCards": true,
+  "RdpDefaultRedirectWebcam": true,
+  "RdpDefaultRedirectUsb": true,
+  "RdpDefaultAudioCapture": true,
+  "RdpDefaultNla": false
+}"#;
+
+/// The keys of the settings [`SENSITIVE`] would weaken.
+const LEFT_OFF: [&str; 9] = [
+    "session_log.enabled",
+    "rdp.microphone",
+    "rdp.nla",
+    "rdp.redirect_com_ports",
+    "rdp.redirect_drives",
+    "rdp.redirect_printers",
+    "rdp.redirect_smart_cards",
+    "rdp.redirect_usb",
+    "rdp.redirect_webcam",
+];
+
+/// The migration of the installation of `dir` holding these files, accepted.
+fn accept(dir: &Path, settings: &str, servers: &str) -> App {
+    installed(dir, settings, servers);
+    let mut app = app(dir);
+    app.update(found(dir));
+    app.update(Message::ConfirmDialog);
+    app
+}
+
+fn migration(app: &App) -> &heimdall_app::LegacyMigrationDone {
+    match &app.dialog {
+        Some(Dialog::LegacyMigrationDone(done)) => done,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The keys left to review, sorted.
+fn left_off(app: &App) -> Vec<String> {
+    let mut keys: Vec<String> = migration(app)
+        .review
+        .iter()
+        .flat_map(|review| &review.changes)
+        .map(|change| change.key.clone())
+        .collect();
+    keys.sort();
+    keys
+}
+
+fn sorted(keys: &[&str]) -> Vec<String> {
+    let mut keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+    keys.sort();
+    keys
+}
+
+/// Whether every sensitive setting of [`SENSITIVE`] is off in `settings`.
+fn all_off(settings: &Settings) -> bool {
+    let rdp = &settings.rdp_defaults;
+    !settings.session_logging
+        && !rdp.redirect_drives
+        && !rdp.redirect_printers
+        && !rdp.redirect_com_ports
+        && !rdp.redirect_smart_cards
+        && !rdp.redirect_webcam
+        && !rdp.redirect_usb
+        && !rdp.microphone
+        && rdp.nla
+}
+
+#[test]
+fn a_migration_turns_no_sensitive_setting_on_and_names_each_one() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = accept(dir.path(), SENSITIVE, "[]");
+    assert_eq!(left_off(&app), sorted(&LEFT_OFF));
+    assert!(all_off(app.settings()), "in use");
+    let kept = saved(dir.path());
+    assert!(all_off(&kept), "saved");
+    assert_eq!(kept.theme, AppTheme::Tarn, "a plain setting is taken");
+    assert!(kept.prevent_sleep);
+    // The result closed without the review: they stay off, nothing is left to ask.
+    app.update(Message::ConfirmDialog);
+    app.update(Message::ReviewCsharpPreferences);
+    assert_eq!(app.dialog, None);
+    assert!(all_off(&saved(dir.path())));
+}
+
+#[test]
+fn the_settings_left_off_are_applied_and_saved_once_the_review_is_confirmed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = accept(dir.path(), SENSITIVE, "[]");
+    app.update(Message::ReviewCsharpPreferences);
+    let Some(Dialog::ConfirmSettingsImport(review)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!(review.changes.len(), LEFT_OFF.len());
+    assert!(all_off(app.settings()), "not before the confirmation");
+    app.update(Message::ConfirmDialog);
+    let taken = saved(dir.path());
+    let rdp = &taken.rdp_defaults;
+    assert!(taken.session_logging && !rdp.nla && rdp.microphone);
+    assert!(rdp.redirect_drives && rdp.redirect_printers && rdp.redirect_com_ports);
+    assert!(rdp.redirect_smart_cards && rdp.redirect_webcam && rdp.redirect_usb);
+    assert_eq!(taken.theme, AppTheme::Tarn, "what was taken at once stays");
+}
+
+#[test]
+fn a_review_dismissed_leaves_the_settings_off() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = accept(dir.path(), SENSITIVE, "[]");
+    app.update(Message::ReviewCsharpPreferences);
+    app.update(Message::DismissDialog);
+    assert_eq!(app.dialog, None);
+    assert!(all_off(app.settings()));
+    assert!(all_off(&saved(dir.path())));
+}
+
+#[test]
+fn a_stricter_setting_is_applied_and_one_changed_here_is_kept() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut here = Settings::default();
+    // Changed here: redirection of the clipboard off, and the theme.
+    here.rdp_defaults.redirect_clipboard = false;
+    here.theme = AppTheme::Vesper;
+    here.save(&dir.path().join(SETTINGS_FILE_NAME))
+        .expect("saved");
+    let app = accept(
+        dir.path(),
+        r#"{"DefaultTheme": "Tarn", "RdpDefaultRedirectClipboard": true,
+            "RequireCredentialGuard": true}"#,
+        "[]",
+    );
+    assert_eq!(left_off(&app), Vec::<String>::new(), "nothing to review");
+    assert_eq!(migration(&app).review, None);
+    let kept = saved(dir.path());
+    assert!(
+        !kept.rdp_defaults.redirect_clipboard,
+        "kept as changed here"
+    );
+    assert_eq!(kept.theme, AppTheme::Vesper, "kept as changed here");
+    assert!(kept.require_credential_guard, "stricter: applied");
+}
+
+#[test]
+fn the_result_names_the_profiles_that_share_devices_or_lack_nla() {
+    let dir = tempfile::tempdir().expect("dir");
+    let app = accept(
+        dir.path(),
+        "{}",
+        r#"[
+          {"Id":"a","DisplayName":"drives","RemoteServer":"a.lab","ConnectionType":"RDP",
+           "RdpUseGlobalDefaults":false,"RdpRedirectDrives":true},
+          {"Id":"b","DisplayName":"usb","RemoteServer":"b.lab","ConnectionType":"RDP",
+           "RdpUseGlobalDefaults":false,"RdpRedirectUsb":true},
+          {"Id":"c","DisplayName":"webcam","RemoteServer":"c.lab","ConnectionType":"RDP",
+           "RdpUseGlobalDefaults":false,"RdpRedirectWebcam":true},
+          {"Id":"d","DisplayName":"serial","RemoteServer":"d.lab","ConnectionType":"RDP",
+           "RdpUseGlobalDefaults":false,"RdpRedirectComPorts":true},
+          {"Id":"e","DisplayName":"no-nla","RemoteServer":"e.lab","ConnectionType":"RDP",
+           "RdpUseGlobalDefaults":false,"RdpNla":false},
+          {"Id":"f","DisplayName":"plain","RemoteServer":"f.lab","ConnectionType":"RDP"}
+        ]"#,
+    );
+    let done = migration(&app);
+    let exposed: &[&str] = if cfg!(windows) {
+        &["drives", "usb", "webcam", "serial", "no-nla"]
+    } else {
+        // A copy made elsewhere comes in with its redirections off.
+        &["no-nla"]
+    };
+    assert_eq!(done.exposed, exposed);
+}
+
+#[test]
+fn a_review_that_cannot_be_saved_puts_the_settings_back_and_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = accept(dir.path(), SENSITIVE, "[]");
+    // A folder where the file goes: nothing can be written there.
+    let file = dir.path().join(SETTINGS_FILE_NAME);
+    fs::remove_file(&file).expect("removed");
+    fs::create_dir(&file).expect("in the way");
+    app.update(Message::ReviewCsharpPreferences);
+    app.update(Message::ConfirmDialog);
+    assert!(
+        matches!(app.dialog, Some(Dialog::StoreError { .. })),
+        "{:?}",
+        app.dialog
+    );
+    assert!(all_off(app.settings()), "put back");
+    assert_eq!(app.settings().theme, AppTheme::Tarn);
+}
+
+#[test]
+fn the_result_names_the_settings_kept_as_changed_here() {
+    let dir = tempfile::tempdir().expect("dir");
+    let here = Settings {
+        theme: AppTheme::Vesper,
+        ..Settings::default()
+    };
+    here.save(&dir.path().join(SETTINGS_FILE_NAME))
+        .expect("saved");
+    let app = accept(dir.path(), r#"{"DefaultTheme": "Tarn"}"#, "[]");
+    assert_eq!(migration(&app).kept, ["general.theme"]);
+}

@@ -3214,6 +3214,33 @@ impl Settings {
         Some(Self::from_file(file))
     }
 
+    /// What `laid`, these settings with those of another installation laid over them, would
+    /// change, in two parts: first what is taken at once, then what weakens a security check
+    /// or runs something here, taken only once reviewed. A setting changed here already, one
+    /// that is not at its default, is in neither: the value here is kept, as
+    /// [`Self::csharp_import`] keeps it, and its key is returned last.
+    #[must_use]
+    pub fn migration_import(&self, laid: Self) -> (SettingsImport, SettingsImport, Vec<String>) {
+        let changed_here: Vec<String> = changes(&Self::default().reviewable(), &self.reviewable())
+            .into_iter()
+            .map(|change| change.key)
+            .collect();
+        let (kept, offered): (Vec<SettingChange>, Vec<SettingChange>) =
+            changes(&self.reviewable(), &laid.reviewable())
+                .into_iter()
+                .partition(|change| changed_here.contains(&change.key));
+        let (review, plain): (Vec<SettingChange>, Vec<SettingChange>) = offered
+            .into_iter()
+            .partition(|change| change.sensitivity.is_some());
+        let part = |settings, changes| SettingsImport {
+            settings,
+            changes,
+            ignored: Vec::new(),
+        };
+        let kept = kept.into_iter().map(|change| change.key).collect();
+        (part(laid.clone(), plain), part(laid, review), kept)
+    }
+
     /// The preferences of the C# Heimdall `read` as an import shows them before they are
     /// taken: what they change here, each with why it is shown first, and the C#
     /// preferences left out, by their C# name.
