@@ -57,7 +57,7 @@ A copy of the crate, patched, is built into the binaries in place of the publish
 ## iced_widget 0.14.2, text editor, modified
 
 The integrated editor's text widget,
-[`crates/heimdall-ui/src/code_editor.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122401/crates/heimdall-ui/src/code_editor.rs), is
+[`crates/heimdall-ui/src/code_editor.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122501/crates/heimdall-ui/src/code_editor.rs), is
 derived from iced's text editor (`src/text_editor.rs` of iced_widget 0.14.2), with a
 line-number gutter and horizontal scrolling added.
 
@@ -89,8 +89,8 @@ Built into the binaries, unmodified.
 ## Dracula Theme palette
 
 The colours of the window's Dracula theme and of the terminals' Dracula colour scheme,
-reproduced in [`crates/heimdall-ui/src/themes.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122401/crates/heimdall-ui/src/themes.rs) and
-[`crates/heimdall-term/src/palette.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122401/crates/heimdall-term/src/palette.rs). The Drakul
+reproduced in [`crates/heimdall-ui/src/themes.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122501/crates/heimdall-ui/src/themes.rs) and
+[`crates/heimdall-term/src/palette.rs`](https://github.com/VBlackJack/Heimdall-rs/blob/v2026.122501/crates/heimdall-term/src/palette.rs). The Drakul
 theme is derived from it, its comment colour lifted to be readable.
 
 Source: [Dracula Theme](https://github.com/dracula/dracula-theme), licensed under the MIT
