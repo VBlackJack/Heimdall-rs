@@ -22,8 +22,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use heimdall_app::{
-    Dialog, Message as AppMessage, RDP_EXTENSION, RdpMessage, RdpNames, RdpPreview, RdpRow,
-    text_codec,
+    Dialog, Message as AppMessage, MovedProfile, RDP_EXTENSION, RdpMessage, RdpNames, RdpPreview,
+    RdpRow, SavedPasswordFate, text_codec,
 };
 use heimdall_core::import::rdp_file::{Conflict, MAX_FILE_BYTES, Refusal};
 use heimdall_core::import::trust::KeptSetting;
@@ -268,7 +268,8 @@ fn file_row(index: usize, row: &RdpRow) -> Element<'_, Message> {
 }
 
 /// What the C# status column says of a file.
-fn status(row: &RdpRow) -> String {
+#[must_use]
+pub fn status(row: &RdpRow) -> String {
     let mut said = Vec::new();
     match &row.patch {
         Err(Refusal::InvalidAddress) => said.push(fl!("ui-rdp-status-invalid-address")),
@@ -297,6 +298,16 @@ fn status(row: &RdpRow) -> String {
     if row.unknown > 0 {
         said.push(fl!("ui-rdp-status-unknown", count = row.unknown));
     }
+    if let Some(moved) = &row.moved {
+        said.push(fl!(
+            "ui-rdp-status-moved",
+            from = moved.from.as_str(),
+            to = moved.to.as_str()
+        ));
+    }
+    if row.saved_password == SavedPasswordFate::Cleared {
+        said.push(fl!("ui-rdp-status-clears-password"));
+    }
     // Last: a whole sentence, with its full stop.
     if let Some((profile, settings)) = &row.kept {
         said.push(kept_line(profile, settings));
@@ -311,6 +322,30 @@ fn kept_line(profile: &str, settings: &[KeptSetting]) -> String {
         profile = profile,
         settings = crate::texts::kept_settings(settings)
     )
+}
+
+/// The lines of a replaced profile that now points elsewhere: its address, then its password.
+fn moved_lines(moved: &MovedProfile) -> Vec<String> {
+    let profile = moved.name.as_str();
+    let mut lines = Vec::new();
+    if let Some(address) = &moved.address {
+        lines.push(fl!(
+            "ui-rdp-done-moved",
+            profile = profile,
+            from = address.from.as_str(),
+            to = address.to.as_str()
+        ));
+    }
+    match moved.password {
+        SavedPasswordFate::Untouched => {}
+        SavedPasswordFate::Cleared => {
+            lines.push(fl!("ui-rdp-done-password-cleared", profile = profile));
+        }
+        SavedPasswordFate::NotCleared => {
+            lines.push(fl!("ui-rdp-done-password-not-cleared", profile = profile));
+        }
+    }
+    lines
 }
 
 /// What the import said when it ended, or that it found nothing: the lines under the title.
@@ -339,6 +374,7 @@ pub fn report_lines(dialog: &Dialog) -> Option<Vec<String>> {
                     .iter()
                     .map(|(name, settings)| kept_line(name, settings)),
             );
+            lines.extend(done.moved.iter().flat_map(moved_lines));
             Some(lines)
         }
         Dialog::RdpNothing { unreadable } => {

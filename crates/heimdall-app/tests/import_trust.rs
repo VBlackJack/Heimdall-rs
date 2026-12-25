@@ -331,7 +331,8 @@ fn a_replaced_profile_that_followed_strict_defaults_keeps_them_under_a_file_sile
     app.update(Message::Rdp(RdpMessage::Conflict(0, Conflict::Replace)));
     assert_eq!(
         previewed(&app),
-        [(Some(("desk".to_owned(), BOTH_CHECKS.to_vec())), false)]
+        [(None, false)],
+        "the file threatens neither check"
     );
     let kept = replace_all(&mut app);
 
@@ -339,7 +340,30 @@ fn a_replaced_profile_that_followed_strict_defaults_keeps_them_under_a_file_sile
     assert!(!desk.follow_defaults, "the file gives settings of its own");
     assert!(!desk.redirect_clipboard);
     assert!(!desk.allow_tls_only && desk.extras.strict_server_authentication);
-    assert_eq!(kept, [("desk".to_owned(), BOTH_CHECKS.to_vec())]);
+    assert_eq!(kept, []);
+}
+
+#[test]
+fn a_replaced_profile_that_followed_strict_defaults_keeps_them_under_a_looser_file_and_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with_desk(dir.path(), |desk| {
+        desk.follow_defaults = true;
+        // Its own values, not in use while it follows the defaults.
+        desk.allow_tls_only = true;
+        desk.extras.strict_server_authentication = false;
+    });
+    let mut defaults = app.settings().rdp_defaults;
+    defaults.strict_server_authentication = true;
+    app.update(Message::Settings(SettingsMessage::RdpDefaults(defaults)));
+    read_rdp(&mut app, &[("a/desk.rdp", LOOSE_FILE)]);
+    app.update(Message::Rdp(RdpMessage::Conflict(0, Conflict::Replace)));
+    let expected = ("desk".to_owned(), BOTH_CHECKS.to_vec());
+    assert_eq!(previewed(&app), [(Some(expected.clone()), false)]);
+    assert_eq!(replace_all(&mut app), [expected]);
+
+    let desk = &app.rdp_profiles()[0];
+    assert!(!desk.follow_defaults, "the file gives settings of its own");
+    assert!(!desk.allow_tls_only && desk.extras.strict_server_authentication);
 }
 
 #[test]
