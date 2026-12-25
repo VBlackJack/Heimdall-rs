@@ -11,6 +11,11 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Added
+
+- Vault: while it is open, each saved secret stays sealed in memory under a random key of
+  the run, opened only when it is used or the vault saved; the file format is unchanged.
+
 ## [2026.122501] - 2026-12-25
 
 Unsigned pre-release, for testing only.

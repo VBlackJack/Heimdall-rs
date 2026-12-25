@@ -15990,6 +15990,7 @@ fn vault_problem(problem: &VaultProblem) -> String {
         ),
         VaultProblem::NoSystemStore => fl!("ui-vault-problem-no-system-store"),
         VaultProblem::AlreadyExists => fl!("ui-vault-problem-exists"),
+        VaultProblem::SecretDamaged => fl!("ui-vault-problem-secret-damaged"),
         VaultProblem::HelloLocked => fl!("ui-vault-problem-hello-locked"),
         VaultProblem::HelloNotFound => fl!("ui-vault-problem-hello-not-found"),
         VaultProblem::HelloFailed => fl!("ui-vault-problem-hello-failed"),

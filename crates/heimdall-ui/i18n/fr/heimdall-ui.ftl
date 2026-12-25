@@ -373,6 +373,7 @@ ui-vault-problem-unreadable = Mot de passe maître incorrect ou coffre corrompu.
 ui-vault-problem-mismatch = Les mots de passe ne correspondent pas.
 ui-vault-problem-no-system-store = Ce système n'a pas de magasin d'identifiants pour reprendre les mots de passe : le mot de passe maître reste en place.
 ui-vault-problem-exists = Un coffre existe déjà.
+ui-vault-problem-secret-damaged = Un secret enregistré ne peut plus être lu en mémoire. Verrouillez puis déverrouillez le coffre, et réessayez.
 ui-vault-hello-unlock-button = Déverrouiller avec Windows Hello
 ui-vault-hello-unlock-busy = Attente de Windows Hello
 ui-vault-problem-hello-locked = Windows Hello est temporairement verrouillé. Utilisez votre mot de passe maître.

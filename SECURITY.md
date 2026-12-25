@@ -56,6 +56,6 @@ Known limitations:
 
 - The published files are not signed (#454): Windows SmartScreen warns about them, and `SHA256SUMS.txt` only shows that a download is the file published on the release page, not who built it.
 - Signing in with an RSA key read from a key file uses a version of the `rsa` library affected by RUSTSEC-2023-0071 (a timing weakness); the fixed version is not in this build. Prefer an Ed25519 key.
-- The vault holds the decrypted secrets in memory while it is unlocked (#536).
+- While the vault is unlocked, each saved secret stays sealed in memory under a random key of the run (#536), except the key of the recovered edits, kept in clear from its first use until the lock. This does not help against a dump of the whole process memory, which holds that key and the vault's own; every secret is in clear for a moment when the vault is opened and at each save; and a secret in use can stay in memory after the lock.
 - No certificate revocation check, neither OCSP nor CRL (#447).
 - The share folder serves 16 connections at once; a newcomer takes the slot of the one that has waited longest for its request, and is closed when all are being answered. Its token is also accepted as a `token` query parameter, so it can land in a browser's history or a proxy's log, and outside the loopback address the traffic is plain HTTP.
