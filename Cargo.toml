@@ -15,7 +15,7 @@ exclude = ["vendor/ironrdp-connector", "vendor/ironrdp-rdpdr", "vendor/ironrdp-s
 # compares the tag a release build is compiled with (`HEIMDALL_RELEASE`, its tag or this
 # version) with the latest release; a development build shows this version and never looks.
 # See crates/heimdall-app/src/update_check.rs.
-version = "2026.122401.0"
+version = "2026.122501.0"
 edition = "2024"
 rust-version = "1.98"
 license = "Apache-2.0"
