@@ -25,12 +25,12 @@ use std::path::{Path, PathBuf};
 
 use heimdall_app::{
     App, AppConfig, Dialog, ImportFile, Message, ProfileImportMessage, RdpMessage, RdpNames,
-    SessionsMessage, SystemCredentials,
+    SessionsMessage, SettingsMessage, SystemCredentials,
 };
 use heimdall_core::import::foreign::FileWarning;
 use heimdall_core::import::rdp_file::{self, Conflict, Patch};
-use heimdall_core::import::trust::{PathField, TrustSwitch};
-use heimdall_core::profile::ProfileId;
+use heimdall_core::import::trust::{KeptSetting, PathField, TrustSwitch};
+use heimdall_core::profile::{ProfileId, RdpProfile};
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
 
@@ -244,6 +244,193 @@ fn replacing_a_profile_with_an_rdp_file_keeps_the_switch_the_user_had_on() {
     let desk = &app.rdp_profiles()[0];
     assert!(desk.redirect_drives, "the user's own switch stays");
     assert!(!desk.extras.redirect_usb, "what the file turns on goes");
+}
+
+/// A file that turns both checks off.
+const LOOSE_FILE: &str =
+    "full address:s:new.lab\nenablecredsspsupport:i:0\nauthentication level:i:0\n";
+
+/// Both checks, in the order they are listed.
+const BOTH_CHECKS: [KeptSetting; 2] = [KeptSetting::Nla, KeptSetting::StrictServerAuthentication];
+
+/// The app on a store holding one RDP profile named "desk", as `change` makes it.
+fn app_with_desk(dir: &Path, change: impl FnOnce(&mut RdpProfile)) -> App {
+    let mut saved =
+        heimdall_core::store::ProfileStore::open(dir.join("profiles.toml")).expect("store");
+    let mut desk = Patch::of(&rdp_file::parse("full address:s:h.lab\n"))
+        .expect("patch")
+        .new_profile(ProfileId::new("desk-id"), "desk".to_owned());
+    desk.follow_defaults = false;
+    change(&mut desk);
+    saved.merge_rdp([desk]);
+    saved.save().expect("save");
+    App::new(config(dir))
+}
+
+/// The profile a file would write onto with what it leaves as saved here, and whether the file
+/// turns NLA off.
+type Previewed = (Option<(String, Vec<KeptSetting>)>, bool);
+
+/// What the preview says of each file.
+fn previewed(app: &App) -> Vec<Previewed> {
+    let Some(Dialog::RdpPreview(preview)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    preview
+        .rows
+        .iter()
+        .map(|row| (row.kept.clone(), row.turns_nla_off()))
+        .collect()
+}
+
+/// Replaces with every file of the preview, returning what the summary says was kept.
+fn replace_all(app: &mut App) -> Vec<(String, Vec<KeptSetting>)> {
+    app.update(Message::Rdp(RdpMessage::ConflictAll(Conflict::Replace)));
+    app.update(Message::ConfirmDialog);
+    match &app.dialog {
+        Some(Dialog::RdpDone(done)) => done.kept.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn replacing_with_a_looser_rdp_file_keeps_the_checks_saved_here_and_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with_desk(dir.path(), |desk| {
+        desk.extras.strict_server_authentication = true;
+    });
+    read_rdp(&mut app, &[("a/desk.rdp", LOOSE_FILE)]);
+    let kept = replace_all(&mut app);
+
+    let desk = &app.rdp_profiles()[0];
+    assert_eq!(desk.host, "new.lab", "the file is written");
+    assert!(!desk.allow_tls_only, "NLA stays required");
+    assert!(desk.extras.strict_server_authentication);
+    assert_eq!(kept, [("desk".to_owned(), BOTH_CHECKS.to_vec())]);
+}
+
+#[test]
+fn a_replaced_profile_that_followed_strict_defaults_keeps_them_under_a_file_silent_on_both() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with_desk(dir.path(), |desk| {
+        desk.follow_defaults = true;
+        // Its own values, unused until the file stops it following the defaults.
+        desk.allow_tls_only = true;
+        desk.extras.strict_server_authentication = false;
+    });
+    let mut defaults = app.settings().rdp_defaults;
+    defaults.strict_server_authentication = true;
+    app.update(Message::Settings(SettingsMessage::RdpDefaults(defaults)));
+    read_rdp(
+        &mut app,
+        &[(
+            "a/desk.rdp",
+            "full address:s:new.lab\nredirectclipboard:i:0\n",
+        )],
+    );
+    app.update(Message::Rdp(RdpMessage::Conflict(0, Conflict::Replace)));
+    assert_eq!(
+        previewed(&app),
+        [(Some(("desk".to_owned(), BOTH_CHECKS.to_vec())), false)]
+    );
+    let kept = replace_all(&mut app);
+
+    let desk = &app.rdp_profiles()[0];
+    assert!(!desk.follow_defaults, "the file gives settings of its own");
+    assert!(!desk.redirect_clipboard);
+    assert!(!desk.allow_tls_only && desk.extras.strict_server_authentication);
+    assert_eq!(kept, [("desk".to_owned(), BOTH_CHECKS.to_vec())]);
+}
+
+#[test]
+fn a_replaced_profile_takes_from_an_rdp_file_the_checks_it_did_not_have() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with_desk(dir.path(), |desk| desk.allow_tls_only = true);
+    read_rdp(
+        &mut app,
+        &[(
+            "a/desk.rdp",
+            "full address:s:new.lab\nenablecredsspsupport:i:1\nauthentication level:i:1\n",
+        )],
+    );
+    assert!(replace_all(&mut app).is_empty());
+    let desk = &app.rdp_profiles()[0];
+    assert!(!desk.allow_tls_only && desk.extras.strict_server_authentication);
+
+    // As loose as the file: nothing to keep.
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with_desk(dir.path(), |desk| desk.allow_tls_only = true);
+    read_rdp(&mut app, &[("a/desk.rdp", LOOSE_FILE)]);
+    assert!(replace_all(&mut app).is_empty());
+    let desk = &app.rdp_profiles()[0];
+    assert!(desk.allow_tls_only && !desk.extras.strict_server_authentication);
+}
+
+#[test]
+fn two_rdp_files_replacing_one_profile_keep_its_checks_and_list_it_once() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with_desk(dir.path(), |desk| {
+        desk.extras.strict_server_authentication = true;
+    });
+    read_rdp(
+        &mut app,
+        &[("a/desk.rdp", LOOSE_FILE), ("b/desk.rdp", LOOSE_FILE)],
+    );
+    let kept = replace_all(&mut app);
+    assert_eq!(app.rdp_profiles().len(), 1);
+    let desk = &app.rdp_profiles()[0];
+    assert!(!desk.allow_tls_only && desk.extras.strict_server_authentication);
+    assert_eq!(kept, [("desk".to_owned(), BOTH_CHECKS.to_vec())]);
+}
+
+#[test]
+fn the_rdp_preview_names_the_rdp_profile_and_not_one_of_another_protocol() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut saved =
+        heimdall_core::store::ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
+    let report = heimdall_core::import::csharp::import(
+        r#"[{"id":"t","displayName":"DESK","remoteServer":"t.lab","connectionType":"TELNET"}]"#,
+        None,
+    )
+    .expect("telnet");
+    assert_eq!(report.telnet.len(), 1);
+    saved.merge_telnet(report.telnet);
+    saved.save().expect("save");
+    let mut app = app_with_desk(dir.path(), |desk| {
+        desk.extras.strict_server_authentication = true;
+    });
+    read_rdp(&mut app, &[("a/Desk.rdp", LOOSE_FILE)]);
+    app.update(Message::Rdp(RdpMessage::Conflict(0, Conflict::Replace)));
+    let expected = ("desk".to_owned(), BOTH_CHECKS.to_vec());
+    assert_eq!(previewed(&app), [(Some(expected.clone()), false)]);
+    assert_eq!(replace_all(&mut app), [expected]);
+}
+
+#[test]
+fn the_rdp_preview_says_what_a_replace_would_keep_and_only_then() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app_with_desk(dir.path(), |desk| {
+        desk.extras.strict_server_authentication = true;
+    });
+    read_rdp(&mut app, &[("a/desk.rdp", LOOSE_FILE)]);
+    assert_eq!(previewed(&app), [(None, true)], "renamed at first");
+
+    app.update(Message::Rdp(RdpMessage::Conflict(0, Conflict::Replace)));
+    assert_eq!(
+        previewed(&app),
+        [(Some(("desk".to_owned(), BOTH_CHECKS.to_vec())), false)],
+        "NLA kept is not said to be turned off"
+    );
+
+    app.update(Message::Rdp(RdpMessage::Conflict(0, Conflict::AutoRename)));
+    assert_eq!(previewed(&app), [(None, true)]);
+    app.update(Message::ConfirmDialog);
+    let renamed = app
+        .rdp_profiles()
+        .iter()
+        .find(|profile| profile.name != "desk")
+        .expect("renamed");
+    assert!(renamed.allow_tls_only, "a new profile takes the file's");
 }
 
 #[test]

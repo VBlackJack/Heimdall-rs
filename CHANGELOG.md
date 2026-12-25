@@ -11,6 +11,12 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Fixed
+
+- Import of an `.rdp` file, **Replace**: NLA and strict server authentication stay as saved when
+  the file is less strict, also for a session that followed stricter default settings. The
+  summary lists them, and the preview shows them before the import.
+
 ## [2026.122401] - 2026-12-24
 
 Unsigned pre-release, for testing only.

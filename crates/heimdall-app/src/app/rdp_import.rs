@@ -22,9 +22,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use heimdall_core::import::rdp_file::{self, Conflict, Patch, Refusal};
-use heimdall_core::import::trust::{self, TrustSwitch};
+use heimdall_core::import::trust::{self, Incoming, KeptProfile, KeptSetting, TrustSwitch};
 use heimdall_core::metadata::ProfileOrigin;
-use heimdall_core::profile::{ProfileId, RdpProfile};
+use heimdall_core::profile::{ProfileId, RdpDefaults, RdpProfile};
+use heimdall_core::store::ProfileStore;
 
 use super::{App, Dialog, Effect};
 
@@ -62,6 +63,9 @@ pub struct RdpRow {
     pub partial: bool,
     /// The redirections the file turns on that the import turns off, for the preview.
     pub reset: Vec<TrustSwitch>,
+    /// The profile a replace writes onto, its name made safe, with the checks it leaves as saved
+    /// here, being stricter than the file's; none when it leaves none.
+    pub kept: Option<(String, Vec<KeptSetting>)>,
     /// Keys not known.
     pub unknown: usize,
 }
@@ -78,10 +82,15 @@ pub struct RdpPreview {
 }
 
 impl RdpRow {
-    /// Whether the file turns Network Level Authentication off: said in the preview, as the C#.
+    /// Whether the import turns Network Level Authentication off, as the file asks: said in the
+    /// preview, as the C#, but for a replaced profile that keeps it.
     #[must_use]
     pub fn turns_nla_off(&self) -> bool {
         self.patch.as_ref().is_ok_and(Patch::turns_nla_off)
+            && !self
+                .kept
+                .as_ref()
+                .is_some_and(|(_, settings)| settings.contains(&KeptSetting::Nla))
     }
 }
 
@@ -181,7 +190,8 @@ impl App {
     }
 
     /// What each row's file would turn off: every redirection it turns on, but for a row
-    /// that replaces a profile, only those the profile did not have, as the import does.
+    /// that replaces a profile, only those the profile did not have, as the import does. And
+    /// what such a row would leave as saved here.
     fn refresh_resets(&mut self) {
         let defaults = self.settings.rdp_defaults;
         let saved: Vec<RdpProfile> = self.store.rdp_profiles().to_vec();
@@ -199,13 +209,20 @@ impl App {
                         .find(|profile| profile.name.eq_ignore_ascii_case(&row.name))
                 })
                 .flatten();
-            row.reset = match existing {
+            (row.reset, row.kept) = match existing {
                 Some(profile) => {
                     let mut after = profile.clone();
                     patch.apply(&mut after);
-                    trust::reset_turned_on(profile, &mut after, &defaults)
+                    let reset = trust::reset_turned_on(profile, &mut after, &defaults);
+                    let kept = keep_stricter(&self.store, &mut [after], &defaults);
+                    (
+                        reset,
+                        kept.into_iter()
+                            .next()
+                            .map(|kept| (super::server_text(&kept.name), kept.settings)),
+                    )
                 }
-                None => patch.trust_switches(),
+                None => (patch.trust_switches(), None),
             };
         }
     }
@@ -358,6 +375,12 @@ impl App {
                 }
             }
         }
+        // Once every file is applied, against what is saved: two files written onto one profile
+        // are listed once.
+        done.kept = keep_stricter(&self.store, &mut written, &defaults)
+            .into_iter()
+            .map(|profile| (super::server_text(&profile.name), profile.settings))
+            .collect();
         let saved = self.store.apply(|store| {
             let ids: Vec<ProfileId> = written.iter().map(|profile| profile.id.clone()).collect();
             store.merge_rdp_imported(written);
@@ -403,6 +426,32 @@ pub struct RdpOutcome {
     /// For each profile written, its name made safe and the redirections the file turned on
     /// that were turned off: webcam, serial ports, drives and USB devices.
     pub reset: Vec<(String, Vec<TrustSwitch>)>,
+    /// For each profile replaced that was stricter than the file, its name made safe and the
+    /// checks left as saved here.
+    pub kept: Vec<(String, Vec<KeptSetting>)>,
+}
+
+/// Keeps, on each of `written` that replaces an RDP profile of `store`, the checks that are
+/// stricter there, as the import of a Heimdall file does. A new profile has an identifier the
+/// store does not know: it takes the file's.
+fn keep_stricter(
+    store: &ProfileStore,
+    written: &mut [RdpProfile],
+    defaults: &RdpDefaults,
+) -> Vec<KeptProfile> {
+    let ids: Vec<ProfileId> = written.iter().map(|profile| profile.id.clone()).collect();
+    trust::keep_stricter(
+        store,
+        &ids.iter().collect::<Vec<_>>(),
+        Incoming {
+            ssh: &mut [],
+            rdp: written,
+            telnet: &mut [],
+            vnc: &mut [],
+            local: &mut [],
+        },
+        defaults,
+    )
 }
 
 /// `profile` with the redirections a file turned on turned off, noted in `reset`.
@@ -429,6 +478,7 @@ fn row_of(source: PathBuf, text: &str, fallback: &str) -> RdpRow {
             .as_ref()
             .map(Patch::trust_switches)
             .unwrap_or_default(),
+        kept: None,
         patch,
         conflict_with: None,
         conflict: Conflict::AutoRename,
