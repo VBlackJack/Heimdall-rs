@@ -26,6 +26,7 @@ use heimdall_app::{
     text_codec,
 };
 use heimdall_core::import::rdp_file::{Conflict, MAX_FILE_BYTES, Refusal};
+use heimdall_core::import::trust::KeptSetting;
 use iced::widget::{Column, button, checkbox, column, container, pick_list, row, text};
 use iced::{Element, Length};
 
@@ -296,7 +297,20 @@ fn status(row: &RdpRow) -> String {
     if row.unknown > 0 {
         said.push(fl!("ui-rdp-status-unknown", count = row.unknown));
     }
+    // Last: a whole sentence, with its full stop.
+    if let Some((profile, settings)) = &row.kept {
+        said.push(kept_line(profile, settings));
+    }
     said.join(", ")
+}
+
+/// The line of a replaced profile that keeps `settings` as saved here.
+fn kept_line(profile: &str, settings: &[KeptSetting]) -> String {
+    fl!(
+        "ui-import-kept-as-saved",
+        profile = profile,
+        settings = crate::texts::kept_settings(settings)
+    )
 }
 
 /// What the import said when it ended, or that it found nothing: the lines under the title.
@@ -320,6 +334,11 @@ pub fn report_lines(dialog: &Dialog) -> Option<Vec<String>> {
                     switches = crate::texts::trust_switches(switches)
                 )
             }));
+            lines.extend(
+                done.kept
+                    .iter()
+                    .map(|(name, settings)| kept_line(name, settings)),
+            );
             Some(lines)
         }
         Dialog::RdpNothing { unreadable } => {

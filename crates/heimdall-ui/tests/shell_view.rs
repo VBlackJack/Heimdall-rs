@@ -3548,6 +3548,43 @@ fn the_rdp_preview_says_each_files_state_and_imports() {
         .expect("renamed in the tree");
 }
 
+#[test]
+fn the_rdp_preview_says_what_a_replace_leaves_as_saved_here() {
+    use heimdall_app::RdpMessage;
+    use heimdall_core::import::rdp_file::Conflict;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = Shell::with_app(app(dir.path()));
+    let read = |text: &str| {
+        Message::App(AppMessage::Rdp(RdpMessage::Read {
+            files: vec![("desk.rdp".into(), Ok(text.to_owned()))],
+            names: heimdall_ui::rdp_view::names(),
+        }))
+    };
+    let _ = shell.update(read(
+        "full address:s:a.lab\nenablecredsspsupport:i:1\nauthentication level:i:1\n",
+    ));
+    let _ = shell.update(Message::App(AppMessage::ConfirmDialog));
+    let _ = shell.update(Message::App(AppMessage::DismissDialog));
+
+    let _ = shell.update(read(
+        "full address:s:b.lab\nenablecredsspsupport:i:0\nauthentication level:i:0\nmystery:i:1\n",
+    ));
+    simulator(&shell)
+        .find("Conflict with desk, Turns Network Level Authentication off, 1 unknown key")
+        .expect("renamed at first: the file's choice is taken");
+    let _ = shell.update(Message::App(AppMessage::Rdp(RdpMessage::Conflict(
+        0,
+        Conflict::Replace,
+    ))));
+    simulator(&shell)
+        .find(
+            "Conflict with desk, 1 unknown key, desk: left as saved here: \
+             Network Level Authentication required, strict server authentication.",
+        )
+        .expect("what the replace keeps");
+}
+
 #[tokio::test]
 async fn rdp_files_are_read_or_said_unreadable_with_their_path() {
     let dir = tempfile::tempdir().expect("dir");
