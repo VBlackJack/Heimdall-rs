@@ -333,8 +333,8 @@ impl Patch {
     }
 
     /// Whether the file turns Network Level Authentication off, which the preview says: the
-    /// session then trusts a server that never proved who it is. Never turned back on by the
-    /// import, which keeps what the file says.
+    /// session then trusts a server that never proved who it is. The import keeps what the
+    /// file says, but on a replaced profile that required it.
     #[must_use]
     pub fn turns_nla_off(&self) -> bool {
         self.nla == Some(false)

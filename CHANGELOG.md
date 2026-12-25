@@ -16,6 +16,12 @@ meant for users is published separately.
 - Vault: while it is open, each saved secret stays sealed in memory under a random key of
   the run, opened only when it is used or the vault saved; the file format is unchanged.
 
+### Fixed
+
+- Import of an `.rdp` file, **Replace**: NLA and strict server authentication stay as saved when
+  the file is less strict, also for a session that followed stricter default settings. The
+  summary lists them, and the preview shows them before the import.
+
 ## [2026.122401] - 2026-12-24
 
 Unsigned pre-release, for testing only.
