@@ -12,7 +12,7 @@ gestionnaire de connexions distantes multi-protocoles, pour Windows et Linux.
 > fichiers ne sont pas signés. Gardez [Heimdall](https://github.com/VBlackJack/Heimdall) pour
 > le travail quotidien.
 
-État de la v2026.122401. Ce qui suit est en place ; les tests automatisés s'exécutent sous
+État de la v2026.122501. Ce qui suit est en place ; les tests automatisés s'exécutent sous
 Linux et Windows. Aucune version officielle n'est encore publiée : elle attend des fichiers
 signés (#454).
 
@@ -197,7 +197,7 @@ quand vous supprimez le dossier. Voir
 [`--data-dir` dans une version normale](docs/fr/test-data-folder.md#--data-dir-dans-une-version-normale).
 
 Les paquets publiés sont compilés avec `HEIMDALL_RELEASE` réglé sur leur tag, par exemple
-`v2026.122401` : la vérification des mises à jour le compare à la dernière release
+`v2026.122501` : la vérification des mises à jour le compare à la dernière release
 officielle sur GitHub, qui écarte les préversions, et propose une version plus récente. Une
 compilation sans elle, comme `cargo run` ou les deux scripts, ne vérifie jamais.
 

@@ -11,7 +11,7 @@ remote connection manager, in Rust, for Windows and Linux.
 > do everything the C# Heimdall does, its formats may change without notice, and its files
 > are not signed. Keep [Heimdall](https://github.com/VBlackJack/Heimdall) for daily work.
 
-State of v2026.122401. What follows is in place; the automated tests run on Linux and
+State of v2026.122501. What follows is in place; the automated tests run on Linux and
 Windows. No official release is published yet: it waits for signed files (#454).
 
 - **Protocols:** SSH (terminal, tunnels, jump hosts, agents including Pageant and the
@@ -181,7 +181,7 @@ remove them there when you delete the folder. See
 [`--data-dir` in a normal build](docs/test-data-folder.md#--data-dir-in-a-normal-build).
 
 The published packages are compiled with `HEIMDALL_RELEASE` set to their tag, such as
-`v2026.122401`: the update check compares it with the latest official release on GitHub,
+`v2026.122501`: the update check compares it with the latest official release on GitHub,
 which leaves pre-releases out, and offers a newer one. A build without it, such as
 `cargo run` or the two scripts, never checks.
 
