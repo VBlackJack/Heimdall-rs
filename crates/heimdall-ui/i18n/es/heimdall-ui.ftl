@@ -988,6 +988,8 @@ ui-rdp-status-password = Contraseña no importada
 ui-rdp-status-partial = Asignación parcial
 ui-rdp-status-nla-off = Desactiva la autenticación a nivel de red (NLA)
 ui-rdp-status-reset = Se desactivarán: { $switches }
+ui-rdp-status-moved = La dirección cambia: { $from } -> { $to }
+ui-rdp-status-clears-password = Se borrará la contraseña guardada aquí
 ui-rdp-status-unknown = { $count ->
     [one] { $count } clave desconocida
    *[other] { $count } claves desconocidas
@@ -1011,6 +1013,9 @@ ui-rdp-done = { $imported ->
     [one] { $passwords } contraseña ignorada.
    *[other] { $passwords } contraseñas ignoradas.
 }
+ui-rdp-done-moved = { $profile }: la dirección cambió de { $from } a { $to }.
+ui-rdp-done-password-cleared = { $profile }: se borró la contraseña guardada, era para otro servidor, puerto o cuenta. Vuelva a introducirla en los ajustes de la sesión.
+ui-rdp-done-password-not-cleared = { $profile }: la sesión ahora apunta a otro servidor, puerto o cuenta, y no se pudo comprobar ni borrar su contraseña guardada. Si hay una, bórrela en los ajustes de la sesión.
 ui-rdp-nothing = No se encontraron archivos .rdp válidos para importar.
 ui-profile-import-title = Importar perfiles
 ui-profile-import-subtitle = { $count ->

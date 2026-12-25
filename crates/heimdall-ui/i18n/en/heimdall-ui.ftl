@@ -1104,6 +1104,8 @@ ui-rdp-status-password = Password not imported
 ui-rdp-status-partial = Partial mapping
 ui-rdp-status-nla-off = Turns Network Level Authentication off
 ui-rdp-status-reset = Will be turned off: { $switches }
+ui-rdp-status-moved = Address changes: { $from } -> { $to }
+ui-rdp-status-clears-password = The password saved here will be cleared
 ui-rdp-status-unknown = { $count ->
     [one] { $count } unknown key
    *[other] { $count } unknown keys
@@ -1115,6 +1117,9 @@ ui-rdp-done = { $imported } imported, { $replaced } replaced, { $renamed } auto-
     [one] { $passwords } password ignored.
    *[other] { $passwords } passwords ignored.
 }
+ui-rdp-done-moved = { $profile }: address changed from { $from } to { $to }.
+ui-rdp-done-password-cleared = { $profile }: the saved password was cleared, it was for another server, port or account. Enter it again in the session's settings.
+ui-rdp-done-password-not-cleared = { $profile }: the session now points to another server, port or account, and its saved password could not be checked or cleared. If one is saved, clear it in the session's settings.
 ui-rdp-nothing = No valid .rdp files were found to import.
 ui-profile-import-title = Import profiles
 ui-profile-import-subtitle = { $count ->

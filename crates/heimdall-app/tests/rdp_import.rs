@@ -19,7 +19,10 @@
 
 use std::path::{Path, PathBuf};
 
-use heimdall_app::{App, AppConfig, Dialog, Effect, Message, RdpMessage, RdpNames, RdpOutcome};
+use heimdall_app::{
+    AddressChange, App, AppConfig, Dialog, Effect, Message, MovedProfile, RdpMessage, RdpNames,
+    RdpOutcome, SavedPasswordFate,
+};
 use heimdall_core::import::rdp_file::Conflict;
 use heimdall_core::profile::{Forwards, ProfileId, RdpOptions, RdpProfile, SshProfile};
 use heimdall_core::store::ProfileStore;
@@ -226,6 +229,14 @@ fn each_choice_for_a_name_taken_is_honoured() {
             renamed: 2,
             skipped: 1,
             passwords: 1,
+            moved: vec![MovedProfile {
+                name: "DC".to_owned(),
+                address: Some(AddressChange {
+                    from: "old-dc.lab:3389".to_owned(),
+                    to: "new-dc.lab:3390".to_owned(),
+                }),
+                password: SavedPasswordFate::Untouched,
+            }],
             ..RdpOutcome::default()
         })),
     );

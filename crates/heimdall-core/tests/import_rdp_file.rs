@@ -19,8 +19,13 @@
 
 use std::collections::HashSet;
 
-use heimdall_core::import::rdp_file::{Patch, Refusal, auto_rename, parse, proposed_name};
-use heimdall_core::profile::{AudioPlayback, ColorDepth, ProfileId, RdpProfile, Resolution};
+use heimdall_core::import::rdp_file::{
+    Patch, Refusal, address, address_differs, auto_rename, destination_differs, parse,
+    proposed_name,
+};
+use heimdall_core::profile::{
+    AudioPlayback, ColorDepth, ProfileId, RdpDefaults, RdpProfile, Resolution,
+};
 
 fn profile_of(text: &str) -> RdpProfile {
     Patch::of(&parse(text))
@@ -326,4 +331,50 @@ fn auto_rename_takes_the_first_free_number_from_2() {
     let rename = |base: &str, n: u32| format!("{base} (Imported {n})");
     assert_eq!(auto_rename("DC", &taken, &rename), "DC (Imported 3)");
     assert_eq!(auto_rename("Web", &taken, &rename), "Web (Imported 2)");
+}
+
+#[test]
+fn a_replaced_profile_that_stops_following_the_defaults_takes_their_values_first() {
+    let defaults = RdpDefaults {
+        redirect_clipboard: false,
+        color_depth: ColorDepth::Bpp24,
+        ..RdpDefaults::default()
+    };
+    let mut following = profile_of("full address:s:srv\n");
+    assert!(following.follow_defaults && following.redirect_clipboard);
+    let used = following.clone().effective(&defaults);
+    let patch = |text: &str| Patch::of(&parse(text)).expect("patch");
+    patch("full address:s:srv\nredirectprinters:i:1\n").replace(&mut following, &defaults);
+    let mut expected = used;
+    expected.extras.redirect_printers = true;
+    expected.follow_defaults = false;
+    assert_eq!(following, expected, "nothing but what the file names");
+
+    let mut following = profile_of("full address:s:srv\n");
+    let before = following.clone();
+    patch("full address:s:srv\n").replace(&mut following, &defaults);
+    assert_eq!(following, before, "goes on following them, untouched");
+}
+
+#[test]
+fn one_server_and_account_written_in_two_ways_are_the_same_destination() {
+    let v6 = profile_of("full address:s:[FE80::1]:3390\nusername:s:ops\ndomain:s:LAB\n");
+    let mut same = v6.clone();
+    same.host = "fe80::1".to_owned();
+    same.username = Some(r"lab\OPS".to_owned());
+    assert_eq!(address(&same), "[fe80::1]:3390");
+    assert!(!address_differs(&v6, &same) && !destination_differs(&v6, &same));
+
+    let changed = |change: &dyn Fn(&mut RdpProfile)| {
+        let mut after = v6.clone();
+        change(&mut after);
+        (
+            address_differs(&v6, &after),
+            destination_differs(&v6, &after),
+        )
+    };
+    assert_eq!(changed(&|p| p.host = "fe80::2".to_owned()), (true, true));
+    assert_eq!(changed(&|p| p.port = 3389), (true, true));
+    assert_eq!(changed(&|p| p.username = None), (false, true));
+    assert_eq!(changed(&|p| p.domain = None), (false, true));
 }
