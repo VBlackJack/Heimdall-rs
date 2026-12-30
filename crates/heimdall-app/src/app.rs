@@ -228,7 +228,10 @@ pub use properties_edit::{
 pub use provider::{ProviderMessage, UNLOCK_SECRET_ENTRY};
 pub use provider_connect::{ProviderAnswer, ProviderRequest};
 pub use quick_connect::{QuickGroup, QuickResult, QuickRow, ToolWords};
-pub use rdp_import::{RDP_EXTENSION, RdpMessage, RdpNames, RdpOutcome, RdpPreview, RdpRow};
+pub use rdp_import::{
+    AddressChange, MovedProfile, RDP_EXTENSION, RdpMessage, RdpNames, RdpOutcome, RdpPreview,
+    RdpRow, SavedPasswordFate,
+};
 use rdp_tab::ResizeFallback;
 pub use recently_closed::{ClosedTab, RECENTLY_CLOSED_CAPACITY, RecentlyClosed};
 pub use recovered_edits::{RecoveredBlock, RecoveredDialog, RecoveredRow};

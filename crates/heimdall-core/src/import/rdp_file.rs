@@ -31,14 +31,18 @@
 //! starts from the C# defaults; replacing one keeps every setting the file does not name, as
 //! the C# `ReplaceExisting` does. A file that names a setting of the profile's own makes the
 //! profile stop following the global RDP defaults, without which that setting would not be
-//! used; a file naming only its address and account leaves the profile following them.
+//! used; a file naming only its address and account leaves the profile following them. A
+//! replaced profile that stops following them takes their values for what the file does not
+//! name ([`Patch::replace`]): its own, not in use while it followed them, could share more.
 
 use std::collections::HashSet;
 use std::hash::BuildHasher;
 
 use super::trust::TrustSwitch;
+use crate::credentials::rdp_account;
 use crate::profile::{
-    AudioPlayback, ColorDepth, DEFAULT_RDP_PORT, Forwards, ProfileId, RdpOptions, RdpProfile,
+    AudioPlayback, ColorDepth, DEFAULT_RDP_PORT, Forwards, ProfileId, RdpDefaults, RdpOptions,
+    RdpProfile,
 };
 
 /// Biggest file read, as the C# `MaxImportFileSizeBytes`: an oversized file is unreadable.
@@ -394,8 +398,19 @@ impl Patch {
         profile
     }
 
+    /// Writes the file onto the saved `profile`. One that follows `defaults` and stops doing so
+    /// for a setting of the file's keeps the values its sessions had, those of the defaults,
+    /// for all the file does not name: not its own, which were not in use.
+    pub fn replace(&self, profile: &mut RdpProfile, defaults: &RdpDefaults) {
+        if self.carries_own_settings() {
+            *profile = profile.clone().effective(defaults);
+        }
+        self.apply(profile);
+    }
+
     /// Writes what the file names onto `profile`, and nothing else: its name, identity and
-    /// everything the file does not name stay, as the C# `ReplaceExisting`.
+    /// everything the file does not name stay, as the C# `ReplaceExisting`. A saved profile
+    /// goes through [`Self::replace`], which knows the defaults it may follow.
     pub fn apply(&self, profile: &mut RdpProfile) {
         profile.host.clone_from(&self.host);
         profile.port = self.port;
@@ -465,6 +480,49 @@ impl Patch {
             profile.follow_defaults = false;
         }
     }
+}
+
+/// The server of `profile` as `host:port`, an IPv6 address in brackets.
+#[must_use]
+pub fn address(profile: &RdpProfile) -> String {
+    let host = bare_host(&profile.host);
+    if host.contains(':') {
+        format!("[{host}]:{}", profile.port)
+    } else {
+        format!("{host}:{}", profile.port)
+    }
+}
+
+/// Whether `after` opens another server or port than `before`: a host in another case, or an
+/// IPv6 address with or without its brackets, is the same one.
+#[must_use]
+pub fn address_differs(before: &RdpProfile, after: &RdpProfile) -> bool {
+    !address(before).eq_ignore_ascii_case(&address(after))
+}
+
+/// Whether a password saved for `before` would go somewhere it was not given for once the
+/// profile is `after`: another server, port or account, as the C# `DestinationDiffers`.
+#[must_use]
+pub fn destination_differs(before: &RdpProfile, after: &RdpProfile) -> bool {
+    address_differs(before, after) || !account(before).eq_ignore_ascii_case(&account(after))
+}
+
+/// `host` trimmed and without the brackets of an IPv6 address.
+fn bare_host(host: &str) -> &str {
+    let host = host.trim();
+    host.strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
+/// The account of `profile`: a domain written in the user name wins over the profile's own, as
+/// the C# `SplitAccount`.
+fn account(profile: &RdpProfile) -> String {
+    let user = profile.username.as_deref().unwrap_or_default().trim();
+    if user.contains('\\') {
+        return user.to_owned();
+    }
+    rdp_account(profile.domain.as_deref().map(str::trim), user)
 }
 
 /// The drive redirection a file asks for: `drivestoredirect` naming drives wins, as mstsc

@@ -3579,8 +3579,9 @@ fn the_rdp_preview_says_what_a_replace_leaves_as_saved_here() {
     ))));
     simulator(&shell)
         .find(
-            "Conflict with desk, 1 unknown key, desk: left as saved here: \
-             Network Level Authentication required, strict server authentication.",
+            "Conflict with desk, 1 unknown key, Address changes: a.lab:3389 -> b.lab:3389, \
+             desk: left as saved here: Network Level Authentication required, \
+             strict server authentication.",
         )
         .expect("what the replace keeps");
 }
