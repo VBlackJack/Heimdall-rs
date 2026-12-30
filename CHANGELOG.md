@@ -11,6 +11,16 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+## [2026.123001] - 2026-12-30
+
+Unsigned pre-release, for testing only.
+
+### Security
+
+- Linux: `zbus` 5.19.2 and `zvariant` 5.15.2, for RUSTSEC-2026-0724, RUSTSEC-2026-0740 and
+  RUSTSEC-2026-0741. A D-Bus message could cut the program off from the bus, make it use a lot
+  of memory or cause a panic.
+
 ### Fixed
 
 - Import of an `.rdp` file, **Replace**, on a session that follows the default RDP settings: what
@@ -340,7 +350,8 @@ release is published.
 - A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
   master password asked at start: it is shown after the unlock.
 
-[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122501...master
+[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123001...master
+[2026.123001]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122501...v2026.123001
 [2026.122501]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122401...v2026.122501
 [2026.122401]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...v2026.122401
 [2026.122302]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122301...v2026.122302
