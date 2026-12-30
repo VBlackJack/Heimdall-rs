@@ -11,6 +11,19 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Fixed
+
+- Import of an `.rdp` file, **Replace**, on a session that follows the default RDP settings: what
+  the file does not name (clipboard, drives, printers, smart cards, microphone, audio, colour
+  depth, dynamic resolution and the rest) stays as the defaults had it. The session took
+  the values stored in it, not in use while it followed the defaults.
+- Import of an `.rdp` file, **Replace**: the preview and the summary say when the file points the
+  session at another address, with the old and the new one. The password saved in Heimdall is
+  cleared when the server, the port or the account changes, and the summary says so, or that it
+  could not be checked or cleared. The account stays unless the file names one, and the external
+  password manager entry stays. A saved password stays in use when the file writes the same
+  server and account in another way.
+
 ## [2026.122501] - 2026-12-25
 
 Unsigned pre-release, for testing only.

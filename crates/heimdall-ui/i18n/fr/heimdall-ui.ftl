@@ -988,6 +988,8 @@ ui-rdp-status-password = Mot de passe non importé
 ui-rdp-status-partial = Mapping partiel
 ui-rdp-status-nla-off = Désactive l'authentification au niveau du réseau (NLA)
 ui-rdp-status-reset = Seront désactivés : { $switches }
+ui-rdp-status-moved = L'adresse change : { $from } -> { $to }
+ui-rdp-status-clears-password = Le mot de passe enregistré ici sera effacé
 ui-rdp-status-unknown = { $count ->
     [one] { $count } clé inconnue
    *[other] { $count } clés inconnues
@@ -1011,6 +1013,9 @@ ui-rdp-done = { $imported ->
     [one] { $passwords } mot de passe ignoré.
    *[other] { $passwords } mots de passe ignorés.
 }
+ui-rdp-done-moved = { $profile } : l'adresse est passée de { $from } à { $to }.
+ui-rdp-done-password-cleared = { $profile } : le mot de passe enregistré a été effacé, il était pour un autre serveur, port ou compte. Ressaisissez-le dans les réglages de la session.
+ui-rdp-done-password-not-cleared = { $profile } : la session pointe maintenant vers un autre serveur, port ou compte, et son mot de passe enregistré n'a pas pu être vérifié ni effacé. S'il y en a un, effacez-le dans les réglages de la session.
 ui-rdp-nothing = Aucun fichier .rdp valide à importer.
 ui-profile-import-title = Importer des profils
 ui-profile-import-subtitle = { $count ->

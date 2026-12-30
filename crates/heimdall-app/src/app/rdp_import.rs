@@ -21,6 +21,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use heimdall_core::credentials::Endpoint;
 use heimdall_core::import::rdp_file::{self, Conflict, Patch, Refusal};
 use heimdall_core::import::trust::{self, Incoming, KeptProfile, KeptSetting, TrustSwitch};
 use heimdall_core::metadata::ProfileOrigin;
@@ -66,8 +67,55 @@ pub struct RdpRow {
     /// The profile a replace writes onto, its name made safe, with the checks it leaves as saved
     /// here, being stricter than the file's; none when it leaves none.
     pub kept: Option<(String, Vec<KeptSetting>)>,
+    /// The address a replace takes the profile from, then the one it gives it; none when it
+    /// stays the same.
+    pub moved: Option<AddressChange>,
+    /// What a replace does to the password saved here: cleared when it was given for another
+    /// server, port or account.
+    pub saved_password: SavedPasswordFate,
     /// Keys not known.
     pub unknown: usize,
+}
+
+/// A replaced profile's address, `host:port` made safe to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressChange {
+    /// As saved here.
+    pub from: String,
+    /// As the file gives it.
+    pub to: String,
+}
+
+impl AddressChange {
+    /// What changed from `before` to `after`, if it did.
+    fn between(before: &RdpProfile, after: &RdpProfile) -> Option<Self> {
+        rdp_file::address_differs(before, after).then(|| Self {
+            from: super::server_text(&rdp_file::address(before)),
+            to: super::server_text(&rdp_file::address(after)),
+        })
+    }
+}
+
+/// What became of the password saved for a replaced profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedPasswordFate {
+    /// None was saved, or it is still for the same server and account.
+    Untouched,
+    /// Cleared: it was given for another server, port or account.
+    Cleared,
+    /// It could not be checked or cleared (a locked vault): the user has to.
+    NotCleared,
+}
+
+/// A replaced profile that now points elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedProfile {
+    /// Its name, made safe.
+    pub name: String,
+    /// Its address before and after; none when only the account changed.
+    pub address: Option<AddressChange>,
+    /// What became of its saved password.
+    pub password: SavedPasswordFate,
 }
 
 /// The preview of the files read.
@@ -191,13 +239,20 @@ impl App {
 
     /// What each row's file would turn off: every redirection it turns on, but for a row
     /// that replaces a profile, only those the profile did not have, as the import does. And
-    /// what such a row would leave as saved here.
+    /// what such a row would leave as saved here, where it would point the profile, and
+    /// whether the password saved for it would go.
     fn refresh_resets(&mut self) {
         let defaults = self.settings.rdp_defaults;
         let saved: Vec<RdpProfile> = self.store.rdp_profiles().to_vec();
-        let Some(Dialog::RdpPreview(preview)) = &mut self.dialog else {
-            return;
-        };
+        // Out of the application while it is worked on: the saved passwords are read from it.
+        let mut dialog = self.dialog.take();
+        if let Some(Dialog::RdpPreview(preview)) = &mut dialog {
+            self.refresh_rows(preview, &saved, &defaults);
+        }
+        self.dialog = dialog;
+    }
+
+    fn refresh_rows(&self, preview: &mut RdpPreview, saved: &[RdpProfile], defaults: &RdpDefaults) {
         for row in &mut preview.rows {
             let Ok(patch) = &row.patch else {
                 continue;
@@ -209,21 +264,28 @@ impl App {
                         .find(|profile| profile.name.eq_ignore_ascii_case(&row.name))
                 })
                 .flatten();
-            (row.reset, row.kept) = match existing {
-                Some(profile) => {
-                    let mut after = profile.clone();
-                    patch.apply(&mut after);
-                    let reset = trust::reset_turned_on(profile, &mut after, &defaults);
-                    let kept = keep_stricter(&self.store, &mut [after], &defaults);
-                    (
-                        reset,
-                        kept.into_iter()
-                            .next()
-                            .map(|kept| (super::server_text(&kept.name), kept.settings)),
-                    )
-                }
-                None => (patch.trust_switches(), None),
+            let Some(profile) = existing else {
+                row.reset = patch.trust_switches();
+                row.kept = None;
+                row.moved = None;
+                row.saved_password = SavedPasswordFate::Untouched;
+                continue;
             };
+            let mut after = profile.clone();
+            patch.replace(&mut after, defaults);
+            row.reset = trust::reset_turned_on(profile, &mut after, defaults);
+            row.moved = AddressChange::between(profile, &after);
+            row.saved_password = if rdp_file::destination_differs(profile, &after)
+                && self.password_saved(&profile.id)
+            {
+                SavedPasswordFate::Cleared
+            } else {
+                SavedPasswordFate::Untouched
+            };
+            row.kept = keep_stricter(&self.store, &mut [after], defaults)
+                .into_iter()
+                .next()
+                .map(|kept| (super::server_text(&kept.name), kept.settings));
         }
     }
 
@@ -355,7 +417,7 @@ impl App {
                     // A switch the user had already turned on stays theirs: only what the
                     // file turns on is turned off again, as the C# `ResetTurnedOn`.
                     let before = profile.clone();
-                    patch.apply(&mut profile);
+                    patch.replace(&mut profile, &defaults);
                     let off = trust::reset_turned_on(&before, &mut profile, &defaults);
                     if !off.is_empty() {
                         reset.push((profile.name.clone(), off));
@@ -381,6 +443,26 @@ impl App {
             .into_iter()
             .map(|profile| (super::server_text(&profile.name), profile.settings))
             .collect();
+        done.reset = reset
+            .into_iter()
+            .map(|(name, switches)| (super::server_text(&name), switches))
+            .collect();
+        self.save_rdp(written, done);
+    }
+
+    /// Saves the profiles `written`, then settles the passwords saved for those replaced, and
+    /// says what was `done`.
+    fn save_rdp(&mut self, written: Vec<RdpProfile>, mut done: RdpOutcome) {
+        let moved = moved_from(&self.store, &written);
+        // The other replaced ones: where their saved password is for, as it was written.
+        let stayed: Vec<(ProfileId, Endpoint)> = written
+            .iter()
+            .filter(|profile| !moved.iter().any(|(id, ..)| *id == profile.id))
+            .filter_map(|profile| {
+                let endpoint = self.stored_password_endpoint(&profile.id)?;
+                Some((profile.id.clone(), endpoint))
+            })
+            .collect();
         let saved = self.store.apply(|store| {
             let ids: Vec<ProfileId> = written.iter().map(|profile| profile.id.clone()).collect();
             store.merge_rdp_imported(written);
@@ -389,14 +471,49 @@ impl App {
                 store.set_origin(id, ProfileOrigin::RdpFile);
             }
         });
-        done.reset = reset
-            .into_iter()
-            .map(|(name, switches)| (super::server_text(&name), switches))
-            .collect();
         self.dialog = Some(match saved {
-            Ok(()) => Dialog::RdpDone(done),
+            Ok(()) => {
+                // Only once the profiles are saved: a failed import leaves the passwords.
+                for (id, before) in &stayed {
+                    self.keep_password_respelled(id, before);
+                }
+                done.moved = moved
+                    .into_iter()
+                    .map(|(id, name, address)| MovedProfile {
+                        name,
+                        address,
+                        password: self.clear_moved_password(&id),
+                    })
+                    .collect();
+                Dialog::RdpDone(done)
+            }
             Err(error) => Dialog::save_failed(&error),
         });
+    }
+
+    /// Keeps the password saved for profile `id` in use when the file writes the same server
+    /// and account in another way (`LAB\ops`, an IPv6 address in brackets) than `before`: a
+    /// password is only given to the spelling it was saved with.
+    fn keep_password_respelled(&mut self, id: &ProfileId, before: &Endpoint) {
+        let Some(now) = self.stored_password_endpoint(id) else {
+            return;
+        };
+        if !before.is(&now) && self.saved_password_for(id, before).is_some() {
+            self.save_edited_password(id, now, None, false);
+        }
+    }
+
+    /// Clears the password saved for profile `id`, given for where it pointed before, as the
+    /// C# `ClearSavedPasswords`.
+    fn clear_moved_password(&mut self, id: &ProfileId) -> SavedPasswordFate {
+        let saved = self.password_saved(id);
+        if !self.drop_password_checked(id) {
+            SavedPasswordFate::NotCleared
+        } else if saved {
+            SavedPasswordFate::Cleared
+        } else {
+            SavedPasswordFate::Untouched
+        }
     }
 
     /// The RDP profile named `name`: one written earlier in this import, else a saved one.
@@ -429,6 +546,30 @@ pub struct RdpOutcome {
     /// For each profile replaced that was stricter than the file, its name made safe and the
     /// checks left as saved here.
     pub kept: Vec<(String, Vec<KeptSetting>)>,
+    /// The profiles replaced that now point to another server, port or account.
+    pub moved: Vec<MovedProfile>,
+}
+
+/// Each of `written` that replaces a profile of `store` and points elsewhere than it: its
+/// identifier, its name made safe, and its address when that changed. Against what is saved,
+/// so that several files written onto one profile count as the last of them.
+fn moved_from(
+    store: &ProfileStore,
+    written: &[RdpProfile],
+) -> Vec<(ProfileId, String, Option<AddressChange>)> {
+    written
+        .iter()
+        .filter_map(|after| {
+            let before = store.rdp_profiles().iter().find(|p| p.id == after.id)?;
+            rdp_file::destination_differs(before, after).then(|| {
+                (
+                    after.id.clone(),
+                    super::server_text(&after.name),
+                    AddressChange::between(before, after),
+                )
+            })
+        })
+        .collect()
 }
 
 /// Keeps, on each of `written` that replaces an RDP profile of `store`, the checks that are
@@ -479,6 +620,8 @@ fn row_of(source: PathBuf, text: &str, fallback: &str) -> RdpRow {
             .map(Patch::trust_switches)
             .unwrap_or_default(),
         kept: None,
+        moved: None,
+        saved_password: SavedPasswordFate::Untouched,
         patch,
         conflict_with: None,
         conflict: Conflict::AutoRename,
