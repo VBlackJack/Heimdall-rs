@@ -55,7 +55,8 @@ impl App {
         self.probe_policy
     }
 
-    /// Replaces the policy; for tests, and for a host that reads it from elsewhere.
+    /// Sets the policy: the window gives the machine's at start, the application reading
+    /// none itself.
     pub fn set_probe_policy(&mut self, policy: ProbePolicy) {
         self.probe_policy = policy;
         if !policy.allows() {

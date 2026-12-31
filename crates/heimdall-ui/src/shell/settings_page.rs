@@ -550,7 +550,6 @@ fn card_framed(card: SettingsCard) -> bool {
     )
 }
 
-/// The name of `row`, as the page shows it.
 /// Why the background probes are off whatever the box says; none without a policy.
 fn probe_policy_text(policy: ProbePolicy) -> Option<String> {
     match policy {
@@ -560,6 +559,7 @@ fn probe_policy_text(policy: ProbePolicy) -> Option<String> {
     }
 }
 
+/// The name of `row`, as the page shows it.
 fn row_label(row: SettingRow) -> String {
     if let Some(field) = row.session_field() {
         return field.label();

@@ -4050,7 +4050,8 @@ pub struct App {
     recent_tools: crate::tools::RecentTools,
     /// What the organisation forbids of the tool packs, read once at the start.
     pack_policy: heimdall_core::tool_packs::PackPolicy,
-    /// What the organisation allows of the background check, as read at start.
+    /// What the organisation allows of the background check: unrestricted until the window
+    /// sets what it read at start.
     probe_policy: crate::probe_policy::ProbePolicy,
     /// The credentials kept for the session selected, as last read.
     detail: detail::DetailCache,
@@ -4315,7 +4316,7 @@ impl App {
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
             pack_policy: crate::tool_packs::machine_policy().clone(),
-            probe_policy: crate::probe_policy::machine_policy(),
+            probe_policy: crate::probe_policy::ProbePolicy::default(),
             detail: detail::DetailCache::default(),
             macros,
             monitor: reachability_monitor::Monitor::default(),

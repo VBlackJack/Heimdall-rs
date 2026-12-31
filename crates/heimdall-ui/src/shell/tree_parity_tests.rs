@@ -20,13 +20,17 @@ use std::path::Path;
 
 use heimdall_app::files::FilesKey;
 use heimdall_app::profile_draft::DraftProtocol;
-use heimdall_app::{App, AppConfig, Message as AppMessage, SelectionMessage};
+use heimdall_app::tools::ToolId;
+use heimdall_app::{App, AppConfig, DropTarget, Message as AppMessage, SelectionMessage};
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::AgentSource;
 use heimdall_term::GridSize;
+use iced::Point;
+use iced_test::selector::{Candidate, Target};
 
 use super::{DialogFocus, DialogForm, Message, Shell};
+use crate::tree_drag::{DragSource, TreeDrag};
 
 fn profile(id: &str) -> SshProfile {
     SshProfile {
@@ -56,12 +60,12 @@ fn profile(id: &str) -> SshProfile {
     }
 }
 
-/// Two sessions, "a" in folder Alpha and "b" in folder Beta.
+/// Three sessions, "a" in folder Alpha, "b" in Beta and "c" in Gamma.
 fn app(dir: &Path) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge(
-        [("a", "Alpha"), ("b", "Beta")].map(|(id, group)| SshProfile {
+        [("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")].map(|(id, group)| SshProfile {
             group: Some(group.to_owned()),
             ..profile(id)
         }),
@@ -138,4 +142,93 @@ fn the_name_takes_the_focus_once_the_protocol_is_chosen() {
         shell.dialog_focus,
         Some(DialogFocus::Form(DialogForm::Profile))
     );
+}
+
+#[test]
+fn the_arrows_go_on_from_the_closed_folder_a_folder_was_dropped_on() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = shell(dir.path());
+    shell
+        .app
+        .update(AppMessage::ToggleFolder("Beta".to_owned()));
+    shell
+        .app
+        .update(AppMessage::SelectFolder("Alpha".to_owned()));
+    shell.app.update(AppMessage::DropFolder {
+        path: "Alpha".to_owned(),
+        onto: DropTarget::Folder("Beta".to_owned()),
+    });
+    assert_eq!(shell.app.selected_folder.as_deref(), Some("Beta/Alpha"));
+    let _ = shell.update(Message::FilesKey(FilesKey::Next));
+    assert_eq!(shell.app.selected_folder.as_deref(), Some("Gamma"));
+}
+
+/// Two sessions selected and a search typed.
+fn selected(shell: &mut Shell) {
+    let _ = shell.update(Message::Search("server".to_owned()));
+    shell
+        .app
+        .update(AppMessage::SelectProfile(ProfileId::new("a")));
+    shell
+        .app
+        .update(AppMessage::Selection(SelectionMessage::Toggle(
+            ProfileId::new("b"),
+        )));
+}
+
+fn assert_kept(shell: &Shell) {
+    assert_eq!(shell.app.selected_profiles().len(), 2);
+    assert_eq!(shell.search, "server");
+}
+
+#[test]
+fn escape_during_a_drag_of_the_tree_only_gives_the_drag_up() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = shell(dir.path());
+    selected(&mut shell);
+    let mut drag = TreeDrag::pressed(DragSource::Folder("Alpha".to_owned()), Point::ORIGIN);
+    assert!(drag.moved(Point::new(100.0, 100.0)));
+    drag.over = Some(DropTarget::Folder("Beta".to_owned()));
+    shell.tree_drag = Some(drag);
+
+    let _ = shell.update(Message::EscapeUntaken);
+    let _ = shell.update(Message::TreeDragEnd);
+
+    assert_kept(&shell);
+    assert!(shell.app.folder_paths().contains(&"Alpha".to_owned()));
+}
+
+#[test]
+fn escape_over_the_settings_leaves_the_tree_alone() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = shell(dir.path());
+    selected(&mut shell);
+    let _ = shell.update(Message::ShowSettings);
+    assert!(shell.settings_shown());
+    let _ = shell.update(Message::EscapeUntaken);
+    assert_kept(&shell);
+}
+
+fn any_field(candidate: Candidate<'_>) -> Option<Target> {
+    matches!(candidate, Candidate::TextInput { .. }).then(|| Target::from(candidate))
+}
+
+#[test]
+fn a_press_in_a_field_of_a_tool_takes_the_keyboard_from_the_tree() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = shell(dir.path());
+    selected(&mut shell);
+    let _ = shell.update(Message::OpenTool(ToolId::Totp));
+    let _ = shell.update(Message::ContentRelease);
+
+    let mut ui = iced_test::simulator(shell.focusable_content());
+    ui.click(any_field).expect("a field of the tool");
+    for message in ui.into_messages().collect::<Vec<_>>() {
+        let _ = shell.update(message);
+    }
+    // Escape in the field, then once it let go.
+    let _ = shell.update(Message::DialogKey { confirm: false });
+    let _ = shell.update(Message::EscapeUntaken);
+
+    assert_kept(&shell);
 }

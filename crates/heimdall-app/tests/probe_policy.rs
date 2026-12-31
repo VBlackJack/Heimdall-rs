@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-//! The organisation's policy on the background check of the servers. The states are set on
-//! the application: the machine's registry is neither read nor written.
+//! The organisation's policy on the background check of the servers. The application reads
+//! no registry for it, the window does at start: the states are set here.
 
 use std::path::Path;
 

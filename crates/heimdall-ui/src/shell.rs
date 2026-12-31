@@ -2232,6 +2232,11 @@ impl Shell {
         // Read first: what is on disk tells a new installation apart.
         let (memory, left) = window_left(&config.profiles_file);
         let mut shell = Self::with_config(config);
+        // Read here and nowhere else, so that no test of the application reads the
+        // registry; before the first check of the servers.
+        shell
+            .app
+            .set_probe_policy(heimdall_app::probe_policy::machine_policy());
         // The sidebar as the window was left.
         if let Some(width) = kept_sidebar_width(left.sidebar_width) {
             shell.sidebar_width = width;
@@ -3199,11 +3204,12 @@ impl Shell {
         if self.gated() && matches!(message, Message::Shortcut(_) | Message::FilesKey(_)) {
             return Task::none();
         }
-        // Escape, a tab dragged, gives the drag up first, taken by a widget or not.
+        // Escape, a tab or a row of the tree dragged, gives the drag up first, taken by a
+        // widget or not.
         if matches!(
             message,
             Message::EscapeUntaken | Message::DialogKey { confirm: false }
-        ) && self.cancel_tab_drag()
+        ) && (self.cancel_tab_drag() || self.cancel_tree_drag())
         {
             return Task::none();
         }
@@ -8397,6 +8403,16 @@ impl Shell {
         true
     }
 
+    /// Gives up the drag of a row of the tree, dropping nothing; `false` without one.
+    fn cancel_tree_drag(&mut self) -> bool {
+        if !self.tree_drag.as_ref().is_some_and(|drag| drag.active) {
+            return false;
+        }
+        self.tree_drag = None;
+        self.tree_press = None;
+        true
+    }
+
     /// The pointer moved, a press on a tab held: once it is a drag, where the content is
     /// drawn is asked, for a drop there to split the tab shown, and how large the window
     /// is, for a drop out of it to detach the tab. The content is not watched for the
@@ -8795,13 +8811,12 @@ impl Shell {
 
     /// The session shown; while the tree has the keyboard, a click in it takes it back.
     fn focusable_content(&self) -> Element<'_, Message> {
-        if self.tree_focused {
-            mouse_area(self.content())
-                .on_press(Message::ContentFocus)
-                .into()
-        } else {
-            self.content()
-        }
+        // A field takes the press that focuses it, so the content is watched from outside.
+        // Always wrapped: the widgets inside keep their state when the tree lets go.
+        crate::forwards_view::press_noted(
+            self.content(),
+            self.tree_focused.then_some(Message::ContentFocus),
+        )
     }
 
     /// A tree shortcut holding Ctrl: Ctrl+E edits the profile selected when the tree has
@@ -8923,7 +8938,8 @@ impl Shell {
             FilesKey::Focus(side) => self.tree_fold(cursor, side == Side::Remote),
             // Escape, as the C# tree's: several sessions selected come down to the one the
             // keyboard is on, else the search is cleared.
-            FilesKey::CancelLoad => self.tree_escape(several),
+            // Only with the tree in sight: another page keeps what is selected.
+            FilesKey::CancelLoad if self.page == Page::Tab => self.tree_escape(several),
             FilesKey::Open => match cursor {
                 Some(TreeCursor::Folder(path)) => {
                     let effects = self.app.update(AppMessage::ToggleFolder(path.clone()));
@@ -8984,19 +9000,20 @@ impl Shell {
         Vec::new()
     }
 
-    /// The place among [`Self::tree_cursors`] of the closed folder hiding the session
-    /// `cursor` names: where the keyboard goes on from when its row is not shown.
+    /// The place among [`Self::tree_cursors`] of the outermost closed folder hiding the
+    /// row `cursor` names: where the keyboard goes on from when its row is not shown.
     fn closed_folder_holding(&self, cursor: &TreeCursor) -> Option<usize> {
-        let TreeCursor::Profile(id) = cursor else {
-            return None;
+        // The folder the row is in; a folder hidden is inside the closed one by its path.
+        let group = match cursor {
+            TreeCursor::Folder(path) => Some(path.clone()),
+            TreeCursor::Profile(id) => self
+                .app
+                .profile_summaries()
+                .into_iter()
+                .find(|profile| profile.id == *id)?
+                .group
+                .filter(|group| !group.is_empty()),
         };
-        let group = self
-            .app
-            .profile_summaries()
-            .into_iter()
-            .find(|profile| profile.id == *id)?
-            .group
-            .filter(|group| !group.is_empty());
         self.app
             .tree_rows(&self.search)
             .iter()
