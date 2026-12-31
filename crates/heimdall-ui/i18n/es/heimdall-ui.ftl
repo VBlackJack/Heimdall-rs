@@ -6471,6 +6471,7 @@ ui-tool-cmdlib-value-path = { $label } debe ser una ruta de como máximo { $max 
 ui-tool-cmdlib-value-long = { $label } supera los { $max } caracteres.
 ui-tool-cmdlib-value-dangerous = { $label } contiene un carácter que el shell leería como sintaxis.
 ui-tool-cmdlib-value-control = { $label } contiene un salto de línea u otro carácter de control.
+ui-tool-cmdlib-value-option-or-traversal = { $label } no debe empezar por un guion ni contener dos puntos seguidos.
 ui-tool-cmdlib-import = Importar
 ui-tool-cmdlib-export = Exportar
 ui-tool-cmdlib-import-title = Importar comandos

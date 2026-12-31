@@ -3649,6 +3649,10 @@ pub(super) fn value_error(error: &ValueError) -> String {
             fl!("ui-tool-cmdlib-value-dangerous", label = label.as_str())
         }
         ValueError::Control(label) => fl!("ui-tool-cmdlib-value-control", label = label.as_str()),
+        ValueError::OptionOrTraversal(label) => fl!(
+            "ui-tool-cmdlib-value-option-or-traversal",
+            label = label.as_str()
+        ),
     }
 }
 
