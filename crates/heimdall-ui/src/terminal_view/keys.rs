@@ -125,6 +125,17 @@ pub fn is_ctrl_v(key: &keyboard::Key, physical: Physical, modifiers: keyboard::M
         && letter(key, physical) == Some('v')
 }
 
+/// Whether `key` is Ctrl+C alone, whatever the keyboard's layout: it copies a selection
+/// waiting to be copied, where selecting copies nothing.
+#[must_use]
+pub fn is_ctrl_c(key: &keyboard::Key, physical: Physical, modifiers: keyboard::Modifiers) -> bool {
+    modifiers.control()
+        && !modifiers.shift()
+        && !modifiers.alt()
+        && !modifiers.logo()
+        && letter(key, physical) == Some('c')
+}
+
 /// Whether `key` is Ctrl+W alone, whatever the keyboard's layout: in a terminal it is
 /// readline's word erase; left by every widget, it closes the session shown, as the C#.
 #[must_use]

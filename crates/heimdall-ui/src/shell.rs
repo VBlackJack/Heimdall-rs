@@ -4792,13 +4792,14 @@ impl Shell {
             .highlighting(self.terminal_highlighting())
             .ctrl_v(self.app.settings().ctrl_v_paste)
             .ctrl_k(self.app.settings().ctrl_k_terminal)
+            .copy_on_select(self.app.settings().terminal_copy_on_select)
             .interactive(interactive)
             .reduced_motion(self.reduced_motion)
             .font(self.terminal_font())
             .font_size(self.font_size(tab.id))
             .on_zoom(|zoom| Message::Shortcut(WindowShortcut::Zoom(zoom)));
         // Shift+right-click offers to save the selection to the command library, in a
-        // session of text drawn in the main window; a plain right-click still pastes.
+        // session of text drawn in the main window; a plain right-click keeps its own act.
         if self.app.can_capture_command(tab) && !self.app.is_floating(tab.id) {
             view.on_capture_menu(|tab| Message::OpenTreeMenu(TreeMenu::Capture(tab)))
         } else {

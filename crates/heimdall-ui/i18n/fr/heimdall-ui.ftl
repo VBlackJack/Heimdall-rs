@@ -1664,6 +1664,8 @@ ui-settings-terminal-scrollback-hint = Chaque onglet consomme de la mémoire à 
 ui-settings-terminal-scrollback-refused = L'historique du terminal doit être compris entre { $min } et { $max } lignes.
 ui-settings-terminal-osc52-write = Autoriser les programmes du terminal à écrire dans le presse-papiers (OSC 52)
 ui-settings-terminal-osc52-write-hint = Un programme d'un terminal, y compris sur un serveur, peut alors remplacer ce que vous allez coller. La lecture du presse-papiers reste bloquée.
+ui-settings-terminal-copy-on-select = Copier le texte dès qu'il est sélectionné
+ui-settings-terminal-copy-on-select-hint = Désactivé, le clic droit ou Ctrl+C copie votre sélection visible (pas un résultat de recherche) puis la retire. Sans elle, le clic droit colle et Ctrl+C va au shell.
 
 ## Règles de surlignage du terminal dans la page Paramètres, comme les "Règles de surlignage" de la carte Terminal du C#.
 ui-settings-terminal-highlights = Surligner les mots-clés des journaux dans les terminaux

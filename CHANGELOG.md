@@ -38,6 +38,11 @@ meant for users is published separately.
   terminal, 10,000 by default as before. It applies to the tabs opened after the change, is
   carried over from the C# `TerminalScrollbackLines`, and is written to the settings file
   only when it differs from the default.
+- **Copy text as soon as it is selected** setting (Terminal settings), on by default: off,
+  selecting copies nothing, and a right click or Ctrl+C copies the selected text, then drops
+  the selection; without a selection, a right click pastes and Ctrl+C reaches the shell. It
+  is written to the settings file only when off; an older version drops it at its first save
+  and copies on selection again.
 - **Let terminal programs write to the clipboard (OSC 52)** setting (Terminal settings),
   off by default: a program such as tmux or vim, on a server included, can copy text to this
   computer's clipboard, up to 128 KiB. Reading the clipboard is never answered, nothing is
