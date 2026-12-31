@@ -7313,3 +7313,5 @@ ui-tool-authkeys-agent-empty = No key in the agent.
 ui-tool-authkeys-confirm-add = Add { $fingerprint } to the authorized keys of { $session } ({ $account })?
 ui-tool-authkeys-confirm-options = Written with the options: { $options }
 ui-tool-authkeys-confirm-no-options = Written with no options.
+ui-agent-manage-error-lost = The connection to the agent was lost before it answered. Check the list.
+ui-tool-authkeys-confirm-comment = Comment: { $comment }

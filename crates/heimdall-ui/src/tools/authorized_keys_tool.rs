@@ -37,6 +37,7 @@ use iced::{Alignment, Element, Length, Task, window};
 
 use super::LocalizedText;
 use super::ToolMessage;
+use super::agent_card::listing_failed;
 use crate::file_dialog::{FileDialog, Pick};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -169,7 +170,7 @@ impl std::fmt::Display for AgentChoice {
 
 /// An addition of a picked key waiting for the user's word: what will be written, and
 /// where, as the question says them.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct PendingAdd {
     session: TabId,
     key: PickedKey,
@@ -179,9 +180,49 @@ struct PendingAdd {
     target: (String, String),
 }
 
+// The account and the key's comment are not written to a log.
+impl std::fmt::Debug for PendingAdd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingAdd")
+            .field("session", &self.session)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The most of an agent's comment kept, in bytes.
+const MAX_COMMENT_BYTES: usize = 1024;
+
+/// `comment` cut to [`MAX_COMMENT_BYTES`], between two characters.
+fn capped(comment: &str) -> &str {
+    let mut end = comment.len().min(MAX_COMMENT_BYTES);
+    while !comment.is_char_boundary(end) {
+        end -= 1;
+    }
+    &comment[..end]
+}
+
+/// What `agent` could not give: why it listed nothing, and the entries not read.
+fn agent_notes(agent: &LoadedAgent) -> Vec<LocalizedText> {
+    let name = visible_text(&agent.name);
+    let failed = agent.keys.as_ref().err().copied().map(|error| {
+        let name = name.clone();
+        LocalizedText::new(move || format!("{name}: {}", listing_failed(error)))
+    });
+    let count = agent.unreadable;
+    let unreadable = (count > 0).then(|| {
+        LocalizedText::new(move || {
+            format!(
+                "{name}: {}",
+                fl!("ui-agent-manage-unreadable", count = count)
+            )
+        })
+    });
+    failed.into_iter().chain(unreadable).collect()
+}
+
 /// The line `key` of an agent goes as: with its comment unless the line would be refused.
 fn agent_line(key: &LoadedKey) -> String {
-    let commented = format!("{} {}", key.public_line, key.comment);
+    let commented = format!("{} {}", key.public_line, capped(&key.comment));
     if keys::validate_public_key_line(&commented).is_some() {
         commented.trim_end().to_owned()
     } else {
@@ -283,6 +324,8 @@ pub struct AuthorizedKeysPane {
     agent_request: u64,
     /// Their keys, once listed.
     agent_keys: Option<Vec<AgentChoice>>,
+    /// What an agent could not give of that listing.
+    agent_notes: Vec<LocalizedText>,
 }
 
 impl AuthorizedKeysPane {
@@ -290,14 +333,22 @@ impl AuthorizedKeysPane {
     pub(super) fn set_agent_source(&mut self, source: AgentSource) {
         if self.agent_source.as_ref() != Some(&source) {
             self.agent_source = Some(source);
-            self.agent_keys = None;
-            self.agent_request += 1;
+            self.drop_agent_keys();
         }
     }
 
-    /// The window went behind its lock: no addition stays asked.
+    /// Forgets the agents' keys listed, and the listing awaited.
+    fn drop_agent_keys(&mut self) {
+        self.agent_keys = None;
+        self.agent_notes.clear();
+        self.agent_request += 1;
+    }
+
+    /// The window went behind its lock: no addition stays asked, and the agents' keys
+    /// listed go.
     pub(super) fn gate(&mut self) {
         self.pending_add = None;
+        self.drop_agent_keys();
     }
 
     /// Tells the pane the sessions open now. The first time, the session the tool was opened
@@ -478,12 +529,15 @@ impl AuthorizedKeysPane {
                         .map(|key| AgentChoice {
                             label: visible_text(&format!(
                                 "{} {} {}",
-                                key.comment, key.kind, key.fingerprint
+                                capped(&key.comment),
+                                key.kind,
+                                key.fingerprint
                             )),
                             line: PickedKey(agent_line(key)),
                         })
                         .collect();
                     self.agent_keys = Some(choices);
+                    self.agent_notes = agents.iter().flat_map(agent_notes).collect();
                 }
             }
             AuthorizedKeysMessage::AgentKeyChosen(choice) => self.pick(choice.line),
@@ -493,6 +547,9 @@ impl AuthorizedKeysPane {
                     && let Some(pending) = self.pending_add.take()
                     && self.selected == Some(pending.session)
                     && let Some(shell) = self.shell()
+                    // Still who the question named.
+                    && visible_text(shell.connection.account().unwrap_or_default())
+                        == pending.target.1
                 {
                     return self.send_add(tab, shell, pending.key.0, pending.options);
                 }
@@ -518,8 +575,7 @@ impl AuthorizedKeysPane {
         let Some(source) = self.agent_source.clone() else {
             return Task::none();
         };
-        self.agent_request += 1;
-        self.agent_keys = None;
+        self.drop_agent_keys();
         let request = self.agent_request;
         Task::perform(
             async move { heimdall_ssh::list_loaded(&source).await },
@@ -961,27 +1017,38 @@ impl AuthorizedKeysPane {
                 options = visible_text(&pending.options)
             )
         };
-        column![
+        let comment = keys::parse_lines(&pending.key.0)
+            .first()
+            .map(|entry| visible_text(capped(&entry.comment)))
+            .filter(|comment| !comment.is_empty());
+        let mut question = column![
             text(asked)
                 .size(font_size::BODY)
                 .style(styles::warning_text),
-            text(options).size(font_size::BODY),
-            row![
-                super::action_button(
-                    fl!("ui-tool-authkeys-add"),
-                    true,
-                    Some(send(AuthorizedKeysMessage::ConfirmAdd)),
-                ),
-                super::action_button(
-                    fl!("ui-tool-authkeys-cancel"),
-                    false,
-                    Some(send(AuthorizedKeysMessage::CancelAdd)),
-                ),
-            ]
-            .spacing(spacing::SM),
-        ]
-        .spacing(spacing::XS)
-        .into()
+        ];
+        if let Some(comment) = comment {
+            let said = fl!("ui-tool-authkeys-confirm-comment", comment = comment);
+            question = question.push(text(said).size(font_size::BODY));
+        }
+        question
+            .push(text(options).size(font_size::BODY))
+            .push(
+                row![
+                    super::action_button(
+                        fl!("ui-tool-authkeys-add"),
+                        true,
+                        Some(send(AuthorizedKeysMessage::ConfirmAdd)),
+                    ),
+                    super::action_button(
+                        fl!("ui-tool-authkeys-cancel"),
+                        false,
+                        Some(send(AuthorizedKeysMessage::CancelAdd)),
+                    ),
+                ]
+                .spacing(spacing::SM),
+            )
+            .spacing(spacing::XS)
+            .into()
     }
 
     fn add_card<'a>(&'a self, tab: TabId) -> Element<'a, Message> {
@@ -1025,11 +1092,11 @@ impl AuthorizedKeysPane {
         .spacing(spacing::SM)
         .align_y(Alignment::Center);
         match &self.agent_keys {
-            Some(choices) if choices.is_empty() => {
+            Some(choices) if choices.is_empty() && self.agent_notes.is_empty() => {
                 pick =
                     pick.push(text(fl!("ui-tool-authkeys-agent-empty")).size(font_size::CAPTION));
             }
-            Some(choices) => {
+            Some(choices) if !choices.is_empty() => {
                 pick = pick.push(
                     pick_list(choices.clone(), None::<AgentChoice>, move |choice| {
                         send(AuthorizedKeysMessage::AgentKeyChosen(choice))
@@ -1039,17 +1106,25 @@ impl AuthorizedKeysPane {
                     .width(Length::Fill),
                 );
             }
-            None => {}
+            _ => {}
         }
         let mut card = column![
             super::field_label(fl!("ui-tool-authkeys-key-label")),
             key,
             pick,
-            super::field_label(fl!("ui-tool-authkeys-options-label")),
-            options,
-            add,
-        ]
-        .spacing(spacing::SM);
+        ];
+        for note in &self.agent_notes {
+            card = card.push(
+                text(note.text())
+                    .size(font_size::CAPTION)
+                    .style(styles::error_text),
+            );
+        }
+        let mut card = card
+            .push(super::field_label(fl!("ui-tool-authkeys-options-label")))
+            .push(options)
+            .push(add)
+            .spacing(spacing::SM);
         if let Some(pending) = &self.pending_add {
             card = card.push(Self::add_question(tab, pending));
         }
@@ -1401,5 +1476,66 @@ mod tests {
         assert_eq!(agent_line(&key), format!("{line} me@host"));
         key.comment = "a\u{202e}b".to_owned();
         assert_eq!(agent_line(&key), line);
+    }
+
+    #[test]
+    fn a_session_lost_takes_its_question_with_it() {
+        let mut pane = AuthorizedKeysPane::default();
+        let tab = a_tab();
+        pane.selected = Some(tab);
+        pane.pending_add = Some(PendingAdd {
+            session: tab,
+            key: PickedKey(String::new()),
+            options: String::new(),
+            fingerprint: String::new(),
+            target: (String::new(), String::new()),
+        });
+        assert!(pane.set_shells(tab, Vec::new(), None).is_none());
+        assert!(pane.pending_add.is_none());
+        // The same tab chosen again once reconnected: there is nothing left to confirm.
+        pane.selected = Some(tab);
+        let _ = pane.update(tab, AuthorizedKeysMessage::ConfirmAdd);
+        assert!(!pane.busy);
+    }
+
+    #[test]
+    fn one_agent_failing_is_said_beside_the_others_keys() {
+        let mut pane = AuthorizedKeysPane::default();
+        let tab = a_tab();
+        let line =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let agents = vec![
+            LoadedAgent {
+                place: 0,
+                name: "Broken".to_owned(),
+                keys: Err(heimdall_ssh::AgentOpError::Refused),
+                unreadable: 0,
+            },
+            LoadedAgent {
+                place: 1,
+                name: "Working".to_owned(),
+                keys: Ok(vec![LoadedKey {
+                    kind: "ssh-ed25519".to_owned(),
+                    fingerprint: "SHA256:abc".to_owned(),
+                    comment: "\u{e9}".repeat(600),
+                    blob: Vec::new(),
+                    public_line: line.to_owned(),
+                    certificate: false,
+                }]),
+                unreadable: 0,
+            },
+        ];
+        let request = pane.agent_request;
+        let _ = pane.update(tab, AuthorizedKeysMessage::AgentKeys(request, agents));
+        assert_eq!(pane.agent_keys.as_ref().map(Vec::len), Some(1));
+        assert_eq!(pane.agent_notes.len(), 1);
+        assert!(pane.agent_notes[0].text().starts_with("Broken: "));
+        let choice = pane.agent_keys.as_ref().map(|keys| keys[0].clone());
+        let _ = pane.update(
+            tab,
+            AuthorizedKeysMessage::AgentKeyChosen(choice.expect("listed")),
+        );
+        let comment = pane.key_input.strip_prefix(line).expect("the key").trim();
+        assert_eq!(comment.len(), MAX_COMMENT_BYTES);
     }
 }

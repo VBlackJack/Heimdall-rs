@@ -46,6 +46,13 @@ const MAX_REPLY_LEN: usize = 256 * 1024;
 /// How the algorithm name of a certificate ends.
 const CERTIFICATE_SUFFIX: &[u8] = b"-cert-v01@openssh.com";
 
+/// What each level of certificate nesting carries in its algorithm name.
+const CERTIFICATE_MARKER: &[u8] = b"-cert-v01@";
+
+/// The most of those a blob may hold, as russh's own guard: ssh-key decodes a certificate
+/// within a certificate without a limit, and a deep one overflows the stack.
+const MAX_CERTIFICATE_NESTING: usize = 8;
+
 /// Why an agent did not do what was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum AgentOpError {
@@ -58,6 +65,9 @@ pub enum AgentOpError {
     /// It could not be reached, or the connection to it failed.
     #[error("the agent could not be reached")]
     Unreachable,
+    /// The connection failed once the request was sent: whether it was done is not known.
+    #[error("the connection to the agent was lost")]
+    Lost,
     /// Its answer could not be read.
     #[error("the agent answered something else")]
     Protocol,
@@ -147,7 +157,7 @@ pub async fn remove_key(
 /// An [`AgentOpError`].
 pub async fn clear(source: &AgentSource, place: usize) -> Result<(), AgentOpError> {
     let agent = agent_at(source, place).await?;
-    done(request(agent, &[REMOVE_ALL_IDENTITIES], AGENT_REQUEST_TIMEOUT).await?)
+    done(&request(agent, &[REMOVE_ALL_IDENTITIES], AGENT_REQUEST_TIMEOUT).await?)
 }
 
 async fn agent_at(source: &AgentSource, place: usize) -> Result<Agent, AgentOpError> {
@@ -181,11 +191,11 @@ async fn remove_from(agent: Agent, blob: &[u8], limit: Duration) -> Result<(), A
     let mut body = vec![REMOVE_IDENTITY];
     body.extend_from_slice(&length.to_be_bytes());
     body.extend_from_slice(blob);
-    done(request(agent, &body, limit).await?)
+    done(&request(agent, &body, limit).await?)
 }
 
 /// What a request that only succeeds or not was answered.
-fn done(reply: Vec<u8>) -> Result<(), AgentOpError> {
+fn done(reply: &[u8]) -> Result<(), AgentOpError> {
     match reply.first() {
         Some(&SUCCESS) => Ok(()),
         Some(&FAILURE) => Err(AgentOpError::Refused),
@@ -201,8 +211,9 @@ async fn request(agent: Agent, body: &[u8], limit: Duration) -> Result<Vec<u8>, 
     frame.extend_from_slice(body);
     let mut stream = agent.into_inner();
     let exchange = async {
-        let failed = |_| AgentOpError::Unreachable;
-        stream.write_all(&frame).await.map_err(failed)?;
+        let unsent = |_| AgentOpError::Unreachable;
+        let failed = |_| AgentOpError::Lost;
+        stream.write_all(&frame).await.map_err(unsent)?;
         stream.flush().await.map_err(failed)?;
         let mut head = [0; 4];
         stream.read_exact(&mut head).await.map_err(failed)?;
@@ -254,6 +265,14 @@ fn identities(reply: &[u8]) -> Result<(Vec<LoadedKey>, usize), AgentOpError> {
 
 /// The entry of `blob`, or `None` when it cannot be read.
 fn identity(blob: &[u8], comment: &[u8]) -> Option<LoadedKey> {
+    // Before anything decodes it.
+    let nesting = blob
+        .windows(CERTIFICATE_MARKER.len())
+        .filter(|window| *window == CERTIFICATE_MARKER)
+        .count();
+    if nesting > MAX_CERTIFICATE_NESTING {
+        return None;
+    }
     let certificate = string(&mut &*blob)?.ends_with(CERTIFICATE_SUFFIX);
     let data: KeyData = if certificate {
         Certificate::from_bytes(blob).ok()?.public_key().clone()
@@ -398,7 +417,7 @@ mod tests {
     async fn remove_all_is_framed_and_silence_times_out() {
         let (agent, read) = fake(Some(vec![SUCCESS]));
         let reply = request(agent, &[REMOVE_ALL_IDENTITIES], LIMIT).await;
-        assert_eq!(reply.and_then(done), Ok(()));
+        assert_eq!(reply.and_then(|reply| done(&reply)), Ok(()));
         assert_eq!(
             read.await.expect("asked"),
             [0, 0, 0, 1, REMOVE_ALL_IDENTITIES]
@@ -407,6 +426,39 @@ mod tests {
         assert_eq!(
             remove_from(agent, b"blob", Duration::from_millis(50)).await,
             Err(AgentOpError::TimedOut)
+        );
+    }
+
+    #[test]
+    fn a_blob_naming_too_many_certificates_is_not_decoded() {
+        let naming = |more: usize| {
+            let mut builder =
+                Builder::new([0; 16], key().key_data().clone(), 0, u64::MAX).expect("builder");
+            builder.cert_type(CertType::User).expect("type");
+            builder.valid_principal("alice").expect("principal");
+            builder.key_id("-cert-v01@".repeat(more)).expect("key id");
+            builder
+                .sign(&PrivateKey::from(Ed25519Keypair::from_seed(&[3; 32])))
+                .expect("signed")
+                .to_bytes()
+                .expect("encoded")
+        };
+        // The certificate's own name is one of them.
+        assert!(identity(&naming(7), b"eight").is_some());
+        assert!(identity(&naming(8), b"nine").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_connection_lost_after_the_request_leaves_the_outcome_unknown() {
+        let (client, mut server) = tokio::io::duplex(MAX_REPLY_LEN);
+        tokio::spawn(async move {
+            let mut frame = [0; 13];
+            server.read_exact(&mut frame).await.expect("asked");
+        });
+        let agent = AgentClient::connect(client).dynamic();
+        assert_eq!(
+            remove_from(agent, b"blob", LIMIT).await,
+            Err(AgentOpError::Lost)
         );
     }
 }

@@ -132,10 +132,13 @@ impl AgentCard {
         }
     }
 
-    /// The window went behind its lock: nothing stays waiting.
+    /// The window went behind its lock: nothing stays waiting, and the listing goes, so
+    /// that a key removed meanwhile is not shown any more.
     pub(super) fn gate(&mut self) {
+        self.listing = None;
         self.question = None;
         self.busy = false;
+        self.request += 1;
     }
 
     pub(super) fn update(&mut self, message: AgentCardMessage, tab: TabId) -> Task<Message> {
@@ -382,12 +385,13 @@ fn remove(tab: TabId, question: Question) -> Task<Message> {
     )
 }
 
-fn listing_failed(error: AgentOpError) -> String {
+pub(super) fn listing_failed(error: AgentOpError) -> String {
     match error {
         AgentOpError::Refused => fl!("ui-agent-manage-error-list"),
         AgentOpError::TimedOut => fl!("ui-agent-manage-unknown"),
         AgentOpError::Unreachable => fl!("ui-agent-manage-error-unreachable"),
         AgentOpError::Protocol => fl!("ui-agent-manage-error-protocol"),
+        AgentOpError::Lost => fl!("ui-agent-manage-error-lost"),
     }
 }
 
@@ -464,5 +468,22 @@ mod tests {
         assert!(card.question.is_none());
         card.set_source(AgentSource::Paths(Vec::new()));
         assert!(card.listing.is_none());
+    }
+
+    #[test]
+    fn one_agent_failing_leaves_the_other_to_work_on() {
+        let mut card = listed();
+        let request = card.request;
+        let failed = LoadedAgent {
+            keys: Err(AgentOpError::Refused),
+            ..agent(0)
+        };
+        let _ = card.apply(AgentCardMessage::Listed(request, vec![failed, agent(1)]));
+        let blob = vec![1, 2];
+        let _ = card.apply(AgentCardMessage::AskRemove { place: 0, blob });
+        assert!(card.question.is_none());
+        let blob = vec![1, 2];
+        let _ = card.apply(AgentCardMessage::AskRemove { place: 1, blob });
+        assert_eq!(card.question.as_ref().map(|asked| asked.place), Some(1));
     }
 }
