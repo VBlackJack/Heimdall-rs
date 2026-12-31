@@ -280,6 +280,8 @@ pub enum Notice {
     KeysNotSent,
     /// No image of the session shown could be copied.
     ScreenshotFailed,
+    /// Text was not put on the clipboard: another program held it.
+    ClipboardBusy,
     /// A secret was not put on the clipboard: the clipboard stayed held, or the markers that
     /// keep it out of the history and the cloud clipboard could not be set. The C#
     /// `SecretClipboardGuard.TryCopy` returns false there and the view shows no feedback;
@@ -758,6 +760,16 @@ impl App {
         self.announcements
             .push(Announcement::Notice(notice.clone()), SystemTime::now());
         self.notice = Some((notice, self.shown()));
+    }
+
+    /// The answer of a text copy. A failure takes the place of the notice said when the copy
+    /// was asked for; a success only takes back an earlier failure.
+    pub(super) fn clipboard_written(&mut self, written: bool) {
+        if !written {
+            self.tell(Notice::ClipboardBusy);
+        } else if matches!(self.notice, Some((Notice::ClipboardBusy, _))) {
+            self.notice = None;
+        }
     }
 
     /// The last announcements, newest first: the states the status bar said and the

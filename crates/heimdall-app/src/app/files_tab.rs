@@ -308,6 +308,16 @@ pub enum FilesMessage {
         /// Write over the server's file even though it changed, as the user said.
         overwrite: bool,
     },
+    /// Save the integrated editor's text as UTF-8 without a BOM, as the user chose once
+    /// its Latin-1 file could not hold a character of it. Still only over the file opened.
+    EditorSaveUtf8 {
+        /// Tab.
+        tab: TabId,
+        /// The editor.
+        id: crate::ids::EditorId,
+        /// The text.
+        text: String,
+    },
     /// The integrated editor's text was saved, or why not.
     EditorSaved {
         /// Tab.
@@ -803,6 +813,7 @@ impl std::fmt::Debug for FilesMessage {
             Self::EditorSave { tab, overwrite, .. } => {
                 write!(f, "EditorSave({}, {overwrite})", tab.value())
             }
+            Self::EditorSaveUtf8 { tab, .. } => write!(f, "EditorSaveUtf8({})", tab.value()),
             Self::EditorSaved { tab, result, .. } => {
                 write!(f, "EditorSaved({}, {})", tab.value(), result.is_ok())
             }

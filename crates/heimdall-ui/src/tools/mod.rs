@@ -1680,6 +1680,9 @@ impl ToolPanes {
                     password_tool::Outcome::Copy(slot, content, timer) => {
                         state.copy_secret(tab, slot, content, timer)
                     }
+                    outcome @ password_tool::Outcome::ClearClipboard(_) => {
+                        Task::batch([pane.clear_owed(), outcome.task(tab, main)])
+                    }
                     outcome => outcome.task(tab, main),
                 };
             }

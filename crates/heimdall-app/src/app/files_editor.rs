@@ -22,7 +22,7 @@ use super::{App, Dialog, Effect, FilesMessage};
 use crate::files::{EntryKind, FilesError};
 use crate::ids::{EditorId, TabId};
 use crate::integrated_edit::{EditorNotice, INTEGRATED_EDIT_LIMIT, IntegratedEdit};
-use crate::text_codec::{TextEncoding, encode};
+use crate::text_codec::{TextEncoding, encode, holds_c1_controls};
 
 impl App {
     /// A message of the integrated editor.
@@ -69,6 +69,7 @@ impl App {
                 text,
                 overwrite,
             } => self.editor_save(tab, id, &text, overwrite),
+            FilesMessage::EditorSaveUtf8 { tab, id, text } => self.editor_save_utf8(tab, id, &text),
             FilesMessage::EditorSaved {
                 tab,
                 id,
@@ -76,6 +77,9 @@ impl App {
                 dirty,
             } => {
                 let saved = result.is_ok() && !dirty;
+                if result.is_ok() {
+                    self.utf8_unconfirmed.remove(&id);
+                }
                 if let Some(edit) = self.editor_mut(tab, id) {
                     edit.saving = false;
                     edit.dirty = dirty;
@@ -113,6 +117,7 @@ impl App {
         | FilesMessage::EditorSealDue { tab, id, .. }
         | FilesMessage::EditorRecovered { tab, id }
         | FilesMessage::EditorSave { tab, id, .. }
+        | FilesMessage::EditorSaveUtf8 { tab, id, .. }
         | FilesMessage::EditorSaved { tab, id, .. }
         | FilesMessage::EditorReload { tab, id }
         | FilesMessage::EditorClose { tab, id } = &mut message
@@ -270,6 +275,9 @@ impl App {
         id: EditorId,
         result: Result<(TextEncoding, heimdall_files::Fingerprint), FilesError>,
     ) {
+        if result.is_ok() {
+            self.utf8_unconfirmed.remove(&id);
+        }
         let Some(edit) = self.editor_mut(tab, id) else {
             return;
         };
@@ -315,6 +323,7 @@ impl App {
         overwrite: bool,
     ) -> Vec<Effect> {
         let reloading = self.drafts.reloading.contains(&id);
+        let unconfirmed = self.utf8_unconfirmed.contains(&id);
         let Some(files) = self.files_mut(tab) else {
             return Vec::new();
         };
@@ -322,7 +331,7 @@ impl App {
         let Some(edit) = files.editor.as_mut().filter(|edit| edit.id == id) else {
             return Vec::new();
         };
-        let Some((encoding, fingerprint)) = edit.opened else {
+        let Some((mut encoding, fingerprint)) = edit.opened else {
             return Vec::new();
         };
         if edit.saving || reloading {
@@ -333,23 +342,66 @@ impl App {
             edit.notice = Some(EditorNotice::SessionEnded);
             return Vec::new();
         };
-        let bytes = match encode(text, encoding) {
-            Ok(bytes) => bytes,
+        // A UTF-8 save that did not go through leaves no choice made: a plain Save is for
+        // the file as it was read. Overwrite answers that very save's conflict.
+        let back_to_latin1 = unconfirmed && !overwrite;
+        if back_to_latin1 {
+            encoding = TextEncoding::Latin1;
+            edit.opened = Some((encoding, fingerprint));
+        }
+        let effects = match encode(text, encoding) {
+            Ok(bytes) => {
+                edit.saving = true;
+                edit.notice = None;
+                vec![Effect::SaveEditor {
+                    tab,
+                    id,
+                    client,
+                    remote: edit.remote.clone(),
+                    bytes,
+                    expected: (!overwrite).then_some(fingerprint),
+                }]
+            }
             Err(at) => {
                 edit.notice = Some(EditorNotice::Unencodable(at));
-                return Vec::new();
+                Vec::new()
             }
         };
-        edit.saving = true;
-        edit.notice = None;
-        vec![Effect::SaveEditor {
-            tab,
-            id,
-            client,
-            remote: edit.remote.clone(),
-            bytes,
-            expected: (!overwrite).then_some(fingerprint),
-        }]
+        if back_to_latin1 {
+            self.utf8_unconfirmed.remove(&id);
+        }
+        effects
+    }
+
+    /// Saves `text` as UTF-8 without a BOM, only once a save found a character the file's
+    /// Latin-1 cannot hold. The encoding changes now, on the user's word, not once the save
+    /// succeeded: an Overwrite after a conflict must send UTF-8 too. Until one succeeds, a
+    /// plain Save goes back to Latin-1. The file opened is still the only one written over.
+    /// Refused for a text that holds C1 controls ([`holds_c1_controls`]).
+    fn editor_save_utf8(&mut self, tab: TabId, id: EditorId, text: &str) -> Vec<Effect> {
+        let reloading = self.drafts.reloading.contains(&id);
+        let Some(files) = self.files_mut(tab) else {
+            return Vec::new();
+        };
+        let connected = files.client.is_some();
+        let Some(edit) = files.editor.as_mut().filter(|edit| edit.id == id) else {
+            return Vec::new();
+        };
+        if !matches!(edit.notice, Some(EditorNotice::Unencodable(_)))
+            || edit.saving
+            || reloading
+            || !connected
+            || holds_c1_controls(text)
+        {
+            return Vec::new();
+        }
+        let Some((encoding @ TextEncoding::Latin1, _)) = edit.opened.as_mut() else {
+            return Vec::new();
+        };
+        *encoding = TextEncoding::Utf8 { bom: false };
+        let effects = self.editor_save(tab, id, text, false);
+        self.utf8_unconfirmed.insert(id);
+        effects
     }
 
     /// Reload, as the C# conflict question's: the server's file is read again, and once it

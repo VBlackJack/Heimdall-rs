@@ -42,6 +42,16 @@ meant for users is published separately.
   log, also on servers without `MLSD`.
 - Saving a file as root works on servers with coreutils older than 8.24, whose `sync` has no
   `-f`: the new content is flushed with `dd`. The folder is not flushed on those servers.
+- Windows: copying text (from a terminal, or "Copy path") while another program holds the
+  clipboard no longer fails in silence: the write is tried again, and the status bar says when
+  the text could not be copied.
+- Integrated editor: a file read as Latin-1 whose text holds a character Latin-1 cannot store
+  can now be saved, with a "Save as UTF-8" button beside the notice that says so.
+  Not offered for a file that also holds characters of another code page, such as Windows-1252,
+  which the conversion would damage.
+- Windows Hello: enrolment was refused on a Windows whose `tpmtool` output has accented
+  characters, French included. A Spanish Windows is now read too, and the yes is read on the line
+  that says whether the TPM is present.
 
 ## [2026.123001] - 2026-12-30
 
