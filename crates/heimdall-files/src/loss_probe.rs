@@ -44,7 +44,15 @@ context_type() {
 label() {
   folder=${1%/*}; [ -n "$folder" ] || folder=/
   own=$(context_type "$1") && up=$(context_type "$folder") || return 1
+  # A new file of a home or of a temporary folder takes another type than the folder's own.
+  case $up in *_home_dir_t|tmp_t) return 0 ;; esac
   [ "$own" = "$up" ] || flags=${flags}l
+}
+# A new file of a folder with a default access list takes one: what would differ is not
+# told from here.
+acl_lost() {
+  folder=${1%/*}; [ -n "$folder" ] || folder=/
+  if eval "$2" </dev/null >/dev/null 2>&1; then flags=${flags}u; else flags=${flags}a; fi
 }
 probe() {
   s=$(stat -c '%u %s %Y' -- "$2" </dev/null 2>/dev/null) || s=$(stat -f '%u %z %m' -- "$2" </dev/null 2>/dev/null) || { printf '%s - - u\n' "$1"; return; }
@@ -59,7 +67,9 @@ probe() {
           '#'*|'') ;;
           security.capability) flags=${flags}c ;;
           security.selinux) label "$2" || flags=${flags}u ;;
-          system.posix_acl_access) flags=${flags}a ;;
+          system.posix_acl_access)
+            acl_lost "$2" 'getfattr --absolute-names -n system.posix_acl_default -- "$folder"' ;;
+          system.nfs4_acl) flags=${flags}u ;;
           *) flags=${flags}x ;;
         esac
       done
@@ -73,7 +83,10 @@ probe() {
     if command -v getfacl >/dev/null 2>&1 && acl=$(getfacl -c -- "$2" </dev/null 2>/dev/null); then
       old=$IFS; IFS=$nl; set -f
       for line in $acl; do
-        case $line in ''|'#'*|user::*|group::*|other::*) ;; *) flags=${flags}a ;; esac
+        case $line in
+          ''|'#'*|user::*|group::*|other::*) ;;
+          *) acl_lost "$2" 'getfacl -c -d -- "$folder" | grep .' ;;
+        esac
       done
       set +f; IFS=$old
     fi
@@ -245,6 +258,75 @@ mod tests {
             [Losses::UNCHECKED],
             "an answer cut short"
         );
+    }
+
+    /// The script over tools of its own: `/home/u`, `/tmp`, `/etc` and `/shared`, the
+    /// last with a default access list, each file with one thing its name says.
+    #[test]
+    fn a_new_file_of_the_folder_is_not_counted_as_a_loss() {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+
+        const TOOLS: &str = r#"
+id() { echo 1000; }
+stat() {
+  case $2 in
+    %C) case $4 in
+          /home/u) echo u:object_r:user_home_dir_t:s0 ;;
+          /tmp) echo u:object_r:tmp_t:s0 ;;
+          /etc) echo u:object_r:etc_t:s0 ;;
+          *) echo u:object_r:user_home_t:s0 ;;
+        esac ;;
+    *) echo '1000 5 100' ;;
+  esac
+}
+getfattr() {
+  case $3 in
+    system.posix_acl_default) [ "$5" = /shared ] ;;
+    *) case $5 in
+         */labelled) echo security.selinux ;;
+         */acl) echo system.posix_acl_access ;;
+         */nfs) echo system.nfs4_acl ;;
+       esac ;;
+  esac
+}
+"#;
+        let files: Vec<Probed<'_>> = [
+            &b"/home/u/labelled"[..],
+            b"/tmp/labelled",
+            b"/etc/labelled",
+            b"/shared/acl",
+            b"/etc/acl",
+            b"/etc/nfs",
+        ]
+        .into_iter()
+        .map(file)
+        .collect();
+        let script = String::from_utf8(probe_script(&files, TOKEN)).expect("text");
+        let script = script.replacen("\nme=$(", &format!("{TOOLS}me=$("), 1);
+        let mut shell = Command::new("sh")
+            .arg("-s")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("sh");
+        shell
+            .stdin
+            .take()
+            .expect("input")
+            .write_all(script.as_bytes())
+            .expect("script");
+        let output = shell.wait_with_output().expect("ran").stdout;
+        let found = read_probe(&output, &files, TOKEN);
+
+        let lost = Losses::default();
+        let label = Losses {
+            label: true,
+            ..lost
+        };
+        let acl = Losses { acl: true, ..lost };
+        let unchecked = Losses::UNCHECKED;
+        assert_eq!(found, [lost, lost, label, unchecked, acl, unchecked]);
     }
 
     #[test]
