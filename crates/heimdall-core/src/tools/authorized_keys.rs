@@ -718,11 +718,32 @@ fn parse_section_line(line: &str, nonce: &str) -> Option<(usize, Section)> {
 /// Parses the output of the listing script: every key line is attributed to the file of its
 /// section, a later file that is a symbolic link or cannot be read is reported instead of
 /// read, and only a marker carrying this call's nonce counts.
+#[cfg(test)]
 fn parse_list_response(
     output: &RemoteOutput,
     files: &FileSet,
     nonce: &str,
 ) -> Result<KeyList, KeysError> {
+    parse_list_counting(output, files, nonce).map(|(list, _)| list)
+}
+
+/// How many lines of `content` are neither blank, a comment, nor a key that can be read.
+fn unread_lines(content: &str) -> usize {
+    let written = content
+        .replace("\r\n", "\n")
+        .split('\n')
+        .filter(|line| !line.trim().is_empty() && !line.trim().starts_with('#'))
+        .count();
+    written - parse_lines(content).len()
+}
+
+/// The listing of `output`, with the number of lines of its files that could not be read as
+/// keys.
+fn parse_list_counting(
+    output: &RemoteOutput,
+    files: &FileSet,
+    nonce: &str,
+) -> Result<(KeyList, usize), KeysError> {
     let lines: Vec<String> = output
         .stdout
         .replace("\r\n", "\n")
@@ -788,6 +809,7 @@ fn parse_list_response(
     let mut entries = Vec::new();
     let mut inspected = Vec::new();
     let mut not_inspected = Vec::new();
+    let mut unread = 0;
     for (index, relative) in files.relative_paths.iter().enumerate() {
         let display = files.display_of(relative);
         if symlinks[index] || unreadable[index] {
@@ -798,18 +820,20 @@ fn parse_list_response(
         let Some(content) = &contents[index] else {
             continue;
         };
+        unread += unread_lines(content);
         for mut parsed in parse_lines(content) {
             parsed.source_file.clone_from(relative);
             parsed.source_file_display.clone_from(&display);
             entries.push(parsed);
         }
     }
-    Ok(KeyList {
+    let list = KeyList {
         entries,
         inspected_files: inspected,
         files_source: files.source,
         not_inspected,
-    })
+    };
+    Ok((list, unread))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1225,20 +1249,29 @@ pub async fn resolve_files(shell: &dyn RemoteShell) -> FileSet {
 }
 
 async fn list_on(shell: &dyn RemoteShell, files: &FileSet) -> Result<KeyList, KeysError> {
+    read_files(shell, files).await.map(|(list, _)| list)
+}
+
+/// [`list_on`], with the number of lines that could not be read as keys.
+async fn read_files(
+    shell: &dyn RemoteShell,
+    files: &FileSet,
+) -> Result<(KeyList, usize), KeysError> {
     if files.relative_paths.is_empty() {
-        return Ok(KeyList {
+        let list = KeyList {
             entries: Vec::new(),
             inspected_files: Vec::new(),
             files_source: files.source,
             not_inspected: Vec::new(),
-        });
+        };
+        return Ok((list, 0));
     }
     let mut bytes = [0_u8; NONCE_BYTES];
     sealvault::random::fill(&mut bytes).map_err(|_| KeysError::Unavailable)?;
     let nonce = HEXUPPER.encode(&bytes);
     let script = list_script(files, &nonce).ok_or(KeysError::InvalidTarget)?;
     let output = run(shell, &script).await?;
-    parse_list_response(&output, files, &nonce)
+    parse_list_counting(&output, files, &nonce)
 }
 
 /// Lists the keys of the files the server reads for the connected account.
@@ -1250,6 +1283,18 @@ async fn list_on(shell: &dyn RemoteShell, files: &FileSet) -> Result<KeyList, Ke
 pub async fn list_keys(shell: &dyn RemoteShell) -> Result<KeyList, KeysError> {
     let files = resolve_files(shell).await;
     list_on(shell, &files).await
+}
+
+/// [`list_keys`], with the number of lines of the files that are neither a comment nor a key
+/// that can be read (an unsupported type, or not a key line): a key looked for and not listed
+/// may be on one of them.
+///
+/// # Errors
+///
+/// As [`list_keys`].
+pub async fn list_keys_counting(shell: &dyn RemoteShell) -> Result<(KeyList, usize), KeysError> {
+    let files = resolve_files(shell).await;
+    read_files(shell, &files).await
 }
 
 /// Adds `public_key_line` (with `options`, empty for none) to the first file the server reads,

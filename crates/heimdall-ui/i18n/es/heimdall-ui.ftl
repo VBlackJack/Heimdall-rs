@@ -7537,9 +7537,17 @@ ui-tool-authkeys-search-options = Opciones: { $options }
 ui-tool-authkeys-search-not-found = No está en los archivos que lee este servidor.
 ui-tool-authkeys-search-not-certain = No encontrada, pero la lista no es segura.
 ui-tool-authkeys-search-doubt-default = No se pudo leer el ajuste del archivo de claves del servidor: solo se miraron los archivos predeterminados.
-ui-tool-authkeys-search-doubt-outside = El servidor también lee archivos de claves fuera de la carpeta personal, que no se han mirado.
-ui-tool-authkeys-search-doubt-none = El servidor no lee ningún archivo authorized_keys.
+ui-tool-authkeys-search-doubt-outside = El servidor lee archivos de claves fuera de la carpeta personal, que no se han mirado.
 ui-tool-authkeys-search-failed = Error: { $reason }
 ui-tool-authkeys-search-cancelled = Cancelado.
 ui-tool-authkeys-search-locked = Detenido por el bloqueo.
 ui-tool-authkeys-search-closed = La sesión se cerró.
+ui-tool-authkeys-search-no-key-file = El servidor no lee ningún archivo authorized_keys (AuthorizedKeysFile none).
+ui-tool-authkeys-search-found-outside = El ajuste del servidor apunta fuera de la carpeta personal: puede que el servidor no lea el archivo encontrado.
+ui-tool-authkeys-search-found-more = Otros archivos o líneas también pueden contenerla.
+ui-tool-authkeys-search-doubt-unread = { $count ->
+    [one] No se entendió { $count } línea: la clave puede estar en ella.
+   *[other] No se entendieron { $count } líneas: la clave puede estar en una de ellas.
+}
+ui-tool-authkeys-search-timed-out = El servidor tardó demasiado en responder.
+ui-tool-authkeys-search-open-named = Abrir { $server }

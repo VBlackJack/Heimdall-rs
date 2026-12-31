@@ -19,14 +19,15 @@
 //! is said as certain only when the server's own list of files was read, all of it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use heimdall_app::tools::SshShell;
 use heimdall_app::{TabId, visible_text};
 use heimdall_core::tools::authorized_keys::{self as keys, FilesSource, KeyList, KeysError};
 use iced::futures::{SinkExt as _, Stream};
-use iced::widget::{button, checkbox, column, row, text, text_input};
+use iced::widget::{button, checkbox, column, row, text, text_input, tooltip};
 use iced::{Element, Length, Task};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 
 use super::super::network_run::RunSlot;
@@ -39,6 +40,10 @@ use crate::tokens::{font_size, spacing};
 
 /// The servers read at once.
 const SERVERS_AT_ONCE: usize = 4;
+
+/// What one server's listing may take, opening its channel included: its two commands have
+/// 30 seconds each, the channel none of its own.
+const LISTING_LIMIT: Duration = Duration::from_secs(75);
 
 /// Events a run's stream holds before its sender waits for the window.
 const STREAM_BUFFER: usize = 64;
@@ -77,6 +82,8 @@ pub enum SearchMessage {
 pub enum SearchEvent {
     /// One server was read, or could not be.
     Read(TabId, Result<Finding, KeysError>),
+    /// One server took longer than [`LISTING_LIMIT`].
+    TimedOut(TabId),
     /// The run is over.
     Finished,
 }
@@ -84,21 +91,24 @@ pub enum SearchEvent {
 /// What one server's files hold of the key.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Finding {
-    /// The files that carry it.
-    Found(Vec<Place>),
+    /// The files that carry it, and why they may not be the whole story.
+    Found(Vec<Place>, Vec<Doubt>),
     /// In none of the files, and these are all the files the server reads.
     NotFound,
     /// In none of the files read, but other files could carry it.
     NotCertain(Vec<Doubt>),
+    /// The server reads no `authorized_keys` file at all.
+    NoKeyFile,
 }
 
 // The files and options are the server's text: not written to a log.
 impl std::fmt::Debug for Finding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Found(_) => "Found",
+            Self::Found(..) => "Found",
             Self::NotFound => "NotFound",
             Self::NotCertain(_) => "NotCertain",
+            Self::NoKeyFile => "NoKeyFile",
         })
     }
 }
@@ -121,8 +131,8 @@ pub enum Doubt {
     DefaultFiles,
     /// The server reads files outside the home folder.
     OutsideHome,
-    /// The server reads no `authorized_keys` file.
-    NoKeyFile,
+    /// Lines of the files read that are no key that can be read, and how many.
+    UnreadLines(usize),
     /// Files that exist but were not read, safe to show.
     NotInspected(String),
 }
@@ -133,6 +143,7 @@ enum Outcome {
     Cancelled,
     Locked,
     Closed,
+    TimedOut,
 }
 
 /// A session offered.
@@ -149,6 +160,8 @@ struct Row {
     label: String,
     /// `None` while it waits to be read.
     outcome: Option<Outcome>,
+    /// Dropped, it ends this server's listing alone, and lets go of its connection.
+    stop: Option<oneshot::Sender<()>>,
 }
 
 /// The state of the search on several servers. One run at a time.
@@ -191,8 +204,11 @@ fn wanted(input: &str) -> Option<String> {
         .map(|entry| entry.fingerprint)
 }
 
-/// What `list` holds of the key `fingerprint`.
-fn finding(list: &KeyList, fingerprint: &str) -> Finding {
+/// What `list` holds of the key `fingerprint`, `unread` lines of its files not read as keys.
+fn finding(list: &KeyList, unread: usize, fingerprint: &str) -> Finding {
+    if list.files_source == FilesSource::Disabled {
+        return Finding::NoKeyFile;
+    }
     let mut places: Vec<Place> = Vec::new();
     for entry in list
         .entries
@@ -218,15 +234,23 @@ fn finding(list: &KeyList, fingerprint: &str) -> Finding {
             place.options.push(options);
         }
     }
+    let doubts = doubts(list, unread);
     if !places.is_empty() {
-        return Finding::Found(places);
+        Finding::Found(places, doubts)
+    } else if doubts.is_empty() {
+        Finding::NotFound
+    } else {
+        Finding::NotCertain(doubts)
     }
+}
+
+/// Why the files read may not be all that the server takes keys from.
+fn doubts(list: &KeyList, unread: usize) -> Vec<Doubt> {
     let mut doubts = Vec::new();
     match list.files_source {
-        FilesSource::Effective => {}
+        FilesSource::Effective | FilesSource::Disabled => {}
         FilesSource::Default => doubts.push(Doubt::DefaultFiles),
         FilesSource::EffectiveUnsupported => doubts.push(Doubt::OutsideHome),
-        FilesSource::Disabled => doubts.push(Doubt::NoKeyFile),
     }
     if !list.not_inspected.is_empty() {
         let files: Vec<String> = list
@@ -236,32 +260,59 @@ fn finding(list: &KeyList, fingerprint: &str) -> Finding {
             .collect();
         doubts.push(Doubt::NotInspected(files.join(", ")));
     }
-    if doubts.is_empty() {
-        Finding::NotFound
-    } else {
-        Finding::NotCertain(doubts)
+    if unread > 0 {
+        doubts.push(Doubt::UnreadLines(unread));
+    }
+    doubts
+}
+
+/// What ends one server's listing: its sender dropped.
+type Stopped = oneshot::Receiver<()>;
+
+/// What `work`, one server's listing, tells once a slot is free: nothing when its sender goes,
+/// which drops it and what it holds, and that it timed out past `limit`.
+async fn look(
+    tab: TabId,
+    slots: Arc<Semaphore>,
+    stopped: Stopped,
+    limit: Duration,
+    work: impl Future<Output = Result<Finding, KeysError>>,
+) -> Option<SearchEvent> {
+    let listed = async {
+        let _slot = slots.acquire_owned().await.ok()?;
+        Some(match tokio::time::timeout(limit, work).await {
+            Ok(result) => SearchEvent::Read(tab, result),
+            Err(_) => SearchEvent::TimedOut(tab),
+        })
+    };
+    tokio::select! {
+        _ = stopped => None,
+        event = listed => event,
     }
 }
 
 /// The events of the search of `fingerprint` in `shells`, each server as it answers.
 /// Dropped, it stops every listing.
-fn events(shells: Vec<SshShell>, fingerprint: String) -> impl Stream<Item = SearchEvent> {
+fn events(
+    shells: Vec<(SshShell, Stopped)>,
+    fingerprint: String,
+) -> impl Stream<Item = SearchEvent> {
     iced::stream::channel(STREAM_BUFFER, async move |mut out| {
         let slots = Arc::new(Semaphore::new(SERVERS_AT_ONCE));
         // Aborted with the stream.
         let mut tasks = JoinSet::new();
-        for shell in shells {
-            let slots = Arc::clone(&slots);
+        for (shell, stopped) in shells {
+            let tab = shell.tab;
             let fingerprint = fingerprint.clone();
-            tasks.spawn(async move {
-                let _slot = slots.acquire_owned().await.ok()?;
-                let listed = keys::list_keys(&shell).await;
-                Some((shell.tab, listed.map(|list| finding(&list, &fingerprint))))
-            });
+            let work = async move {
+                let listed = keys::list_keys_counting(&shell).await;
+                listed.map(|(list, unread)| finding(&list, unread, &fingerprint))
+            };
+            tasks.spawn(look(tab, Arc::clone(&slots), stopped, LISTING_LIMIT, work));
         }
         while let Some(ended) = tasks.join_next().await {
-            if let Ok(Some((tab, result))) = ended
-                && out.send(SearchEvent::Read(tab, result)).await.is_err()
+            if let Ok(Some(event)) = ended
+                && out.send(event).await.is_err()
             {
                 return;
             }
@@ -280,6 +331,7 @@ impl Search {
             for row in &mut self.rows {
                 if row.outcome.is_none() && !open(row.tab) {
                     row.outcome = Some(Outcome::Closed);
+                    row.stop = None;
                 }
             }
             if self.rows.iter().all(|row| row.outcome.is_some()) {
@@ -305,9 +357,9 @@ impl Search {
         }
     }
 
-    /// Makes the rows of the ticked sessions: the run's number and the fingerprint to find,
-    /// or nothing and why.
-    fn begin(&mut self) -> Option<(u64, String)> {
+    /// Makes the rows of the ticked sessions: the run's number, the fingerprint to find and
+    /// what ends each listing, or nothing and why.
+    fn begin(&mut self) -> Option<(u64, String, Vec<(TabId, Stopped)>)> {
         if self.run.running() {
             return None;
         }
@@ -325,28 +377,36 @@ impl Search {
         }
         self.problem = None;
         self.searched.clone_from(&fingerprint);
+        let mut stops = Vec::new();
         self.rows = self
             .choices
             .iter()
             .filter(|choice| self.ticked.contains(&choice.tab))
-            .map(|choice| Row {
-                tab: choice.tab,
-                label: choice.label.clone(),
-                outcome: None,
+            .map(|choice| {
+                let (stop, stopped) = oneshot::channel();
+                stops.push((choice.tab, stopped));
+                Row {
+                    tab: choice.tab,
+                    label: choice.label.clone(),
+                    outcome: None,
+                    stop: Some(stop),
+                }
             })
             .collect();
         let (run, _stop) = self.run.begin();
-        Some((run, fingerprint))
+        Some((run, fingerprint, stops))
     }
 
     fn start(&mut self, tab: TabId, shells: &[SshShell]) -> Task<Message> {
-        let Some((run, fingerprint)) = self.begin() else {
+        let Some((run, fingerprint, stops)) = self.begin() else {
             return Task::none();
         };
-        let searched: Vec<SshShell> = shells
-            .iter()
-            .filter(|shell| self.ticked.contains(&shell.tab))
-            .cloned()
+        let searched: Vec<(SshShell, Stopped)> = stops
+            .into_iter()
+            .filter_map(|(session, stopped)| {
+                let shell = shells.iter().find(|shell| shell.tab == session)?;
+                Some((shell.clone(), stopped))
+            })
             .collect();
         log::info!("authorized keys searched on {} servers", searched.len());
         let task = Task::run(events(searched, fingerprint), move |event| {
@@ -355,20 +415,24 @@ impl Search {
         self.run.attach(task)
     }
 
+    /// Gives the row of `tab` still waiting its end, when run `run` is the one going.
+    fn answered(&mut self, run: u64, tab: TabId, outcome: Outcome) {
+        if !self.run.is_current(run) {
+            return;
+        }
+        if let Some(row) = self
+            .rows
+            .iter_mut()
+            .find(|row| row.tab == tab && row.outcome.is_none())
+        {
+            row.outcome = Some(outcome);
+        }
+    }
+
     fn event(&mut self, run: u64, event: SearchEvent) {
         match event {
-            SearchEvent::Read(tab, result) => {
-                if !self.run.is_current(run) {
-                    return;
-                }
-                if let Some(row) = self
-                    .rows
-                    .iter_mut()
-                    .find(|row| row.tab == tab && row.outcome.is_none())
-                {
-                    row.outcome = Some(Outcome::Read(result));
-                }
-            }
+            SearchEvent::Read(tab, result) => self.answered(run, tab, Outcome::Read(result)),
+            SearchEvent::TimedOut(tab) => self.answered(run, tab, Outcome::TimedOut),
             SearchEvent::Finished => {
                 if self.run.finish(run) {
                     // A row left waiting is one whose task failed.
@@ -522,9 +586,18 @@ impl Search {
                         text(outcome_text(found.outcome.as_ref())).size(font_size::CAPTION),
                     ]
                     .width(Length::Fill),
-                    button(text(fl!("ui-tool-authkeys-search-open")).size(font_size::CAPTION))
-                        .style(styles::subtle)
-                        .on_press_maybe(open.then(|| send(tab, SearchMessage::Open(found.tab)))),
+                    // Naming its server, in a tooltip: what a screen reader can have.
+                    styles::tip(
+                        button(text(fl!("ui-tool-authkeys-search-open")).size(font_size::CAPTION))
+                            .style(styles::subtle)
+                            .on_press_maybe(
+                                open.then(|| send(tab, SearchMessage::Open(found.tab)))
+                            ),
+                        text(open_name(&found.label)).size(font_size::CAPTION),
+                        tooltip::Position::Left,
+                    )
+                    .padding(styles::TOOLTIP_PADDING)
+                    .style(styles::tooltip),
                 ]
                 .spacing(spacing::SM),
             );
@@ -535,6 +608,11 @@ impl Search {
 
 fn send(tab: TabId, message: SearchMessage) -> Message {
     AuthorizedKeysPane::send(tab, AuthorizedKeysMessage::Search(message))
+}
+
+/// The name of the button that opens `server`'s keys.
+fn open_name(server: &str) -> String {
+    fl!("ui-tool-authkeys-search-open-named", server = server)
 }
 
 /// What a row says.
@@ -551,47 +629,57 @@ fn outcome_text(outcome: Option<&Outcome>) -> String {
         Outcome::Cancelled => fl!("ui-tool-authkeys-search-cancelled"),
         Outcome::Locked => fl!("ui-tool-authkeys-search-locked"),
         Outcome::Closed => fl!("ui-tool-authkeys-search-closed"),
+        Outcome::TimedOut => fl!("ui-tool-authkeys-search-timed-out"),
     }
 }
 
 fn finding_text(found: &Finding) -> String {
+    let mut said = Vec::new();
     match found {
-        Finding::Found(places) => {
-            let mut said = fl!("ui-tool-authkeys-search-found");
+        Finding::Found(places, doubts) => {
+            said.push(fl!("ui-tool-authkeys-search-found"));
             for place in places {
-                said.push('\n');
-                said.push_str(&fl!(
+                said.push(fl!(
                     "ui-tool-authkeys-search-place",
                     file = place.file.as_str(),
                     count = place.lines
                 ));
-                for options in &place.options {
-                    said.push('\n');
-                    said.push_str(&fl!(
+                said.extend(place.options.iter().map(|options| {
+                    fl!(
                         "ui-tool-authkeys-search-options",
                         options = options.as_str()
-                    ));
-                }
+                    )
+                }));
             }
-            said
+            said.extend(doubts.iter().map(|doubt| match doubt {
+                Doubt::OutsideHome => fl!("ui-tool-authkeys-search-found-outside"),
+                other => doubt_text(other),
+            }));
+            if doubts.iter().any(|doubt| *doubt != Doubt::OutsideHome) {
+                said.push(fl!("ui-tool-authkeys-search-found-more"));
+            }
         }
-        Finding::NotFound => fl!("ui-tool-authkeys-search-not-found"),
+        Finding::NotFound => said.push(fl!("ui-tool-authkeys-search-not-found")),
         Finding::NotCertain(doubts) => {
-            let mut said = fl!("ui-tool-authkeys-search-not-certain");
-            for doubt in doubts {
-                said.push('\n');
-                said.push_str(&match doubt {
-                    Doubt::DefaultFiles => fl!("ui-tool-authkeys-search-doubt-default"),
-                    Doubt::OutsideHome => fl!("ui-tool-authkeys-search-doubt-outside"),
-                    Doubt::NoKeyFile => fl!("ui-tool-authkeys-search-doubt-none"),
-                    Doubt::NotInspected(files) => fl!(
-                        "ui-tool-authkeys-files-not-inspected",
-                        files = files.as_str()
-                    ),
-                });
-            }
-            said
+            said.push(fl!("ui-tool-authkeys-search-not-certain"));
+            said.extend(doubts.iter().map(doubt_text));
         }
+        Finding::NoKeyFile => said.push(fl!("ui-tool-authkeys-search-no-key-file")),
+    }
+    said.join("\n")
+}
+
+fn doubt_text(doubt: &Doubt) -> String {
+    match doubt {
+        Doubt::DefaultFiles => fl!("ui-tool-authkeys-search-doubt-default"),
+        Doubt::OutsideHome => fl!("ui-tool-authkeys-search-doubt-outside"),
+        Doubt::UnreadLines(count) => {
+            fl!("ui-tool-authkeys-search-doubt-unread", count = (*count))
+        }
+        Doubt::NotInspected(files) => fl!(
+            "ui-tool-authkeys-files-not-inspected",
+            files = files.as_str()
+        ),
     }
 }
 

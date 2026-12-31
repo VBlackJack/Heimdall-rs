@@ -60,14 +60,20 @@ fn choices(tabs: &[TabId]) -> Vec<Choice> {
 
 /// A search of one key, running on every session of `tabs`.
 fn running(tabs: &[TabId]) -> (Search, u64) {
+    let (search, run, _) = started(tabs);
+    (search, run)
+}
+
+/// [`running`], with what ends each listing.
+fn started(tabs: &[TabId]) -> (Search, u64, Vec<(TabId, Stopped)>) {
     let mut search = Search::default();
     search.set_sessions(choices(tabs));
     for tab in tabs {
         let _ = search.update(*tab, SearchMessage::Tick(*tab, true), &[]);
     }
     search.input = line('A');
-    let (run, _) = search.begin().expect("started");
-    (search, run)
+    let (run, _, stops) = search.begin().expect("started");
+    (search, run, stops)
 }
 
 fn answer(search: &mut Search, run: u64, tab: TabId, result: Result<Finding, KeysError>) {
@@ -131,15 +137,20 @@ fn a_key_is_found_in_two_files_with_its_options() {
     );
     read.entries[3].source_file_display = ".ssh/authorized_keys2".to_owned();
     let fingerprint = wanted(&line('A')).expect("a line");
-    let Finding::Found(places) = finding(&read, &fingerprint) else {
+    let Finding::Found(places, doubts) = finding(&read, 0, &fingerprint) else {
         panic!("found");
     };
+    assert!(doubts == [Doubt::DefaultFiles]);
     assert_eq!(places.len(), 2);
     assert_eq!(places[0].lines, 2);
     assert_eq!(places[0].options, ["from=\"10.0.0.0/8\",no-pty"]);
     assert_eq!(places[1].lines, 1);
     assert!(places[1].options.is_empty());
-    let said = finding_text(&Finding::Found(places));
+    let said = finding_text(&Finding::Found(places, doubts));
+    assert!(
+        said.contains(&fl!("ui-tool-authkeys-search-found-more")),
+        "{said}"
+    );
     assert!(
         said.contains("authorized_keys2") && said.contains("no-pty"),
         "{said}"
@@ -150,12 +161,11 @@ fn a_key_is_found_in_two_files_with_its_options() {
 fn not_found_is_certain_only_with_the_server_s_whole_list() {
     let fingerprint = wanted(&line('A')).expect("a line");
     let other = format!("{} x\n", line('B'));
-    let read = |source| finding(&list(&other, source), &fingerprint);
+    let read = |source| finding(&list(&other, source), 0, &fingerprint);
     assert!(read(FilesSource::Effective) == Finding::NotFound);
     for (source, doubt) in [
         (FilesSource::Default, Doubt::DefaultFiles),
         (FilesSource::EffectiveUnsupported, Doubt::OutsideHome),
-        (FilesSource::Disabled, Doubt::NoKeyFile),
     ] {
         assert!(
             read(source) == Finding::NotCertain(vec![doubt]),
@@ -164,9 +174,90 @@ fn not_found_is_certain_only_with_the_server_s_whole_list() {
     }
     let mut skipped = list(&other, FilesSource::Effective);
     skipped.not_inspected = vec![".ssh/linked".to_owned()];
-    let found = finding(&skipped, &fingerprint);
+    let found = finding(&skipped, 0, &fingerprint);
     assert!(matches!(&found, Finding::NotCertain(doubts) if doubts.len() == 1));
     assert!(finding_text(&found).contains(".ssh/linked"));
+}
+
+#[test]
+fn lines_not_read_as_keys_leave_the_answer_uncertain() {
+    let fingerprint = wanted(&line('A')).expect("a line");
+    let read = list(&format!("{} x\n", line('B')), FilesSource::Effective);
+    let found = finding(&read, 2, &fingerprint);
+    assert!(found == Finding::NotCertain(vec![Doubt::UnreadLines(2)]));
+    assert!(finding_text(&found).contains('2'));
+}
+
+#[test]
+fn a_key_found_outside_the_server_s_setting_may_not_be_read() {
+    let fingerprint = wanted(&line('A')).expect("a line");
+    let read = list(&line('A'), FilesSource::EffectiveUnsupported);
+    let said = finding_text(&finding(&read, 0, &fingerprint));
+    assert!(
+        said.contains(&fl!("ui-tool-authkeys-search-found-outside")),
+        "{said}"
+    );
+    assert!(
+        !said.contains(&fl!("ui-tool-authkeys-search-found-more")),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_server_reading_no_key_file_is_an_answer_of_its_own() {
+    let fingerprint = wanted(&line('A')).expect("a line");
+    let read = list("", FilesSource::Disabled);
+    assert!(finding(&read, 0, &fingerprint) == Finding::NoKeyFile);
+}
+
+#[test]
+fn the_button_that_opens_a_server_names_it() {
+    assert!(open_name("web-01").contains("web-01"));
+}
+
+#[tokio::test]
+async fn a_listing_is_dropped_by_its_stop_and_ended_by_its_limit() {
+    let [one, two, _] = tabs();
+    let slots = Arc::new(Semaphore::new(1));
+    // What the listing holds, as the connection it borrows.
+    let held = Arc::new(());
+    let endless = |held: Arc<()>| async move {
+        std::future::pending::<()>().await;
+        drop(held);
+        Ok(Finding::NotFound)
+    };
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(look(
+        one,
+        Arc::clone(&slots),
+        stopped,
+        LISTING_LIMIT,
+        endless(Arc::clone(&held)),
+    ));
+    tokio::task::yield_now().await;
+    drop(stop);
+    assert!(task.await.expect("ended").is_none());
+    assert_eq!(Arc::strong_count(&held), 1, "let go");
+
+    let (_stop, stopped) = oneshot::channel();
+    let ended = look(
+        two,
+        slots,
+        stopped,
+        Duration::from_millis(1),
+        endless(Arc::clone(&held)),
+    )
+    .await;
+    assert!(matches!(ended, Some(SearchEvent::TimedOut(tab)) if tab == two));
+    assert_eq!(Arc::strong_count(&held), 1);
+}
+
+#[test]
+fn a_server_too_long_to_answer_says_so() {
+    let [one, _, _] = tabs();
+    let (mut search, run) = running(&[one]);
+    search.event(run, SearchEvent::TimedOut(one));
+    assert_eq!(said(&search, 0), fl!("ui-tool-authkeys-search-timed-out"));
 }
 
 #[test]
@@ -210,8 +301,12 @@ fn a_cancel_or_a_lock_keeps_the_rows_read_and_lets_later_answers_go() {
 #[test]
 fn a_session_closed_meanwhile_says_so_and_its_late_answer_is_let_go() {
     let [one, two, _] = tabs();
-    let (mut search, run) = running(&[one, two]);
+    let (mut search, run, mut stops) = started(&[one, two]);
     search.set_sessions(choices(&[one]));
+    let ended =
+        |stopped: &mut Stopped| stopped.try_recv() == Err(oneshot::error::TryRecvError::Closed);
+    assert!(ended(&mut stops[1].1), "its listing ended");
+    assert!(!ended(&mut stops[0].1));
     assert_eq!(search.ticked, [one]);
     assert!(search.run.running(), "the other is still read");
     answer(&mut search, run, two, Ok(Finding::NotFound));
@@ -226,7 +321,7 @@ fn an_answer_of_an_earlier_run_is_let_go() {
     let [one, _, _] = tabs();
     let (mut search, first) = running(&[one]);
     search.halt(|| Outcome::Cancelled);
-    let (second, _) = search.begin().expect("started again");
+    let (second, _, _) = search.begin().expect("started again");
     answer(&mut search, first, one, Ok(Finding::NotFound));
     assert!(search.rows[0].outcome.is_none());
     answer(&mut search, second, one, Ok(Finding::NotFound));
@@ -245,10 +340,13 @@ fn what_is_logged_of_the_search_names_nothing() {
         !shown.contains("secret") && !shown.contains("server"),
         "{shown}"
     );
-    let found = Finding::Found(vec![Place {
-        file: "secret".to_owned(),
-        lines: 1,
-        options: vec!["secret".to_owned()],
-    }]);
+    let found = Finding::Found(
+        vec![Place {
+            file: "secret".to_owned(),
+            lines: 1,
+            options: vec!["secret".to_owned()],
+        }],
+        Vec::new(),
+    );
     assert_eq!(format!("{found:?}"), "Found");
 }

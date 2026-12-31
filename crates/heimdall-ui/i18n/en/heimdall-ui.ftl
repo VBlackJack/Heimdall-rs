@@ -7477,9 +7477,17 @@ ui-tool-authkeys-search-options = Options: { $options }
 ui-tool-authkeys-search-not-found = Not found in the files this server reads.
 ui-tool-authkeys-search-not-certain = Not found, but the list is not certain.
 ui-tool-authkeys-search-doubt-default = The server's key file setting could not be read: only the default files were looked at.
-ui-tool-authkeys-search-doubt-outside = The server also reads key files outside the home folder, which were not looked at.
-ui-tool-authkeys-search-doubt-none = The server reads no authorized_keys file.
+ui-tool-authkeys-search-doubt-outside = The server reads key files outside the home folder, which were not looked at.
 ui-tool-authkeys-search-failed = Failed: { $reason }
 ui-tool-authkeys-search-cancelled = Cancelled.
 ui-tool-authkeys-search-locked = Stopped by the lock.
 ui-tool-authkeys-search-closed = The session was closed.
+ui-tool-authkeys-search-no-key-file = The server reads no authorized_keys file (AuthorizedKeysFile none).
+ui-tool-authkeys-search-found-outside = The server's setting points outside the home folder: the file found may not be read by the server.
+ui-tool-authkeys-search-found-more = Other files or lines may hold it too.
+ui-tool-authkeys-search-doubt-unread = { $count ->
+    [one] { $count } line was not understood: the key may be on it.
+   *[other] { $count } lines were not understood: the key may be on one of them.
+}
+ui-tool-authkeys-search-timed-out = The server took too long to answer.
+ui-tool-authkeys-search-open-named = Open { $server }

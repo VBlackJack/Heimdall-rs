@@ -301,6 +301,17 @@ fn a_listing_is_attributed_to_the_file_of_its_section() {
 }
 
 #[test]
+fn lines_that_are_no_readable_key_are_counted() {
+    let a = key_line(1, "a");
+    let text = format!(
+        "HEIMDALL_AK_FILE_{NONCE} 0\n{a}\n# c\n\nssh-unknown AAAA x\n\nHEIMDALL_AK_FILE_{NONCE} 1\nnot a key\n"
+    );
+    let (list, unread) =
+        parse_list_counting(&output(0, &text), &listing_files(), NONCE).expect("list");
+    assert_eq!((list.entries.len(), unread), (1, 2));
+}
+
+#[test]
 fn a_line_in_a_file_cannot_forge_a_section_marker() {
     // The comment holds the marker without the nonce: it is only text.
     let a = key_line(1, "HEIMDALL_AK_FILE_00 1");
