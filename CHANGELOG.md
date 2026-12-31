@@ -27,6 +27,8 @@ meant for users is published separately.
   the text could not be copied.
 - Integrated editor: a file read as Latin-1 whose text holds a character Latin-1 cannot store
   can now be saved, with a "Save as UTF-8" button beside the notice that says so.
+- Windows Hello: a TPM 2.0 is now detected on Windows in languages other than English and
+  French, where `tpmtool` translates its answer: the device is then read in the registry.
 
 ## [2026.123001] - 2026-12-30
 
