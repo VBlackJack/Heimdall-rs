@@ -57,6 +57,9 @@ struct Server {
     no_list_all: bool,
     /// Whether `LIST -a` lists the root whatever path it is given.
     ignores_path: bool,
+    /// A folder another client replaces with a link once the server has answered an `RMD`;
+    /// what was under it stays, as what a server following the link shows.
+    linked_after_rmd: Option<&'static str>,
     /// The entries no usual listing shows.
     unlisted: BTreeSet<String>,
     /// The `type` value `MLSD` gives a link.
@@ -134,6 +137,13 @@ impl Server {
     fn arrive(&mut self, verb: &str) {
         if let Some((_, path)) = self.arriving.take_if(|(command, _)| *command == verb) {
             self.nodes.insert(path.to_owned(), Node::File);
+        }
+    }
+
+    /// Puts the link there, once, when `verb` is `RMD`.
+    fn link_after(&mut self, verb: &str) {
+        if let Some(path) = self.linked_after_rmd.take_if(|_| verb == "RMD") {
+            self.nodes.insert(path.to_owned(), Node::Link);
         }
     }
 
@@ -215,7 +225,12 @@ async fn serve(stream: TcpStream, server: Shared) -> std::io::Result<()> {
                 say(&mut control, "226 done").await?;
             }
             "DELE" | "RMD" => {
-                let reply = server.lock().expect("server").remove(verb, argument);
+                let reply = {
+                    let mut server = server.lock().expect("server");
+                    let reply = server.remove(verb, argument);
+                    server.link_after(verb);
+                    reply
+                };
                 say(&mut control, reply).await?;
             }
             _ => say(&mut control, "502 not here").await?,
@@ -328,6 +343,27 @@ async fn a_server_that_ignores_the_path_of_list_all_has_nothing_more_deleted() {
         assert!(asked[0].starts_with("LIST -a /tree/.heimdall-probe-"));
         assert!(
             !sent.iter().any(|line| line.starts_with("DELE")),
+            "{sent:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_folder_replaced_by_a_link_during_a_delete_is_not_listed_through() {
+    for machine_listing in [false, true] {
+        let mut scripted = Server::with(&[("/tree", Node::Folder), ("/tree/.env", Node::Link)]);
+        scripted.machine_listing = machine_listing;
+        scripted.unlisted.insert("/tree/.env".to_owned());
+        scripted.linked_after_rmd = Some("/tree");
+        let (client, server) = connect(scripted).await;
+        let outcome = remove_tree(&client).await;
+        assert!(not_empty(&outcome), "{outcome:?}");
+        assert_eq!(left(&server), ["/tree", "/tree/.env"]);
+        let sent = commands(&server);
+        assert!(
+            !sent
+                .iter()
+                .any(|line| line.starts_with("LIST -a") || line.starts_with("DELE")),
             "{sent:?}"
         );
     }
@@ -579,4 +615,16 @@ async fn a_cancelled_replace_tries_again_until_its_file_is_removed() {
     assert_eq!(left(&server), ["/tree", "/tree/file"]);
     assert_eq!(deletes(&server), 3);
     assert_eq!(left_behind_lines(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_upload_file_on_a_server_that_ignores_the_path_is_said_to_stay() {
+    capture_log();
+    let mut scripted = refusing(usize::MAX, false);
+    scripted.ignores_path = true;
+    let (client, server) = connect(scripted).await;
+    cancelled_upload(&client).await;
+    assert_eq!(left(&server), ["/tree", UPLOAD_FILE]);
+    let lines = left_behind_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
 }

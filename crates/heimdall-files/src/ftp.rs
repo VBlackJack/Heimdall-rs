@@ -500,9 +500,11 @@ impl FtpClient {
             Ok(()) => Ok(()),
             // Without `MLSD`, a hidden entry may be what was left: once more, seeing them.
             Err(Stopped::Folder(refusal)) if !self.machine_listing && path.is_absolute() => {
-                if !self
-                    .list_all_reads_path(&mut control, path, &mut walked)
-                    .await?
+                // Replaced by a link meanwhile, `LIST -a` could show what it points to.
+                if !self.still_folder(&mut control, path).await
+                    || !self
+                        .list_all_reads_path(&mut control, path, &mut walked)
+                        .await?
                 {
                     return Err(refusal);
                 }
@@ -519,6 +521,12 @@ impl FtpClient {
             }
             Err(Stopped::Folder(error) | Stopped::Other(error)) => Err(error),
         }
+    }
+
+    /// Whether the usual listing still shows a folder at `path`: false for a link, another
+    /// entry, nothing, or a lookup that fails.
+    async fn still_folder(&self, control: &mut AsyncRustlsFtpStream, path: &RemotePath) -> bool {
+        matches!(self.entry_locked(control, path).await, Ok(Some(entry)) if walks(entry.kind))
     }
 
     /// Whether `LIST -a` lists the path it is given, asked once in a delete with a name in
@@ -649,7 +657,9 @@ impl FtpClient {
         folder: &RemotePath,
         walked: &mut Walked,
     ) -> Result<bool, RemoteError> {
-        if !self.list_all_reads_path(control, folder, walked).await? {
+        if !self.still_folder(control, folder).await
+            || !self.list_all_reads_path(control, folder, walked).await?
+        {
             return Ok(false);
         }
         let listing = self
