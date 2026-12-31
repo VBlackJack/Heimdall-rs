@@ -164,6 +164,7 @@ impl Board {
     }
 
     /// The task taking them up ended on an error: the next write starts another.
+    #[cfg(windows)]
     pub(crate) fn abandon_remote(&self) {
         self.waiting().busy = false;
     }
