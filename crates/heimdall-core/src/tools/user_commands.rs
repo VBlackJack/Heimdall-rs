@@ -403,6 +403,24 @@ impl UserParameter {
         self.kind.eq_ignore_ascii_case(CHOICE_TYPE)
             && self.allowed_values.as_ref().is_some_and(|v| !v.is_empty())
     }
+
+    /// The values a choice offers, trimmed, without the blank ones and the exact repeats
+    /// (`-v` and `-V` are two): an imported list is checked only for not being empty.
+    #[must_use]
+    pub fn choices(&self) -> Vec<String> {
+        let mut choices: Vec<String> = Vec::new();
+        for value in self
+            .allowed_values
+            .iter()
+            .flatten()
+            .map(|value| value.trim())
+        {
+            if !value.is_empty() && !choices.iter().any(|c| c == value) {
+                choices.push(value.to_owned());
+            }
+        }
+        choices
+    }
 }
 
 /// The command of one platform, as the C# `CommandTemplate`.
@@ -527,7 +545,12 @@ pub enum ValueError {
     /// A required value is missing.
     Required(String),
     /// The value is not among those offered.
-    NotOffered(String),
+    NotOffered {
+        /// The parameter's label.
+        label: String,
+        /// The values offered.
+        offered: Vec<String>,
+    },
     /// Not a whole number.
     NotInteger(String),
     /// Not a number.
@@ -567,6 +590,23 @@ pub enum GenerateError {
     Multiline,
 }
 
+/// The default of a choice as the list spells it, the exact one first, then ignoring case:
+/// what is shown chosen is what the command takes. Anything else as it is.
+fn offered_spelling<'a>(parameter: &'a UserParameter, value: &'a str) -> &'a str {
+    if !parameter.is_choice() {
+        return value;
+    }
+    let offered = || {
+        let values = parameter.allowed_values.iter().flatten();
+        values.map(|offered| offered.trim())
+    };
+    let wanted = value.trim();
+    offered()
+        .find(|each| *each == wanted)
+        .or_else(|| offered().find(|each| !each.is_empty() && each.eq_ignore_ascii_case(wanted)))
+        .unwrap_or(value)
+}
+
 /// The command of `template` with the values `value_of` gives, each put in as its type and
 /// quoting say for the shell of `platform`, as the C# `CommandGeneratorService.GenerateCommand`;
 /// a blank value is its default. An optional value still blank is left out of the command
@@ -602,7 +642,10 @@ pub fn generate<'v>(
         .map(|parameter| {
             let value = value_of(&parameter.name)
                 .filter(|typed| !typed.trim().is_empty())
-                .or(parameter.default_value.as_deref())
+                .or_else(|| {
+                    let default = parameter.default_value.as_deref();
+                    default.map(|default| offered_spelling(parameter, default))
+                })
                 .unwrap_or("");
             (parameter, value)
         })
@@ -773,7 +816,10 @@ fn check_value(
             .iter()
             .any(|each| each.trim().eq_ignore_ascii_case(value.trim()))
         {
-            return Err(ValueError::NotOffered(label()));
+            return Err(ValueError::NotOffered {
+                label: label(),
+                offered: parameter.choices(),
+            });
         }
     }
     if parameter.refuse_option_or_traversal

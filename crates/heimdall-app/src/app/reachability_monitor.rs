@@ -19,7 +19,7 @@
 //! says what answered. A server behind a gateway is not dialled from here, nor one with no
 //! address. Nothing is sent: a TCP connection opened and closed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use heimdall_core::profile::ProfileId;
@@ -106,10 +106,20 @@ impl App {
         let mut probes = Vec::new();
         let mut verdicts = HashMap::new();
         let proxied = self.proxied_servers();
+        let behind_rd_gateway: HashSet<ProfileId> = self
+            .store
+            .rdp_profiles()
+            .iter()
+            .filter(|profile| profile.extras.rd_gateway().is_some())
+            .map(|profile| profile.id.clone())
+            .collect();
         for profile in self.profile_summaries() {
             let id = profile.id;
             let verdict = match (&profile.gateway, profile.endpoint) {
                 (Some(_), _) => Verdict::Unchecked(Unchecked::BehindGateway),
+                (None, _) if behind_rd_gateway.contains(&id) => {
+                    Verdict::Unchecked(Unchecked::BehindRdGateway)
+                }
                 (None, _) if proxied.contains(&id) => Verdict::Unchecked(Unchecked::ThroughProxy),
                 (None, None) => Verdict::Unchecked(Unchecked::NoPort),
                 (None, Some((host, _))) if host.trim().is_empty() => {

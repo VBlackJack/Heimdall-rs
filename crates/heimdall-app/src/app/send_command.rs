@@ -253,6 +253,7 @@ impl App {
         if delivery == Delivery::Run {
             bytes.push(SUBMIT);
         }
+        found.typed = true;
         found.write(bytes);
         self.keep_receipt(SentCommand {
             tab,

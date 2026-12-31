@@ -728,6 +728,7 @@ ui-dialog-config-recovered-separator = {", "}
 ui-dialog-detail = Detail: { $detail }
 
 ui-import-skip-not-ssh = not an SSH profile ({ $kind })
+ui-import-skip-web-console = web console ({ $kind }) not imported: create a Web session by hand
 ui-import-skip-missing-host = has no host
 ui-import-skip-missing-id = has no identifier
 ui-import-skip-invalid-port = invalid port { $port }
@@ -2765,6 +2766,9 @@ ui-settings-rdp-resolution-presets-reset = Reset to defaults
 ui-settings-rdp-resolution-presets-invalid = Resolution presets: these lines are not WIDTHxHEIGHT with a width from { $min } to { $width } and a height from { $min } to { $height } pixels: { $lines }
 ui-settings-rdp-reset-defaults = Reset RDP defaults
 ui-settings-rdp-reset-defaults-tooltip = Reverts only the RDP defaults to their factory values. Other settings are untouched.
+ui-dialog-provider-preset-title = Replace the command?
+ui-dialog-provider-preset-body = The provider command is one you wrote, not a preset. Choosing this preset replaces it. Continue?
+ui-dialog-provider-preset-replace = Replace
 ui-dialog-reset-rdp-title = Reset RDP defaults?
 ui-dialog-reset-rdp-body = Restore all RDP-related defaults to their factory values? Existing servers are not affected.
 ui-settings-reset-all = Reset defaults
@@ -3170,6 +3174,7 @@ ui-reachability-reason-refused = Connection refused
 ui-reachability-reason-unreachable = Host unreachable
 ui-reachability-reason-dns = DNS resolution failed
 ui-reachability-reason-behind-gateway = Behind SSH gateway - not probed
+ui-reachability-reason-behind-rd-gateway = Behind RD Gateway - not probed
 ui-reachability-reason-through-proxy = Outbound proxy - not probed
 ui-reachability-reason-no-port = No probe port for this protocol
 ui-reachability-reason-no-host = No host configured
@@ -5114,18 +5119,18 @@ ui-tool-secnumcloud-help =
     Automated security audit against ANSSI SecNumCloud v3.2 requirements.
 
     Scope:
-    Enter the hosts to audit, one host name or IP address per line. CIDR ranges are not expanded and are refused.
+    Enter one host name or IP address per line, or one single IPv4 subnet from /16 to /32.
 
     Chapters audited:
     - Network Security (Ch.9): Port inventory, HTTP headers, segmentation
     - Cryptography (Ch.10): TLS versions, cipher suites, certificates, SSH keys
-    - Access Control (Ch.11): Default credentials, SMB signing, SNMP communities
-    - Operations (Ch.12): SPF/DKIM/DMARC, CAA, CVE lookup, service inventory
+    - Access Control (Ch.11): SMB and SNMP services found. Default credentials, SMB signing and SNMP communities are not tested
+    - Operations (Ch.12): CVE lookup, service inventory. SPF/DKIM/DMARC and CAA are not tested
 
-    Depth:
-    - Quick: Essential checks only (~2 min)
-    - Standard: Full audit (~5 min)
-    - Deep: Extended enumeration (~15 min)
+    Depth (the ports probed on each host):
+    - Quick: The most common ports
+    - Standard: Quick, plus the TLS ports of mail, directory, FTP and web administration services
+    - Deep: Standard, plus other common enterprise ports (slower)
 
     Exports:
     - HTML: Standalone report for auditors
@@ -5251,7 +5256,7 @@ ui-tool-secnumcloud-cry03-evidence-signature = Port { $port }: certificate signe
 ui-tool-secnumcloud-cry03-evidence-expired = Port { $port }: certificate expired on { $date }
 ui-tool-secnumcloud-cry03-evidence-soon = Port { $port }: certificate expires on { $date }
 ui-tool-secnumcloud-tls-unread = Port { $port }: no TLS answer was read.
-ui-tool-secnumcloud-acc01-skipped = Never tried by design: this audit does not log in with default credentials (the Default Credential Scanner does).
+ui-tool-secnumcloud-acc01-skipped = Never tried by design: no Heimdall tool logs in with default credentials. The Default Credential Scanner only lists the known ones.
 ui-tool-secnumcloud-acc02-not-tested = { $count ->
     [one] { $count } SMB service found
    *[other] { $count } SMB services found
@@ -6541,7 +6546,8 @@ ui-tool-cmdlib-error-gone = This command no longer exists.
 ui-tool-cmdlib-error-empty-pattern = This command has nothing to run.
 ui-tool-cmdlib-error-command-long = The command with its values is longer than { $max } characters.
 ui-tool-cmdlib-value-required = { $label } is required.
-ui-tool-cmdlib-value-not-offered = { $label } is not one of the values offered.
+ui-tool-cmdlib-value-not-offered = { $label } is not one of the values offered: { $values }.
+ui-tool-cmdlib-choice-leave-out = (leave out)
 ui-tool-cmdlib-value-not-integer = { $label } must be a whole number.
 ui-tool-cmdlib-value-not-number = { $label } must be a number.
 ui-tool-cmdlib-value-hostname = { $label } must be a host name.

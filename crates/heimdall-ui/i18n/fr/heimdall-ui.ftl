@@ -603,6 +603,7 @@ ui-dialog-config-recovered-separator = {", "}
 ui-dialog-detail = Détail : { $detail }
 
 ui-import-skip-not-ssh = pas un profil SSH ({ $kind })
+ui-import-skip-web-console = console web ({ $kind }) non importée : créez une session Web à la main
 ui-import-skip-missing-host = n'a pas d'hôte
 ui-import-skip-missing-id = n'a pas d'identifiant
 ui-import-skip-invalid-port = port invalide { $port }
@@ -2600,6 +2601,9 @@ ui-settings-rdp-resolution-presets-reset = Réinitialiser aux valeurs par défau
 ui-settings-rdp-resolution-presets-invalid = Préréglages de résolution : ces lignes ne sont pas au format LARGEURxHAUTEUR avec une largeur de { $min } à { $width } et une hauteur de { $min } à { $height } pixels : { $lines }
 ui-settings-rdp-reset-defaults = Réinitialiser les valeurs RDP
 ui-settings-rdp-reset-defaults-tooltip = Restaure uniquement les valeurs RDP par défaut. Les autres paramètres ne sont pas modifiés.
+ui-dialog-provider-preset-title = Remplacer la commande ?
+ui-dialog-provider-preset-body = La commande du fournisseur est la vôtre, pas un préréglage. Choisir ce préréglage la remplace. Continuer ?
+ui-dialog-provider-preset-replace = Remplacer
 ui-dialog-reset-rdp-title = Réinitialiser les valeurs RDP ?
 ui-dialog-reset-rdp-body = Restaurer toutes les valeurs RDP par défaut ? Les serveurs existants ne sont pas affectés.
 ui-settings-reset-all = Valeurs par défaut
@@ -3008,6 +3012,7 @@ ui-reachability-reason-refused = Connexion refusée
 ui-reachability-reason-unreachable = Hôte injoignable
 ui-reachability-reason-dns = Résolution DNS échouée
 ui-reachability-reason-behind-gateway = Derrière une passerelle SSH - non sondé
+ui-reachability-reason-behind-rd-gateway = Derrière une passerelle RD - non sondé
 ui-reachability-reason-through-proxy = Derrière un proxy sortant - non sondé
 ui-reachability-reason-no-port = Pas de port à sonder pour ce protocole
 ui-reachability-reason-no-host = Aucun hôte configuré
@@ -5179,18 +5184,18 @@ ui-tool-secnumcloud-help =
     Audit de sécurité automatisé selon les exigences ANSSI SecNumCloud v3.2.
 
     Périmètre :
-    Saisissez les hôtes à auditer, un nom d'hôte ou une adresse IP par ligne. Les plages CIDR ne sont pas développées et sont refusées.
+    Saisissez un nom d'hôte ou une adresse IP par ligne, ou un seul sous-réseau IPv4 de /16 à /32.
 
     Chapitres audités :
     - Sécurité réseau (Ch.9) : Inventaire des ports, en-têtes HTTP, cloisonnement
     - Cryptographie (Ch.10) : Versions TLS, suites de chiffrement, certificats, clés SSH
-    - Contrôle d'accès (Ch.11) : Identifiants par défaut, signature SMB, communautés SNMP
-    - Exploitation (Ch.12) : SPF/DKIM/DMARC, CAA, recherche de CVE, inventaire des services
+    - Contrôle d'accès (Ch.11) : Services SMB et SNMP trouvés. Les identifiants par défaut, la signature SMB et les communautés SNMP ne sont pas testés
+    - Exploitation (Ch.12) : Recherche de CVE, inventaire des services. SPF/DKIM/DMARC et CAA ne sont pas testés
 
-    Profondeur :
-    - Rapide : Contrôles essentiels uniquement (~2 min)
-    - Standard : Audit complet (~5 min)
-    - Approfondi : Énumération étendue (~15 min)
+    Profondeur (ports sondés sur chaque hôte) :
+    - Rapide : Les ports les plus courants
+    - Standard : Rapide, plus les ports TLS de messagerie, d'annuaire, FTP et d'administration web
+    - Approfondi : Standard, plus d'autres ports d'entreprise courants (plus lent)
 
     Exports :
     - HTML : Rapport autonome pour les auditeurs
@@ -5319,7 +5324,7 @@ ui-tool-secnumcloud-cry03-evidence-signature = Port { $port } : certificat sign�
 ui-tool-secnumcloud-cry03-evidence-expired = Port { $port } : certificat expiré le { $date }
 ui-tool-secnumcloud-cry03-evidence-soon = Port { $port } : le certificat expire le { $date }
 ui-tool-secnumcloud-tls-unread = Port { $port } : aucune réponse TLS n'a été lue.
-ui-tool-secnumcloud-acc01-skipped = Volontairement non testé : cet audit ne se connecte pas avec des identifiants par défaut (le scanner d'identifiants par défaut le fait).
+ui-tool-secnumcloud-acc01-skipped = Volontairement non testé : aucun outil de Heimdall ne se connecte avec des identifiants par défaut. Le scanner d'identifiants par défaut liste seulement ceux qui sont connus.
 ui-tool-secnumcloud-acc02-not-tested = { $count ->
     [one] { $count } service SMB trouvé
    *[other] { $count } services SMB trouvés
@@ -6615,7 +6620,8 @@ ui-tool-cmdlib-error-gone = Cette commande n'existe plus.
 ui-tool-cmdlib-error-empty-pattern = Cette commande n'a rien à exécuter.
 ui-tool-cmdlib-error-command-long = La commande avec ses valeurs dépasse { $max } caractères.
 ui-tool-cmdlib-value-required = { $label } est obligatoire.
-ui-tool-cmdlib-value-not-offered = { $label } ne fait pas partie des valeurs proposées.
+ui-tool-cmdlib-value-not-offered = { $label } ne fait pas partie des valeurs proposées : { $values }.
+ui-tool-cmdlib-choice-leave-out = (omettre)
 ui-tool-cmdlib-value-not-integer = { $label } doit être un nombre entier.
 ui-tool-cmdlib-value-not-number = { $label } doit être un nombre.
 ui-tool-cmdlib-value-hostname = { $label } doit être un nom d'hôte.
