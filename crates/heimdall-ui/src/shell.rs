@@ -105,6 +105,8 @@ mod recovered_hand_over;
 #[cfg(test)]
 mod save_gate_tests;
 mod settings_page;
+#[cfg(test)]
+mod sidebar_width_tests;
 mod tab_strip;
 #[cfg(test)]
 mod tree_parity_tests;
@@ -220,6 +222,8 @@ const INITIAL_GRID: GridSize = GridSize { cols: 80, rows: 24 };
 /// Width of the profile list at a first start, in logical pixels: the width the C# window
 /// draws its session tree at; a width the user dragged to is kept from then on.
 const SIDEBAR_WIDTH: f32 = 250.0;
+/// The width a new installation's sidebar opens at; an earlier one keeps what it had.
+const NEW_INSTALL_SIDEBAR_WIDTH: f32 = 320.0;
 /// The width every earlier version saved without the sidebar ever being dragged: it is the
 /// old default, so it is read as "never dragged" and the current default takes its place.
 const LEGACY_SIDEBAR_WIDTH: f32 = 260.0;
@@ -2132,6 +2136,29 @@ pub fn kept_sidebar_width(saved: Option<f32>) -> Option<f32> {
         .map(|width| width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH))
 }
 
+/// How the window was left, as kept beside `profiles_file`. A new installation, where
+/// neither the profiles, the settings nor the window's state were ever written, gets its
+/// wider sidebar written at once: at the next start the folder is no longer empty. To be
+/// called before anything is written there.
+fn window_left(
+    profiles_file: &std::path::Path,
+) -> (PathBuf, heimdall_core::window_state::WindowState) {
+    let memory = heimdall_core::window_state::state_path(profiles_file);
+    let settings = profiles_file.with_file_name(heimdall_core::settings::SETTINGS_FILE_NAME);
+    // A file that cannot be looked at counts as there: the width then stays as it was.
+    let new_install = [profiles_file, &settings, &memory]
+        .iter()
+        .all(|file| matches!(file.try_exists(), Ok(false)));
+    let mut left = heimdall_core::window_state::load(&memory);
+    if new_install {
+        left.sidebar_width = Some(NEW_INSTALL_SIDEBAR_WIDTH);
+        if let Err(error) = heimdall_core::window_state::save(&memory, &left) {
+            log::warn!("the window's state could not be written: {error}");
+        }
+    }
+    (memory, left)
+}
+
 /// The application's name, at the head of the navigation: a name, not translated.
 const APP_NAME: &str = "Heimdall-rs";
 /// Between the folders listed in a question.
@@ -2202,10 +2229,10 @@ impl Shell {
     #[must_use]
     pub fn new() -> Self {
         let config = config();
-        let memory = heimdall_core::window_state::state_path(&config.profiles_file);
+        // Read first: what is on disk tells a new installation apart.
+        let (memory, left) = window_left(&config.profiles_file);
         let mut shell = Self::with_config(config);
         // The sidebar as the window was left.
-        let left = heimdall_core::window_state::load(&memory);
         if let Some(width) = kept_sidebar_width(left.sidebar_width) {
             shell.sidebar_width = width;
             shell.sidebar_dragged = true;

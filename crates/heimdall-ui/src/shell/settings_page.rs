@@ -1482,7 +1482,7 @@ impl Shell {
     /// Whether `row` can be changed now: a workspace lock setting only with a master
     /// password set, the Windows Hello grace only with Windows Hello required, as the C#
     /// panel enables them.
-    fn row_available(&self, row: SettingRow) -> bool {
+    pub(super) fn row_available(&self, row: SettingRow) -> bool {
         (!row.needs_vault() || self.vault_set())
             && row.number_enabled(self.app.settings())
             // Nor the background probes a policy keeps off.

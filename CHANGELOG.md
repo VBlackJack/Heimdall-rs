@@ -11,6 +11,11 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Changed
+
+- The sidebar of a new installation opens 320 px wide (250 before). An existing installation
+  keeps its width, also one that never dragged the sidebar.
+
 ### Added
 
 - The session tree, as the C# v2026.123001: after a session or a folder is deleted, no undo
