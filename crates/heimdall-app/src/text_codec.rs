@@ -213,6 +213,15 @@ pub fn encode(text: &str, encoding: TextEncoding) -> Result<Vec<u8>, Unencodable
     })
 }
 
+/// Whether `text` holds a C1 control, U+0080 to U+009F. In a file read as Latin-1 those
+/// are what another code page, Windows-1252 first, wrote for its euro sign, its quotes or
+/// its dashes: saved as UTF-8 they would become invisible control characters.
+#[must_use]
+pub fn holds_c1_controls(text: &str) -> bool {
+    text.chars()
+        .any(|character| ('\u{80}'..='\u{9f}').contains(&character))
+}
+
 fn with_bom(bom: &[u8], rest: impl Iterator<Item = u8>) -> Vec<u8> {
     bom.iter().copied().chain(rest).collect()
 }

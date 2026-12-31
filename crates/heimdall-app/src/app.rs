@@ -3973,6 +3973,9 @@ pub struct App {
     pending_restore: Option<heimdall_core::session_snapshot::SessionSnapshot>,
     /// The sealed copies of the integrated editors' unsaved text.
     drafts: recovered_edits::Drafts,
+    /// The integrated editors changed to UTF-8 for a save that has not succeeded yet: a
+    /// plain Save tries Latin-1 again first. Never stored.
+    utf8_unconfirmed: std::collections::HashSet<crate::ids::EditorId>,
     /// The hosts connected to, newest first, with the protocol, as the C#
     /// `RecentConnectionTracker` keeps them: for this run only.
     recent_hosts: Vec<(String, ProfileKind)>,
@@ -4236,6 +4239,7 @@ impl App {
             docking_sftp: Vec::new(),
             pending_restore,
             drafts: recovered_edits::Drafts::new(heimdall_core::paths::recovered_edits_dir()),
+            utf8_unconfirmed: std::collections::HashSet::new(),
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
             pack_policy: crate::tool_packs::machine_policy().clone(),

@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use heimdall_app::files::FilesError;
 use heimdall_app::integrated_edit::{EditorNotice, IntegratedEdit, Opened};
 use heimdall_app::recovered_edit::SEAL_MAX_DELAY;
-use heimdall_app::text_codec::TextEncoding;
+use heimdall_app::text_codec::{TextEncoding, holds_c1_controls};
 use heimdall_app::{App, Effect, FilesMessage, Message as AppMessage};
 use heimdall_app::{EditorId, TabId};
 use iced::keyboard::{Key, key::Named};
@@ -547,7 +547,21 @@ pub fn view<'a>(
     .spacing(spacing::SM)
     .align_y(iced::Alignment::Center);
     let mut page = column![header].spacing(spacing::SM);
-    if let Some(note) = notice(edit, connected) {
+    // Whether a text Latin-1 cannot hold may be saved as UTF-8; read only then, the text
+    // being built for it.
+    let utf8_refused = matches!(edit.notice, Some(EditorNotice::Unencodable(_)))
+        && buffer.is_some_and(|buffer| holds_c1_controls(&buffer.content.text()));
+    let offer_utf8 =
+        matches!(edit.notice, Some(EditorNotice::Unencodable(_))) && can_save && !utf8_refused;
+    if let Some(mut note) = notice(edit, connected) {
+        if connected && (offer_utf8 || utf8_refused) {
+            note.push(' ');
+            note.push_str(&if utf8_refused {
+                fl!("ui-editor-notice-utf8-refused")
+            } else {
+                fl!("ui-editor-notice-utf8-loss")
+            });
+        }
         let mut line = row![
             // Fill the row so the sentence wraps in a narrow pane and the
             // buttons stay visible at the right instead of being pushed out.
@@ -577,7 +591,7 @@ pub fn view<'a>(
                     .on_press(key(EditorKey::Reload)),
             );
         }
-        if matches!(edit.notice, Some(EditorNotice::Unencodable(_))) && can_save {
+        if offer_utf8 {
             line = line.push(
                 button(text(fl!("ui-editor-save-utf8")).size(font_size::CAPTION))
                     .padding(crate::tokens::BUTTON_COMPACT_PADDING)

@@ -3180,3 +3180,67 @@ async fn save_as_utf8_is_offered_only_for_a_character_latin1_cannot_hold() {
     assert_eq!(edit.notice, Some(EditorNotice::ChangedOnServer));
     assert!(!offered(&shell), "nor for a conflict");
 }
+
+#[tokio::test]
+async fn save_as_utf8_is_not_offered_for_a_file_that_holds_c1_controls() {
+    use heimdall_app::integrated_edit::Opened;
+    use heimdall_app::text_codec::TextEncoding;
+    use heimdall_ui::floating_view::{EditorKey, EditorMessage};
+
+    const REFUSED: &str = "Not saved: the character at line 1, column 3 cannot be stored as \
+        Latin-1. It cannot be saved as UTF-8 either: the file also holds characters of \
+        another encoding, such as Windows-1252, that would be damaged.";
+    const OFFERED: &str = "Not saved: the character at line 1, column 3 cannot be stored as \
+        Latin-1. Saving as UTF-8 keeps it, but a program that reads the file as Latin-1 will \
+        show its accented characters wrongly.";
+
+    let dir = tempfile::tempdir().expect("dir");
+    for (held, said, offered) in [("\u{85}", REFUSED, false), ("\u{e9}", OFFERED, true)] {
+        let (mut core, tab) = files_tab(dir.path()).await;
+        let request = remote_request(&mut core, tab);
+        core.update(AppMessage::Files(FilesMessage::RemoteListed {
+            tab,
+            request,
+            result: Ok((
+                RemotePath::from("/home/admin"),
+                vec![remote("notes.txt", EntryKind::File, 16)],
+                LeftOut::default(),
+            )),
+        }));
+        core.update(AppMessage::Files(FilesMessage::Select {
+            tab,
+            side: Side::Remote,
+            index: 0,
+        }));
+        core.update(AppMessage::Files(FilesMessage::EditIntegrated { tab }));
+        let id = core
+            .tab(tab)
+            .and_then(|found| found.files.as_deref())
+            .and_then(|files| files.editor.as_ref())
+            .map(|edit| edit.id)
+            .expect("an editor");
+        let mut shell = Shell::with_app(core);
+        let _ = shell.update(Message::Editor(EditorMessage::Loaded {
+            tab,
+            id,
+            result: Ok(std::sync::Arc::new(Opened {
+                text: format!("{held} \u{20ac}"),
+                encoding: TextEncoding::Latin1,
+                fingerprint: heimdall_files::Fingerprint {
+                    size: Some(16),
+                    modified: Some(1),
+                    permissions: Some(0o100_644),
+                    uid_gid: Some((1000, 1000)),
+                },
+            })),
+        }));
+        let _ = shell.update(Message::Editor(EditorMessage::Key {
+            tab,
+            id,
+            key: EditorKey::Save,
+        }));
+        let mut ui = simulator(&shell);
+        ui.find(said).expect("said why");
+        assert_eq!(ui.find("Save as UTF-8").is_ok(), offered);
+    }
+}
