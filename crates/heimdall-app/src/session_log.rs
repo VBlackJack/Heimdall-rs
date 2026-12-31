@@ -882,8 +882,7 @@ pub async fn file_operation_recorded_rooted(
     if let Some((journal, mut record)) = record {
         record.duration = started.elapsed();
         record.outcome = OperationOutcome::of(&result);
-        record.privileged |=
-            rooted && !result.as_ref().is_err_and(|error| error.is_sudo_password());
+        record.privileged |= rooted && !result.as_ref().is_err_and(FilesError::is_sudo_password);
         journal.record(&record);
     }
     (result, rooted)

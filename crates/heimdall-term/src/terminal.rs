@@ -640,7 +640,7 @@ impl Terminal {
         direction: FindDirection,
         mut matcher: impl FnMut(&str) -> Option<Vec<Range<usize>>>,
     ) -> Option<Found> {
-        self.find_rows(direction, |row| matcher(row.trim_end_matches([' ', '\t'])))
+        self.find_padded(direction, |row| matcher(row.trim_end_matches([' ', '\t'])))
     }
 
     /// As [`Self::find_with`], each row's trailing blanks kept, as [`Self::find`] reads

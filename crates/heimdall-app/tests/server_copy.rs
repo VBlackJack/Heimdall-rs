@@ -766,22 +766,12 @@ async fn a_privileged_edits_saves_are_listed_as_root_and_retries_are_not() {
     );
 }
 
-#[tokio::test]
-async fn a_save_as_root_is_listed_when_its_edit_was_stopped_and_not_when_nothing_ran() {
-    use heimdall_app::external_edit::{EditCheck, EditSession};
-    use heimdall_app::root_log::RootAction;
-
-    let server = ssh::start(ssh::Spec::default()).await;
-    let dir = tempfile::tempdir().expect("dir");
-    let connection = shell(&server, dir.path()).await;
-    let (mut app, tab) = tab(dir.path(), idle_client().await, Some(connection));
-    app.set_edit_dir(dir.path().join("edits"));
-    let remote = RemotePath::from("/srv/a.txt");
-    let local = dir.path().join("edits").join("a.txt");
-    let session = EditSession {
-        remote: remote.clone(),
+/// A privileged edit of `/srv/a.txt`, its copy at `local`.
+fn privileged_edit(local: &Path) -> heimdall_app::external_edit::EditSession {
+    heimdall_app::external_edit::EditSession {
+        remote: RemotePath::from("/srv/a.txt"),
         name: "a.txt".to_owned(),
-        local: local.clone(),
+        local: local.to_owned(),
         sent: [0; 32],
         fingerprint: heimdall_files::Fingerprint {
             size: None,
@@ -793,57 +783,64 @@ async fn a_save_as_root_is_listed_when_its_edit_was_stopped_and_not_when_nothing
         candidate: None,
         refused: None,
         privileged: true,
-    };
+    }
+}
+
+/// The saves `tab` lists as run as root, newest first, and whether each succeeded.
+fn listed_saves(app: &App, tab: TabId) -> Vec<bool> {
+    app.tab(tab)
+        .expect("tab")
+        .files
+        .as_deref()
+        .expect("files")
+        .root_log
+        .latest()
+        .filter(|done| done.action == heimdall_app::root_log::RootAction::Save)
+        .map(|done| done.succeeded)
+        .collect()
+}
+
+/// Asks for the save of `local` with sudo.
+fn save_with_sudo(app: &mut App, tab: TabId, local: &Path) {
+    let local = local.to_owned();
+    let saving = files(app, FilesMessage::EditSaveWithSudo { tab, local });
+    assert!(matches!(saving.as_slice(), [Effect::SudoSave { .. }]));
+}
+
+/// The save of `local` with sudo ends with `check`.
+fn sudo_saved(
+    app: &mut App,
+    tab: TabId,
+    local: &Path,
+    check: heimdall_app::external_edit::EditCheck,
+) {
+    let local = local.to_owned();
+    files(app, FilesMessage::SudoSaved { tab, local, check });
+}
+
+#[tokio::test]
+async fn a_save_as_root_is_listed_when_its_edit_was_stopped_and_not_when_nothing_ran() {
+    use heimdall_app::external_edit::EditCheck;
+
+    let server = ssh::start(ssh::Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = shell(&server, dir.path()).await;
+    let (mut app, tab) = tab(dir.path(), idle_client().await, Some(connection));
+    app.set_edit_dir(dir.path().join("edits"));
+    let local = dir.path().join("edits").join("a.txt");
     let open = |app: &mut App| {
         files(
             app,
             FilesMessage::SudoOpened {
                 tab,
-                remote: remote.clone(),
-                result: Ok(Box::new(session.clone())),
-            },
-        );
-    };
-    let listed = |app: &App| -> Vec<(RootAction, bool)> {
-        app.tab(tab)
-            .expect("tab")
-            .files
-            .as_deref()
-            .expect("files")
-            .root_log
-            .latest()
-            .filter(|done| done.action == RootAction::Save)
-            .map(|done| (done.action, done.succeeded))
-            .collect()
-    };
-    let save = |app: &mut App| {
-        let saving = files(
-            app,
-            FilesMessage::EditSaveWithSudo {
-                tab,
-                local: local.clone(),
-            },
-        );
-        assert!(matches!(saving.as_slice(), [Effect::SudoSave { .. }]));
-    };
-    let saved = |app: &mut App, check| {
-        files(
-            app,
-            FilesMessage::SudoSaved {
-                tab,
-                local: local.clone(),
-                check,
+                remote: RemotePath::from("/srv/a.txt"),
+                result: Ok(Box::new(privileged_edit(&local))),
             },
         );
     };
     let stop = |app: &mut App| {
-        files(
-            app,
-            FilesMessage::EditStop {
-                tab,
-                local: local.clone(),
-            },
-        );
+        let local = local.clone();
+        files(app, FilesMessage::EditStop { tab, local });
     };
     let refused = |error| EditCheck::Refused {
         modified: std::time::SystemTime::now(),
@@ -858,16 +855,16 @@ async fn a_save_as_root_is_listed_when_its_edit_was_stopped_and_not_when_nothing
         }),
         refused(FilesError::FileTooLarge),
     ] {
-        save(&mut app);
-        saved(&mut app, check);
+        save_with_sudo(&mut app, tab, &local);
+        sudo_saved(&mut app, tab, &local, check);
     }
-    assert_eq!(listed(&app), []);
+    assert_eq!(listed_saves(&app, tab), [false; 0]);
 
     // Stopped while its save was on its way.
-    save(&mut app);
+    save_with_sudo(&mut app, tab, &local);
     stop(&mut app);
-    saved(&mut app, refused(FilesError::SudoFailed));
-    assert_eq!(listed(&app), [(RootAction::Save, false)]);
+    sudo_saved(&mut app, tab, &local, refused(FilesError::SudoFailed));
+    assert_eq!(listed_saves(&app, tab), [false]);
 
     // Stopped while a look was sending it.
     open(&mut app);
@@ -880,7 +877,7 @@ async fn a_save_as_root_is_listed_when_its_edit_was_stopped_and_not_when_nothing
             results: vec![(local.clone(), refused(FilesError::SudoFailed))],
         },
     );
-    assert_eq!(listed(&app).len(), 2);
+    assert_eq!(listed_saves(&app, tab).len(), 2);
 }
 
 #[tokio::test]

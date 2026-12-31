@@ -309,7 +309,8 @@ pub(super) fn open_message(id: ProfileId, kind: ProfileKind, purpose: Purpose) -
     }
 }
 
-/// Whether `old` and `new` are SSH sessions of one account on one server.
+/// Whether `old` and `new` are SSH sessions of one account on one server, reached the same
+/// way: the same address through another gateway may be another machine.
 fn same_account(old: &TabProfile, new: &TabProfile) -> bool {
     matches!(
         (old, new),
@@ -317,6 +318,7 @@ fn same_account(old: &TabProfile, new: &TabProfile) -> bool {
             if old.host.eq_ignore_ascii_case(&new.host)
                 && old.port == new.port
                 && old.username == new.username
+                && old.gateway == new.gateway
     )
 }
 
@@ -363,5 +365,6 @@ mod tests {
         assert!(!same(|p| p.host = "b.lab".to_owned()));
         assert!(!same(|p| p.port = 2222));
         assert!(!same(|p| p.username = Some("root".to_owned())));
+        assert!(!same(|p| p.gateway = Some(ProfileId::new("gw"))));
     }
 }

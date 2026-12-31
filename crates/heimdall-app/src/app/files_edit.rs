@@ -432,7 +432,7 @@ impl App {
         };
         // Said even of an edit stopped meanwhile.
         if let Some(remote) = take_remote(&mut files.root_saves, &local) {
-            files.root_log.saved(&remote, &check);
+            files.root_log.save_asked(&remote, &check);
         }
         let Some(session) = files.edits.iter_mut().find(|edit| edit.local == local) else {
             return Vec::new();

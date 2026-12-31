@@ -141,6 +141,18 @@ impl RootLog {
         }
     }
 
+    /// As [`Self::saved`], for the save the user asked to send with sudo: one cut by the end
+    /// of the session counts too, as failed, since root may have written. A look's is not:
+    /// it is tried again at every look.
+    pub(crate) fn save_asked(&mut self, path: &RemotePath, check: &EditCheck) {
+        match check {
+            EditCheck::Failed(error @ FilesError::SessionClosed) => {
+                self.record(RootAction::Save, path, Some(error));
+            }
+            check => self.saved(path, check),
+        }
+    }
+
     /// The folder `path` was listed as root, ending with `error` when it failed.
     pub fn listed(&mut self, path: &RemotePath, error: Option<&FilesError>) {
         if error.is_some_and(FilesError::is_sudo_password) {
@@ -235,6 +247,17 @@ mod tests {
             Some(ROOT_PATH_MAX_CHARS)
         );
         assert!(!format!("{log:?}").contains("secret"));
+    }
+
+    #[test]
+    fn a_save_asked_and_cut_by_the_session_counts_as_failed() {
+        let mut log = RootLog::default();
+        let path = RemotePath::from("/srv/a");
+        let cut = EditCheck::Failed(FilesError::SessionClosed);
+        log.saved(&path, &cut);
+        assert!(log.is_empty());
+        log.save_asked(&path, &cut);
+        assert_eq!((log.operations(), log.failed()), (1, 1));
     }
 
     #[test]
