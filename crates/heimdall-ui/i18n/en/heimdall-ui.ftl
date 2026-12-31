@@ -3169,6 +3169,7 @@ ui-reachability-reason-refused = Connection refused
 ui-reachability-reason-unreachable = Host unreachable
 ui-reachability-reason-dns = DNS resolution failed
 ui-reachability-reason-behind-gateway = Behind SSH gateway - not probed
+ui-reachability-reason-behind-rd-gateway = Behind RD Gateway - not probed
 ui-reachability-reason-through-proxy = Outbound proxy - not probed
 ui-reachability-reason-no-port = No probe port for this protocol
 ui-reachability-reason-no-host = No host configured

@@ -230,3 +230,69 @@ fn the_tree_test_of_a_server_behind_a_proxy_dials_nothing_from_here() {
     );
     assert!(test(&mut app, "viaproxy").is_empty(), "round the proxy");
 }
+
+#[test]
+fn a_desktop_behind_an_rd_gateway_is_not_dialled() {
+    use heimdall_core::profile::RdpProfile;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let profiles_file = dir.path().join("profiles.toml");
+    let desktop = |id: &str, rd_gateway: &str, gateway: Option<&str>| {
+        let mut extras = heimdall_core::profile::RdpExtras::default();
+        extras.rd_gateway = Some(rd_gateway.to_owned());
+        RdpProfile {
+            remote_os: heimdall_core::profile::RemoteOs::default(),
+            extras,
+            id: ProfileId::new(id),
+            name: id.to_owned(),
+            group: None,
+            host: format!("{id}.lab"),
+            port: 3389,
+            username: None,
+            domain: None,
+            allow_tls_only: false,
+            gateway: gateway.map(ProfileId::new),
+            local_tunnel_port: None,
+            redirect_clipboard: false,
+            redirect_drives: false,
+            options: heimdall_core::profile::RdpOptions::default(),
+            vault_entry: None,
+            forwards: heimdall_core::profile::Forwards::default(),
+            follow_defaults: false,
+            several_servers: false,
+            anti_idle: false,
+            auto_reconnect: true,
+        }
+    };
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge_rdp([
+        desktop("far", "rdg.lab", None),
+        desktop("blank", "  ", None),
+        desktop("both", "rdg.lab", Some("bastion")),
+    ]);
+    store.save().expect("save");
+    let mut app = App::new(AppConfig {
+        profiles_file,
+        known_hosts: dir.path().join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.path().to_owned(),
+        system_credentials: heimdall_app::SystemCredentials::memory(),
+    });
+
+    let dialled: Vec<String> = probes(&app.start_reachability())
+        .iter()
+        .map(|probe| probe.id.as_str().to_owned())
+        .collect();
+    assert_eq!(dialled, ["blank"], "a blank gateway is none");
+    assert_eq!(
+        verdict(&app, "far").map(|v| format!("{v:?}")),
+        Some("Unchecked(BehindRdGateway)".to_owned())
+    );
+    assert_eq!(
+        verdict(&app, "both"),
+        Some(Verdict::Unchecked(Unchecked::BehindGateway)),
+        "the SSH gateway is said first"
+    );
+}

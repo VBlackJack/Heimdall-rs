@@ -3007,6 +3007,7 @@ ui-reachability-reason-refused = Connexion refusée
 ui-reachability-reason-unreachable = Hôte injoignable
 ui-reachability-reason-dns = Résolution DNS échouée
 ui-reachability-reason-behind-gateway = Derrière une passerelle SSH - non sondé
+ui-reachability-reason-behind-rd-gateway = Derrière une passerelle RD - non sondé
 ui-reachability-reason-through-proxy = Derrière un proxy sortant - non sondé
 ui-reachability-reason-no-port = Pas de port à sonder pour ce protocole
 ui-reachability-reason-no-host = Aucun hôte configuré

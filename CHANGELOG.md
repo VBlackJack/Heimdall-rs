@@ -49,6 +49,8 @@ meant for users is published separately.
 
 ### Fixed
 
+- The background check no longer dials a desktop reached through an RD Gateway: it says
+  it is behind one.
 - An SSH session lost within 15 seconds of coming back, with nothing typed into it, goes on
   with the same reconnect attempts instead of starting over: a server that accepts and drops at
   once is no longer dialled for ever.

@@ -2998,6 +2998,7 @@ ui-reachability-reason-refused = Conexión rechazada
 ui-reachability-reason-unreachable = Host no accesible
 ui-reachability-reason-dns = Falló la resolución DNS
 ui-reachability-reason-behind-gateway = Detrás de una pasarela SSH: no se sondeó
+ui-reachability-reason-behind-rd-gateway = Detrás de una pasarela RD: no se sondeó
 ui-reachability-reason-through-proxy = Detrás de un proxy de salida: no se sondeó
 ui-reachability-reason-no-port = No hay puerto de sondeo para este protocolo
 ui-reachability-reason-no-host = No hay ningún host configurado
