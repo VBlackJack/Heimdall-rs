@@ -30,10 +30,7 @@ impl App {
         let message = self.to_editor_tab(message);
         match message {
             FilesMessage::EditIntegrated { tab } => self.edit_integrated(tab, false),
-            FilesMessage::EditorOpened { tab, id, result } => {
-                self.editor_opened(tab, id, result);
-                Vec::new()
-            }
+            FilesMessage::EditorOpened { tab, id, result } => self.editor_opened(tab, id, result),
             FilesMessage::EditorChanged { tab, id, dirty } => {
                 if let Some(edit) = self.editor_mut(tab, id) {
                     edit.dirty = dirty;
@@ -228,17 +225,17 @@ impl App {
         tab: TabId,
         id: EditorId,
         result: Result<(TextEncoding, heimdall_files::Fingerprint), FilesError>,
-    ) {
+    ) -> Vec<Effect> {
         let reloading = self.drafts.reloading.remove(&id);
         let Some(files) = self.files_mut(tab) else {
-            return;
+            return Vec::new();
         };
         if files.editor.as_ref().is_none_or(|edit| edit.id != id) {
-            return;
+            return Vec::new();
         }
         if reloading {
             self.editor_reloaded(tab, id, result);
-            return;
+            return Vec::new();
         }
         match result {
             Ok((encoding, fingerprint)) => {
@@ -247,6 +244,8 @@ impl App {
                     if encoding == TextEncoding::Latin1 {
                         edit.notice = Some(EditorNotice::Latin1);
                     }
+                    let remote = edit.remote.clone();
+                    return self.probe_loss(tab, remote, &fingerprint);
                 }
             }
             Err(error) => {
@@ -265,6 +264,7 @@ impl App {
                 }
             }
         }
+        Vec::new()
     }
 
     /// The answer to a Reload's read: the editor takes the server's file as it is now, its

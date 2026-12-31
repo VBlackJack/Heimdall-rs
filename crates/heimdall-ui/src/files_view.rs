@@ -1270,6 +1270,14 @@ fn pane_footer<'a>(
     container(said).padding(FOOTER_PADDING).into()
 }
 
+/// What a pane says of its last listing: what it left out, whether a terminal reaches what
+/// was hidden, and the files a replace set aside in it.
+type ListingNotes<'a> = (
+    heimdall_files::LeftOut,
+    bool,
+    &'a [heimdall_files::SetAside],
+);
+
 /// What a pane is drawn from, shared by both sides.
 #[expect(
     clippy::struct_excessive_bools,
@@ -1308,11 +1316,7 @@ struct PaneParts<'p, E> {
     error: Option<&'p FilesError>,
     /// What its last listing left out, and whether a terminal on the server is at hand to
     /// reach what it hid: over SSH, not over FTP.
-    left_out: (
-        heimdall_files::LeftOut,
-        bool,
-        &'p [heimdall_files::SetAside],
-    ),
+    left_out: ListingNotes<'p>,
     focused: bool,
     /// Where the pane can go besides up.
     moves: Moves,
@@ -1688,7 +1692,7 @@ fn pane_notes<'a>(
     (sudo, error, (left_out, terminal, set_aside), batch): (
         Option<bool>,
         Option<&FilesError>,
-        (heimdall_files::LeftOut, bool, &[heimdall_files::SetAside]),
+        ListingNotes<'_>,
         Option<&heimdall_app::files::Batch>,
     ),
 ) -> Column<'a, Message> {
@@ -2152,9 +2156,22 @@ pub fn view(
             .fold(Column::new().spacing(spacing::XS), |list, edit| {
                 list.push(edit_row(tab, edit, files_pane.shell.is_some()))
             });
-        content = content
-            .push(text(fl!("ui-files-edits-title")).size(font_size::SUBTITLE))
-            .push(list);
+        content = content.push(text(fl!("ui-files-edits-title")).size(font_size::SUBTITLE));
+        // What a save would lose, above the edits; a save as root keeps it.
+        for edit in files_pane.edits.iter().filter(|edit| !edit.privileged) {
+            if let Some(losses) = files_pane.losses.get(&edit.remote) {
+                content = content.push(
+                    text(fl!(
+                        "ui-files-loss-save",
+                        name = edit.name.as_str(),
+                        what = texts::losses(*losses)
+                    ))
+                    .size(font_size::CAPTION)
+                    .style(styles::warning_text),
+                );
+            }
+        }
+        content = content.push(list);
     }
     if !files_pane.transfers.is_empty() {
         content = content.push(transfers(tab, files_pane, live));

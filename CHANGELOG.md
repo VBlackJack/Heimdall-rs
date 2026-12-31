@@ -68,6 +68,10 @@ meant for users is published separately.
   and deleting a folder that holds such a file stops before anything is deleted.
 - A server refusing another session now says so for a copy on the server and for sudo, instead
   of "The SFTP session ended"; nothing is counted as run as root, and a save is tried again.
+- Over SFTP, an upload over a file now says in the conflict question what replacing it loses
+  (owner, access list, capabilities, extended attributes, security label), and opening a file
+  in an editor says what saving over it loses. Saves are sent as before; nothing is said when
+  the server cannot answer.
 
 ## [2026.123101] - 2026-12-31
 

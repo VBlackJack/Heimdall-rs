@@ -915,6 +915,21 @@ pub fn step_status(status: StepStatus) -> String {
     }
 }
 
+/// What a replace loses, named one after the other.
+pub fn losses(found: heimdall_files::loss_probe::Losses) -> String {
+    [
+        (found.owner, fl!("ui-files-loss-owner")),
+        (found.acl, fl!("ui-files-loss-acl")),
+        (found.capabilities, fl!("ui-files-loss-capabilities")),
+        (found.attributes, fl!("ui-files-loss-attributes")),
+        (found.label, fl!("ui-files-loss-label")),
+    ]
+    .into_iter()
+    .filter_map(|(lost, name)| lost.then_some(name))
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
 /// Why a Files operation failed, in the user's language.
 pub fn files_error(error: &FilesError) -> String {
     match error {

@@ -513,6 +513,15 @@ pub enum FilesMessage {
         /// The file's entry.
         index: usize,
     },
+    /// What saving over a file opened in an editor loses was asked.
+    LossProbed {
+        /// Tab.
+        tab: TabId,
+        /// The server's file.
+        remote: RemotePath,
+        /// What a replace of it loses.
+        losses: heimdall_files::loss_probe::Losses,
+    },
     /// The copies of a paste or a duplicate ended.
     Copied {
         /// Tab.
@@ -894,6 +903,9 @@ impl std::fmt::Debug for FilesMessage {
             }
             Self::CopiedAcross { tab, across } => {
                 write!(f, "CopiedAcross({}, {})", tab.value(), across.results.len())
+            }
+            Self::LossProbed { tab, losses, .. } => {
+                write!(f, "LossProbed({}, {})", tab.value(), losses.any())
             }
             Self::Copied { tab, results, .. } => {
                 write!(f, "Copied({}, {})", tab.value(), results.len())
@@ -1368,6 +1380,14 @@ impl App {
                 duplicate,
             } => self.copied(tab, results, duplicate),
             FilesMessage::CopiedAcross { tab, across } => self.copied_across(tab, across),
+            FilesMessage::LossProbed {
+                tab,
+                remote,
+                losses,
+            } => {
+                self.loss_probed(tab, remote, losses);
+                Vec::new()
+            }
             message @ (FilesMessage::PathEdited { .. }
             | FilesMessage::PathCancelled { .. }
             | FilesMessage::GoTo { .. }
@@ -2208,6 +2228,7 @@ impl App {
             direction,
             roots,
             rows,
+            shell: files.shell.clone(),
             cancel,
         })));
         self.next_turn(tab)
@@ -2320,6 +2341,7 @@ impl App {
                             choice: allowed.default_choice()?,
                             incoming: step.stamp,
                             existing: next.plan.existing(index),
+                            losses: next.plan.losses(index),
                         })
                     })
                     .collect(),
@@ -2492,6 +2514,7 @@ impl App {
             direction,
             roots: vec![picked],
             rows: vec![again],
+            shell: files.shell.clone(),
             cancel,
         })));
         self.next_turn(tab)

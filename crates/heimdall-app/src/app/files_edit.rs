@@ -171,12 +171,57 @@ impl App {
         match result {
             Ok(session) => {
                 let name = session.name.clone();
+                // A save as root copies owner and attributes: nothing to ask.
+                let opened =
+                    (!session.privileged).then(|| (session.remote.clone(), session.fingerprint));
                 files.edits.push(*session);
                 self.tell(Notice::FilesEditing(name));
+                if let Some((remote, fingerprint)) = opened {
+                    return self.probe_loss(tab_id, remote, &fingerprint);
+                }
             }
             Err(error) => files.remote.error = Some(error),
         }
         Vec::new()
+    }
+
+    /// Asks what saving over `remote`, opened with `fingerprint`, loses, where there is a
+    /// shell to ask: over SFTP. Saves are sent as ever, whatever the answer.
+    pub(super) fn probe_loss(
+        &mut self,
+        tab_id: TabId,
+        remote: heimdall_files::RemotePath,
+        fingerprint: &heimdall_files::Fingerprint,
+    ) -> Vec<Effect> {
+        let Some(shell) = self.files_mut(tab_id).and_then(|files| files.shell.clone()) else {
+            return Vec::new();
+        };
+        vec![Effect::ProbeLoss {
+            tab: tab_id,
+            shell,
+            file: crate::loss::Replaced {
+                path: remote,
+                size: fingerprint.size,
+                modified: fingerprint.modified.map(u64::from),
+            },
+        }]
+    }
+
+    /// The answer: kept while something is known to be lost, so the editor says it.
+    pub(super) fn loss_probed(
+        &mut self,
+        tab_id: TabId,
+        remote: heimdall_files::RemotePath,
+        losses: heimdall_files::loss_probe::Losses,
+    ) {
+        let Some(files) = self.files_mut(tab_id) else {
+            return;
+        };
+        if losses.any() {
+            files.losses.insert(remote, losses);
+        } else {
+            files.losses.remove(&remote);
+        }
     }
 
     /// The editor did not start again on a file being edited, or a program on a file of

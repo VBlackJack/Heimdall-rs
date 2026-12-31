@@ -1370,6 +1370,9 @@ pub struct FilesPane {
     /// The server's file open in the integrated editor, shown in place of the lists: one
     /// at a time, as the C#.
     pub editor: Option<crate::integrated_edit::IntegratedEdit>,
+    /// What saving over each file opened in an editor loses, when something is known to be:
+    /// asked as it was opened.
+    pub losses: std::collections::HashMap<RemotePath, heimdall_files::loss_probe::Losses>,
     /// The delete or the change of permissions running over several entries, one at a
     /// time: one per tab.
     pub batch: Option<Batch>,
@@ -1608,6 +1611,7 @@ impl FilesPane {
             root_log: crate::root_log::RootLog::default(),
             root_checks: Vec::new(),
             root_saves: Vec::new(),
+            losses: std::collections::HashMap::new(),
             editor: None,
             batch: None,
             follow: None,
@@ -1968,6 +1972,9 @@ pub struct PlanRequest {
     pub roots: Vec<PlannedRoot>,
     /// The transfers listing the entries, in the same order.
     pub rows: Vec<TransferId>,
+    /// The SSH connection under an SFTP session, to ask what an upload over a file there
+    /// would lose; none over FTP.
+    pub shell: Option<heimdall_ssh::Connection>,
     /// Stops the plan.
     pub cancel: CancellationToken,
 }
@@ -2027,7 +2034,40 @@ async fn plan_transfer_reporting(
         }
         Direction::Upload => request.client.plan_upload(&roots, &request.cancel).await,
     };
-    plan.map_err(|error| FilesError::from(&error))
+    let mut plan = plan.map_err(|error| FilesError::from(&error))?;
+    if request.direction == Direction::Upload
+        && let Some(shell) = &request.shell
+    {
+        ask_losses(shell, &mut plan, &request.cancel).await;
+    }
+    Ok(plan)
+}
+
+/// What replacing each file in the way of an upload would lose, asked once for them all.
+async fn ask_losses(shell: &heimdall_ssh::Connection, plan: &mut Plan, cancel: &CancellationToken) {
+    let (indices, files): (Vec<usize>, Vec<crate::loss::Replaced>) = plan
+        .conflicts()
+        .filter(|(_, step, checked)| {
+            step.kind == heimdall_files::conflict::Kind::File
+                && checked.in_the_way == Some(heimdall_files::conflict::Kind::File)
+        })
+        .map(|(index, step, _)| {
+            let there = plan.existing(index);
+            let file = crate::loss::Replaced {
+                path: step.remote.clone(),
+                size: there.and_then(|stamp| stamp.size),
+                modified: there
+                    .and_then(|stamp| stamp.modified)
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|since| since.as_secs()),
+            };
+            (index, file)
+        })
+        .unzip();
+    let found = crate::loss::probe_losses(shell, &files, cancel).await;
+    for (index, losses) in indices.into_iter().zip(found) {
+        plan.set_losses(index, losses);
+    }
 }
 
 /// What planning a transfer reports.

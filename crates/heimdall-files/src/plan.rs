@@ -33,6 +33,7 @@ use heimdall_sftp::tree::{MAX_DEPTH, MAX_ENTRIES};
 use tokio_util::sync::CancellationToken;
 
 use crate::conflict::{self, Checked, Choice, Kind, Outcome, PlanError, Planned, Policy, Target};
+use crate::loss_probe::Losses;
 use crate::{FolderReport, ItemKind, Refusal, RemoteError, RemotePath, RemoteSession};
 
 /// How many entries a download's walk finds between two reports of how far it got, as the
@@ -121,6 +122,8 @@ pub struct Plan {
     existing: HashMap<Target, Stamp>,
     /// Entries each picked entry's walk left out: links, special files, unusable names.
     left_out: Vec<usize>,
+    /// What replacing the files in the way would lose, by their entry: those asked.
+    losses: HashMap<usize, Losses>,
 }
 
 impl Plan {
@@ -153,6 +156,17 @@ impl Plan {
         self.existing
             .get(&folded(&step.target, self.fold()))
             .copied()
+    }
+
+    /// Keeps what replacing the file of entry `index` would lose.
+    pub fn set_losses(&mut self, index: usize, losses: Losses) {
+        self.losses.insert(index, losses);
+    }
+
+    /// What replacing the file of entry `index` would lose; nothing when not asked.
+    #[must_use]
+    pub fn losses(&self, index: usize) -> Losses {
+        self.losses.get(&index).copied().unwrap_or_default()
     }
 
     /// Entries the walk of picked entry `root` left out.
@@ -577,6 +591,7 @@ impl Walk {
             Policy::Transfer,
         );
         Plan {
+            losses: HashMap::new(),
             download,
             roots: self.left_out.len(),
             steps: self.steps,

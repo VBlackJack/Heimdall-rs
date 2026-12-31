@@ -523,6 +523,7 @@ pub fn view<'a>(
     buffer: Option<&'a EditorBuffer>,
     connected: bool,
     syntax: iced::highlighter::Theme,
+    losses: Option<heimdall_files::loss_probe::Losses>,
 ) -> Element<'a, Message> {
     let id = edit.id;
     let key = move |key| Message::Editor(EditorMessage::Key { tab, id, key });
@@ -547,6 +548,17 @@ pub fn view<'a>(
     .spacing(spacing::SM)
     .align_y(iced::Alignment::Center);
     let mut page = column![header].spacing(spacing::SM);
+    if let Some(losses) = losses {
+        page = page.push(
+            text(fl!(
+                "ui-files-loss-save",
+                name = edit.name.as_str(),
+                what = crate::texts::losses(losses)
+            ))
+            .size(font_size::CAPTION)
+            .style(styles::warning_text),
+        );
+    }
     // Whether a text Latin-1 cannot hold may be saved as UTF-8; read only then, the text
     // being built for it.
     let utf8_refused = matches!(edit.notice, Some(EditorNotice::Unencodable(_)))

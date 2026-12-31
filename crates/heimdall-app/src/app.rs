@@ -2088,6 +2088,16 @@ pub enum Effect {
         /// Which listing, sent back with it.
         request: crate::files::ListingRequest,
     },
+    /// Ask what saving over a file opened in an editor loses, then send
+    /// [`FilesMessage::LossProbed`].
+    ProbeLoss {
+        /// Tab.
+        tab: TabId,
+        /// The SSH connection it is asked on.
+        shell: heimdall_ssh::Connection,
+        /// The file, as it was opened.
+        file: crate::loss::Replaced,
+    },
     /// Copy entries of the server on the server, one after another, then send
     /// [`FilesMessage::Copied`].
     CopyRemote {
@@ -2371,6 +2381,7 @@ impl fmt::Debug for Effect {
             Self::MoveRemote { tab, moves, .. } => {
                 write!(f, "MoveRemote({}, {})", tab.value(), moves.len())
             }
+            Self::ProbeLoss { tab, .. } => write!(f, "ProbeLoss({}, ..)", tab.value()),
             Self::PlanTransfer { tab, request } => write!(
                 f,
                 "PlanTransfer({}, {:?}, {})",
@@ -3124,6 +3135,8 @@ pub struct ConflictRow {
     pub incoming: heimdall_files::Stamp,
     /// The size and time of what is there, when known.
     pub existing: Option<heimdall_files::Stamp>,
+    /// What replacing the file there loses, as far as known.
+    pub losses: heimdall_files::loss_probe::Losses,
 }
 
 /// Where the settings were read from at start.
