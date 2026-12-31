@@ -1215,10 +1215,7 @@ impl App {
                     pane.answered();
                     pane.entering_link = None;
                     let same_folder = pane.shows_folder(&path);
-                    let wanted = pane
-                        .select_listed
-                        .take()
-                        .filter(|wanted| wanted.parent() == path);
+                    let wanted = pane.take_wanted().filter(|wanted| wanted.parent() == path);
                     pane.arrived(&path);
                     pane.path = path;
                     pane.set_aside = if ftp {
@@ -1274,8 +1271,7 @@ impl App {
                     pane.answered();
                     let same_folder = pane.shows_folder(&path);
                     let wanted = pane
-                        .select_listed
-                        .take()
+                        .take_wanted()
                         .filter(|wanted| wanted.parent() == Some(path.as_path()));
                     pane.arrived(&path);
                     pane.path = path;
@@ -1352,16 +1348,9 @@ impl App {
             FilesMessage::StopBatch { tab } => self.stop_batch(tab),
             FilesMessage::OperationDone { tab, side, result } => {
                 if let Some(files) = self.files_mut(tab) {
-                    // Selected once listed, only when it was made.
                     match side {
-                        Side::Remote => {
-                            let made = files.remote.made.take();
-                            files.remote.select_listed = made.filter(|_| result.is_ok());
-                        }
-                        Side::Local => {
-                            let made = files.local.made.take();
-                            files.local.select_listed = made.filter(|_| result.is_ok());
-                        }
+                        Side::Remote => files.remote.operation_ended(result.is_ok()),
+                        Side::Local => files.local.operation_ended(result.is_ok()),
                     }
                     if let Err(error) = &result {
                         match side {
@@ -2919,11 +2908,11 @@ impl App {
             Some(
                 FileOperation::RemoteMakeFolder { path: made, .. }
                 | FileOperation::RemoteRename { to: made, .. },
-            ) => files.remote.made = Some(made.clone()),
+            ) => files.remote.expect_made(made.clone()),
             Some(
                 FileOperation::LocalMakeFolder { path: made }
                 | FileOperation::LocalRename { to: made, .. },
-            ) => files.local.made = Some(made.clone()),
+            ) => files.local.expect_made(made.clone()),
             _ => {}
         }
         operation

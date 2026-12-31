@@ -4417,3 +4417,28 @@ async fn a_refresh_keeps_the_entries_selected_and_another_folder_does_not() {
     listed_again(&mut app, tab, "/other", &[("logs", DIR, 1)]);
     assert!(chosen(&app, tab).0.is_empty());
 }
+
+#[tokio::test]
+async fn a_selection_changed_while_an_operation_runs_is_left_as_it_is() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab) = tab(dir.path()).await;
+    let side = Side::Remote;
+    select(&mut app, tab, side, 0);
+    files(&mut app, FilesMessage::AskNewFolder { tab, side });
+    files(&mut app, FilesMessage::NameEdited("fresh".to_owned()));
+    operation(&app.update(Message::ConfirmDialog));
+    // Another entry picked before the folder is there.
+    select(&mut app, tab, side, 1);
+    let ended = Ok(());
+    files(
+        &mut app,
+        FilesMessage::OperationDone {
+            tab,
+            side,
+            result: ended,
+        },
+    );
+    let after = [("fresh", DIR, 1), ("logs", DIR, 1), ("a.txt", FILE, 1)];
+    listed_again(&mut app, tab, "/srv", &after);
+    assert_eq!(chosen(&app, tab).0, ["a.txt"]);
+}

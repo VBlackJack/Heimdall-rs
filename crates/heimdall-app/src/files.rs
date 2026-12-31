@@ -617,9 +617,10 @@ pub struct Pane<P, E> {
     /// The type-ahead going on over its entries shown.
     search: TypeAhead,
     /// What the operation running makes: a new folder, or a renamed entry.
-    pub(crate) made: Option<P>,
-    /// What the next listing shown selects: what the operation that just ended made.
-    pub(crate) select_listed: Option<P>,
+    pub(crate) made: Option<(P, Vec<E>)>,
+    /// What the next listing shown selects: what the operation that just ended made. Both
+    /// with the entries selected as the operation started.
+    pub(crate) select_listed: Option<(P, Vec<E>)>,
 }
 
 /// Folders a pane's history keeps; older ones are forgotten.
@@ -946,6 +947,37 @@ impl<P, E: Listed + PartialEq + Clone> Pane<P, E> {
         if self.selected.is_none() {
             self.selected = self.marked.pop_first();
         }
+    }
+
+    /// The entries selected, the one selected and those with it.
+    fn held(&self) -> Vec<E> {
+        self.selected
+            .iter()
+            .chain(&self.marked)
+            .filter_map(|&index| self.entries.get(index).cloned())
+            .collect()
+    }
+
+    /// An operation starts, making `made`.
+    pub(crate) fn expect_made(&mut self, made: P) {
+        self.made = Some((made, self.held()));
+    }
+
+    /// The operation ended: what it made is selected once listed, only when it was made.
+    pub(crate) fn operation_ended(&mut self, done: bool) {
+        self.select_listed = self.made.take().filter(|_| done);
+    }
+
+    /// What the listing about to show selects, unless the selection changed since the
+    /// operation that made it started.
+    pub(crate) fn take_wanted(&mut self) -> Option<P> {
+        let (made, before) = self.select_listed.take()?;
+        let now = self.held();
+        let unchanged = now.len() == before.len()
+            && before
+                .iter()
+                .all(|entry| now.iter().any(|other| entry.same_entry(other)));
+        unchanged.then_some(made)
     }
 
     /// Sorts the entries by `sort`; the entries selected stay selected.
