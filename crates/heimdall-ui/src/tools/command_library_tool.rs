@@ -2871,7 +2871,7 @@ impl CommandLibraryPane {
                     {
                         Some(description) => styles::tip(
                             line,
-                            text(description).size(font_size::CAPTION),
+                            text(description.to_owned()).size(font_size::CAPTION),
                             iced::widget::tooltip::Position::Bottom,
                         )
                         .padding(styles::TOOLTIP_PADDING)
@@ -6358,7 +6358,10 @@ mod tests {
             .render(&CommandRef::Catalog(id), &entry.localized("en"))
             .expect_err("not offered");
         let said = generate_error(&error);
-        assert!(said.contains("today") && said.contains("this-month"), "{said}");
+        assert!(
+            said.contains("today") && said.contains("this-month"),
+            "{said}"
+        );
     }
 
     #[test]

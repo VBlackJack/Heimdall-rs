@@ -127,7 +127,9 @@ fn argument(value: &str) -> String {
     while let Some(c) = chars.next() {
         let escaped = match c {
             '"' => true,
-            '\\' => chars.peek().is_none_or(|next| *next == '\\' || quote(*next)),
+            '\\' => chars
+                .peek()
+                .is_none_or(|next| *next == '\\' || quote(*next)),
             _ => false,
         };
         if escaped {
@@ -224,7 +226,12 @@ mod tests {
 
     #[test]
     fn what_already_reads_whole_is_written_as_typed() {
-        for value in ["\"C:\\First Last\\id\"", r"my\ key", r"\\\\srv\\k", r"C:\Users\me\id"] {
+        for value in [
+            "\"C:\\First Last\\id\"",
+            r"my\ key",
+            r"\\\\srv\\k",
+            r"C:\Users\me\id",
+        ] {
             assert_eq!(argument(value), value);
         }
         assert_eq!(patterns("web *.lab", "h"), "web *.lab");

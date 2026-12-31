@@ -409,7 +409,12 @@ impl UserParameter {
     #[must_use]
     pub fn choices(&self) -> Vec<String> {
         let mut choices: Vec<String> = Vec::new();
-        for value in self.allowed_values.iter().flatten().map(|value| value.trim()) {
+        for value in self
+            .allowed_values
+            .iter()
+            .flatten()
+            .map(|value| value.trim())
+        {
             if !value.is_empty() && !choices.iter().any(|c| c.eq_ignore_ascii_case(value)) {
                 choices.push(value.to_owned());
             }

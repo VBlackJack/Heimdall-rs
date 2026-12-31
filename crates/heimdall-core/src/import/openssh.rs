@@ -1789,7 +1789,12 @@ fn split_arguments(raw: &str) -> Option<Vec<Argument<'_>>> {
 /// open.
 pub(crate) fn read_arguments(raw: &str) -> Option<Vec<String>> {
     let arguments = split_arguments(raw)?;
-    Some(arguments.into_iter().map(|argument| argument.text).collect())
+    Some(
+        arguments
+            .into_iter()
+            .map(|argument| argument.text)
+            .collect(),
+    )
 }
 
 /// The first argument of a line, its quotes and escapes read; `None` when there is none or

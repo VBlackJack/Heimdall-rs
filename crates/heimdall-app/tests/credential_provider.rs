@@ -132,7 +132,10 @@ fn a_preset_replaces_a_command_the_user_wrote_only_once_asked() {
     let dir = tempfile::tempdir().expect("dir");
     let system = SystemCredentials::memory();
     let mut app = app(dir.path(), &system);
-    send(&mut app, ProviderMessage::Command("mine {Title}".to_owned()));
+    send(
+        &mut app,
+        ProviderMessage::Command("mine {Title}".to_owned()),
+    );
     send(&mut app, ProviderMessage::FirstLineOnly(true));
     let command = |dir: &Path| {
         let provider = saved(dir).credential_provider;

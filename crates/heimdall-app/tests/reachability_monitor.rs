@@ -238,8 +238,10 @@ fn a_desktop_behind_an_rd_gateway_is_not_dialled() {
     let dir = tempfile::tempdir().expect("dir");
     let profiles_file = dir.path().join("profiles.toml");
     let desktop = |id: &str, rd_gateway: &str, gateway: Option<&str>| {
-        let mut extras = heimdall_core::profile::RdpExtras::default();
-        extras.rd_gateway = Some(rd_gateway.to_owned());
+        let extras = heimdall_core::profile::RdpExtras {
+            rd_gateway: Some(rd_gateway.to_owned()),
+            ..heimdall_core::profile::RdpExtras::default()
+        };
         RdpProfile {
             remote_os: heimdall_core::profile::RemoteOs::default(),
             extras,
