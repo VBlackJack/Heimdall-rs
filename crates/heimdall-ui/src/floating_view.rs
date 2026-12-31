@@ -256,6 +256,7 @@ pub fn floating_message_allowed(message: &Message, tab: &Tab) -> bool {
         | Message::VncScaling { tab: named, .. }
         | Message::CopyError(named)
         | Message::CopyAnonymousError(named)
+        | Message::CopyCrypto(named)
         // Its Files pane's path bar opened, its columns resized, its menus opened, and its
         // integrated editor's edits and keys.
         | Message::EditPath { tab: named, .. }

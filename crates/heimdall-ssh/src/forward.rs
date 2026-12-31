@@ -38,6 +38,7 @@ use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use crate::agent;
 use crate::connection::Connection;
 use crate::error::ConnectError;
+use crate::negotiated::Negotiated;
 use crate::options::AgentSource;
 use crate::x11::{X11Display, X11Grant};
 
@@ -54,6 +55,8 @@ pub(crate) struct Routes {
     agent: Arc<Mutex<Option<AgentSource>>>,
     x11: Arc<Mutex<X11Granted>>,
     ended: CancellationToken,
+    /// What the last key exchange agreed on.
+    negotiated: Arc<Mutex<Option<Negotiated>>>,
 }
 
 /// The X display granted to a connection, and how many shells hold it: it goes with the
@@ -78,6 +81,18 @@ impl Drop for X11Hold {
 }
 
 impl Routes {
+    /// Keeps what a key exchange agreed on.
+    pub(crate) fn set_negotiated(&self, agreed: Negotiated) {
+        if let Ok(mut negotiated) = self.negotiated.lock() {
+            *negotiated = Some(agreed);
+        }
+    }
+
+    /// Where what the key exchanges agree on is kept, for one who holds no connection.
+    pub(crate) fn negotiated_slot(&self) -> Arc<Mutex<Option<Negotiated>>> {
+        Arc::clone(&self.negotiated)
+    }
+
     /// Marks the connection ended: the server, the network or this side closed it.
     pub(crate) fn end(&self) {
         self.ended.cancel();

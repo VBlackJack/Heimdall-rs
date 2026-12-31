@@ -44,6 +44,7 @@ use crate::known_hosts::{
     KnownHosts, KnownHostsError, Verdict, fingerprint, validate_host, verdict,
 };
 use crate::known_hosts_import::{OtherAlgorithm, Trusting, trusting};
+use crate::negotiated::Negotiated;
 use crate::options::ConnectOptions;
 use crate::pins::{self, PinVerdict, Pins, pin_verdict};
 use crate::prompter::{Prompter, UsernameQuestion};
@@ -301,6 +302,19 @@ impl client::Handler for ClientHandler {
         server_key: &PublicKeyOrCertificate,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send {
         std::future::ready(self.decide(server_key))
+    }
+
+    /// Keeps what each key exchange agreed on, for the session to show; the shared secret
+    /// is not looked at.
+    fn kex_done(
+        &mut self,
+        _shared_secret: Option<&[u8]>,
+        names: &russh::Names,
+        session: &mut client::Session,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        self.routes
+            .set_negotiated(Negotiated::new(names, session.remote_sshid()));
+        std::future::ready(Ok(()))
     }
 
     fn disconnected(

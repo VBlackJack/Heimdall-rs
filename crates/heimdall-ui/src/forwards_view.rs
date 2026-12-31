@@ -17,11 +17,13 @@
 //! A shell tab's port forwards, beside its terminal: the C# "Add session port forward"
 //! dialog and the rows of its forwards, each closed on its own.
 
+use heimdall_app::session_crypto::{CryptoTone, crypto_tone, is_aead, is_post_quantum};
 use heimdall_app::session_forward::{
     ForwardFailure, ForwardField, ForwardMode, ForwardProblem, ForwardSpec, ForwardState, PORT_MAX,
     PORT_MIN, SessionForward, SessionForwards,
 };
-use heimdall_app::{ForwardMessage, Message as AppMessage, TabId};
+use heimdall_app::{ForwardMessage, Message as AppMessage, TabId, server_text};
+use heimdall_ssh::{Negotiated, WeakConnection};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
@@ -406,24 +408,111 @@ impl Widget<Message, Theme, iced::Renderer> for PressNoted<'_> {
     }
 }
 
-/// The slim bar under a shell's terminal that shows or hides the panel, its count of
-/// forwards on it.
+/// The slim bar under a shell's terminal: what the session negotiated, then the button
+/// that shows or hides the panel, its count of forwards on it.
 pub fn bar<'a>(tab: TabId, forwards: &SessionForwards) -> Element<'a, Message> {
-    row![
-        space::horizontal(),
-        styles::tip(
-            button(
-                text(fl!("ui-forward-toggle", count = forwards.entries.len()))
-                    .size(font_size::CAPTION)
-            )
-            .style(styles::subtle)
-            .on_press(forward(ForwardMessage::Toggle(tab))),
-            text(fl!("ui-forward-toggle-tooltip")).size(font_size::CAPTION),
-            tooltip::Position::Top,
+    let toggle = styles::tip(
+        button(
+            text(fl!("ui-forward-toggle", count = forwards.entries.len())).size(font_size::CAPTION),
         )
-        .padding(styles::TOOLTIP_PADDING)
-        .style(styles::tooltip),
-    ]
-    .align_y(Alignment::Center)
+        .style(styles::subtle)
+        .on_press(forward(ForwardMessage::Toggle(tab))),
+        text(fl!("ui-forward-toggle-tooltip")).size(font_size::CAPTION),
+        tooltip::Position::Top,
+    )
+    .padding(styles::TOOLTIP_PADDING)
+    .style(styles::tooltip);
+    let mut bar = row![space::horizontal()]
+        .spacing(spacing::SM)
+        .align_y(Alignment::Center);
+    if let Some(agreed) = negotiated(forwards) {
+        bar = bar.push(crypto_button(tab, &agreed, forwards));
+    }
+    bar.push(toggle).into()
+}
+
+/// What the session negotiated, while it is there.
+fn negotiated(forwards: &SessionForwards) -> Option<Negotiated> {
+    forwards
+        .available()
+        .then_some(forwards.connection.as_ref())
+        .flatten()
+        .and_then(WeakConnection::negotiated)
+}
+
+/// The "Encryption" button: amber for a weak algorithm, green for a post-quantum key
+/// exchange, its tooltip saying what was negotiated; a click copies that.
+fn crypto_button<'a>(
+    tab: TabId,
+    agreed: &Negotiated,
+    forwards: &SessionForwards,
+) -> Element<'a, Message> {
+    let tone = crypto_tone(agreed);
+    let label = text(fl!("ui-session-crypto-button")).size(font_size::CAPTION);
+    let label = match tone {
+        CryptoTone::Weak => label.style(styles::warning_text),
+        CryptoTone::PostQuantum => label.style(styles::success_text),
+        CryptoTone::Plain => label,
+    };
+    let said = format!(
+        "{}\n{}",
+        fl!("ui-session-crypto-tooltip"),
+        summary(agreed, forwards)
+    );
+    styles::tip(
+        button(label)
+            .style(styles::subtle)
+            .on_press(Message::CopyCrypto(tab)),
+        text(said).size(font_size::CAPTION),
+        tooltip::Position::Top,
+    )
+    .padding(styles::TOOLTIP_PADDING)
+    .style(styles::tooltip)
     .into()
+}
+
+/// What the button of a session with `forwards` copies; `None` when nothing is negotiated.
+#[must_use]
+pub fn crypto_summary(forwards: &SessionForwards) -> Option<String> {
+    negotiated(forwards).map(|agreed| summary(&agreed, forwards))
+}
+
+/// What was negotiated, as the C# `SessionCryptoInfoSummary`, with what is to be said of it.
+fn summary(agreed: &Negotiated, forwards: &SessionForwards) -> String {
+    let directions = |to_server: &str, to_client: &str| {
+        if to_server == to_client {
+            to_server.to_owned()
+        } else {
+            format!("{to_server} / {to_client}")
+        }
+    };
+    let mac = if is_aead(&agreed.cipher) {
+        fl!("ui-session-crypto-mac-included")
+    } else {
+        directions(&agreed.client_mac, &agreed.server_mac)
+    };
+    let active = forwards
+        .entries
+        .iter()
+        .filter(|entry| !matches!(entry.state, ForwardState::Opening))
+        .count();
+    let mut said = fl!(
+        "ui-session-crypto-summary",
+        server = server_text(&agreed.server),
+        kex = agreed.kex.clone(),
+        hostkey = agreed.host_key.clone(),
+        cipher = agreed.cipher.clone(),
+        mac = mac,
+        compression = directions(&agreed.client_compression, &agreed.server_compression),
+        forwards = active
+    );
+    if is_post_quantum(&agreed.kex) {
+        said.push('\n');
+        said.push_str(&fl!("ui-session-crypto-pq"));
+    }
+    if crypto_tone(agreed) == CryptoTone::Weak {
+        said.push('\n');
+        said.push_str(&fl!("ui-session-crypto-weak"));
+    }
+    said
 }

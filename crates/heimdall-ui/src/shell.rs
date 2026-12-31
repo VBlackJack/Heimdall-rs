@@ -1068,6 +1068,8 @@ pub enum Message {
     ShowDisabledRedirections(TabId),
     /// Copy the anonymized report of tab's failure: no server, account nor message.
     CopyAnonymousError(TabId),
+    /// Copy what tab's SSH session negotiated, as a click on the C# crypto button does.
+    CopyCrypto(TabId),
     /// A second passed while a tab waits to open again: its countdown is drawn anew.
     Tick,
     /// Time to measure how long the computer has had no input, for the idle auto-lock.
@@ -3491,6 +3493,13 @@ impl Shell {
             Message::ShowDisabledRedirections(tab) => {
                 self.redirections_shown.insert(tab);
                 Vec::new()
+            }
+            Message::CopyCrypto(tab) => {
+                return self
+                    .app
+                    .tab(tab)
+                    .and_then(|tab| crate::forwards_view::crypto_summary(&tab.forwards))
+                    .map_or_else(Task::none, iced::clipboard::write);
             }
             Message::CopyAnonymousError(tab) => {
                 return self

@@ -40,6 +40,7 @@ mod known_hosts;
 mod known_hosts_export;
 pub mod known_hosts_import;
 pub mod local_forward;
+mod negotiated;
 mod options;
 mod password_prompt;
 mod pins;
@@ -85,6 +86,7 @@ pub use known_hosts::{
     KnownHostEntry, KnownHosts, KnownHostsError, Verdict, fingerprint, validate_host, verdict,
 };
 pub use known_hosts_export::KnownHostsExport;
+pub use negotiated::Negotiated;
 pub use options::{AgentSource, ConnectOptions, TerminalSize};
 pub use password_prompt::asks_for_the_account_password;
 pub use pins::{Carried, PinVerdict, Pins, carry_over, is_fingerprint, pin_verdict};

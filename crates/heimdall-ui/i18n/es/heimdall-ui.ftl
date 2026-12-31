@@ -7334,3 +7334,16 @@ ui-health-uptime-value = { $days } d { $hours } h { $minutes } min
 ui-health-load-value = { $one } { $five } { $fifteen }
 
 ui-tool-portscan-open-browser = Abrir en el navegador ({ $url })
+ui-session-crypto-button = Cifrado
+ui-session-crypto-tooltip = Diagnóstico de transporte y criptografía SSH (clic para copiar)
+ui-session-crypto-summary =
+    Servidor: { $server }
+    KEX: { $kex }
+    Clave de host: { $hostkey }
+    Cifrado: { $cipher }
+    MAC: { $mac }
+    Compresión: { $compression }
+    Reenvíos activos: { $forwards }
+ui-session-crypto-mac-included = incluida en el cifrado
+ui-session-crypto-weak = Advertencia: se negoció un algoritmo SSH heredado o débil.
+ui-session-crypto-pq = Intercambio de claves híbrido poscuántico activo.

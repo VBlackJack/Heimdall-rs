@@ -73,6 +73,7 @@ pub mod route_test;
 pub mod scheduled_form;
 pub mod script_shell;
 pub mod server_health;
+pub mod session_crypto;
 pub mod session_forward;
 pub mod session_log;
 pub mod share;

@@ -39,6 +39,10 @@ meant for users is published separately.
 - The server health panel shows the uptime and the load averages of a Linux server.
 - Port scanner: an open port 80, 443, 8080, 8443, 8006, 5000, 3000 or 9090 has an **Open in
   Browser** button, over HTTPS for 443 and 8443. A scan through a gateway has none.
+- SSH terminals: an **Encryption** button under the terminal says what the session negotiated
+  (server identification, key exchange, host key, cipher, MAC, compression, active forwards)
+  and copies it on a click, as the C#. It is amber for a weak algorithm and green for a
+  post-quantum key exchange. A gateway's own connection is not shown.
 
 ### Fixed
 

@@ -39,6 +39,7 @@ use tokio_util::sync::CancellationToken;
 use crate::client::{ClientHandler, Reached};
 use crate::error::ConnectError;
 use crate::forward::{self, RemoteForward, Routes};
+use crate::negotiated::Negotiated;
 use crate::options::ConnectOptions;
 use crate::session::{self, ShellSession};
 
@@ -117,6 +118,8 @@ impl std::fmt::Debug for Connection {
 #[derive(Clone)]
 pub struct WeakConnection {
     inner: std::sync::Weak<Inner>,
+    /// What the key exchange agreed on, read without holding the connection.
+    negotiated: Arc<std::sync::Mutex<Option<Negotiated>>>,
 }
 
 impl std::fmt::Debug for WeakConnection {
@@ -126,6 +129,12 @@ impl std::fmt::Debug for WeakConnection {
 }
 
 impl WeakConnection {
+    /// What the last key exchange agreed on; the connection is not held for it.
+    #[must_use]
+    pub fn negotiated(&self) -> Option<Negotiated> {
+        self.negotiated.lock().ok()?.clone()
+    }
+
     /// The connection, while something else keeps it open.
     #[must_use]
     pub fn upgrade(&self) -> Option<Connection> {
@@ -142,6 +151,7 @@ impl Connection {
     pub fn downgrade(&self) -> WeakConnection {
         WeakConnection {
             inner: Arc::downgrade(&self.inner),
+            negotiated: self.inner.routes.negotiated_slot(),
         }
     }
 
