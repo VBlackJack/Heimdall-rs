@@ -2446,6 +2446,7 @@ ui-settings-ssh-agent-pageant-only = Solo Pageant
 ui-settings-ssh-agent-preference-hint = Controla qué claves de agente SSH cargadas intenta primero Heimdall. Los cambios se aplican a la siguiente conexión.
 ui-status-screenshot-copied = Captura de pantalla copiada al portapapeles
 ui-status-screenshot-failed = No se pudo capturar la pantalla
+ui-status-key-replacement-exit = Se está quitando una clave de un servidor: Heimdall se cerrará cuando termine.
 ui-status-clipboard-busy = Otro programa está usando el portapapeles; inténtelo de nuevo.
 ui-status-secret-copy-failed = No copiado: el portapapeles no pudo recibir el secreto con su protección. No se colocó nada en él.
 ui-status-keys-sent = { $keys } enviado al remoto

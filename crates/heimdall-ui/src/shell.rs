@@ -33,6 +33,7 @@ use heimdall_app::files::{
 };
 use heimdall_app::ftp_driver::ftp_events;
 use heimdall_app::gateway_draft::{GATEWAY_FIELDS, GatewayDraft};
+use heimdall_app::key_replacement::{commit, prepare_on};
 use heimdall_app::local_driver::local_events;
 use heimdall_app::profile_draft::{
     DraftError, DraftProtocol, ProfileChoice, ProfileDraft, ProfileField, ProfileToggle,
@@ -68,6 +69,7 @@ use heimdall_app::{
     RemoteForwardConfirmation, SendConfirmation, ToolsMessage, UnusableFile, VaultHelloMessage,
     VaultTicket, vault_hello, windows_hello,
 };
+use heimdall_app::{PrepareRequest, PreparedSlot, ReplacementMessage};
 use heimdall_core::folder::FolderError;
 use heimdall_core::folder_defaults::InheritedField;
 use heimdall_core::import::csharp_settings::PreferenceOutcome;
@@ -5533,6 +5535,26 @@ impl Shell {
             | Effect::ConnectLocal { .. }
             | Effect::ConnectWinRm { .. }) => self.start_attempt(effect),
             Effect::TestRoute { run, request } => route_test_task(run, *request),
+            Effect::PrepareKeyReplacement { run, request } => {
+                let PrepareRequest {
+                    access,
+                    session,
+                    old,
+                } = *request;
+                Task::perform(prepare_on(access, session, old), move |prepared| {
+                    Message::App(AppMessage::KeyReplacement(ReplacementMessage::Prepared(
+                        run,
+                        PreparedSlot::new(prepared),
+                    )))
+                })
+            }
+            Effect::CommitKeyReplacement { run, prepared } => {
+                Task::perform(commit(*prepared), move |outcome| {
+                    Message::App(AppMessage::KeyReplacement(ReplacementMessage::Ended(
+                        run, outcome,
+                    )))
+                })
+            }
             Effect::PlayMacro { tab, run } => Task::perform(run, move |outcome| {
                 Message::App(AppMessage::Macro(heimdall_app::MacroMessage::Finished {
                     tab,

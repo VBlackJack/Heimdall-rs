@@ -50,7 +50,7 @@ use crate::prompter::{Prompter, UsernameQuestion};
 use crate::secret::Secret;
 
 /// The key that stays, the one the proof signs in with.
-#[derive(Debug)]
+#[derive(Clone)]
 pub enum StayingKey {
     /// A private key file, decrypted here.
     File {
@@ -64,6 +64,13 @@ pub enum StayingKey {
         /// The fingerprint, as `ssh-add -l` shows it.
         fingerprint: String,
     },
+}
+
+// Neither a path nor a fingerprint is written to a log.
+impl std::fmt::Debug for StayingKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StayingKey")
+    }
 }
 
 /// What the server said when the key to be removed was offered to it, nothing signed.
@@ -151,6 +158,19 @@ impl Signing {
             Self::Agent(_, public) => public,
         }
     }
+}
+
+/// The public key of `staying`, as it is added to a server.
+///
+/// # Errors
+///
+/// [`ProofError::KeyNotAvailable`] or a key file's error, as [`prove_key`] gives them.
+pub async fn public_key(
+    staying: &StayingKey,
+    options: &ConnectOptions,
+    cancel: CancellationToken,
+) -> Result<PublicKey, ProofError> {
+    Ok(signing(staying, options, &cancel).await?.public().clone())
 }
 
 /// Signs in to `profile`, through `route`, with `staying` and nothing else, and asks on the way

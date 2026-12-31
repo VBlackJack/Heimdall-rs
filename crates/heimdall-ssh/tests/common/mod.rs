@@ -174,6 +174,8 @@ pub struct Spec {
     pub after_accepted_key: Option<Vec<MethodKind>>,
     /// What it lets in that it should not.
     pub lax: Lax,
+    /// Where the keys it authorizes are read from.
+    pub keys_from: KeysFrom,
     /// The home its commands run in; `None`, a temporary one of its own, never this
     /// computer's.
     pub home: Option<PathBuf>,
@@ -210,8 +212,18 @@ impl Default for Spec {
             after_accepted_key: None,
             lax: Lax::Nothing,
             home: None,
+            keys_from: KeysFrom::Spec,
         }
     }
+}
+
+/// Where the test server reads the keys it authorizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeysFrom {
+    /// [`Spec::authorized`].
+    Spec,
+    /// `.ssh/authorized_keys` in its home, as it is at each sign-in.
+    Home,
 }
 
 /// What the test server lets in that no server should.
@@ -592,10 +604,13 @@ impl Connection {
     /// Compares key material only: russh's `PublicKey` equality includes the comment, which
     /// the fixtures carry and the wire does not.
     fn is_authorized(&self, user: &str, key: &PublicKey) -> bool {
+        let authorized = if self.spec.keys_from == KeysFrom::Home {
+            keys_of(&self.home.path)
+        } else {
+            self.spec.authorized.clone()
+        };
         user == USER
-            && self
-                .spec
-                .authorized
+            && authorized
                 .iter()
                 .any(|authorized| authorized.key_data() == key.key_data())
     }
@@ -1179,6 +1194,20 @@ impl server::Handler for Connection {
         }
         session.data(channel, data.to_vec())
     }
+}
+
+/// The keys of `.ssh/authorized_keys` under `home`, as it is now.
+fn keys_of(home: &Path) -> Vec<PublicKey> {
+    let text = std::fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line
+                .split_whitespace()
+                .skip_while(|w| !w.starts_with("ssh-"));
+            let key = format!("{} {}", words.next()?, words.next()?);
+            PublicKey::from_openssh(&key).ok()
+        })
+        .collect()
 }
 
 /// Runs `script` with this computer's `sh`, as [`COMMAND_SHELL`] does on the server.

@@ -2452,6 +2452,7 @@ ui-settings-ssh-agent-pageant-only = Pageant uniquement
 ui-settings-ssh-agent-preference-hint = Contrôle quelles clés d'agent SSH Heimdall essaie en premier. Les changements s'appliquent à la prochaine connexion.
 ui-status-screenshot-copied = Capture d'écran copiée dans le presse-papiers
 ui-status-screenshot-failed = Échec de la capture d'écran
+ui-status-key-replacement-exit = Une clé est en cours de retrait sur un serveur : Heimdall se fermera quand ce sera terminé.
 ui-status-clipboard-busy = Le presse-papiers est utilisé par un autre programme ; réessayez.
 ui-status-secret-copy-failed = Non copié : le presse-papiers n'a pas pu recevoir le secret avec sa protection. Rien n'y a été placé.
 ui-status-keys-sent = { $keys } envoyé à la session distante

@@ -87,7 +87,7 @@ pub use host_policy::{
     is_broad,
 };
 pub use key_file::{KeyFile, KeyFileError, KeyFormat};
-pub use key_proof::{OldKeyAnswer, Proof, ProofError, StayingKey, prove_key};
+pub use key_proof::{OldKeyAnswer, Proof, ProofError, StayingKey, prove_key, public_key};
 pub use known_hosts::{
     KnownHostEntry, KnownHosts, KnownHostsError, Verdict, fingerprint, validate_host, verdict,
 };
