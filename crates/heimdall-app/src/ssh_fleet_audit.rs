@@ -593,7 +593,12 @@ fn date(seconds: u64) -> String {
     i64::try_from(seconds)
         .ok()
         .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
-        .map(|moment| moment.to_zoned(jiff::tz::TimeZone::UTC).date().to_string())
+        .map(|moment| {
+            moment
+                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                .date()
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
