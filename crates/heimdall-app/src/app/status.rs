@@ -377,6 +377,8 @@ pub enum Notice {
     TerminalDropNoUser,
     /// Files dropped on a shell whose saved profile names another server or account now.
     TerminalDropProfileChanged,
+    /// Files dropped on a shell, not sent: the Files tab for them was closed.
+    TerminalDropTabClosed,
     /// Files dropped on a shell, not sent: the Files tab for them could not connect.
     TerminalDropConnectFailed,
     /// Files dropped on a shell, not sent: the session they were for is not connected.

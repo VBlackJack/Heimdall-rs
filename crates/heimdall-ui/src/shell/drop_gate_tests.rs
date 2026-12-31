@@ -258,6 +258,11 @@ async fn a_drop_on_a_locked_window_does_not_reach_the_hash_tool() {
     submit_master(&mut core, true).await;
     let mut shell = Shell::with_app(core);
     let _ = shell.update(Message::OpenTool(ToolId::Hash));
+    // The tool needs neither a session nor a context: its tab is the one shown.
+    assert_eq!(
+        shell.app().active_tab().and_then(|tab| tab.tool()),
+        Some(ToolId::Hash)
+    );
     let hashing = |shell: &Shell| {
         iced_test::simulator(shell.view())
             .find("Hashing file...")

@@ -116,6 +116,8 @@ impl App {
         if !self.is_docked(tab) {
             return false;
         }
+        // Said once, as the pane's own failure.
+        self.forget_terminal_uploads(tab);
         self.close_pane(tab);
         self.tell(Notice::SftpAutoOpenFailed(error));
         true

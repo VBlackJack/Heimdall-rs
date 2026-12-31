@@ -76,6 +76,7 @@ impl std::fmt::Debug for TerminalDrop {
 
 /// An upload waiting for the Files tab opened or found for it to connect.
 pub(super) struct PendingUpload {
+    shell: TabId,
     pane: TabId,
     paths: Vec<PathBuf>,
     folder: RemotePath,
@@ -224,6 +225,7 @@ impl App {
             None => self.open_ssh_tab(route.profile, Purpose::Files),
         };
         self.terminal_uploads.push(PendingUpload {
+            shell: upload.shell,
             pane,
             paths: upload.paths,
             folder: upload.folder,
@@ -333,34 +335,34 @@ impl App {
             .collect()
     }
 
+    /// Gives up the uploads that waited for `pane`, whose failure is said already.
+    pub(super) fn forget_terminal_uploads(&mut self, pane: TabId) {
+        self.terminal_uploads.retain(|upload| upload.pane != pane);
+    }
+
     /// Gives up the uploads whose Files tab failed, ended or was closed before it connected.
-    /// A docked pane that failed has said why already: that is left said.
     pub(super) fn prune_terminal_uploads(&mut self) {
         if self.terminal_uploads.is_empty() {
             return;
         }
-        let (mut failed, mut lost) = (false, false);
-        let tabs = &self.tabs;
-        self.terminal_uploads.retain(|upload| {
-            match tabs
-                .iter()
-                .find(|tab| tab.id == upload.pane)
-                .map(|tab| &tab.phase)
-            {
-                Some(Phase::Failed(_)) => failed = true,
-                None | Some(Phase::Closed { .. }) => lost = true,
+        let mut given_up = None;
+        let mut waiting = std::mem::take(&mut self.terminal_uploads);
+        waiting.retain(|upload| {
+            let notice = match self.tab(upload.pane).map(|tab| &tab.phase) {
+                Some(Phase::Failed(_) | Phase::Closed { .. }) => Notice::TerminalDropConnectFailed,
+                None if self.connected_shell(upload.shell).is_some() => {
+                    Notice::TerminalDropTabClosed
+                }
+                None => Notice::TerminalDropLost,
                 Some(_) => return true,
-            }
+            };
+            given_up = Some(notice);
             false
         });
-        if !(failed || lost) || matches!(self.notice(), Some(Notice::SftpAutoOpenFailed(_))) {
-            return;
+        self.terminal_uploads = waiting;
+        if let Some(notice) = given_up {
+            self.tell(notice);
         }
-        self.tell(if failed {
-            Notice::TerminalDropConnectFailed
-        } else {
-            Notice::TerminalDropLost
-        });
     }
 
     /// The workspace locks: what a drop asks or waits for is given up, never sent, and said.
