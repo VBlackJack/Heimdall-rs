@@ -4812,7 +4812,10 @@ ui-tool-sshserveraudit-batch-targets = { $count ->
  }
 ui-tool-sshserveraudit-batch-sign-in = Gateways to sign in to: { $names }. Your SSH agent may ask you.
 ui-tool-sshserveraudit-batch-start = Start
-ui-tool-sshserveraudit-batch-progress = { $done } of { $total } servers done
+ui-tool-sshserveraudit-batch-progress = { $total ->
+    [one] { $done } of { $total } server done
+   *[other] { $done } of { $total } servers done
+ }
 ui-tool-sshserveraudit-batch-error-none = Tick a session or type a server
 ui-tool-sshserveraudit-batch-error-too-many = { $count } servers: at most { $max } can be audited at once
 ui-tool-sshserveraudit-batch-error-line = Line { $line } is not a host or host:port
@@ -6945,6 +6948,7 @@ ui-settings-rdp-redirection-indicators = Always show every redirection indicator
 ui-settings-rdp-redirection-indicators-hint = Show the redirections that are not shared too on the bar of an RDP session, instead of behind the "+N" badge.
 # "Route via" of the network tools: their TCP connections made from an SSH gateway.
 ui-tool-route-label = Route via
+ui-tool-route-unknown = Unavailable gateway
 ui-tool-route-direct = Direct (from this computer)
 ui-tool-route-hint = Connections are made from the gateway, which resolves the host name. Nothing is run on the gateway.
 ui-tool-route-refused = This tool needs ICMP, ARP, raw sockets or UDP, which an SSH gateway cannot carry, so it does not run through a gateway. Choose Direct to run it from this computer.

@@ -53,7 +53,10 @@ async fn the_server_is_read_through_the_gateway_and_reported_as_asked() {
     let snapshot = probe_through(&gateway, "far.invalid", 2222, LIMIT)
         .await
         .expect("read");
-    assert_eq!((snapshot.host.as_str(), snapshot.port), ("far.invalid", 2222));
+    assert_eq!(
+        (snapshot.host.as_str(), snapshot.port),
+        ("far.invalid", 2222)
+    );
     assert_eq!(snapshot.server_banner, "SSH-1.5-old");
 }
 

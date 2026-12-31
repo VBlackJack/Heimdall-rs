@@ -397,6 +397,6 @@ fn ascii_lossy(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod gateway_tests;
+#[cfg(test)]
+mod tests;

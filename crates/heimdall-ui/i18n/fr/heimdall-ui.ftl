@@ -4874,7 +4874,10 @@ ui-tool-sshserveraudit-batch-targets = { $count ->
  }
 ui-tool-sshserveraudit-batch-sign-in = Passerelles à ouvrir : { $names }. Votre agent SSH peut vous solliciter.
 ui-tool-sshserveraudit-batch-start = Démarrer
-ui-tool-sshserveraudit-batch-progress = { $done } serveur(s) terminé(s) sur { $total }
+ui-tool-sshserveraudit-batch-progress = { $total ->
+    [one] { $done } sur { $total } serveur terminé
+   *[other] { $done } sur { $total } serveurs terminés
+ }
 ui-tool-sshserveraudit-batch-error-none = Cochez une session ou saisissez un serveur
 ui-tool-sshserveraudit-batch-error-too-many = { $count } serveurs : au plus { $max } peuvent être audités à la fois
 ui-tool-sshserveraudit-batch-error-line = La ligne { $line } n'est ni un hôte ni un hôte:port
@@ -7019,6 +7022,7 @@ ui-settings-rdp-redirection-indicators = Toujours afficher tous les indicateurs 
 ui-settings-rdp-redirection-indicators-hint = Affiche aussi les redirections non partagées sur la barre d'une session RDP, au lieu de les ranger derrière le badge "+N".
 # "Route via" des outils réseau : leurs connexions TCP faites depuis une passerelle SSH.
 ui-tool-route-label = Passer par
+ui-tool-route-unknown = Passerelle indisponible
 ui-tool-route-direct = Direct (depuis cet ordinateur)
 ui-tool-route-hint = Les connexions sont faites depuis la passerelle, qui résout le nom d'hôte. Rien n'est exécuté sur la passerelle.
 ui-tool-route-refused = Cet outil a besoin d'ICMP, d'ARP, de sockets bruts ou d'UDP, qu'une passerelle SSH ne peut pas transporter : il ne s'exécute donc pas à travers une passerelle. Choisissez Direct pour l'exécuter depuis cet ordinateur.

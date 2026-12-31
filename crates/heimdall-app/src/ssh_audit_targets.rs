@@ -53,6 +53,37 @@ impl fmt::Debug for AuditSession {
     }
 }
 
+/// A gateway of a route, as listed: who is signed in to on the way.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AuditHop {
+    /// The gateway.
+    pub id: ProfileId,
+    /// Its name.
+    pub name: String,
+    /// Its host.
+    pub host: String,
+    /// Its port.
+    pub port: u16,
+}
+
+impl fmt::Debug for AuditHop {
+    /// Names and hosts are not shown.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuditHop").finish_non_exhaustive()
+    }
+}
+
+/// A host and port as shown, an IPv6 address in brackets.
+#[must_use]
+pub fn audit_endpoint(host: &str, port: u16) -> String {
+    let host = visible_text(host);
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 /// How a server is reached.
 #[derive(Clone, PartialEq, Eq)]
 pub enum AuditPath {
@@ -64,6 +95,8 @@ pub enum AuditPath {
         gateway: ProfileId,
         /// Its name.
         name: String,
+        /// Every gateway signed in to, the first reached first, `gateway` last.
+        chain: Vec<AuditHop>,
     },
     /// Through a gateway whose route cannot be made: the server is not reached.
     Missing(ProfileId),
@@ -163,22 +196,27 @@ impl App {
             .map(|profile| AuditSession {
                 id: profile.id.clone(),
                 name: label(&profile.name, &profile.host),
-                endpoint: visible_text(&format!("{}:{}", profile.host, profile.port)),
+                endpoint: audit_endpoint(&profile.host, profile.port),
             })
             .collect()
     }
 
     /// The path through `gateway`.
     fn audit_path_via(&self, gateway: &ProfileId) -> AuditPath {
-        let name = self
-            .gateways()
-            .iter()
-            .find(|own| own.id == *gateway)
-            .map(|own| label(&own.name, &own.host));
-        match name {
-            Some(name) if self.gateway_route_exists(gateway) => AuditPath::Via {
+        let own = self.gateways().iter().find(|own| own.id == *gateway);
+        match (own, self.gateway_chain(gateway)) {
+            (Some(own), Some(chain)) => AuditPath::Via {
                 gateway: gateway.clone(),
-                name,
+                name: label(&own.name, &own.host),
+                chain: chain
+                    .into_iter()
+                    .map(|hop| AuditHop {
+                        name: label(&hop.name, &hop.host),
+                        host: hop.host,
+                        port: hop.port,
+                        id: hop.id,
+                    })
+                    .collect(),
             },
             _ => AuditPath::Missing(gateway.clone()),
         }
@@ -224,7 +262,7 @@ impl App {
             }
             let (host, port) = typed_server(line).ok_or(TargetError::Line(number + 1))?;
             targets.push(AuditTarget {
-                name: visible_text(line),
+                name: audit_endpoint(&host, port),
                 host,
                 port,
                 path: chosen.map_or(AuditPath::Direct, |g| self.audit_path_via(g)),

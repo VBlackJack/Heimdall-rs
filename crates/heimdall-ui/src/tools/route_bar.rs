@@ -110,7 +110,9 @@ impl RouteBar {
             RouteSupport::NotOffered => Ok(None),
             RouteSupport::Refused => Err(Refused),
             RouteSupport::Tcp => {
-                if let Some(route) = app.tool_route(id) {
+                // Only a gateway the bar can offer is run through.
+                let offered = app.tool_gateways().iter().any(|own| own.id == *id);
+                if let Some(route) = offered.then(|| app.tool_route(id)).flatten() {
                     self.unavailable = false;
                     Ok(Some(route))
                 } else {
@@ -122,10 +124,11 @@ impl RouteBar {
     }
 
     /// Whether the bar is drawn for a tool of `support`: not on a tool that is not offered a
-    /// gateway, and not when there is no gateway to choose.
+    /// gateway, and not when there is no gateway to choose and none is chosen.
     #[must_use]
     pub fn shown(&self, support: RouteSupport) -> bool {
-        support != RouteSupport::NotOffered && !self.gateways.is_empty()
+        support != RouteSupport::NotOffered
+            && (!self.gateways.is_empty() || self.selected.is_some())
     }
 
     /// The bar of a tool of `support`, or nothing when it is not [`shown`](Self::shown).
@@ -141,6 +144,13 @@ impl RouteBar {
             id: Some(gateway.id.clone()),
             label: gateway.label.clone(),
         }));
+        // A gateway chosen that cannot be offered stays named as chosen, never as Direct.
+        if self.selected.is_some() && entries.iter().all(|entry| entry.id != self.selected) {
+            entries.push(Entry {
+                id: self.selected.clone(),
+                label: fl!("ui-tool-route-unknown"),
+            });
+        }
         let current = entries
             .iter()
             .find(|entry| entry.id == self.selected)

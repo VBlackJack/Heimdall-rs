@@ -260,10 +260,7 @@ mod tests {
         assert_eq!(compare(&both, &both), Drift::Same);
         let reordered = report(&[STRICT, CURVE, PQ], &["ssh-ed25519"]);
         assert_eq!(compare(&both, &reordered), Drift::Same);
-        let more = report(
-            &[PQ, CURVE, STRICT],
-            &["ssh-ed25519", "rsa-sha2-512"],
-        );
+        let more = report(&[PQ, CURVE, STRICT], &["ssh-ed25519", "rsa-sha2-512"]);
         assert_eq!(compare(&both, &more), Drift::Changed);
     }
 
@@ -314,7 +311,10 @@ mod tests {
         let lines: Vec<&str> = csv.lines().collect();
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0].split(',').count(), 15);
-        assert!(lines[1].starts_with("\"'=cmd\",\"srv\",22,\"\",\"OK\","), "{csv}");
+        assert!(
+            lines[1].starts_with("\"'=cmd\",\"srv\",22,\"\",\"OK\","),
+            "{csv}"
+        );
         assert!(lines[1].contains("curve25519-sha256"), "{csv}");
         assert_eq!(
             lines[2],

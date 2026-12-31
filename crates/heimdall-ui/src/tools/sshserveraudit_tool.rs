@@ -247,9 +247,19 @@ impl SshServerAuditPane {
         self.batch.update(message, tab, app, chosen)
     }
 
-    /// The workspace locked: the audit of several servers stops.
+    /// The workspace locked: the audits stop, so that nothing goes on signing in to a
+    /// gateway.
     pub fn gate(&mut self) {
         self.batch.gate();
+        if self.auditing {
+            self.run = self.run.wrapping_add(1);
+            self.auditing = false;
+            self.handle = None;
+            self.report = None;
+            self.error = Some(LocalizedText::new(|| {
+                fl!("ui-tool-sshserveraudit-batch-locked")
+            }));
+        }
     }
 
     fn apply(&mut self, message: SshServerAuditMessage) -> Applied {

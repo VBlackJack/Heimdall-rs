@@ -4863,9 +4863,12 @@ ui-tool-sshserveraudit-batch-targets = { $count ->
     [one] 1 servidor
    *[other] { $count } servidores
  }
-ui-tool-sshserveraudit-batch-sign-in = Puertas de enlace en las que iniciar sesión: { $names }. Su agente SSH puede pedirle confirmación.
+ui-tool-sshserveraudit-batch-sign-in = Pasarelas en las que iniciar sesión: { $names }. Su agente SSH puede pedirle confirmación.
 ui-tool-sshserveraudit-batch-start = Iniciar
-ui-tool-sshserveraudit-batch-progress = { $done } de { $total } servidores terminados
+ui-tool-sshserveraudit-batch-progress = { $total ->
+    [one] { $done } de { $total } servidor terminado
+   *[other] { $done } de { $total } servidores terminados
+ }
 ui-tool-sshserveraudit-batch-error-none = Marque una sesión o escriba un servidor
 ui-tool-sshserveraudit-batch-error-too-many = { $count } servidores: como máximo se pueden auditar { $max } a la vez
 ui-tool-sshserveraudit-batch-error-line = La línea { $line } no es un host ni un host:puerto
@@ -4874,7 +4877,7 @@ ui-tool-sshserveraudit-batch-waiting = En espera
 ui-tool-sshserveraudit-batch-cancelled = Cancelado
 ui-tool-sshserveraudit-batch-locked = Detenido por el bloqueo
 ui-tool-sshserveraudit-batch-proxy = No compatible: la sesión usa un proxy
-ui-tool-sshserveraudit-batch-missing = No se encuentra la puerta de enlace de este servidor
+ui-tool-sshserveraudit-batch-missing = No se encuentra la pasarela de este servidor
 ui-tool-sshserveraudit-batch-via = a través de { $gateway }
 ui-tool-sshserveraudit-batch-verdict = Nota { $grade } - ANSSI { $anssi } - Poscuántico { $pq } - KEX estricto { $strict }
 ui-tool-sshserveraudit-batch-drift-regressed = Empeorado
@@ -4901,7 +4904,7 @@ ui-tool-sshserveraudit-help =
     - Base ANSSI / SecNumCloud y nota global (de A+ a F)
     - Un archivo sshd_config.d reforzado, limitado a los algoritmos recomendados que el servidor ya ofrece
 
-    "Pasar por" llega al servidor a través de una puerta de enlace. "Varios servidores" audita a la vez las sesiones marcadas y los servidores escritos: la lista y cada ruta se muestran antes de iniciar, y cada resultado se compara con el primero de la pestaña.
+    "Pasar por" llega al servidor a través de una pasarela. "Varios servidores" audita a la vez las sesiones marcadas y los servidores escritos: la lista y cada ruta se muestran antes de iniciar, y cada resultado se compara con el primero de la pestaña.
 
 ui-tool-tlsaudit-name = Auditor TLS
 ui-tool-tlsaudit-description = Auditor de configuración TLS/SSL con análisis de conjuntos de cifrado
@@ -7005,6 +7008,7 @@ ui-settings-rdp-redirection-indicators = Mostrar siempre todos los indicadores d
 ui-settings-rdp-redirection-indicators-hint = Muestra también las redirecciones no compartidas en la barra de una sesión RDP, en lugar de agruparlas tras la insignia "+N".
 # "Route via" de las herramientas de red: sus conexiones TCP hechas desde una pasarela SSH.
 ui-tool-route-label = Pasar por
+ui-tool-route-unknown = Pasarela no disponible
 ui-tool-route-direct = Directo (desde este equipo)
 ui-tool-route-hint = Las conexiones se hacen desde la pasarela, que resuelve el nombre del host. No se ejecuta nada en la pasarela.
 ui-tool-route-refused = Esta herramienta necesita ICMP, ARP, sockets sin procesar o UDP, que una pasarela SSH no puede transportar, por lo que no se ejecuta a través de una pasarela. Elija Directo para ejecutarla desde este equipo.

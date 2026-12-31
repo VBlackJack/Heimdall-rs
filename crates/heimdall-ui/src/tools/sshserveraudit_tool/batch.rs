@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use heimdall_app::ssh_audit_targets::{
-    AuditPath, AuditSession, AuditTarget, MAX_AUDIT_TARGETS, TargetError,
+    AuditPath, AuditSession, AuditTarget, MAX_AUDIT_TARGETS, TargetError, audit_endpoint,
 };
 use heimdall_app::tool_route::ToolRoute;
 use heimdall_app::{App, TabId};
@@ -55,7 +55,7 @@ use crate::shell::Message;
 use crate::styles;
 use crate::tokens::{font_size, spacing};
 
-/// The servers read at once.
+/// The servers read at once on each route: directly, and through each gateway.
 const PROBES_AT_ONCE: usize = 4;
 
 /// Events a run's stream holds before its sender waits for the window.
@@ -319,8 +319,8 @@ impl Batch {
             }));
             return Outcome::None;
         }
+        // The list is gone once started: the results say what is read.
         let job = self.prepare(targets, |id| app.tool_route(id));
-        self.listed = shown;
         log::info!("ssh audit of several servers: {} rows", self.rows.len());
         let (run, _stop) = self.run.begin();
         let task = Task::run(events(job), move |event| {
@@ -579,15 +579,22 @@ impl Batch {
             count = listed.len()
         ))]
         .spacing(spacing::XS);
-        let mut gateways: BTreeSet<&str> = BTreeSet::new();
+        // Every gateway signed in to, those on the way included, each once.
+        let mut seen: BTreeSet<&ProfileId> = BTreeSet::new();
+        let mut gateways: Vec<String> = Vec::new();
         for target in listed {
-            if let AuditPath::Via { name, .. } = &target.path {
-                gateways.insert(name.as_str());
+            if let AuditPath::Via { chain, .. } = &target.path {
+                for hop in chain {
+                    if seen.insert(&hop.id) {
+                        let endpoint = audit_endpoint(&hop.host, hop.port);
+                        gateways.push(format!("{} ({endpoint})", hop.name));
+                    }
+                }
             }
             card = card.push(text(target_line(target)).size(font_size::BODY));
         }
         if !gateways.is_empty() {
-            let names = gateways.into_iter().collect::<Vec<_>>().join(", ");
+            let names = gateways.join(", ");
             card = card.push(
                 text(fl!(
                     "ui-tool-sshserveraudit-batch-sign-in",
@@ -597,19 +604,11 @@ impl Batch {
                 .style(text::secondary),
             );
         }
-        card = card.push(if self.run.running() {
-            super::super::action_button(
-                fl!("ui-tool-sshserveraudit-cancel"),
-                false,
-                Some(send(BatchMessage::Cancel)),
-            )
-        } else {
-            super::super::action_button(
-                fl!("ui-tool-sshserveraudit-batch-start"),
-                true,
-                Some(send(BatchMessage::Start)),
-            )
-        });
+        card = card.push(super::super::action_button(
+            fl!("ui-tool-sshserveraudit-batch-start"),
+            true,
+            Some(send(BatchMessage::Start)),
+        ));
         key_parts::card(card)
     }
 
@@ -697,12 +696,13 @@ fn target_line(target: &AuditTarget) -> String {
         AuditPath::Missing(_) => fl!("ui-tool-sshserveraudit-batch-missing"),
         AuditPath::Proxy => fl!("ui-tool-sshserveraudit-batch-proxy"),
     };
-    format!(
-        "{} - {}:{} - {route}",
-        target.name,
-        heimdall_app::visible_text(&target.host),
-        target.port
-    )
+    let endpoint = audit_endpoint(&target.host, target.port);
+    // A typed server, or a session named as its host, is written once.
+    if target.name == endpoint || target.name == target.host {
+        format!("{endpoint} - {route}")
+    } else {
+        format!("{} - {endpoint} - {route}", target.name)
+    }
 }
 
 /// The grade and the three verdicts of a report.
@@ -773,18 +773,16 @@ async fn read(
     let _ = events.send(BatchEvent::Read(probe.rows, result));
 }
 
-/// Opens the gateways one at a time and reads what is behind each. The gateways are signed in
-/// to outside the slots of the probes, so that a key that asks for a touch holds none.
-async fn read_routed(
-    slots: Arc<Semaphore>,
-    routed: Vec<(ToolRoute, Vec<Probe>)>,
-    events: UnboundedSender<BatchEvent>,
-) {
+/// Opens the gateways one at a time and reads what is behind each. Each gateway has slots of
+/// its own: a probe waiting for one of its channels holds none of another's. The sign-ins
+/// take no slot, so that a key that asks for a touch holds none.
+async fn read_routed(routed: Vec<(ToolRoute, Vec<Probe>)>, events: UnboundedSender<BatchEvent>) {
     let mut probes = JoinSet::new();
     for (route, servers) in routed {
         match route.open().await {
             Ok(gateway) => {
                 let gateway = Arc::new(gateway);
+                let slots = Arc::new(Semaphore::new(PROBES_AT_ONCE));
                 for probe in servers {
                     probes.spawn(read(
                         Arc::clone(&slots),
@@ -814,7 +812,7 @@ fn events(job: Job) -> impl Stream<Item = BatchEvent> {
         for probe in job.direct {
             tasks.spawn(read(Arc::clone(&slots), None, probe, sender.clone()));
         }
-        tasks.spawn(read_routed(slots, job.routed, sender));
+        tasks.spawn(read_routed(job.routed, sender));
         while let Some(event) = received.recv().await {
             if out.send(event).await.is_err() {
                 return;

@@ -156,6 +156,8 @@ mod shared;
 mod shared_passwords;
 mod shell_directory;
 pub mod split;
+#[cfg(test)]
+mod ssh_audit_route_tests;
 mod status;
 mod tab_folders;
 pub mod tab_group_labels;

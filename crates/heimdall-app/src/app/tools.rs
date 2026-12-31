@@ -19,6 +19,7 @@
 //! "Sessions | Tools" tab and its folded categories, as the C# `SidebarViewModel`.
 
 use heimdall_core::profile::{ProfileId, SshGateway};
+use heimdall_core::tools::net_host::checked_host;
 use heimdall_ssh::HopSecrets;
 use tokio_util::sync::CancellationToken;
 
@@ -27,6 +28,7 @@ use super::tool_entry::ToolEntryEdit;
 use super::{App, Dialog, Effect, Phase, Tab, TabProfile};
 use crate::driver::Purpose;
 use crate::ids::{AttemptId, TabId};
+use crate::shared_sessions::SharedTarget;
 use crate::tool_route::{GatewayChoice, ToolRoute};
 use crate::tools::{SidebarTab, ToolContext, ToolGroup, ToolId, toggle_favorite};
 
@@ -290,32 +292,62 @@ impl App {
         self.gateways().iter().map(GatewayChoice::of).collect()
     }
 
-    /// The gateway of the session a tool opened from, among those a tool can be routed
-    /// through: that of the session shown, else of the server selected in the tree when the
-    /// tool opened on its host.
+    /// The gateway of the session selected, whatever its protocol, when a tool opened on
+    /// its host. It is answered even when no tool can be routed through it (it is gone, or
+    /// only a shared file names it): the run is then refused, never made directly.
     #[must_use]
     pub fn context_gateway(&self, context: &ToolContext) -> Option<ProfileId> {
-        let gateway = if let Some(tab) = context.session_tab.and_then(|id| self.tab(id)) {
-            tab.profile.gateway()
-        } else {
-            let selected = self.selected_profile.as_ref()?;
-            let host = context.host.as_deref()?;
-            self.profiles()
-                .iter()
-                .find(|profile| profile.id == *selected && profile.host == host)
-                .and_then(|profile| profile.gateway.as_ref())
-        }?;
-        self.gateways()
-            .iter()
-            .any(|own| own.id == *gateway)
-            .then(|| gateway.clone())
+        let selected = self.selected_profile.as_ref()?;
+        let host = context.host.as_deref()?;
+        let (endpoint, gateway) = self.session_gateway(selected)?;
+        (checked_host(&endpoint)? == host).then_some(gateway)
     }
 
-    /// Whether a route to gateway `id` can be made: it is there, and so are those it is
-    /// reached through. No secret is read.
+    /// The host of session `id` and the SSH gateway it goes through, when it goes through
+    /// one.
+    fn session_gateway(&self, id: &ProfileId) -> Option<(String, ProfileId)> {
+        let ssh = self
+            .store
+            .ssh_profiles()
+            .iter()
+            .filter(|p| p.id == *id)
+            .map(|p| (&p.host, &p.gateway));
+        let rdp = self
+            .store
+            .rdp_profiles()
+            .iter()
+            .filter(|p| p.id == *id)
+            .map(|p| (&p.host, &p.gateway));
+        let winrm = self
+            .store
+            .winrm_profiles()
+            .iter()
+            .filter(|p| p.id == *id)
+            .map(|p| (&p.host, &p.gateway));
+        let web = self
+            .store
+            .web_profiles()
+            .iter()
+            .filter(|p| p.id == *id)
+            .map(|p| (&p.host, &p.gateway));
+        if let Some((host, gateway)) = ssh.chain(rdp).chain(winrm).chain(web).next() {
+            return gateway.clone().map(|gateway| (host.clone(), gateway));
+        }
+        let shared = self.shared.find(id)?;
+        let gateway = shared.gateway?.id;
+        match shared.target {
+            SharedTarget::Ssh(p) | SharedTarget::Sftp(p) => Some((p.host, gateway)),
+            SharedTarget::Rdp(p) => Some((p.host, gateway)),
+            SharedTarget::Telnet(_) | SharedTarget::Vnc(_) => None,
+        }
+    }
+
+    /// The gateways of the route to gateway `id`, the first reached first; `None` when no
+    /// route can be made (it is gone, comes back on itself or is too deep). No secret is
+    /// read.
     #[must_use]
-    pub(crate) fn gateway_route_exists(&self, id: &ProfileId) -> bool {
-        self.store.route(Some(id)).is_ok()
+    pub(crate) fn gateway_chain(&self, id: &ProfileId) -> Option<Vec<SshGateway>> {
+        self.store.route(Some(id)).ok()
     }
 
     /// The route to gateway `id` as it is now, each hop with the secrets saved for it and for

@@ -29,6 +29,7 @@ fn via(id: &str) -> AuditPath {
     AuditPath::Via {
         gateway: ProfileId::new(id),
         name: id.to_owned(),
+        chain: Vec::new(),
     }
 }
 
@@ -131,4 +132,23 @@ fn a_reference_is_replaced_only_when_asked() {
     batch.use_as_reference(0);
     assert_eq!(batch.rows[0].drift, Drift::Same);
     assert_eq!(read(&mut batch, strict), Drift::Improved);
+}
+
+#[test]
+fn a_lock_stops_the_single_audit_and_says_so() {
+    use super::super::{Applied, SshServerAuditPane};
+
+    let mut pane = SshServerAuditPane::default();
+    pane.apply(SshServerAuditMessage::HostChanged("srv.corp".to_owned()));
+    let Applied::Probe { run, .. } = pane.apply(SshServerAuditMessage::Audit) else {
+        panic!("a probe to run");
+    };
+    pane.gate();
+    assert!(!pane.auditing && pane.handle.is_none());
+    assert!(pane.error.is_some(), "said");
+    pane.apply(SshServerAuditMessage::Finished(
+        run,
+        Ok(report("curve25519-sha256")),
+    ));
+    assert!(pane.report.is_none(), "a late answer is let go");
 }

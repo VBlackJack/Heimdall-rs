@@ -14,9 +14,9 @@ meant for users is published separately.
 ### Added
 
 - SSH Server Audit: **Several servers** audits ticked SSH and SFTP sessions and typed
-  `host[:port]` lines at once (200 at most, four at a time). Each server and its route are
-  listed before Start, rows arrive as servers answer, and each result is compared with the
-  first one of the tool tab (kept in memory only). Exported as CSV.
+  `host[:port]` lines at once (200 at most, four at a time on each route). Each server and its
+  route are listed before Start, rows arrive as servers answer, and each result is compared with
+  the first one of the tool tab (kept in memory only). Exported as CSV.
 - SSH Server Audit: **Route via** a gateway, and Cancel now stops the probe itself.
 
 - SSH Key Auditor: **Scan Fleet** looks over the key and certificate files of the saved SSH
