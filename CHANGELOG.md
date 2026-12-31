@@ -24,6 +24,12 @@ meant for users is published separately.
   the first one of the tool tab (kept in memory only). Exported as CSV.
 - SSH Server Audit: **Route via** a gateway, and Cancel now stops the probe itself.
 
+## [2026.123101] - 2026-12-31
+
+Unsigned pre-release, for testing only.
+
+### Added
+
 - SSH Key Auditor: **Scan Fleet** looks over the key and certificate files of the saved SSH
   profiles and gateways and the trusted host keys, offline, and exports the findings as CSV.
   No score; what cannot be looked at (network paths, hashed or wildcard hosts, pinned
@@ -498,7 +504,8 @@ release is published.
 - A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
   master password asked at start: it is shown after the unlock.
 
-[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123001...master
+[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123101...master
+[2026.123101]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123001...v2026.123101
 [2026.123001]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122501...v2026.123001
 [2026.122501]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122401...v2026.122501
 [2026.122401]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...v2026.122401
