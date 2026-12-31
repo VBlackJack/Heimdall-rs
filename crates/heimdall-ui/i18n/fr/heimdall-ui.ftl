@@ -4695,6 +4695,12 @@ ui-tool-sshaudit-fleet-finding-cert-missing = Le certificat utilisateur OpenSSH 
 ui-tool-sshaudit-fleet-finding-cert-invalid = Le certificat utilisateur OpenSSH n'a pas pu être analysé.
 ui-tool-sshaudit-fleet-finding-revoked = La clé d'hôte épinglée correspond à une règle locale @revoked.
 ui-tool-sshaudit-fleet-finding-weak-key = La clé SSH configurée utilise un algorithme ou une taille faible ({ $algorithm }, { $bits } bits).
+ui-tool-sshaudit-fleet-finding-weak-key-unsized = La clé SSH configurée utilise un algorithme ou une taille faible ({ $algorithm }).
+ui-tool-sshaudit-fleet-more =
+    { $count ->
+        [one] { $count } autre constat n'est pas affiché ; l'export CSV les contient tous.
+       *[other] { $count } autres constats ne sont pas affichés ; l'export CSV les contient tous.
+    }
 ui-tool-sshaudit-fleet-finding-cert-expired = Le certificat utilisateur OpenSSH a expiré le { $date }.
 ui-tool-sshaudit-fleet-finding-hostkey-algorithm = La clé d'hôte épinglée utilise l'ancien algorithme { $algorithm } (préférez ssh-ed25519 ou rsa-sha2-*).
 ui-tool-sshaudit-fleet-finding-hostkey-short = La clé d'hôte RSA épinglée est trop courte ({ $bits } bits, minimum { $minimum }).

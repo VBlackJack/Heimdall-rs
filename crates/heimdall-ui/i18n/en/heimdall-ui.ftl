@@ -4633,6 +4633,12 @@ ui-tool-sshaudit-fleet-finding-cert-missing = Configured OpenSSH user certificat
 ui-tool-sshaudit-fleet-finding-cert-invalid = OpenSSH user certificate file could not be parsed.
 ui-tool-sshaudit-fleet-finding-revoked = Pinned host key matches a local @revoked rule.
 ui-tool-sshaudit-fleet-finding-weak-key = Configured SSH key uses a weak algorithm or key size ({ $algorithm }, { $bits } bits).
+ui-tool-sshaudit-fleet-finding-weak-key-unsized = Configured SSH key uses a weak algorithm or key size ({ $algorithm }).
+ui-tool-sshaudit-fleet-more =
+    { $count ->
+        [one] { $count } more finding is not shown; the CSV export holds them all.
+       *[other] { $count } more findings are not shown; the CSV export holds them all.
+    }
 ui-tool-sshaudit-fleet-finding-cert-expired = OpenSSH user certificate expired on { $date }.
 ui-tool-sshaudit-fleet-finding-hostkey-algorithm = Pinned host key uses legacy algorithm { $algorithm } (prefer ssh-ed25519 or rsa-sha2-*).
 ui-tool-sshaudit-fleet-finding-hostkey-short = Pinned RSA host key is too short ({ $bits } bits, minimum { $minimum }).

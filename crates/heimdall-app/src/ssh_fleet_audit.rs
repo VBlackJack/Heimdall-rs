@@ -35,7 +35,7 @@ use heimdall_core::tools::csv_cell;
 use heimdall_core::tools::ssh_key_audit::{self, SecurityRating};
 use heimdall_ssh::{
     CERTIFICATE_SECONDS_PER_DAY, CertificateFileProblem, HostPolicy, KeyFile, KeyFileError,
-    KnownHostEntry, KnownHosts, KnownHostsError, certificate_expiry,
+    KeyFormat, KnownHostEntry, KnownHosts, KnownHostsError, certificate_expiry,
 };
 
 /// The largest key file read, as the C# `MaxKeyFileBytes`.
@@ -230,6 +230,10 @@ impl Issue {
             Self::UnencryptedKey => {
                 "Private SSH key file is stored without a passphrase.".to_owned()
             }
+            // The size is left out when it cannot be read.
+            Self::WeakKey { algorithm, bits: 0 } => {
+                format!("Configured SSH key uses weak algorithm or key size ({algorithm}).")
+            }
             Self::WeakKey { algorithm, bits } => format!(
                 "Configured SSH key uses weak algorithm or key size ({algorithm}, {bits} bits)."
             ),
@@ -368,8 +372,9 @@ pub fn analyze(input: &FleetInput, now: u64) -> Result<Report, ScanError> {
         not_checked: unnamed,
         findings: Vec::new(),
     };
-    // Each key file is read once, however many targets name it.
+    // Each key or certificate file is read once, however many targets name it.
     let mut keys = HashMap::new();
+    let mut certificates = HashMap::new();
     let targets = input
         .profiles
         .iter()
@@ -399,7 +404,19 @@ pub fn analyze(input: &FleetInput, now: u64) -> Result<Report, ScanError> {
                 }
             }
         }
-        look_at_certificate(&mut report, kind, target, key_path, now);
+        let named = target.certificate_path.is_some();
+        let path = target
+            .certificate_path
+            .clone()
+            .unwrap_or_else(|| beside(key_path));
+        let certificate = certificates
+            .entry(path)
+            .or_insert_with_key(|path| look_at_certificate(path));
+        match certificate_finding(certificate, named, now) {
+            CertificateVerdict::Silent => {}
+            CertificateVerdict::NotChecked => report.not_checked += 1,
+            CertificateVerdict::Issue(issue) => report.found(kind, &target.name, issue),
+        }
     }
 
     for entry in &entries {
@@ -441,9 +458,8 @@ fn access(path: &Path) -> Access {
     }
     match fs::metadata(path) {
         Ok(found) if found.is_file() && found.len() <= MAX_KEY_FILE_BYTES => Access::Readable,
-        Ok(_) => Access::Refused,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Access::Absent,
-        Err(_) => Access::Refused,
+        Ok(_) | Err(_) => Access::Refused,
     }
 }
 
@@ -472,8 +488,15 @@ fn look_at_key(path: &Path) -> Look {
     if on_a_security_key {
         return Look::Issues(Vec::new());
     }
+    let strength = file.strength();
+    // A PEM public key reads as a PEM file too: it is no private key.
+    let public_only = file.format() == KeyFormat::Pem
+        && strength.as_ref().is_some_and(|audit| !audit.is_private_key);
+    if public_only {
+        return Look::Issues(vec![Issue::KeyUnparseable]);
+    }
     let mut issues = Vec::new();
-    match file.strength() {
+    match strength {
         Some(audit)
             if matches!(
                 audit.rating,
@@ -488,7 +511,7 @@ fn look_at_key(path: &Path) -> Look {
         Some(audit) if audit.rating != SecurityRating::NotEvaluated => {}
         // Its strength cannot be read without its passphrase.
         _ if file.is_encrypted() => return Look::NotChecked,
-        _ => issues.push(Issue::KeyUnparseable),
+        _ => return Look::Issues(vec![Issue::KeyUnparseable]),
     }
     if !file.is_encrypted() {
         issues.push(Issue::UnencryptedKey);
@@ -496,43 +519,53 @@ fn look_at_key(path: &Path) -> Look {
     Look::Issues(issues)
 }
 
-fn look_at_certificate(
-    report: &mut Report,
-    kind: TargetKind,
-    target: &FleetTarget,
-    key_path: &Path,
-    now: u64,
-) {
-    let named = target.certificate_path.is_some();
-    let path = target.certificate_path.clone().unwrap_or_else(|| {
-        let mut beside = key_path.as_os_str().to_owned();
-        beside.push(CERTIFICATE_SUFFIX);
-        PathBuf::from(beside)
-    });
-    let issue = match access(&path) {
+/// Where OpenSSH looks for the certificate of `key_path`.
+fn beside(key_path: &Path) -> PathBuf {
+    let mut name = key_path.as_os_str().to_owned();
+    name.push(CERTIFICATE_SUFFIX);
+    PathBuf::from(name)
+}
+
+/// What the scan read of one certificate path.
+enum CertificateLook {
+    Remote,
+    /// Nothing that can be read is there.
+    Missing,
+    /// The first second it is no longer valid, or why it is not a certificate.
+    Read(Result<u64, CertificateFileProblem>),
+}
+
+fn look_at_certificate(path: &Path) -> CertificateLook {
+    match access(path) {
+        Access::Remote => CertificateLook::Remote,
+        Access::Absent | Access::Refused => CertificateLook::Missing,
+        Access::Readable => CertificateLook::Read(certificate_expiry(path)),
+    }
+}
+
+/// What a certificate adds to the report for one target.
+enum CertificateVerdict {
+    Silent,
+    NotChecked,
+    Issue(Issue),
+}
+
+/// `certificate`, `named` by the target or found beside its key. One found beside a key that
+/// cannot be used says nothing, as a connection ignores it.
+fn certificate_finding(certificate: &CertificateLook, named: bool, now: u64) -> CertificateVerdict {
+    let issue = match certificate {
         // Beside a key not looked at, there is nothing more to count.
-        Access::Remote => {
-            if named {
-                report.not_checked += 1;
-            }
-            return;
+        CertificateLook::Remote if named => return CertificateVerdict::NotChecked,
+        CertificateLook::Read(Ok(end)) => expiry_issue(*end, named, now),
+        CertificateLook::Read(Err(CertificateFileProblem::NotACertificate)) if named => {
+            Some(Issue::CertificateInvalid)
         }
-        // No certificate beside the key is the ordinary case.
-        Access::Absent if !named => return,
-        Access::Refused if !named && !(path.is_absolute() && path.exists()) => return,
-        Access::Absent | Access::Refused => Issue::CertificateMissing,
-        Access::Readable => match certificate_expiry(&path) {
-            Ok(end) => {
-                let Some(issue) = expiry_issue(end, named, now) else {
-                    return;
-                };
-                issue
-            }
-            Err(CertificateFileProblem::NotACertificate) => Issue::CertificateInvalid,
-            Err(_) => Issue::CertificateMissing,
-        },
+        CertificateLook::Missing | CertificateLook::Read(Err(_)) if named => {
+            Some(Issue::CertificateMissing)
+        }
+        CertificateLook::Remote | CertificateLook::Missing | CertificateLook::Read(Err(_)) => None,
     };
-    report.found(kind, &target.name, issue);
+    issue.map_or(CertificateVerdict::Silent, CertificateVerdict::Issue)
 }
 
 /// What is said of a certificate that ends at `end`, its first second no longer valid.
@@ -636,10 +669,6 @@ mod tests {
         builder.valid_principal("someone").expect("principal");
         let signed = builder.sign(&private(9)).expect("signed");
         fs::write(path, signed.to_openssh().expect("encoded")).expect("written");
-    }
-
-    fn beside(key: &Path) -> PathBuf {
-        PathBuf::from(format!("{}{CERTIFICATE_SUFFIX}", key.display()))
     }
 
     fn target(key: Option<PathBuf>) -> FleetTarget {
@@ -835,5 +864,38 @@ mod tests {
         assert!(text.contains("KEY_FILE_MISSING"), "{text}");
         assert!(!text.contains("absent"), "{text}");
         assert!(!format!("{report:?}").contains("=cmd"));
+    }
+
+    #[test]
+    fn a_pem_public_key_is_not_a_private_key() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("public.pem");
+        // An SPKI Ed25519 public key.
+        fs::write(
+            &path,
+            "-----BEGIN PUBLIC KEY-----\n\
+             MCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=\n\
+             -----END PUBLIC KEY-----\n",
+        )
+        .expect("written");
+        let report = scanned(dir.path(), target(Some(path)));
+        assert_eq!(issues(&report), [Issue::KeyUnparseable]);
+    }
+
+    #[test]
+    fn a_broken_certificate_counts_only_when_named() {
+        let dir = tempfile::tempdir().expect("dir");
+        let key = key_file(dir.path(), "id");
+        fs::write(beside(&key), "not a certificate").expect("written");
+        let report = scanned(dir.path(), target(Some(key.clone())));
+        assert_eq!(issues(&report), [Issue::UnencryptedKey]);
+
+        let mut profile = target(Some(key.clone()));
+        profile.certificate_path = Some(beside(&key));
+        let report = scanned(dir.path(), profile);
+        assert_eq!(
+            issues(&report),
+            [Issue::UnencryptedKey, Issue::CertificateInvalid]
+        );
     }
 }

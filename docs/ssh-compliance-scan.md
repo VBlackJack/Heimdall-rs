@@ -24,9 +24,11 @@ Profiles and gateways of shared sources are not included.
 | Certificate found beside a key that has expired, or one ending within 30 days | Warning |
 | Key missing, unreadable, over 256 KB, or not a private key | Warning |
 | Key without a passphrase | Warning |
-| Certificate missing or not readable as a certificate | Warning |
+| Certificate named by a profile that is missing or not readable as a certificate | Warning |
 | Profile that also offers the older algorithms | Warning |
 | Trusted RSA host key under 2048 bits, or a DSA one | Warning |
+
+A broken or oversized certificate found beside a key has no finding: a connection ignores it.
 
 A key held on a security key (`sk-ssh-ed25519`, `sk-ecdsa`) has no finding.
 

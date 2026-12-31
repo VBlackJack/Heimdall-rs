@@ -61,6 +61,9 @@ const FAIL_MARK: &str = "\u{2717}";
 /// What the fleet report's file name starts with, as the C#.
 const FLEET_REPORT_PREFIX: &str = "ssh-fleet-compliance";
 
+/// The most findings the card draws; the CSV export holds them all.
+const MAX_FINDINGS_SHOWN: usize = 100;
+
 /// Messages dispatched by the SSH Key Auditor.
 #[derive(Debug, Clone)]
 pub enum SshAuditMessage {
@@ -296,7 +299,7 @@ impl SshAuditPane {
                 };
                 content = content.push(text(said).size(font_size::BODY));
             }
-            for finding in &report.findings {
+            for finding in shown_findings(report) {
                 let (mark, color) = match finding.issue.severity() {
                     Severity::Critical => (FAIL_MARK, styles::error_text_color(theme)),
                     Severity::Warning => (WARN_MARK, styles::warning_text_color(theme)),
@@ -316,6 +319,12 @@ impl SshAuditPane {
                     ]
                     .spacing(spacing::SM)
                     .align_y(Alignment::Center),
+                );
+            }
+            let left = report.findings.len().saturating_sub(MAX_FINDINGS_SHOWN);
+            if left > 0 {
+                content = content.push(
+                    text(fl!("ui-tool-sshaudit-fleet-more", count = left)).size(font_size::CAPTION),
                 );
             }
         } else {
@@ -582,6 +591,19 @@ impl SshAuditPane {
     }
 }
 
+/// The findings the card draws: the most severe first, at most [`MAX_FINDINGS_SHOWN`].
+fn shown_findings(report: &Report) -> impl Iterator<Item = &Finding> {
+    [Severity::Critical, Severity::Warning]
+        .into_iter()
+        .flat_map(move |severity| {
+            report
+                .findings
+                .iter()
+                .filter(move |finding| finding.issue.severity() == severity)
+        })
+        .take(MAX_FINDINGS_SHOWN)
+}
+
 /// How many were looked at, then how many findings of each severity.
 fn fleet_summary(report: &Report) -> String {
     let mut parts = vec![
@@ -618,6 +640,10 @@ fn finding_line(finding: &Finding) -> String {
         Issue::KeyMissing => fl!("ui-tool-sshaudit-fleet-finding-key-missing"),
         Issue::KeyUnparseable => fl!("ui-tool-sshaudit-fleet-finding-key-unparseable"),
         Issue::UnencryptedKey => fl!("ui-tool-sshaudit-fleet-finding-unencrypted"),
+        Issue::WeakKey { algorithm, bits: 0 } => fl!(
+            "ui-tool-sshaudit-fleet-finding-weak-key-unsized",
+            algorithm = algorithm.as_str()
+        ),
         Issue::WeakKey { algorithm, bits } => fl!(
             "ui-tool-sshaudit-fleet-finding-weak-key",
             algorithm = algorithm.as_str(),
@@ -749,5 +775,23 @@ mod tests {
             pane.update(SshAuditMessage::ExportFleet, tab, None),
             Outcome::None
         ));
+    }
+
+    #[test]
+    fn the_card_draws_the_most_severe_findings_first_and_no_more_than_its_limit() {
+        let finding = |issue| Finding {
+            kind: TargetKind::Profile,
+            target: "server".to_owned(),
+            issue,
+        };
+        let mut findings = vec![finding(Issue::UnencryptedKey); MAX_FINDINGS_SHOWN];
+        findings.push(finding(Issue::HostKeyRevoked));
+        let report = Report {
+            findings,
+            ..Report::default()
+        };
+        let shown: Vec<_> = shown_findings(&report).collect();
+        assert_eq!(shown.len(), MAX_FINDINGS_SHOWN);
+        assert_eq!(shown[0].issue, Issue::HostKeyRevoked);
     }
 }

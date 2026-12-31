@@ -25,9 +25,12 @@ Les profils et passerelles des sources partagées ne sont pas inclus.
 | Certificat trouvé à côté d'une clé et expiré, ou finissant sous 30 jours | Avertissement |
 | Clé absente, illisible, de plus de 256 Ko, ou qui n'est pas une clé privée | Avertissement |
 | Clé sans phrase secrète | Avertissement |
-| Certificat absent ou qui ne se lit pas comme un certificat | Avertissement |
+| Certificat nommé par un profil, absent ou qui ne se lit pas comme un certificat | Avertissement |
 | Profil qui propose aussi les anciens algorithmes | Avertissement |
 | Clé d'hôte RSA approuvée de moins de 2048 bits, ou clé DSA | Avertissement |
+
+Un certificat abîmé ou trop gros trouvé à côté d'une clé n'a aucun constat : une connexion
+l'ignore.
 
 Une clé portée par une clé de sécurité (`sk-ssh-ed25519`, `sk-ecdsa`) n'a aucun constat.
 
