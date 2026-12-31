@@ -13,6 +13,9 @@ meant for users is published separately.
 
 ### Fixed
 
+- Command Library: a parameter can refuse a value that starts with a dash or holds two dots in
+  a row (`refuseOptionOrTraversal`), as in the C#. The four SSH key parameters of the shipped
+  catalogue that ask for it, resynchronised with v2026.122302, now do.
 - Files tabs on one server share their bookmarks: a bookmark added or removed in one tab shows
   in the others, and a tab no longer writes its own list over theirs. When writing the
   bookmarks file fails, nothing changes and the status bar says so. A file written by a newer

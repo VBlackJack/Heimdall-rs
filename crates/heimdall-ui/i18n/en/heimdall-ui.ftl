@@ -6393,6 +6393,7 @@ ui-tool-cmdlib-value-path = { $label } must be a path of at most { $max } charac
 ui-tool-cmdlib-value-long = { $label } is longer than { $max } characters.
 ui-tool-cmdlib-value-dangerous = { $label } holds a character the shell would read as syntax.
 ui-tool-cmdlib-value-control = { $label } holds a line break or another control character.
+ui-tool-cmdlib-value-option-or-traversal = { $label } must not start with a dash or contain two consecutive dots.
 ui-tool-cmdlib-import = Import
 ui-tool-cmdlib-export = Export
 ui-tool-cmdlib-import-title = Import commands

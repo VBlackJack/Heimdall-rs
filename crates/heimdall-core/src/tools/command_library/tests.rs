@@ -91,6 +91,32 @@ fn every_shipped_file_reads_and_the_catalogue_holds_them_all() {
 }
 
 #[test]
+fn the_shipped_ssh_key_parameters_refuse_an_option_or_a_traversal() {
+    let guarded: BTreeSet<(&str, &str)> = shipped()
+        .entries()
+        .iter()
+        .flat_map(|entry| {
+            [TemplatePlatform::Windows, TemplatePlatform::Linux]
+                .into_iter()
+                .filter_map(move |platform| entry.command.template(platform))
+                .flat_map(|template| &template.parameters)
+                .filter(|parameter| parameter.refuse_option_or_traversal)
+                .map(move |parameter| (entry.command.id.as_str(), parameter.name.as_str()))
+        })
+        .collect();
+    assert_eq!(guarded.len(), 4, "{guarded:?}");
+    let ids: BTreeSet<&str> = guarded.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        ids,
+        BTreeSet::from([
+            "ssh-copy-id-install-key",
+            "ssh-keygen-generate-key",
+            "ssh-show-authorized-keys",
+        ])
+    );
+}
+
+#[test]
 fn a_file_that_is_not_an_action_or_an_identity_held_twice_is_refused() {
     let action = r#"{"id":"a","title":"T","category":"security","windowsCommandTemplate":{"commandPattern":"hostname"}}"#;
     assert_eq!(

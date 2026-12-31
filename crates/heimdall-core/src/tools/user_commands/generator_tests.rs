@@ -1795,3 +1795,54 @@ fn a_number_in_a_word_that_starts_with_a_dash_on_linux_takes_digits_only() {
     );
     assert!(render(LINUX, "cmd {n}", vec![n], &[("n", "1e5")]).is_ok());
 }
+
+// ---- Option or traversal ----------------------------------------------------------------
+
+fn guarded(name: &str) -> UserParameter {
+    let mut parameter = parameter(name, true);
+    parameter.refuse_option_or_traversal = true;
+    parameter
+}
+
+#[test]
+fn a_guarded_value_that_starts_with_a_dash_or_holds_two_dots_is_refused() {
+    for platform in BOTH {
+        for value in ["-x", " -x", "a..b"] {
+            assert_eq!(
+                render_one(platform, "x {v}", guarded("v"), value),
+                Err(GenerateError::Values(vec![ValueError::OptionOrTraversal(
+                    "v".to_owned()
+                )])),
+                "{value}"
+            );
+        }
+        assert!(render_one(platform, "x {v}", guarded("v"), "a-b.c").is_ok());
+    }
+}
+
+#[test]
+fn a_parameter_without_the_rule_takes_those_values() {
+    for platform in BOTH {
+        for value in ["-x", "a..b"] {
+            assert!(
+                render_one(platform, "x {v}", parameter("v", true), value).is_ok(),
+                "{value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_choice_is_exempt_from_the_rule_and_a_choice_with_no_values_is_not() {
+    let mut choice = guarded("v");
+    choice.kind = CHOICE_TYPE.to_owned();
+    choice.allowed_values = Some(vec!["-x".to_owned()]);
+    assert!(render_one(LINUX, "x {v}", choice.clone(), "-x").is_ok());
+    choice.allowed_values = None;
+    assert_eq!(
+        render_one(LINUX, "x {v}", choice, "-x"),
+        Err(GenerateError::Values(vec![ValueError::OptionOrTraversal(
+            "v".to_owned()
+        )]))
+    );
+}
