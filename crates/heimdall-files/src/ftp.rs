@@ -569,7 +569,9 @@ impl FtpClient {
     /// Fails when a file under `top` was listed under a name the server does not take back:
     /// one whose bytes do not read as UTF-8. Asked with `MDTM`, only of a name holding
     /// U+FFFD, and only a 550 stops: a name may hold that character itself. A tree that
-    /// cannot be walked whole is left to the delete, which empties what it can.
+    /// cannot be listed is left to the delete, which empties what it can; the others are
+    /// still looked at. A folder whose own name holds U+FFFD is tried before its listing:
+    /// an empty listing of a name the server does not have would pass for an empty folder.
     async fn names_readable(
         &self,
         control: &mut AsyncRustlsFtpStream,
@@ -578,8 +580,16 @@ impl FtpClient {
         let mut visited = 0usize;
         let mut pending = vec![top.clone()];
         while let Some(folder) = pending.pop() {
-            let Ok(listing) = self.list_locked(control, &folder, log::Level::Debug).await else {
-                return Ok(());
+            if folder
+                .file_name()
+                .is_some_and(|name| String::from_utf8_lossy(name).contains('\u{fffd}'))
+            {
+                enter_and_leave(control, &folder).await?;
+            }
+            let listing = match self.list_locked(control, &folder, log::Level::Debug).await {
+                Ok(listing) => listing,
+                Err(RemoteError::SessionClosed) => return Err(RemoteError::SessionClosed),
+                Err(_) => continue,
             };
             for entry in listing.items {
                 visited += 1;
@@ -1321,6 +1331,24 @@ async fn copy(
 fn unreadable(path: &RemotePath, error: &FtpError) -> bool {
     matches!(error, FtpError::UnexpectedResponse(response) if response.status.code() == 550)
         && text(path).contains(char::REPLACEMENT_CHARACTER)
+}
+
+/// Goes into `folder` and back, to hear whether the server takes its name; only a 550 to
+/// going in says it does not. Where the current folder is not told, nothing is tried.
+async fn enter_and_leave(
+    control: &mut AsyncRustlsFtpStream,
+    folder: &RemotePath,
+) -> Result<(), RemoteError> {
+    let Ok(back) = control.pwd().await else {
+        return Ok(());
+    };
+    match control.cwd(text(folder)).await {
+        Ok(()) => control.cwd(&back).await.map_err(|error| ftp_error(&error)),
+        Err(error) if unreadable(folder, &error) => {
+            Err(RemoteError::NameNotSendable { started: false })
+        }
+        Err(_) => Ok(()),
+    }
 }
 
 /// The failure of a command naming `path`.
