@@ -22,6 +22,9 @@ meant for users is published separately.
   log, also on servers without `MLSD`.
 - Saving a file as root works on servers with coreutils older than 8.24, whose `sync` has no
   `-f`: the new content is flushed with `dd`. The folder is not flushed on those servers.
+- Windows: copying text (from a terminal, or "Copy path") while another program holds the
+  clipboard no longer fails in silence: the write is tried again, and the status bar says when
+  the text could not be copied.
 
 ## [2026.123001] - 2026-12-30
 

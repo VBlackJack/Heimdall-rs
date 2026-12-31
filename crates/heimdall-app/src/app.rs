@@ -736,6 +736,9 @@ pub enum Message {
         /// What is said when it is.
         copied: Notice,
     },
+    /// Text was written to the clipboard through [`Effect::WriteClipboard`], or could not be:
+    /// another program held it. Not sent where the system gives no answer.
+    ClipboardWritten(bool),
     /// The clipboard's image arrived for the desktop of `tab`, a device-independent bitmap:
     /// it held no files and no text.
     ClipboardImage {
@@ -1240,6 +1243,7 @@ impl fmt::Debug for Message {
             Self::FileDialogFailed(_) => f.write_str("FileDialogFailed"),
             Self::ScreenshotTaken { copied } => write!(f, "ScreenshotTaken({copied})"),
             Self::SensitiveCopied { written, .. } => write!(f, "SensitiveCopied({written})"),
+            Self::ClipboardWritten(written) => write!(f, "ClipboardWritten({written})"),
             Self::DragOutFailed(failure) => write!(f, "DragOutFailed({failure:?})"),
             Self::ClipboardFiles { tab, paths } => {
                 write!(f, "ClipboardFiles({}, {})", tab.value(), paths.len())
@@ -4602,6 +4606,10 @@ impl App {
                 } else {
                     Notice::SecretCopyFailed
                 });
+                Vec::new()
+            }
+            Message::ClipboardWritten(written) => {
+                self.clipboard_written(written);
                 Vec::new()
             }
             Message::ScreenshotTaken { copied } => {

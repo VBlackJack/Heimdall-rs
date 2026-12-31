@@ -5582,7 +5582,9 @@ impl Shell {
                 },
             ),
             Effect::Cast(effect) => crate::cast_export::run(effect, self.main_window),
-            Effect::WriteClipboard(content) => iced::clipboard::write(content),
+            Effect::WriteClipboard(content) => crate::clipboard_text::write(content, |written| {
+                Message::App(AppMessage::ClipboardWritten(written))
+            }),
             Effect::WriteSensitiveClipboard { content, copied } => {
                 crate::tools::sensitive_clipboard_write(content, move |written| {
                     Message::App(AppMessage::SensitiveCopied {

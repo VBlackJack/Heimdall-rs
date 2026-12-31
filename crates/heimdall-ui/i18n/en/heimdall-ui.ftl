@@ -2580,6 +2580,7 @@ ui-settings-ssh-agent-pageant-only = Pageant only
 ui-settings-ssh-agent-preference-hint = Controls which loaded SSH agent keys Heimdall tries first. Changes apply to the next connection.
 ui-status-screenshot-copied = Screenshot copied to clipboard
 ui-status-screenshot-failed = Failed to capture screenshot
+ui-status-clipboard-busy = The clipboard is in use by another program; try again.
 ui-status-secret-copy-failed = Not copied: the clipboard could not take the secret with its protection. Nothing was put on it.
 ui-status-keys-sent = { $keys } sent to remote
 ui-status-keys-not-sent = Could not send keys to the remote session.

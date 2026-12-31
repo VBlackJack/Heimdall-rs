@@ -1602,3 +1602,44 @@ fn awaited_listing(
         other => panic!("no listing asked for: {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn a_path_the_clipboard_refused_is_no_longer_said_copied() {
+    use heimdall_app::Notice;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let (tab, _) = opened(&mut app).await;
+    listed_remote(
+        &mut app,
+        tab,
+        "/srv",
+        vec![remote_entry(b"run.sh", EntryKind::File, 1)],
+    );
+    files(
+        &mut app,
+        FilesMessage::Select {
+            tab,
+            side: Side::Remote,
+            index: 0,
+        },
+    );
+    files(
+        &mut app,
+        FilesMessage::CopyPath {
+            tab,
+            side: Side::Remote,
+        },
+    );
+    let copied = Notice::PathCopied("/srv/run.sh".to_owned());
+    app.update(Message::ClipboardWritten(true));
+    assert_eq!(
+        app.notice(),
+        Some(&copied),
+        "a success leaves what was said"
+    );
+    app.update(Message::ClipboardWritten(false));
+    assert_eq!(app.notice(), Some(&Notice::ClipboardBusy));
+    app.update(Message::ClipboardWritten(true));
+    assert_eq!(app.notice(), None, "a later success takes the failure back");
+}
