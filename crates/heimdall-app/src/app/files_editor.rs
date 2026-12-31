@@ -76,6 +76,12 @@ impl App {
                 let saved = result.is_ok() && !dirty;
                 if result.is_ok() {
                     self.utf8_unconfirmed.remove(&id);
+                    // The file there is now a new one: nothing left to lose by saving.
+                    if let Some(files) = self.files_mut(tab)
+                        && let Some(edit) = files.editor.as_ref().filter(|edit| edit.id == id)
+                    {
+                        files.losses.remove(&edit.remote);
+                    }
                 }
                 if let Some(edit) = self.editor_mut(tab, id) {
                     edit.saving = false;

@@ -22,15 +22,18 @@ mod ssh;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
-use heimdall_app::external_edit::{EditSession, hash};
+use heimdall_app::external_edit::{EditCheck, EditSession, hash};
 use heimdall_app::files::{
-    Direction, EntryKind, PlanRequest, PlannedRoot, RemoteEntry, plan_transfer,
+    Direction, EntryKind, FilesError, PlanRequest, PlannedRoot, RemoteEntry, Side, plan_transfer,
 };
+use heimdall_app::loss::{Replaced, probe_losses};
+use heimdall_app::text_codec::TextEncoding;
 use heimdall_app::{App, AppConfig, ConnectionEvent, Effect, FilesMessage, Message, TabId};
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_files::conflict::Kind;
-use heimdall_files::loss_probe::Losses;
+use heimdall_files::loss_probe::{Losses, PROBE_PATHS};
 use heimdall_files::{
     Fingerprint, FtpClient, FtpSecurity, FtpTarget, LeftOut, RemotePath, RemoteSession, Root, Stamp,
 };
@@ -380,4 +383,159 @@ fn awaited_listing(
         ] => *request,
         other => panic!("no listing asked for: {other:?}"),
     }
+}
+
+/// A shell whose server never answers the session a probe opens.
+async fn silent_shell(dir: &Path) -> (ssh::TestServer, Connection) {
+    let server = ssh::start(ssh::Spec {
+        silent_sessions: true,
+        ..ssh::Spec::default()
+    })
+    .await;
+    let connection = shell(&server, dir).await;
+    (server, connection)
+}
+
+/// More than one script's worth.
+fn many() -> Vec<Replaced> {
+    (0..=PROBE_PATHS)
+        .map(|at| Replaced {
+            path: RemotePath::from(format!("/srv/f{at}").as_str()),
+            size: None,
+            modified: None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_shell_that_never_answers_holds_the_question_no_longer_than_one_deadline() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (_server, connection) = silent_shell(dir.path()).await;
+    let files = many();
+    let cancel = CancellationToken::new();
+    let found = tokio::time::timeout(
+        Duration::from_secs(18),
+        probe_losses(&connection, &files, &cancel),
+    )
+    .await
+    .expect("one deadline, the channel's opening under it");
+    assert_eq!(found, vec![Losses::UNCHECKED; files.len()]);
+}
+
+#[tokio::test]
+async fn a_cancelled_probe_ends_while_its_channel_is_being_opened() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (_server, connection) = silent_shell(dir.path()).await;
+    let files = many();
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        stop.cancel();
+    });
+    let found = tokio::time::timeout(
+        Duration::from_secs(5),
+        probe_losses(&connection, &files, &cancel),
+    )
+    .await
+    .expect("cancelled");
+    assert_eq!(found, vec![Losses::UNCHECKED; files.len()]);
+}
+
+/// Something known to be lost for `/srv/a.txt`, and whether it is still said.
+fn probed(app: &mut App, tab: TabId) {
+    files(
+        app,
+        FilesMessage::LossProbed {
+            tab,
+            remote: RemotePath::from("/srv/a.txt"),
+            losses: Losses {
+                owner: true,
+                ..Losses::default()
+            },
+        },
+    );
+}
+
+fn said(app: &App, tab: TabId) -> bool {
+    app.tab(tab)
+        .and_then(|tab| tab.files.as_deref())
+        .expect("files")
+        .losses
+        .contains_key(&RemotePath::from("/srv/a.txt"))
+}
+
+fn saved() -> Fingerprint {
+    Fingerprint {
+        size: Some(2),
+        modified: Some(10),
+        permissions: None,
+        uid_gid: None,
+    }
+}
+
+#[tokio::test]
+async fn a_save_sent_from_the_external_editor_takes_the_loss_line_away() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, id) = tab(dir.path(), idle_client().await, None);
+    files(
+        &mut app,
+        FilesMessage::EditStarted {
+            tab: id,
+            result: Ok(opened(dir.path())),
+        },
+    );
+    probed(&mut app, id);
+    assert!(said(&app, id));
+    let sent = EditCheck::Sent {
+        modified: std::time::SystemTime::UNIX_EPOCH,
+        sent: hash(b"ab"),
+        fingerprint: saved(),
+    };
+    files(
+        &mut app,
+        FilesMessage::EditsChecked {
+            tab: id,
+            results: vec![(dir.path().join("a.txt"), sent)],
+        },
+    );
+    assert!(!said(&app, id), "the new file is the account's own");
+}
+
+#[tokio::test]
+async fn a_save_from_the_integrated_editor_takes_the_loss_line_away() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, id) = tab(dir.path(), idle_client().await, None);
+    files(
+        &mut app,
+        FilesMessage::Select {
+            tab: id,
+            side: Side::Remote,
+            index: 1,
+        },
+    );
+    let read = files(&mut app, FilesMessage::EditIntegrated { tab: id });
+    let [Effect::OpenEditor { id: editor, .. }] = read.as_slice() else {
+        panic!("{read:?}");
+    };
+    let editor = *editor;
+    files(
+        &mut app,
+        FilesMessage::EditorOpened {
+            tab: id,
+            id: editor,
+            result: Ok((TextEncoding::Utf8 { bom: false }, saved())),
+        },
+    );
+    probed(&mut app, id);
+    let done = |result| FilesMessage::EditorSaved {
+        tab: id,
+        id: editor,
+        result,
+        dirty: false,
+    };
+    files(&mut app, done(Err(FilesError::ChangedOnServer)));
+    assert!(said(&app, id), "nothing was replaced");
+    files(&mut app, done(Ok(saved())));
+    assert!(!said(&app, id));
 }

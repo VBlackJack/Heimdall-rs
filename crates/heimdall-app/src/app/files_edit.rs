@@ -339,6 +339,8 @@ impl App {
             session.apply(&check);
             match check {
                 EditCheck::Sent { .. } => {
+                    // The file there is now a new one of the account's: nothing left to lose.
+                    files.losses.remove(&session.remote);
                     sent_any = true;
                     said = Some(Notice::FilesAutoUploaded(session.name.clone()));
                 }
@@ -495,6 +497,7 @@ impl App {
             EditCheck::Sent { .. } => {
                 session.privileged = true;
                 session.apply(&check);
+                files.losses.remove(&session.remote);
                 self.tell(Notice::FilesSavedWithSudo(name));
                 self.list(tab_id, Side::Remote)
             }

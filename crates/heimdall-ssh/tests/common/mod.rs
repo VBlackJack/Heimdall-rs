@@ -172,6 +172,8 @@ pub struct Spec {
     pub after_refused_key: Option<Vec<MethodKind>>,
     /// The session channel refused, the first being 1: the server allows no more just then.
     pub refused_session: Option<usize>,
+    /// A session channel is never answered, neither taken nor refused.
+    pub silent_sessions: bool,
 }
 
 impl Default for Spec {
@@ -203,6 +205,7 @@ impl Default for Spec {
             after_refused_keyboard: None,
             after_refused_key: None,
             refused_session: None,
+            silent_sessions: false,
         }
     }
 }
@@ -836,6 +839,9 @@ impl server::Handler for Connection {
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
         self.sessions += 1;
+        if self.spec.silent_sessions {
+            std::future::pending::<()>().await;
+        }
         if self.spec.refused_session == Some(self.sessions) {
             reply
                 .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
