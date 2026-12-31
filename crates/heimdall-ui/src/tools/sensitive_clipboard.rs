@@ -112,7 +112,7 @@ pub fn write(text: String, done: impl Fn(bool) -> Message + Send + 'static) -> T
 pub fn clear_if_held(secret: Zeroizing<String>) -> Task<Message> {
     #[cfg(windows)]
     {
-        use clipboard_win::{Clipboard, raw};
+        use clipboard_win::raw;
 
         use crate::clipboard_text::BOARD;
 
@@ -120,7 +120,13 @@ pub fn clear_if_held(secret: Zeroizing<String>) -> Task<Message> {
             let cleared = tokio::task::spawn_blocking(move || {
                 BOARD.clear(
                     raw::seq_num,
-                    || Clipboard::new_attempts(CLIPBOARD_ATTEMPTS).ok(),
+                    || {
+                        let open = open_retried();
+                        if open.is_none() {
+                            log::warn!("the clipboard stayed held and was not cleared");
+                        }
+                        open
+                    },
                     |_held| {
                         let mut bytes = Zeroizing::new(Vec::new());
                         raw::get_string(&mut bytes).is_ok() && *bytes == secret.as_bytes()
@@ -149,12 +155,24 @@ pub fn clear_if_held(secret: Zeroizing<String>) -> Task<Message> {
     }
 }
 
+/// The clipboard, asked for again while another program holds it.
+#[cfg(windows)]
+fn open_retried() -> Option<clipboard_win::Clipboard> {
+    for _ in 0..CLIPBOARD_ATTEMPTS {
+        if let Ok(held) = clipboard_win::Clipboard::new() {
+            return Some(held);
+        }
+        std::thread::sleep(CLIPBOARD_RETRY);
+    }
+    None
+}
+
 /// `text` and its markers put on the clipboard in place of what it held. The markers are
 /// registered before anything is written, and the clipboard is emptied again when one cannot
 /// be set, so the text never stays without them. The caller copies nothing else then.
 #[cfg(windows)]
 fn write_marked(text: &str) -> Result<(), Failed<String>> {
-    use clipboard_win::{Clipboard, raw};
+    use clipboard_win::raw;
     let untouched = |error| Failed {
         error,
         changed: false,
@@ -171,15 +189,7 @@ fn write_marked(text: &str) -> Result<(), Failed<String>> {
         formats.push((id.get(), value));
     }
     // Another program may hold the clipboard a moment: asked again a little later.
-    let mut open = None;
-    for _ in 0..CLIPBOARD_ATTEMPTS {
-        if let Ok(held) = Clipboard::new() {
-            open = Some(held);
-            break;
-        }
-        std::thread::sleep(CLIPBOARD_RETRY);
-    }
-    let _open = open.ok_or_else(|| untouched("the clipboard stayed held".to_owned()))?;
+    let _open = open_retried().ok_or_else(|| untouched("the clipboard stayed held".to_owned()))?;
     raw::set_string(text).map_err(|error| changed(error.to_string()))?;
     for (id, value) in formats {
         if let Err(error) = raw::set_without_clear(id, &value) {
