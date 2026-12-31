@@ -312,6 +312,12 @@ fn applies_glyph<'a>(applies: Applies) -> Element<'a, Message> {
     .into()
 }
 
+/// Widget identifier of the glyph beside `row`, when it has one.
+#[must_use]
+pub fn applies_glyph_id(row: SettingRow) -> iced::widget::Id {
+    iced::widget::Id::from(format!("settings-applies-{row:?}"))
+}
+
 /// What the glyph means, once, at the foot of the rail, under a line that says every setting
 /// applies as it is changed. The sessions' wording is in each row's tooltip.
 fn apply_legend<'a>() -> Element<'a, Message> {
@@ -1302,11 +1308,16 @@ impl Shell {
     /// "Go to setting" showed it.
     fn setting_row(&self, row: SettingRow) -> Element<'_, Message> {
         // The glyph beside a setting read when a session opens, as the C# one beside a title.
+        // The body takes what the glyph leaves: measured first, a long text would squeeze the
+        // glyph to a dot instead of wrapping beside it.
         let body: Element<'_, Message> = match row.applies() {
-            Some(applies) => iced::widget::row![self.row_body(row), applies_glyph(applies)]
-                .spacing(spacing::SM)
-                .align_y(iced::Alignment::Start)
-                .into(),
+            Some(applies) => iced::widget::row![
+                container(self.row_body(row)).width(Length::Fill),
+                container(applies_glyph(applies)).id(applies_glyph_id(row))
+            ]
+            .spacing(spacing::SM)
+            .align_y(iced::Alignment::Start)
+            .into(),
             None => self.row_body(row),
         };
         let mut shown = column![body].spacing(spacing::SM);

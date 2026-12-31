@@ -2231,3 +2231,28 @@ fn a_search_leaving_one_row_of_the_appearance_card_shows_it_alone_not_in_columns
         "under the heading at the card's left edge, not in a third column: {accent:?} {card:?}"
     );
 }
+
+#[test]
+fn the_apply_glyph_keeps_its_size_beside_a_long_help_text() {
+    /// Its side, as the C# `SettingsApplyGlyphStyle`.
+    const SIDE: f32 = 14.0;
+
+    let _english = english();
+    heimdall_ui::i18n::apply(Some(Language::French));
+    let dir = tempfile::tempdir().expect("dir");
+    let mut shell = shell(dir.path());
+    let _ = shell.update(Message::SettingsSection(SettingsSection::first_of(
+        SettingsTab::Terminal,
+    )));
+    let narrow = Size::new(1100.0, 800.0);
+    let _ = shell.update(Message::WindowResized(narrow));
+    let mut ui = simulator(&shell);
+    for row in [SettingRow::TerminalScrollback, SettingRow::SessionLogging] {
+        let glyph = ui
+            .find(heimdall_ui::shell::settings_applies_glyph_id(row))
+            .expect("the glyph")
+            .bounds();
+        assert!((glyph.width - SIDE).abs() < 0.5, "{row:?}: {glyph:?}");
+        assert!(glyph.x + glyph.width <= narrow.width, "{row:?}: {glyph:?}");
+    }
+}

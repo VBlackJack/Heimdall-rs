@@ -103,6 +103,7 @@ mod recovered_hand_over;
 mod settings_page;
 mod tab_strip;
 
+pub use settings_page::applies_glyph_id as settings_applies_glyph_id;
 pub use settings_page::search_field_id as settings_search_field_id;
 
 use crate::desktop_view::DesktopView;

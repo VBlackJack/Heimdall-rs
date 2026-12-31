@@ -1300,3 +1300,37 @@ fn a_tab_is_as_high_as_the_c_sharp_session_tab() {
         "{bounds:?}"
     );
 }
+
+#[test]
+fn the_browser_button_moves_no_column_of_the_port_scanner() {
+    use heimdall_core::tools::port_scanner::{PortProbeResult, PortStatus};
+    use heimdall_ui::tools::PortScanMessage;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut shell, tab) = opened(dir.path(), ToolId::PortScan);
+    let send = |message| Message::Tool(tab, ToolMessage::PortScan(message));
+    let host = "a-rather-long-host-name-of-a-server.some-department.example.lab";
+    let _ = shell.update(send(PortScanMessage::HostChanged(host.to_owned())));
+    let _ = shell.update(send(PortScanMessage::PortsChanged("22,80".to_owned())));
+    // The scan's task is never run: its results are given here, as of the first run.
+    let _ = shell.update(send(PortScanMessage::Start));
+    let open = |port, service, latency_ms| PortProbeResult {
+        port,
+        service,
+        status: PortStatus::Open,
+        latency_ms,
+    };
+    let _ = shell.update(send(PortScanMessage::Probed(
+        1,
+        vec![open(22, "SSH-22", 1.0), open(80, "HTTP-80", 2.0)],
+    )));
+    snapshot(&shell, "port-scan-browser-button.png");
+    let mut ui = simulator(&shell);
+    let mut at = |text: String| ui.find(text.as_str()).expect("drawn").bounds();
+    let (plain, web) = (at("SSH-22".to_owned()), at("HTTP-80".to_owned()));
+    assert_eq!((plain.x, plain.width), (web.x, web.width), "the service");
+    let (plain, web) = (at("1.0 ms".to_owned()), at("2.0 ms".to_owned()));
+    assert_eq!((plain.x, plain.width), (web.x, web.width), "the latency");
+    let button = at(format!("Open in Browser (http://{host}/)"));
+    assert!(button.y >= web.y + web.height, "under its row: {button:?}");
+}
