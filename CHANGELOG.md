@@ -46,6 +46,9 @@ meant for users is published separately.
 - SSH Key Audit: a **Loaded SSH Agents** card lists, on Refresh, the keys each running agent
   holds, removes one, or empties an agent, each after a question naming the agent. Adding a key
   to an agent is not offered.
+- "Deploy SSH public key..." on a connected shell's tab menu and on its server in the tree opens
+  the authorized keys tool on that session. A key is taken from a `.pub` file or an SSH agent, and
+  its addition is asked first, with the fingerprint, the session, the account and the options.
 
 ### Fixed
 

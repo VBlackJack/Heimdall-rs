@@ -43,6 +43,10 @@ async fn negotiated(legacy: bool) -> Negotiated {
     .await
     .expect("in time")
     .expect("connected");
+    assert_eq!(
+        connection.account(),
+        Some(format!("{}@127.0.0.1:{}", common::USER, server.port).as_str())
+    );
     connection.downgrade().negotiated().expect("negotiated")
 }
 

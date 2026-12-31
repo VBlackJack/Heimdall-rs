@@ -25,6 +25,7 @@ use heimdall_app::ToolsMessage;
 use heimdall_app::files::{Direction, Side};
 use heimdall_app::reachability::{DownReason, Unchecked, Verdict};
 use heimdall_app::split::{Axis, Placement, SplitMessage};
+use heimdall_app::tools::{ToolContext, ToolId};
 use heimdall_app::{
     CastMessage, ConnectAs, FilesMessage, FilterMessage, FloatMessage, FolderMessage, GatewayBadge,
     HostKeysMessage, MaskedCopyMessage, Message as AppMessage, NO_FOLDER, ProfileCopy, ProfileKind,
@@ -1129,6 +1130,25 @@ pub fn menu_entries<'a>(
     (editable, splittable, tools): (bool, bool, bool),
     can_move: MoveSteps,
 ) -> Element<'a, Message> {
+    menu_entries_deploying(
+        menu,
+        profile,
+        connect_as,
+        (editable, splittable, tools),
+        can_move,
+        None,
+    )
+}
+
+/// [`menu_entries`], with "Deploy SSH public key..." on a server's menu, opening `deploy`.
+pub fn menu_entries_deploying<'a>(
+    menu: &TreeMenu,
+    profile: Option<&ProfileSummary>,
+    connect_as: &[ConnectAs],
+    (editable, splittable, tools): (bool, bool, bool),
+    can_move: MoveSteps,
+    deploy: Option<&ToolContext>,
+) -> Element<'a, Message> {
     let mut entries = MenuColumn::new();
     match (menu, profile) {
         (TreeMenu::Profile(_), Some(profile)) => {
@@ -1139,6 +1159,9 @@ pub fn menu_entries<'a>(
                 (editable, splittable, tools),
                 can_move,
             );
+            if let Some(context) = deploy {
+                entries = entries.push(deploy_key_entry(context));
+            }
         }
         (TreeMenu::ConnectAs(_), Some(profile)) => {
             // The protocols but the profile's own, as the C# menu lists them.
@@ -1986,6 +2009,8 @@ pub struct TabMenuState {
     pub macros: bool,
     /// Its output can be copied with the secrets masked: a session of text.
     pub masked_copy: bool,
+    /// What "Deploy SSH public key..." opens on; none while it cannot be done.
+    pub deploy_key: Option<ToolContext>,
     /// The user lists external tools, which its profile's entries start for it.
     pub external_tools: bool,
     /// Opened from a pane's header: Disconnect closes that pane alone.
@@ -2692,7 +2717,20 @@ fn terminal_entries<'a>(state: &TabMenuState) -> Vec<Element<'a, Message>> {
     if let Some(shown) = state.health {
         entries.push(health_entry(tab, shown));
     }
+    if let Some(context) = &state.deploy_key {
+        entries.push(deploy_key_entry(context));
+    }
     entries
+}
+
+/// "Deploy SSH public key...": the authorized keys tool opened on `context`.
+fn deploy_key_entry<'a>(context: &ToolContext) -> Element<'a, Message> {
+    let open = ToolsMessage::Open {
+        tool: ToolId::AuthorizedKeys,
+        title: crate::tools::tab_title(ToolId::AuthorizedKeys, context),
+        context: context.clone(),
+    };
+    entry(fl!("ui-tree-deploy-key"), Some(AppMessage::Tools(open)))
 }
 
 /// What a tab menu's last entry closes: from a pane's header the pane alone, asked as its

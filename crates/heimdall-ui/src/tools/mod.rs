@@ -1338,6 +1338,10 @@ impl ToolPanes {
         let shells = app.ssh_shells();
         for (tab, state) in &mut self.panes {
             if let Pane::AuthorizedKeys(pane) = &mut state.pane {
+                pane.set_agent_source(agents.clone());
+                if gated {
+                    pane.gate();
+                }
                 let preferred = app
                     .tab(*tab)
                     .and_then(|found| found.tool_context().session_tab);
@@ -1568,9 +1572,17 @@ impl ToolPanes {
             state.route.update(message);
             return Task::none();
         }
-        // What an agent answered, or a confirmation of its card, is ignored behind the lock.
-        if matches!(message, ToolMessage::SshAudit(SshAuditMessage::Agent(_)))
-            && (app.is_locked() || app.pin_asked())
+        // What an agent or a file dialog answered, or a confirmation of theirs, is ignored
+        // behind the lock.
+        if matches!(
+            message,
+            ToolMessage::SshAudit(SshAuditMessage::Agent(_))
+                | ToolMessage::AuthorizedKeys(
+                    AuthorizedKeysMessage::Browsed(_)
+                        | AuthorizedKeysMessage::AgentKeys(..)
+                        | AuthorizedKeysMessage::ConfirmAdd
+                )
+        ) && (app.is_locked() || app.pin_asked())
         {
             return Task::none();
         }
@@ -1938,6 +1950,10 @@ impl ToolPanes {
                     hosts_editor_tool::Outcome::None => Task::none(),
                 };
             }
+            (
+                ToolMessage::AuthorizedKeys(AuthorizedKeysMessage::Browse),
+                Pane::AuthorizedKeys(_),
+            ) => return authorized_keys_tool::AuthorizedKeysPane::browse(tab, main),
             (ToolMessage::AuthorizedKeys(message), Pane::AuthorizedKeys(pane)) => {
                 return pane.update(tab, message);
             }

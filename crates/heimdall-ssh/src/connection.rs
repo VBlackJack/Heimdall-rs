@@ -178,6 +178,12 @@ impl Connection {
         &self.unused_keys
     }
 
+    /// Who signed in, as `user@host:port`, to be shown to the user only: never logged.
+    #[must_use]
+    pub fn account(&self) -> Option<&str> {
+        self.inner.routes.account()
+    }
+
     pub(crate) fn routes(&self) -> &Routes {
         &self.inner.routes
     }

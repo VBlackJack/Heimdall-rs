@@ -27,7 +27,7 @@
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use russh::client::Msg;
 use russh::{Channel, ChannelStream};
@@ -40,6 +40,7 @@ use crate::connection::Connection;
 use crate::error::ConnectError;
 use crate::negotiated::Negotiated;
 use crate::options::AgentSource;
+use crate::secret::Secret;
 use crate::x11::{X11Display, X11Grant};
 
 /// Address the server listens on for this side: its own loopback, as in the C# Heimdall.
@@ -57,6 +58,8 @@ pub(crate) struct Routes {
     ended: CancellationToken,
     /// What the last key exchange agreed on.
     negotiated: Arc<Mutex<Option<Negotiated>>>,
+    /// Who signed in, `user@host:port`; redacted in `Debug`.
+    account: Arc<OnceLock<Secret>>,
 }
 
 /// The X display granted to a connection, and how many shells hold it: it goes with the
@@ -81,6 +84,16 @@ impl Drop for X11Hold {
 }
 
 impl Routes {
+    /// Keeps who signed in.
+    pub(crate) fn set_account(&self, account: String) {
+        let _ = self.account.set(Secret::new(account));
+    }
+
+    /// Who signed in, once signed in.
+    pub(crate) fn account(&self) -> Option<&str> {
+        self.account.get().map(Secret::expose)
+    }
+
     /// Keeps what a key exchange agreed on.
     pub(crate) fn set_negotiated(&self, agreed: Negotiated) {
         if let Ok(mut negotiated) = self.negotiated.lock() {

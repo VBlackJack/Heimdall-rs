@@ -6702,7 +6702,10 @@ impl Shell {
                 .unwrap_or_default();
             let splittable = self.app.shown_tab().is_some();
             let tools = !self.app.external_tools().is_empty();
-            tree_view::menu_entries(
+            let deploy = profile
+                .as_ref()
+                .and_then(|p| self.app.deploy_key_from_profile(&p.id));
+            tree_view::menu_entries_deploying(
                 menu,
                 profile.as_ref(),
                 &connect_as,
@@ -6715,6 +6718,7 @@ impl Shell {
                         .as_ref()
                         .is_some_and(|p| self.app.can_nudge_profile(&p.id, true)),
                 },
+                deploy.as_ref(),
             )
         };
         Some(entries)
@@ -9238,6 +9242,7 @@ impl Shell {
             saveable: self.app.can_save_as_profile(tab),
             macros: self.app.macro_menu(tab).is_some(),
             masked_copy: self.app.can_copy_masked(tab),
+            deploy_key: self.app.deploy_key_from_tab(id),
             external_tools: !self.app.external_tools().is_empty(),
             pane: false,
             docked: self.app.is_docked(id),

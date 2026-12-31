@@ -1246,6 +1246,7 @@ pub(crate) async fn hop<P: Prompter>(
     })
     .await?;
 
+    dial.routes.set_account(format!("{username}@{host}:{port}"));
     Ok(((handle, dial.routes), failure))
 }
 
