@@ -1124,15 +1124,14 @@ fn dropped_settings(server: &LegacyServer, defaults: &LegacyRdpDefaults) -> Vec<
             links => dropped.push(Dropped::CommandLibraryLinks(links)),
         }
         dropped.extend(crypto_loss(server.ssh_crypto_policy.as_ref()));
-        // Said only when no step carries it.
-        if (shell || kind == SFTP_CONNECTION_TYPE)
-            && server.ssh_startup_command.as_ref().is_some_and(is_written)
-            && carried_startup_command(server).is_none()
-        {
-            dropped.push(Dropped::StartupCommand);
-        }
-        // Variables are a shell's: an SFTP session has none.
+        // A command and variables are a shell's: on an SFTP session they are inert leftovers.
         if shell {
+            // Said only when no step carries it.
+            if server.ssh_startup_command.as_ref().is_some_and(is_written)
+                && carried_startup_command(server).is_none()
+            {
+                dropped.push(Dropped::StartupCommand);
+            }
             let variables = server
                 .ssh_environment_variables
                 .as_ref()

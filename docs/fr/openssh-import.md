@@ -103,6 +103,7 @@ Les blocs `Match` ne sont pas lus, et le diagnostic le dit (**Bloc Match non lu*
 | `CertificateFile` | Gardé pour un hôte si c'est un chemin absolu sans substitution `%` (sauf `%%`). Sinon abandonné, et c'est dit. Non importé pour un serveur de rebond (voir plus bas). |
 | `ProxyJump` | Devient une chaîne de passerelles SSH (voir plus bas). |
 | `ProxyCommand` | Non importé, et c'est dit. |
+| `RemoteCommand` | Devient la première étape après connexion du serveur, saisie une fois que vous l'approuvez. `%%` devient `%` ; les autres substitutions comme `%h` sont gardées telles quelles, et c'est dit. `none` ne saisit rien. Une commande de plus de 1024 caractères ou contenant une tabulation n'est pas importée, et c'est dit. |
 | `LocalForward`, `DynamicForward`, `RemoteForward` | Voir plus bas. |
 | `Match` | Non lu, et c'est dit. |
 | Toute autre option (`ForwardAgent`, `Compression`, ...) | Ignorée, listée comme **Directive inconnue ignorée**. |

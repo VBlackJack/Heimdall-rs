@@ -994,6 +994,7 @@ ui-openssh-diag-file-line = { $file }, line { $line }: { $said }
 ui-openssh-diag-wildcard = Wildcard alias ignored: { $value }
 ui-openssh-diag-unknown = Unknown directive ignored: { $value }
 ui-openssh-diag-remote-command = RemoteCommand left out, not a single line that can be typed: { $value }
+ui-openssh-diag-remote-token = RemoteCommand imported as written, its % tokens are not expanded: { $value }
 ui-openssh-diag-port = Invalid port { $value }; falling back to 22
 ui-openssh-diag-duplicate = Duplicate alias within file ignored: { $value }
 ui-openssh-diag-proxycommand = ProxyCommand is not supported; Heimdall only supports native TCP jumps via ProxyJump: { $value }

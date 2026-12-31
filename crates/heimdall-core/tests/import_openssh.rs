@@ -583,3 +583,51 @@ fn a_remote_command_that_cannot_be_typed_is_said_without_its_text() {
         (2, Level::Warning, Some("a"))
     );
 }
+
+#[test]
+fn a_hand_written_remote_command_is_read_as_the_csharp_reads_it() {
+    for (written, expected) in [
+        ("uptime %h", "uptime %h"),
+        ("date +%%F", "date +%F"),
+        ("htop # monitor", "htop"),
+        (r#""tmux a""#, "tmux a"),
+        (
+            r#"echo 'a # b' && echo "c # d""#,
+            r#"echo 'a # b' && echo "c # d""#,
+        ),
+        (
+            r#""/opt/my tools/run" --name "x""#,
+            r#""/opt/my tools/run" --name "x""#,
+        ),
+    ] {
+        let candidate = only(&format!("Host web\n  RemoteCommand {written}\n"));
+        assert_eq!(
+            candidate.remote_command.as_deref(),
+            Some(expected),
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn a_token_left_in_a_remote_command_is_said_under_the_session() {
+    let parsed = read("Host web\n    HostName web.lab\n    RemoteCommand uptime %h\n");
+    let said = parsed
+        .diagnostics
+        .iter()
+        .find(|d| d.code == Code::RemoteCommandToken)
+        .expect("said");
+    assert_eq!(
+        (said.line, said.level, said.context.as_deref()),
+        (3, Level::Warning, Some("web"))
+    );
+    let parsed = read("Host web\n    HostName web.lab\n    RemoteCommand date +%%h\n");
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+}
+
+#[test]
+fn a_remote_command_with_a_tab_is_not_imported() {
+    let parsed = read("Host web\n    HostName web.lab\n    RemoteCommand a\tb\n");
+    assert_eq!(parsed.candidates[0].remote_command, None);
+    assert_eq!(codes(&parsed.diagnostics), [Code::RemoteCommandNotImported]);
+}

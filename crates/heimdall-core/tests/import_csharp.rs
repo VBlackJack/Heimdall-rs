@@ -2543,7 +2543,7 @@ fn the_crypto_policy_and_variables_of_a_shell_are_said_to_be_left_out() {
 }
 
 #[test]
-fn an_sftp_session_loses_its_crypto_policy_and_command_but_has_no_variables() {
+fn an_sftp_session_loses_its_crypto_policy_but_has_no_command_or_variables() {
     use heimdall_core::import::csharp::Dropped;
 
     let json = servers(
@@ -2553,10 +2553,7 @@ fn an_sftp_session_loses_its_crypto_policy_and_command_but_has_no_variables() {
     );
     assert_eq!(
         left_out(&json, None),
-        [(
-            "files".to_owned(),
-            vec![Dropped::StrictCrypto, Dropped::StartupCommand]
-        )]
+        [("files".to_owned(), vec![Dropped::StrictCrypto])]
     );
 }
 
@@ -2662,12 +2659,15 @@ fn a_startup_command_that_cannot_be_a_step_is_said_to_be_left_out() {
             "sshStartupCommand": "{long}"}},
            {{"id": "n", "displayName": "lines", "remoteServer": "b.lab", "connectionType": "SSH",
             "sshStartupCommand": "a\nb"}},
+           {{"id": "t", "displayName": "tab", "remoteServer": "d.lab", "connectionType": "SSH",
+            "sshStartupCommand": "a\tb"}},
            {{"id": "p", "displayName": "putty", "remoteServer": "c.lab", "connectionType": "SSH",
             "sshMode": "External", "sshStartupCommand": "ls"}}"#
     ));
     assert_eq!(
         left_out(&json, None),
-        ["long", "lines", "putty"].map(|name| (name.to_owned(), vec![Dropped::StartupCommand]))
+        ["long", "lines", "tab", "putty"]
+            .map(|name| (name.to_owned(), vec![Dropped::StartupCommand]))
     );
     let report = import(&json, None).expect("valid JSON");
     assert!(

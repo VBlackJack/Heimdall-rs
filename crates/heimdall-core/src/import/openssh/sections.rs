@@ -73,17 +73,8 @@ pub(super) struct Values {
     /// The gateway's port and the local port.
     pub(super) remote_forward: Option<At<Forward<(u16, u16)>>>,
     pub(super) local_forwards: Vec<String>,
-    /// The `RemoteCommand`, empty for `none`.
-    pub(super) remote_command: Option<String>,
-}
-
-impl Values {
-    /// The command to type, when `RemoteCommand` names one.
-    pub(super) fn typed_command(&self) -> Option<String> {
-        self.remote_command
-            .clone()
-            .filter(|command| !command.is_empty())
-    }
+    /// The `RemoteCommand` as written, empty for `none`.
+    pub(super) remote_command: Option<At<String>>,
 }
 
 /// The lines under one `Host` line, or the lines that apply to every host.

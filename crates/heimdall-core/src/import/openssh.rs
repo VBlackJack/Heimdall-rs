@@ -82,6 +82,8 @@ const ALIAS_TOKEN: char = 'h';
 
 /// The value that switches `ProxyJump` or `ProxyCommand` off, taking its slot.
 const NO_PROXY: &str = "none";
+/// The letters that make a token `ssh` expands in a `RemoteCommand` (`ssh_config(5)`).
+const REMOTE_COMMAND_TOKENS: &str = "CdhijkLlnpru";
 /// What some editors write in front of a file: not a character of its first line.
 const BYTE_ORDER_MARK: char = '\u{feff}';
 /// The one value of `CanonicalizeHostname` that leaves names as typed.
@@ -134,8 +136,11 @@ pub enum Code {
     WildcardAliasIgnored,
     /// A directive not read.
     UnknownDirectiveIgnored,
-    /// A `RemoteCommand` that is not one line of a length the C# takes: not imported.
+    /// A `RemoteCommand` that cannot be a post-connect step: too long, or holding a tab or
+    /// another control character. Not imported.
     RemoteCommandNotImported,
+    /// A `RemoteCommand` with a token `ssh` expands: imported as written.
+    RemoteCommandToken,
     /// A port that is not 1 to 65535: 22 is used.
     InvalidPort,
     /// An alias already given by an earlier `Host` line.
@@ -805,20 +810,55 @@ fn apply_remote_command(section: &mut Section, at: &At<String>, diagnostics: &mu
         return;
     }
     if at.value.eq_ignore_ascii_case(NO_PROXY) {
-        section.values.remote_command = Some(String::new());
+        section.values.remote_command = Some(At {
+            value: String::new(),
+            file: at.file.clone(),
+            line: at.line,
+        });
         return;
     }
-    // `%%` is the only token the C# reads there.
-    match super::startup_command(&at.value.replace("%%", "%")) {
-        Some(command) => section.values.remote_command = Some(command.to_owned()),
-        None => diagnostics.push(Diagnostic {
-            level: Level::Warning,
-            file: at.file.as_deref().map(str::to_owned),
-            line: at.line,
-            code: Code::RemoteCommandNotImported,
-            context: Some(sections::shown(&section.patterns.join(", "))),
-        }),
+    if super::startup_command(&unescape_percent(&at.value)).is_some() {
+        section.values.remote_command = Some(at.clone());
+    } else {
+        diagnostics.push(about(
+            at,
+            Level::Warning,
+            Code::RemoteCommandNotImported,
+            &sections::shown(&section.patterns.join(", ")),
+        ));
     }
+}
+
+/// `%%` as `%`, the only token the C# reads in a command.
+fn unescape_percent(written: &str) -> String {
+    written.replace("%%", "%")
+}
+
+/// Whether `written` holds a token `ssh` expands in a `RemoteCommand`, `%%` apart.
+fn has_ssh_token(written: &str) -> bool {
+    let mut chars = written.chars();
+    while let Some(c) = chars.next() {
+        if c == TOKEN
+            && chars
+                .next()
+                .is_some_and(|next| REMOTE_COMMAND_TOKENS.contains(next))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// The command `alias` types when its shell opens, when `RemoteCommand` names one. A token
+/// left in it is said under the alias, without the command.
+fn typed_command(alias: &str, values: &Values, diagnostics: &mut Notes) -> Option<String> {
+    let at = values.remote_command.as_ref()?;
+    let command = unescape_percent(&at.value);
+    let command = super::startup_command(&command)?;
+    if has_ssh_token(&at.value) {
+        diagnostics.push(about(at, Level::Warning, Code::RemoteCommandToken, alias));
+    }
+    Some(command.to_owned())
 }
 
 /// A `LocalForward`, `DynamicForward` or `RemoteForward` of a section.
@@ -1154,7 +1194,7 @@ fn candidates(
                 dynamic_forward: values.dynamic_forward.as_ref().map(|at| at.value.ports),
                 remote_forward,
                 local_forwards: values.local_forwards.clone(),
-                remote_command: values.typed_command(),
+                remote_command: typed_command(alias, &values, diagnostics),
             });
         }
     }
@@ -1562,29 +1602,42 @@ fn strip_comment(line: &str) -> &str {
     line
 }
 
-/// The value of a `RemoteCommand`: the rest of its line, where `#` starts a comment only at
-/// the start of a word outside quotes, as the C# reads it.
+/// The value of a `RemoteCommand`, read from its raw line as the C# `ReadCommandValue`: it is
+/// shell text, so a hash in quotes is part of it, and double quotes are removed only when one
+/// pair wraps the whole of it.
 fn command_line(raw: &str) -> String {
-    let rest = split_keyword(raw.trim()).map_or("", |(_, rest)| rest);
-    let mut quoted = false;
-    let mut word_starts = true;
-    let mut end = rest.len();
-    for (index, c) in rest.char_indices() {
-        match c {
-            '"' => quoted = !quoted,
-            '#' if !quoted && word_starts => {
-                end = index;
-                break;
-            }
-            _ => {}
-        }
-        word_starts = c.is_whitespace();
-    }
-    let text = rest[..end].trim();
-    text.strip_prefix('"')
+    let line = raw[..command_end(raw)].trim();
+    let rest = split_keyword(line).map_or("", |(_, rest)| rest);
+    rest.strip_prefix('"')
         .and_then(|inner| inner.strip_suffix('"'))
-        .unwrap_or(text)
+        .filter(|inner| !inner.contains('"'))
+        .unwrap_or(rest)
         .to_owned()
+}
+
+/// Where the comment of a `RemoteCommand` line starts: a `#` after a blank, outside single
+/// and double quotes. A backslash escapes the next character, except in single quotes.
+fn command_end(line: &str) -> usize {
+    let mut quote = None;
+    let mut escaped = false;
+    let mut after_blank = false;
+    for (index, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if quote.is_some() {
+            if quote == Some(c) {
+                quote = None;
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+        } else if c == '#' && after_blank {
+            return index;
+        }
+        after_blank = c.is_whitespace();
+    }
+    line.len()
 }
 
 /// The keyword of a line and what follows it, untouched; `Keyword value`, `Keyword=value` or

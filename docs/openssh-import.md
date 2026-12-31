@@ -98,6 +98,7 @@ Inside a block it is not followed, and the diagnostics say so.
 | `CertificateFile` | Kept for a host when it is an absolute path without `%` tokens (`%%` excepted). Otherwise dropped, and said. Not imported for a jump host (see below). |
 | `ProxyJump` | Becomes a chain of SSH gateways (see below). |
 | `ProxyCommand` | Not imported, and said. |
+| `RemoteCommand` | Becomes the first post-connect step of the server, typed once you approve it. `%%` becomes `%`; other tokens such as `%h` are kept as written, and said. `none` types nothing. A command longer than 1024 characters or holding a tab is not imported, and said. |
 | `LocalForward`, `DynamicForward`, `RemoteForward` | See below. |
 | `Match` | Not read, and said. |
 | Every other option (`ForwardAgent`, `Compression`, ...) | Ignored, listed as **Unknown directive ignored**. |
