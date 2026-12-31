@@ -1529,6 +1529,7 @@ impl fmt::Debug for Message {
             Self::FinderFind { tab, direction } => write!(f, "FinderFind({tab:?}, {direction:?})"),
             Self::FinderToggle { tab, option } => write!(f, "FinderToggle({tab:?}, {option:?})"),
             Self::FinderClose(tab) => write!(f, "FinderClose({tab:?})"),
+            Self::CopyCrypto(tab) => write!(f, "CopyCrypto({tab:?})"),
             Self::LogDirectoryEdited(_) => f.write_str("LogDirectoryEdited(..)"),
             Self::EditorEdited(_) => f.write_str("EditorEdited(..)"),
             Self::LocalForwardsEdited(_) => f.write_str("LocalForwardsEdited(..)"),
