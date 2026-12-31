@@ -457,6 +457,7 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
     ("SyncKnownHostsAtStartup", "true"),
     ("AntiIdleIntervalSeconds", "0"),
     ("SshTmoutResetIntervalSeconds", "120"),
+    ("SshHealthMonitorIntervalSeconds", "60"),
     ("SshAutoReconnect", "true"),
     ("SshAutoReconnectAttempts", "6"),
     ("TunnelAutoReconnectMaxAttempts", "8"),

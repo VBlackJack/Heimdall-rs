@@ -155,6 +155,7 @@ pub(super) const CLASSIFIED: &[(&str, Review)] = &[
     ("ssh.auto_reconnect_second_delay", PLAIN),
     ("ssh.auto_reconnect_subsequent_delay", PLAIN),
     ("ssh.tunnel_reconnect_attempts", PLAIN),
+    ("ssh.health_interval", PLAIN),
     ("ssh.anti_idle_interval", PLAIN),
     ("ssh.keep_alive_interval", PLAIN),
     // The share folder's port and time: numbers, no secret.

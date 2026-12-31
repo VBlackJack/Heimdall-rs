@@ -27,12 +27,13 @@ use heimdall_core::settings::{
     AUTO_LOCK_IDLE_MINUTES_OFF, REACHABILITY_INTERVAL_MAX, REACHABILITY_INTERVAL_MIN,
     REACHABILITY_PROBES_MAX, REACHABILITY_PROBES_MIN, REACHABILITY_TIMEOUT_MAX,
     REACHABILITY_TIMEOUT_MIN, RECONNECT_DELAY_SECONDS_MAX, RECONNECT_DELAY_SECONDS_MIN,
-    SESSION_LOG_RETENTION_DAYS_MAX, SESSION_LOG_RETENTION_DAYS_MIN, SSH_KEEP_ALIVE_INTERVAL_MAX,
-    SSH_KEEP_ALIVE_INTERVAL_MIN, SSH_TMOUT_RESET_INTERVAL_MAX, Settings,
-    TERMINAL_SCROLLBACK_LINES_MAX, TERMINAL_SCROLLBACK_LINES_MIN, TUNNEL_RECONNECT_ATTEMPTS_MAX,
-    TUNNEL_RECONNECT_ATTEMPTS_MIN, UPDATE_INTERVAL_HOURS_MAX, UPDATE_INTERVAL_HOURS_MIN,
-    WINDOWS_HELLO_GRACE_MINUTES_MAX, WINDOWS_HELLO_GRACE_MINUTES_NONE,
-    WINDOWS_HELLO_VAULT_MAX_DAYS_MAX, WINDOWS_HELLO_VAULT_MAX_DAYS_NEVER,
+    SESSION_LOG_RETENTION_DAYS_MAX, SESSION_LOG_RETENTION_DAYS_MIN, SSH_HEALTH_INTERVAL_MAX,
+    SSH_HEALTH_INTERVAL_MIN, SSH_KEEP_ALIVE_INTERVAL_MAX, SSH_KEEP_ALIVE_INTERVAL_MIN,
+    SSH_TMOUT_RESET_INTERVAL_MAX, Settings, TERMINAL_SCROLLBACK_LINES_MAX,
+    TERMINAL_SCROLLBACK_LINES_MIN, TUNNEL_RECONNECT_ATTEMPTS_MAX, TUNNEL_RECONNECT_ATTEMPTS_MIN,
+    UPDATE_INTERVAL_HOURS_MAX, UPDATE_INTERVAL_HOURS_MIN, WINDOWS_HELLO_GRACE_MINUTES_MAX,
+    WINDOWS_HELLO_GRACE_MINUTES_NONE, WINDOWS_HELLO_VAULT_MAX_DAYS_MAX,
+    WINDOWS_HELLO_VAULT_MAX_DAYS_NEVER,
 };
 
 use heimdall_core::settings::{
@@ -89,6 +90,8 @@ pub enum SessionField {
     TerminalScrollback,
     /// Attempts to open a dropped tunnel again.
     TunnelReconnectAttempts,
+    /// Seconds between two server health questions.
+    HealthInterval,
 }
 
 impl SessionField {
@@ -106,7 +109,7 @@ impl SessionField {
     pub const TRANSCRIPTS: [Self; 1] = [Self::TranscriptRetention];
 
     /// How many there are.
-    pub(crate) const COUNT: usize = 21;
+    pub(crate) const COUNT: usize = 22;
 
     /// Its place among them all.
     pub(crate) fn index(self) -> usize {
@@ -132,6 +135,7 @@ impl SessionField {
             Self::SftpCompanionWidth => 18,
             Self::TerminalScrollback => 19,
             Self::TunnelReconnectAttempts => 20,
+            Self::HealthInterval => 21,
         }
     }
 
@@ -161,6 +165,7 @@ impl SessionField {
             Self::SftpCompanionWidth => fl!("ui-settings-sftp-companion-width"),
             Self::TerminalScrollback => fl!("ui-settings-terminal-scrollback"),
             Self::TunnelReconnectAttempts => fl!("ui-settings-tunnel-reconnect-attempts"),
+            Self::HealthInterval => fl!("ui-settings-health-interval"),
         }
     }
 
@@ -170,6 +175,7 @@ impl SessionField {
             Self::KeepAlive
             | Self::TmoutReset
             | Self::AntiIdle
+            | Self::HealthInterval
             | Self::ReachabilityInterval
             | Self::SshReconnectFirstDelay
             | Self::SshReconnectSecondDelay
@@ -193,6 +199,7 @@ impl SessionField {
     pub(crate) fn hint(self) -> Option<String> {
         match self {
             Self::KeepAlive => Some(fl!("ui-settings-ssh-keep-alive-hint")),
+            Self::HealthInterval => Some(fl!("ui-settings-health-interval-hint")),
             Self::SftpCompanionWidth => Some(fl!("ui-settings-sftp-companion-width-hint")),
             Self::TranscriptRetention => Some(fl!("ui-settings-session-log-retention-hint")),
             Self::AutoLock => Some(fl!("ui-settings-auto-lock-hint")),
@@ -226,6 +233,7 @@ impl SessionField {
             Self::SftpCompanionWidth => u32::from(settings.sftp_browser.companion_width()),
             Self::TerminalScrollback => settings.terminal_scrollback_lines,
             Self::TunnelReconnectAttempts => settings.tunnel_reconnect_attempts,
+            Self::HealthInterval => settings.ssh_health_interval,
         }
     }
 
@@ -254,6 +262,7 @@ impl SessionField {
             Self::SftpCompanionWidth => settings::sftp_companion_width_accepted(value),
             Self::TerminalScrollback => settings::terminal_scrollback_lines_accepted(value),
             Self::TunnelReconnectAttempts => settings::tunnel_reconnect_attempts_accepted(value),
+            Self::HealthInterval => settings::ssh_health_interval_accepted(value),
         }
     }
 
@@ -283,6 +292,7 @@ impl SessionField {
             Self::SftpCompanionWidth => SettingsMessage::SftpCompanionWidth(value),
             Self::TerminalScrollback => SettingsMessage::TerminalScrollbackLines(value),
             Self::TunnelReconnectAttempts => SettingsMessage::TunnelReconnectAttempts(value),
+            Self::HealthInterval => SettingsMessage::SshHealthInterval(value),
         }
     }
 
@@ -375,6 +385,11 @@ impl SessionField {
                 "ui-settings-terminal-scrollback-refused",
                 min = TERMINAL_SCROLLBACK_LINES_MIN,
                 max = TERMINAL_SCROLLBACK_LINES_MAX
+            ),
+            Self::HealthInterval => fl!(
+                "ui-settings-health-interval-refused",
+                min = SSH_HEALTH_INTERVAL_MIN,
+                max = SSH_HEALTH_INTERVAL_MAX
             ),
             Self::TunnelReconnectAttempts => fl!(
                 "ui-settings-tunnel-reconnect-attempts-refused",

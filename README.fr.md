@@ -62,7 +62,7 @@ Pas encore en place :
   moteur web embarqué.
 - Les projets (#498).
 - Les réglages de délais de Heimdall en C# (#499), hors les tentatives de reconnexion de
-  tunnel.
+  tunnel et l'intervalle du moniteur de santé serveur.
 - La prise en charge des lecteurs d'écran : iced n'a pas encore d'intégration AccessKit.
 
 Limite connue : les caractères absents de la police embarquée Source Code Pro (CJK, Braille)

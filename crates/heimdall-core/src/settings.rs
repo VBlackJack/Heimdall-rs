@@ -811,6 +811,10 @@ pub struct Settings {
     /// `TunnelAutoReconnectMaxAttempts`: within [`TUNNEL_RECONNECT_ATTEMPTS_MIN`] and
     /// [`TUNNEL_RECONNECT_ATTEMPTS_MAX`].
     pub tunnel_reconnect_attempts: u32,
+    /// Seconds between two questions of a server health panel shown, as the C#
+    /// `SshHealthMonitorIntervalSeconds`: within [`SSH_HEALTH_INTERVAL_MIN`] and
+    /// [`SSH_HEALTH_INTERVAL_MAX`].
+    pub ssh_health_interval: u32,
     /// The tunnels panel starts collapsed, as the C# `CollapseTunnelsPanelByDefault`: on.
     pub collapse_tunnels_panel: bool,
     /// The computer kept from sleeping while a session is open, as the C#
@@ -1356,6 +1360,22 @@ pub fn tunnel_reconnect_attempts_accepted(attempts: u32) -> bool {
     (TUNNEL_RECONNECT_ATTEMPTS_MIN..=TUNNEL_RECONNECT_ATTEMPTS_MAX).contains(&attempts)
 }
 
+/// Seconds between two server health questions by default, as the C#
+/// `SshHealthMonitorIntervalSeconds`.
+pub const SSH_HEALTH_INTERVAL_DEFAULT: u32 = 15;
+
+/// Shortest server health interval accepted, in seconds, as the C# setting's range.
+pub const SSH_HEALTH_INTERVAL_MIN: u32 = 5;
+
+/// Longest server health interval accepted, in seconds, as the C# setting's range.
+pub const SSH_HEALTH_INTERVAL_MAX: u32 = 300;
+
+/// Whether `seconds` is a server health interval the settings accept.
+#[must_use]
+pub fn ssh_health_interval_accepted(seconds: u32) -> bool {
+    (SSH_HEALTH_INTERVAL_MIN..=SSH_HEALTH_INTERVAL_MAX).contains(&seconds)
+}
+
 /// Fewest seconds a reconnect delay accepted, as the C# `SettingRange(1, 600)`.
 pub const RECONNECT_DELAY_SECONDS_MIN: u32 = 1;
 
@@ -1662,6 +1682,7 @@ impl Default for Settings {
             terminal_scrollback_lines: TERMINAL_SCROLLBACK_LINES_DEFAULT,
             terminal_osc52_write: false,
             tunnel_reconnect_attempts: TUNNEL_RECONNECT_ATTEMPTS_DEFAULT,
+            ssh_health_interval: SSH_HEALTH_INTERVAL_DEFAULT,
             collapse_tunnels_panel: true,
             prevent_sleep: true,
             max_sessions: MAX_SESSIONS_DEFAULT,
@@ -2213,6 +2234,9 @@ struct SshSection {
     /// Absent is the C# default; the saved file leaves it out at that default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tunnel_reconnect_attempts: Option<u32>,
+    /// Absent is the C# default; the saved file leaves it out at that default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    health_interval: Option<u32>,
 }
 
 impl SshSection {
@@ -2234,6 +2258,7 @@ impl SshSection {
             x11_auto_start: Some(settings.x11_auto_start),
             sync_known_hosts_at_startup: Some(settings.sync_known_hosts_at_startup),
             tunnel_reconnect_attempts: Some(settings.tunnel_reconnect_attempts),
+            health_interval: Some(settings.ssh_health_interval),
         }
     }
 }
@@ -2826,6 +2851,11 @@ impl Settings {
                 tunnel_reconnect_attempts_accepted,
                 TUNNEL_RECONNECT_ATTEMPTS_DEFAULT,
             ),
+            ssh_health_interval: within(
+                file.ssh.health_interval,
+                ssh_health_interval_accepted,
+                SSH_HEALTH_INTERVAL_DEFAULT,
+            ),
             // Bounded as it is read: a file edited by hand cannot make every frame match
             // more rules than the page lets anyone add.
             terminal_highlight_rules: file.terminal.highlight_rules.map_or_else(
@@ -3033,6 +3063,9 @@ impl Settings {
         }
         if self.tunnel_reconnect_attempts == TUNNEL_RECONNECT_ATTEMPTS_DEFAULT {
             file.ssh.tunnel_reconnect_attempts = None;
+        }
+        if self.ssh_health_interval == SSH_HEALTH_INTERVAL_DEFAULT {
+            file.ssh.health_interval = None;
         }
         file
     }

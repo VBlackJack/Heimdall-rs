@@ -2640,11 +2640,8 @@ impl Shell {
             );
         }
         // The servers whose health panel is shown, asked as the C# asks them.
-        if self.app.polls_health() {
-            ticks.push(
-                iced::time::every(heimdall_app::server_health::HEALTH_INTERVAL)
-                    .map(|_| Message::App(AppMessage::HealthTick)),
-            );
+        if let Some(interval) = self.app.health_interval() {
+            ticks.push(iced::time::every(interval).map(|_| Message::App(AppMessage::HealthTick)));
         }
         // The Citrix tabs' clients, looked at as the C# health check looks at its session.
         if self.app.polls_citrix() {

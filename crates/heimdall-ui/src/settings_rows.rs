@@ -507,6 +507,8 @@ pub enum SettingRow {
     SshAgentPreference,
     /// Seconds between two SSH keep-alives.
     KeepAlive,
+    /// Seconds between two server health questions.
+    HealthInterval,
     /// Seconds of no input before an SSH shell's `TMOUT` reset.
     TmoutReset,
     /// Seconds between two anti-idle keys of an RDP session.
@@ -593,7 +595,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 93] = [
+    pub const ALL: [Self; 94] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -646,6 +648,7 @@ impl SettingRow {
         Self::TunnelReconnectAttempts,
         Self::SshAgentPreference,
         Self::KeepAlive,
+        Self::HealthInterval,
         Self::TmoutReset,
         Self::AntiIdle,
         Self::PuttyPath,
@@ -744,7 +747,9 @@ impl SettingRow {
             | Self::SshAutoReconnectSubsequentDelay
             | Self::TunnelReconnectAttempts
             | Self::SshAgentPreference => SettingsCard::SshReconnect,
-            Self::KeepAlive | Self::TmoutReset | Self::AntiIdle => SettingsCard::SshSession,
+            Self::KeepAlive | Self::HealthInterval | Self::TmoutReset | Self::AntiIdle => {
+                SettingsCard::SshSession
+            }
             Self::PuttyPath | Self::SshDefaultMode => SettingsCard::Putty,
             Self::SftpBrowser
             | Self::SftpAutoOpen
@@ -811,6 +816,7 @@ impl SettingRow {
             Self::SshAutoReconnectSecondDelay => SessionField::SshReconnectSecondDelay,
             Self::SshAutoReconnectSubsequentDelay => SessionField::SshReconnectSubsequentDelay,
             Self::KeepAlive => SessionField::KeepAlive,
+            Self::HealthInterval => SessionField::HealthInterval,
             Self::TmoutReset => SessionField::TmoutReset,
             Self::AntiIdle => SessionField::AntiIdle,
             Self::AutoLock => SessionField::AutoLock,

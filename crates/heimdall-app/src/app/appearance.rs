@@ -30,10 +30,11 @@ use heimdall_core::settings::{
     rdp_resize_enable_delay_accepted, reachability_interval_accepted, reachability_probes_accepted,
     reachability_timeout_accepted, reconnect_delay_accepted, session_log_retention_days_accepted,
     settings_path, sftp_companion_width_accepted, ssh_auto_reconnect_attempts_accepted,
-    ssh_keep_alive_interval_accepted, ssh_tmout_reset_interval_accepted, terminal_font_family,
-    terminal_font_size_accepted, terminal_scrollback_lines_accepted,
-    tunnel_reconnect_attempts_accepted, update_interval_accepted,
-    windows_hello_grace_minutes_accepted, windows_hello_vault_max_days_accepted,
+    ssh_health_interval_accepted, ssh_keep_alive_interval_accepted,
+    ssh_tmout_reset_interval_accepted, terminal_font_family, terminal_font_size_accepted,
+    terminal_scrollback_lines_accepted, tunnel_reconnect_attempts_accepted,
+    update_interval_accepted, windows_hello_grace_minutes_accepted,
+    windows_hello_vault_max_days_accepted,
 };
 use heimdall_core::store::ProfileStore;
 use heimdall_term::{
@@ -112,6 +113,9 @@ pub enum SettingsMessage {
     /// Attempts to open a dropped tunnel again, from the next drop; one out of the
     /// accepted range is ignored.
     TunnelReconnectAttempts(u32),
+    /// Seconds between two questions of a server health panel shown, open ones included; one
+    /// out of the accepted range is ignored.
+    SshHealthInterval(u32),
     /// Attempts of an SSH auto-reconnect; one out of the accepted range is ignored.
     SshAutoReconnectAttempts(u32),
     /// Seconds before the first SSH auto-reconnect attempt; one out of the accepted range is
@@ -588,7 +592,8 @@ impl App {
         true
     }
 
-    /// As [`Self::set_limit`], for the terminals' history and the tunnels' attempts.
+    /// As [`Self::set_limit`], for the terminals' history, the tunnels' attempts and the
+    /// server health interval.
     fn set_history_or_tunnel_limit(&mut self, message: &SettingsMessage) -> bool {
         match *message {
             SettingsMessage::TerminalScrollbackLines(lines)
@@ -600,6 +605,11 @@ impl App {
                 if tunnel_reconnect_attempts_accepted(attempts) =>
             {
                 self.settings.tunnel_reconnect_attempts = attempts;
+            }
+            SettingsMessage::SshHealthInterval(seconds)
+                if ssh_health_interval_accepted(seconds) =>
+            {
+                self.settings.ssh_health_interval = seconds;
             }
             _ => return false,
         }
@@ -767,6 +777,7 @@ impl App {
             | SettingsMessage::AutoLockIdleMinutes(_)
             | SettingsMessage::TerminalScrollbackLines(_)
             | SettingsMessage::TunnelReconnectAttempts(_)
+            | SettingsMessage::SshHealthInterval(_)
             | SettingsMessage::SshAutoReconnectAttempts(_)
             | SettingsMessage::SshAutoReconnectFirstDelay(_)
             | SettingsMessage::SshAutoReconnectSecondDelay(_)

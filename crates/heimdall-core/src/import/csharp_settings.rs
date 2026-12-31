@@ -57,11 +57,11 @@ use crate::settings::{
     rdp_keep_alive_interval_accepted, rdp_resize_enable_delay_accepted,
     reachability_interval_accepted, reachability_probes_accepted, reachability_timeout_accepted,
     reconnect_delay_accepted, session_log_retention_days_accepted, sftp_companion_width_accepted,
-    ssh_auto_reconnect_attempts_accepted, ssh_keep_alive_interval_accepted,
-    ssh_tmout_reset_interval_accepted, terminal_font_size_accepted,
-    terminal_scrollback_lines_accepted, tunnel_reconnect_attempts_accepted,
-    update_interval_accepted, windows_hello_grace_minutes_accepted,
-    windows_hello_vault_max_days_accepted,
+    ssh_auto_reconnect_attempts_accepted, ssh_health_interval_accepted,
+    ssh_keep_alive_interval_accepted, ssh_tmout_reset_interval_accepted,
+    terminal_font_size_accepted, terminal_scrollback_lines_accepted,
+    tunnel_reconnect_attempts_accepted, update_interval_accepted,
+    windows_hello_grace_minutes_accepted, windows_hello_vault_max_days_accepted,
 };
 use crate::shared_sessions::SharedSource;
 
@@ -894,6 +894,16 @@ fn preferences_table() -> Vec<Preference> {
                 &mut settings.tunnel_reconnect_attempts
             ),
             tunnel_reconnect_attempts
+        ),
+        preference!(
+            "SshHealthMonitorIntervalSeconds",
+            |value, settings| number(
+                value,
+                15,
+                ssh_health_interval_accepted,
+                &mut settings.ssh_health_interval
+            ),
+            ssh_health_interval
         ),
         preference!(
             "SshAutoReconnectAttempts",

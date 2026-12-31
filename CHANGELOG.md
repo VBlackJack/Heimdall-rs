@@ -26,6 +26,10 @@ meant for users is published separately.
   attempts for a dropped tunnel, 5 by default as before. It is read when a tunnel drops, is
   carried over from the C# `TunnelAutoReconnectMaxAttempts`, and is written to the settings
   file only when it differs from the default.
+- **Server health poll interval** setting (SSH session settings): 5 to 300 seconds, 15 by
+  default as before. It applies at once, is carried over from the C#
+  `SshHealthMonitorIntervalSeconds`, and is written to the settings file only when it differs
+  from the default.
 - The server health panel shows the uptime and the load averages of a Linux server.
 - Port scanner: an open port 80, 443, 8080, 8443, 8006, 5000, 3000 or 9090 has an **Open in
   Browser** button, over HTTPS for 443 and 8443. A scan through a gateway has none.

@@ -15,17 +15,14 @@
  */
 
 //! What an SSH server says of its CPU, memory, disk, uptime and load, as the C#
-//! `ServerHealthMonitor` asks it every 15 seconds: `top`, `free`, `df` and `/proc`, run on the
-//! session's own connection.
+//! `ServerHealthMonitor` asks it: `top`, `free`, `df` and `/proc`, run on the session's own
+//! connection, at the interval of the settings.
 //! Their output is the server's: read for numbers only, never trusted beyond that.
 
 use std::time::Duration;
 
 use heimdall_ssh::Connection;
 use tokio_util::sync::CancellationToken;
-
-/// How often the server is asked, as the C#.
-pub const HEALTH_INTERVAL: Duration = Duration::from_secs(15);
 
 /// How long one command may take.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -58,7 +55,7 @@ pub struct HealthPane {
     /// The session's connection, held without keeping it open; none for a tab that is not
     /// an SSH shell.
     pub connection: Option<heimdall_ssh::WeakConnection>,
-    /// The panel is shown, and the server asked every [`HEALTH_INTERVAL`].
+    /// The panel is shown, and the server asked every [`crate::App::health_interval`].
     pub shown: bool,
     /// What the server last said.
     pub last: Option<ServerHealth>,
