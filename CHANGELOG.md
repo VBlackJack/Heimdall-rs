@@ -20,6 +20,8 @@ meant for users is published separately.
 - Import of the C# data: the summary says when a session had a strict or legacy SSH crypto
   policy, a startup command or `SetEnv` variables, and when a gateway had such a policy. These
   were left out without a word. The command and the variables are never kept.
+- Credential provider: the KeePassXC and KPScript commands run when their installer did not put
+  them on the `PATH`: a bare `keepassxc-cli` or `KPScript` is taken from Program Files.
 - FTP: deleting a folder no longer stops halfway over entries the listing did not show. Without
   `MLSD`, hidden files are found with `LIST -a`; with it, a folder that only holds links the
   listing left out is emptied of them. Links written as `symlink` or `OS.unix=slink` are read as

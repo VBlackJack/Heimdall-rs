@@ -24,6 +24,7 @@
 //! takes its whole process tree with it, as the C# `Kill(entireProcessTree: true)`: the vault
 //! tool behind `cmd /c` or `wsl` must not keep its database locked.
 
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -79,6 +80,16 @@ const OUTPUT_CAPACITY: usize = MAX_OUTPUT_BYTES + 1 + 1024;
 /// How long a command dropped is waited for after its kill, and how often it is looked at.
 const REAP_POLL: Duration = Duration::from_millis(10);
 const REAP_TRIES: u32 = 300;
+
+/// The password managers' own programs a command may name without a path: the name, then the
+/// folder under Program Files and the file its installer puts there.
+const INSTALLED_PROGRAMS: [(&str, &str, &str); 2] = [
+    ("keepassxc-cli", "KeePassXC", "keepassxc-cli.exe"),
+    ("KPScript", "KeePass Password Safe 2", "KPScript.exe"),
+];
+
+/// The extension a program's name may be written with.
+const PROGRAM_EXTENSION: &str = ".exe";
 
 /// One question to the vault at a time, in the order they were asked.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
@@ -364,6 +375,65 @@ async fn run(
     })
 }
 
+/// Where `program` is installed, when it is the bare name of one of
+/// [`INSTALLED_PROGRAMS`], with or without its extension, in any case: the first file that
+/// `exists` in `folders`, in their order. A path, or any other name, is left alone.
+fn installed(
+    program: &str,
+    folders: &[PathBuf],
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let name = program
+        .len()
+        .checked_sub(PROGRAM_EXTENSION.len())
+        .and_then(|at| program.split_at_checked(at))
+        .filter(|(_, extension)| extension.eq_ignore_ascii_case(PROGRAM_EXTENSION))
+        .map_or(program, |(name, _)| name);
+    let (_, folder, file) = INSTALLED_PROGRAMS
+        .iter()
+        .find(|(known, _, _)| name.eq_ignore_ascii_case(known))?;
+    folders
+        .iter()
+        .map(|root| root.join(folder).join(file))
+        .find(|path| exists(path))
+}
+
+/// The Program Files folders, as Windows says where they are: never read from the
+/// environment, never a user's own folder. None away from Windows.
+fn program_folders() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        [
+            heimdall_core::paths::program_files(),
+            heimdall_core::paths::program_files_x86(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// `argv` with its program replaced by where it is [installed], when it is found: the
+/// installers of these programs do not put them on the `PATH`. The copy in Program Files then
+/// wins over one on the `PATH`.
+fn with_installed_program(
+    mut argv: Vec<String>,
+    folders: &[PathBuf],
+    exists: impl Fn(&Path) -> bool,
+) -> Vec<String> {
+    if let Some(program) = argv.first_mut()
+        && let Some(found) = installed(program, folders, exists)
+        && let Ok(found) = found.into_os_string().into_string()
+    {
+        *program = found;
+    }
+    argv
+}
+
 /// The text a command printed, as its password rule reads it.
 async fn ask_one(
     template: &str,
@@ -372,6 +442,7 @@ async fn ask_one(
     unlock: Option<&Secret>,
 ) -> Result<Zeroizing<String>, ProviderFailure> {
     let argv = command_line(template, lookup, settings).map_err(ProviderFailure::Template)?;
+    let argv = with_installed_program(argv, &program_folders(), Path::is_file);
     let output = run(&argv, unlock, settings.timeout).await?;
     // As the C# DecodeOutput: strict UTF-8, else the OEM code page a Windows console writes in.
     let text = heimdall_core::code_page::decode_command_output(&output);
@@ -930,5 +1001,82 @@ mod tests {
             panic!("a password");
         };
         assert!(shape.edge_space && shape.lines == 1);
+    }
+}
+
+#[cfg(test)]
+mod installed_tests {
+    use super::*;
+
+    fn folders() -> [PathBuf; 2] {
+        [PathBuf::from("programs"), PathBuf::from("programs-x86")]
+    }
+
+    fn keepassxc(root: &str) -> PathBuf {
+        Path::new(root).join("KeePassXC").join("keepassxc-cli.exe")
+    }
+
+    fn kpscript(root: &str) -> PathBuf {
+        Path::new(root)
+            .join("KeePass Password Safe 2")
+            .join("KPScript.exe")
+    }
+
+    #[test]
+    fn a_bare_name_is_found_in_program_files_first() {
+        for name in ["keepassxc-cli", "keepassxc-cli.exe", "KeePassXC-CLI.EXE"] {
+            assert_eq!(
+                installed(name, &folders(), |_| true),
+                Some(keepassxc("programs")),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            installed("kpscript", &folders(), |path| path
+                == kpscript("programs-x86")),
+            Some(kpscript("programs-x86"))
+        );
+        assert_eq!(
+            installed("KPScript.exe", &folders(), |_| true),
+            Some(kpscript("programs"))
+        );
+    }
+
+    #[test]
+    fn a_path_or_another_name_is_left_alone() {
+        for name in [
+            r"C:\tools\keepassxc-cli.exe",
+            "./keepassxc-cli",
+            "tools/KPScript",
+            "keepassxc",
+            "keepassxc-cli.cmd",
+            "bw",
+            "é.ex",
+            "éééé",
+            "",
+        ] {
+            assert_eq!(installed(name, &folders(), |_| true), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_program_alone_is_replaced_and_only_when_found() {
+        let argv = |program: &str| -> Vec<String> {
+            [program, "show", "keepassxc-cli", "KPScript.exe"]
+                .map(str::to_owned)
+                .to_vec()
+        };
+        assert_eq!(
+            with_installed_program(argv("keepassxc-cli"), &folders(), |_| true),
+            argv(keepassxc("programs").to_str().expect("text"))
+        );
+        assert_eq!(
+            with_installed_program(argv("keepassxc-cli"), &folders(), |_| false),
+            argv("keepassxc-cli")
+        );
+        assert_eq!(
+            with_installed_program(argv("keepassxc-cli"), &[], |_| true),
+            argv("keepassxc-cli")
+        );
     }
 }
