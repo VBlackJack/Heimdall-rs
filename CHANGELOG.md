@@ -62,6 +62,8 @@ meant for users is published separately.
   a folder upload stops there.
 - A file whose name is close to 255 bytes is uploaded, downloaded and copied: the names of the
   temporary, part, backup and staging files made from it are shortened.
+- An FTP folder holding a copy set aside by an interrupted replace now says so, even with
+  hidden files not shown. Copies left by the C# application are not recognised.
 
 ## [2026.123101] - 2026-12-31
 

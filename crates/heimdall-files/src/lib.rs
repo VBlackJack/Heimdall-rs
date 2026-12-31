@@ -46,7 +46,7 @@ use heimdall_sftp::tree::{self, TreeError};
 use heimdall_sftp::{DirEntry, SftpClient, SftpError};
 use tokio_util::sync::CancellationToken;
 
-pub use ftp::{FtpClient, FtpConnectError, FtpSecurity, FtpTarget};
+pub use ftp::{FtpClient, FtpConnectError, FtpSecurity, FtpTarget, SetAside, set_aside};
 pub use heimdall_sftp::RemotePath;
 pub use heimdall_sftp::local_name::{LocalName, LocalNameError, Rules};
 pub use heimdall_sftp::path::display_bytes;

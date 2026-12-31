@@ -963,3 +963,52 @@ fn awaited_listing(
         other => panic!("no listing asked for: {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn a_listing_holding_a_set_aside_copy_is_noted_with_or_without_its_original() {
+    let root = tempfile::tempdir().expect("root");
+    let port = serve(root.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), vec![profile("set-aside", port)]);
+    let backup = ".heimdall-backup-0123456789ab-notes.txt";
+    let noted = |app: &App, tab: TabId| {
+        app.tab(tab)
+            .and_then(|tab| tab.files.as_deref())
+            .expect("files")
+            .remote
+            .set_aside
+            .iter()
+            .map(|found| found.original_present)
+            .collect::<Vec<_>>()
+    };
+    let tab = ftp_tab(
+        &mut app,
+        "set-aside",
+        session(port).await,
+        vec![file(backup, 1)],
+    );
+    assert_eq!(noted(&app, tab), [false]);
+    let request = {
+        files(
+            &mut app,
+            FilesMessage::Refresh {
+                tab,
+                side: Side::Remote,
+            },
+        );
+        remote_request(&app, tab)
+    };
+    files(
+        &mut app,
+        FilesMessage::RemoteListed {
+            tab,
+            request,
+            result: Ok((
+                RemotePath::from("/"),
+                vec![file(backup, 1), file("notes.txt", 1)],
+                LeftOut::default(),
+            )),
+        },
+    );
+    assert_eq!(noted(&app, tab), [true]);
+}

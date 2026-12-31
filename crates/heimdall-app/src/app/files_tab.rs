@@ -1192,6 +1192,7 @@ impl App {
     ) -> Vec<Effect> {
         let mut not_a_folder = None;
         if let Some(files) = self.files_mut(tab) {
+            let ftp = matches!(files.client, Some(heimdall_files::RemoteSession::Ftp(_)));
             let pane = &mut files.remote;
             // Asked for before another one, or given up with Escape: the folder shown stays.
             if !pane.awaits(request) {
@@ -1203,6 +1204,15 @@ impl App {
                     pane.entering_link = None;
                     pane.arrived(&path);
                     pane.path = path;
+                    pane.set_aside = if ftp {
+                        let names: Vec<(&[u8], bool)> = entries
+                            .iter()
+                            .map(|entry| (entry.name.as_slice(), entry.kind == EntryKind::File))
+                            .collect();
+                        heimdall_files::set_aside(&names)
+                    } else {
+                        Vec::new()
+                    };
                     pane.show(entries);
                     // Said for this folder alone: the next listing says it again or not.
                     pane.left_out = left_out;

@@ -546,6 +546,12 @@ pub fn symbolic_mode(mode: u32) -> String {
     .collect()
 }
 
+/// A server's name as a pane says it: without control or bidi characters.
+#[must_use]
+pub fn shown_name(name: &[u8]) -> String {
+    server_text(&heimdall_files::display_bytes(name))
+}
+
 /// A pane: where it is, what it lists, what is selected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pane<P, E> {
@@ -576,6 +582,9 @@ pub struct Pane<P, E> {
     /// never named, and lines of an FTP listing that do not read; said in the pane. Only a
     /// server's listing leaves anything out.
     pub left_out: LeftOut,
+    /// The files a replace set aside and left in the folder shown, over FTP alone: said
+    /// even with hidden names not shown.
+    pub set_aside: Vec<heimdall_files::SetAside>,
     /// A folder typed in its path bar, not gone to yet.
     pub typed: Option<String>,
     /// How its entries are sorted.
@@ -726,6 +735,7 @@ impl<P, E> Pane<P, E> {
             request: ListingRequest::NONE,
             error: None,
             left_out: LeftOut::default(),
+            set_aside: Vec::new(),
             typed: None,
             sort: Sort::default(),
             entering_link: None,

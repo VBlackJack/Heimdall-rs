@@ -1013,6 +1013,44 @@ async fn commit_replace(
     Ok(())
 }
 
+/// A file a replace set aside and never removed, found in a folder's listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetAside {
+    /// Its name.
+    pub backup: Vec<u8>,
+    /// Whether the file it was made from is listed beside it.
+    pub original_present: bool,
+}
+
+/// The files of a listing named as a replace names its backup, `entries` being every name
+/// listed and whether it is a regular file: only one is ever set aside. A backup whose name
+/// was cut is matched to its original by cutting each name the same way.
+///
+/// Backups the C# application left (`name.<32 hex>.bak`) are not recognised.
+#[must_use]
+pub fn set_aside(entries: &[(&[u8], bool)]) -> Vec<SetAside> {
+    let token_length = 2 * RANDOM_NAME_BYTES;
+    entries
+        .iter()
+        .filter(|(_, file)| *file)
+        .filter_map(|(backup, _)| {
+            let rest = backup.strip_prefix(BACKUP_PREFIX.as_bytes())?;
+            let (token, rest) = rest.split_at_checked(token_length)?;
+            let hex = |byte: &u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+            if !token.iter().all(hex) || rest.strip_prefix(b"-")?.is_empty() {
+                return None;
+            }
+            let prefix = &backup[..=BACKUP_PREFIX.len() + token_length];
+            Some(SetAside {
+                backup: backup.to_vec(),
+                original_present: entries
+                    .iter()
+                    .any(|(name, _)| fitted(prefix, name, b"") == *backup),
+            })
+        })
+        .collect()
+}
+
 /// The random part of a name, in hex; `None` when the system gives no randomness.
 fn random_hex() -> Option<String> {
     let token = crate::server_copy::random_token()?;
@@ -2388,5 +2426,43 @@ mod tests {
             ftp_error(&FtpError::ConnectionError(std::io::Error::other("gone"))),
             RemoteError::SessionClosed
         );
+    }
+
+    #[test]
+    fn a_backup_is_recognised_with_and_without_its_original() {
+        let backup: &[u8] = b".heimdall-backup-0123456789ab-notes.txt";
+        let found = |present| {
+            vec![SetAside {
+                backup: backup.to_vec(),
+                original_present: present,
+            }]
+        };
+        assert_eq!(set_aside(&[(backup, true)]), found(false));
+        assert_eq!(
+            set_aside(&[(backup, true), (b"notes.txt", true)]),
+            found(true)
+        );
+        for other in [
+            &b".heimdall-backup-notes"[..],
+            b".heimdall-backup-0123456789AB-notes.txt",
+            b".heimdall-backup-0123456789ab-",
+            b"notes.txt.bak",
+        ] {
+            assert_eq!(set_aside(&[(other, true)]), [], "{other:?}");
+        }
+        assert_eq!(
+            set_aside(&[(backup, false)]),
+            [],
+            "only a file is set aside"
+        );
+    }
+
+    #[test]
+    fn a_cut_backup_name_finds_its_original() {
+        let original = "a".repeat(250);
+        let backup = fitted(b".heimdall-backup-0123456789ab-", original.as_bytes(), b"");
+        assert!(backup.len() <= 255);
+        let found = set_aside(&[(&backup, true), (original.as_bytes(), true)]);
+        assert!(found[0].original_present);
     }
 }

@@ -1308,7 +1308,11 @@ struct PaneParts<'p, E> {
     error: Option<&'p FilesError>,
     /// What its last listing left out, and whether a terminal on the server is at hand to
     /// reach what it hid: over SSH, not over FTP.
-    left_out: (heimdall_files::LeftOut, bool),
+    left_out: (
+        heimdall_files::LeftOut,
+        bool,
+        &'p [heimdall_files::SetAside],
+    ),
     focused: bool,
     /// Where the pane can go besides up.
     moves: Moves,
@@ -1681,10 +1685,10 @@ fn pane_notes<'a>(
     mut content: Column<'a, Message>,
     tab: TabId,
     root: Option<&RootLog>,
-    (sudo, error, (left_out, terminal), batch): (
+    (sudo, error, (left_out, terminal, set_aside), batch): (
         Option<bool>,
         Option<&FilesError>,
-        (heimdall_files::LeftOut, bool),
+        (heimdall_files::LeftOut, bool, &[heimdall_files::SetAside]),
         Option<&heimdall_app::files::Batch>,
     ),
 ) -> Column<'a, Message> {
@@ -1701,7 +1705,9 @@ fn pane_notes<'a>(
     if let Some(error) = error {
         content = content.push(text(texts::files_error(error)).size(font_size::CAPTION));
     }
-    for note in left_out_notes(left_out, terminal) {
+    let mut notes = left_out_notes(left_out, terminal);
+    notes.extend(set_aside_notes(set_aside, left_out.unread_lines > 0));
+    for note in notes {
         content = content.push(
             text(note)
                 .size(font_size::CAPTION)
@@ -1712,6 +1718,24 @@ fn pane_notes<'a>(
         content = content.push(batch_row(tab, batch));
     }
     content
+}
+
+/// What a pane says of the files a replace set aside. With lines of the listing that did not
+/// read, an original not listed may be there all the same: not said to be missing.
+fn set_aside_notes(set_aside: &[heimdall_files::SetAside], unread: bool) -> Vec<String> {
+    set_aside
+        .iter()
+        .map(|found| {
+            let name = heimdall_app::files::shown_name(&found.backup);
+            if found.original_present {
+                fl!("ui-files-set-aside-present", name = name)
+            } else if unread {
+                fl!("ui-files-set-aside-unread", name = name)
+            } else {
+                fl!("ui-files-set-aside-missing", name = name)
+            }
+        })
+        .collect()
 }
 
 /// What a pane says of what its listing left out: the counts alone, the names and lines
@@ -2063,7 +2087,7 @@ pub fn view(
         loading: files_pane.local.loading,
         folder_pending: files_pane.local.awaits_other_folder(),
         error: files_pane.local.error.as_ref(),
-        left_out: (files_pane.local.left_out, false),
+        left_out: (files_pane.local.left_out, false, &[]),
         focused: files_pane.focus == Side::Local,
         moves: Moves {
             back: files_pane.local.can_go_back(),
@@ -2099,7 +2123,11 @@ pub fn view(
         loading: files_pane.remote.loading,
         folder_pending: files_pane.remote.awaits_other_folder(),
         error: files_pane.remote.error.as_ref(),
-        left_out: (files_pane.remote.left_out, files_pane.shell.is_some()),
+        left_out: (
+            files_pane.remote.left_out,
+            files_pane.shell.is_some(),
+            &files_pane.remote.set_aside,
+        ),
         focused: files_pane.focus == Side::Remote,
         moves: Moves {
             back: files_pane.remote.can_go_back(),
@@ -2309,6 +2337,23 @@ fn transfers(tab: TabId, files_pane: &FilesPane, live: bool) -> Column<'_, Messa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backup_left_behind_is_said_and_not_called_missing_past_unread_lines() {
+        let found = [heimdall_files::SetAside {
+            backup: b".heimdall-backup-0123456789ab-f".to_vec(),
+            original_present: false,
+        }];
+        let name = ".heimdall-backup-0123456789ab-f";
+        assert_eq!(
+            set_aside_notes(&found, false),
+            [fl!("ui-files-set-aside-missing", name = name)]
+        );
+        assert_eq!(
+            set_aside_notes(&found, true),
+            [fl!("ui-files-set-aside-unread", name = name)]
+        );
+    }
 
     #[test]
     fn what_a_listing_left_out_is_counted_and_the_terminal_advised_only_over_ssh() {
