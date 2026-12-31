@@ -65,13 +65,13 @@ pub fn generate(host: &HostBlock, new_line: &str) -> String {
         format!("Host {}", patterns(&host.alias, &host.host_name)),
         format!("{INDENT}HostName {host_name}"),
     ];
-    if !host.user.trim().is_empty() {
+    if !host.user.trim().is_empty() && !reads_empty(&host.user) {
         lines.push(format!("{INDENT}User {}", argument(&host.user)));
     }
     if host.port != DEFAULT_PORT && (1..=i64::from(u16::MAX)).contains(&host.port) {
         lines.push(format!("{INDENT}Port {}", host.port));
     }
-    if !host.identity_file.trim().is_empty() {
+    if !host.identity_file.trim().is_empty() && !reads_empty(&host.identity_file) {
         lines.push(format!(
             "{INDENT}IdentityFile {}",
             argument(&host.identity_file)
@@ -98,6 +98,11 @@ fn first_line(value: &str) -> &str {
     value.split(['\r', '\n']).next().unwrap_or_default()
 }
 
+/// Whether `value` is one argument that says nothing, as a typed `""`: OpenSSH refuses it.
+fn reads_empty(value: &str) -> bool {
+    matches!(read_arguments(first_line(value)).as_deref(), Some([read]) if read.is_empty())
+}
+
 /// `value` as the one argument of a `HostName`, `User` or `IdentityFile` line. Written as
 /// typed when OpenSSH reads it back whole, which also keeps one the user quoted or escaped;
 /// quoted otherwise. A backslash escapes only a backslash, a quote and, outside quotes, a
@@ -119,6 +124,8 @@ fn argument(value: &str) -> String {
     let quotes = |text: &str| text.chars().filter(|c| quote(*c)).count();
     if let Some([read]) = read_arguments(value).as_deref()
         && (value.trim_start().starts_with(quote) || quotes(read) == quotes(value))
+        // A word after it is still read: a `#` in the value would start a comment.
+        && read_arguments(&format!("{value}\tx")).is_some_and(|words| words.len() == 2)
     {
         return value.to_owned();
     }
@@ -142,19 +149,23 @@ fn argument(value: &str) -> String {
 }
 
 /// `value` as a `ProxyJump`: OpenSSH takes the raw text there, its quotes included, so it
-/// holds no quote and no blank.
+/// holds no quote and no blank. Blanks separate jumps as commas do.
 fn jump(value: &str) -> String {
     first_line(value)
-        .chars()
-        .filter(|c| !c.is_whitespace() && !matches!(c, '"' | '\''))
-        .collect()
+        .replace(['"', '\''], "")
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|jump| !jump.is_empty())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The patterns of the `Host` line: `alias` as typed when OpenSSH reads words in it, so
 /// several patterns stay several; else its words without their quotes, or the host name.
 fn patterns(alias: &str, host_name: &str) -> String {
     let alias = first_line(alias);
-    if read_arguments(alias).is_some_and(|words| !words.is_empty()) {
+    if read_arguments(alias)
+        .is_some_and(|words| !words.is_empty() && words.iter().all(|word| !word.is_empty()))
+    {
         return alias.to_owned();
     }
     let words: Vec<String> = alias
@@ -218,6 +229,7 @@ mod tests {
             r"\\srv\share\id",
             r"\\srv\My Share\id",
             "#key",
+            r"C:\keys\id #1",
             "a \"b\"",
         ] {
             assert_eq!(read(value), Some(vec![value.to_owned()]), "{value}");
@@ -251,6 +263,32 @@ mod tests {
             generate(&host, "\n"),
             "Host web\n    HostName web.lab\n    IdentityFile id"
         );
+    }
+
+    #[test]
+    fn a_hash_after_a_space_stays_in_the_host_name_and_the_user() {
+        let mut host = block("");
+        host.host_name = "web #1".to_owned();
+        host.user = "me #1".to_owned();
+        assert_eq!(
+            generate(&host, "\n"),
+            "Host web\n    HostName \"web #1\"\n    User \"me #1\""
+        );
+    }
+
+    #[test]
+    fn typed_empty_quotes_give_no_empty_argument() {
+        assert_eq!(patterns("\"\"", "h.lab"), "h.lab");
+        assert_eq!(patterns("web \"\"", "h.lab"), "web");
+        let mut host = block("\"\"");
+        host.user = "''".to_owned();
+        assert_eq!(generate(&host, "\n"), "Host web\n    HostName web.lab");
+    }
+
+    #[test]
+    fn several_jumps_stay_several() {
+        assert_eq!(jump("jump1 jump2"), "jump1,jump2");
+        assert_eq!(jump(" a ,, b , "), "a,b");
     }
 
     #[test]
