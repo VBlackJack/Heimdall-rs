@@ -13,9 +13,10 @@ meant for users is published separately.
 
 ### Fixed
 
-- Tools: an error, notice or status left on screen follows a language change instead of
+- Most tools: an error, notice or status left on screen follows a language change instead of
   staying in the previous language, as does the progress line of a running DNS security,
-  TLS or SecNumCloud audit.
+  TLS or SecNumCloud audit. Banner, TCP ping, WHOIS, notes, SSH key and Base64 still keep the
+  previous language until their next run.
 - Files tabs on one server share their bookmarks: a bookmark added or removed in one tab shows
   in the others, and a tab no longer writes its own list over theirs. When writing the
   bookmarks file fails, nothing changes and the status bar says so. A file written by a newer
