@@ -81,6 +81,7 @@ pub mod shared_cache;
 pub mod shared_report;
 pub mod shared_sessions;
 mod sink;
+pub mod ssh_audit_targets;
 pub mod ssh_fleet_audit;
 pub mod steps_draft;
 pub mod sudo_edit;

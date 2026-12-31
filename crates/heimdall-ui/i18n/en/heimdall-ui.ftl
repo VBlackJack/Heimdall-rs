@@ -4643,6 +4643,7 @@ ui-tool-sshaudit-fleet-error = Fleet compliance scan failed: { $error }
 ui-tool-sshaudit-fleet-target-profile = Profile
 ui-tool-sshaudit-fleet-target-gateway = Gateway
 ui-tool-sshaudit-fleet-target-host-key = HostKey
+ui-tool-sshaudit-fleet-line = [{ $kind }] { $name }: { $what }
 ui-tool-sshaudit-fleet-finding-legacy = Allows legacy cryptographic algorithms (SHA-1 / CBC / ssh-rsa).
 ui-tool-sshaudit-fleet-finding-key-missing = Configured SSH key file is missing or unreadable.
 ui-tool-sshaudit-fleet-finding-key-unparseable = Configured SSH key file is corrupt or not a recognized SSH key format.
@@ -4799,6 +4800,42 @@ ui-tool-sshserveraudit-column-category = Category
 ui-tool-sshserveraudit-column-algorithm = Algorithm
 ui-tool-sshserveraudit-column-rating = Rating
 ui-tool-sshserveraudit-column-notes = Notes
+ui-tool-sshserveraudit-batch-title = Several servers
+ui-tool-sshserveraudit-batch-choose = Choose sessions
+ui-tool-sshserveraudit-batch-close = Hide the choice
+ui-tool-sshserveraudit-batch-sessions = Saved SSH and SFTP sessions
+ui-tool-sshserveraudit-batch-no-sessions = There is no saved SSH or SFTP session
+ui-tool-sshserveraudit-batch-typed = Other servers, one host or host:port per line
+ui-tool-sshserveraudit-batch-review = Review targets
+ui-tool-sshserveraudit-batch-targets = { $count ->
+    [one] { $count } server
+   *[other] { $count } servers
+ }
+ui-tool-sshserveraudit-batch-sign-in = Gateways to sign in to: { $names }. Your SSH agent may ask you.
+ui-tool-sshserveraudit-batch-start = Start
+ui-tool-sshserveraudit-batch-progress = { $total ->
+    [one] { $done } of { $total } server done
+   *[other] { $done } of { $total } servers done
+ }
+ui-tool-sshserveraudit-batch-error-none = Tick a session or type a server
+ui-tool-sshserveraudit-batch-error-too-many = { $count } servers: at most { $max } can be audited at once
+ui-tool-sshserveraudit-batch-error-line = Line { $line } is not a host or host:port
+ui-tool-sshserveraudit-batch-error-changed = The sessions or routes changed since they were listed: check the list, then start
+ui-tool-sshserveraudit-batch-waiting = Waiting
+ui-tool-sshserveraudit-batch-cancelled = Cancelled
+ui-tool-sshserveraudit-batch-locked = Stopped by the lock
+ui-tool-sshserveraudit-batch-proxy = Not supported: the session uses a proxy
+ui-tool-sshserveraudit-batch-missing = The gateway of this server cannot be found
+ui-tool-sshserveraudit-batch-via = via { $gateway }
+ui-tool-sshserveraudit-batch-verdict = Grade { $grade } - ANSSI { $anssi } - Post-quantum { $pq } - Strict KEX { $strict }
+ui-tool-sshserveraudit-batch-drift-regressed = Regressed
+ui-tool-sshserveraudit-batch-drift-improved = Improved
+ui-tool-sshserveraudit-batch-drift-changed = Changed
+ui-tool-sshserveraudit-batch-drift-same = Same
+ui-tool-sshserveraudit-batch-drift-new = New
+ui-tool-sshserveraudit-batch-drift-not-compared = Not compared
+ui-tool-sshserveraudit-batch-use-reference = Use as reference
+ui-tool-sshserveraudit-batch-reference-note = References are kept in this tab only: closing it loses them
 ui-tool-sshserveraudit-help =
     SSH Server Audit
 
@@ -4814,6 +4851,8 @@ ui-tool-sshserveraudit-help =
     - Post-quantum key exchange and strict KEX (Terrapin, CVE-2023-48795)
     - ANSSI / SecNumCloud baseline and an overall grade (A+ through F)
     - A hardened sshd_config drop-in, limited to the recommended algorithms the server already offers
+
+    Route via reaches the server through a gateway. "Several servers" audits ticked sessions and typed servers at once: the list and each route are shown before Start, and each result is compared with the first one of the tool tab.
 
 ui-tool-tlsaudit-name = TLS Auditor
 ui-tool-tlsaudit-description = TLS/SSL configuration auditor with cipher suite analysis
@@ -6910,6 +6949,8 @@ ui-settings-rdp-redirection-indicators = Always show every redirection indicator
 ui-settings-rdp-redirection-indicators-hint = Show the redirections that are not shared too on the bar of an RDP session, instead of behind the "+N" badge.
 # "Route via" of the network tools: their TCP connections made from an SSH gateway.
 ui-tool-route-label = Route via
+ui-tool-route-unknown = Unavailable gateway
+ui-tool-route-cannot-use = This gateway cannot be used by the tools. Choose another, or Direct.
 ui-tool-route-direct = Direct (from this computer)
 ui-tool-route-hint = Connections are made from the gateway, which resolves the host name. Nothing is run on the gateway.
 ui-tool-route-refused = This tool needs ICMP, ARP, raw sockets or UDP, which an SSH gateway cannot carry, so it does not run through a gateway. Choose Direct to run it from this computer.

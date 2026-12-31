@@ -28,6 +28,9 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use crate::socks::Opener;
+use crate::tool_route::ToolGateway;
+
 /// `SSH_MSG_KEXINIT` message number (RFC 4253 section 12).
 const SSH_MSG_KEXINIT: u8 = 20;
 /// Random cookie that follows the message number.
@@ -161,6 +164,41 @@ pub async fn probe(
     };
     if let Err(kind) = &result {
         log::debug!("ssh kexinit probe failed: {kind:?}");
+    }
+    result
+}
+
+/// As [`probe`], the server reached through `gateway` and never from this computer. `limit`
+/// bounds the gateway's opening of the channel, then the exchange over it; the wait for a
+/// free channel is bounded by neither.
+///
+/// # Errors
+///
+/// As [`probe`]; a channel the gateway refuses is [`ProbeError::Connect`].
+pub async fn probe_through<O: Opener>(
+    gateway: &ToolGateway<O>,
+    host: &str,
+    port: u16,
+    limit: Duration,
+) -> Result<KexInitSnapshot, ProbeError> {
+    if host.trim().is_empty() {
+        return Err(ProbeError::InvalidHost);
+    }
+    if port == 0 {
+        return Err(ProbeError::InvalidPort);
+    }
+    let result = match gateway.dial_within(host, port, Some(limit)).await {
+        Ok(mut stream) => {
+            let exchange = probe_stream(&mut stream, host.to_owned(), port);
+            tokio::time::timeout(limit, exchange)
+                .await
+                .unwrap_or(Err(ProbeError::TimedOut))
+        }
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => Err(ProbeError::TimedOut),
+        Err(_) => Err(ProbeError::Connect),
+    };
+    if let Err(kind) = &result {
+        log::debug!("ssh kexinit probe through a gateway failed: {kind:?}");
     }
     result
 }
@@ -358,5 +396,7 @@ fn ascii_lossy(bytes: &[u8]) -> String {
         .collect()
 }
 
+#[cfg(test)]
+mod gateway_tests;
 #[cfg(test)]
 mod tests;
