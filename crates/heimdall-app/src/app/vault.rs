@@ -1502,7 +1502,7 @@ impl App {
         let unsent = if self.settings.disconnect_on_lock {
             self.seal_unsent_edits()
         } else {
-            Vec::new()
+            None
         };
         self.vault.open = None;
         self.release_held_texts();
@@ -1516,7 +1516,7 @@ impl App {
         // that what is said of it is still shown after the unlock.
         self.cancel_terminal_drops();
         // Said after the sessions closed, so that it is still shown after the unlock.
-        for notice in unsent {
+        if let Some(notice) = unsent {
             self.tell(notice);
         }
         // Whoever unlocks it finds nothing of what was closed before, as nothing of the

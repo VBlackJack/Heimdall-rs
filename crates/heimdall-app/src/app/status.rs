@@ -380,6 +380,15 @@ pub enum Notice {
     RecoveredExternalFull(String),
     /// An unsent save could not be sealed: the editor's own file holds it for about a day.
     RecoveredEditKeptInEditorFolder,
+    /// Several external edits had an unsent save as the lock closed their tabs.
+    RecoveredExternalSeveral {
+        /// Saves sealed.
+        kept: usize,
+        /// Those of them that may have reached the server.
+        maybe_sent: usize,
+        /// Saves with no sealed copy.
+        not_kept: usize,
+    },
     /// Files dropped on a shell whose profile is not saved.
     TerminalDropNoProfile,
     /// Files dropped on a shell whose saved profile has no user name.

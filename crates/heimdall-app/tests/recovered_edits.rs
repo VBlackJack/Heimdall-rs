@@ -22,8 +22,8 @@ use std::path::Path;
 
 use heimdall_app::RecoveredBlock;
 use heimdall_app::external_edit::{self, EditCheck, EditSession};
-use heimdall_app::files::{EntryKind, RemoteEntry, Side};
-use heimdall_app::integrated_edit::EditorNotice;
+use heimdall_app::files::{EntryKind, FilesError, RemoteEntry, Side};
+use heimdall_app::integrated_edit::{EditorNotice, INTEGRATED_EDIT_LIMIT};
 use heimdall_app::recovered_edit::{self, MAX_COPIES, MAX_TEXT_BYTES, RETENTION};
 use heimdall_app::text_codec::TextEncoding;
 use heimdall_app::{
@@ -1378,4 +1378,54 @@ async fn closing_and_quitting_say_an_unsent_save_of_a_disconnected_tab() {
         app.dialog
     );
     assert!(on_disk(dir.path()).is_empty(), "nothing sealed by a close");
+}
+
+#[tokio::test]
+async fn a_refused_save_is_said_maybe_sent() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let (mut app, tab) = locking(dir.path(), &system, true).await;
+    let session = external(&mut app, tab, dir.path(), (b"old", TEXT.as_bytes()));
+    // Refused, "Send my version" may be sending it: nothing else says so.
+    let modified = std::fs::metadata(&session.local)
+        .and_then(|found| found.modified())
+        .expect("its time");
+    files(
+        &mut app,
+        FilesMessage::EditsChecked {
+            tab,
+            results: vec![(
+                session.local,
+                EditCheck::Refused {
+                    modified,
+                    error: FilesError::FileTooLarge,
+                },
+            )],
+        },
+    );
+    app.update(Message::LockVault);
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::RecoveredExternalMaybeSent("b.conf".to_owned()))
+    );
+    assert_eq!(on_disk(dir.path()).len(), 1);
+}
+
+#[tokio::test]
+async fn a_large_file_is_compared_whole_and_sealed_only_under_the_editor_s_limit() {
+    let size = usize::try_from(INTEGRATED_EDIT_LIMIT).expect("fits") + 1;
+    let sent = vec![b'a'; size];
+    let changed = vec![b'b'; size];
+    for (contents, kept_in_folder) in [(&sent, false), (&changed, true)] {
+        let dir = tempfile::tempdir().expect("dir");
+        let system = SystemCredentials::memory();
+        let (mut app, tab) = locking(dir.path(), &system, true).await;
+        external(&mut app, tab, dir.path(), (&sent, contents));
+        app.update(Message::LockVault);
+        assert!(on_disk(dir.path()).is_empty());
+        assert_eq!(
+            app.notice() == Some(&Notice::RecoveredEditKeptInEditorFolder),
+            kept_in_folder
+        );
+    }
 }

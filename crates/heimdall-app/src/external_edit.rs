@@ -32,7 +32,7 @@
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -379,12 +379,16 @@ pub(crate) fn unsent(session: &EditSession) -> Unsent {
     if modified.is_some() && modified == session.seen && session.refused.is_none() {
         return Unsent::No;
     }
-    if before.len() > INTEGRATED_EDIT_LIMIT {
+    if before.len() > EDIT_SIZE_LIMIT {
         return Unsent::Unkeepable;
     }
-    let Ok(data) = std::fs::read(&session.local) else {
+    // Never more than what a save may be, whatever the file has grown to meanwhile.
+    let mut data = Vec::new();
+    let read = std::fs::File::open(&session.local)
+        .and_then(|file| file.take(EDIT_SIZE_LIMIT + 1).read_to_end(&mut data));
+    if read.is_err() {
         return Unsent::Unkeepable;
-    };
+    }
     // Written while it was read: what was read may be half a save.
     let unchanged = std::fs::metadata(&session.local)
         .is_ok_and(|after| after.len() == before.len() && after.modified().ok() == modified);
@@ -394,7 +398,8 @@ pub(crate) fn unsent(session: &EditSession) -> Unsent {
     if hash(&data) == session.sent {
         return Unsent::No;
     }
-    if looks_binary(&data) {
+    // Compared whole above, but sealed only as large as the editor a copy goes back into.
+    if before.len() > INTEGRATED_EDIT_LIMIT || looks_binary(&data) {
         return Unsent::Unkeepable;
     }
     decode(&data).map_or(Unsent::Unkeepable, Unsent::Text)

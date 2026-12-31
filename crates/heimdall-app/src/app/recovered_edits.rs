@@ -310,23 +310,26 @@ impl App {
     }
 
     /// Seals the saves of external edits not sent, as a lock that disconnects closes their
-    /// tabs: before the vault closes, which holds the key. What to say of each, the ones
-    /// that have no sealed copy last. The editor's own file is left where it is.
-    pub(super) fn seal_unsent_edits(&mut self) -> Vec<Notice> {
+    /// tabs: before the vault closes, which holds the key. What to say of them, in one
+    /// notice. The editor's own file is left where it is.
+    pub(super) fn seal_unsent_edits(&mut self) -> Option<Notice> {
         let open: Vec<_> = self
             .tabs
             .iter()
             .filter_map(|tab| Some((tab, tab.files.as_deref()?)))
             .flat_map(|(tab, files)| {
                 files.edits.iter().map(move |edit| {
-                    // Seen twice by the look running now: it may be on its way.
-                    let sending = files.checking_edits && edit.candidate.is_some();
+                    // Seen twice by the look running now, it may be on its way; refused, it
+                    // may be on its way by "Send my version", which no flag says.
+                    let sending = (files.checking_edits && edit.candidate.is_some())
+                        || edit.refused.is_some();
                     (origin_of(&tab.profile), edit.clone(), sending)
                 })
             })
             .collect();
         let mut kept = Vec::new();
         let mut not_kept = Vec::new();
+        let mut maybe_sent = 0;
         for (origin, edit, sending) in open {
             let decoded = match unsent(&edit) {
                 Unsent::No => continue,
@@ -337,7 +340,10 @@ impl App {
                 Unsent::Text(decoded) => decoded,
             };
             match self.seal_unsent(origin, &edit, decoded) {
-                Ok(()) if sending => kept.push(Notice::RecoveredExternalMaybeSent(edit.name)),
+                Ok(()) if sending => {
+                    maybe_sent += 1;
+                    kept.push(Notice::RecoveredExternalMaybeSent(edit.name));
+                }
                 Ok(()) => kept.push(Notice::RecoveredExternalStored(edit.name)),
                 Err(Unsealed::Full) => not_kept.push(Notice::RecoveredExternalFull(edit.name)),
                 Err(Unsealed::NotKept) => not_kept.push(Notice::RecoveredEditKeptInEditorFolder),
@@ -346,8 +352,14 @@ impl App {
         if !kept.is_empty() {
             self.drafts.scanned = false;
         }
-        kept.extend(not_kept);
-        kept
+        if kept.len() + not_kept.len() > 1 {
+            return Some(Notice::RecoveredExternalSeveral {
+                kept: kept.len(),
+                maybe_sent,
+                not_kept: not_kept.len(),
+            });
+        }
+        kept.pop().or_else(|| not_kept.pop())
     }
 
     /// Seals `decoded`, the unsent save of `edit`, as a copy of its own, which no editor's
