@@ -51,7 +51,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -1884,8 +1884,8 @@ mod tests {
     use suppaftp::{FtpError, Status};
 
     use super::{
-        Owner, ftp_error, machine_line, machine_owner, read_lines, tolerated, unix_owner,
-        utc_unix_seconds, walks,
+        Owner, SetAside, fitted, ftp_error, machine_line, machine_owner, read_lines, set_aside,
+        tolerated, unix_owner, utc_unix_seconds, walks,
     };
     use crate::{ItemKind, LeftOut, Refusal, RemoteError, RemoteItem};
 

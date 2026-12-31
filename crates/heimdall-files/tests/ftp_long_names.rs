@@ -100,5 +100,5 @@ async fn a_stopped_download_of_a_long_name_resumes_only_its_own_file() {
         .download(&remote, &target, &CancellationToken::new(), |_| {})
         .await
         .expect("downloaded");
-    assert!(std::fs::read(&target).expect("there") == payload);
+    assert_eq!(std::fs::read(&target).expect("there"), payload);
 }

@@ -996,7 +996,7 @@ async fn a_listing_holding_a_set_aside_copy_is_noted_with_or_without_its_origina
                 side: Side::Remote,
             },
         );
-        remote_request(&app, tab)
+        remote_request(&mut app, tab)
     };
     files(
         &mut app,
