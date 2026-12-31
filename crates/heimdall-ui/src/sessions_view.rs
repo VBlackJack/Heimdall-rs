@@ -407,6 +407,7 @@ fn diagnostic_line(diagnostic: &Diagnostic) -> Element<'_, Message> {
         Code::IncludeNoMatch => fl!("ui-openssh-diag-include-nomatch", value = value),
         Code::WildcardAliasIgnored => fl!("ui-openssh-diag-wildcard", value = value),
         Code::UnknownDirectiveIgnored => fl!("ui-openssh-diag-unknown", value = value),
+        Code::RemoteCommandNotImported => fl!("ui-openssh-diag-remote-command", value = value),
         Code::InvalidPort => fl!("ui-openssh-diag-port", value = value),
         Code::DuplicateAlias => fl!("ui-openssh-diag-duplicate", value = value),
         Code::ProxyCommandUnsupported => fl!("ui-openssh-diag-proxycommand", value = value),

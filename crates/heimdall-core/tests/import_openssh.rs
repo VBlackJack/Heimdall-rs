@@ -539,3 +539,47 @@ fn a_directive_before_any_host_is_named_as_written() {
         Some("IdentitiesOnly")
     );
 }
+
+#[test]
+fn a_remote_command_is_the_first_step_never_approved() {
+    let parsed = read(
+        "Host a\n    RemoteCommand tmux attach -t x#1 100%% # note\nHost b\n    RemoteCommand none\nHost *\n    RemoteCommand htop\n",
+    );
+    let plan = plan(&parsed.candidates, &HashSet::new(), &[], &mut || {
+        ProfileId::new("id")
+    });
+    let inputs: Vec<Vec<&str>> = plan
+        .profiles
+        .iter()
+        .map(|profile| {
+            profile
+                .post_connect
+                .steps
+                .iter()
+                .map(|step| step.input.as_str())
+                .collect()
+        })
+        .collect();
+    assert_eq!(inputs, [vec!["tmux attach -t x#1 100%"], Vec::new()]);
+    assert!(plan.profiles[0].post_connect.needs_approval());
+    assert!(plan.profiles[0].post_connect.to_run().is_empty());
+}
+
+#[test]
+fn a_remote_command_that_cannot_be_typed_is_said_without_its_text() {
+    let parsed = read(&format!(
+        "Host a\n    RemoteCommand hidden{}\n",
+        "x".repeat(1024)
+    ));
+    assert_eq!(parsed.candidates[0].remote_command, None);
+    assert_eq!(codes(&parsed.diagnostics).len(), 2);
+    let said = parsed
+        .diagnostics
+        .iter()
+        .find(|d| d.code == Code::RemoteCommandNotImported)
+        .expect("said");
+    assert_eq!(
+        (said.line, said.level, said.context.as_deref()),
+        (2, Level::Warning, Some("a"))
+    );
+}

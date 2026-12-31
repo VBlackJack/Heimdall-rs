@@ -1079,3 +1079,24 @@ fn a_gateway_keeps_its_name_when_a_profile_of_that_name_is_renamed() {
 fn nothing_is_said_of_a_gateway_when_nothing_is_written() {
     assert!(left_out_of_the_gateway(true, Conflict::Skip).is_empty());
 }
+
+#[test]
+fn importing_a_session_again_does_not_add_its_startup_command_twice() {
+    let dir = tempfile::tempdir().expect("dir");
+    let servers = [r#"{"id":"a1","displayName":"Web","remoteServer":"web.lab","connectionType":"SSH","sshStartupCommand":"tmux attach"}"#.to_owned()];
+    seed(dir.path(), &servers, |_| {});
+    let mut app = app(dir.path());
+    read(&mut app, &document(&servers));
+    message(
+        &mut app,
+        ProfileImportMessage::ConflictAll(Conflict::Replace),
+    );
+    app.update(Message::ConfirmDialog);
+    assert!(done(&app).dropped.is_empty(), "{:?}", done(&app).dropped);
+    let store = saved(dir.path());
+    let [web] = store.ssh_profiles() else {
+        panic!("one profile: {:?}", store.ssh_profiles());
+    };
+    assert_eq!(web.post_connect.steps.len(), 1);
+    assert!(web.post_connect.needs_approval());
+}

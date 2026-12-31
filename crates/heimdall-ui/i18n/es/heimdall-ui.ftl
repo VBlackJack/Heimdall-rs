@@ -853,6 +853,7 @@ ui-openssh-diag-include-nomatch = Ningún archivo coincide con el Include: { $va
 ui-openssh-diag-file-line = { $file }, línea { $line }: { $said }
 ui-openssh-diag-wildcard = Alias con comodín ignorado: { $value }
 ui-openssh-diag-unknown = Directiva desconocida ignorada: { $value }
+ui-openssh-diag-remote-command = RemoteCommand omitido, no es una sola línea que se pueda escribir: { $value }
 ui-openssh-diag-port = Puerto { $value } no válido; se usará 22 en su lugar
 ui-openssh-diag-duplicate = Alias duplicado dentro del archivo ignorado: { $value }
 ui-openssh-diag-proxycommand = ProxyCommand no es compatible; Heimdall solo admite saltos TCP nativos mediante ProxyJump: { $value }

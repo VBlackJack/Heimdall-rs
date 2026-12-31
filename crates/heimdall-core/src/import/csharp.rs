@@ -297,7 +297,8 @@ pub enum Dropped {
     StrictCrypto,
     /// The legacy compatible SSH cryptographic policy of a session or a gateway.
     LegacyCrypto,
-    /// The command an SSH session ran at startup; its text is never kept, it may be a secret.
+    /// The startup command of a session no post-connect step can carry; its text is never
+    /// said, it may be a secret.
     StartupCommand,
     /// The environment variables an SSH session set (`SetEnv`), this many; neither their names
     /// nor their values are kept, they may be secrets.
@@ -1123,11 +1124,15 @@ fn dropped_settings(server: &LegacyServer, defaults: &LegacyRdpDefaults) -> Vec<
             links => dropped.push(Dropped::CommandLibraryLinks(links)),
         }
         dropped.extend(crypto_loss(server.ssh_crypto_policy.as_ref()));
-        // A command and variables are a shell's: an SFTP session has neither.
+        // Said only when no step carries it.
+        if (shell || kind == SFTP_CONNECTION_TYPE)
+            && server.ssh_startup_command.as_ref().is_some_and(is_written)
+            && carried_startup_command(server).is_none()
+        {
+            dropped.push(Dropped::StartupCommand);
+        }
+        // Variables are a shell's: an SFTP session has none.
         if shell {
-            if server.ssh_startup_command.as_ref().is_some_and(is_written) {
-                dropped.push(Dropped::StartupCommand);
-            }
             let variables = server
                 .ssh_environment_variables
                 .as_ref()
@@ -1750,7 +1755,7 @@ fn convert(server: &LegacyServer, suggested_tunnel_port: u16) -> Result<SshProfi
             .cloned()
             .collect(),
         post_connect: PostConnect {
-            steps: post_connect_of(server),
+            steps: sequence_of(server),
             approved: None,
         },
         forward_agent: server.ssh_agent_forwarding,
@@ -1866,6 +1871,29 @@ fn post_connect_of(server: &LegacyServer) -> Vec<PostConnectStep> {
         .filter(|line| !line.is_empty())
         .map(|line| PostConnectStep::new(line).from_outside())
         .collect()
+}
+
+/// The steps of an imported profile: its startup command first, typed once as the C# sends it
+/// when the shell opens, then its own sequence. Never approved, as the rest of what arrives.
+fn sequence_of(server: &LegacyServer) -> Vec<PostConnectStep> {
+    carried_startup_command(server)
+        .map(|command| PostConnectStep::new(command).from_outside())
+        .into_iter()
+        .chain(post_connect_of(server))
+        .collect()
+}
+
+/// The startup command a profile is imported with: a shell's, in a tab. An SFTP session has
+/// no shell, and `PuTTY` types no step.
+fn carried_startup_command(server: &LegacyServer) -> Option<&str> {
+    if server.connection_type != SSH_CONNECTION_TYPE || is_external(server.ssh_mode.as_deref()) {
+        return None;
+    }
+    server
+        .ssh_startup_command
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        .and_then(super::startup_command)
 }
 
 /// The ports a profile opens through its gateway; a port out of range skips it, as the C#

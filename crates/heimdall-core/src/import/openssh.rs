@@ -18,7 +18,8 @@
 //! it (`OpenSshConfigParser`, `OpenSshConfigImporter`).
 //!
 //! The subset read: `Host` blocks and, in them, `HostName`, `Port`, `User`, `IdentityFile`,
-//! `CertificateFile`, `ProxyJump` and `ProxyCommand`. A `Host` line gives one profile per
+//! `CertificateFile`, `ProxyJump`, `ProxyCommand` and `RemoteCommand`, which becomes the
+//! server's first post-connect step, never approved. A `Host` line gives one profile per
 //! alias; a wildcard or negated pattern gives none, nor does an alias seen before, whose
 //! later block is merged, as OpenSSH reads it (the C# leaves it out).
 //!
@@ -54,7 +55,7 @@ use std::sync::Arc;
 
 use crate::gateway_parents::MAX_GATEWAY_CHAIN_DEPTH;
 use crate::local_forward::{LocalForward, dotnet_ip_address};
-use crate::post_connect::PostConnect;
+use crate::post_connect::{PostConnect, PostConnectStep};
 use crate::profile::{DEFAULT_SSH_PORT, Forwards, ProfileId, SshGateway, SshProfile};
 
 mod hidden;
@@ -133,6 +134,8 @@ pub enum Code {
     WildcardAliasIgnored,
     /// A directive not read.
     UnknownDirectiveIgnored,
+    /// A `RemoteCommand` that is not one line of a length the C# takes: not imported.
+    RemoteCommandNotImported,
     /// A port that is not 1 to 65535: 22 is used.
     InvalidPort,
     /// An alias already given by an earlier `Host` line.
@@ -260,6 +263,8 @@ pub struct Candidate {
     /// Every non-blank `LocalForward` value as written, in order, invalid ones included; the
     /// import keeps the ones that read.
     pub local_forwards: Vec<String>,
+    /// Its `RemoteCommand`, when it can be typed as a post-connect step.
+    pub remote_command: Option<String>,
 }
 
 /// What a file gives.
@@ -612,6 +617,7 @@ impl Reader<'_> {
                     // Read as OpenSSH splits them; a path keeps its backslashes.
                     let value = match keyword.as_str() {
                         "user" | "hostname" | "port" => first_argument(raw).unwrap_or(value),
+                        "remotecommand" => command_line(raw),
                         _ => value,
                     };
                     let at = At {
@@ -751,6 +757,7 @@ fn apply(
         "dynamicforward" | "remoteforward" | "localforward" => {
             apply_forward(section, &keyword, at, diagnostics);
         }
+        "remotecommand" => apply_remote_command(section, &at, diagnostics),
         "port" | "identityfile" | "certificatefile" => {}
         _ => say(
             Level::Info,
@@ -787,6 +794,30 @@ fn apply_proxy(proxy: &mut sections::Proxy, keyword: &str, mut at: At<String>, q
         .is_some_and(|jump| !jump.value.1 && !is_set(&jump.value.0));
     if !closed {
         proxy.command.get_or_insert(at);
+    }
+}
+
+/// The `RemoteCommand` of a section: the first one that can be typed, as the C# keeps it.
+/// `none` takes the slot with nothing to type, as OpenSSH reads it. A refused one is said
+/// without its text.
+fn apply_remote_command(section: &mut Section, at: &At<String>, diagnostics: &mut Notes) {
+    if section.values.remote_command.is_some() || at.value.is_empty() {
+        return;
+    }
+    if at.value.eq_ignore_ascii_case(NO_PROXY) {
+        section.values.remote_command = Some(String::new());
+        return;
+    }
+    // `%%` is the only token the C# reads there.
+    match super::startup_command(&at.value.replace("%%", "%")) {
+        Some(command) => section.values.remote_command = Some(command.to_owned()),
+        None => diagnostics.push(Diagnostic {
+            level: Level::Warning,
+            file: at.file.as_deref().map(str::to_owned),
+            line: at.line,
+            code: Code::RemoteCommandNotImported,
+            context: Some(sections::shown(&section.patterns.join(", "))),
+        }),
     }
 }
 
@@ -1123,6 +1154,7 @@ fn candidates(
                 dynamic_forward: values.dynamic_forward.as_ref().map(|at| at.value.ports),
                 remote_forward,
                 local_forwards: values.local_forwards.clone(),
+                remote_command: values.typed_command(),
             });
         }
     }
@@ -1528,6 +1560,31 @@ fn strip_comment(line: &str) -> &str {
         }
     }
     line
+}
+
+/// The value of a `RemoteCommand`: the rest of its line, where `#` starts a comment only at
+/// the start of a word outside quotes, as the C# reads it.
+fn command_line(raw: &str) -> String {
+    let rest = split_keyword(raw.trim()).map_or("", |(_, rest)| rest);
+    let mut quoted = false;
+    let mut word_starts = true;
+    let mut end = rest.len();
+    for (index, c) in rest.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '#' if !quoted && word_starts => {
+                end = index;
+                break;
+            }
+            _ => {}
+        }
+        word_starts = c.is_whitespace();
+    }
+    let text = rest[..end].trim();
+    text.strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .unwrap_or(text)
+        .to_owned()
 }
 
 /// The keyword of a line and what follows it, untouched; `Keyword value`, `Keyword=value` or
@@ -1975,7 +2032,14 @@ pub fn plan<S: BuildHasher>(
                 remote_bind_port: candidate.remote_forward.map(|(bind, _)| bind),
                 remote_local_port: candidate.remote_forward.map(|(_, local)| local),
             },
-            post_connect: PostConnect::default(),
+            post_connect: PostConnect {
+                steps: candidate
+                    .remote_command
+                    .iter()
+                    .map(|command| PostConnectStep::new(command.as_str()).from_outside())
+                    .collect(),
+                approved: None,
+            },
             forward_agent: false,
             compression: false,
             sftp: false,

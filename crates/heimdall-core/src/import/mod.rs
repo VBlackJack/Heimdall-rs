@@ -29,3 +29,16 @@ pub mod rdcman;
 pub mod rdp_file;
 pub mod rdpmanager;
 pub mod trust;
+
+/// The longest startup command the C# takes, in UTF-16 units as it counts them.
+const MAX_STARTUP_COMMAND_UNITS: usize = 1024;
+
+/// `raw` as the C# `TryNormalizeStartupCommand` takes a startup command: trimmed, one line, no
+/// control character but a tab, and not too long. `None` for one it refuses, or a blank one.
+pub(crate) fn startup_command(raw: &str) -> Option<&str> {
+    let command = raw.trim();
+    let taken = !command.is_empty()
+        && command.encode_utf16().count() <= MAX_STARTUP_COMMAND_UNITS
+        && !command.chars().any(|c| c.is_control() && c != '\t');
+    taken.then_some(command)
+}

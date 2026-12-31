@@ -19,9 +19,11 @@ meant for users is published separately.
 
 ### Fixed
 
+- Import of the C# data and of OpenSSH: a session's startup command (`RemoteCommand`) is
+  imported as its first post-connect step, typed only after the usual approval. It was left out.
 - Import of the C# data: the summary says when a session had a strict or legacy SSH crypto
-  policy, a startup command or `SetEnv` variables, and when a gateway had such a policy. These
-  were left out without a word. The command and the variables are never kept.
+  policy or `SetEnv` variables, or a startup command no step can carry, and when a gateway had
+  such a policy. These were left out without a word. The variables are never kept.
 - Credential provider: the KeePassXC and KPScript commands run when these programs are not on the
   `PATH`: a bare `keepassxc-cli` or `KPScript` is taken from their usual Program Files folder.
 - FTP: deleting a folder no longer stops halfway over entries the listing did not show. Without
