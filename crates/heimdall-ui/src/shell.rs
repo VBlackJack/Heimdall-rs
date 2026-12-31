@@ -3361,6 +3361,7 @@ impl Shell {
                 // over only when this tick locks.
                 let idle = crate::idle::idle_time(self.last_input);
                 if self.app.idle_would_lock(idle) {
+                    self.write_notes_before_lock();
                     self.hand_over_editor_texts();
                 }
                 self.app.update(AppMessage::Idle(idle))
@@ -4051,9 +4052,19 @@ impl Shell {
             self.tools.report_unsaved(&mut self.app);
         }
         if matches!(message, AppMessage::LockVault) {
+            self.write_notes_before_lock();
             self.hand_over_editor_texts();
         }
         self.app.update(message)
+    }
+
+    /// Before a lock that closes the tabs: the tool tabs' notes written, and the core told
+    /// what is still unsaved, which it keeps open.
+    fn write_notes_before_lock(&mut self) {
+        if self.app.settings().disconnect_on_lock {
+            self.tools.save_before_closing();
+            self.tools.report_unsaved(&mut self.app);
+        }
     }
 
     /// Hands the core the text of every integrated editor not saved: a lock seals it before

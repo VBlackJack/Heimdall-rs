@@ -65,6 +65,9 @@ meant for users is published separately.
 
 ### Fixed
 
+- A lock that disconnects the sessions no longer closes a tool tab with unsaved text: the notes
+  are written first, and a tool whose text is still unsaved stays open behind the lock screen.
+
 - A file picker left open while the workspace locks no longer acts on its answer: nothing is
   uploaded, downloaded or saved from a remote desktop behind the lock, and neither are files
   read from the clipboard.

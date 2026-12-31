@@ -1489,7 +1489,7 @@ impl App {
     /// Closes the vault: its saved passwords leave memory, and nothing is answered from it.
     /// Locks the workspace, as Ctrl+L does in the C# Heimdall: the vault closes, and the
     /// master password is asked for before anything else; every session closes too when the
-    /// settings ask. Without an open vault, nothing happens.
+    /// settings ask, a tool with unsaved text excepted. Without an open vault, nothing happens.
     pub(super) fn lock_vault(&mut self) {
         if self.vault_status() != VaultStatus::Open {
             self.release_held_texts();

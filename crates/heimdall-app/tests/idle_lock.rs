@@ -23,10 +23,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use heimdall_app::split::{Axis, Placement, SplitMessage};
+use heimdall_app::tools::{ToolContext, ToolId};
 use heimdall_app::{
     App, AppConfig, AttemptId, ConnectionEvent, Dialog, Effect, ExportOutcome, FloatMessage,
     HostKeysMessage, Message, Phase, SessionsMessage, SettingsMessage, SystemCredentials, TabId,
-    TrustedKeysMessage, UiError, VaultMode, VaultProblem, VaultStatus, open_vault,
+    ToolsMessage, TrustedKeysMessage, UiError, VaultMode, VaultProblem, VaultStatus, open_vault,
 };
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
@@ -674,4 +675,30 @@ async fn a_program_writes_nothing_on_the_clipboard_while_locked() {
     app.update(Message::LockVault);
     assert!(app.is_locked());
     assert!(!writes(store(&mut app)));
+}
+
+#[tokio::test]
+async fn a_lock_that_disconnects_leaves_a_tool_with_unsaved_text_open() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    set(&mut app, SettingsMessage::DisconnectOnLock(true));
+    let (shell, _) = live(&mut app, "a");
+    let open_tool = |app: &mut App| {
+        app.update(Message::Tools(ToolsMessage::Open {
+            tool: ToolId::Uuid,
+            title: "UUID".to_owned(),
+            context: ToolContext::default(),
+        }));
+        app.active.expect("the tool's tab")
+    };
+    let saved = open_tool(&mut app);
+    let unsaved = open_tool(&mut app);
+    assert_ne!(saved, unsaved);
+    app.set_tool_unsaved(unsaved, Some("document".to_owned()));
+
+    app.update(Message::LockVault);
+    assert!(app.is_locked());
+    assert!(app.tab(shell).is_none());
+    assert!(app.tab(saved).is_none(), "nothing to lose: closed");
+    assert!(app.tab(unsaved).is_some(), "its text would be lost");
 }
