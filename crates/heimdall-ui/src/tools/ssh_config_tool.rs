@@ -99,13 +99,18 @@ pub struct SshConfigPane {
     proxy_jump: String,
     alive_interval: String,
     forward_agent: bool,
+    /// What the boxes held when the tool opened.
+    opened: [String; TEXT_FIELDS],
     output: Option<Content>,
 }
+
+/// The text boxes of the form.
+const TEXT_FIELDS: usize = 7;
 
 impl Default for SshConfigPane {
     /// A new tab's form, as the C# `Initialize`: port 22, a keep-alive of 60.
     fn default() -> Self {
-        Self {
+        let mut pane = Self {
             alias: String::new(),
             host_name: String::new(),
             user: String::new(),
@@ -114,12 +119,38 @@ impl Default for SshConfigPane {
             proxy_jump: String::new(),
             alive_interval: ssh_config::DEFAULT_ALIVE_INTERVAL_INPUT.to_string(),
             forward_agent: false,
+            opened: std::array::from_fn(|_| String::new()),
             output: None,
-        }
+        };
+        pane.take_as_opened();
+        pane
     }
 }
 
 impl SshConfigPane {
+    /// The text boxes, in the form's order.
+    fn boxes(&self) -> [&String; TEXT_FIELDS] {
+        [
+            &self.alias,
+            &self.host_name,
+            &self.user,
+            &self.port,
+            &self.identity_file,
+            &self.proxy_jump,
+            &self.alive_interval,
+        ]
+    }
+
+    /// What it holds now is what it opened on, not something typed.
+    pub(super) fn take_as_opened(&mut self) {
+        self.opened = self.boxes().map(Clone::clone);
+    }
+
+    /// Whether something typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        self.forward_agent || self.boxes().into_iter().ne(&self.opened)
+    }
+
     /// Applies `message`; what the copy button copies, when it is pressed.
     pub fn update(&mut self, message: SshConfigMessage) -> Option<(CopySlot, String)> {
         match message {

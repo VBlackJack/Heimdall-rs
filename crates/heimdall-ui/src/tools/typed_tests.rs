@@ -22,7 +22,8 @@ use std::sync::Arc;
 
 use heimdall_app::tools::{ToolContext, ToolId};
 use heimdall_app::{
-    App, AppConfig, Effect, Message as AppMessage, SettingsMessage, ToolsMessage, open_vault,
+    App, AppConfig, Dialog, Effect, Message as AppMessage, SettingsMessage, ToolsMessage,
+    open_vault,
 };
 use heimdall_core::tool_packs::{PackPolicy, ToolPack};
 use heimdall_core::tools::hosts_editor::{HostsDocument, LoadedHosts};
@@ -31,7 +32,7 @@ use heimdall_term::GridSize;
 use iced::widget::text_editor::{Action, Edit};
 
 use super::*;
-use crate::file_dialog::{Pick, SaveGate};
+use crate::file_dialog::{FileDialog, Pick, SaveGate};
 
 const MASTER: &str = "correct horse battery staple";
 
@@ -285,6 +286,109 @@ async fn the_hmac_key_keeps_nothing_open_and_is_wiped() {
         panic!("the message keeps the tab");
     };
     assert!(!pane.holds_key());
+    assert!(!pane.shows_code(), "computed with the key");
+}
+
+#[tokio::test]
+async fn the_command_library_wipes_the_values_typed_behind_the_lock() {
+    use command_library_tool::{CommandLibraryMessage, Field};
+    let messages = vec![
+        ToolMessage::CmdLib(CommandLibraryMessage::Param(
+            "any".to_owned(),
+            "password".to_owned(),
+            "secret".to_owned(),
+        )),
+        ToolMessage::CmdLib(CommandLibraryMessage::New),
+        ToolMessage::CmdLib(CommandLibraryMessage::Field(
+            Field::Title,
+            "Ping".to_owned(),
+        )),
+    ];
+    let (panes, kept) = locked_after(ToolId::CmdLib, messages).await;
+    let Some(Pane::CmdLib(pane)) = kept.and_then(|tab| panes.panes.get(&tab)).map(|s| &s.pane)
+    else {
+        panic!("the command being written keeps the tab");
+    };
+    assert!(!pane.holds_values());
+}
+
+#[tokio::test]
+async fn the_regex_tester_keeps_a_pattern_alone() {
+    let typed = ToolMessage::Regex(regex_tool::RegexMessage::Pattern("a+".to_owned()));
+    kept_only_once_typed(ToolId::RegexTester, vec![typed]).await;
+}
+
+#[tokio::test]
+async fn the_ssh_config_generator_keeps_its_fields() {
+    let typed =
+        ToolMessage::SshConfig(SshConfigMessage::Edited(SshField::User, "admin".to_owned()));
+    kept_only_once_typed(ToolId::SshConfig, vec![typed]).await;
+}
+
+#[tokio::test]
+async fn the_crontab_builder_keeps_an_expression_typed_by_hand() {
+    let typed = ToolMessage::Crontab(crontab_tool::CrontabMessage::ManualEdited("99".to_owned()));
+    kept_only_once_typed(ToolId::Crontab, vec![typed]).await;
+}
+
+#[tokio::test]
+async fn the_authorized_keys_manager_keeps_options_typed() {
+    use authorized_keys_tool::AuthorizedKeysMessage;
+    let typed =
+        ToolMessage::AuthorizedKeys(AuthorizedKeysMessage::OptionsEdited("no-pty".to_owned()));
+    kept_only_once_typed(ToolId::AuthorizedKeys, vec![typed]).await;
+}
+
+#[tokio::test]
+async fn a_session_s_host_a_tool_opens_on_is_not_typed() {
+    for tool in [ToolId::FwTest, ToolId::DnsBatch, ToolId::SshConfig] {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut app = app(dir.path()).await;
+        app.update(AppMessage::Tools(ToolsMessage::Open {
+            tool,
+            title: "a tool".to_owned(),
+            context: ToolContext::on_host("db.lab"),
+        }));
+        let tab = app.active.expect("the tool's tab");
+        let mut panes = ToolPanes::default();
+        panes.sync(&app);
+        panes.report_unsaved(&mut app);
+        app.update(AppMessage::LockVault);
+        assert!(app.tab(tab).is_none(), "{tool:?}");
+    }
+}
+
+#[tokio::test]
+async fn quitting_behind_the_lock_counts_what_was_typed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path()).await;
+    app.update(AppMessage::Tools(ToolsMessage::Open {
+        tool: ToolId::Hash,
+        title: "a tool".to_owned(),
+        context: ToolContext::default(),
+    }));
+    let tab = app.active.expect("the tool's tab");
+    app.set_tool_typed(tab, true);
+    app.update(AppMessage::LockVault);
+    let effects = app.update(AppMessage::WindowCloseRequested);
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(
+        matches!(app.dialog, Some(Dialog::ConfirmExit { unsaved: 1, .. })),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[tokio::test]
+async fn the_save_dialog_answers_through_the_gate() {
+    // No dialog of the system opens in a test: `save_file` is given a place.
+    let gate = crate::file_dialog::save_gate();
+    gate.set_locked(true);
+    assert_eq!(FileDialog::new().save_file().await, Ok(None));
+    assert!(gate.take_dropped());
+    gate.set_locked(false);
+    assert!(matches!(FileDialog::new().save_file().await, Ok(Some(_))));
+    assert!(!gate.take_dropped());
 }
 
 #[test]

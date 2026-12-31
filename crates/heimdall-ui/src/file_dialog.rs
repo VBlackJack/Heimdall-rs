@@ -80,7 +80,15 @@ impl SaveGate {
 #[must_use]
 pub fn save_gate() -> Arc<SaveGate> {
     static GATE: LazyLock<Arc<SaveGate>> = LazyLock::new(Arc::default);
-    Arc::clone(&GATE)
+    thread_local! {
+        static OF_A_TEST: Arc<SaveGate> = Arc::default();
+    }
+    // Each test has its own, so that one locking does not drop another's answer.
+    if cfg!(test) {
+        OF_A_TEST.with(Arc::clone)
+    } else {
+        Arc::clone(&GATE)
+    }
 }
 
 /// Why no dialog was shown, or why its answer cannot be used. Only the Linux portal fails
@@ -290,6 +298,10 @@ impl FileDialog {
 
     /// The save dialog's own answer.
     fn save_answer(self) -> Pick<PathBuf> {
+        // No test opens a dialog of the system: one that asks is given this place.
+        if cfg!(test) {
+            return Box::pin(async { Ok(Some(PathBuf::from("picked-in-a-test"))) });
+        }
         #[cfg(not(target_os = "linux"))]
         {
             let pick = self.inner.save_file();

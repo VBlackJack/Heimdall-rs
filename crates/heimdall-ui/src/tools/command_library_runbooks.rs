@@ -500,6 +500,11 @@ impl Editor {
 }
 
 impl RunbooksPane {
+    /// The run in progress left, with the values typed for it.
+    pub(super) fn forget_run(&mut self) {
+        self.run = None;
+    }
+
     /// Whether a runbook being written would be lost with its tab.
     pub(super) fn typed(&self) -> bool {
         self.editor.as_ref().is_some_and(Editor::typed)

@@ -1126,6 +1126,9 @@ impl ToolPane {
     fn typed(&self) -> bool {
         match &self.pane {
             Pane::Hosts(pane) => pane.typed(),
+            Pane::SshConfig(pane) => pane.typed(),
+            Pane::Crontab(pane) => pane.typed(),
+            Pane::AuthorizedKeys(pane) => pane.typed(),
             Pane::CmdLib(pane) => pane.holds_typed(),
             Pane::DnsBatch(pane) => pane.typed(),
             Pane::FwTest(pane) => pane.typed(),
@@ -1141,6 +1144,16 @@ impl ToolPane {
             Pane::Url(pane) => pane.typed(),
             Pane::CronJob(pane) => pane.typed(),
             _ => false,
+        }
+    }
+
+    /// What the tool was opened on, a session's host, is not something typed.
+    fn take_as_opened(&mut self) {
+        match &mut self.pane {
+            Pane::FwTest(pane) => pane.take_as_opened(),
+            Pane::DnsBatch(pane) => pane.take_as_opened(),
+            Pane::SshConfig(pane) => pane.take_as_opened(),
+            _ => {}
         }
     }
 
@@ -1335,6 +1348,9 @@ impl ToolPanes {
                 let task = self.update(tab.id, message, None, app);
                 self.prefilled.push(task);
             }
+            if let Some(state) = self.panes.get_mut(&tab.id) {
+                state.take_as_opened();
+            }
             // A server audited from a session behind a gateway is reached as the session
             // is, unless another route is picked.
             if tool == ToolId::SshServerAudit
@@ -1384,6 +1400,7 @@ impl ToolPanes {
             for state in self.panes.values_mut() {
                 match &mut state.pane {
                     Pane::Hmac(pane) => pane.forget_key(),
+                    Pane::CmdLib(pane) => pane.forget_values(),
                     Pane::DnsBatch(pane) => pane.gate(),
                     Pane::FwTest(pane) => pane.gate(),
                     _ => {}

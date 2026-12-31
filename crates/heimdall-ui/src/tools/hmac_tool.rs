@@ -156,10 +156,18 @@ impl HmacPane {
         !self.key.is_empty()
     }
 
+    /// Whether a code is shown.
+    #[cfg(test)]
+    pub(super) fn shows_code(&self) -> bool {
+        self.code.is_some() || !super::box_text(&self.output).is_empty()
+    }
+
     /// The key wiped: its tab stays open behind a lock that disconnects.
     pub(super) fn forget_key(&mut self) {
         self.key = Zeroizing::new(String::new());
         self.key_shown = false;
+        // The code shown was computed with it.
+        self.compute();
     }
 
     /// What its first box holds, for the tests of what a tool opens on.

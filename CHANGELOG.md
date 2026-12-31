@@ -80,9 +80,12 @@ meant for users is published separately.
 
 ### Fixed
 
-- A lock that disconnects no longer loses what was typed in a tool: the Hosts File Editor, the
-  Command Library drafts and the tools with a text box keep their tab open behind the lock. A
-  typed key is still wiped.
+- A lock that disconnects keeps open the tool tabs holding typed text in: the Hosts File Editor,
+  the Command Library (a command or runbook being written), DNS Batch, Firewall Tester, the SSH
+  Server Audit list, the Network Calculator, Diff, JSON, Regex, Text Case, Base64, Hash, the HMAC
+  message, URL, Cron Job, Crontab, SSH Config and the Authorized Keys options. Text pasted in these
+  tools stays in memory, hidden, while locked. A typed HMAC key, parameter values and a run's
+  values are still wiped. Quitting while locked asks first.
 - A save window left open behind a lock no longer writes its file; it is said after the unlock.
 - A save made in an external editor and not yet sent to the server is kept, encrypted, in the
   recovered edits when a lock that disconnects closes its tab, and offered after the unlock.

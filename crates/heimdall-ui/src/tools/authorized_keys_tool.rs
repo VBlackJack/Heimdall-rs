@@ -339,6 +339,11 @@ pub struct AuthorizedKeysPane {
 }
 
 impl AuthorizedKeysPane {
+    /// Whether options typed for a key would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        !self.options_input.trim().is_empty()
+    }
+
     /// The agents whose keys can be picked: a listing of others is dropped.
     pub(super) fn set_agent_source(&mut self, source: AgentSource) {
         if self.agent_source.as_ref() != Some(&source) {

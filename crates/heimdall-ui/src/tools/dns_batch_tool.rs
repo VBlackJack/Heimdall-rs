@@ -68,6 +68,8 @@ pub enum DnsBatchMessage {
 #[derive(Debug)]
 pub struct DnsBatchPane {
     editor: text_editor::Content,
+    /// What the box held when the tool opened.
+    opened: String,
     running: bool,
     /// The number of the latest batch; the rows of any other are ignored.
     run: u64,
@@ -87,6 +89,7 @@ impl Default for DnsBatchPane {
     fn default() -> Self {
         Self {
             editor: text_editor::Content::with_text(DEFAULT_HOSTS),
+            opened: DEFAULT_HOSTS.to_owned(),
             running: false,
             run: 0,
             stop: None,
@@ -142,7 +145,12 @@ fn batch_run(tab: TabId, run: u64, hostnames: Vec<String>) -> (Task<Message>, Ha
 impl DnsBatchPane {
     /// Whether hostnames typed in it would be lost with its tab.
     pub(super) fn typed(&self) -> bool {
-        super::has_text(&self.editor) && super::box_text(&self.editor) != DEFAULT_HOSTS
+        super::has_text(&self.editor) && super::box_text(&self.editor) != self.opened
+    }
+
+    /// What it holds now is what it opened on, not something typed.
+    pub(super) fn take_as_opened(&mut self) {
+        self.opened = super::box_text(&self.editor);
     }
 
     /// Behind a lock that disconnects: a batch under way stops.

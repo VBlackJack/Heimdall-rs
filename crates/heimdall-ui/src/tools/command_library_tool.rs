@@ -619,6 +619,20 @@ pub struct CommandLibraryPane {
 }
 
 impl CommandLibraryPane {
+    /// Whether values are typed for a parameter.
+    #[cfg(test)]
+    pub(super) fn holds_values(&self) -> bool {
+        !self.values.is_empty() || !self.user_values.is_empty()
+    }
+
+    /// The values typed for parameters and for a run wiped, as they may be passwords: the
+    /// tab stays open behind a lock that disconnects.
+    pub(super) fn forget_values(&mut self) {
+        self.values.clear();
+        self.user_values.clear();
+        self.runbooks.forget_run();
+    }
+
     /// Whether a command or a runbook being written would be lost with its tab.
     pub(super) fn holds_typed(&self) -> bool {
         self.editor.as_ref().is_some_and(Editor::is_changed) || self.runbooks.typed()

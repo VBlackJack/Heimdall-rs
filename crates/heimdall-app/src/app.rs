@@ -5995,7 +5995,15 @@ impl App {
     fn close_window(&mut self) -> Vec<Effect> {
         let live = self.live_tabs();
         let all: Vec<TabId> = self.tabs.iter().map(|tab| tab.id).collect();
-        let unsaved = self.unsaved_tabs(&all) + self.disconnected_with_unsent_save();
+        let mut unsaved = self.unsaved_tabs(&all) + self.disconnected_with_unsent_save();
+        // Behind the lock screen, what was typed in a tool cannot be seen: it is counted.
+        if self.is_locked() {
+            unsaved += self
+                .tabs
+                .iter()
+                .filter(|tab| tab.tool_typed && !tab.holds_unsaved_text())
+                .count();
+        }
         if live > 0 || unsaved > 0 {
             self.dialog = Some(Dialog::ConfirmExit { live, unsaved });
             return Vec::new();
