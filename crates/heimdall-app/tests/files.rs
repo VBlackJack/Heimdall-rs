@@ -26,6 +26,7 @@ use heimdall_app::{
     App, AppConfig, AttemptId, ConnectionEvent, Dialog, Effect, FilesMessage, Message, Phase,
     Purpose, TabId,
 };
+use heimdall_core::files_state::{FILES_STATE_FILE_NAME, FilesState};
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
 use heimdall_files::LeftOut;
@@ -1600,5 +1601,100 @@ fn awaited_listing(
             | Effect::ListLocal { request, .. },
         ] => *request,
         other => panic!("no listing asked for: {other:?}"),
+    }
+}
+
+/// The folders bookmarked in `tab`, as shown.
+fn bookmarked(app: &App, tab: TabId) -> Vec<String> {
+    app.tab(tab)
+        .expect("tab")
+        .files
+        .as_ref()
+        .expect("files")
+        .bookmarks
+        .iter()
+        .map(RemotePath::display)
+        .collect()
+}
+
+fn bookmark_folder(app: &mut App, tab: TabId, path: &str) {
+    listed_remote(app, tab, path, Vec::new());
+    files(app, FilesMessage::Bookmark { tab });
+}
+
+fn stored_bookmarks(dir: &Path, server: &str) -> Vec<String> {
+    FilesState::open(dir.join(FILES_STATE_FILE_NAME))
+        .bookmarks(server)
+        .to_vec()
+}
+
+const SERVER_A: &str = "sftp://admin@a.lab:22 via ";
+
+#[tokio::test]
+async fn two_tabs_on_one_server_share_their_bookmarks() {
+    let dir = tempfile::tempdir().expect("dir");
+    FilesState::open(dir.path().join(FILES_STATE_FILE_NAME))
+        .add_bookmark("sftp://other", "/opt")
+        .expect("saved");
+    let mut app = app(dir.path());
+    let (first, _) = opened(&mut app).await;
+    let (second, _) = opened(&mut app).await;
+    assert_ne!(first, second);
+
+    bookmark_folder(&mut app, first, "/var/log");
+    bookmark_folder(&mut app, second, "/etc");
+    for tab in [first, second] {
+        assert_eq!(bookmarked(&app, tab), ["/var/log", "/etc"]);
+    }
+    assert_eq!(stored_bookmarks(dir.path(), SERVER_A), ["/var/log", "/etc"]);
+
+    files(
+        &mut app,
+        FilesMessage::RemoveBookmark {
+            tab: first,
+            index: 0,
+        },
+    );
+    assert_eq!(bookmarked(&app, second), ["/etc"]);
+    bookmark_folder(&mut app, second, "/srv");
+    for tab in [first, second] {
+        assert_eq!(bookmarked(&app, tab), ["/etc", "/srv"], "not back");
+    }
+    assert_eq!(stored_bookmarks(dir.path(), SERVER_A), ["/etc", "/srv"]);
+    assert_eq!(stored_bookmarks(dir.path(), "sftp://other"), ["/opt"]);
+}
+
+#[tokio::test]
+async fn a_bookmark_change_that_cannot_be_saved_changes_no_tab_and_says_so() {
+    use heimdall_app::Notice;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let (first, _) = opened(&mut app).await;
+    let (second, _) = opened(&mut app).await;
+    bookmark_folder(&mut app, first, "/var/log");
+    let state = dir.path().join(FILES_STATE_FILE_NAME);
+    std::fs::remove_file(&state).expect("removed");
+    // A folder of that name: the file can no longer be written.
+    std::fs::create_dir(&state).expect("folder");
+
+    bookmark_folder(&mut app, second, "/etc");
+    assert_eq!(app.notice(), Some(&Notice::BookmarkNotSaved));
+    for tab in [first, second] {
+        assert_eq!(bookmarked(&app, tab), ["/var/log"], "add");
+    }
+
+    listed_remote(&mut app, first, "/srv", Vec::new());
+    files(&mut app, FilesMessage::Bookmark { tab: first });
+    files(
+        &mut app,
+        FilesMessage::RemoveBookmark {
+            tab: first,
+            index: 0,
+        },
+    );
+    assert_eq!(app.notice(), Some(&Notice::BookmarkNotSaved));
+    for tab in [first, second] {
+        assert_eq!(bookmarked(&app, tab), ["/var/log"], "remove");
     }
 }

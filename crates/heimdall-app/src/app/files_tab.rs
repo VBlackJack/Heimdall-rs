@@ -1042,23 +1042,30 @@ impl App {
     /// Effects that list both panes, once the session is open; the server's bookmarks
     /// kept from before brought back.
     pub(super) fn files_ready(&mut self, tab: TabId) -> Vec<Effect> {
-        let kept: Vec<RemotePath> = self
-            .files_endpoint(tab)
-            .map(|server| {
-                self.files_state
-                    .bookmarks(&server)
-                    .iter()
-                    .map(|path| RemotePath::from(path.as_str()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let kept: Option<Vec<RemotePath>> = self.files_endpoint(tab).map(|server| {
+            self.files_state
+                .bookmarks(&server)
+                .iter()
+                .map(|path| RemotePath::from(path.as_str()))
+                .collect()
+        });
         let Some(files) = self.files_mut(tab) else {
             return Vec::new();
         };
-        for path in kept {
-            if !files.bookmarks.contains(&path) {
-                files.bookmarks.push(path);
+        // The stored list, once each, then this tab's folders whose name is not text, which
+        // are not stored.
+        if let Some(kept) = kept {
+            let unsaved = files
+                .bookmarks
+                .drain(..)
+                .filter(|path| std::str::from_utf8(path.as_bytes()).is_err());
+            let mut bookmarks: Vec<RemotePath> = Vec::new();
+            for path in kept.into_iter().chain(unsaved) {
+                if !bookmarks.contains(&path) {
+                    bookmarks.push(path);
+                }
             }
+            files.bookmarks = bookmarks;
         }
         let mut effects = Vec::new();
         // A listing on its way went over the session gone: its answer, if one comes, holds
@@ -1529,8 +1536,27 @@ impl App {
             return;
         }
         let shown = crate::text::server_text(&path.display());
-        files.bookmarks.push(path);
-        self.save_bookmarks(tab);
+        match self.kept_bookmark(tab, &path) {
+            Some((server, text)) => {
+                if let Err(error) = self.files_state.add_bookmark(&server, &text) {
+                    log::warn!("the bookmark was not saved: {error}");
+                    self.tell(super::Notice::BookmarkNotSaved);
+                    return;
+                }
+                for other in self.tabs_on(&server) {
+                    if let Some(files) = self.files_mut(other)
+                        && !files.bookmarks.contains(&path)
+                    {
+                        files.bookmarks.push(path.clone());
+                    }
+                }
+            }
+            None => {
+                if let Some(files) = self.files_mut(tab) {
+                    files.bookmarks.push(path);
+                }
+            }
+        }
         self.tell(super::Notice::Bookmarked(shown));
     }
 
@@ -1539,33 +1565,48 @@ impl App {
         let Some(files) = self.files_mut(tab) else {
             return;
         };
-        if index >= files.bookmarks.len() {
+        let Some(path) = files.bookmarks.get(index).cloned() else {
             return;
+        };
+        match self.kept_bookmark(tab, &path) {
+            Some((server, text)) => {
+                if let Err(error) = self.files_state.remove_bookmark(&server, &text) {
+                    log::warn!("the bookmark removal was not saved: {error}");
+                    self.tell(super::Notice::BookmarkNotSaved);
+                    return;
+                }
+                for other in self.tabs_on(&server) {
+                    if let Some(files) = self.files_mut(other) {
+                        files.bookmarks.retain(|kept| *kept != path);
+                    }
+                }
+            }
+            None => {
+                if let Some(files) = self.files_mut(tab) {
+                    files.bookmarks.remove(index);
+                }
+            }
         }
-        let path = files.bookmarks.remove(index);
-        self.save_bookmarks(tab);
         self.tell(super::Notice::BookmarkRemoved(crate::text::server_text(
             &path.display(),
         )));
     }
 
-    /// Keeps the bookmarks of `tab`'s server for the next run, as the C# keeps them by
-    /// server: shared by every tab on it. A folder whose name is not text stays for the run.
-    fn save_bookmarks(&mut self, tab: TabId) {
-        let Some(server) = self.files_endpoint(tab) else {
-            return;
-        };
-        let Some(files) = self.tab(tab).and_then(|found| found.files.as_deref()) else {
-            return;
-        };
-        let kept: Vec<String> = files
-            .bookmarks
+    /// The server and the text under which `path`, bookmarked in `tab`, is kept for the next
+    /// run, as the C# keeps them by server: shared by every tab on it. `None` for a folder
+    /// whose name is not text, which stays for the run in its own tab.
+    fn kept_bookmark(&self, tab: TabId, path: &RemotePath) -> Option<(String, String)> {
+        let text = std::str::from_utf8(path.as_bytes()).ok()?.to_owned();
+        Some((self.files_endpoint(tab)?, text))
+    }
+
+    /// The Files tabs on `server`.
+    fn tabs_on(&self, server: &str) -> Vec<TabId> {
+        self.tabs
             .iter()
-            .filter_map(|path| std::str::from_utf8(path.as_bytes()).ok().map(str::to_owned))
-            .collect();
-        if let Err(error) = self.files_state.set_bookmarks(&server, kept) {
-            log::warn!("the bookmarks were not saved: {error}");
-        }
+            .map(|tab| tab.id)
+            .filter(|tab| self.files_endpoint(*tab).as_deref() == Some(server))
+            .collect()
     }
 
     /// The folder of this computer a Files tab opens on: where the last download went, as

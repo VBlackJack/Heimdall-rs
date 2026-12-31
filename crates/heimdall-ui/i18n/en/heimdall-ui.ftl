@@ -2017,6 +2017,7 @@ ui-dialog-delete-many-body = Delete { $count } items? Folders are deleted with e
 ui-files-bookmark-button = Bookmark this path
 ui-files-bookmarks-empty = No bookmarks saved
 ui-files-bookmark-added = Bookmark added: { $path }
+ui-files-bookmark-not-saved = The bookmarks file could not be written, so the bookmark change was not saved.
 
 ## Narrowing a Files pane down, as the C# tab.
 ui-files-filter-placeholder = Filter files...

@@ -1854,6 +1854,7 @@ ui-dialog-delete-many-body = Supprimer { $count } éléments ? Les dossiers sont
 ui-files-bookmark-button = Ajouter aux signets
 ui-files-bookmarks-empty = Aucun signet enregistré
 ui-files-bookmark-added = Signet ajouté : { $path }
+ui-files-bookmark-not-saved = Le fichier des signets n'a pas pu être écrit : la modification du signet n'a pas été enregistrée.
 
 ui-files-filter-placeholder = Filtrer les fichiers...
 ui-files-hidden-toggle = .*

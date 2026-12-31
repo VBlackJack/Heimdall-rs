@@ -11,6 +11,12 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Fixed
+
+- Files tabs on one server share their bookmarks: a bookmark added or removed in one tab shows
+  in the others, and a tab no longer writes its own list over theirs. When the bookmarks file
+  cannot be written, nothing changes and the status bar says so.
+
 ## [2026.123001] - 2026-12-30
 
 Unsigned pre-release, for testing only.

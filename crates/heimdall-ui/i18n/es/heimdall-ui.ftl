@@ -1848,6 +1848,7 @@ ui-dialog-delete-many-body = ¿Eliminar { $count } elementos? Las carpetas se el
 ui-files-bookmark-button = Marcar esta ruta
 ui-files-bookmarks-empty = No hay marcadores guardados
 ui-files-bookmark-added = Marcador añadido: { $path }
+ui-files-bookmark-not-saved = No se pudo escribir el archivo de marcadores, así que el cambio del marcador no se guardó.
 
 ui-files-filter-placeholder = Filtrar archivos...
 ui-files-hidden-toggle = .*
