@@ -37,6 +37,7 @@ use super::{App, Dialog, Effect, Notice};
 use crate::error::UiError;
 use crate::event::{Answer, ConnectionEvent, QuestionKind};
 use crate::ids::QuestionId;
+use crate::session_forward::ForwardMode;
 use crate::tunnel::{
     ConnectionCount, RECONNECT_MAX_ATTEMPTS, Reconnect, ReconnectStop, Tunnel, TunnelBadge,
     TunnelEvent, TunnelField, TunnelForm, TunnelId, TunnelSpec, reconnect_delay,
@@ -58,6 +59,8 @@ pub enum TunnelMessage {
     },
     /// A gateway was chosen in the dialog.
     Gateway(ProfileId),
+    /// A kind of tunnel was chosen in the dialog.
+    Mode(ForwardMode),
     /// The dialog's "Reconnect automatically" box was set.
     AutoReconnect(bool),
     /// The wait before reconnect attempt `attempt` of tunnel `id` is over.
@@ -255,6 +258,12 @@ impl App {
                 }
                 Vec::new()
             }
+            TunnelMessage::Mode(mode) => {
+                if let Some(Dialog::NewTunnel(form)) = &mut self.dialog {
+                    form.mode = mode;
+                }
+                Vec::new()
+            }
             TunnelMessage::AutoReconnect(on) => {
                 if let Some(Dialog::NewTunnel(form)) = &mut self.dialog {
                     form.auto_reconnect = on;
@@ -378,21 +387,47 @@ impl App {
         let Some(Dialog::NewTunnel(form)) = &self.dialog else {
             return None;
         };
-        form.spec(&self.tunnel_ports()).err()
+        self.checked_spec(form).err()
+    }
+
+    /// The tunnel `form` asks for, checked against the ports the tunnels hold.
+    fn checked_spec(&self, form: &TunnelForm) -> Result<TunnelSpec, crate::tunnel::TunnelProblem> {
+        let remote_taken: Vec<u16> = self
+            .held_tunnel_specs()
+            .filter(|spec| {
+                spec.mode() == ForwardMode::Remote && Some(&spec.gateway) == form.gateway.as_ref()
+            })
+            .map(|spec| spec.remote_port)
+            .collect();
+        form.spec_among(&self.tunnel_ports(), &remote_taken)
+    }
+
+    /// The tunnels being opened, open, or waiting to open again.
+    fn held_tunnel_specs(&self) -> impl Iterator<Item = &TunnelSpec> {
+        let waiting = self
+            .tunnels
+            .iter()
+            .filter(|tunnel| tunnel.reconnect.is_some())
+            .map(|tunnel| &tunnel.spec);
+        self.tunnel_runs.iter().map(|run| &run.spec).chain(waiting)
     }
 
     /// The local ports of the tunnels open or being opened: a new one may take none of them.
-    /// A web console's tunnel, on a port the system picks, holds the one it listens on.
+    /// A web console's tunnel, on a port the system picks, holds the one it listens on. A
+    /// `-R` tunnel listens on the gateway alone: it holds none here.
     #[must_use]
     pub fn tunnel_ports(&self) -> Vec<u16> {
         // A tunnel waiting to open again keeps its port: a new one may not take it meanwhile.
         let waiting = self
             .tunnels
             .iter()
-            .filter(|tunnel| tunnel.reconnect.is_some())
+            .filter(|tunnel| {
+                tunnel.reconnect.is_some() && tunnel.spec.mode() != ForwardMode::Remote
+            })
             .map(|tunnel| tunnel.local.port());
         self.tunnel_runs
             .iter()
+            .filter(|run| run.spec.mode() != ForwardMode::Remote)
             .map(|run| {
                 self.tunnel(run.id)
                     .map_or(run.spec.local_port, |tunnel| tunnel.local.port())
@@ -428,7 +463,7 @@ impl App {
             return self.tunnel_host_key_decision(super::KeyTrust::Always);
         };
         // The dialog closes and the attempt starts, when the form holds.
-        if let Ok(spec) = form.spec(&self.tunnel_ports()) {
+        if let Ok(spec) = self.checked_spec(&form) {
             return self.open_tunnel(spec);
         }
         // Not openable: the dialog stays, saying why.
@@ -469,6 +504,7 @@ impl App {
         let request = TunnelRequest {
             before: hops,
             gateway,
+            mode: spec.mode(),
             remote_host: spec.remote_host.clone(),
             remote_port: spec.remote_port,
             local_port: spec.local_port,
@@ -573,7 +609,7 @@ impl App {
             return Vec::new();
         };
         tunnel.reconnect = None;
-        let port = tunnel.local.port();
+        let port = tunnel.spec.known_port(tunnel.local.port());
         self.tell(Notice::TunnelReconnectStopped { port, reason });
         Vec::new()
     }
@@ -681,7 +717,8 @@ impl App {
             tunnel.started = SystemTime::now();
             tunnel.interrupted = false;
             tunnel.reconnect = None;
-            self.tell(Notice::TunnelReconnected(local.port()));
+            let port = tunnel.spec.known_port(local.port());
+            self.tell(Notice::TunnelReconnected(port));
             return Vec::new();
         }
         let gateway_name = self
@@ -703,10 +740,17 @@ impl App {
             reconnect: None,
             connections: ConnectionCount::default(),
         };
-        self.tell(Notice::TunnelOpened {
-            port: local.port(),
-            host: tunnel.spec.remote_host.clone(),
-            remote_port: tunnel.spec.remote_port,
+        self.tell(match tunnel.spec.mode() {
+            ForwardMode::Local => Notice::TunnelOpened {
+                port: local.port(),
+                host: tunnel.spec.remote_host.clone(),
+                remote_port: tunnel.spec.remote_port,
+            },
+            ForwardMode::Socks => Notice::TunnelProxyOpened(local.port()),
+            ForwardMode::Remote => Notice::TunnelRemoteOpened {
+                remote: tunnel.spec.remote_port,
+                local: local.port(),
+            },
         });
         let browse = tunnel.spec.browse.clone();
         self.tunnels.push(tunnel);
@@ -730,7 +774,8 @@ impl App {
         };
         tunnel.interrupted = true;
         tunnel.connections.settle();
-        let (port, reconnect) = (tunnel.local.port(), tunnel.spec.auto_reconnect);
+        let port = tunnel.spec.known_port(tunnel.local.port());
+        let reconnect = tunnel.spec.auto_reconnect;
         self.tell(Notice::TunnelClosed {
             port,
             error: Some(UiError::ConnectionLost),
@@ -897,8 +942,8 @@ impl App {
         });
     }
 
-    /// Stops tunnel `id`, open, being opened or interrupted, its row gone; its local port
-    /// when it was listening.
+    /// Stops tunnel `id`, open, being opened or interrupted, its row gone; the port it is
+    /// named by when it was listening.
     fn close_tunnel(&mut self, id: TunnelId) -> Option<u16> {
         if let Some(run) = self.take_run(id) {
             run.cancel.cancel();
@@ -908,7 +953,7 @@ impl App {
         }
         let index = self.tunnels.iter().position(|tunnel| tunnel.id == id)?;
         let tunnel = self.tunnels.remove(index);
-        (!tunnel.interrupted).then(|| tunnel.local.port())
+        (!tunnel.interrupted).then(|| tunnel.spec.known_port(tunnel.local.port()))
     }
 
     fn take_run(&mut self, id: TunnelId) -> Option<TunnelRun> {

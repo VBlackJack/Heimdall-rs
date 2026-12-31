@@ -14,11 +14,17 @@
  * limitations under the License.
  */
 
-//! Tunnels the user opens by hand, as the C# "New tunnel" dialog: a port of this computer's
-//! loopback address whose connections go, through a saved SSH gateway, to one host and port
-//! (`ssh -L`). A tunnel lasts until it is closed, its gateway goes, or the application quits:
-//! it is not saved. A web console reached through a gateway opens one too, on a port the
-//! system picks, and the browser is pointed at it once it listens.
+//! Tunnels the user opens by hand, as the C# "New tunnel" dialog, through a saved SSH
+//! gateway, in its three modes: a port of this computer's loopback address whose connections
+//! go to one host and port (`ssh -L`), a SOCKS5 proxy on such a port (`ssh -D`), or a port
+//! the gateway listens on, on its own loopback address, whose connections come to a port of
+//! this computer (`ssh -R`). A tunnel lasts until it is closed, its gateway goes, or the
+//! application quits: it is not saved. A web console reached through a gateway opens an `-L`
+//! one too, on a port the system picks, and the browser is pointed at it once it listens.
+//!
+//! A `-R` tunnel that dropped may find its old port still held by the server: each attempt
+//! is then refused, and once they are spent the tunnel stays interrupted, to be opened again
+//! by hand.
 
 use std::net::{Ipv6Addr, SocketAddr};
 use std::sync::Arc;
@@ -29,6 +35,7 @@ use heimdall_core::profile::ProfileId;
 
 use crate::error::{ProxyReason, UiError};
 use crate::event::ConnectionEvent;
+use crate::session_forward::ForwardMode;
 
 /// Lowest remote port, as the C# check.
 pub const REMOTE_PORT_MIN: u16 = 1;
@@ -167,11 +174,18 @@ pub enum TunnelProblem {
     LocalPort,
     /// The local port is an open tunnel's.
     LocalPortInUse(u16),
+    /// The port of this computer a `-R` leads to is not a number from [`REMOTE_PORT_MIN`]
+    /// to [`PORT_MAX`].
+    TargetPort,
+    /// The port asked of the gateway is one of a `-R` tunnel open through it.
+    RemotePortInUse(u16),
 }
 
 /// The "New tunnel" dialog, as the user fills it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TunnelForm {
+    /// Which of the three kinds of tunnel.
+    pub mode: ForwardMode,
     /// The gateway to go through: the first saved one to begin with, `None` when none is.
     pub gateway: Option<ProfileId>,
     /// Remote host, as typed.
@@ -192,11 +206,12 @@ pub struct TunnelForm {
 pub struct TunnelSpec {
     /// The gateway it goes through.
     pub gateway: ProfileId,
-    /// Where its connections go, from the gateway.
+    /// Where its connections go, from the gateway; empty for a `-D` or `-R` tunnel.
     pub remote_host: String,
-    /// The port there.
+    /// The port there, or the one the gateway listens on for `-R`; 0 for `-D`.
     pub remote_port: u16,
-    /// The port of this computer's loopback address it listens on.
+    /// The port of this computer's loopback address it listens on, or the one its
+    /// connections come to for `-R`.
     pub local_port: u16,
     /// What the user called it, if anything.
     pub label: Option<String>,
@@ -206,6 +221,33 @@ pub struct TunnelSpec {
     /// It opens again by itself when its gateway connection drops, as the C# opt-in
     /// `AutoReconnect` of a manual tunnel.
     pub auto_reconnect: bool,
+}
+
+impl TunnelSpec {
+    /// Which kind of tunnel it is, as the C# tells them by their host and ports: with a
+    /// remote host it is `-L`, as is a web console's; with none and no remote port, `-D`;
+    /// with a remote port alone, `-R`. The one reader of that rule.
+    #[must_use]
+    pub fn mode(&self) -> ForwardMode {
+        if self.browse.is_some() || !self.remote_host.is_empty() {
+            ForwardMode::Local
+        } else if self.remote_port == 0 {
+            ForwardMode::Socks
+        } else {
+            ForwardMode::Remote
+        }
+    }
+
+    /// The port the tunnel is named by, listening at `local`: the gateway's for `-R`, as
+    /// the C# names it, else `local`.
+    #[must_use]
+    pub fn known_port(&self, local: u16) -> u16 {
+        if self.mode() == ForwardMode::Remote {
+            self.remote_port
+        } else {
+            local
+        }
+    }
 }
 
 /// A web console a tunnel carries: what the browser opens on the tunnel's own address.
@@ -228,6 +270,7 @@ impl TunnelForm {
     #[must_use]
     pub fn new(first: Option<ProfileId>) -> Self {
         Self {
+            mode: ForwardMode::Local,
             gateway: first,
             remote_host: String::new(),
             remote_port: DEFAULT_REMOTE_PORT.to_string(),
@@ -248,30 +291,66 @@ impl TunnelForm {
         *slot = value;
     }
 
-    /// The tunnel the form asks for, or the first thing wrong with it, as the C# checks
-    /// in this order: the gateway, the remote host, the remote port, the local port, then
-    /// whether an open tunnel already has that local port (one of `taken`).
+    /// [`TunnelForm::spec_among`] with no `-R` tunnel open through the gateway.
     ///
     /// # Errors
     ///
     /// The first [`TunnelProblem`] found.
     pub fn spec(&self, taken: &[u16]) -> Result<TunnelSpec, TunnelProblem> {
+        self.spec_among(taken, &[])
+    }
+
+    /// The tunnel the form asks for, or the first thing wrong with it, as the C# checks
+    /// in this order: the gateway, then for `-L` the remote host, the remote port, the
+    /// local port and whether an open tunnel already listens on it (one of `taken`); for
+    /// `-D` the local port and the same question; for `-R` the gateway's port, the port
+    /// here, then whether a tunnel through the same gateway already asks for that port
+    /// (one of `remote_taken`).
+    ///
+    /// # Errors
+    ///
+    /// The first [`TunnelProblem`] found.
+    pub fn spec_among(
+        &self,
+        taken: &[u16],
+        remote_taken: &[u16],
+    ) -> Result<TunnelSpec, TunnelProblem> {
         let gateway = self.gateway.clone().ok_or(TunnelProblem::Gateway)?;
-        let remote_host = self.remote_host.trim();
-        if remote_host.is_empty() {
-            return Err(TunnelProblem::RemoteHost);
-        }
-        let remote_host = bare_host(remote_host).ok_or(TunnelProblem::RemoteHostInvalid)?;
-        let remote_port =
-            port(&self.remote_port, REMOTE_PORT_MIN).ok_or(TunnelProblem::RemotePort)?;
-        let local_port = port(&self.local_port, LOCAL_PORT_MIN).ok_or(TunnelProblem::LocalPort)?;
-        if taken.contains(&local_port) {
-            return Err(TunnelProblem::LocalPortInUse(local_port));
-        }
+        let remote_host = if self.mode == ForwardMode::Local {
+            let typed = self.remote_host.trim();
+            if typed.is_empty() {
+                return Err(TunnelProblem::RemoteHost);
+            }
+            bare_host(typed)
+                .ok_or(TunnelProblem::RemoteHostInvalid)?
+                .to_owned()
+        } else {
+            String::new()
+        };
+        let remote_port = if self.mode == ForwardMode::Socks {
+            0
+        } else {
+            port(&self.remote_port, REMOTE_PORT_MIN).ok_or(TunnelProblem::RemotePort)?
+        };
+        let local_port = if self.mode == ForwardMode::Remote {
+            // It listens nowhere here: a port below the local ones is a fine target.
+            let target =
+                port(&self.local_port, REMOTE_PORT_MIN).ok_or(TunnelProblem::TargetPort)?;
+            if remote_taken.contains(&remote_port) {
+                return Err(TunnelProblem::RemotePortInUse(remote_port));
+            }
+            target
+        } else {
+            let local = port(&self.local_port, LOCAL_PORT_MIN).ok_or(TunnelProblem::LocalPort)?;
+            if taken.contains(&local) {
+                return Err(TunnelProblem::LocalPortInUse(local));
+            }
+            local
+        };
         let label = self.label.trim();
         Ok(TunnelSpec {
             gateway,
-            remote_host: remote_host.to_owned(),
+            remote_host,
             remote_port,
             local_port,
             label: (!label.is_empty()).then(|| label.to_owned()),
@@ -779,5 +858,47 @@ mod tests {
         let first = TunnelId::default();
         assert_ne!(first, first.next());
         assert_eq!(first.next().value(), first.value() + 1);
+    }
+
+    fn in_mode(mode: ForwardMode) -> TunnelForm {
+        TunnelForm { mode, ..filled() }
+    }
+
+    #[test]
+    fn each_mode_gives_a_tunnel_that_says_it_and_asks_only_its_own_fields() {
+        let local = filled().spec(&[]).expect("-L");
+        assert_eq!(local.mode(), ForwardMode::Local);
+        assert_eq!(local.known_port(9090), 9090);
+
+        let mut form = in_mode(ForwardMode::Socks);
+        form.set(TunnelField::RemoteHost, "not a host:1".to_owned());
+        form.set(TunnelField::RemotePort, "none".to_owned());
+        let socks = form.spec(&[]).expect("-D");
+        assert_eq!(
+            (socks.mode(), socks.remote_host.as_str(), socks.remote_port),
+            (ForwardMode::Socks, "", 0)
+        );
+        assert_eq!(form.spec(&[9090]), Err(TunnelProblem::LocalPortInUse(9090)));
+        form.set(TunnelField::LocalPort, "80".to_owned());
+        assert_eq!(form.spec(&[]), Err(TunnelProblem::LocalPort));
+
+        let mut form = in_mode(ForwardMode::Remote);
+        form.set(TunnelField::RemotePort, "8022".to_owned());
+        form.set(TunnelField::LocalPort, "80".to_owned());
+        // A port listened on here does not stop a -R that leads to it.
+        let remote = form.spec(&[80]).expect("-R");
+        assert_eq!(
+            (remote.mode(), remote.remote_port, remote.local_port),
+            (ForwardMode::Remote, 8022, 80)
+        );
+        assert_eq!(remote.known_port(80), 8022);
+        assert_eq!(
+            form.spec_among(&[], &[8022]),
+            Err(TunnelProblem::RemotePortInUse(8022))
+        );
+        form.set(TunnelField::LocalPort, "0".to_owned());
+        assert_eq!(form.spec(&[]), Err(TunnelProblem::TargetPort));
+        form.set(TunnelField::RemotePort, "0".to_owned());
+        assert_eq!(form.spec(&[]), Err(TunnelProblem::RemotePort));
     }
 }

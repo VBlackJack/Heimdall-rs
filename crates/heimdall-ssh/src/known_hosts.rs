@@ -29,6 +29,7 @@ use russh::keys::{Algorithm, HashAlg, PublicKey};
 use thiserror::Error;
 
 use crate::host_key_details::{self, Change, DetailsFile, HostKeyDetails};
+use crate::host_policy::HostRules;
 use crate::pins::Pins;
 use crate::trust_files::{self, TrustLock};
 
@@ -346,7 +347,49 @@ pub struct KnownHostEntry {
     pub details: HostKeyDetails,
 }
 
+impl KnownHostEntry {
+    /// Whether `rules` revoke its key. A fingerprint pinned without its key is not looked at.
+    #[must_use]
+    pub fn is_revoked_by(&self, rules: &HostRules) -> bool {
+        self.public_key
+            .as_ref()
+            .and_then(|blob| PublicKey::from_openssh(&format!("{} {blob}", self.algorithm)).ok())
+            .is_some_and(|key| rules.revoked_key(&key).is_some())
+    }
+}
+
 impl KnownHosts {
+    /// How many host patterns of the file name no host that can be shown (hashed, wildcard or
+    /// negated), and so are in no entry of [`Self::entries`].
+    ///
+    /// # Errors
+    ///
+    /// The file exists and cannot be read.
+    pub fn unnamed(&self) -> Result<usize, KnownHostsError> {
+        let text = match fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(source) => {
+                return Err(KnownHostsError::Unreadable {
+                    path: self.path.clone(),
+                    source,
+                });
+            }
+        };
+        Ok(text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.starts_with(['#', '@']))
+            .filter_map(|line| line.split_once(char::is_whitespace))
+            .map(|(patterns, _)| {
+                patterns
+                    .split(',')
+                    .filter(|pattern| plain_host(pattern).is_none())
+                    .count()
+            })
+            .sum())
+    }
+
     /// The keys the file trusts, one per host named plainly, in the order of the file, then
     /// the fingerprints pinned, their algorithm unknown; each with the details kept beside
     /// the file for its host, port and fingerprint, unknown when none are. A hashed or

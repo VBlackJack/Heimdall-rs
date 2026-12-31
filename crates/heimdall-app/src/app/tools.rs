@@ -229,6 +229,43 @@ impl App {
         .filter(ToolContext::has_session)
     }
 
+    /// What the authorized keys tool opens on to deploy a key from tab `id`; `None` unless
+    /// the tab is an SSH shell the tool can work on, and the tool is available.
+    #[must_use]
+    pub fn deploy_key_from_tab(&self, id: TabId) -> Option<ToolContext> {
+        if !self.tool_available(ToolId::AuthorizedKeys) {
+            return None;
+        }
+        self.ssh_shells().iter().find(|shell| shell.tab == id)?;
+        let tab = self.tab(id)?;
+        let (host, _) = tab.profile.endpoint()?;
+        Some(ToolContext {
+            session_tab: Some(id),
+            ..ToolContext::on_host(host)
+        })
+    }
+
+    /// As [`Self::deploy_key_from_tab`] from the tree's server `profile`: offered while a
+    /// connected shell of it is there, chosen only when it is the only one.
+    #[must_use]
+    pub fn deploy_key_from_profile(&self, profile: &ProfileId) -> Option<ToolContext> {
+        let shells: Vec<ToolContext> = self
+            .ssh_shells()
+            .iter()
+            .filter(|shell| {
+                self.tab(shell.tab)
+                    .and_then(|tab| self.tab_profile(tab))
+                    .is_some_and(|found| found.id == *profile)
+            })
+            .filter_map(|shell| self.deploy_key_from_tab(shell.tab))
+            .collect();
+        let mut context = shells.first()?.clone();
+        if shells.len() > 1 {
+            context.session_tab = None;
+        }
+        Some(context)
+    }
+
     /// The SSH shells a tool can run commands on: tabs of a session of text, connected,
     /// asking nothing, whose SSH connection is still open, in the order of the strip.
     #[must_use]

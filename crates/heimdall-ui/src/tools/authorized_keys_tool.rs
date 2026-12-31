@@ -23,16 +23,22 @@
 //! with [`visible_text`] before it is shown: a hostile comment cannot hide, reorder or fake
 //! text. No error repeats the server's own words, only fixed sentences.
 
+use std::path::PathBuf;
+
 use heimdall_app::tools::SshShell;
 use heimdall_app::{TabId, visible_text};
 use heimdall_core::tools::authorized_keys::{
     self as keys, AuthorizedKeyEntry, FilesSource, KeyList, KeysError, Mutation, MutationKind,
 };
+use heimdall_core::tools::ssh_key_audit::MAX_KEY_FILE_SIZE;
+use heimdall_ssh::{AgentSource, LoadedAgent, LoadedKey};
 use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input};
-use iced::{Alignment, Element, Length, Task};
+use iced::{Alignment, Element, Length, Task, window};
 
 use super::LocalizedText;
 use super::ToolMessage;
+use super::agent_card::listing_failed;
+use crate::file_dialog::{FileDialog, Pick};
 use crate::i18n::fl;
 use crate::shell::Message;
 use crate::styles;
@@ -106,8 +112,22 @@ pub enum AuthorizedKeysMessage {
     KeyEdited(String),
     /// The options box changed.
     OptionsEdited(String),
-    /// Add the key typed.
+    /// Add the key typed; a key picked is asked about first.
     Add,
+    /// Choose a `.pub` file for the key box.
+    Browse,
+    /// The key of the file chosen, or why there is none; `None` when none was chosen.
+    Browsed(Option<Result<PickedKey, LocalizedText>>),
+    /// List the agents' keys, to pick one.
+    ListAgentKeys,
+    /// The listing of that request.
+    AgentKeys(u64, Vec<LoadedAgent>),
+    /// An agent's key was picked.
+    AgentKeyChosen(AgentChoice),
+    /// The addition asked about is agreed to.
+    ConfirmAdd,
+    /// The addition asked about is dropped.
+    CancelAdd,
     /// An add or a removal ended: the run's number and what it did.
     Mutated(u64, Box<Mutation>),
     /// Ask whether to remove the key of this row.
@@ -116,6 +136,146 @@ pub enum AuthorizedKeysMessage {
     ConfirmRemove,
     /// The removal asked about is dropped.
     CancelRemove,
+}
+
+/// A public key line picked from a file or an agent.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PickedKey(String);
+
+// The line holds the key's comment: not written to a log.
+impl std::fmt::Debug for PickedKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PickedKey")
+    }
+}
+
+/// An agent's key offered in the pick list.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AgentChoice {
+    label: String,
+    line: PickedKey,
+}
+
+impl std::fmt::Debug for AgentChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AgentChoice")
+    }
+}
+
+impl std::fmt::Display for AgentChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// An addition of a picked key waiting for the user's word: what will be written, and
+/// where, as the question says them.
+#[derive(Clone)]
+struct PendingAdd {
+    session: TabId,
+    key: PickedKey,
+    options: String,
+    fingerprint: String,
+    /// The session's name and who signed in.
+    target: (String, String),
+}
+
+// The account and the key's comment are not written to a log.
+impl std::fmt::Debug for PendingAdd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingAdd")
+            .field("session", &self.session)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The most of an agent's comment kept, in bytes.
+const MAX_COMMENT_BYTES: usize = 1024;
+
+/// `comment` cut to [`MAX_COMMENT_BYTES`], between two characters.
+fn capped(comment: &str) -> &str {
+    let mut end = comment.len().min(MAX_COMMENT_BYTES);
+    while !comment.is_char_boundary(end) {
+        end -= 1;
+    }
+    &comment[..end]
+}
+
+/// What `agent` could not give: why it listed nothing, and the entries not read.
+fn agent_notes(agent: &LoadedAgent) -> Vec<LocalizedText> {
+    let name = visible_text(&agent.name);
+    let failed = agent.keys.as_ref().err().copied().map(|error| {
+        let name = name.clone();
+        LocalizedText::new(move || format!("{name}: {}", listing_failed(error)))
+    });
+    let count = agent.unreadable;
+    let unreadable = (count > 0).then(|| {
+        LocalizedText::new(move || {
+            format!(
+                "{name}: {}",
+                fl!("ui-agent-manage-unreadable", count = count)
+            )
+        })
+    });
+    failed.into_iter().chain(unreadable).collect()
+}
+
+/// The line `key` of an agent goes as: with its comment unless the line would be refused.
+fn agent_line(key: &LoadedKey) -> String {
+    let commented = format!("{} {}", key.public_line, capped(&key.comment));
+    if keys::validate_public_key_line(&commented).is_some() {
+        commented.trim_end().to_owned()
+    } else {
+        key.public_line.clone()
+    }
+}
+
+/// The first key of the `.pub` file at `path`. A file with none, a private key among them, is
+/// refused without any of it kept.
+fn read_public_key(path: &std::path::Path) -> Option<PickedKey> {
+    let size = std::fs::metadata(path).ok()?.len();
+    if size > MAX_KEY_FILE_SIZE as u64 {
+        return None;
+    }
+    let content = std::fs::read_to_string(path).ok()?;
+    content
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter(|line| keys::validate_public_key_line(line).is_some())
+        .map(|line| PickedKey(line.to_owned()))
+}
+
+/// The key of the file `pick` chose, or what is said of why there is none.
+async fn read_picked_key(pick: Pick<PathBuf>) -> Option<Result<PickedKey, LocalizedText>> {
+    let refused = || LocalizedText::new(|| error_text(KeysError::InvalidPublicKey));
+    let path = match pick.await {
+        Ok(path) => path?,
+        Err(unavailable) => {
+            return Some(Err(LocalizedText::new(move || unavailable.message())));
+        }
+    };
+    let read = tokio::task::spawn_blocking(move || read_public_key(&path)).await;
+    Some(read.ok().flatten().ok_or_else(refused))
+}
+
+/// Asks for a `.pub` file and reads its key.
+fn pick_public_key(tab: TabId, main: Option<window::Id>) -> Task<Message> {
+    let title = fl!("ui-tool-authkeys-browse");
+    let done = move |read| AuthorizedKeysPane::send(tab, AuthorizedKeysMessage::Browsed(read));
+    crate::shell::main_window_task(main).then(move |id| {
+        let title = title.clone();
+        let dialog = move || {
+            FileDialog::new()
+                .set_title(title.clone())
+                .add_filter(title.clone(), &["pub"])
+        };
+        let pick = match id {
+            Some(id) => window::run(id, move |window| dialog().set_parent(window).pick_file()),
+            None => Task::done(dialog().pick_file()),
+        };
+        pick.then(move |pick| Task::perform(read_picked_key(pick), done))
+    })
 }
 
 /// A removal waiting for the user's word.
@@ -154,9 +314,43 @@ pub struct AuthorizedKeysPane {
     /// The listing under way follows a failure whose words must stay on screen: the outcome of
     /// the operation is unknown, so the list is read again, and the failure is not overwritten.
     keep_status: bool,
+    /// The key in the box came from a file or an agent: adding it is asked about first.
+    picked: bool,
+    /// The addition asked about.
+    pending_add: Option<PendingAdd>,
+    /// The agents the settings designate.
+    agent_source: Option<AgentSource>,
+    /// Which listing of their keys is awaited.
+    agent_request: u64,
+    /// Their keys, once listed.
+    agent_keys: Option<Vec<AgentChoice>>,
+    /// What an agent could not give of that listing.
+    agent_notes: Vec<LocalizedText>,
 }
 
 impl AuthorizedKeysPane {
+    /// The agents whose keys can be picked: a listing of others is dropped.
+    pub(super) fn set_agent_source(&mut self, source: AgentSource) {
+        if self.agent_source.as_ref() != Some(&source) {
+            self.agent_source = Some(source);
+            self.drop_agent_keys();
+        }
+    }
+
+    /// Forgets the agents' keys listed, and the listing awaited.
+    fn drop_agent_keys(&mut self) {
+        self.agent_keys = None;
+        self.agent_notes.clear();
+        self.agent_request += 1;
+    }
+
+    /// The window went behind its lock: no addition stays asked, and the agents' keys
+    /// listed go.
+    pub(super) fn gate(&mut self) {
+        self.pending_add = None;
+        self.drop_agent_keys();
+    }
+
     /// Tells the pane the sessions open now. The first time, the session the tool was opened
     /// from (or the only one) is chosen and read at once, as the C# dialog loads on open.
     pub fn set_shells(
@@ -173,6 +367,7 @@ impl AuthorizedKeysPane {
             self.selected = None;
             self.list = None;
             self.pending = None;
+            self.pending_add = None;
             self.busy = false;
             self.generation += 1;
         }
@@ -230,6 +425,7 @@ impl AuthorizedKeysPane {
     pub fn update(&mut self, tab: TabId, message: AuthorizedKeysMessage) -> Task<Message> {
         match message {
             AuthorizedKeysMessage::SessionChosen(chosen) => {
+                self.pending_add = None;
                 // Never while a command runs: it would end on the session just left.
                 if self.busy || !self.shells.iter().any(|shell| shell.tab == chosen) {
                     return Task::none();
@@ -270,10 +466,13 @@ impl AuthorizedKeysPane {
                 Task::none()
             }
             AuthorizedKeysMessage::KeyEdited(value) => {
+                self.pending_add = None;
+                self.picked &= !value.is_empty();
                 self.key_input = value;
                 Task::none()
             }
             AuthorizedKeysMessage::OptionsEdited(value) => {
+                self.pending_add = None;
                 self.options_input = value;
                 Task::none()
             }
@@ -309,7 +508,79 @@ impl AuthorizedKeysPane {
                 Task::none()
             }
             AuthorizedKeysMessage::ConfirmRemove => self.remove(tab),
+            message => self.pick_or_add(tab, message),
         }
+    }
+
+    /// The messages about a picked key; [`AuthorizedKeysMessage::Browse`] is answered by
+    /// [`Self::browse`].
+    fn pick_or_add(&mut self, tab: TabId, message: AuthorizedKeysMessage) -> Task<Message> {
+        match message {
+            AuthorizedKeysMessage::Browsed(Some(Ok(key))) => self.pick(key),
+            AuthorizedKeysMessage::Browsed(Some(Err(said))) => {
+                self.status = Some((said, true));
+            }
+            AuthorizedKeysMessage::ListAgentKeys => return self.list_agent_keys(tab),
+            AuthorizedKeysMessage::AgentKeys(request, agents) => {
+                if request == self.agent_request {
+                    let choices = agents
+                        .iter()
+                        .flat_map(|agent| agent.keys.iter().flatten())
+                        .map(|key| AgentChoice {
+                            label: visible_text(&format!(
+                                "{} {} {}",
+                                capped(&key.comment),
+                                key.kind,
+                                key.fingerprint
+                            )),
+                            line: PickedKey(agent_line(key)),
+                        })
+                        .collect();
+                    self.agent_keys = Some(choices);
+                    self.agent_notes = agents.iter().flat_map(agent_notes).collect();
+                }
+            }
+            AuthorizedKeysMessage::AgentKeyChosen(choice) => self.pick(choice.line),
+            AuthorizedKeysMessage::CancelAdd => self.pending_add = None,
+            AuthorizedKeysMessage::ConfirmAdd => {
+                if !self.busy
+                    && let Some(pending) = self.pending_add.take()
+                    && self.selected == Some(pending.session)
+                    && let Some(shell) = self.shell()
+                    // Still who the question named.
+                    && visible_text(shell.connection.account().unwrap_or_default())
+                        == pending.target.1
+                {
+                    return self.send_add(tab, shell, pending.key.0, pending.options);
+                }
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// Puts `key` in the box, to be asked about before it is added.
+    fn pick(&mut self, key: PickedKey) {
+        self.pending_add = None;
+        self.key_input = key.0;
+        self.picked = true;
+    }
+
+    /// Asks for a `.pub` file, over the main window.
+    pub(super) fn browse(tab: TabId, main: Option<window::Id>) -> Task<Message> {
+        pick_public_key(tab, main)
+    }
+
+    fn list_agent_keys(&mut self, tab: TabId) -> Task<Message> {
+        let Some(source) = self.agent_source.clone() else {
+            return Task::none();
+        };
+        self.drop_agent_keys();
+        let request = self.agent_request;
+        Task::perform(
+            async move { heimdall_ssh::list_loaded(&source).await },
+            move |agents| Self::send(tab, AuthorizedKeysMessage::AgentKeys(request, agents)),
+        )
     }
 
     fn add(&mut self, tab: TabId) -> Task<Message> {
@@ -330,13 +601,38 @@ impl AuthorizedKeysPane {
             self.status = Some((said, true));
             return Task::none();
         }
+        let (key, options) = (self.key_input.clone(), self.options_input.clone());
+        if !self.picked {
+            return self.send_add(tab, shell, key, options);
+        }
+        let fingerprint = keys::parse_lines(&key)
+            .first()
+            .map(|entry| entry.fingerprint.clone())
+            .unwrap_or_default();
+        let account = shell.connection.account().unwrap_or_default();
+        self.pending_add = Some(PendingAdd {
+            session: shell.tab,
+            key: PickedKey(key),
+            options,
+            fingerprint,
+            target: (visible_text(&shell.name), visible_text(account)),
+        });
+        Task::none()
+    }
+
+    fn send_add(
+        &mut self,
+        tab: TabId,
+        shell: SshShell,
+        key: String,
+        options: String,
+    ) -> Task<Message> {
         self.busy = true;
         self.keep_status = false;
         self.status = None;
         self.pending = None;
         self.generation += 1;
         let generation = self.generation;
-        let (key, options) = (self.key_input.clone(), self.options_input.clone());
         Task::perform(
             async move { keys::add_key(&shell, &key, &options).await },
             move |mutation| {
@@ -414,6 +710,7 @@ impl AuthorizedKeysPane {
         ) {
             self.key_input.clear();
             self.options_input.clear();
+            self.picked = false;
         }
         let error = matches!(result, Ok(MutationKind::PresentWithOtherOptions) | Err(_));
         let file = mutation.file;
@@ -702,6 +999,58 @@ impl AuthorizedKeysPane {
         .into()
     }
 
+    /// The question before a picked key is added: what, where, as whom, with which options.
+    fn add_question<'a>(tab: TabId, pending: &PendingAdd) -> Element<'a, Message> {
+        let send = move |message| Self::send(tab, message);
+        let (session, account) = pending.target.clone();
+        let asked = fl!(
+            "ui-tool-authkeys-confirm-add",
+            fingerprint = pending.fingerprint.clone(),
+            session = session,
+            account = account
+        );
+        let options = if pending.options.trim().is_empty() {
+            fl!("ui-tool-authkeys-confirm-no-options")
+        } else {
+            fl!(
+                "ui-tool-authkeys-confirm-options",
+                options = visible_text(&pending.options)
+            )
+        };
+        let comment = keys::parse_lines(&pending.key.0)
+            .first()
+            .map(|entry| visible_text(capped(&entry.comment)))
+            .filter(|comment| !comment.is_empty());
+        let mut question = column![
+            text(asked)
+                .size(font_size::BODY)
+                .style(styles::warning_text),
+        ];
+        if let Some(comment) = comment {
+            let said = fl!("ui-tool-authkeys-confirm-comment", comment = comment);
+            question = question.push(text(said).size(font_size::BODY));
+        }
+        question
+            .push(text(options).size(font_size::BODY))
+            .push(
+                row![
+                    super::action_button(
+                        fl!("ui-tool-authkeys-add"),
+                        true,
+                        Some(send(AuthorizedKeysMessage::ConfirmAdd)),
+                    ),
+                    super::action_button(
+                        fl!("ui-tool-authkeys-cancel"),
+                        false,
+                        Some(send(AuthorizedKeysMessage::CancelAdd)),
+                    ),
+                ]
+                .spacing(spacing::SM),
+            )
+            .spacing(spacing::XS)
+            .into()
+    }
+
     fn add_card<'a>(&'a self, tab: TabId) -> Element<'a, Message> {
         let send = move |message| Self::send(tab, message);
         let key = text_input(
@@ -728,19 +1077,61 @@ impl AuthorizedKeysPane {
             (!self.busy && !self.key_input.trim().is_empty())
                 .then(|| send(AuthorizedKeysMessage::Add)),
         );
-        container(
-            column![
-                super::field_label(fl!("ui-tool-authkeys-key-label")),
-                key,
-                super::field_label(fl!("ui-tool-authkeys-options-label")),
-                options,
-                add,
-            ]
-            .spacing(spacing::SM),
-        )
-        .padding(spacing::MD)
-        .style(styles::card)
-        .into()
+        let mut pick = row![
+            super::action_button(
+                fl!("ui-tool-authkeys-browse"),
+                false,
+                (!self.busy).then(|| send(AuthorizedKeysMessage::Browse)),
+            ),
+            super::action_button(
+                fl!("ui-tool-authkeys-agent"),
+                false,
+                (!self.busy).then(|| send(AuthorizedKeysMessage::ListAgentKeys)),
+            ),
+        ]
+        .spacing(spacing::SM)
+        .align_y(Alignment::Center);
+        match &self.agent_keys {
+            Some(choices) if choices.is_empty() && self.agent_notes.is_empty() => {
+                pick =
+                    pick.push(text(fl!("ui-tool-authkeys-agent-empty")).size(font_size::CAPTION));
+            }
+            Some(choices) if !choices.is_empty() => {
+                pick = pick.push(
+                    pick_list(choices.clone(), None::<AgentChoice>, move |choice| {
+                        send(AuthorizedKeysMessage::AgentKeyChosen(choice))
+                    })
+                    .placeholder(fl!("ui-tool-authkeys-agent-choose"))
+                    .style(styles::pick_list)
+                    .width(Length::Fill),
+                );
+            }
+            _ => {}
+        }
+        let mut card = column![
+            super::field_label(fl!("ui-tool-authkeys-key-label")),
+            key,
+            pick,
+        ];
+        for note in &self.agent_notes {
+            card = card.push(
+                text(note.text())
+                    .size(font_size::CAPTION)
+                    .style(styles::error_text),
+            );
+        }
+        let mut card = card
+            .push(super::field_label(fl!("ui-tool-authkeys-options-label")))
+            .push(options)
+            .push(add)
+            .spacing(spacing::SM);
+        if let Some(pending) = &self.pending_add {
+            card = card.push(Self::add_question(tab, pending));
+        }
+        container(card)
+            .padding(spacing::MD)
+            .style(styles::card)
+            .into()
     }
 }
 
@@ -1042,5 +1433,109 @@ mod tests {
             FilesSource::Default,
         ));
         assert!(deferred(pane.status.as_ref().map(|(said, _)| said)));
+    }
+
+    #[test]
+    fn picking_never_writes_and_an_edit_drops_the_question() {
+        let mut pane = AuthorizedKeysPane::default();
+        let tab = a_tab();
+        let _ = pane.update(
+            tab,
+            AuthorizedKeysMessage::Browsed(Some(Ok(PickedKey("ssh-ed25519 AAAA".to_owned())))),
+        );
+        assert!(pane.picked && !pane.busy && pane.pending_add.is_none());
+        pane.pending_add = Some(PendingAdd {
+            session: tab,
+            key: PickedKey(pane.key_input.clone()),
+            options: String::new(),
+            fingerprint: String::new(),
+            target: (String::new(), String::new()),
+        });
+        let _ = pane.update(tab, AuthorizedKeysMessage::OptionsEdited("x".to_owned()));
+        assert!(pane.pending_add.is_none());
+        let _ = pane.update(tab, AuthorizedKeysMessage::ConfirmAdd);
+        assert!(!pane.busy, "nothing to confirm");
+    }
+
+    #[test]
+    fn a_private_key_file_is_refused_and_a_hostile_comment_left_out() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("id");
+        std::fs::write(&file, "-----BEGIN OPENSSH PRIVATE KEY-----\nb3Bl\n").expect("written");
+        assert!(read_public_key(&file).is_none());
+        let line =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let mut key = LoadedKey {
+            kind: "ssh-ed25519".to_owned(),
+            fingerprint: String::new(),
+            comment: "me@host".to_owned(),
+            blob: Vec::new(),
+            public_line: line.to_owned(),
+            certificate: false,
+        };
+        assert_eq!(agent_line(&key), format!("{line} me@host"));
+        key.comment = "a\u{202e}b".to_owned();
+        assert_eq!(agent_line(&key), line);
+    }
+
+    #[test]
+    fn a_session_lost_takes_its_question_with_it() {
+        let mut pane = AuthorizedKeysPane::default();
+        let tab = a_tab();
+        pane.selected = Some(tab);
+        pane.pending_add = Some(PendingAdd {
+            session: tab,
+            key: PickedKey(String::new()),
+            options: String::new(),
+            fingerprint: String::new(),
+            target: (String::new(), String::new()),
+        });
+        assert!(pane.set_shells(tab, Vec::new(), None).is_none());
+        assert!(pane.pending_add.is_none());
+        // The same tab chosen again once reconnected: there is nothing left to confirm.
+        pane.selected = Some(tab);
+        let _ = pane.update(tab, AuthorizedKeysMessage::ConfirmAdd);
+        assert!(!pane.busy);
+    }
+
+    #[test]
+    fn one_agent_failing_is_said_beside_the_others_keys() {
+        let mut pane = AuthorizedKeysPane::default();
+        let tab = a_tab();
+        let line =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let agents = vec![
+            LoadedAgent {
+                place: 0,
+                name: "Broken".to_owned(),
+                keys: Err(heimdall_ssh::AgentOpError::Refused),
+                unreadable: 0,
+            },
+            LoadedAgent {
+                place: 1,
+                name: "Working".to_owned(),
+                keys: Ok(vec![LoadedKey {
+                    kind: "ssh-ed25519".to_owned(),
+                    fingerprint: "SHA256:abc".to_owned(),
+                    comment: "\u{e9}".repeat(600),
+                    blob: Vec::new(),
+                    public_line: line.to_owned(),
+                    certificate: false,
+                }]),
+                unreadable: 0,
+            },
+        ];
+        let request = pane.agent_request;
+        let _ = pane.update(tab, AuthorizedKeysMessage::AgentKeys(request, agents));
+        assert_eq!(pane.agent_keys.as_ref().map(Vec::len), Some(1));
+        assert_eq!(pane.agent_notes.len(), 1);
+        assert!(pane.agent_notes[0].text().starts_with("Broken: "));
+        let choice = pane.agent_keys.as_ref().map(|keys| keys[0].clone());
+        let _ = pane.update(
+            tab,
+            AuthorizedKeysMessage::AgentKeyChosen(choice.expect("listed")),
+        );
+        let comment = pane.key_input.strip_prefix(line).expect("the key").trim();
+        assert_eq!(comment.len(), MAX_COMMENT_BYTES);
     }
 }

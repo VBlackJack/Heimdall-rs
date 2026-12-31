@@ -28,7 +28,9 @@ use std::fmt;
 use std::path::PathBuf;
 
 use heimdall_app::CitrixConfirmation;
-use heimdall_app::files::{EntryKind, FilesError, FilesKey, Side, list_local, list_remote};
+use heimdall_app::files::{
+    EntryKind, FileOperation, FilesError, FilesKey, Side, list_local, list_remote,
+};
 use heimdall_app::ftp_driver::ftp_events;
 use heimdall_app::gateway_draft::{GATEWAY_FIELDS, GatewayDraft};
 use heimdall_app::local_driver::local_events;
@@ -38,8 +40,8 @@ use heimdall_app::profile_draft::{
 };
 use heimdall_app::rdp_driver::rdp_events;
 use heimdall_app::session_log::{
-    OperationJournal, copy_remote_recorded, file_operation_recorded, move_remote_recorded,
-    transfer_events_recorded,
+    OperationJournal, copy_remote_recorded, file_operation_recorded,
+    file_operation_recorded_rooted, move_remote_recorded, transfer_events_recorded,
 };
 use heimdall_app::telnet_driver::telnet_events;
 use heimdall_app::tools::{SidebarTab, ToolContext, ToolId};
@@ -91,6 +93,8 @@ use iced::{
 use zeroize::Zeroizing;
 
 mod drag_out;
+#[cfg(test)]
+mod drop_gate_tests;
 mod files_input;
 mod floating_files;
 mod floating_find;
@@ -99,6 +103,7 @@ mod recovered_hand_over;
 mod settings_page;
 mod tab_strip;
 
+pub use settings_page::applies_glyph_id as settings_applies_glyph_id;
 pub use settings_page::search_field_id as settings_search_field_id;
 
 use crate::desktop_view::DesktopView;
@@ -107,7 +112,7 @@ use crate::dialog_place::anchored;
 use crate::even_grid::EvenGrid;
 use crate::even_width::EvenWidth;
 use crate::files_view;
-use crate::finder::Finder;
+use crate::finder::{FindOption, Finder};
 use crate::floating_view::{FloatEvent, FloatingWindow};
 use crate::i18n::fl;
 use crate::icons::{self, Icon, Tint};
@@ -1066,6 +1071,8 @@ pub enum Message {
     ShowDisabledRedirections(TabId),
     /// Copy the anonymized report of tab's failure: no server, account nor message.
     CopyAnonymousError(TabId),
+    /// Copy what tab's SSH session negotiated, as a click on the C# crypto button does.
+    CopyCrypto(TabId),
     /// A second passed while a tab waits to open again: its countdown is drawn anew.
     Tick,
     /// Time to measure how long the computer has had no input, for the idle auto-lock.
@@ -1234,6 +1241,13 @@ pub enum Message {
         tab: TabId,
         /// Down or up.
         direction: FindDirection,
+    },
+    /// Turn an option of the search bar over `tab`'s terminal on or off.
+    FinderToggle {
+        /// The tab searched.
+        tab: TabId,
+        /// The option.
+        option: FindOption,
     },
     /// Close the search bar over this tab's terminal.
     FinderClose(TabId),
@@ -1514,7 +1528,9 @@ impl fmt::Debug for Message {
             Self::PaletteClose => f.write_str("PaletteClose"),
             Self::FinderQuery { tab, .. } => write!(f, "FinderQuery({tab:?}, ..)"),
             Self::FinderFind { tab, direction } => write!(f, "FinderFind({tab:?}, {direction:?})"),
+            Self::FinderToggle { tab, option } => write!(f, "FinderToggle({tab:?}, {option:?})"),
             Self::FinderClose(tab) => write!(f, "FinderClose({tab:?})"),
+            Self::CopyCrypto(tab) => write!(f, "CopyCrypto({tab:?})"),
             Self::LogDirectoryEdited(_) => f.write_str("LogDirectoryEdited(..)"),
             Self::EditorEdited(_) => f.write_str("EditorEdited(..)"),
             Self::LocalForwardsEdited(_) => f.write_str("LocalForwardsEdited(..)"),
@@ -3347,6 +3363,7 @@ impl Shell {
                 // over only when this tick locks.
                 let idle = crate::idle::idle_time(self.last_input);
                 if self.app.idle_would_lock(idle) {
+                    self.write_notes_before_lock();
                     self.hand_over_editor_texts();
                 }
                 self.app.update(AppMessage::Idle(idle))
@@ -3482,6 +3499,13 @@ impl Shell {
                 self.redirections_shown.insert(tab);
                 Vec::new()
             }
+            Message::CopyCrypto(tab) => {
+                return self
+                    .app
+                    .tab(tab)
+                    .and_then(|tab| crate::forwards_view::crypto_summary(&tab.forwards))
+                    .map_or_else(Task::none, iced::clipboard::write);
+            }
             Message::CopyAnonymousError(tab) => {
                 return self
                     .anonymous_report(tab, std::time::SystemTime::now())
@@ -3550,6 +3574,7 @@ impl Shell {
             | Message::PaletteClose) => self.palette_message(message),
             message @ (Message::FinderQuery { .. }
             | Message::FinderFind { .. }
+            | Message::FinderToggle { .. }
             | Message::FinderClose(_)) => self.finder_message(message),
             message @ (Message::LogDirectoryEdited(_)
             | Message::LogDirectoryApply
@@ -3569,6 +3594,12 @@ impl Shell {
             }
             Message::DropGathered(crate::drop_batch::DropPlace::Floating(window)) => {
                 return self.floating_drop_gathered(window);
+            }
+            // Behind a gate the drop goes nowhere. Its batch is still taken: one left open
+            // would keep every later drop from being gathered.
+            Message::DropGathered(place) if self.gated() => {
+                let _ = self.drops.take(place);
+                Vec::new()
             }
             Message::DropGathered(place) if self.hash_drop_target().is_some() => {
                 return self.hash_drop_gathered(place);
@@ -4023,9 +4054,19 @@ impl Shell {
             self.tools.report_unsaved(&mut self.app);
         }
         if matches!(message, AppMessage::LockVault) {
+            self.write_notes_before_lock();
             self.hand_over_editor_texts();
         }
         self.app.update(message)
+    }
+
+    /// Before a lock that closes the tabs: the tool tabs' notes written, and the core told
+    /// what is still unsaved, which it keeps open.
+    fn write_notes_before_lock(&mut self) {
+        if self.app.settings().disconnect_on_lock {
+            self.tools.save_before_closing();
+            self.tools.report_unsaved(&mut self.app);
+        }
     }
 
     /// Hands the core the text of every integrated editor not saved: a lock seals it before
@@ -4255,6 +4296,12 @@ impl Shell {
     /// tunnels, the scheduled connections or About. The tab's keys are not its then.
     fn page_over_tab(&self) -> bool {
         self.settings_shown() || matches!(self.page, Page::Tunnels | Page::Scheduled | Page::About)
+    }
+
+    /// Whether the tab is not drawn: a page over it, or the Tools page, whose cards have
+    /// the keys but which hides the tab all the same. A drop then reaches no tab.
+    fn tab_covered(&self) -> bool {
+        self.page_over_tab() || self.page == Page::Tools
     }
 
     /// Whether a dialog, a menu, Quick Connect or the tour is drawn over the window now.
@@ -4597,6 +4644,7 @@ impl Shell {
         let tab = match &message {
             Message::FinderQuery { tab, .. }
             | Message::FinderFind { tab, .. }
+            | Message::FinderToggle { tab, .. }
             | Message::FinderClose(tab) => *tab,
             _ => return Vec::new(),
         };
@@ -4618,12 +4666,23 @@ impl Shell {
             Message::FinderQuery { query, .. } => finder.query = query,
             Message::FinderFind { direction, .. } => {
                 finder.searched = Some(finder.query.clone());
-                let query = finder.query.clone();
-                return self.app.update(AppMessage::FindInTerminal {
-                    tab,
-                    query,
-                    direction,
-                });
+                let find = find_message(finder, direction);
+                return self.app.update(find);
+            }
+            // The last search no longer holds: what is typed is looked for again.
+            Message::FinderToggle { option, .. } => {
+                match option {
+                    FindOption::MatchCase => finder.match_case = !finder.match_case,
+                    FindOption::Regex => finder.regex = !finder.regex,
+                }
+                let typed = !finder.query.is_empty();
+                finder.searched = typed.then(|| finder.query.clone());
+                let find = typed.then(|| find_message(finder, FindDirection::Down));
+                let mut effects = self.app.update(AppMessage::ResetFind(tab));
+                if let Some(find) = find {
+                    effects.extend(self.app.update(find));
+                }
+                return effects;
             }
             _ => *slot = None,
         }
@@ -4697,7 +4756,12 @@ impl Shell {
         match finder {
             Some(finder) => stack![
                 shown,
-                crate::finder::view(finder, tab.find_found, self.modifiers.shift())
+                crate::finder::view(
+                    finder,
+                    tab.find_found,
+                    tab.find_problem,
+                    self.modifiers.shift()
+                )
             ]
             .into(),
             None => shown,
@@ -6665,7 +6729,10 @@ impl Shell {
                 .unwrap_or_default();
             let splittable = self.app.shown_tab().is_some();
             let tools = !self.app.external_tools().is_empty();
-            tree_view::menu_entries(
+            let deploy = profile
+                .as_ref()
+                .and_then(|p| self.app.deploy_key_from_profile(&p.id));
+            tree_view::menu_entries_deploying(
                 menu,
                 profile.as_ref(),
                 &connect_as,
@@ -6678,6 +6745,7 @@ impl Shell {
                         .as_ref()
                         .is_some_and(|p| self.app.can_nudge_profile(&p.id, true)),
                 },
+                deploy.as_ref(),
             )
         };
         Some(entries)
@@ -7856,7 +7924,24 @@ impl Shell {
     fn drop_target(&self) -> Option<TabId> {
         self.app
             .active_tab()
-            .filter(|tab| !self.settings_shown() && takes_drops(tab))
+            .filter(|tab| !self.tab_covered() && takes_drops(tab))
+            .map(|tab| tab.id)
+    }
+
+    /// The connected SSH shell shown that `paths` dropped on the window are uploaded to;
+    /// none when one of them is a `.rdp` file, which is imported instead.
+    fn terminal_drop_target(&self, paths: &[std::path::PathBuf]) -> Option<TabId> {
+        let rdp = paths
+            .iter()
+            .any(|path| crate::file_import_view::is_rdp(path));
+        self.app
+            .active_tab()
+            .filter(|tab| {
+                !rdp && !self.tab_covered()
+                    && tab.phase == Phase::Connected
+                    && tab.purpose == Purpose::Shell
+                    && matches!(tab.profile, TabProfile::Ssh(_))
+            })
             .map(|tab| tab.id)
     }
 
@@ -7866,7 +7951,7 @@ impl Shell {
         self.app
             .active_tab()
             .filter(|tab| {
-                !self.settings_shown() && tab.tool() == Some(heimdall_app::tools::ToolId::Hash)
+                !self.tab_covered() && tab.tool() == Some(heimdall_app::tools::ToolId::Hash)
             })
             .map(|tab| tab.id)
     }
@@ -7904,11 +7989,20 @@ impl Shell {
                     Some(tab) => self
                         .app
                         .update(AppMessage::Files(FilesMessage::Dropped { tab, paths })),
-                    // Where no Files tab takes them, .rdp files are imported, as the C# window
-                    // takes them dropped anywhere.
-                    None => self
-                        .app
-                        .update(AppMessage::Rdp(heimdall_app::RdpMessage::Dropped(paths))),
+                    None => match self.terminal_drop_target(&paths) {
+                        Some(tab) => {
+                            self.app
+                                .update(AppMessage::Files(FilesMessage::TerminalDropped {
+                                    tab,
+                                    paths,
+                                }))
+                        }
+                        // Where no tab takes them, .rdp files are imported, as the C# window
+                        // takes them dropped anywhere.
+                        None => self
+                            .app
+                            .update(AppMessage::Rdp(heimdall_app::RdpMessage::Dropped(paths))),
+                    },
                 }
             }
             _ => Vec::new(),
@@ -9201,6 +9295,7 @@ impl Shell {
             saveable: self.app.can_save_as_profile(tab),
             macros: self.app.macro_menu(tab).is_some(),
             masked_copy: self.app.can_copy_masked(tab),
+            deploy_key: self.app.deploy_key_from_tab(id),
             external_tools: !self.app.external_tools().is_empty(),
             pane: false,
             docked: self.app.is_docked(id),
@@ -11010,6 +11105,17 @@ fn pick_save_folder(tab: TabId, main: Option<window::Id>) -> Task<Message> {
             })
         })
     })
+}
+
+/// The search `finder` asks for, going `direction`.
+fn find_message(finder: &Finder, direction: FindDirection) -> AppMessage {
+    AppMessage::FindInTerminal {
+        tab: finder.tab,
+        query: finder.query.clone(),
+        match_case: finder.match_case,
+        regex: finder.regex,
+        direction,
+    }
 }
 
 /// This side's clipboard for the desktop of `tab`, read off the window's thread: the files
@@ -14246,10 +14352,14 @@ fn tab_dialog(dialog: &Dialog) -> Element<'_, Message> {
             fl!("ui-dialog-close-transfers-body", name = name.as_str()),
             fl!("ui-dialog-close-tab-confirm"),
         ),
-        Dialog::ConfirmCloseEdits { name, .. } => (
+        Dialog::ConfirmCloseEdits { name, unsent, .. } => (
             Severity::Warning,
             fl!("ui-dialog-close-tab-title"),
-            fl!("ui-dialog-close-edits-body", name = name.as_str()),
+            if *unsent {
+                fl!("ui-dialog-close-edits-unsent-body", name = name.as_str())
+            } else {
+                fl!("ui-dialog-close-edits-body", name = name.as_str())
+            },
             fl!("ui-dialog-close-tab-confirm"),
         ),
         Dialog::ConfirmCloseTabs {
@@ -14622,6 +14732,34 @@ fn citrix_ica_dialog(confirmation: &CitrixConfirmation) -> Element<'_, Message> 
                 .on_press(Message::App(AppMessage::DismissDialog)),
             dialog_parts::action(fl!("ui-dialog-citrix-ica-confirm"), styles::danger)
                 .on_press(Message::App(AppMessage::ConfirmDialog)),
+        ]),
+    )
+}
+
+/// The question before files dropped on an SSH shell are uploaded, as the C# one: how many,
+/// the first names and the folder, and here the account and server they go to.
+fn terminal_drop_dialog(upload: &heimdall_app::TerminalDrop) -> Element<'_, Message> {
+    let items = fl!("ui-files-drop-items", count = upload.paths.len());
+    let body = column![
+        dialog_parts::body(fl!(
+            "ui-terminal-drop-body",
+            items = items,
+            names = upload.names.as_str(),
+            folder = upload.folder_shown.as_str()
+        )),
+        text(upload.account.as_str()).font(iced::Font::MONOSPACE),
+    ]
+    .spacing(spacing::SM);
+    dialog_parts::message(
+        Severity::Info,
+        fl!("ui-terminal-drop-title"),
+        body,
+        dialog_parts::buttons([
+            dialog_parts::cancel(),
+            dialog_parts::confirm(
+                fl!("ui-files-menu-upload"),
+                Some(Message::App(AppMessage::ConfirmDialog)),
+            ),
         ]),
     )
 }
@@ -15070,6 +15208,38 @@ fn edit_task(effect: Effect) -> Task<Message> {
     }
 }
 
+/// One entry of a run carried out: what ran as root said first, then the step done.
+fn batch_step_task(
+    tab: TabId,
+    operation: FileOperation,
+    journal: Option<OperationJournal>,
+) -> Task<Message> {
+    let target = operation
+        .root_target()
+        .map(|(action, path)| (action, path.clone()));
+    Task::perform(
+        file_operation_recorded_rooted(operation, journal),
+        std::convert::identity,
+    )
+    .then(move |(result, rooted)| {
+        let ran = target.clone().filter(|_| rooted).map(|(action, path)| {
+            Task::done(Message::App(AppMessage::Files(FilesMessage::RanAsRoot {
+                tab,
+                action,
+                path,
+                result: result.clone(),
+            })))
+        });
+        let done = Task::done(Message::App(AppMessage::Files(
+            FilesMessage::BatchStepDone { tab, result },
+        )));
+        match ran {
+            Some(ran) => ran.chain(done),
+            None => done,
+        }
+    })
+}
+
 /// The work of a Files tab: listing, transferring, changing entries; each change on the
 /// server recorded in `journal` when given.
 #[expect(clippy::too_many_lines, reason = "one arm per effect")]
@@ -15128,15 +15298,7 @@ fn files_task(effect: Effect, journal: Option<OperationJournal>) -> Task<Message
                 }))
             })
         }
-        Effect::FileBatchStep { tab, operation, .. } => Task::perform(
-            file_operation_recorded(*operation, journal),
-            move |result| {
-                Message::App(AppMessage::Files(FilesMessage::BatchStepDone {
-                    tab,
-                    result,
-                }))
-            },
-        ),
+        Effect::FileBatchStep { tab, operation, .. } => batch_step_task(tab, *operation, journal),
         Effect::FileOperation {
             tab,
             side,
@@ -16291,6 +16453,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         Dialog::ConfirmLocalCommand(confirmation) => local_command_dialog(confirmation),
         Dialog::ConfirmCitrixIca(confirmation) => citrix_ica_dialog(confirmation),
         Dialog::ConfirmRunScript(confirmation) => run_script_dialog(confirmation),
+        Dialog::ConfirmTerminalDrop(upload) => terminal_drop_dialog(upload),
         Dialog::ConfirmSendCommand(confirmation) => send_command_dialog(confirmation),
         Dialog::ConfirmBroadcastCommand(confirmation) => broadcast_command_dialog(confirmation),
         Dialog::ConfirmPostConnect(confirmation) => post_connect_dialog(confirmation),

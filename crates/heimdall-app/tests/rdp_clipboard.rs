@@ -22,11 +22,12 @@ use std::path::{Path, PathBuf};
 
 use heimdall_app::{
     App, AppConfig, AttemptId, ConnectionEvent, Effect, Message, Notice, SaveState, TabId,
+    open_vault,
 };
 use heimdall_core::profile::{ProfileId, RdpProfile};
 use heimdall_core::store::ProfileStore;
 use heimdall_rdp::{CopyRefusal, Framebuffer, LocalClipboard, SaveEnd};
-use heimdall_ssh::AgentSource;
+use heimdall_ssh::{AgentSource, Secret};
 use heimdall_term::GridSize;
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
@@ -356,4 +357,77 @@ fn an_image_goes_both_ways_between_the_clipboards() {
         matches!(effects.as_slice(), [Effect::WriteClipboardImage(written)] if **written == *image),
         "{effects:?}"
     );
+}
+
+/// The master password given: a new vault's when `create`, else the lock screen's answer.
+async fn master(app: &mut App, create: bool) {
+    if create {
+        app.update(Message::ShowVault);
+    }
+    let typed = || Secret::new("correct horse battery staple".to_owned());
+    let effects = app.update(Message::SubmitVault {
+        password: typed(),
+        new: None,
+        confirm: create.then(typed),
+    });
+    let [
+        Effect::OpenVault {
+            path,
+            password,
+            job,
+            ticket,
+        },
+    ] = <[Effect; 1]>::try_from(effects).expect("one effect")
+    else {
+        panic!("the vault was not asked for");
+    };
+    let result = open_vault(path, password, job).await;
+    app.update(Message::VaultOpened(ticket, result));
+}
+
+/// How many times the session was told to save the files since the last look.
+fn saves(offers: &mut mpsc::UnboundedReceiver<LocalClipboard>) -> usize {
+    std::iter::from_fn(|| offers.try_recv().ok())
+        .filter(|offer| matches!(offer, LocalClipboard::SaveRemoteFiles(_)))
+        .count()
+}
+
+#[tokio::test]
+async fn a_folder_picked_behind_the_lock_saves_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    master(&mut app, true).await;
+    let (tab, attempt) = open(&mut app);
+    let (mut offers, _) = ready(&mut app, tab, attempt, true);
+    event(
+        &mut app,
+        tab,
+        attempt,
+        ConnectionEvent::RdpRemoteFiles(true),
+    );
+    let folder = dir.path().join("saved");
+    let picked = || Message::SaveFolderPicked {
+        tab,
+        folder: Some(folder.clone()),
+    };
+    // Unlocked, the answer saves.
+    app.update(Message::SaveRemoteFiles(tab));
+    app.update(picked());
+    assert_eq!(saves(&mut offers), 1);
+    app.update(Message::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::RdpSaveEnded(SaveEnd::Cancelled { saved: 0, total: 1 }),
+    });
+
+    app.update(Message::SaveRemoteFiles(tab));
+    app.update(Message::LockVault);
+    assert_eq!(save_state(&app, tab), (false, Some(SaveState::Picking)));
+    app.update(picked());
+    assert_eq!(saves(&mut offers), 0);
+
+    master(&mut app, false).await;
+    app.update(Message::SaveRemoteFiles(tab));
+    app.update(picked());
+    assert_eq!(saves(&mut offers), 1);
 }

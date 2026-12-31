@@ -24,6 +24,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use data_encoding::BASE64;
+use heimdall_core::tools::ssh_key_audit::{self, SshKeyAuditResult};
 use russh::keys::ssh_key;
 use russh::keys::{PrivateKey, PublicKey, decode_secret_key};
 use thiserror::Error;
@@ -192,6 +193,17 @@ impl KeyFile {
     #[must_use]
     pub fn public_key(&self) -> Option<&PublicKey> {
         self.public_key.as_ref()
+    }
+
+    /// What the offline audit reads of the key without decrypting it: of its public key when
+    /// the format shows one, else of its PEM text. `None` when the audit cannot read it. The
+    /// text of the file is not handed out.
+    #[must_use]
+    pub fn strength(&self) -> Option<SshKeyAuditResult> {
+        match &self.public_key {
+            Some(public) => ssh_key_audit::audit(&public.to_openssh().ok()?),
+            None => ssh_key_audit::audit(&self.text),
+        }
     }
 
     /// Decrypts the key.

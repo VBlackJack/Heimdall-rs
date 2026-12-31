@@ -40,6 +40,12 @@ pub enum AgentChip {
 }
 
 impl App {
+    /// The agents sign-ins reach, as the settings say now.
+    #[must_use]
+    pub fn agent_source(&self) -> heimdall_ssh::AgentSource {
+        self.ssh_options().agent
+    }
+
     /// Applies a message about the profile form, then asks the agents when an SSH form
     /// opened and nothing is known of them yet.
     pub(super) fn profile_form_message(&mut self, message: Message) -> Vec<Effect> {

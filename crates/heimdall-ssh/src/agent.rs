@@ -53,7 +53,7 @@ use crate::prompter::{Prompter, SecurityKeyTouch};
 const AGENT_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Time allowed to an agent to list its keys, as the C# bounds its agent requests.
-const AGENT_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const AGENT_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Environment variable naming the agent socket or pipe.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -173,7 +173,7 @@ fn merge_keys(keys: &mut Vec<AgentKey>, listed: &[AgentIdentity]) {
 }
 
 /// What the user knows `place` as.
-fn name(place: &Place) -> String {
+pub(crate) fn name(place: &Place) -> String {
     match place {
         Place::Path(path) if path.as_os_str() == OPENSSH_AGENT_PIPE => {
             OPENSSH_AGENT_NAME.to_owned()
@@ -188,7 +188,7 @@ fn name(place: &Place) -> String {
     }
 }
 
-async fn bounded(connecting: impl Future<Output = Option<Agent>>) -> Option<Agent> {
+pub(crate) async fn bounded(connecting: impl Future<Output = Option<Agent>>) -> Option<Agent> {
     tokio::time::timeout(AGENT_CONNECT_TIMEOUT, connecting)
         .await
         .ok()
@@ -196,7 +196,7 @@ async fn bounded(connecting: impl Future<Output = Option<Agent>>) -> Option<Agen
 }
 
 /// Where an agent may be found.
-enum Place {
+pub(crate) enum Place {
     /// A socket or pipe.
     Path(PathBuf),
     /// Unix: the socket `SSH_AUTH_SOCK` names.
@@ -208,7 +208,7 @@ enum Place {
 }
 
 /// The places `source` designates, in the order their keys are offered.
-fn places(source: &AgentSource) -> Vec<Place> {
+pub(crate) fn places(source: &AgentSource) -> Vec<Place> {
     match source {
         AgentSource::Disabled => Vec::new(),
         AgentSource::Path(path) => vec![Place::Path(path.clone())],
@@ -272,7 +272,7 @@ pub(crate) fn windows_places(
     }
 }
 
-async fn reach(place: &Place) -> Option<Agent> {
+pub(crate) async fn reach(place: &Place) -> Option<Agent> {
     match place {
         Place::Path(path) => connect_path(path).await,
         #[cfg(unix)]

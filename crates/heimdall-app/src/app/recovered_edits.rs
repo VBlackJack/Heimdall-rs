@@ -33,10 +33,12 @@ use std::time::SystemTime;
 use heimdall_core::profile::ProfileId;
 use zeroize::Zeroizing;
 
-use super::{App, Dialog, Effect, Message, TabProfile};
+use super::{App, Dialog, Effect, Message, Notice, TabProfile};
+use crate::external_edit::{EditSession, Unsent, unsent};
 use crate::ids::{EditorId, TabId};
 use crate::integrated_edit::{EditorNotice, IntegratedEdit};
-use crate::recovered_edit::{self, Draft, DraftError, Origin, Store};
+use crate::recovered_edit::{self, Draft, DraftError, MAX_COPIES, Origin, Store};
+use crate::text_codec::Decoded;
 use heimdall_files::Fingerprint;
 
 /// What the key of the copies says of where it is.
@@ -97,6 +99,24 @@ struct Restored {
     name: String,
     /// The server's file as the copy's editor last knew it.
     fingerprint: Fingerprint,
+}
+
+/// Why the unsent save of an external edit has no sealed copy.
+enum Unsealed {
+    /// Every place is taken: another copy is never pushed out for it.
+    Full,
+    /// No saved profile to restore it into, no folder, no key, or the write failed.
+    NotKept,
+}
+
+/// Whether a file `tab` has open in an external editor has a save not sent to the server.
+pub(super) fn has_unsent_save(tab: &super::Tab) -> bool {
+    tab.files.as_deref().is_some_and(|files| {
+        files
+            .edits
+            .iter()
+            .any(|edit| !matches!(unsent(edit), Unsent::No))
+    })
 }
 
 /// A copy offered, with its text.
@@ -278,6 +298,112 @@ impl App {
                 self.seal_draft(tab, id, text);
             }
         }
+    }
+
+    /// The tabs no longer connected that hold a save not sent: an exit asks about them as
+    /// about unsaved text, the connected ones being asked about already.
+    pub(super) fn disconnected_with_unsent_save(&self) -> usize {
+        self.tabs
+            .iter()
+            .filter(|tab| !tab.is_live() && !tab.holds_unsaved_text() && has_unsent_save(tab))
+            .count()
+    }
+
+    /// Seals the saves of external edits not sent, as a lock that disconnects closes their
+    /// tabs: before the vault closes, which holds the key. What to say of them, in one
+    /// notice. The editor's own file is left where it is.
+    pub(super) fn seal_unsent_edits(&mut self) -> Option<Notice> {
+        let open: Vec<_> = self
+            .tabs
+            .iter()
+            .filter_map(|tab| Some((tab, tab.files.as_deref()?)))
+            .flat_map(|(tab, files)| {
+                files.edits.iter().map(move |edit| {
+                    // Seen twice by the look running now, it may be on its way; refused, it
+                    // may be on its way by "Send my version", which no flag says.
+                    let sending = (files.checking_edits && edit.candidate.is_some())
+                        || edit.refused.is_some();
+                    (origin_of(&tab.profile), edit.clone(), sending)
+                })
+            })
+            .collect();
+        let mut kept = Vec::new();
+        let mut not_kept = Vec::new();
+        let mut maybe_sent = 0;
+        for (origin, edit, sending) in open {
+            let decoded = match unsent(&edit) {
+                Unsent::No => continue,
+                Unsent::Unkeepable => {
+                    not_kept.push(Notice::RecoveredEditKeptInEditorFolder);
+                    continue;
+                }
+                Unsent::Text(decoded) => decoded,
+            };
+            match self.seal_unsent(origin, &edit, decoded) {
+                Ok(()) if sending => {
+                    maybe_sent += 1;
+                    kept.push(Notice::RecoveredExternalMaybeSent(edit.name));
+                }
+                Ok(()) => kept.push(Notice::RecoveredExternalStored(edit.name)),
+                Err(Unsealed::Full) => not_kept.push(Notice::RecoveredExternalFull(edit.name)),
+                Err(Unsealed::NotKept) => not_kept.push(Notice::RecoveredEditKeptInEditorFolder),
+            }
+        }
+        if !kept.is_empty() {
+            self.drafts.scanned = false;
+        }
+        if kept.len() + not_kept.len() > 1 {
+            return Some(Notice::RecoveredExternalSeveral {
+                kept: kept.len(),
+                maybe_sent,
+                not_kept: not_kept.len(),
+            });
+        }
+        kept.pop().or_else(|| not_kept.pop())
+    }
+
+    /// Seals `decoded`, the unsent save of `edit`, as a copy of its own, which no editor's
+    /// close deletes.
+    fn seal_unsent(
+        &mut self,
+        origin: Option<(String, String)>,
+        edit: &EditSession,
+        decoded: Decoded,
+    ) -> Result<(), Unsealed> {
+        let (Some(store), Some((profile, host))) = (self.drafts.store.clone(), origin) else {
+            return Err(Unsealed::NotKept);
+        };
+        let draft = Draft {
+            origin: Origin {
+                host,
+                path: edit.remote.as_bytes().to_vec(),
+                profile,
+            },
+            encoding: decoded.encoding,
+            fingerprint: edit.fingerprint,
+            sudo: edit.privileged,
+            text: Zeroizing::new(decoded.text),
+        };
+        if self.restorable_profile(&draft).is_err() {
+            return Err(Unsealed::NotKept);
+        }
+        // What is past its week goes first: it holds no place.
+        let _ = store.purge(SystemTime::now());
+        if store.names().len() >= MAX_COPIES {
+            return Err(Unsealed::Full);
+        }
+        if self.load_draft_key(true).is_err() {
+            return Err(Unsealed::NotKept);
+        }
+        let (Some(name), Some(key)) = (Store::new_name(), self.drafts.key.as_ref()) else {
+            return Err(Unsealed::NotKept);
+        };
+        recovered_edit::seal(key, &name, &draft)
+            .and_then(|bytes| store.write(&name, &bytes))
+            .map_err(|error| {
+                log::warn!("the unsent save of an external edit was not kept: {error:?}");
+                Unsealed::NotKept
+            })
     }
 
     /// Lets go of the copies of editors that closed as the workspace locked: they stay on

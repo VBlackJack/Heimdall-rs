@@ -23,6 +23,7 @@
 //! through a [`Prompter`], raced against cancellation and a deadline.
 
 mod agent;
+mod agent_keys;
 mod auth;
 mod certificate;
 mod client;
@@ -40,6 +41,7 @@ mod known_hosts;
 mod known_hosts_export;
 pub mod known_hosts_import;
 pub mod local_forward;
+mod negotiated;
 mod options;
 mod password_prompt;
 mod pins;
@@ -56,11 +58,14 @@ mod x11;
 mod xauthority;
 
 pub use agent::{AgentKey, AgentSurvey, probe as probe_agents, survey as survey_agents};
+pub use agent_keys::{
+    AgentOpError, LoadedAgent, LoadedKey, clear as clear_agent, list_loaded, remove_key,
+};
 pub use certificate::{
     Assessment as CertificateAssessment, EXPIRING_SOON_DAYS as CERTIFICATE_EXPIRING_SOON_DAYS,
     FileProblem as CertificateFileProblem, Inspection as CertificateInspection,
     SECONDS_PER_DAY as CERTIFICATE_SECONDS_PER_DAY, Status as CertificateStatus,
-    assess as assess_certificate, inspect as inspect_certificate,
+    assess as assess_certificate, expiry as certificate_expiry, inspect as inspect_certificate,
 };
 pub use client::{
     Routed, at_gateway, connect, establish, establish_via, establish_via_keeping_gateway,
@@ -85,6 +90,7 @@ pub use known_hosts::{
     KnownHostEntry, KnownHosts, KnownHostsError, Verdict, fingerprint, validate_host, verdict,
 };
 pub use known_hosts_export::KnownHostsExport;
+pub use negotiated::Negotiated;
 pub use options::{AgentSource, ConnectOptions, TerminalSize};
 pub use password_prompt::asks_for_the_account_password;
 pub use pins::{Carried, PinVerdict, Pins, carry_over, is_fingerprint, pin_verdict};

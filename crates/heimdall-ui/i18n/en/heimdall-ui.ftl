@@ -2070,6 +2070,17 @@ ui-files-drop-items = { $count ->
 ui-files-drop-overlay-target = Upload { $items } to { $folder }
 ui-files-drop-overlay-queued = Add { $items } to the queue for { $folder }
 
+## Files dropped on a SSH terminal, uploaded by SFTP.
+ui-terminal-drop-title = Upload files via SFTP
+ui-terminal-drop-body = Upload { $items } ({ $names }) to remote directory { $folder }?
+ui-terminal-drop-no-profile = Cannot upload dropped files: no SSH profile found for this session.
+ui-terminal-drop-lost = Upload cancelled: the session is no longer connected.
+ui-terminal-drop-locked = Upload cancelled: the workspace was locked.
+ui-terminal-drop-tab-closed = Upload cancelled: the Files tab was closed.
+ui-terminal-drop-no-user = Cannot upload dropped files: the SSH profile has no user name.
+ui-terminal-drop-profile-changed = Cannot upload dropped files: the SSH profile changed since this session was opened.
+ui-terminal-drop-connect-failed = Upload cancelled: could not connect to the server.
+
 ## The keys trusted for servers, on the Settings page, as the C# Host keys and Certificates pages.
 ui-trusted-host-keys-title = Trusted host keys
 ui-trusted-host-keys-hint = Review the SSH host keys Heimdall trusts for future connections.
@@ -2180,7 +2191,10 @@ ui-tunnel-problem-remote-host-invalid = Remote host must be a host name or an IP
 ui-tunnel-problem-remote-port = Remote port must be between { $min } and { $max }.
 ui-tunnel-problem-local-port = Local port must be between { $min } and { $max }.
 ui-tunnel-problem-local-port-in-use = Local port { $port } is already in use by an active tunnel.
+ui-tunnel-problem-remote-port-in-use = Remote port { $port } is already in use by an active tunnel.
 ui-tunnel-opened = Tunnel opened on local port { $port } → { $host }:{ $remote }.
+ui-tunnel-proxy-opened = SOCKS5 proxy opened on 127.0.0.1:{ $port }
+ui-tunnel-remote-opened = Reverse tunnel opened: remote:{ $remote } → 127.0.0.1:{ $local }
 ui-tunnel-failed = Tunnel creation failed: { $reason }
 ui-tunnel-closed = Tunnel on port { $port } closed.
 ui-tunnels-all-closed = All tunnels closed.
@@ -2453,6 +2467,7 @@ ui-citrix-cache-duplicates = { $count ->
 }
 ui-citrix-cache-setting-ignored = The saved setting { $setting } is not valid and was ignored.
 ui-dialog-close-edits-body = "{ $name }" has a file open in an external editor. Close the pane anyway? The editor stays open, but nothing will send its next save to the server.
+ui-dialog-close-edits-unsent-body = "{ $name }" has a file open in an external editor, and its last save has not been sent to the server. Close the pane anyway? The copy stays in the editor folder and may be deleted when another file is edited; nothing will send it to the server.
 ui-files-edits-title = Edited in an external editor
 ui-files-edit-watching = Each save in the editor is sent to the server.
 ui-files-edit-send-anyway = Send my version
@@ -2868,6 +2883,22 @@ ui-restore-dont = Don't restore
 ui-restore-selected = Restore selected
 ui-recovered-title = Recovered edits
 ui-recovered-message = These changes were not saved on the server when Heimdall locked or ended. They are kept sealed on this computer for 7 days.
+ui-recovered-external-stored = The last save of "{ $name }" was not sent to the server. It was kept, encrypted, in the recovered edits for about a week.
+ui-recovered-external-maybe-sent = The last save of "{ $name }" may already have been sent to the server. It was also kept, encrypted, in the recovered edits for about a week.
+ui-recovered-external-full = The recovered edits are full: the last save of "{ $name }" was not kept there. A temporary copy is on this computer and may be deleted when another file is edited.
+ui-recovered-external-in-folder = Your unsaved edit could not be kept encrypted. A temporary copy was saved on this computer and may be deleted when another file is edited.
+ui-recovered-external-several-kept = { $count ->
+    [one] { $count } unsent save was kept, encrypted, in the recovered edits.
+   *[other] { $count } unsent saves were kept, encrypted, in the recovered edits.
+}
+ui-recovered-external-several-maybe-sent = { $count ->
+    [one] { $count } of them may already have been sent to the server.
+   *[other] { $count } of them may already have been sent to the server.
+}
+ui-recovered-external-several-not-kept = { $count ->
+    [one] { $count } unsent save was not kept there: its temporary copy may be deleted when another file is edited.
+   *[other] { $count } unsent saves were not kept there: their temporary copies may be deleted when another file is edited.
+}
 ui-recovered-saved-at = Kept { $time }
 ui-recovered-unreadable = { $count ->
     [one] { $count } kept copy could not be read and was deleted.
@@ -4602,6 +4633,68 @@ ui-tool-sshaudit-finding-ecdsa-ok = ECDSA 256-bit is acceptable - consider Ed255
 ui-tool-sshaudit-finding-unencrypted = Private key is not encrypted - add a passphrase for protection
 ui-tool-sshaudit-finding-encrypted = Private key is encrypted with a passphrase
 ui-tool-sshaudit-finding-old-format = Old PEM format uses weak MD5-based encryption - convert to OpenSSH format
+ui-tool-sshaudit-fleet-title = SSH Fleet Compliance (Local Profiles)
+ui-tool-sshaudit-fleet-scan = Scan Fleet
+ui-tool-sshaudit-fleet-export = Export CSV
+ui-tool-sshaudit-fleet-empty = Click Scan Fleet to audit local SSH profiles, gateways, certificates, and pinned host keys offline.
+ui-tool-sshaudit-fleet-clean = No compliance issues found across your local SSH fleet.
+ui-tool-sshaudit-fleet-incomplete = Nothing wrong was found in what was checked; the rest was not checked.
+ui-tool-sshaudit-fleet-error = Fleet compliance scan failed: { $error }
+ui-tool-sshaudit-fleet-target-profile = Profile
+ui-tool-sshaudit-fleet-target-gateway = Gateway
+ui-tool-sshaudit-fleet-target-host-key = HostKey
+ui-tool-sshaudit-fleet-finding-legacy = Allows legacy cryptographic algorithms (SHA-1 / CBC / ssh-rsa).
+ui-tool-sshaudit-fleet-finding-key-missing = Configured SSH key file is missing or unreadable.
+ui-tool-sshaudit-fleet-finding-key-unparseable = Configured SSH key file is corrupt or not a recognized SSH key format.
+ui-tool-sshaudit-fleet-finding-unencrypted = Private SSH key file is stored without a passphrase.
+ui-tool-sshaudit-fleet-finding-cert-missing = Configured OpenSSH user certificate file is missing or unreadable.
+ui-tool-sshaudit-fleet-finding-cert-invalid = OpenSSH user certificate file could not be parsed.
+ui-tool-sshaudit-fleet-finding-revoked = Pinned host key matches a local @revoked rule.
+ui-tool-sshaudit-fleet-finding-weak-key = Configured SSH key uses a weak algorithm or key size ({ $algorithm }, { $bits } bits).
+ui-tool-sshaudit-fleet-finding-weak-key-unsized = Configured SSH key uses a weak algorithm or key size ({ $algorithm }).
+ui-tool-sshaudit-fleet-more =
+    { $count ->
+        [one] { $count } more finding is not shown; the CSV export holds them all.
+       *[other] { $count } more findings are not shown; the CSV export holds them all.
+    }
+ui-tool-sshaudit-fleet-finding-cert-expired = OpenSSH user certificate expired on { $date }.
+ui-tool-sshaudit-fleet-finding-hostkey-algorithm = Pinned host key uses legacy algorithm { $algorithm } (prefer ssh-ed25519 or rsa-sha2-*).
+ui-tool-sshaudit-fleet-finding-hostkey-short = Pinned RSA host key is too short ({ $bits } bits, minimum { $minimum }).
+ui-tool-sshaudit-fleet-profiles =
+    { $count ->
+        [one] { $count } profile
+       *[other] { $count } profiles
+    }
+ui-tool-sshaudit-fleet-gateways =
+    { $count ->
+        [one] { $count } gateway
+       *[other] { $count } gateways
+    }
+ui-tool-sshaudit-fleet-host-keys =
+    { $count ->
+        [one] { $count } host key
+       *[other] { $count } host keys
+    }
+ui-tool-sshaudit-fleet-critical =
+    { $count ->
+        [one] { $count } critical
+       *[other] { $count } critical
+    }
+ui-tool-sshaudit-fleet-warnings =
+    { $count ->
+        [one] { $count } warning
+       *[other] { $count } warnings
+    }
+ui-tool-sshaudit-fleet-not-checked =
+    { $count ->
+        [one] { $count } not checked
+       *[other] { $count } not checked
+    }
+ui-tool-sshaudit-fleet-finding-cert-expiring =
+    { $days ->
+        [one] OpenSSH user certificate expires in { $days } day ({ $date }).
+       *[other] OpenSSH user certificate expires in { $days } days ({ $date }).
+    }
 ui-tool-sshaudit-help =
     SSH Key Auditor
 
@@ -4621,6 +4714,8 @@ ui-tool-sshaudit-help =
     - Key size adequacy (RSA: min 2048, recommended 4096)
     - Encryption status (unencrypted private keys flagged)
     - Format security (old PEM encryption vs modern OpenSSH)
+
+    The fleet compliance scan reads the key and certificate files your local profiles and gateways name, and the host keys you trust, without connecting. Profiles and gateways of shared sources are not included.
 
 ui-tool-sshserveraudit-name = SSH Server Audit
 ui-tool-sshserveraudit-description = Cryptographic audit of an SSH server's key exchange, host key, cipher and MAC algorithms
@@ -7242,6 +7337,24 @@ ui-agent-key-not-loaded = Not loaded now
 ui-agent-key-refresh = Refresh
 ui-agent-key-hint = This is the only agent key offered to the server. If it is not loaded in the agent, the connection is refused.
 ui-agent-key-forwarding-warning = Agent forwarding is on: the remote host can still use every key of the agent, not only the chosen one.
+ui-find-case = Aa
+ui-find-regex = .*
+ui-find-case-tip = Match case (Aa)
+ui-find-regex-tip = Use regular expression (.*)
+ui-find-invalid = Invalid regex
+ui-find-too-costly = Pattern too costly
+ui-files-root-badge = root { $count }
+ui-files-root-badge-listings = root
+ui-files-root-tip = Root (sudo) used in this pane. Operations: { $count }, failed: { $failed }, directory listings: { $listings }.
+ui-files-root-title = Recent root actions
+ui-files-root-listing = Directory listings as root: { $count }, latest: { $path }
+ui-files-root-open = Open for editing: { $path }
+ui-files-root-save = Save: { $path }
+ui-files-root-chmod = Permission change: { $path }
+ui-files-root-delete = Delete: { $path }
+ui-files-root-line = { $time } { $action } ({ $outcome })
+ui-files-root-ok = succeeded
+ui-files-root-failed = failed
 
 ui-import-dropped-strict-crypto = strict modern SSH cryptographic policy
 ui-import-dropped-legacy-crypto = legacy compatible SSH cryptographic policy
@@ -7257,3 +7370,44 @@ ui-health-uptime-value = { $days } d { $hours } h { $minutes } min
 ui-health-load-value = { $one } { $five } { $fifteen }
 
 ui-tool-portscan-open-browser = Open in Browser ({ $url })
+ui-session-crypto-button = Encryption
+ui-session-crypto-tooltip = SSH transport & crypto diagnostics (click to copy)
+ui-session-crypto-summary =
+    Server: { $server }
+    KEX: { $kex }
+    Host key: { $hostkey }
+    Cipher: { $cipher }
+    MAC: { $mac }
+    Compression: { $compression }
+    Active forwards: { $forwards }
+ui-session-crypto-mac-included = included in the cipher
+ui-session-crypto-weak = Warning: legacy or weak SSH algorithm negotiated.
+ui-session-crypto-pq = Post-quantum hybrid key exchange active.
+ui-agent-manage-title = Loaded SSH Agents
+ui-agent-manage-refresh = Refresh
+ui-agent-manage-empty = No keys currently loaded in any reachable SSH agent.
+ui-agent-manage-remove = Remove
+ui-agent-manage-clear = Clear Agent
+ui-agent-manage-cancel = Cancel
+ui-agent-manage-confirm = Remove { $fingerprint } from { $agent }? The key leaves the agent.
+ui-agent-manage-clear-confirm = Remove all keys from { $agent }? They leave the agent.
+ui-agent-manage-removed = Removed key { $fingerprint } from SSH agent.
+ui-agent-manage-cleared = All keys removed from { $agent }.
+ui-agent-manage-error-remove = The SSH agent refused to remove the key.
+ui-agent-manage-error-clear = Could not clear SSH agent.
+ui-agent-manage-error-list = The SSH agent refused to list its keys.
+ui-agent-manage-error-unreachable = No writable SSH agent is running.
+ui-agent-manage-error-protocol = The SSH agent's answer could not be read.
+ui-agent-manage-unknown = The agent did not answer in time. Check the list.
+ui-agent-manage-unreadable = Keys that could not be read: { $count }
+ui-agent-manage-certificate = certificate
+ui-tree-deploy-key = Deploy SSH public key...
+ui-tool-authkeys-browse = Browse for a .pub file...
+ui-tool-authkeys-agent = Keys of the SSH agent
+ui-tool-authkeys-agent-choose = Choose a key
+ui-tool-authkeys-agent-empty = No key in the agent.
+ui-tool-authkeys-confirm-add = Add { $fingerprint } to the authorized keys of { $session } ({ $account })?
+ui-tool-authkeys-confirm-options = Written with the options: { $options }
+ui-tool-authkeys-confirm-no-options = Written with no options.
+ui-agent-manage-error-lost = The connection to the agent was lost before it answered. Check the list.
+ui-tool-authkeys-confirm-comment = Comment: { $comment }

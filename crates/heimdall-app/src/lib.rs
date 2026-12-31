@@ -68,10 +68,12 @@ pub mod rdpmanager;
 pub mod reachability;
 pub mod recovered_edit;
 pub mod reduced_motion;
+pub mod root_log;
 pub mod route_test;
 pub mod scheduled_form;
 pub mod script_shell;
 pub mod server_health;
+pub mod session_crypto;
 pub mod session_forward;
 pub mod session_log;
 pub mod share;
@@ -79,6 +81,7 @@ pub mod shared_cache;
 pub mod shared_report;
 pub mod shared_sessions;
 mod sink;
+pub mod ssh_fleet_audit;
 pub mod steps_draft;
 pub mod sudo_edit;
 pub mod sudo_mode;
@@ -104,6 +107,7 @@ pub mod winrm_preflight;
 pub mod x11_server;
 
 pub use app::ExternalToolMessage;
+pub use app::FindProblem;
 pub use app::STARTUP_SLOW_AFTER;
 pub use app::SavedCredentials;
 pub use app::SessionLoadNotice;
@@ -132,12 +136,12 @@ pub use app::{
     SendConfirmation, SendTarget, SentCommand, SessionState, SessionStatus, SessionsCounts,
     SessionsMessage, SessionsPreview, SessionsRow, SessionsSource, SettingsMessage, ShareMessage,
     ShareStatus, SudoAction, SystemCredentials, Tab, TabFolderLabel, TabGroup, TabGroupAttention,
-    TabGroupHeader, TabGroupKey, TabMenuMessage, TabProfile, ToolWords, TreeFilter, TreeRow,
-    TrustedKey, TrustedKeys, TrustedKeysMessage, TunnelMessage, UNLOCK_SECRET_ENTRY, UnusableFile,
-    UpdateMessage, UpdateStatus, VAULT_FILE_NAME, VaultDialog, VaultHelloCard, VaultHelloMessage,
-    VaultHelloStatus, VaultJob, VaultMode, VaultProblem, VaultStatus, VaultTicket, WHEEL_LINES,
-    bulk_password_refusal, folder_label, local_date_time, master_password_problem, open_vault,
-    search_folded, should_auto_lock,
+    TabGroupHeader, TabGroupKey, TabMenuMessage, TabProfile, TerminalDrop, ToolWords, TreeFilter,
+    TreeRow, TrustedKey, TrustedKeys, TrustedKeysMessage, TunnelMessage, UNLOCK_SECRET_ENTRY,
+    UnusableFile, UpdateMessage, UpdateStatus, VAULT_FILE_NAME, VaultDialog, VaultHelloCard,
+    VaultHelloMessage, VaultHelloStatus, VaultJob, VaultMode, VaultProblem, VaultStatus,
+    VaultTicket, WHEEL_LINES, bulk_password_refusal, folder_label, local_date_time,
+    master_password_problem, open_vault, search_folded, should_auto_lock,
 };
 pub use app::{CapturedCommand, capture_platform, clean_selection, to_command_line};
 pub use app::{CarriedCertificates, ImportedPreferences};

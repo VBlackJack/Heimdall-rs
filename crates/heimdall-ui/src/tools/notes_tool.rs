@@ -31,7 +31,7 @@ use iced::widget::text_editor::{Action, Content};
 use iced::widget::{Column, button, column, container, row, scrollable, text, text_input};
 use iced::{Element, Length, Task};
 
-use super::{CopySlot, ToolMessage, ToolPane};
+use super::{CopySlot, LocalizedText, ToolMessage, ToolPane};
 use crate::i18n::fl;
 use crate::shell::Message;
 use crate::styles;
@@ -106,22 +106,22 @@ enum Status {
     /// Nothing.
     None,
     /// The notes' folder could not be read: what the system said.
-    ListFailed(String),
+    ListFailed(LocalizedText),
     /// The notes have no folder on this platform.
     NoFolder,
     /// A note could not be saved, made or deleted: what the system said.
-    WriteFailed(String),
+    WriteFailed(LocalizedText),
 }
 
 /// The fixed sentence for a failed file operation, `operation` named in the log with the kind
 /// and the system code of `error`, never its text (`FileFailureText`, `NotesToolViewModel`).
-fn failure_text(operation: &str, error: &std::io::Error) -> String {
+fn failure_text(operation: &str, error: &std::io::Error) -> LocalizedText {
     log::warn!(
         "notes: {operation} failed: {:?} (code {:?})",
         error.kind(),
         error.raw_os_error()
     );
-    crate::texts::file_failure_named(error)
+    LocalizedText::file_failure(error, crate::texts::file_failure_named)
 }
 
 /// What waits for the changes of the note shown to be written: they could not be, and going
@@ -429,14 +429,12 @@ impl NotesPane {
         match &self.status {
             Status::None => None,
             Status::NoFolder => Some((fl!("ui-tool-notes-error-no-folder"), true)),
-            Status::ListFailed(error) => Some((
-                fl!("ui-tool-notes-error-list", error = error.as_str()),
-                true,
-            )),
-            Status::WriteFailed(error) => Some((
-                fl!("ui-tool-notes-error-save", error = error.as_str()),
-                true,
-            )),
+            Status::ListFailed(error) => {
+                Some((fl!("ui-tool-notes-error-list", error = error.text()), true))
+            }
+            Status::WriteFailed(error) => {
+                Some((fl!("ui-tool-notes-error-save", error = error.text()), true))
+            }
         }
     }
 
@@ -892,5 +890,14 @@ mod tests {
         assert_eq!(pane.status, Status::NoFolder);
         pane.update(NotesMessage::New);
         assert!(pane.notes.is_empty());
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+        let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let said = failure_text("write", &error);
+        assert!(deferred(Some(&said)));
+        assert_eq!(said.text(), crate::texts::file_failure_named(&error));
     }
 }

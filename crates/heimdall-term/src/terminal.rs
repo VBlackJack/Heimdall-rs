@@ -22,6 +22,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -671,6 +672,79 @@ impl Terminal {
             );
             line += 1;
         }
+        self.land(&matches, direction)
+    }
+
+    /// As [`Self::find`], with `matcher` saying what matches: it takes each row's text, as
+    /// written, its trailing blanks trimmed, and returns the byte ranges of the matches in
+    /// it, left to right. An empty range is no match. `None` from it stops the search:
+    /// nothing is found, and the selection is cleared.
+    pub fn find_with(
+        &mut self,
+        direction: FindDirection,
+        mut matcher: impl FnMut(&str) -> Option<Vec<Range<usize>>>,
+    ) -> Option<Found> {
+        self.find_padded(direction, |row| matcher(row.trim_end_matches([' ', '\t'])))
+    }
+
+    /// As [`Self::find_with`], each row's trailing blanks kept, as [`Self::find`] reads
+    /// them: for a text looked for as typed, which may end in a space.
+    pub fn find_padded(
+        &mut self,
+        direction: FindDirection,
+        mut matcher: impl FnMut(&str) -> Option<Vec<Range<usize>>>,
+    ) -> Option<Found> {
+        let (top, bottom) = (self.term.topmost_line(), self.term.bottommost_line());
+        let mut hits = Vec::new();
+        let mut line = top;
+        while line <= bottom {
+            let (text, columns) = self.row_text(line);
+            let Some(ranges) = matcher(&text) else {
+                self.term.selection = None;
+                return None;
+            };
+            hits.extend(
+                ranges
+                    .into_iter()
+                    .filter(|range| !range.is_empty())
+                    .filter_map(|range| {
+                        let start = *columns.get(range.start)?;
+                        let end = *columns.get(range.end - 1)?;
+                        Some((line, Column(start), Column(end)))
+                    }),
+            );
+            line += 1;
+        }
+        self.land(&hits, direction)
+    }
+
+    /// The text of the row at `line`, and the column of each of its bytes.
+    fn row_text(&self, line: Line) -> (String, Vec<usize>) {
+        let row = &self.term.grid()[line];
+        let mut text = String::new();
+        let mut columns = Vec::new();
+        for col in 0..self.term.columns() {
+            let cell = &row[Column(col)];
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            text.push(cell.c);
+            columns.resize(text.len(), col);
+        }
+        (text, columns)
+    }
+
+    /// Selects and shows the match `direction` leads to among `matches`, all of them in the
+    /// order of the history, as [`Self::find`] says; none, the selection cleared, when there
+    /// is none.
+    fn land(
+        &mut self,
+        matches: &[(Line, Column, Column)],
+        direction: FindDirection,
+    ) -> Option<Found> {
         let total = matches.len();
         if total == 0 {
             self.term.selection = None;
