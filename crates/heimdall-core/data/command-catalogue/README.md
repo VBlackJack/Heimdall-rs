@@ -19,7 +19,7 @@ question.
 | What | Value |
 |---|---|
 | Repository | C# Heimdall (`G:\_Projects\Heimdall`, `VBlackJack/Heimdall`) |
-| Commit | `edb753df5da6508418d9da5bcdbc71ac87a5f90f` (master on 2026-10-28: the seed of v2026.102702 plus the Spanish texts and the later fixes) |
+| Commit | `da99d23778b49bc43bd77ece0b83cf720bd82f49` (tag v2026.122302) |
 | Folder | `data/seed/actions` |
 | Files | 527 |
 | Also copied | `data/packs/windows-workstation-debloat.json`, same commit, to `data/packs` at the root of the workspace (an optional import, not part of this catalogue) |

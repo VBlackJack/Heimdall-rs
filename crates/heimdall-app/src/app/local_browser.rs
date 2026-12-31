@@ -104,7 +104,7 @@ impl App {
             .unwrap_or_else(|| self.config.files_start.clone());
         let pane = TabId::fresh();
         let mut tab = Tab::new(
-            self.terminal_palette(),
+            self.terminal_config(),
             pane,
             TabProfile::Local(local),
             Purpose::Files,

@@ -107,10 +107,7 @@ impl App {
             self.dialog = Some(Dialog::save_failed(&error));
             return Vec::new();
         }
-        let palette = self.terminal_palette();
-        for tab in &mut self.tabs {
-            tab.terminal.set_palette(palette);
-        }
+        self.apply_to_open_terminals();
         self.tell(Notice::SettingsImported(count));
         // Credential Guard required by the file: checked now, as when turned on by hand.
         if before.require_credential_guard {

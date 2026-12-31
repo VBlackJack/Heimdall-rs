@@ -854,6 +854,8 @@ ui-openssh-diag-include-nomatch = Aucun fichier ne correspond à l'Include : { $
 ui-openssh-diag-file-line = { $file }, ligne { $line } : { $said }
 ui-openssh-diag-wildcard = Alias avec wildcard ignoré : { $value }
 ui-openssh-diag-unknown = Directive inconnue ignorée : { $value }
+ui-openssh-diag-remote-command = RemoteCommand laissée de côté, ce n'est pas une ligne que l'on puisse saisir : { $value }
+ui-openssh-diag-remote-token = RemoteCommand importée telle quelle, ses substitutions % ne sont pas faites : { $value }
 ui-openssh-diag-port = Port invalide { $value } ; repli sur 22
 ui-openssh-diag-duplicate = Alias dupliqué dans le fichier ignoré : { $value }
 ui-openssh-diag-proxycommand = ProxyCommand n'est pas pris en charge ; Heimdall prend uniquement en charge les sauts TCP natifs via ProxyJump : { $value }
@@ -1657,6 +1659,12 @@ ui-settings-minimum-contrast-off = Désactivé
 ui-settings-minimum-contrast-low = 3:1 (grand texte)
 ui-settings-minimum-contrast-standard = 4,5:1
 ui-settings-minimum-contrast-high = 7:1 (strict)
+ui-settings-lines-unit = lignes
+ui-settings-terminal-scrollback = Historique de défilement
+ui-settings-terminal-scrollback-hint = Chaque onglet consomme de la mémoire à mesure que son historique se remplit : pour un terminal large de 200 colonnes, jusqu'à environ 48 Mo à 10 000 lignes et 480 Mo à 100 000.
+ui-settings-terminal-scrollback-refused = L'historique du terminal doit être compris entre { $min } et { $max } lignes.
+ui-settings-terminal-osc52-write = Autoriser les programmes du terminal à écrire dans le presse-papiers (OSC 52)
+ui-settings-terminal-osc52-write-hint = Un programme d'un terminal, y compris sur un serveur, peut alors remplacer ce que vous allez coller. La lecture du presse-papiers reste bloquée.
 
 ## Règles de surlignage du terminal dans la page Paramètres, comme les "Règles de surlignage" de la carte Terminal du C#.
 ui-settings-terminal-highlights = Surligner les mots-clés des journaux dans les terminaux
@@ -2014,10 +2022,16 @@ ui-tunnels-all-closed = Tous les tunnels fermés.
 ui-tunnel-port-copied = Port { $port } copié dans le presse-papiers.
 ui-tunnel-closed-reason = { $closed } ({ $reason })
 ui-tunnel-auto-reconnect-label = Se reconnecter automatiquement
-ui-tunnel-auto-reconnect-hint = Si la connexion tombe, le tunnel se rouvre tout seul : { $first } s avant la première tentative, jusqu'à { $last } s entre les suivantes, { $attempts } tentatives au plus. Non enregistré : ne vaut que pour ce tunnel.
+ui-tunnel-auto-reconnect-hint = { $attempts ->
+    [one] Si la connexion tombe, le tunnel se rouvre tout seul : { $first } s avant la première tentative, { $attempts } tentative au plus. Non enregistré : ne vaut que pour ce tunnel.
+   *[other] Si la connexion tombe, le tunnel se rouvre tout seul : { $first } s avant la première tentative, jusqu'à { $last } s entre les suivantes, { $attempts } tentatives au plus. Non enregistré : ne vaut que pour ce tunnel.
+}
 ui-tunnel-reconnected = Le tunnel du port { $port } est de nouveau ouvert.
 ui-tunnel-reconnect-stopped = Le tunnel du port { $port } ne se reconnectera pas tout seul : { $reason }
-ui-tunnel-reconnect-exhausted = Le tunnel du port { $port } n'a pas pu être rouvert après { $attempts } tentatives.
+ui-tunnel-reconnect-exhausted = { $attempts ->
+    [one] Le tunnel du port { $port } n'a pas pu être rouvert après { $attempts } tentative.
+   *[other] Le tunnel du port { $port } n'a pas pu être rouvert après { $attempts } tentatives.
+}
 ui-tunnel-reconnect-host-key = Tunnel du port { $port } : reconnexion automatique arrêtée, la clé d'hôte de la passerelle n'est pas approuvée. Rouvrez le tunnel à la main pour la vérifier.
 ui-tunnel-reconnect-needs-sign-in = Tunnel du port { $port } : reconnexion automatique arrêtée, la passerelle demande une connexion qui n'est pas enregistrée. Rouvrez le tunnel à la main.
 ui-error-local-port-unavailable = Le port local { $port } est déjà utilisé, ou réservé par le système.
@@ -2326,6 +2340,7 @@ ui-files-menu-edit-integrated = Éditer
 ui-editor-save = Enregistrer
 ui-editor-close = Fermer
 ui-editor-overwrite = Écraser
+ui-editor-save-utf8 = Enregistrer en UTF-8
 ui-editor-reload = Recharger
 ui-editor-opening = Ouverture de { $name }...
 ui-editor-position = Ln { $line }, Col { $column }
@@ -2350,6 +2365,8 @@ ui-editor-notice-changed = Le fichier a changé sur le serveur depuis son ouvert
 ui-editor-notice-reloaded = { $name } a été rechargé depuis le serveur. Votre modification non enregistrée a été remplacée.
 ui-editor-notice-reload-failed = Le fichier du serveur n'a pas pu être relu : votre texte est conservé tel quel. { $reason }
 ui-editor-notice-unencodable = Non enregistré : le caractère ligne { $line }, colonne { $column } ne peut pas être stocké en Latin-1.
+ui-editor-notice-utf8-loss = L'enregistrer en UTF-8 le conserve, mais un programme qui lit le fichier en Latin-1 affichera mal ses caractères accentués.
+ui-editor-notice-utf8-refused = Il ne peut pas non plus être enregistré en UTF-8 : le fichier contient aussi des caractères d'un autre encodage, comme Windows-1252, qui seraient abîmés.
 ui-editor-notice-save-running = L'enregistrement est encore en cours.
 ui-editor-notice-session-ended = La session est terminée : vos modifications sont conservées. Reconnectez-vous pour les enregistrer.
 ui-editor-notice-failed = Échec de l'enregistrement : { $reason }
@@ -2418,6 +2435,7 @@ ui-settings-ssh-agent-pageant-only = Pageant uniquement
 ui-settings-ssh-agent-preference-hint = Contrôle quelles clés d'agent SSH Heimdall essaie en premier. Les changements s'appliquent à la prochaine connexion.
 ui-status-screenshot-copied = Capture d'écran copiée dans le presse-papiers
 ui-status-screenshot-failed = Échec de la capture d'écran
+ui-status-clipboard-busy = Le presse-papiers est utilisé par un autre programme ; réessayez.
 ui-status-secret-copy-failed = Non copié : le presse-papiers n'a pas pu recevoir le secret avec sa protection. Rien n'y a été placé.
 ui-status-keys-sent = { $keys } envoyé à la session distante
 ui-status-keys-not-sent = Impossible d'envoyer les touches à la session distante.
@@ -6468,6 +6486,7 @@ ui-tool-cmdlib-value-path = { $label } doit être un chemin d'au plus { $max } c
 ui-tool-cmdlib-value-long = { $label } dépasse { $max } caractères.
 ui-tool-cmdlib-value-dangerous = { $label } contient un caractère que le shell lirait comme de la syntaxe.
 ui-tool-cmdlib-value-control = { $label } contient un saut de ligne ou un autre caractère de contrôle.
+ui-tool-cmdlib-value-option-or-traversal = { $label } ne doit pas commencer par un tiret ni contenir deux points de suite.
 ui-tool-cmdlib-import = Importer
 ui-tool-cmdlib-export = Exporter
 ui-tool-cmdlib-import-title = Importer des commandes
@@ -6859,6 +6878,11 @@ ui-settings-ssh-auto-reconnect-first-delay = Délai avant la première tentative
 ui-settings-ssh-auto-reconnect-second-delay = Délai avant la deuxième tentative
 ui-settings-ssh-auto-reconnect-subsequent-delay = Délai avant chaque tentative suivante
 ui-settings-ssh-auto-reconnect-delay-refused = Le délai doit être compris entre { $min } et { $max } secondes.
+ui-settings-tunnel-reconnect-attempts = Tentatives max de reconnexion de tunnel
+ui-settings-tunnel-reconnect-attempts-refused = Le nombre max de reconnexions de tunnel doit être entre { $min } et { $max }.
+ui-settings-health-interval = Intervalle du moniteur de santé serveur
+ui-settings-health-interval-hint = Fréquence à laquelle un panneau de santé ouvert demande ses mesures au serveur.
+ui-settings-health-interval-refused = L'intervalle du moniteur de santé serveur doit être compris entre { $min } et { $max } secondes.
 ui-settings-rdp-confirm-disconnect = Confirmer avant de déconnecter une session RDP
 ui-settings-rdp-confirm-disconnect-hint = Demande une confirmation quand on appuie sur le bouton Déconnecter d'une session RDP.
 ui-settings-rdp-redirection-indicators = Toujours afficher tous les indicateurs de redirection
@@ -7292,3 +7316,18 @@ ui-agent-key-not-loaded = Non chargée actuellement
 ui-agent-key-refresh = Actualiser
 ui-agent-key-hint = C'est la seule clé d'agent proposée au serveur. Si elle n'est pas chargée dans l'agent, la connexion est refusée.
 ui-agent-key-forwarding-warning = Le transfert d'agent est activé : l'hôte distant peut quand même utiliser toutes les clés de l'agent, pas seulement celle choisie.
+
+ui-import-dropped-strict-crypto = politique cryptographique SSH moderne stricte
+ui-import-dropped-legacy-crypto = politique cryptographique SSH compatible ancien
+ui-import-dropped-startup-command = commande de démarrage
+ui-import-dropped-set-env = { $count ->
+    [one] { $count } variable d'environnement (SetEnv)
+   *[other] { $count } variables d'environnement (SetEnv)
+}
+
+ui-health-uptime = Disponibilité
+ui-health-load = Charge moy.
+ui-health-uptime-value = { $days } j { $hours } h { $minutes } min
+ui-health-load-value = { $one } { $five } { $fifteen }
+
+ui-tool-portscan-open-browser = Ouvrir dans le navigateur ({ $url })

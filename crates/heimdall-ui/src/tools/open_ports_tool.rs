@@ -24,6 +24,7 @@ use iced::{Alignment, Element, Length, Task, Theme};
 use heimdall_core::tools::open_ports::{self, IDLE_PID, PortEntry};
 use heimdall_core::tools::system_program::ProgramError;
 
+use super::LocalizedText;
 use super::system_tables::{listing_error_text, read_time_now};
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
@@ -51,7 +52,7 @@ pub enum OpenPortsMessage {
 #[derive(Debug, Default)]
 pub struct OpenPortsPane {
     running: bool,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     ports: Vec<PortEntry>,
     filter: String,
     last_count: usize,
@@ -111,7 +112,7 @@ impl OpenPortsPane {
             OpenPortsMessage::Finished(Err(error)) => {
                 // A failure is said, never shown as an empty list.
                 self.running = false;
-                self.error = Some(listing_error_text(&error));
+                self.error = Some(LocalizedText::new(move || listing_error_text(&error)));
                 self.ports.clear();
                 self.last_time = None;
                 Outcome::None
@@ -201,7 +202,7 @@ impl OpenPortsPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -422,7 +423,10 @@ mod tests {
         assert_eq!(pane.ports.len(), 1);
         assert!(pane.last_time.is_some());
         let _ = pane.update(tab, OpenPortsMessage::Finished(Err(ProgramError::TimedOut)));
-        assert_eq!(pane.error, Some(fl!("ui-tool-systable-error-timeout")));
+        assert_eq!(
+            pane.error.as_ref().map(LocalizedText::text),
+            Some(fl!("ui-tool-systable-error-timeout"))
+        );
         assert!(pane.ports.is_empty());
         assert_eq!(pane.last_time, None);
         assert!(!pane.running);
@@ -457,5 +461,16 @@ mod tests {
                 .as_str()
             )
         );
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = OpenPortsPane::default();
+        let failed = OpenPortsMessage::Finished(Err(ProgramError::TimedOut));
+        let _ = pane.update(tab, failed);
+        assert!(deferred(pane.error.as_ref()));
     }
 }

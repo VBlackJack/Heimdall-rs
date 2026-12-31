@@ -106,6 +106,9 @@ pub(super) const CLASSIFIED: &[(&str, Review)] = &[
     ("terminal.minimum_contrast", PLAIN),
     ("terminal.highlights", PLAIN),
     ("terminal.highlight_rules", PLAIN),
+    ("terminal.scrollback_lines", PLAIN),
+    // C# `TerminalAllowOsc52Clipboard`: a server writing what is pasted next.
+    ("terminal.osc52_write", OFF_STRICT),
     // Every session's transcript written to disk, what was typed and shown included.
     ("session_log.enabled", OFF_STRICT),
     ("session_log.directory", PLAIN),
@@ -151,6 +154,8 @@ pub(super) const CLASSIFIED: &[(&str, Review)] = &[
     ("ssh.auto_reconnect_first_delay", PLAIN),
     ("ssh.auto_reconnect_second_delay", PLAIN),
     ("ssh.auto_reconnect_subsequent_delay", PLAIN),
+    ("ssh.tunnel_reconnect_attempts", PLAIN),
+    ("ssh.health_interval", PLAIN),
     ("ssh.anti_idle_interval", PLAIN),
     ("ssh.keep_alive_interval", PLAIN),
     // The share folder's port and time: numbers, no secret.

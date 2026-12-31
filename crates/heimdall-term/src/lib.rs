@@ -44,9 +44,9 @@ pub use palette::{Palette, Rgb};
 pub use paste::encode_paste;
 pub use plain::PlainText;
 pub use terminal::{
-    CellPixels, CellPoint, CellWidth, ClipboardPolicy, CursorStyle, FeedOutput, FindDirection,
-    Found, GridSize, Screen, ScreenCell, ScreenCursor, SelectionKind, Terminal, TerminalConfig,
-    TitleChange, Underline,
+    CellPixels, CellPoint, CellWidth, ClipboardPolicy, CursorStyle, DEFAULT_SCROLLBACK_LINES,
+    FeedOutput, FindDirection, Found, GridSize, Screen, ScreenCell, ScreenCursor, SelectionKind,
+    Terminal, TerminalConfig, TitleChange, Underline,
 };
 pub use working_directory::{
     MAX_REPORT_LENGTH, WorkingDirectoryScanner, local_folder, unix_folder, windows_folder,

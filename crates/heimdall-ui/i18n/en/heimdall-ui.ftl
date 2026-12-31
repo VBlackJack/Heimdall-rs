@@ -994,6 +994,8 @@ ui-openssh-diag-include-nomatch = No file matches the Include: { $value }
 ui-openssh-diag-file-line = { $file }, line { $line }: { $said }
 ui-openssh-diag-wildcard = Wildcard alias ignored: { $value }
 ui-openssh-diag-unknown = Unknown directive ignored: { $value }
+ui-openssh-diag-remote-command = RemoteCommand left out, not a single line that can be typed: { $value }
+ui-openssh-diag-remote-token = RemoteCommand imported as written, its % tokens are not expanded: { $value }
 ui-openssh-diag-port = Invalid port { $value }; falling back to 22
 ui-openssh-diag-duplicate = Duplicate alias within file ignored: { $value }
 ui-openssh-diag-proxycommand = ProxyCommand is not supported; Heimdall only supports native TCP jumps via ProxyJump: { $value }
@@ -1789,6 +1791,12 @@ ui-settings-minimum-contrast-off = Off
 ui-settings-minimum-contrast-low = 3:1 (large text)
 ui-settings-minimum-contrast-standard = 4.5:1
 ui-settings-minimum-contrast-high = 7:1 (strict)
+ui-settings-lines-unit = lines
+ui-settings-terminal-scrollback = Scrollback buffer
+ui-settings-terminal-scrollback-hint = Memory is used by each tab as its history fills: for a terminal 200 columns wide, up to about 48 MB at 10,000 lines and 480 MB at 100,000.
+ui-settings-terminal-scrollback-refused = Terminal scrollback must be between { $min } and { $max } lines.
+ui-settings-terminal-osc52-write = Let terminal programs write to the clipboard (OSC 52)
+ui-settings-terminal-osc52-write-hint = A program in a terminal, on a server included, can then replace what you are about to paste. Reading the clipboard stays blocked.
 
 ## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
 ui-settings-terminal-highlights = Highlight log keywords in terminals
@@ -2179,10 +2187,16 @@ ui-tunnels-all-closed = All tunnels closed.
 ui-tunnel-port-copied = Port { $port } copied to clipboard.
 ui-tunnel-closed-reason = { $closed } ({ $reason })
 ui-tunnel-auto-reconnect-label = Reconnect automatically
-ui-tunnel-auto-reconnect-hint = If the connection drops, the tunnel opens again by itself: { $first } s before the first attempt, up to { $last } s between later ones, { $attempts } attempts at most. Not saved: it applies to this tunnel only.
+ui-tunnel-auto-reconnect-hint = { $attempts ->
+    [one] If the connection drops, the tunnel opens again by itself: { $first } s before the first attempt, { $attempts } attempt at most. Not saved: it applies to this tunnel only.
+   *[other] If the connection drops, the tunnel opens again by itself: { $first } s before the first attempt, up to { $last } s between later ones, { $attempts } attempts at most. Not saved: it applies to this tunnel only.
+}
 ui-tunnel-reconnected = Tunnel on port { $port } is open again.
 ui-tunnel-reconnect-stopped = Tunnel on port { $port } will not reconnect by itself: { $reason }
-ui-tunnel-reconnect-exhausted = Tunnel on port { $port } could not be opened again after { $attempts } attempts.
+ui-tunnel-reconnect-exhausted = { $attempts ->
+    [one] Tunnel on port { $port } could not be opened again after { $attempts } attempt.
+   *[other] Tunnel on port { $port } could not be opened again after { $attempts } attempts.
+}
 ui-tunnel-reconnect-host-key = Tunnel on port { $port }: auto-reconnect stopped, the gateway's host key is not trusted. Open the tunnel again by hand to review it.
 ui-tunnel-reconnect-needs-sign-in = Tunnel on port { $port }: auto-reconnect stopped, the gateway needs a sign-in that is not saved. Open the tunnel again by hand.
 ui-error-local-port-unavailable = Local port { $port } is already in use, or reserved by the system.
@@ -2491,6 +2505,7 @@ ui-files-menu-edit-integrated = Edit
 ui-editor-save = Save
 ui-editor-close = Close
 ui-editor-overwrite = Overwrite
+ui-editor-save-utf8 = Save as UTF-8
 ui-editor-reload = Reload
 ui-editor-opening = Opening { $name }...
 ui-editor-position = Ln { $line }, Col { $column }
@@ -2515,6 +2530,8 @@ ui-editor-notice-changed = The file changed on the server since it was opened: n
 ui-editor-notice-reloaded = { $name } was reloaded from the server. Your unsaved edit was replaced.
 ui-editor-notice-reload-failed = The server's file could not be read again: your text is kept as it was. { $reason }
 ui-editor-notice-unencodable = Not saved: the character at line { $line }, column { $column } cannot be stored as Latin-1.
+ui-editor-notice-utf8-loss = Saving as UTF-8 keeps it, but a program that reads the file as Latin-1 will show its accented characters wrongly.
+ui-editor-notice-utf8-refused = It cannot be saved as UTF-8 either: the file also holds characters of another encoding, such as Windows-1252, that would be damaged.
 ui-editor-notice-save-running = The save is still running.
 ui-editor-notice-session-ended = The session ended: your changes are kept. Reconnect to save them.
 ui-editor-notice-failed = Failed to save: { $reason }
@@ -2583,6 +2600,7 @@ ui-settings-ssh-agent-pageant-only = Pageant only
 ui-settings-ssh-agent-preference-hint = Controls which loaded SSH agent keys Heimdall tries first. Changes apply to the next connection.
 ui-status-screenshot-copied = Screenshot copied to clipboard
 ui-status-screenshot-failed = Failed to capture screenshot
+ui-status-clipboard-busy = The clipboard is in use by another program; try again.
 ui-status-secret-copy-failed = Not copied: the clipboard could not take the secret with its protection. Nothing was put on it.
 ui-status-keys-sent = { $keys } sent to remote
 ui-status-keys-not-sent = Could not send keys to the remote session.
@@ -6394,6 +6412,7 @@ ui-tool-cmdlib-value-path = { $label } must be a path of at most { $max } charac
 ui-tool-cmdlib-value-long = { $label } is longer than { $max } characters.
 ui-tool-cmdlib-value-dangerous = { $label } holds a character the shell would read as syntax.
 ui-tool-cmdlib-value-control = { $label } holds a line break or another control character.
+ui-tool-cmdlib-value-option-or-traversal = { $label } must not start with a dash or contain two consecutive dots.
 ui-tool-cmdlib-import = Import
 ui-tool-cmdlib-export = Export
 ui-tool-cmdlib-import-title = Import commands
@@ -6785,6 +6804,11 @@ ui-settings-ssh-auto-reconnect-first-delay = Wait before the first attempt
 ui-settings-ssh-auto-reconnect-second-delay = Wait before the second attempt
 ui-settings-ssh-auto-reconnect-subsequent-delay = Wait before each later attempt
 ui-settings-ssh-auto-reconnect-delay-refused = The wait must be between { $min } and { $max } seconds.
+ui-settings-tunnel-reconnect-attempts = Tunnel auto-reconnect max attempts
+ui-settings-tunnel-reconnect-attempts-refused = Tunnel auto-reconnect max attempts must be between { $min } and { $max }.
+ui-settings-health-interval = Server health poll interval
+ui-settings-health-interval-hint = How often an open server health panel asks the server for its figures.
+ui-settings-health-interval-refused = Server health poll interval must be between { $min } and { $max } seconds.
 ui-settings-rdp-confirm-disconnect = Confirm before disconnecting an RDP session
 ui-settings-rdp-confirm-disconnect-hint = Ask for confirmation when the Disconnect button of an RDP session is pressed.
 ui-settings-rdp-redirection-indicators = Always show every redirection indicator
@@ -7218,3 +7242,18 @@ ui-agent-key-not-loaded = Not loaded now
 ui-agent-key-refresh = Refresh
 ui-agent-key-hint = This is the only agent key offered to the server. If it is not loaded in the agent, the connection is refused.
 ui-agent-key-forwarding-warning = Agent forwarding is on: the remote host can still use every key of the agent, not only the chosen one.
+
+ui-import-dropped-strict-crypto = strict modern SSH cryptographic policy
+ui-import-dropped-legacy-crypto = legacy compatible SSH cryptographic policy
+ui-import-dropped-startup-command = startup command
+ui-import-dropped-set-env = { $count ->
+    [one] { $count } environment variable (SetEnv)
+   *[other] { $count } environment variables (SetEnv)
+}
+
+ui-health-uptime = Uptime
+ui-health-load = Load Avg
+ui-health-uptime-value = { $days } d { $hours } h { $minutes } min
+ui-health-load-value = { $one } { $five } { $fifteen }
+
+ui-tool-portscan-open-browser = Open in Browser ({ $url })

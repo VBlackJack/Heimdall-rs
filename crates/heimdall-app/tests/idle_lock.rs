@@ -650,3 +650,28 @@ async fn cancelling_the_quit_question_while_locked_keeps_the_paste_asked_about()
     app.update(Message::ConfirmDialog);
     assert_eq!(sink.0.lock().expect("sink").as_slice(), b"one\rtwo\r");
 }
+
+#[tokio::test]
+async fn a_program_writes_nothing_on_the_clipboard_while_locked() {
+    const STORE: &[u8] = b"\x1b]52;c;aGVsbG8=\x07";
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    set(&mut app, SettingsMessage::TerminalOsc52Write(true));
+    let (tab, attempt) = live(&mut app, "a");
+    let store = |app: &mut App| {
+        app.update(Message::Connection {
+            tab,
+            attempt,
+            event: ConnectionEvent::Output(STORE.to_vec()),
+        })
+    };
+    let writes = |effects: Vec<Effect>| {
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::WriteRemoteClipboard(_)))
+    };
+    assert!(writes(store(&mut app)));
+    app.update(Message::LockVault);
+    assert!(app.is_locked());
+    assert!(!writes(store(&mut app)));
+}

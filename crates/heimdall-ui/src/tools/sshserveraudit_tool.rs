@@ -43,6 +43,7 @@ use heimdall_ssh::kex_probe::{self, ProbeError};
 use iced::widget::{column, container, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Task, Theme};
 
+use super::LocalizedText;
 use super::file_export::FileExport;
 use super::{CopySlot, ToolMessage, ToolPane, key_parts};
 use crate::i18n::fl;
@@ -144,7 +145,7 @@ pub struct SshServerAuditPane {
     host: String,
     port: String,
     auditing: bool,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     report: Option<Report>,
     run: u64,
 }
@@ -232,7 +233,7 @@ impl SshServerAuditPane {
                         }
                         Err(failure) => {
                             self.report = None;
-                            self.error = Some(failure.text());
+                            self.error = Some(LocalizedText::new(move || failure.text()));
                         }
                     }
                 }
@@ -274,10 +275,14 @@ impl SshServerAuditPane {
             return Applied::None;
         }
         let Some(host) = checked_host(&self.host) else {
-            return self.refuse(fl!("ui-tool-sshserveraudit-error-host"));
+            return self.refuse(LocalizedText::new(|| {
+                fl!("ui-tool-sshserveraudit-error-host")
+            }));
         };
         let Some(port) = parse_port(&self.port) else {
-            return self.refuse(fl!("ui-tool-sshserveraudit-error-port"));
+            return self.refuse(LocalizedText::new(|| {
+                fl!("ui-tool-sshserveraudit-error-port")
+            }));
         };
         self.error = None;
         self.report = None;
@@ -287,7 +292,7 @@ impl SshServerAuditPane {
         Applied::Probe { host, port, run }
     }
 
-    fn refuse(&mut self, said: String) -> Applied {
+    fn refuse(&mut self, said: LocalizedText) -> Applied {
         self.error = Some(said);
         self.report = None;
         Applied::None
@@ -347,7 +352,7 @@ impl SshServerAuditPane {
         if let Some(error) = &self.error {
             body = body.push(
                 container(
-                    text(error.as_str())
+                    text(error.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )

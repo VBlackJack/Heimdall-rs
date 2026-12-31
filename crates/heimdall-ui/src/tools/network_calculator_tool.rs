@@ -27,6 +27,7 @@ use iced::widget::text_editor::{Action, Binding, Content, KeyPress, Status};
 use iced::widget::{column, container, radio, row, text, text_input};
 use iced::{Element, Length};
 
+use super::LocalizedText;
 use super::{CopySlot, ToolMessage, ToolPane};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -105,7 +106,7 @@ pub struct NetCalcPane {
     end: String,
     hosts: String,
     base: String,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     result: Option<Content>,
 }
 
@@ -221,7 +222,7 @@ impl NetCalcPane {
             Ok(lines) => {
                 self.result = Some(Content::with_text(&lines.join(super::NEW_LINE)));
             }
-            Err(error) => self.error = Some(error_text(&error)),
+            Err(error) => self.error = Some(LocalizedText::new(move || error_text(&error))),
         }
     }
 
@@ -236,7 +237,8 @@ impl NetCalcPane {
     #[cfg(test)]
     #[must_use]
     pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+        // Leaked by the tests alone, which compare it with a text they write.
+        self.error.as_ref().map(|error| &*error.text().leak())
     }
 
     /// The result shown; empty when none is.
@@ -356,7 +358,7 @@ impl NetCalcPane {
         ]
         .spacing(spacing::SM + spacing::XS);
         if let Some(error) = &self.error {
-            page = page.push(super::error_line(error.clone()));
+            page = page.push(super::error_line(error.text()));
         }
         page = match &self.result {
             None => page.push(super::hint(fl!("ui-tool-netcalc-empty"))),
@@ -519,5 +521,14 @@ mod tests {
         let _ = pane.update(NetCalcMessage::Mode(NetCalcMode::VlanPlanner));
         assert_eq!(pane.mode(), NetCalcMode::VlanPlanner);
         assert_eq!(pane.result_text(), "");
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = NetCalcPane::default();
+        let _ = pane.update(NetCalcMessage::Compute);
+        assert!(deferred(pane.error.as_ref()));
     }
 }

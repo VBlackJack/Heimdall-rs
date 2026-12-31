@@ -55,7 +55,8 @@ Not in place yet:
 - WYSIWYG notes and a diagram canvas (#451, #452), by design: they would need an embedded
   web engine.
 - Projects (#498).
-- The C# Heimdall's timing settings (#499).
+- The C# Heimdall's timing settings (#499), the tunnel reconnect attempts and the server
+  health poll interval aside.
 - Screen reader support: iced has no AccessKit integration yet.
 
 Known limitation: characters the embedded Source Code Pro font lacks (CJK, Braille) are

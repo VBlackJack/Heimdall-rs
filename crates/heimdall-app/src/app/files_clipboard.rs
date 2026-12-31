@@ -28,6 +28,10 @@
 //!   which can run the copy on its SSH connection, copies on its server; one copy runs at a
 //!   time. An FTP tab's entries are copied too, as the C# copies whatever the protocol, to
 //!   be pasted on another server: FTP has no copy on the server, which the C# refuses too.
+//! - Ctrl+V pastes the files copied in Explorer instead of the entries held when they were
+//!   copied after them, as the C#; the "Paste" button and menu entry keep to the entries.
+
+use std::num::NonZeroU32;
 
 use heimdall_core::profile::ProfileId;
 use heimdall_files::RemotePath;
@@ -47,6 +51,24 @@ pub struct FilesClipboard {
     endpoint: String,
     /// The tab they were cut or copied in, whose connection reads them for another server.
     source: TabId,
+    /// The system clipboard's sequence number when they were cut or copied, when known.
+    sequence: Option<NonZeroU32>,
+}
+
+/// What the system's clipboard tells without being opened, read by the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SystemClipboard {
+    /// The number the system changes each time something is put on it, when known.
+    pub sequence: Option<NonZeroU32>,
+    /// Whether it holds copied files.
+    pub holds_files: bool,
+}
+
+/// Whether the files on the system's clipboard were copied after the entries held, `held`
+/// being its sequence number then: the last copy made is the one a paste means. An unknown
+/// number never says so.
+fn explorer_copy_is_newer(held: Option<NonZeroU32>, now: SystemClipboard) -> bool {
+    now.holds_files && matches!((held, now.sequence), (Some(held), Some(now)) if held != now)
 }
 
 /// What a paste does with the entries held.
@@ -59,6 +81,19 @@ pub enum ClipMode {
 }
 
 impl App {
+    /// How the system's clipboard is read, which the window knows; until told, nothing is
+    /// known of it, and the entries held are what Ctrl+V pastes.
+    pub fn set_system_clipboard(&mut self, read: fn() -> SystemClipboard) {
+        self.system_clipboard = read;
+    }
+
+    /// Whether files were copied in Explorer after the entries held were cut or copied.
+    pub(super) fn explorer_copy_is_newer(&self) -> bool {
+        self.files_clipboard
+            .as_ref()
+            .is_some_and(|held| explorer_copy_is_newer(held.sequence, (self.system_clipboard)()))
+    }
+
     /// The server `tab_id`'s Files tab is on, as the clipboard keys it: never a match when
     /// unknown.
     pub(super) fn files_endpoint(&self, tab_id: TabId) -> Option<String> {
@@ -132,6 +167,7 @@ impl App {
             mode,
             endpoint,
             source: tab_id,
+            sequence: (self.system_clipboard)().sequence,
         });
         self.tell(match mode {
             ClipMode::Cut => Notice::FilesCut(count),
@@ -418,5 +454,34 @@ impl App {
             }
         }
         self.list(tab_id, Side::Remote)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explorer_files_win_only_when_copied_after_the_entries_held() {
+        let number = NonZeroU32::new;
+        // At the copy, now, files on the clipboard, newer: the C# truth table.
+        for (held, now, holds_files, newer) in [
+            (number(7), number(8), true, true),
+            (number(7), number(7), true, false),
+            (number(7), number(8), false, false),
+            (None, number(8), true, false),
+            (number(7), None, true, false),
+            (None, None, true, false),
+        ] {
+            let clipboard = SystemClipboard {
+                sequence: now,
+                holds_files,
+            };
+            assert_eq!(
+                explorer_copy_is_newer(held, clipboard),
+                newer,
+                "{held:?} {clipboard:?}"
+            );
+        }
     }
 }

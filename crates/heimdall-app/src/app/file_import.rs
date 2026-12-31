@@ -514,6 +514,7 @@ impl App {
                 dropped: report
                     .dropped
                     .into_iter()
+                    .chain(report.gateway_dropped)
                     .map(|dropped| (server_text(&dropped.name), dropped.settings))
                     .collect(),
                 host_keys: None,

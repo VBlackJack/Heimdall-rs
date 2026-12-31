@@ -308,6 +308,16 @@ pub enum FilesMessage {
         /// Write over the server's file even though it changed, as the user said.
         overwrite: bool,
     },
+    /// Save the integrated editor's text as UTF-8 without a BOM, as the user chose once
+    /// its Latin-1 file could not hold a character of it. Still only over the file opened.
+    EditorSaveUtf8 {
+        /// Tab.
+        tab: TabId,
+        /// The editor.
+        id: crate::ids::EditorId,
+        /// The text.
+        text: String,
+    },
     /// The integrated editor's text was saved, or why not.
     EditorSaved {
         /// Tab.
@@ -803,6 +813,7 @@ impl std::fmt::Debug for FilesMessage {
             Self::EditorSave { tab, overwrite, .. } => {
                 write!(f, "EditorSave({}, {overwrite})", tab.value())
             }
+            Self::EditorSaveUtf8 { tab, .. } => write!(f, "EditorSaveUtf8({})", tab.value()),
             Self::EditorSaved { tab, result, .. } => {
                 write!(f, "EditorSaved({}, {})", tab.value(), result.is_ok())
             }
@@ -1829,6 +1840,7 @@ impl App {
             return Vec::new();
         }
         let holding = self.files_clipboard.is_some() || !self.local_copied.is_empty();
+        let explorer_newer = key == FilesKey::Paste && self.explorer_copy_is_newer();
         let Some(files) = self.files_mut(tab) else {
             return Vec::new();
         };
@@ -1875,8 +1887,8 @@ impl App {
             FilesKey::Cut | FilesKey::Copy if side == Side::Local => return Vec::new(),
             FilesKey::Cut => return self.hold_entries(tab, super::ClipMode::Cut),
             FilesKey::Copy => return self.hold_entries(tab, super::ClipMode::Copy),
-            // Nothing held: the files copied in Explorer, as the C# Ctrl+V falls back.
-            FilesKey::Paste if !holding => {
+            // Nothing held, or files copied in Explorer since: those, as the C# Ctrl+V.
+            FilesKey::Paste if !holding || explorer_newer => {
                 return self.paste_from_explorer(tab);
             }
             FilesKey::Paste => return self.paste_held(tab),

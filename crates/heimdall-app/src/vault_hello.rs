@@ -549,13 +549,29 @@ fn derive(signature: &[u8], salt: &[u8; SALT_LEN]) -> Result<aead::Key, HelloFai
     Ok(kdf::hkdf_sha256(signature, salt, HKDF_INFO))
 }
 
+/// The words `tpmtool` says yes with, in lower case.
+const TPM_YES: [&str; 3] = ["true", "vrai", "verdadero"];
+
+/// The words it says no with, in lower case.
+const TPM_NO: [&str; 3] = ["false", "faux", "falso"];
+
 /// What `tpmtool getdeviceinformation` printed says of a TPM 2.0, as the C#
-/// `WindowsTpmPresenceService` reads it: a success, "2.0" somewhere, and "true" (or the
-/// French "vrai") somewhere, whatever the case.
+/// `WindowsTpmPresenceService` reads it: a success and "2.0" somewhere. Where the C# takes
+/// "true" or "vrai" anywhere, the yes is read on the first line that says yes or no, the one
+/// that says whether the TPM is present: the lines after it say yes of other things. "True",
+/// the French "vrai" and the Spanish "verdadero", whatever the case; a Windows in another
+/// language is a no.
 #[must_use]
 pub fn reports_tpm2(succeeded: bool, output: &str) -> bool {
     let output = output.to_lowercase();
-    succeeded && output.contains("2.0") && (output.contains("true") || output.contains("vrai"))
+    succeeded
+        && output.contains("2.0")
+        && output
+            .lines()
+            .filter_map(|line| line.rsplit_once(':'))
+            .map(|(_, value)| value.trim())
+            .find(|value| TPM_YES.contains(value) || TPM_NO.contains(value))
+            .is_some_and(|value| TPM_YES.contains(&value))
 }
 
 /// How often a tool is looked at while it is let finish.
@@ -563,7 +579,8 @@ const TOOL_POLL: Duration = Duration::from_millis(50);
 
 /// Runs `command`, its output read, within `limit` in all: whether it succeeded, and what it
 /// printed; `None` when it could not run, or was stopped past the limit, its output closed
-/// or not.
+/// or not. What is not UTF-8 is replaced, not refused: a tool writes in the code page of
+/// Windows, whose accented letters are not UTF-8.
 #[must_use]
 pub fn run_within(command: &mut std::process::Command, limit: Duration) -> Option<(bool, String)> {
     use std::io::Read as _;
@@ -587,8 +604,10 @@ pub fn run_within(command: &mut std::process::Command, limit: Duration) -> Optio
     };
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut text = String::new();
-        let read = output.read_to_string(&mut text).map(|_| text);
+        let mut bytes = Vec::new();
+        let read = output
+            .read_to_end(&mut bytes)
+            .map(|_| String::from_utf8_lossy(&bytes).into_owned());
         // The receiver gone means the wait is over: nothing to tell.
         sender.send(read).ok();
     });
