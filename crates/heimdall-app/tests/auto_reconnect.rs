@@ -23,14 +23,14 @@ use std::time::{Duration, Instant};
 
 use heimdall_app::{
     App, AppConfig, AttemptId, ConnectionEvent, Effect, KeyInput, Message, NetworkFailure, Phase,
-    TabId, UiError,
+    PointerInput, TabId, UiError,
 };
 use heimdall_core::profile::{ProfileId, RdpProfile, SshProfile};
 use heimdall_core::settings::RDP_AUTO_RECONNECT_ATTEMPTS_MAX;
 use heimdall_core::store::ProfileStore;
 use heimdall_rdp::Framebuffer;
 use heimdall_ssh::AgentSource;
-use heimdall_term::{GridSize, Key, KeyLocation, Modifiers};
+use heimdall_term::{CellPoint, GridSize, Key, KeyLocation, Modifiers, MouseAction};
 use tokio::sync::mpsc;
 
 fn app(dir: &Path) -> App {
@@ -596,6 +596,35 @@ fn a_session_the_user_typed_into_starts_a_chain_of_its_own() {
     event(&mut app, tab, attempt, lost);
     let retry = app.tab(tab).expect("tab").retry.expect("waiting");
     assert_eq!(retry.attempt, 1);
+}
+
+#[test]
+fn a_hover_a_program_tracks_is_not_the_user_using_the_session() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    ssh_auto_reconnect(&mut app, 2);
+    let (tab, attempt) = live_ssh(&mut app);
+    let (tab, attempt) = lose_and_come_back(&mut app, tab, attempt);
+    // Any-motion tracking: every move of the pointer is reported.
+    let tracked = ConnectionEvent::Output(b"\x1b[?1003h\x1b[?1006h".to_vec());
+    event(&mut app, tab, attempt, tracked);
+    app.update(Message::Pointer {
+        tab,
+        input: PointerInput {
+            at: CellPoint {
+                row: 1,
+                col: 1,
+                right_half: false,
+            },
+            action: MouseAction::Motion { held: None },
+            modifiers: Modifiers::default(),
+            clicks: 1,
+        },
+    });
+    let lost = ConnectionEvent::Failed(UiError::ConnectionLost);
+    event(&mut app, tab, attempt, lost);
+    let retry = app.tab(tab).expect("tab").retry.expect("waiting");
+    assert_eq!(retry.attempt, 2, "the chain goes on");
 }
 
 #[test]

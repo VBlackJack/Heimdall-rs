@@ -5712,7 +5712,10 @@ impl App {
                 modifiers: input.modifiers,
             };
             if let Some(bytes) = encode_mouse(&event, &mode, &mut tab.motion) {
-                tab.typed = true;
+                // A pointer only passing over is not the user using the session.
+                if !matches!(input.action, MouseAction::Motion { held: None }) {
+                    tab.typed = true;
+                }
                 tab.write(bytes);
             }
             return Vec::new();
