@@ -17,6 +17,9 @@ meant for users is published separately.
   `MLSD`, hidden files are found with `LIST -a`; with it, a folder that only holds links the
   listing left out is emptied of them. Links written as `symlink` or `OS.unix=slink` are read as
   links: they are deleted, never entered, and now show in the panes.
+- FTP: a cancelled upload or save no longer leaves its hidden temporary file when the server
+  refuses to delete it at first: the delete is tried again, and a file that stays is said in the
+  log, also on servers without `MLSD`.
 
 ## [2026.123001] - 2026-12-30
 

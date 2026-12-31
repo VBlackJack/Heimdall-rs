@@ -132,6 +132,11 @@ enum Stopped {
     Other(RemoteError),
 }
 
+/// How many times the removal of a cancelled write's upload file is tried, and the pause
+/// between two tries: the server may still hold the file of the stopped transfer.
+const CANCELLED_REMOVAL_TRIES: u32 = 3;
+const CANCELLED_REMOVAL_PAUSE: Duration = Duration::from_millis(250);
+
 /// How a connection is secured.
 #[derive(Clone)]
 pub enum FtpSecurity {
@@ -757,7 +762,8 @@ impl FtpClient {
         }
         .await;
         if let Err(error) = replaced {
-            self.remove_temporary_locked(&mut control, &temporary).await;
+            self.remove_temporary_locked(&mut control, &temporary, cancel.is_cancelled())
+                .await;
             return Err(error);
         }
         self.fingerprint_locked(&mut control, path)
@@ -768,22 +774,57 @@ impl FtpClient {
     /// Removes `temporary`, the upload file of a write that did not land, best effort: a
     /// file that stays there is said in the log, as the C#
     /// `FtpBrowser.RollbackUploadTempFileAsync` warns (FtpBrowser.cs:1039). One that is not
-    /// there, the data never sent, is no failure, as the C# looks before it deletes. The
-    /// log says that a file was left, never its path nor the server's reply: a path names a
-    /// folder of the server, and the reply may repeat it.
+    /// there, the data never sent, is no failure, as the C# looks before it deletes. After a
+    /// `cancelled` write it is tried again, unless the connection is gone: a file not there
+    /// yet may still arrive. The log says that a file was left, never its path nor the
+    /// server's reply: a path names a folder of the server, and the reply may repeat it.
     async fn remove_temporary_locked(
         &self,
         control: &mut AsyncRustlsFtpStream,
         temporary: &RemotePath,
+        cancelled: bool,
     ) {
-        let Err(error) = control.rm(text(temporary)).await else {
-            return;
+        let tries = if cancelled {
+            CANCELLED_REMOVAL_TRIES
+        } else {
+            1
         };
-        if matches!(self.entry_locked(control, temporary).await, Ok(None)) {
+        let mut attempt = 1;
+        let error = loop {
+            let Err(error) = control.rm(text(temporary)).await else {
+                return;
+            };
+            if attempt >= tries || connection_over(&error) {
+                break error;
+            }
+            attempt += 1;
+            // Not stopped by the token that cancelled the write.
+            tokio::time::sleep(CANCELLED_REMOVAL_PAUSE).await;
+        };
+        if self.absent_locked(control, temporary).await {
             return;
         }
         let failure = crate::log_id::variant_name(&error);
         log::warn!("FTP temporary upload file could not be removed: {failure}");
+    }
+
+    /// Whether the listing of its folder says nothing is at `path`; false when it cannot be
+    /// listed. Without `MLSD`, asked with `LIST -a`: the upload file is a hidden one.
+    async fn absent_locked(&self, control: &mut AsyncRustlsFtpStream, path: &RemotePath) -> bool {
+        let show = if self.machine_listing {
+            Show::Usual
+        } else {
+            Show::All
+        };
+        let name = path.file_name();
+        self.listing_locked(control, &path.parent(), log::Level::Debug, show)
+            .await
+            .is_ok_and(|listing| {
+                listing
+                    .items
+                    .iter()
+                    .all(|entry| Some(entry.name.as_slice()) != name)
+            })
     }
 
     /// Whether `path` is still the regular file `expected` describes.
@@ -993,7 +1034,9 @@ async fn upload_locked(
     }
     .await;
     if sent.is_err() {
-        client.remove_temporary_locked(control, &temporary).await;
+        client
+            .remove_temporary_locked(control, &temporary, cancel.is_cancelled())
+            .await;
     }
     sent
 }
@@ -1066,6 +1109,15 @@ fn read_lines(lines: &[String], machine: bool) -> Listing {
             unsafe_names,
             unread_lines: unread,
         },
+    }
+}
+
+/// Whether `error` leaves no connection to try again on: a lost one, or the reply 421.
+fn connection_over(error: &FtpError) -> bool {
+    match error {
+        FtpError::ConnectionError(_) => true,
+        FtpError::UnexpectedResponse(response) => response.status == Status::NotAvailable,
+        _ => false,
     }
 }
 
