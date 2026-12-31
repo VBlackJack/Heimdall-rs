@@ -4268,3 +4268,152 @@ async fn ctrl_v_pastes_explorer_files_copied_after_the_entries_held() {
         "the menu's Paste keeps to the entries"
     );
 }
+
+/// `/srv`, or `folder`, listed with `entries`, as the answer to the listing awaited.
+fn listed_again(app: &mut App, tab: TabId, folder: &str, entries: &[(&str, EntryKind, u64)]) {
+    let entries = entries
+        .iter()
+        .map(|&(name, kind, size)| RemoteEntry {
+            name: name.as_bytes().to_vec(),
+            label: name.to_owned(),
+            kind,
+            size: Some(size),
+            modified: None,
+            permissions: None,
+            owner: None,
+            owner_name: None,
+            group: None,
+            inode: None,
+        })
+        .collect();
+    let request = remote_request(app, tab);
+    files(
+        app,
+        FilesMessage::RemoteListed {
+            tab,
+            request,
+            result: Ok((RemotePath::from(folder), entries, LeftOut::default())),
+        },
+    );
+}
+
+/// The names selected on the server's side, in their order, and the keyboard's place.
+fn chosen(app: &App, tab: TabId) -> (Vec<String>, Option<usize>) {
+    let pane = &app
+        .tab(tab)
+        .and_then(|found| found.files.as_deref())
+        .expect("files")
+        .remote;
+    let mut at: Vec<usize> = pane.marked.iter().copied().chain(pane.selected).collect();
+    at.sort_unstable();
+    let names = at
+        .iter()
+        .map(|&at| pane.entries[at].label.clone())
+        .collect();
+    (names, pane.cursor())
+}
+
+/// Asks for `ask`, types `typed`, confirms, and says the operation ended with `result`.
+fn named(app: &mut App, ask: FilesMessage, typed: &str, result: Result<(), FilesError>) {
+    let (FilesMessage::AskNewFolder { tab, side } | FilesMessage::AskRename { tab, side }) = ask
+    else {
+        panic!("a question for a name");
+    };
+    files(app, ask);
+    files(app, FilesMessage::NameEdited(typed.to_owned()));
+    operation(&app.update(Message::ConfirmDialog));
+    files(app, FilesMessage::OperationDone { tab, side, result });
+}
+
+const DIR: EntryKind = EntryKind::Directory;
+const FILE: EntryKind = EntryKind::File;
+
+#[tokio::test]
+async fn a_new_folder_and_a_renamed_entry_are_selected_once_listed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab) = tab(dir.path()).await;
+    let side = Side::Remote;
+    let after = [("fresh", DIR, 1), ("logs", DIR, 1), ("a.txt", FILE, 1)];
+    named(
+        &mut app,
+        FilesMessage::AskNewFolder { tab, side },
+        "fresh",
+        Ok(()),
+    );
+    listed_again(&mut app, tab, "/srv", &after);
+    assert_eq!(chosen(&app, tab).0, ["fresh"]);
+
+    select(&mut app, tab, side, 2);
+    named(
+        &mut app,
+        FilesMessage::AskRename { tab, side },
+        "c.txt",
+        Ok(()),
+    );
+    listed_again(
+        &mut app,
+        tab,
+        "/srv",
+        &[("logs", DIR, 1), ("c.txt", FILE, 1)],
+    );
+    assert_eq!(chosen(&app, tab).0, ["c.txt"]);
+
+    // Not made: what was selected stays so.
+    let exists = Err(FilesError::Exists);
+    named(
+        &mut app,
+        FilesMessage::AskNewFolder { tab, side },
+        "logs",
+        exists,
+    );
+    listed_again(
+        &mut app,
+        tab,
+        "/srv",
+        &[("logs", DIR, 1), ("c.txt", FILE, 1)],
+    );
+    assert_eq!(chosen(&app, tab).0, ["c.txt"]);
+}
+
+#[tokio::test]
+async fn a_refresh_keeps_the_entries_selected_and_another_folder_does_not() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab) = tab(dir.path()).await;
+    let side = Side::Remote;
+    let before = [
+        ("logs", DIR, 1),
+        ("a", FILE, 1),
+        ("b", FILE, 1),
+        ("c", FILE, 1),
+    ];
+    listed_again(&mut app, tab, "/srv", &before);
+    select(&mut app, tab, side, 1);
+    toggle(&mut app, tab, side, 2);
+    toggle(&mut app, tab, side, 3);
+    key(&mut app, tab, FilesKey::ExtendNext);
+    let held = chosen(&app, tab).0;
+    assert!(!held.is_empty());
+
+    // Their sizes changed: the same entries.
+    let grown: Vec<_> = before.iter().map(|&(n, k, s)| (n, k, s + 9)).collect();
+    listed_again(&mut app, tab, "/srv", &grown);
+    let (names, cursor) = chosen(&app, tab);
+    assert_eq!(names, held);
+    let pane = &app
+        .tab(tab)
+        .expect("tab")
+        .files
+        .as_deref()
+        .expect("files")
+        .remote;
+    assert_eq!(cursor, pane.selected, "no moving end left behind");
+
+    // A file replaced by a folder of its name is another entry.
+    select(&mut app, tab, side, 1);
+    listed_again(&mut app, tab, "/srv", &[("logs", DIR, 1), ("a", DIR, 1)]);
+    assert!(chosen(&app, tab).0.is_empty());
+
+    select(&mut app, tab, side, 0);
+    listed_again(&mut app, tab, "/other", &[("logs", DIR, 1)]);
+    assert!(chosen(&app, tab).0.is_empty());
+}

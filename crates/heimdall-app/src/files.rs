@@ -375,6 +375,11 @@ pub trait Listed {
     fn kind(&self) -> EntryKind;
     /// Text shown.
     fn label(&self) -> &str;
+    /// Whether `other`, of a later listing of the same folder, is this entry, its size and
+    /// time aside.
+    fn same_entry(&self, other: &Self) -> bool {
+        self.kind() == other.kind() && self.label() == other.label()
+    }
     /// Size.
     fn size(&self) -> Option<u64>;
     /// Modification time.
@@ -423,6 +428,9 @@ fn owner_order<E: Listed>(a: &E, b: &E) -> std::cmp::Ordering {
 }
 
 impl Listed for RemoteEntry {
+    fn same_entry(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.name == other.name
+    }
     fn kind(&self) -> EntryKind {
         self.kind
     }
@@ -447,6 +455,9 @@ impl Listed for RemoteEntry {
 }
 
 impl Listed for LocalEntry {
+    fn same_entry(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.name == other.name
+    }
     fn kind(&self) -> EntryKind {
         self.kind
     }
@@ -605,6 +616,10 @@ pub struct Pane<P, E> {
     listed: Option<P>,
     /// The type-ahead going on over its entries shown.
     search: TypeAhead,
+    /// What the operation running makes: a new folder, or a renamed entry.
+    pub(crate) made: Option<P>,
+    /// What the next listing shown selects: what the operation that just ended made.
+    pub(crate) select_listed: Option<P>,
 }
 
 /// Folders a pane's history keeps; older ones are forgotten.
@@ -650,6 +665,11 @@ impl<P: Clone + PartialEq, E> Pane<P, E> {
         true
     }
 
+    /// Whether the entries shown are those of `path`.
+    pub(crate) fn shows_folder(&self, path: &P) -> bool {
+        self.listed.as_ref() == Some(path)
+    }
+
     /// `path` was listed: the history follows how it was asked for, and the first folder
     /// shown is Home.
     pub(crate) fn arrived(&mut self, path: &P) {
@@ -685,6 +705,7 @@ impl<P: Clone + PartialEq, E> Pane<P, E> {
     /// goes to a folder that could not be listed.
     pub(crate) fn not_arrived(&mut self) {
         self.navigation = None;
+        self.select_listed = None;
         self.path = self.entries_folder().clone();
     }
 
@@ -709,6 +730,7 @@ impl<P: Clone + PartialEq, E> Pane<P, E> {
         self.loading = false;
         // The listing on its way is no longer the one awaited.
         self.request = ListingRequest::NONE;
+        self.select_listed = None;
         match self.navigation.take() {
             Some(Navigation::Away(left) | Navigation::Back(left)) => self.path = left,
             None => {}
@@ -731,6 +753,8 @@ impl<P, E> Pane<P, E> {
             selected: None,
             marked: BTreeSet::new(),
             cursor: None,
+            made: None,
+            select_listed: None,
             loading: true,
             request: ListingRequest::NONE,
             error: None,
@@ -894,6 +918,34 @@ impl<P, E: Listed + PartialEq + Clone> Pane<P, E> {
         sort_entries(&mut self.listing, self.sort);
         self.select_only(None);
         self.refresh();
+    }
+
+    /// Shows `entries`, a listing that followed another: `wanted`, what an operation just
+    /// made, is selected alone when listed, and nothing when the filter hides it; else, the
+    /// folder being the `same_folder`, the entries selected stay so. The keyboard's moving
+    /// end is given up: the entries it pointed among are others.
+    pub(crate) fn show_again(
+        &mut self,
+        entries: Vec<E>,
+        same_folder: bool,
+        wanted: Option<&dyn Fn(&E) -> bool>,
+    ) {
+        let entry = |index: &usize| self.entries.get(*index).filter(|_| same_folder).cloned();
+        let chosen = self.selected.as_ref().and_then(entry);
+        let marked: Vec<E> = self.marked.iter().filter_map(entry).collect();
+        self.show(entries);
+        if let Some(wanted) = wanted
+            && self.listing.iter().any(wanted)
+        {
+            self.selected = self.entries.iter().position(wanted);
+            return;
+        }
+        let place = |held: &E| self.entries.iter().position(|e| held.same_entry(e));
+        self.selected = chosen.as_ref().and_then(place);
+        self.marked = marked.iter().filter_map(place).collect();
+        if self.selected.is_none() {
+            self.selected = self.marked.pop_first();
+        }
     }
 
     /// Sorts the entries by `sort`; the entries selected stay selected.

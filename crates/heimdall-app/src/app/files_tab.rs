@@ -1214,6 +1214,11 @@ impl App {
                 Ok((path, entries, left_out)) => {
                     pane.answered();
                     pane.entering_link = None;
+                    let same_folder = pane.shows_folder(&path);
+                    let wanted = pane
+                        .select_listed
+                        .take()
+                        .filter(|wanted| wanted.parent() == path);
                     pane.arrived(&path);
                     pane.path = path;
                     pane.set_aside = if ftp {
@@ -1225,7 +1230,10 @@ impl App {
                     } else {
                         Vec::new()
                     };
-                    pane.show(entries);
+                    let name = wanted.as_ref().and_then(RemotePath::file_name);
+                    let is_wanted =
+                        |entry: &crate::files::RemoteEntry| Some(entry.name.as_slice()) == name;
+                    pane.show_again(entries, same_folder, name.is_some().then_some(&is_wanted));
                     // Said for this folder alone: the next listing says it again or not.
                     pane.left_out = left_out;
                     pane.error = None;
@@ -1264,9 +1272,17 @@ impl App {
             match result {
                 Ok((path, entries)) => {
                     pane.answered();
+                    let same_folder = pane.shows_folder(&path);
+                    let wanted = pane
+                        .select_listed
+                        .take()
+                        .filter(|wanted| wanted.parent() == Some(path.as_path()));
                     pane.arrived(&path);
                     pane.path = path;
-                    pane.show(entries);
+                    let name = wanted.as_deref().and_then(std::path::Path::file_name);
+                    let is_wanted =
+                        |entry: &crate::files::LocalEntry| Some(entry.name.as_os_str()) == name;
+                    pane.show_again(entries, same_folder, name.is_some().then_some(&is_wanted));
                     pane.error = None;
                 }
                 Err(error) => {
@@ -1335,10 +1351,23 @@ impl App {
             FilesMessage::ToggleRootLog { tab } => self.toggle_root_log(tab),
             FilesMessage::StopBatch { tab } => self.stop_batch(tab),
             FilesMessage::OperationDone { tab, side, result } => {
-                if let (Some(files), Err(error)) = (self.files_mut(tab), &result) {
+                if let Some(files) = self.files_mut(tab) {
+                    // Selected once listed, only when it was made.
                     match side {
-                        Side::Remote => files.remote.error = Some(error.clone()),
-                        Side::Local => files.local.error = Some(error.clone()),
+                        Side::Remote => {
+                            let made = files.remote.made.take();
+                            files.remote.select_listed = made.filter(|_| result.is_ok());
+                        }
+                        Side::Local => {
+                            let made = files.local.made.take();
+                            files.local.select_listed = made.filter(|_| result.is_ok());
+                        }
+                    }
+                    if let Err(error) = &result {
+                        match side {
+                            Side::Remote => files.remote.error = Some(error.clone()),
+                            Side::Local => files.local.error = Some(error.clone()),
+                        }
                     }
                 }
                 self.list(tab, side)
@@ -2886,6 +2915,17 @@ impl App {
                 _ => return None,
             })
         })();
+        match &operation {
+            Some(
+                FileOperation::RemoteMakeFolder { path: made, .. }
+                | FileOperation::RemoteRename { to: made, .. },
+            ) => files.remote.made = Some(made.clone()),
+            Some(
+                FileOperation::LocalMakeFolder { path: made }
+                | FileOperation::LocalRename { to: made, .. },
+            ) => files.local.made = Some(made.clone()),
+            _ => {}
+        }
         operation
             .into_iter()
             .map(|done| Effect::FileOperation {

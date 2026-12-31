@@ -72,6 +72,8 @@ meant for users is published separately.
   (owner, access list, capabilities, extended attributes, security label), and opening a file
   in an editor says what saving over it loses. Saves are sent as before; nothing is said when
   the server cannot answer.
+- A new folder or a renamed entry is selected once the folder is listed again, and Refresh
+  keeps the entries selected (the list is not scrolled to them).
 
 ## [2026.123101] - 2026-12-31
 
