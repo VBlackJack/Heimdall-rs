@@ -4032,6 +4032,8 @@ pub struct App {
     tunnels_panel: bool,
     /// The last move a drop in the tree made, to undo.
     last_move: Option<(tree_drag::UndoMove, Instant)>,
+    /// When the last deletion succeeded: the Undo bar offers nothing changed before it.
+    last_deletion: Option<Instant>,
     /// The short form open in the properties panel, if any.
     properties_edit: Option<Box<PropertiesEdit>>,
     /// The previous run's sessions, until they are offered.
@@ -4048,6 +4050,9 @@ pub struct App {
     recent_tools: crate::tools::RecentTools,
     /// What the organisation forbids of the tool packs, read once at the start.
     pack_policy: heimdall_core::tool_packs::PackPolicy,
+    /// What the organisation allows of the background check: unrestricted until the window
+    /// sets what it read at start.
+    probe_policy: crate::probe_policy::ProbePolicy,
     /// The credentials kept for the session selected, as last read.
     detail: detail::DetailCache,
     /// The terminal macros kept.
@@ -4299,6 +4304,7 @@ impl App {
             // As the settings say it starts, the C# `CollapseTunnelsPanelByDefault`.
             tunnels_panel,
             last_move: None,
+            last_deletion: None,
             properties_edit: None,
             replacing: false,
             session_load: session_load::SessionLoad::default(),
@@ -4310,6 +4316,7 @@ impl App {
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
             pack_policy: crate::tool_packs::machine_policy().clone(),
+            probe_policy: crate::probe_policy::ProbePolicy::default(),
             detail: detail::DetailCache::default(),
             macros,
             monitor: reachability_monitor::Monitor::default(),

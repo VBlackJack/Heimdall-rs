@@ -204,7 +204,8 @@ impl App {
         conversion.settings.apply_to(&mut laid);
         let (plain, review, kept) = self.settings.migration_import(laid);
         // Unreadable as settings, nothing is taken rather than all of it.
-        if let Some(taken) = self.settings.with_changes_of(&plain) {
+        if let Some(mut taken) = self.settings.with_changes_of(&plain) {
+            self.keep_probe_choice(&mut taken);
             self.settings = taken;
         }
         let settings_saved = match self.settings.save(&self.settings_file) {

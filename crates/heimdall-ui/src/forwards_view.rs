@@ -267,17 +267,22 @@ pub fn view(tab: TabId, forwards: &SessionForwards) -> Element<'_, Message> {
         .style(styles::panel);
     // A text field takes the press that focuses it, so the panel watches it from outside:
     // the keyboard is its fields', not the terminal's beside it.
-    Element::new(PressNoted {
-        content: shown.into(),
-        message: Message::ForwardsFocus(tab),
-    })
+    press_noted(shown.into(), Some(Message::ForwardsFocus(tab)))
+}
+
+/// `content`, publishing `message`, if any, for a press over it, taken inside or not.
+pub(crate) fn press_noted(
+    content: Element<'_, Message>,
+    message: Option<Message>,
+) -> Element<'_, Message> {
+    Element::new(PressNoted { content, message })
 }
 
 /// `content`, publishing `message` for a press over it without taking the press: what is
 /// inside (a field gaining the focus, a button) still gets it.
 struct PressNoted<'a> {
     content: Element<'a, Message>,
-    message: Message,
+    message: Option<Message>,
 }
 
 impl Widget<Message, Theme, iced::Renderer> for PressNoted<'_> {
@@ -337,8 +342,9 @@ impl Widget<Message, Theme, iced::Renderer> for PressNoted<'_> {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                     | Event::Touch(touch::Event::FingerPressed { .. })
             )
+            && let Some(message) = &self.message
         {
-            shell.publish(self.message.clone());
+            shell.publish(message.clone());
         }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
