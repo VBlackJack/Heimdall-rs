@@ -974,6 +974,21 @@ fn a_tpm_2_is_read_from_tpmtool_as_the_csharp_reads_it() {
 }
 
 #[test]
+fn a_yes_said_of_another_property_is_not_the_tpm_being_present() {
+    for absent in [
+        "-TPM Present: False\r\n-TPM Version: 2.0\r\n-Initialized: True\r\n",
+        "-TPM pr\u{fffd}sent\u{fffd}: Faux\r\n-Version du TPM : 2.0\r\n-Initialis\u{fffd} : Vrai",
+        "-TPM presente: Falso\n-TPM Version: 2.0\n-Inicializado: Verdadero",
+    ] {
+        assert!(!reports_tpm2(true, absent), "{absent}");
+    }
+    assert!(reports_tpm2(
+        true,
+        "\n-TPM Present: True\n-TPM Version: 2.0\n-Initialized: False\n"
+    ));
+}
+
+#[test]
 fn elsewhere_nothing_is_enrolled_and_nothing_unlocks() {
     if cfg!(windows) {
         return;

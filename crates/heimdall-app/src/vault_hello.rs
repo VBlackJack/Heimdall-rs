@@ -549,18 +549,29 @@ fn derive(signature: &[u8], salt: &[u8; SALT_LEN]) -> Result<aead::Key, HelloFai
     Ok(kdf::hkdf_sha256(signature, salt, HKDF_INFO))
 }
 
+/// The words `tpmtool` says yes with, in lower case.
+const TPM_YES: [&str; 3] = ["true", "vrai", "verdadero"];
+
+/// The words it says no with, in lower case.
+const TPM_NO: [&str; 3] = ["false", "faux", "falso"];
+
 /// What `tpmtool getdeviceinformation` printed says of a TPM 2.0, as the C#
-/// `WindowsTpmPresenceService` reads it: a success, "2.0" somewhere, and "true" (or the
-/// French "vrai", or the Spanish "verdadero", which the C# does not read) somewhere,
-/// whatever the case. A Windows in another language is a no.
+/// `WindowsTpmPresenceService` reads it: a success and "2.0" somewhere. Where the C# takes
+/// "true" or "vrai" anywhere, the yes is read on the first line that says yes or no, the one
+/// that says whether the TPM is present: the lines after it say yes of other things. "True",
+/// the French "vrai" and the Spanish "verdadero", whatever the case; a Windows in another
+/// language is a no.
 #[must_use]
 pub fn reports_tpm2(succeeded: bool, output: &str) -> bool {
     let output = output.to_lowercase();
     succeeded
         && output.contains("2.0")
-        && ["true", "vrai", "verdadero"]
-            .iter()
-            .any(|yes| output.contains(yes))
+        && output
+            .lines()
+            .filter_map(|line| line.rsplit_once(':'))
+            .map(|(_, value)| value.trim())
+            .find(|value| TPM_YES.contains(value) || TPM_NO.contains(value))
+            .is_some_and(|value| TPM_YES.contains(&value))
 }
 
 /// How often a tool is looked at while it is let finish.

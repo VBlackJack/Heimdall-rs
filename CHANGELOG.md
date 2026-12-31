@@ -30,7 +30,8 @@ meant for users is published separately.
   Not offered for a file that also holds characters of another code page, such as Windows-1252,
   which the conversion would damage.
 - Windows Hello: enrolment was refused on a Windows whose `tpmtool` output has accented
-  characters, French included. A Spanish Windows is now read too.
+  characters, French included. A Spanish Windows is now read too, and the yes is read on the line
+  that says whether the TPM is present.
 
 ## [2026.123001] - 2026-12-30
 
