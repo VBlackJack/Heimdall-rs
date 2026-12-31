@@ -22,6 +22,15 @@ meant for users is published separately.
   instead of **Acceptable**, as is an RSA or ECDSA key whose size cannot be read.
 - New tunnel: a remote host written with a port, such as `db:5432`, is refused instead of
   getting the remote port added after it. An IPv6 address in brackets is taken without them.
+- FTP: deleting a folder no longer stops halfway over entries the listing did not show. Without
+  `MLSD`, hidden files are found with `LIST -a`; with it, a folder that only holds links the
+  listing left out is emptied of them. Links written as `symlink` or `OS.unix=slink` are read as
+  links: they are deleted, never entered, and now show in the panes.
+- FTP: a cancelled upload or save no longer leaves its hidden temporary file when the server
+  refuses to delete it at first: the delete is tried again, and a file that stays is said in the
+  log, also on servers without `MLSD`.
+- Saving a file as root works on servers with coreutils older than 8.24, whose `sync` has no
+  `-f`: the new content is flushed with `dd`. The folder is not flushed on those servers.
 
 ## [2026.123001] - 2026-12-30
 
