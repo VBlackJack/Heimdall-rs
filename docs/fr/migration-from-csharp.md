@@ -54,6 +54,7 @@ par défaut : un fichier C# donne toujours à chaque profil RDP ses propres vale
 | Clés d'hôte SSH de confiance | Clés et empreintes sont reprises : les serveurs connus ne redemandent rien. |
 | Certificats RDP et FTPS de confiance | Par le bouton **Importer des connexions**, sous Windows seulement : ceux que vous aviez confirmés dans le C# pour un profil RDP ou un serveur FTPS sont repris, et ces serveurs ne redemandent rien tant qu'ils gardent le même certificat. Avec un autre, RDP pose la question, et FTPS, sauf si le système lui fait confiance, refuse tant que vous n'avez pas oublié l'ancien. Un certificat RDP confirmé pour une adresse saisie à la main n'est pas repris. Sous Linux, aucun n'est approuvé. La boîte d'import les compte, ceux laissés de côté comme ignorés. |
 | Connexions planifiées | Reprises avec leur planning. |
+| Recherches de mot de passe externe | Une session importée n'est pas recherchée dans votre gestionnaire de mots de passe tant que vous ne l'autorisez pas, depuis son menu (**Confirmer la recherche d'identifiants...**) ou son éditeur. La confirmation du C# n'est pas lue : un fichier ne peut pas s'approuver lui-même. |
 | Tunnels favoris | Repris, listés sur la page Tunnels. Les favoris inverses (`-R`) sont laissés de côté et comptés ; vous pouvez en enregistrer un de nouveau depuis la boîte Nouveau tunnel. |
 | Préférences du C# | Présentées d'abord pour relecture, appliquées seulement si vous confirmez. Une préférence que vous avez déjà changée dans Heimdall-rs est conservée. |
 

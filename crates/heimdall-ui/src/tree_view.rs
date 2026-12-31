@@ -1138,6 +1138,7 @@ pub fn menu_entries<'a>(
         (editable, splittable, tools),
         can_move,
         None,
+        false,
     )
 }
 
@@ -1149,6 +1150,7 @@ pub fn menu_entries_deploying<'a>(
     (editable, splittable, tools): (bool, bool, bool),
     can_move: MoveSteps,
     deploy: Option<&ToolContext>,
+    confirm_lookup: bool,
 ) -> Element<'a, Message> {
     let mut entries = MenuColumn::new();
     match (menu, profile) {
@@ -1160,6 +1162,12 @@ pub fn menu_entries_deploying<'a>(
                 (editable, splittable, tools),
                 can_move,
             );
+            if confirm_lookup {
+                entries = entries.push(entry(
+                    fl!("ui-tree-confirm-lookup"),
+                    Some(AppMessage::AskCredentialLookup(profile.id.clone())),
+                ));
+            }
             if let Some(context) = deploy {
                 entries = entries.push(deploy_key_entry(context));
             }

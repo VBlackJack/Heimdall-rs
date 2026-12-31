@@ -335,7 +335,7 @@ impl App {
         let folders_only = pending.folders_only();
         let mobaxterm = pending.kind == FileKind::MobaXterm;
         if let Some(mut summary) =
-            self.merge_import_in(pending.report, &pending.folders, &[], mobaxterm)
+            self.merge_import_in(pending.report, &pending.folders, &[], mobaxterm, true)
         {
             // What the file said, then what the import took from its profiles and the count of
             // folders made.
@@ -405,6 +405,12 @@ impl App {
         self.merge_import_replacing(report, &[])
     }
 
+    /// As [`Self::merge_import`], for the sessions of this user's own earlier Heimdall: the
+    /// password manager is asked about them without waiting to be allowed.
+    pub(super) fn merge_migration(&mut self, report: ImportReport) -> Option<ImportSummary> {
+        self.merge_import_in(report, &[], &[], false, false)
+    }
+
     /// As [`Self::merge_import`], the saved profiles of `replacing` first made ready for the
     /// file's profile written under their identifier: one of another protocol removed, one of
     /// the same protocol no longer a favorite nor described, so that what the file says of it
@@ -414,7 +420,7 @@ impl App {
         report: ImportReport,
         replacing: &[(ProfileId, bool)],
     ) -> Option<ImportSummary> {
-        self.merge_import_in(report, &[], replacing, false)
+        self.merge_import_in(report, &[], replacing, false, true)
     }
 
     /// As [`Self::merge_import_replacing`], the empty `folders` of the file kept too: a folder
@@ -426,6 +432,7 @@ impl App {
         folders: &[String],
         replacing: &[(ProfileId, bool)],
         mobaxterm: bool,
+        await_lookups: bool,
     ) -> Option<ImportSummary> {
         // What the store held before, to tell a session added from one found again.
         let known: HashSet<ProfileId> = if mobaxterm {
@@ -442,6 +449,8 @@ impl App {
             |item| !matches!(&item.subject, ResetSubject::Profile(id) if known.contains(id)),
         );
         let limited = self.limited_sessions();
+        // Before anything is written or removed.
+        let before = await_lookups.then(|| self.store.lookups_before(session_ids(&report)));
         let merged = self.store.apply(|store| {
             let incoming = Incoming {
                 ssh: &mut report.profiles,
@@ -482,6 +491,9 @@ impl App {
             // The same for what a folder gives the sessions made in it later.
             for (path, defaults) in &report.folder_defaults {
                 let _ = store.set_folder_defaults(path, defaults.clone());
+            }
+            if let Some(before) = before {
+                store.await_changed_lookups(before);
             }
             let merged = [sessions, local, winrm, ftp, citrix, web, tools]
                 .into_iter()
@@ -555,6 +567,20 @@ fn summary_warnings(
         });
     }
     warnings
+}
+
+/// The sessions of `report` the password manager could be asked about.
+fn session_ids(report: &ImportReport) -> Vec<ProfileId> {
+    report
+        .profiles
+        .iter()
+        .map(|profile| &profile.id)
+        .chain(report.rdp.iter().map(|profile| &profile.id))
+        .chain(report.vnc.iter().map(|profile| &profile.id))
+        .chain(report.ftp.iter().map(|profile| &profile.id))
+        .chain(report.winrm.iter().map(|profile| &profile.id))
+        .cloned()
+        .collect()
 }
 
 /// Makes the saved profiles of `replacing` ready for the file's profile written under their

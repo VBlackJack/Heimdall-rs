@@ -49,6 +49,7 @@ longer: a C# file always gives each RDP profile its own values.
 | Trusted SSH host keys | Keys and fingerprints are carried over, so known servers do not ask again. |
 | Trusted RDP and FTPS certificates | By **Import Connections** on Windows only: those you confirmed in the C# for an RDP profile or an FTPS server are carried over, so these servers do not ask again while they keep the same certificate. With another one, RDP asks, and FTPS, unless the system trusts it, refuses until you forget the old one. An RDP certificate confirmed for an address typed by hand is not carried over. On Linux none is trusted. The import dialog counts them, those left out as skipped. |
 | Scheduled connections | Carried over with their schedule. |
+| External password lookups | An imported session is not looked up in your password manager until you allow it, from its menu (**Confirm credential lookup...**) or its editor. The C# confirmation is not read: a file cannot approve itself. |
 | Saved tunnel presets | Carried over, listed on the Tunnels page. Reverse (`-R`) presets are left out and counted; you can save one again from the New tunnel dialog. |
 | C# preferences | Shown for review first, and applied only when you confirm. A preference you already changed in Heimdall-rs is kept. |
 

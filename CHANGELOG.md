@@ -17,6 +17,13 @@ meant for users is published separately.
   and the list on the Tunnels page, each started in one click and checked as a typed tunnel
   is. Carried over from the C# `SavedTunnelPresets`, reverse ones left out and counted. They are
   written to `profiles.toml`; **an older version of Heimdall-rs drops them at its first save**.
+- **Agreement before a password manager lookup** of an imported session: until you allow it,
+  the external credential provider is not asked, and the password is typed as usual. The
+  editor and the session's menu (**Confirm credential lookup...**) show the entry, host, port,
+  account and gateway. Applies to sessions imported from now on, and asks again when a
+  re-import changes one of these values. Existing sessions are unchanged, and the automatic
+  migration from RDPManager does not wait. An older version of Heimdall-rs, a copy made
+  before, or a hand edit of `profiles.toml` leaves no session waiting.
 - SSH Server Audit: **Several servers** audits ticked SSH and SFTP sessions and typed
   `host[:port]` lines at once (200 at most, four at a time on each route). Each server and its
   route are listed before Start, rows arrive as servers answer, and each result is compared with

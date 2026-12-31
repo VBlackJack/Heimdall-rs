@@ -27,6 +27,7 @@ use heimdall_core::credential_provider::{Lookup, ProviderKind, ProviderSettings,
 use heimdall_core::profile::ProfileId;
 use heimdall_ssh::Secret;
 
+use super::Dialog;
 use super::shared::shared_profile_id;
 use super::tree::ProfileKind;
 use super::vault::usable_endpoint;
@@ -34,6 +35,7 @@ use super::{App, Effect, Notice, TabProfile};
 use crate::credential_provider::{Provided, ProviderFailure, ask, from_credential_manager};
 use crate::event::{Answer, ConnectionEvent, QuestionKind};
 use crate::ids::{AttemptId, QuestionId, TabId};
+use heimdall_core::credential_lookup::LookupTarget;
 
 /// A tab's question the provider is asked to answer.
 #[derive(Debug, Clone)]
@@ -123,6 +125,67 @@ impl App {
         self.tab(id).map(|tab| tab.attempt)
     }
 
+    /// Whether the external credential provider is on and can be run.
+    pub(super) fn provider_on(&self) -> bool {
+        let settings = &self.settings.credential_provider;
+        // Windows Credential Manager needs nothing more than the entry's name.
+        let ready = match settings.kind {
+            ProviderKind::Command => !settings.command.trim().is_empty(),
+            ProviderKind::WindowsCredentialManager => true,
+        };
+        settings.enabled && ready
+    }
+
+    /// What allowing the password manager for the imported profile `id` would ask, while it
+    /// waits to be allowed and the provider is on.
+    #[must_use]
+    pub fn waiting_lookup(&self, id: &ProfileId) -> Option<LookupTarget> {
+        (self.provider_on() && self.store.awaits_credential_lookup(id))
+            .then(|| self.store.lookup_target(id))
+            .flatten()
+    }
+
+    /// Asks the user to allow the password manager for profile `id`, showing what it sends.
+    pub(super) fn ask_credential_lookup(&mut self, id: &ProfileId) {
+        let Some(target) = self.waiting_lookup(id) else {
+            return;
+        };
+        let gateway = target.gateway.as_ref().map(|gateway| {
+            self.store
+                .gateway_named(gateway)
+                .map_or_else(|| gateway.as_str().to_owned(), |found| found.name.clone())
+        });
+        self.dialog = Some(Dialog::ConfirmCredentialLookup {
+            id: id.clone(),
+            target,
+            gateway,
+        });
+    }
+
+    /// The password manager allowed for profile `id`, as the user saw it in `shown`; when
+    /// the profile changed since, asked again with what it now says.
+    pub(super) fn allow_credential_lookup(&mut self, id: &ProfileId, shown: &LookupTarget) {
+        match self
+            .store
+            .apply(|store| store.allow_credential_lookup(id, shown))
+        {
+            Ok(true) => {}
+            Ok(false) => self.ask_credential_lookup(id),
+            Err(error) => self.dialog = Some(Dialog::save_failed(&error)),
+        }
+    }
+
+    /// Whether the password question `kind` of `tab_id` goes to the user because its
+    /// imported profile still waits to be allowed.
+    pub(super) fn lookup_held_back(&self, tab_id: TabId, kind: &QuestionKind) -> bool {
+        self.provider_on()
+            && self.tab(tab_id).is_some_and(|tab| {
+                usable_endpoint(tab, kind).is_some()
+                    && shared_profile_id(&tab.profile)
+                        .is_some_and(|id| self.store.awaits_credential_lookup(id))
+            })
+    }
+
     /// Whether opening profile `id` may ask the external credential provider for its
     /// server's password, for the properties panel to say so as the C# `BuildAuthSummary`
     /// adds "Credential provider" with the predicate its connect path uses: the provider on
@@ -131,12 +194,7 @@ impl App {
     /// naming an account.
     #[must_use]
     pub fn provider_consulted(&self, id: &ProfileId) -> bool {
-        let settings = &self.settings.credential_provider;
-        let ready = match settings.kind {
-            ProviderKind::Command => !settings.command.trim().is_empty(),
-            ProviderKind::WindowsCredentialManager => true,
-        };
-        if !settings.enabled || !ready {
+        if !self.provider_on() || self.store.awaits_credential_lookup(id) {
             return false;
         }
         let Some(profile) = self.profile_summary(id) else {
@@ -172,15 +230,15 @@ impl App {
         kind: &QuestionKind,
     ) -> Option<Effect> {
         let settings = &self.settings.credential_provider;
-        // Windows Credential Manager needs nothing more than the entry's name.
-        let ready = match settings.kind {
-            ProviderKind::Command => !settings.command.trim().is_empty(),
-            ProviderKind::WindowsCredentialManager => true,
-        };
-        if !settings.enabled || !ready {
+        if !self.provider_on() {
             return None;
         }
         let tab = self.tab(tab_id)?;
+        // An imported session not yet allowed: the user is asked for the password.
+        if shared_profile_id(&tab.profile).is_some_and(|id| self.store.awaits_credential_lookup(id))
+        {
+            return None;
+        }
         let (profile, endpoint) = usable_endpoint(tab, kind)?;
         let first_try = match kind {
             QuestionKind::Password(asked) => asked.attempt <= 1,

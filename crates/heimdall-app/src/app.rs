@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use heimdall_core::credential_lookup::LookupTarget;
 use heimdall_core::import::csharp::{self, SkipReason};
 use heimdall_core::import::foreign::FileWarning;
 use heimdall_core::paths::{LEGACY_SERVERS_FILE_NAME, LEGACY_SETTINGS_FILE_NAME};
@@ -1010,6 +1011,15 @@ pub enum Message {
     },
     /// Ask to delete a profile, whatever its protocol.
     RequestDeleteProfile(ProfileId),
+    /// Ask to allow the password manager for an imported profile.
+    AskCredentialLookup(ProfileId),
+    /// Allow it, for the values shown.
+    AllowCredentialLookup {
+        /// Profile.
+        id: ProfileId,
+        /// What the user saw.
+        shown: LookupTarget,
+    },
     /// Put part of a profile on the clipboard.
     CopyProfile {
         /// Profile.
@@ -1354,6 +1364,8 @@ impl fmt::Debug for Message {
             Self::ConnectProfile(id) => write!(f, "ConnectProfile({id})"),
             Self::DuplicateProfile { id, .. } => write!(f, "DuplicateProfile({id})"),
             Self::RequestDeleteProfile(id) => write!(f, "RequestDeleteProfile({id})"),
+            Self::AskCredentialLookup(id) => write!(f, "AskCredentialLookup({id})"),
+            Self::AllowCredentialLookup { id, .. } => write!(f, "AllowCredentialLookup({id})"),
             Self::CopyProfile { id, what } => write!(f, "CopyProfile({id}, {what:?})"),
             Self::CopyValue(_) => f.write_str("CopyValue(..)"),
             Self::ShowVault => f.write_str("ShowVault"),
@@ -3401,6 +3413,15 @@ pub enum Dialog {
     },
     /// The settings read from a file, and what they change, taken once agreed to.
     ConfirmSettingsImport(Box<heimdall_core::settings::SettingsImport>),
+    /// Allow the password manager for an imported profile, shown what it sends.
+    ConfirmCredentialLookup {
+        /// The imported profile.
+        id: ProfileId,
+        /// What the lookup sends.
+        target: LookupTarget,
+        /// The name of the gateway on the way.
+        gateway: Option<String>,
+    },
     /// Delete an SSH gateway, its references cleared, as the C# asks with what it clears.
     ConfirmDeleteGateway {
         /// The gateway.
@@ -3879,6 +3900,8 @@ impl Dialog {
                 | Self::ConfirmDeleteFolder { .. }
                 | Self::ConfirmDeleteMacro(_)
                 | Self::ConfirmDeleteGateway { .. }
+                // Enter there would hand a password to a host read from a file.
+                | Self::ConfirmCredentialLookup { .. }
                 | Self::ConfirmDeleteScheduled { .. }
                 | Self::ForgetTrustedKey(_)
                 | Self::ForgetTrustedServer { .. }
@@ -4773,6 +4796,14 @@ impl App {
             | Message::SkipPostConnect
             | Message::SkipRemoteForward
             | Message::StopPostConnect(_)) => self.dialog_message(&message),
+            Message::AskCredentialLookup(id) => {
+                self.ask_credential_lookup(&id);
+                Vec::new()
+            }
+            Message::AllowCredentialLookup { id, shown } => {
+                self.allow_credential_lookup(&id, &shown);
+                Vec::new()
+            }
             message @ (Message::SelectProfile(_)
             | Message::FoldAll(_)
             | Message::SelectFolder(_)
@@ -5198,6 +5229,11 @@ impl App {
             && let Some(request) = self.provider_request(tab_id, *question, kind)
         {
             return vec![request];
+        }
+        if let ConnectionEvent::Question { kind, .. } = &event
+            && self.lookup_held_back(tab_id, kind)
+        {
+            self.tell(Notice::CredentialLookupWaiting);
         }
         if let ConnectionEvent::Failed(error) = &event {
             self.credentials_failed(tab_id);
@@ -6164,6 +6200,10 @@ impl App {
             }
             Some(Dialog::ConfirmSettingsExportPaths { .. }) => self.export_settings(true),
             Some(Dialog::ConfirmSettingsImport(read)) => self.apply_imported_settings(*read),
+            Some(Dialog::ConfirmCredentialLookup { id, target, .. }) => {
+                self.allow_credential_lookup(&id, &target);
+                Vec::new()
+            }
             Some(Dialog::ConfirmDeleteGateway { id, name, .. }) => {
                 self.confirm_delete_gateway(&id, &name);
                 Vec::new()

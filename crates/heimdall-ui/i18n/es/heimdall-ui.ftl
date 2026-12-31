@@ -7527,3 +7527,16 @@ ui-import-tunnel-presets-left-out = { $count ->
     [one] No se ha importado { $count } favorito de túnel: se dejan fuera los túneles inversos y las entradas incompletas.
    *[other] No se han importado { $count } favoritos de túnel: se dejan fuera los túneles inversos y las entradas incompletas.
   }
+ui-tree-confirm-lookup = Confirmar la búsqueda de credenciales...
+ui-lookup-notice = Esta sesión se ha importado: no se consulta el gestor de contraseñas hasta que usted lo permita.
+ui-lookup-values =
+    Entrada: { $title }
+    Host: { $host }
+    Puerto: { $port }
+    Usuario: { $user }
+    Pasarela: { $gateway }
+ui-lookup-none = ninguno
+ui-lookup-allow = Permitir
+ui-lookup-confirm-title = ¿Permitir la búsqueda de credenciales?
+ui-lookup-confirm-body = Se consultará el gestor de contraseñas con estos valores, y la contraseña que devuelva se enviará a este host.
+ui-status-lookup-waiting = No se ha consultado el gestor de contraseñas: esta sesión se ha importado. Haga clic derecho en ella y confirme la búsqueda de credenciales.

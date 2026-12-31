@@ -7541,3 +7541,16 @@ ui-import-tunnel-presets-left-out = { $count ->
     [one] { $count } favori de tunnel n'a pas été importé : les tunnels inverses et les entrées incomplètes sont laissés de côté.
    *[other] { $count } favoris de tunnel n'ont pas été importés : les tunnels inverses et les entrées incomplètes sont laissés de côté.
   }
+ui-tree-confirm-lookup = Confirmer la recherche d'identifiants...
+ui-lookup-notice = Cette session a été importée : le gestionnaire de mots de passe n'est pas interrogé tant que vous ne l'autorisez pas.
+ui-lookup-values =
+    Entrée : { $title }
+    Hôte : { $host }
+    Port : { $port }
+    Utilisateur : { $user }
+    Passerelle : { $gateway }
+ui-lookup-none = aucun
+ui-lookup-allow = Autoriser
+ui-lookup-confirm-title = Autoriser la recherche d'identifiants ?
+ui-lookup-confirm-body = Le gestionnaire de mots de passe sera interrogé avec ces valeurs, et le mot de passe qu'il donne est envoyé à cet hôte.
+ui-status-lookup-waiting = Le gestionnaire de mots de passe n'a pas été interrogé : cette session a été importée. Clic droit, puis Confirmer la recherche d'identifiants.

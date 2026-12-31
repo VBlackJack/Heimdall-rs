@@ -7467,3 +7467,16 @@ ui-import-tunnel-presets-left-out = { $count ->
     [one] { $count } saved tunnel preset was not imported: reverse tunnels and incomplete entries are left out.
    *[other] { $count } saved tunnel presets were not imported: reverse tunnels and incomplete entries are left out.
   }
+ui-tree-confirm-lookup = Confirm credential lookup...
+ui-lookup-notice = This session was imported: the password manager is not asked until you allow it.
+ui-lookup-values =
+    Entry: { $title }
+    Host: { $host }
+    Port: { $port }
+    User: { $user }
+    Gateway: { $gateway }
+ui-lookup-none = none
+ui-lookup-allow = Allow
+ui-lookup-confirm-title = Allow the credential lookup?
+ui-lookup-confirm-body = The password manager will be asked with these values, and the password it gives is sent to this host.
+ui-status-lookup-waiting = The password manager was not asked: this session was imported. Right-click it, then Confirm credential lookup.
