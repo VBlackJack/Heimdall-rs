@@ -458,6 +458,7 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
     ("SshTmoutResetIntervalSeconds", "120"),
     ("SshAutoReconnect", "true"),
     ("SshAutoReconnectAttempts", "6"),
+    ("TunnelAutoReconnectMaxAttempts", "8"),
     ("RdpDefaultMode", r#""External""#),
     ("RdpDefaultRedirectClipboard", "false"),
     ("RdpDefaultRedirectDrives", "true"),

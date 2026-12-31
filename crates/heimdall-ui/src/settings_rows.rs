@@ -499,6 +499,8 @@ pub enum SettingRow {
     SshAutoReconnectSecondDelay,
     /// Seconds before every SSH auto-reconnect attempt after the second.
     SshAutoReconnectSubsequentDelay,
+    /// Attempts to open a dropped tunnel again.
+    TunnelReconnectAttempts,
     /// Which SSH agent's keys are offered first.
     SshAgentPreference,
     /// Seconds between two SSH keep-alives.
@@ -589,7 +591,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 91] = [
+    pub const ALL: [Self; 92] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -638,6 +640,7 @@ impl SettingRow {
         Self::SshAutoReconnectFirstDelay,
         Self::SshAutoReconnectSecondDelay,
         Self::SshAutoReconnectSubsequentDelay,
+        Self::TunnelReconnectAttempts,
         Self::SshAgentPreference,
         Self::KeepAlive,
         Self::TmoutReset,
@@ -735,6 +738,7 @@ impl SettingRow {
             | Self::SshAutoReconnectFirstDelay
             | Self::SshAutoReconnectSecondDelay
             | Self::SshAutoReconnectSubsequentDelay
+            | Self::TunnelReconnectAttempts
             | Self::SshAgentPreference => SettingsCard::SshReconnect,
             Self::KeepAlive | Self::TmoutReset | Self::AntiIdle => SettingsCard::SshSession,
             Self::PuttyPath | Self::SshDefaultMode => SettingsCard::Putty,
@@ -798,6 +802,7 @@ impl SettingRow {
             Self::ReachabilityProbes => SessionField::ReachabilityProbes,
             Self::TranscriptRetention => SessionField::TranscriptRetention,
             Self::TerminalScrollback => SessionField::TerminalScrollback,
+            Self::TunnelReconnectAttempts => SessionField::TunnelReconnectAttempts,
             Self::SshAutoReconnectFirstDelay => SessionField::SshReconnectFirstDelay,
             Self::SshAutoReconnectSecondDelay => SessionField::SshReconnectSecondDelay,
             Self::SshAutoReconnectSubsequentDelay => SessionField::SshReconnectSubsequentDelay,

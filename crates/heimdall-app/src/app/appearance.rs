@@ -31,7 +31,8 @@ use heimdall_core::settings::{
     reachability_timeout_accepted, reconnect_delay_accepted, session_log_retention_days_accepted,
     settings_path, sftp_companion_width_accepted, ssh_auto_reconnect_attempts_accepted,
     ssh_keep_alive_interval_accepted, ssh_tmout_reset_interval_accepted, terminal_font_family,
-    terminal_font_size_accepted, terminal_scrollback_lines_accepted, update_interval_accepted,
+    terminal_font_size_accepted, terminal_scrollback_lines_accepted,
+    tunnel_reconnect_attempts_accepted, update_interval_accepted,
     windows_hello_grace_minutes_accepted, windows_hello_vault_max_days_accepted,
 };
 use heimdall_core::store::ProfileStore;
@@ -104,6 +105,9 @@ pub enum SettingsMessage {
     /// Lines of history a terminal opened afterwards keeps; one out of the accepted range is
     /// ignored.
     TerminalScrollbackLines(u32),
+    /// Attempts to open a dropped tunnel again, from the next drop; one out of the
+    /// accepted range is ignored.
+    TunnelReconnectAttempts(u32),
     /// Attempts of an SSH auto-reconnect; one out of the accepted range is ignored.
     SshAutoReconnectAttempts(u32),
     /// Seconds before the first SSH auto-reconnect attempt; one out of the accepted range is
@@ -560,13 +564,18 @@ impl App {
         true
     }
 
-    /// As [`Self::set_limit`], for the terminals' history.
+    /// As [`Self::set_limit`], for the terminals' history and the tunnels' attempts.
     fn set_history_or_tunnel_limit(&mut self, message: &SettingsMessage) -> bool {
         match *message {
             SettingsMessage::TerminalScrollbackLines(lines)
                 if terminal_scrollback_lines_accepted(lines) =>
             {
                 self.settings.terminal_scrollback_lines = lines;
+            }
+            SettingsMessage::TunnelReconnectAttempts(attempts)
+                if tunnel_reconnect_attempts_accepted(attempts) =>
+            {
+                self.settings.tunnel_reconnect_attempts = attempts;
             }
             _ => return false,
         }
@@ -733,6 +742,7 @@ impl App {
             | SettingsMessage::SessionLogRetentionDays(_)
             | SettingsMessage::AutoLockIdleMinutes(_)
             | SettingsMessage::TerminalScrollbackLines(_)
+            | SettingsMessage::TunnelReconnectAttempts(_)
             | SettingsMessage::SshAutoReconnectAttempts(_)
             | SettingsMessage::SshAutoReconnectFirstDelay(_)
             | SettingsMessage::SshAutoReconnectSecondDelay(_)

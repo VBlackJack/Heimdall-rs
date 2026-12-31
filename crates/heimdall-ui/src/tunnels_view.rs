@@ -24,7 +24,7 @@ use heimdall_app::tunnel::{
     TunnelId, TunnelProblem, TunnelStatus,
 };
 use heimdall_app::tunnel::{
-    RECONNECT_BASE_DELAY, RECONNECT_MAX_ATTEMPTS, RECONNECT_MAX_DELAY, ReconnectStop,
+    RECONNECT_BASE_DELAY, RECONNECT_MAX_ATTEMPTS, ReconnectStop, reconnect_delay,
 };
 use heimdall_app::{ForwardMessage, Message as AppMessage, Notice, TunnelMessage, server_text};
 use heimdall_core::profile::{ProfileId, SshGateway, display_address};
@@ -141,6 +141,7 @@ pub fn new_tunnel<'a>(
     form: &'a TunnelForm,
     gateways: &'a [SshGateway],
     problem: Option<TunnelProblem>,
+    attempts: u32,
 ) -> Element<'a, Message> {
     let title = crate::dialog_parts::title(fl!("ui-tunnel-new-title"));
     let mut content =
@@ -198,8 +199,8 @@ pub fn new_tunnel<'a>(
         .push(crate::dialog_parts::note(fl!(
             "ui-tunnel-auto-reconnect-hint",
             first = RECONNECT_BASE_DELAY.as_secs(),
-            last = RECONNECT_MAX_DELAY.as_secs(),
-            attempts = RECONNECT_MAX_ATTEMPTS
+            last = reconnect_delay(attempts).as_secs(),
+            attempts = attempts
         )));
     if let Some(problem) = problem {
         content = content.push(crate::dialog_parts::error(problem_text(problem)));
@@ -832,6 +833,11 @@ pub fn notice_text(notice: &Notice) -> Option<String> {
                 "ui-tunnel-reconnect-exhausted",
                 port = (*port),
                 attempts = RECONNECT_MAX_ATTEMPTS
+            ),
+            ReconnectStop::ExhaustedAfter(attempts) => fl!(
+                "ui-tunnel-reconnect-exhausted",
+                port = (*port),
+                attempts = (*attempts)
             ),
             ReconnectStop::HostKey => fl!("ui-tunnel-reconnect-host-key", port = (*port)),
             ReconnectStop::NeedsSignIn => fl!("ui-tunnel-reconnect-needs-sign-in", port = (*port)),

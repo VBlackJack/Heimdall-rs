@@ -29,8 +29,9 @@ use heimdall_core::settings::{
     REACHABILITY_TIMEOUT_MIN, RECONNECT_DELAY_SECONDS_MAX, RECONNECT_DELAY_SECONDS_MIN,
     SESSION_LOG_RETENTION_DAYS_MAX, SESSION_LOG_RETENTION_DAYS_MIN, SSH_KEEP_ALIVE_INTERVAL_MAX,
     SSH_KEEP_ALIVE_INTERVAL_MIN, SSH_TMOUT_RESET_INTERVAL_MAX, Settings,
-    TERMINAL_SCROLLBACK_LINES_MAX, TERMINAL_SCROLLBACK_LINES_MIN, UPDATE_INTERVAL_HOURS_MAX,
-    UPDATE_INTERVAL_HOURS_MIN, WINDOWS_HELLO_GRACE_MINUTES_MAX, WINDOWS_HELLO_GRACE_MINUTES_NONE,
+    TERMINAL_SCROLLBACK_LINES_MAX, TERMINAL_SCROLLBACK_LINES_MIN, TUNNEL_RECONNECT_ATTEMPTS_MAX,
+    TUNNEL_RECONNECT_ATTEMPTS_MIN, UPDATE_INTERVAL_HOURS_MAX, UPDATE_INTERVAL_HOURS_MIN,
+    WINDOWS_HELLO_GRACE_MINUTES_MAX, WINDOWS_HELLO_GRACE_MINUTES_NONE,
     WINDOWS_HELLO_VAULT_MAX_DAYS_MAX, WINDOWS_HELLO_VAULT_MAX_DAYS_NEVER,
 };
 
@@ -86,6 +87,8 @@ pub enum SessionField {
     SftpCompanionWidth,
     /// Lines of history a terminal keeps.
     TerminalScrollback,
+    /// Attempts to open a dropped tunnel again.
+    TunnelReconnectAttempts,
 }
 
 impl SessionField {
@@ -103,7 +106,7 @@ impl SessionField {
     pub const TRANSCRIPTS: [Self; 1] = [Self::TranscriptRetention];
 
     /// How many there are.
-    pub(crate) const COUNT: usize = 20;
+    pub(crate) const COUNT: usize = 21;
 
     /// Its place among them all.
     pub(crate) fn index(self) -> usize {
@@ -128,6 +131,7 @@ impl SessionField {
             Self::RdpDefaultHeight => 17,
             Self::SftpCompanionWidth => 18,
             Self::TerminalScrollback => 19,
+            Self::TunnelReconnectAttempts => 20,
         }
     }
 
@@ -156,6 +160,7 @@ impl SessionField {
             Self::RdpDefaultHeight => fl!("ui-settings-rdp-default-height"),
             Self::SftpCompanionWidth => fl!("ui-settings-sftp-companion-width"),
             Self::TerminalScrollback => fl!("ui-settings-terminal-scrollback"),
+            Self::TunnelReconnectAttempts => fl!("ui-settings-tunnel-reconnect-attempts"),
         }
     }
 
@@ -180,7 +185,7 @@ impl SessionField {
             Self::AutoLock | Self::WindowsHelloGrace => Some(fl!("ui-settings-minutes-unit")),
             Self::UpdateInterval => Some(fl!("ui-settings-hours-unit")),
             Self::TerminalScrollback => Some(fl!("ui-settings-lines-unit")),
-            Self::ReachabilityProbes => None,
+            Self::ReachabilityProbes | Self::TunnelReconnectAttempts => None,
         }
     }
 
@@ -220,6 +225,7 @@ impl SessionField {
             Self::RdpDefaultHeight => settings.rdp_default_height,
             Self::SftpCompanionWidth => u32::from(settings.sftp_browser.companion_width()),
             Self::TerminalScrollback => settings.terminal_scrollback_lines,
+            Self::TunnelReconnectAttempts => settings.tunnel_reconnect_attempts,
         }
     }
 
@@ -247,6 +253,7 @@ impl SessionField {
             }
             Self::SftpCompanionWidth => settings::sftp_companion_width_accepted(value),
             Self::TerminalScrollback => settings::terminal_scrollback_lines_accepted(value),
+            Self::TunnelReconnectAttempts => settings::tunnel_reconnect_attempts_accepted(value),
         }
     }
 
@@ -275,6 +282,7 @@ impl SessionField {
             Self::RdpDefaultHeight => SettingsMessage::RdpDefaultHeight(value),
             Self::SftpCompanionWidth => SettingsMessage::SftpCompanionWidth(value),
             Self::TerminalScrollback => SettingsMessage::TerminalScrollbackLines(value),
+            Self::TunnelReconnectAttempts => SettingsMessage::TunnelReconnectAttempts(value),
         }
     }
 
@@ -367,6 +375,11 @@ impl SessionField {
                 "ui-settings-terminal-scrollback-refused",
                 min = TERMINAL_SCROLLBACK_LINES_MIN,
                 max = TERMINAL_SCROLLBACK_LINES_MAX
+            ),
+            Self::TunnelReconnectAttempts => fl!(
+                "ui-settings-tunnel-reconnect-attempts-refused",
+                min = TUNNEL_RECONNECT_ATTEMPTS_MIN,
+                max = TUNNEL_RECONNECT_ATTEMPTS_MAX
             ),
         }
     }

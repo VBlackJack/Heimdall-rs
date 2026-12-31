@@ -804,6 +804,10 @@ pub struct Settings {
     /// `TerminalScrollbackLines`: within [`TERMINAL_SCROLLBACK_LINES_MIN`] and
     /// [`TERMINAL_SCROLLBACK_LINES_MAX`].
     pub terminal_scrollback_lines: u32,
+    /// Attempts made to open a dropped tunnel again, as the C#
+    /// `TunnelAutoReconnectMaxAttempts`: within [`TUNNEL_RECONNECT_ATTEMPTS_MIN`] and
+    /// [`TUNNEL_RECONNECT_ATTEMPTS_MAX`].
+    pub tunnel_reconnect_attempts: u32,
     /// The tunnels panel starts collapsed, as the C# `CollapseTunnelsPanelByDefault`: on.
     pub collapse_tunnels_panel: bool,
     /// The computer kept from sleeping while a session is open, as the C#
@@ -1333,6 +1337,22 @@ pub fn terminal_scrollback_lines_accepted(lines: u32) -> bool {
     (TERMINAL_SCROLLBACK_LINES_MIN..=TERMINAL_SCROLLBACK_LINES_MAX).contains(&lines)
 }
 
+/// Attempts made for one dropped tunnel by default, as the C#
+/// `TunnelAutoReconnectMaxAttempts`.
+pub const TUNNEL_RECONNECT_ATTEMPTS_DEFAULT: u32 = 5;
+
+/// Fewest attempts of a tunnel reconnection accepted, as the C# setting's range.
+pub const TUNNEL_RECONNECT_ATTEMPTS_MIN: u32 = 1;
+
+/// Most attempts of a tunnel reconnection accepted, as the C# setting's range.
+pub const TUNNEL_RECONNECT_ATTEMPTS_MAX: u32 = 20;
+
+/// Whether `attempts` is a number of tunnel reconnect attempts the settings accept.
+#[must_use]
+pub fn tunnel_reconnect_attempts_accepted(attempts: u32) -> bool {
+    (TUNNEL_RECONNECT_ATTEMPTS_MIN..=TUNNEL_RECONNECT_ATTEMPTS_MAX).contains(&attempts)
+}
+
 /// Fewest seconds a reconnect delay accepted, as the C# `SettingRange(1, 600)`.
 pub const RECONNECT_DELAY_SECONDS_MIN: u32 = 1;
 
@@ -1637,6 +1657,7 @@ impl Default for Settings {
             terminal_highlights: false,
             terminal_highlight_rules: default_highlight_rules(),
             terminal_scrollback_lines: TERMINAL_SCROLLBACK_LINES_DEFAULT,
+            tunnel_reconnect_attempts: TUNNEL_RECONNECT_ATTEMPTS_DEFAULT,
             collapse_tunnels_panel: true,
             prevent_sleep: true,
             max_sessions: MAX_SESSIONS_DEFAULT,
@@ -2185,6 +2206,9 @@ struct SshSection {
     /// Absent is the C# default, off.
     #[serde(default)]
     sync_known_hosts_at_startup: Option<bool>,
+    /// Absent is the C# default; the saved file leaves it out at that default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tunnel_reconnect_attempts: Option<u32>,
 }
 
 impl SshSection {
@@ -2205,6 +2229,7 @@ impl SshSection {
             x11_server_path: settings.x11_server_path.clone(),
             x11_auto_start: Some(settings.x11_auto_start),
             sync_known_hosts_at_startup: Some(settings.sync_known_hosts_at_startup),
+            tunnel_reconnect_attempts: Some(settings.tunnel_reconnect_attempts),
         }
     }
 }
@@ -2787,6 +2812,11 @@ impl Settings {
                 terminal_scrollback_lines_accepted,
                 TERMINAL_SCROLLBACK_LINES_DEFAULT,
             ),
+            tunnel_reconnect_attempts: within(
+                file.ssh.tunnel_reconnect_attempts,
+                tunnel_reconnect_attempts_accepted,
+                TUNNEL_RECONNECT_ATTEMPTS_DEFAULT,
+            ),
             // Bounded as it is read: a file edited by hand cannot make every frame match
             // more rules than the page lets anyone add.
             terminal_highlight_rules: file.terminal.highlight_rules.map_or_else(
@@ -2988,6 +3018,9 @@ impl Settings {
         let mut file = self.file();
         if self.terminal_scrollback_lines == TERMINAL_SCROLLBACK_LINES_DEFAULT {
             file.terminal.scrollback_lines = None;
+        }
+        if self.tunnel_reconnect_attempts == TUNNEL_RECONNECT_ATTEMPTS_DEFAULT {
+            file.ssh.tunnel_reconnect_attempts = None;
         }
         file
     }

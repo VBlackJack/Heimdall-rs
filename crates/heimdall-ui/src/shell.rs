@@ -4118,6 +4118,7 @@ impl Shell {
             gateway_passphrase: &self.gateway_passphrase,
             gateways: self.app.gateways(),
             tunnel_problem: self.app.tunnel_problem(),
+            tunnel_attempts: self.app.settings().tunnel_reconnect_attempts,
             share: self.app.share_info(),
             agent_chip: self.app.agent_chip(),
             agent_keys: self.app.agent_keys(),
@@ -11924,6 +11925,8 @@ struct Forms<'a> {
     gateways: &'a [SshGateway],
     /// What stops the "New tunnel" dialog's tunnel from opening, if anything.
     tunnel_problem: Option<heimdall_app::tunnel::TunnelProblem>,
+    /// Attempts the "New tunnel" dialog says a dropped tunnel is given.
+    tunnel_attempts: u32,
     /// The share running, for the dialog shown once it started.
     share: Option<&'a heimdall_app::share::ShareInfo>,
     /// What the SSH agent chip knows.
@@ -16238,9 +16241,12 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         }
         Dialog::ConfirmDeleteScheduled { name, .. } => crate::scheduled_view::delete_question(name),
         Dialog::ConfirmDiscardScheduled(_) => crate::scheduled_view::discard_question(),
-        Dialog::NewTunnel(form) => {
-            crate::tunnels_view::new_tunnel(form, forms.gateways, forms.tunnel_problem)
-        }
+        Dialog::NewTunnel(form) => crate::tunnels_view::new_tunnel(
+            form,
+            forms.gateways,
+            forms.tunnel_problem,
+            forms.tunnel_attempts,
+        ),
         Dialog::TunnelHostKey {
             host,
             port,

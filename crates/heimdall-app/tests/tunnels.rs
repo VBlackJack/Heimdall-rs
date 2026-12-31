@@ -1131,3 +1131,75 @@ fn why_no_certificate_was_trusted_stays_with_the_gateway_key_asked_about_for_a_t
         app.notice()
     );
 }
+
+// ---- the attempts setting ---------------------------------------------------------------
+
+fn set_attempts(app: &mut App, attempts: u32) {
+    app.update(Message::Settings(
+        heimdall_app::SettingsMessage::TunnelReconnectAttempts(attempts),
+    ));
+}
+
+/// Drops tunnel `id` and fails every attempt, calling `during` after the first one is
+/// waited for: how many were made before it gave up.
+fn attempts_of_a_drop(app: &mut App, id: TunnelId, during: impl FnOnce(&mut App)) -> u32 {
+    let mut effects = event(app, id, TunnelEvent::Closed);
+    during(app);
+    let mut made = 0;
+    while let Some(Effect::TunnelRetryAt { attempt, .. }) = effects.first() {
+        let attempt = *attempt;
+        made = attempt;
+        tunnel(app, TunnelMessage::RetryDue { id, attempt });
+        effects = event(app, id, failed(UiError::ConnectionLost));
+    }
+    made
+}
+
+fn stopped_for(reason: ReconnectStop) -> Notice {
+    Notice::TunnelReconnectStopped {
+        port: LOCAL_PORT,
+        reason,
+    }
+}
+
+#[test]
+fn the_attempts_setting_bounds_the_series_from_one_to_twenty() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    save_gateway(&mut app);
+    for attempts in [1, 20] {
+        set_attempts(&mut app, attempts);
+        // Out of the range: refused, the value before it stays.
+        set_attempts(&mut app, 0);
+        set_attempts(&mut app, 21);
+        assert_eq!(app.settings().tunnel_reconnect_attempts, attempts);
+        let id = open_reconnecting(&mut app);
+        event(&mut app, id, TunnelEvent::Opened(local()));
+        assert_eq!(attempts_of_a_drop(&mut app, id, |_| {}), attempts);
+        assert_eq!(
+            app.notice(),
+            Some(&stopped_for(ReconnectStop::ExhaustedAfter(attempts)))
+        );
+        tunnel(&mut app, TunnelMessage::Close(id));
+    }
+}
+
+#[test]
+fn a_change_of_the_attempts_during_a_series_is_for_the_next_drop() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    save_gateway(&mut app);
+    set_attempts(&mut app, 2);
+    let id = open_reconnecting(&mut app);
+    event(&mut app, id, TunnelEvent::Opened(local()));
+    let made = attempts_of_a_drop(&mut app, id, |app| set_attempts(app, 7));
+    assert_eq!(made, 2);
+    assert_eq!(
+        app.notice(),
+        Some(&stopped_for(ReconnectStop::ExhaustedAfter(2)))
+    );
+    // Opened by hand and dropped again: the value set meanwhile.
+    tunnel(&mut app, TunnelMessage::Reopen(id));
+    event(&mut app, id, TunnelEvent::Opened(local()));
+    assert_eq!(attempts_of_a_drop(&mut app, id, |_| {}), 7);
+}

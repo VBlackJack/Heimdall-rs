@@ -17,6 +17,10 @@ meant for users is published separately.
   terminal, 10,000 by default as before. It applies to the tabs opened after the change, is
   carried over from the C# `TerminalScrollbackLines`, and is written to the settings file
   only when it differs from the default.
+- **Tunnel auto-reconnect max attempts** setting (SSH auto-reconnect settings): 1 to 20
+  attempts for a dropped tunnel, 5 by default as before. It is read when a tunnel drops, is
+  carried over from the C# `TunnelAutoReconnectMaxAttempts`, and is written to the settings
+  file only when it differs from the default.
 
 ### Fixed
 

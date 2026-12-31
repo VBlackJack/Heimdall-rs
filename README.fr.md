@@ -61,7 +61,8 @@ Pas encore en place :
 - Les notes WYSIWYG et un canevas de diagrammes (#451, #452), par choix : il leur faudrait un
   moteur web embarqué.
 - Les projets (#498).
-- Les réglages de délais de Heimdall en C# (#499).
+- Les réglages de délais de Heimdall en C# (#499), hors les tentatives de reconnexion de
+  tunnel.
 - La prise en charge des lecteurs d'écran : iced n'a pas encore d'intégration AccessKit.
 
 Limite connue : les caractères absents de la police embarquée Source Code Pro (CJK, Braille)
