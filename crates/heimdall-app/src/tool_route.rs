@@ -128,6 +128,12 @@ impl ToolRoute {
         }
     }
 
+    /// What its connections are made with: known hosts, the agent and each hop's policy.
+    #[must_use]
+    pub fn options(&self) -> &ConnectOptions {
+        &self.options
+    }
+
     /// The gateways of the route, nearest first.
     #[must_use]
     pub fn hops(&self) -> &[SshProfile] {

@@ -36,10 +36,13 @@
 //! The C# Heimdall's own files on this machine, read by the home page's "Import Connections",
 //! keep theirs: that decision was made here.
 
+use super::ssh_policy::{self, Following};
+use heimdall_core::ssh_policy::ProfileChange;
 use std::collections::HashSet;
 use std::fmt;
 
-use heimdall_core::folder;
+use heimdall_core::folder::{self, FolderColor};
+use heimdall_core::folder_defaults::FolderDefaults;
 use heimdall_core::import::csharp::{self, Dropped, ImportReport};
 use heimdall_core::import::foreign::{FileWarning, Parsed};
 use heimdall_core::import::gateways;
@@ -442,7 +445,14 @@ impl App {
             |item| !matches!(&item.subject, ResetSubject::Profile(id) if known.contains(id)),
         );
         let limited = self.limited_sessions();
-        let merged = self.store.apply(|store| {
+        let brought: Vec<ProfileId> = report
+            .profiles
+            .iter()
+            .map(|profile| profile.id.clone())
+            .chain(report.gateways.iter().map(|gateway| gateway.id.clone()))
+            .collect();
+        let defaults = self.settings.rdp_defaults;
+        let merged = self.follow(ProfileChange::Import(&brought), |store, following| {
             let incoming = Incoming {
                 ssh: &mut report.profiles,
                 rdp: &mut report.rdp,
@@ -450,9 +460,10 @@ impl App {
                 vnc: &mut report.vnc,
                 local: &mut report.local,
             };
-            let kept = make_room(store, replacing, incoming, &self.settings.rdp_defaults);
+            let kept = make_room(store, following, replacing, incoming, &defaults);
             let (sessions, moved) = merge_sessions(
                 store,
+                following,
                 mobaxterm,
                 (report.profiles, report.rdp, report.telnet, report.vnc),
             );
@@ -463,7 +474,7 @@ impl App {
             let web = store.merge_web(report.web);
             let tools = store.merge_tools(report.tools);
             // Counted on their own line, as the C# summary counts them.
-            store.merge_gateways(report.gateways);
+            ssh_policy::import_gateways(store, following, report.gateways);
             // C# #825: a folder of the file with no session is kept, once; one that is there
             // already (a session's, or an earlier import's) stays as it is.
             let created_folders = store.add_folders(folders);
@@ -474,14 +485,7 @@ impl App {
             for (id, metadata) in report.metadata.iter().filter(|(id, _)| !known.contains(id)) {
                 store.set_metadata(id, metadata.clone());
             }
-            // A folder no profile came into is not there to colour: left out.
-            for (path, color) in &report.folder_colors {
-                let _ = store.set_folder_color(path, Some(*color));
-            }
-            // The same for what a folder gives the sessions made in it later.
-            for (path, defaults) in &report.folder_defaults {
-                let _ = store.set_folder_defaults(path, defaults.clone());
-            }
+            dress_folders(store, &report.folder_colors, &report.folder_defaults);
             let merged = [sessions, local, winrm, ftp, citrix, web, tools]
                 .into_iter()
                 .fold(MergeReport::default(), |total, one| MergeReport {
@@ -537,12 +541,28 @@ impl App {
     }
 }
 
+/// What a file says of the folders: colours, and what each gives the sessions made in it
+/// later. A folder no profile came into is not there to colour: left out.
+fn dress_folders(
+    store: &mut ProfileStore,
+    colors: &[(String, FolderColor)],
+    defaults: &[(String, FolderDefaults)],
+) {
+    for (path, color) in colors {
+        let _ = store.set_folder_color(path, Some(*color));
+    }
+    for (path, defaults) in defaults {
+        let _ = store.set_folder_defaults(path, defaults.clone());
+    }
+}
+
 /// Makes the saved profiles of `replacing` ready for the file's profile written under their
 /// identifier: one of another protocol is removed; one of the same protocol loses its favorite
 /// mark and its description, and what is stricter on it goes onto the profile of `incoming`,
 /// returned.
 fn make_room(
     store: &mut ProfileStore,
+    following: &Following,
     replacing: &[(ProfileId, bool)],
     incoming: Incoming<'_>,
     defaults: &RdpDefaults,
@@ -555,7 +575,7 @@ fn make_room(
     let kept = trust::keep_stricter(store, &same_protocol, incoming, defaults);
     for (id, elsewhere) in replacing {
         if *elsewhere {
-            store.remove(id);
+            ssh_policy::remove_profile(store, following, id);
         } else {
             store.set_favorite(id, false);
             store.set_metadata(id, ProfileMetadata::default());
@@ -595,6 +615,7 @@ fn reset_and_kept_warnings(
 /// saved under the same identifiers; any other file replaces by identifier.
 fn merge_sessions(
     store: &mut ProfileStore,
+    following: &Following,
     mobaxterm: bool,
     (ssh, rdp, telnet, vnc): (
         Vec<SshProfile>,
@@ -607,7 +628,7 @@ fn merge_sessions(
         return store.merge_mobaxterm(ssh, rdp, telnet, vnc);
     }
     let merged = [
-        store.merge_imported(ssh),
+        ssh_policy::import_ssh(store, following, ssh),
         store.merge_rdp_imported(rdp),
         store.merge_telnet(telnet),
         store.merge_vnc(vnc),

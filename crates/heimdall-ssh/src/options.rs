@@ -22,7 +22,7 @@ use crate::startup_gate::StartupGate;
 use crate::x11::X11Display;
 use heimdall_core::profile::ProfileId;
 use heimdall_core::settings::AgentPreference;
-use heimdall_core::ssh_policy::CryptoPolicy;
+use heimdall_core::ssh_policy::{CryptoPolicy, Refusal};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -136,6 +136,10 @@ pub struct ConnectOptions {
     /// `None` offers what each profile says, as without policies; once given, a hop with no
     /// entry is refused before anything is dialled.
     pub crypto: Option<HashMap<ProfileId, CryptoPolicy>>,
+
+    /// The hops no policy can be resolved for, and why: each is refused before anything is
+    /// dialled.
+    pub crypto_refused: HashMap<ProfileId, Refusal>,
 }
 
 impl ConnectOptions {
@@ -161,6 +165,7 @@ impl ConnectOptions {
             startup_gate: StartupGate::default(),
             agent_keys: HashMap::new(),
             crypto: None,
+            crypto_refused: HashMap::new(),
         }
     }
 }

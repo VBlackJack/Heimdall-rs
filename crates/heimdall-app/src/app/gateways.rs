@@ -22,8 +22,10 @@
 //! with the gateway, but what the trust files hold for the gateway's host and port, the pin
 //! or the key recorded in full. Saving the dialog never touches the trust files.
 
+use super::ssh_policy;
 use heimdall_core::credentials::{CredentialProtocol, Endpoint};
 use heimdall_core::profile::{ProfileId, SshGateway};
+use heimdall_core::ssh_policy::ProfileChange;
 use heimdall_ssh::known_hosts_import;
 use heimdall_ssh::{KnownHosts, Secret};
 
@@ -159,8 +161,14 @@ impl App {
         let key_path = gateway.key_path.clone();
         let proxy = gateway.proxy.clone();
         let agent_key = draft.agent_key.clone();
-        if let Err(error) = self.store.apply(|store| {
-            store.merge_gateways([gateway]);
+        let created: Vec<ProfileId> = draft
+            .editing
+            .is_none()
+            .then(|| id.clone())
+            .into_iter()
+            .collect();
+        if let Err(error) = self.follow(ProfileChange::Create(&created), |store, following| {
+            ssh_policy::save_gateway(store, following, gateway);
             store.set_agent_key(&id, agent_key);
         }) {
             self.dialog = Some(Dialog::save_failed(&error));

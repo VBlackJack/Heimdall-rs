@@ -181,6 +181,7 @@ impl App {
         );
         // The gateway under test is no part of the route its parents make: the key chosen in
         // the dialog limits its hop, as it will limit a connection once saved.
+        self.give_policies(&mut options, [&gateway.id]);
         if let Some(key) = chosen {
             options.agent_keys.insert(id, key);
         }

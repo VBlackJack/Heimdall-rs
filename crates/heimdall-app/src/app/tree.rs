@@ -18,6 +18,7 @@
 //! right click offers the profile's menu (connect, edit, duplicate, copy, delete), whatever
 //! its protocol.
 
+use heimdall_core::ssh_policy::ProfileChange;
 use std::collections::HashSet;
 
 use heimdall_core::profile::{ProfileId, RemoteOs, display_address};
@@ -544,7 +545,8 @@ impl App {
         let name = copy_name(&source.name, suffix, &names);
         let new = self.fresh_id();
         let copy = new.clone();
-        let result = self.store.apply(|store| {
+        let change = ProfileChange::Duplicate { from: id, to: &new };
+        let result = self.follow(change, |store, _| {
             match source.kind {
                 ProfileKind::Ssh | ProfileKind::Sftp => {
                     let found = store.ssh_profiles().iter().find(|p| p.id == *id).cloned();

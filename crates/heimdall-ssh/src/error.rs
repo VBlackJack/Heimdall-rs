@@ -20,6 +20,7 @@
 
 use std::io;
 
+use heimdall_core::ssh_policy::Refusal;
 use russh::keys::PublicKey;
 use thiserror::Error;
 
@@ -132,6 +133,17 @@ pub enum ConnectError {
         kind: PolicyAlgorithm,
         /// The server's names for it, cleaned for display.
         offered: Vec<String>,
+    },
+    /// No crypto policy can be resolved for this hop: the policy file, or the value that
+    /// applies, cannot be used.
+    #[error("{host}:{port}: the SSH policy cannot be used: {reason:?}")]
+    CryptoPolicyUnusable {
+        /// Host.
+        host: String,
+        /// Port.
+        port: u16,
+        /// Why.
+        reason: Refusal,
     },
     /// Crypto policies were given and none for this hop: nothing is dialled for it.
     #[error("{host}:{port}: no crypto policy was resolved for this connection")]

@@ -437,6 +437,11 @@ fn putty_notice(notice: &Notice) -> String {
             ),
             PuttyRefusal::ProxyUnsupported => fl!("ui-status-putty-proxy"),
             PuttyRefusal::ChosenAgentKey => fl!("ui-status-putty-chosen-agent-key"),
+            PuttyRefusal::StrictPolicy => fl!("ui-status-putty-strict-policy"),
+            PuttyRefusal::Policy(error) => fl!(
+                "ui-status-putty-policy",
+                reason = crate::texts::error(error)
+            ),
             PuttyRefusal::NotFound => fl!("ui-status-putty-not-found"),
             PuttyRefusal::NotStarted(reason) => {
                 fl!("ui-status-putty-not-started", reason = server_text(reason))
@@ -596,6 +601,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::SettingsImportInvalid
             | Notice::SettingsImportNewer
             | Notice::SettingsImportFailed(_)) => settings_notice(notice),
+            Notice::SshPolicyNotUpdated => fl!("ui-status-ssh-policy-not-updated"),
             Notice::GatewayDeleted(name) => {
                 fl!("ui-status-gateway-deleted", name = server_text(name))
             }

@@ -19,8 +19,10 @@
 //! one is edited in its own protocol. Every change is saved before it is kept: a save that
 //! fails leaves the list as its file is.
 
+use super::ssh_policy;
 use heimdall_core::credentials::{CredentialProtocol, Endpoint, rdp_account};
 use heimdall_core::profile::{LocalApproval, ProfileId};
+use heimdall_core::ssh_policy::ProfileChange;
 use heimdall_core::winrm;
 use heimdall_ssh::Secret;
 use heimdall_term::local;
@@ -356,7 +358,13 @@ impl App {
             .and_then(|editing| self.profile_summary(editing))
             .map(|summary| summary.name.clone())
             .filter(|old| *old != draft.name.trim());
-        let result = self.store.apply(|store| {
+        let created: Vec<ProfileId> = draft
+            .editing
+            .is_none()
+            .then(|| saved_id(&profile).clone())
+            .into_iter()
+            .collect();
+        let result = self.follow(ProfileChange::Create(&created), |store, _| {
             match profile {
                 // Steps written in the form are approved by the one who wrote them, as the
                 // C# dialog confirms them when it saves; steps that arrived by an import keep
@@ -528,7 +536,10 @@ impl App {
     pub(super) fn delete_profile(&mut self, id: &ProfileId) {
         // A tab still open follows the key saved last.
         self.keep_agent_key(id);
-        match self.store.apply(|store| store.remove(id)) {
+        let gone = [id.clone()];
+        match self.follow(ProfileChange::Delete(&gone), |store, following| {
+            ssh_policy::remove_profile(store, following, id)
+        }) {
             Ok(_) => {
                 self.give_up_changed_launches(id);
                 self.forget_password(id);

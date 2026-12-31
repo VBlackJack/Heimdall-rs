@@ -169,6 +169,7 @@ impl App {
             Some(key) => self.kept_agent_keys.insert(id.clone(), key),
             None => self.kept_agent_keys.remove(id),
         };
+        self.keep_policy_as(id, id);
     }
 
     /// Limits `options` to the key kept for `id` when its profile is not saved: the tab of a
@@ -192,6 +193,17 @@ impl App {
         let mut options = self.ssh_options();
         options.proxy_passwords = self.proxy_passwords_for(own, gateway);
         options.agent_keys = self.agent_keys_for(own, gateway);
+        // A route that cannot be followed gets no connection at all.
+        let route = match gateway {
+            Some(_) => self.store.route(gateway).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        self.give_policies(
+            &mut options,
+            own.map(|profile| &profile.id)
+                .into_iter()
+                .chain(route.iter().map(|hop| &hop.id)),
+        );
         options
     }
 

@@ -332,9 +332,9 @@ fn outcome(error: &ConnectError, declined: Option<Declined>, stopped: bool) -> O
         | ConnectError::AgentSignTimedOut { .. }
         | ConnectError::KeyFile(_)
         | ConnectError::CertificateFile { .. } => Outcome::Auth,
-        ConnectError::CryptoPolicyRefused { .. } | ConnectError::CryptoPolicyMissing { .. } => {
-            Outcome::CryptoPolicy
-        }
+        ConnectError::CryptoPolicyRefused { .. }
+        | ConnectError::CryptoPolicyMissing { .. }
+        | ConnectError::CryptoPolicyUnusable { .. } => Outcome::CryptoPolicy,
         _ => Outcome::Unavailable,
     }
 }

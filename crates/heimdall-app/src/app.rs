@@ -158,6 +158,7 @@ mod shell_directory;
 pub mod split;
 #[cfg(test)]
 mod ssh_audit_route_tests;
+mod ssh_policy;
 mod status;
 mod tab_folders;
 pub mod tab_group_labels;
@@ -3956,6 +3957,10 @@ pub struct App {
     /// opened under: what its tabs connect again with once its profile is saved no more,
     /// and what a session "Connect as..." opens is given.
     kept_agent_keys: std::collections::HashMap<ProfileId, String>,
+    /// The SSH policy file beside the profiles.
+    ssh_policy: heimdall_core::ssh_policy::SshPolicyStore,
+    /// The own crypto choice of each session opened this run, kept as its agent key is.
+    kept_policies: std::collections::HashMap<ProfileId, heimdall_core::ssh_policy::PolicyChoice>,
     /// The survey of the agents now awaited: an answer carrying another number is dropped.
     agent_survey_generation: u64,
     /// What the certificate chip of the profile form and the gateway dialog knows.
@@ -4203,7 +4208,8 @@ impl App {
         let pending_restore = heimdall_core::session_snapshot::load(
             &heimdall_core::session_snapshot::snapshot_path(&config.profiles_file),
         );
-        let (store, unusable) = open_profiles(&config.profiles_file);
+        let (mut store, unusable) = open_profiles(&config.profiles_file);
+        let ssh_policy = heimdall_core::ssh_policy::SshPolicyStore::open(&mut store);
         let vault = VaultState::beside(&config.profiles_file, config.system_credentials.clone());
         let appearance::LoadedSettings {
             settings,
@@ -4246,6 +4252,8 @@ impl App {
             agent_chip: AgentChip::Unknown,
             agent_keys: Vec::new(),
             kept_agent_keys: std::collections::HashMap::new(),
+            ssh_policy,
+            kept_policies: std::collections::HashMap::new(),
             agent_survey_generation: 0,
             certificate_chip: Box::default(),
             files_clipboard: None,

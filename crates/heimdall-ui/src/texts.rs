@@ -30,9 +30,11 @@ use heimdall_core::import::trust::{KeptSetting, PathField, TrustSwitch};
 use heimdall_core::profile::{FIXED_HEIGHT_MAX, FIXED_SIDE_MIN, FIXED_WIDTH_MAX, display_address};
 use heimdall_core::scheduled::{FailureKind, RefusalKind};
 use heimdall_core::settings::{RDP_RESIZE_ENABLE_DELAY_MAX_MS, RDP_RESIZE_ENABLE_DELAY_MIN_MS};
+use heimdall_core::ssh_policy::{Refusal as PolicyRefusal, Unusable};
 use heimdall_core::store::RouteError;
 use heimdall_files::{LocalNameError, Refusal};
 use heimdall_rdp::{Ending, Refusal as RdpRefusal};
+use heimdall_ssh::PolicyAlgorithm;
 use heimdall_ssh::{AuthMethod, HostCertificateProblem};
 use heimdall_tls::ValidationIssue;
 
@@ -521,6 +523,18 @@ pub fn error(error: &UiError) -> String {
             security_key: false,
         } => fl!("ui-error-agent-sign-timeout"),
         UiError::PtyRefused => fl!("ui-error-pty-refused"),
+        UiError::CryptoPolicyRefused {
+            host,
+            port,
+            kind,
+            offered,
+        } => fl!(
+            "ui-error-ssh-policy-refused",
+            target = display_address(&server_text(host), *port),
+            kind = policy_algorithm(*kind),
+            offered = server_text(&offered.join(", "))
+        ),
+        UiError::CryptoPolicyUnusable { reason } => policy_refusal(*reason),
         UiError::ShellRefused => fl!("ui-error-shell-refused"),
         UiError::JumpRefused { host, port } => fl!(
             "ui-error-jump-refused",
@@ -1326,6 +1340,34 @@ fn tree_move_entry_in(loader: &FluentLanguageLoader, down: bool) -> (String, Str
             i18n_embed_fl::fl!(loader, "ui-menu-keys-move-up"),
         )
     }
+}
+
+/// What a crypto policy found nothing acceptable for.
+fn policy_algorithm(kind: PolicyAlgorithm) -> String {
+    match kind {
+        PolicyAlgorithm::KeyExchange => fl!("ui-ssh-policy-kind-key-exchange"),
+        PolicyAlgorithm::HostKey => fl!("ui-ssh-policy-kind-host-key"),
+        PolicyAlgorithm::Cipher => fl!("ui-ssh-policy-kind-cipher"),
+        PolicyAlgorithm::Mac => fl!("ui-ssh-policy-kind-mac"),
+    }
+}
+
+/// Why the SSH policy refuses a connection.
+fn policy_refusal(reason: PolicyRefusal) -> String {
+    let file = match reason {
+        PolicyRefusal::Own => return fl!("ui-error-ssh-policy-own"),
+        PolicyRefusal::Global => return fl!("ui-error-ssh-policy-global"),
+        PolicyRefusal::Variables => return fl!("ui-error-ssh-policy-variables"),
+        PolicyRefusal::File(file) => file,
+    };
+    let reason = match file {
+        Unusable::Missing => fl!("ui-ssh-policy-file-missing"),
+        Unusable::Unreadable(_) => fl!("ui-ssh-policy-file-unreadable"),
+        Unusable::Damaged => fl!("ui-ssh-policy-file-damaged"),
+        Unusable::NewerVersion(_) => fl!("ui-ssh-policy-file-newer"),
+        Unusable::TooLarge => fl!("ui-ssh-policy-file-too-large"),
+    };
+    fl!("ui-error-ssh-policy-file", reason = reason)
 }
 
 #[cfg(test)]

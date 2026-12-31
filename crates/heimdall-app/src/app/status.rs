@@ -489,6 +489,8 @@ pub enum Notice {
     SettingsImportNewer,
     /// The settings file could not be read, for this reason.
     SettingsImportFailed(String),
+    /// The profiles were saved, the SSH policy file could not follow them.
+    SshPolicyNotUpdated,
     /// The gateway of this name was deleted.
     GatewayDeleted(String),
     /// This many sessions of a missing gateway were sent through another.

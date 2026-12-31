@@ -19,6 +19,8 @@
 //! chosen imported, an OpenSSH `ProxyJump` chain as SSH gateways. Both share the C#
 //! `ImportSessionsPreviewDialog`.
 
+use super::ssh_policy;
+use heimdall_core::ssh_policy::ProfileChange;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -291,10 +293,15 @@ impl App {
             SessionsSource::OpenSsh => ProfileOrigin::OpenSsh,
             SessionsSource::Putty => ProfileOrigin::Putty,
         };
-        let saved = self.store.apply(|store| {
-            let ids: Vec<ProfileId> = plan.profiles.iter().map(|p| p.id.clone()).collect();
-            store.merge_gateways(plan.gateways);
-            store.merge_imported(plan.profiles);
+        let ids: Vec<ProfileId> = plan.profiles.iter().map(|p| p.id.clone()).collect();
+        let brought: Vec<ProfileId> = ids
+            .iter()
+            .cloned()
+            .chain(plan.gateways.iter().map(|gateway| gateway.id.clone()))
+            .collect();
+        let saved = self.follow(ProfileChange::Import(&brought), |store, following| {
+            ssh_policy::import_gateways(store, following, plan.gateways);
+            ssh_policy::import_ssh(store, following, plan.profiles);
             for id in &ids {
                 store.set_origin(id, origin);
             }

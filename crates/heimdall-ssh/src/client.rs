@@ -560,6 +560,13 @@ pub(crate) fn hop_policy(
     profile: &SshProfile,
     options: &ConnectOptions,
 ) -> Result<Option<CryptoPolicy>, ConnectError> {
+    if let Some(reason) = options.crypto_refused.get(&profile.id) {
+        return Err(ConnectError::CryptoPolicyUnusable {
+            host: validate_host(&profile.host)?,
+            port: profile.port,
+            reason: *reason,
+        });
+    }
     let Some(policies) = &options.crypto else {
         return Ok(None);
     };

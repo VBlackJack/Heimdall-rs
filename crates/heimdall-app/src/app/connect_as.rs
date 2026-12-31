@@ -97,6 +97,7 @@ impl App {
     pub(super) fn taken_ids(&self) -> HashSet<ProfileId> {
         let mut taken = self.saved_profile_ids();
         taken.extend(self.kept_agent_keys.keys().cloned());
+        taken.extend(self.kept_policies.keys().cloned());
         taken
     }
 
@@ -132,6 +133,9 @@ impl App {
             && let Some(key) = self.store.agent_key(id).map(str::to_owned)
         {
             self.kept_agent_keys.insert(session.id.clone(), key);
+        }
+        if let TabProfile::Ssh(session) = &transient {
+            self.keep_policy_as(id, &session.id);
         }
         let effects = self.open_transient(transient.clone(), purpose);
         self.reopened_by(Reopen::Transient(Box::new(transient), purpose, None));

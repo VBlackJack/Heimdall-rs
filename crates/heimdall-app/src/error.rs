@@ -19,6 +19,8 @@
 //! The UI chooses a localised sentence per variant; `detail` fields carry technical text
 //! (an OS error, a path) shown as-is under it.
 
+use heimdall_core::ssh_policy::Refusal as PolicyRefusal;
+use heimdall_ssh::PolicyAlgorithm;
 use std::time::SystemTime;
 
 use heimdall_core::profile::display_address;
@@ -391,6 +393,22 @@ pub enum UiError {
         /// Whether the key belongs to a gateway on the way, rather than to the server itself.
         gateway: bool,
     },
+    /// The strict crypto policy accepts nothing the server offers for `kind`.
+    CryptoPolicyRefused {
+        /// Host.
+        host: String,
+        /// Port.
+        port: u16,
+        /// What could not be agreed on.
+        kind: PolicyAlgorithm,
+        /// The server's names for it, already cleaned.
+        offered: Vec<String>,
+    },
+    /// The SSH policy file, or the value that applies, cannot be used.
+    CryptoPolicyUnusable {
+        /// Why.
+        reason: PolicyRefusal,
+    },
     /// The connection went away under a live session that the server never closed: the
     /// network dropped, or keepalives went unanswered.
     ConnectionLost,
@@ -596,13 +614,11 @@ impl From<ConnectError> for UiError {
             ConnectError::InvalidHost => Self::InvalidHost,
             ConnectError::Network(source) => Self::network(&source),
             ConnectError::Timeout => Self::Timeout,
-            // An unknown key is handled before conversion, as a question to the user, and no
-            // crypto policy is given yet: kept total here.
+            // An unknown key is handled before conversion, as a question to the user.
             ConnectError::UnknownHostKey { .. }
+            | ConnectError::CryptoPolicyMissing { .. }
             | ConnectError::CryptoPolicyRefused { .. }
-            | ConnectError::CryptoPolicyMissing { .. } => Self::Protocol {
-                detail: error_text(&error),
-            },
+            | ConnectError::CryptoPolicyUnusable { .. } => by_policy(error),
             ConnectError::HostKeyChanged {
                 host,
                 port,
@@ -696,6 +712,30 @@ impl From<ConnectError> for UiError {
                 detail: source.to_string(),
             },
         }
+    }
+}
+
+/// A refusal of the crypto policy. Anything else is kept total here: every hop is given its
+/// policy.
+fn by_policy(error: ConnectError) -> UiError {
+    match error {
+        ConnectError::CryptoPolicyRefused {
+            host,
+            port,
+            kind,
+            offered,
+        } => UiError::CryptoPolicyRefused {
+            host,
+            port,
+            kind,
+            offered,
+        },
+        ConnectError::CryptoPolicyUnusable { reason, .. } => {
+            UiError::CryptoPolicyUnusable { reason }
+        }
+        other => UiError::Protocol {
+            detail: error_text(&other),
+        },
     }
 }
 

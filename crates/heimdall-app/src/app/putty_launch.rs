@@ -38,6 +38,7 @@ use crate::putty::{self, HostKeyProbe, PuttyProbeId, PuttyRefusal, PuttyStarted}
 use crate::putty_driver::{PuttyRouteEvent, PuttyRouteId, PuttyRouteRequest};
 use crate::rdp_external::ExternalRefusal;
 use crate::x11_server::X11Outcome;
+use heimdall_core::ssh_policy::CryptoPolicy;
 
 /// The probes of host keys waiting to launch `PuTTY`, direct ones.
 #[derive(Debug)]
@@ -108,6 +109,10 @@ impl App {
             self.tell(Notice::PuttyRefused(PuttyRefusal::ChosenAgentKey));
             return Vec::new();
         }
+        if let Some(refusal) = self.putty_policy_refusal(&profile.id) {
+            self.tell(Notice::PuttyRefused(refusal));
+            return Vec::new();
+        }
         if let Err(refusal) = putty::check(&profile) {
             log::warn!("{} is not opened in PuTTY: {refusal:?}", profile.id);
             self.tell(Notice::PuttyRefused(refusal));
@@ -134,6 +139,18 @@ impl App {
         }]
     }
 
+    /// Why the SSH policy keeps `PuTTY` from session `id`: it cannot be held to the strict
+    /// lists, and nothing is opened that a tab would refuse.
+    fn putty_policy_refusal(&self, id: &ProfileId) -> Option<PuttyRefusal> {
+        match self.applied_policy(id)? {
+            Ok(CryptoPolicy::StrictModern) => Some(PuttyRefusal::StrictPolicy),
+            Ok(CryptoPolicy::Standard | CryptoPolicy::Legacy) => None,
+            Err(reason) => Some(PuttyRefusal::Policy(UiError::CryptoPolicyUnusable {
+                reason,
+            })),
+        }
+    }
+
     /// Starts the launch of `profile` in `PuTTY` through `gateway` and the gateways before it.
     fn open_putty_route(&mut self, profile: SshProfile, gateway: ProfileId) -> Vec<Effect> {
         let route = match self.store.route(Some(&gateway)) {
@@ -158,6 +175,9 @@ impl App {
             )));
             return Vec::new();
         };
+        // The gateways' policies are the route's, the server's probed through them its own.
+        let mut ssh = self.ssh_options_for(None, Some(&gateway));
+        self.give_policies(&mut ssh, [&profile.id]);
         let id = self.next_putty_route;
         self.next_putty_route = id.next();
         let cancel = CancellationToken::new();
@@ -167,7 +187,7 @@ impl App {
             gateway: last,
             launch: putty::plan(&profile, &self.settings, String::new()),
             profile: profile.clone(),
-            ssh: self.ssh_options_for(None, Some(&gateway)),
+            ssh,
             cancel: cancel.clone(),
             state: state.clone(),
         };
@@ -350,6 +370,11 @@ impl App {
                 Vec::new()
             }
             HostKeyProbe::Trusted(host_key) => {
+                // A policy that became strict while the probe ran refuses as well.
+                if let Some(refusal) = self.putty_policy_refusal(&profile.id) {
+                    self.tell(Notice::PuttyRefused(refusal));
+                    return Vec::new();
+                }
                 let state = LaunchState::default();
                 self.putty_probes
                     .follow_start(profile.id.clone(), state.clone());
