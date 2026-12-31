@@ -2506,6 +2506,7 @@ fn left_out(
     report
         .dropped
         .into_iter()
+        .chain(report.gateway_dropped)
         .map(|dropped| (dropped.name, dropped.settings))
         .collect()
 }

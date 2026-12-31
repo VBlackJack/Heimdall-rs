@@ -184,9 +184,11 @@ pub struct ImportReport {
     /// SSH gateways ready to be merged into the store, each one's parent as the file names
     /// it: [`super::gateways::reconcile`] resolves it, as the C# `GatewayImportReconciler`.
     pub gateways: Vec<SshGateway>,
-    /// Profiles and gateways imported without some of their settings, which Heimdall-rs does
-    /// not have.
+    /// Profiles imported without some of their settings, which Heimdall-rs does not have.
     pub dropped: Vec<DroppedSettings>,
+    /// The same for the gateways, apart: a gateway keeps its name when a profile of the same
+    /// name is renamed.
+    pub gateway_dropped: Vec<DroppedSettings>,
     /// The SSH servers `settings.json` trusts, and its gateways' fingerprints: for the
     /// migration of this computer's own C# store only, never from a file picked.
     pub host_keys: Vec<TrustedHostKey>,
@@ -1429,7 +1431,7 @@ pub fn import(
         }
     }
     report.skipped.extend(skipped_gateways);
-    report.dropped.extend(dropped_gateways);
+    report.gateway_dropped = dropped_gateways;
     report.gateways = gateways;
     Ok(report)
 }

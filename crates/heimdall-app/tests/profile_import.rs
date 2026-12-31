@@ -27,7 +27,7 @@ use heimdall_app::{
     ProfileImportMessage, ProfileImportPreview, ProfileKind, SessionsMessage, SystemCredentials,
 };
 use heimdall_core::import::csharp;
-use heimdall_core::import::csharp::SkipReason;
+use heimdall_core::import::csharp::{Dropped, SkipReason};
 use heimdall_core::import::foreign::FileWarning;
 use heimdall_core::import::gateways::Reconciliation;
 use heimdall_core::import::rdp_file::Conflict;
@@ -1036,4 +1036,46 @@ fn a_renamed_profile_says_what_was_left_out_under_the_name_written() {
         names,
         [RENAME.replace("{name}", "shell").replace("{n}", "2")]
     );
+}
+
+/// A document of one session named "shell" behind nothing, and one gateway of the same name
+/// with a crypto policy Heimdall-rs does not have.
+const STRICT_GATEWAY: &str = r#"{"servers":[
+  {"id":"s","displayName":"shell","remoteServer":"s.lab","connectionType":"SSH"}],
+  "gateways":[{"id":"gw","name":"shell","host":"bastion.lab","port":22,"user":"ops",
+    "sshCryptoPolicy":"StrictModern"}]}"#;
+
+/// What the summary of [`STRICT_GATEWAY`] says is left out, `seeded` saved before and every
+/// clash resolved by `conflict`.
+fn left_out_of_the_gateway(seeded: bool, conflict: Conflict) -> Vec<(String, Vec<Dropped>)> {
+    let dir = tempfile::tempdir().expect("dir");
+    if seeded {
+        seed(dir.path(), &[server("s", "shell", "s.lab", "SSH")], |_| {});
+    }
+    let mut app = app(dir.path());
+    read(&mut app, STRICT_GATEWAY);
+    message(&mut app, ProfileImportMessage::ConflictAll(conflict));
+    app.update(Message::ConfirmDialog);
+    done(&app).dropped.clone()
+}
+
+#[test]
+fn what_a_gateway_is_imported_without_is_said() {
+    assert_eq!(
+        left_out_of_the_gateway(false, Conflict::AutoRename),
+        [("shell".to_owned(), vec![Dropped::StrictCrypto])]
+    );
+}
+
+#[test]
+fn a_gateway_keeps_its_name_when_a_profile_of_that_name_is_renamed() {
+    assert_eq!(
+        left_out_of_the_gateway(true, Conflict::AutoRename),
+        [("shell".to_owned(), vec![Dropped::StrictCrypto])]
+    );
+}
+
+#[test]
+fn nothing_is_said_of_a_gateway_when_nothing_is_written() {
+    assert!(left_out_of_the_gateway(true, Conflict::Skip).is_empty());
 }
