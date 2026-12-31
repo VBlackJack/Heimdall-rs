@@ -99,6 +99,8 @@ mod files_input;
 mod floating_files;
 mod floating_find;
 #[cfg(test)]
+mod probe_policy_tests;
+#[cfg(test)]
 mod recovered_hand_over;
 #[cfg(test)]
 mod save_gate_tests;

@@ -18,6 +18,12 @@ meant for users is published separately.
   or from the closed folder hiding the session; Escape reduces a selection of several to the
   focused session, else clears the search. In the new session window the name takes the
   focus once the protocol is chosen.
+- On Windows an administrator can turn off the background check of the servers with a
+  `REG_DWORD` value of 0 named `SessionHealthMonitor` under `HKLM\Software\Policies\Heimdall`,
+  as the C#; 1 or no value restricts nothing. Unlike the C#, any other value, or a key that
+  cannot be read, keeps the probes off too. It is read at start; the box then reads off and
+  cannot be ticked, the user's own choice is kept for when the policy goes, and "Test
+  reachability" still works. A convenience, not a security boundary.
 - Authorized Keys: **Search on several servers** looks for one key (a `.pub` file, a pasted
   public key or a full SHA256 fingerprint) in the connected SSH sessions you tick, four at a
   time, with the same read-only listing as the tool. Each server says where the key is (file,
