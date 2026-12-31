@@ -21,7 +21,10 @@
 //! the write goes through `clipboard-win`; elsewhere it stays iced's.
 
 use iced::Task;
+use zeroize::Zeroizing;
 
+#[cfg(windows)]
+use crate::clipboard_text::Failed;
 use crate::shell::Message;
 
 /// The registered format that excludes the content from monitor processing.
@@ -78,15 +81,13 @@ pub fn write(text: String, done: impl Fn(bool) -> Message + Send + 'static) -> T
     {
         use crate::clipboard_text::BOARD;
 
-        let secret = zeroize::Zeroizing::new(text);
+        let secret = Zeroizing::new(text);
         // Numbered now: a text still waiting for the clipboard is not written over this.
-        let number = BOARD.ticket();
+        BOARD.ticket();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    BOARD.make(number, clipboard_win::raw::seq_num, || {
-                        write_marked(&secret)
-                    })
+                    BOARD.make(clipboard_win::raw::seq_num, || write_marked(&secret))
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()))
@@ -105,19 +106,27 @@ pub fn write(text: String, done: impl Fn(bool) -> Message + Send + 'static) -> T
     }
 }
 
-/// The clipboard emptied, a secret's time being over. On Windows in its turn among the
-/// writes, so that no text asked for before it lands after it.
-pub fn clear() -> Task<Message> {
+/// The clipboard emptied when it still holds `secret`, a secret's time being over:
+/// something copied since is left where it is. On Windows it is read and cleared under one
+/// hold, in its turn among the writes.
+pub fn clear_if_held(secret: Zeroizing<String>) -> Task<Message> {
     #[cfg(windows)]
     {
+        use clipboard_win::{Clipboard, raw};
+
         use crate::clipboard_text::BOARD;
 
-        let number = BOARD.ticket();
         Task::future(async move {
             let cleared = tokio::task::spawn_blocking(move || {
-                BOARD.clear(number, clipboard_win::raw::seq_num, || {
-                    clipboard_win::set_clipboard_string("")
-                })
+                BOARD.clear(
+                    raw::seq_num,
+                    || Clipboard::new_attempts(CLIPBOARD_ATTEMPTS).ok(),
+                    |_held| {
+                        let mut bytes = Zeroizing::new(Vec::new());
+                        raw::get_string(&mut bytes).is_ok() && *bytes == secret.as_bytes()
+                    },
+                    |_held| raw::set_string(""),
+                )
             })
             .await;
             match cleared {
@@ -130,7 +139,13 @@ pub fn clear() -> Task<Message> {
     }
     #[cfg(not(windows))]
     {
-        iced::clipboard::write(String::new())
+        iced::clipboard::read().then(move |content| {
+            if content.map(Zeroizing::new).as_ref() == Some(&secret) {
+                iced::clipboard::write(String::new())
+            } else {
+                Task::none()
+            }
+        })
     }
 }
 
@@ -138,12 +153,21 @@ pub fn clear() -> Task<Message> {
 /// registered before anything is written, and the clipboard is emptied again when one cannot
 /// be set, so the text never stays without them. The caller copies nothing else then.
 #[cfg(windows)]
-fn write_marked(text: &str) -> Result<(), String> {
+fn write_marked(text: &str) -> Result<(), Failed<String>> {
     use clipboard_win::{Clipboard, raw};
+    let untouched = |error| Failed {
+        error,
+        changed: false,
+    };
+    // Once the clipboard is open and written to, a failure leaves it changed.
+    let changed = |error| Failed {
+        error,
+        changed: true,
+    };
     let mut formats = Vec::new();
     for (name, value) in marker_formats() {
-        let id =
-            raw::register_format(name).ok_or_else(|| format!("format {name} not registered"))?;
+        let id = raw::register_format(name)
+            .ok_or_else(|| untouched(format!("format {name} not registered")))?;
         formats.push((id.get(), value));
     }
     // Another program may hold the clipboard a moment: asked again a little later.
@@ -155,12 +179,12 @@ fn write_marked(text: &str) -> Result<(), String> {
         }
         std::thread::sleep(CLIPBOARD_RETRY);
     }
-    let _open = open.ok_or_else(|| "the clipboard stayed held".to_owned())?;
-    raw::set_string(text).map_err(|error| error.to_string())?;
+    let _open = open.ok_or_else(|| untouched("the clipboard stayed held".to_owned()))?;
+    raw::set_string(text).map_err(|error| changed(error.to_string()))?;
     for (id, value) in formats {
         if let Err(error) = raw::set_without_clear(id, &value) {
             let _ = raw::empty();
-            return Err(error.to_string());
+            return Err(changed(error.to_string()));
         }
     }
     Ok(())

@@ -19,9 +19,10 @@
 //! elsewhere it stays iced's, which is not answered.
 //!
 //! A write tried again later must not replace what was copied meanwhile. The writes made on
-//! threads of their own (these, the secrets and their clears) are numbered in the order they
-//! are asked for and made one at a time on one [`Board`], and a text is not written once the
-//! clipboard changed, by another hand than ours, since it was asked for.
+//! threads of their own (these, the secrets and their clears) are made one at a time on one
+//! [`Board`]. The copies are numbered in the order they are asked for: a text is given up
+//! once a later copy was asked for, and is not written once the clipboard changed, by another
+//! hand than ours, since it was asked for. A clear is no copy and takes no number.
 
 #[cfg(any(windows, test))]
 use std::num::NonZeroU32;
@@ -46,15 +47,6 @@ const CLIPBOARD_RETRY: std::time::Duration = std::time::Duration::from_millis(10
 #[cfg(windows)]
 pub(crate) static BOARD: Board = Board::new();
 
-/// What the last write that succeeded left.
-#[cfg(any(windows, test))]
-struct Written {
-    /// Its number.
-    number: u64,
-    /// The clipboard's sequence number after it.
-    sequence: Option<NonZeroU32>,
-}
-
 /// A text's write, as asked for.
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy)]
@@ -65,13 +57,35 @@ pub(crate) struct Asked {
     sequence: Option<NonZeroU32>,
 }
 
-/// The order of the writes asked for, and the lock they are made under.
+/// A write that did not go through.
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Failed<E> {
+    /// Why.
+    pub(crate) error: E,
+    /// The clipboard was changed all the same: emptied before the failure.
+    pub(crate) changed: bool,
+}
+
+/// Whether the clipboard changed by another hand than ours since its sequence number was
+/// `then`, ours having left it at `ours`. An unknown number says nothing.
+#[cfg(any(windows, test))]
+fn changed_by_another(
+    then: Option<NonZeroU32>,
+    now: Option<NonZeroU32>,
+    ours: Option<NonZeroU32>,
+) -> bool {
+    matches!((then, now), (Some(then), Some(now)) if then != now && ours != Some(now))
+}
+
+/// The order of the copies asked for, and the lock the writes are made under.
 #[cfg(any(windows, test))]
 pub(crate) struct Board {
-    /// The number of the latest write asked for.
+    /// The number of the latest copy asked for.
     latest: AtomicU64,
-    /// Held while a write is under way.
-    written: Mutex<Written>,
+    /// Held while a write is under way: the clipboard's sequence number as our last one
+    /// left it.
+    ours: Mutex<Option<NonZeroU32>>,
 }
 
 #[cfg(any(windows, test))]
@@ -79,59 +93,66 @@ impl Board {
     const fn new() -> Self {
         Self {
             latest: AtomicU64::new(0),
-            written: Mutex::new(Written {
-                number: 0,
-                sequence: None,
-            }),
+            ours: Mutex::new(None),
         }
     }
 
-    /// The number of a new write, later than all those before it: a text still waiting for
+    /// The number of a new copy, later than all those before it: a text still waiting for
     /// the clipboard is not written any more.
     pub(crate) fn ticket(&self) -> u64 {
         self.latest.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    fn lock(&self) -> MutexGuard<'_, Written> {
+    fn lock(&self) -> MutexGuard<'_, Option<NonZeroU32>> {
         // What it guards is written whole: a writer that panicked left nothing half done.
-        self.written.lock().unwrap_or_else(PoisonError::into_inner)
+        self.ours.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs `write`, a secret's or its clear's, as write number `number`: never given up,
-    /// but no other write runs meanwhile. `sequence` reads the clipboard's sequence number.
+    /// Runs `write`, a secret's: never given up, but no other write runs meanwhile.
+    /// `sequence` reads the clipboard's sequence number.
     pub(crate) fn make<E>(
         &self,
-        number: u64,
         sequence: impl Fn() -> Option<NonZeroU32>,
-        write: impl FnOnce() -> Result<(), E>,
+        write: impl FnOnce() -> Result<(), Failed<E>>,
     ) -> Result<(), E> {
-        let mut written = self.lock();
-        write()?;
-        *written = Written {
-            number,
-            sequence: sequence(),
-        };
-        Ok(())
+        let mut ours = self.lock();
+        let made = write();
+        if made.as_ref().err().is_none_or(|failed| failed.changed) {
+            *ours = sequence();
+        }
+        made.map_err(|failed| failed.error)
     }
 
-    /// Runs the clear number `number`, unless a later write already replaced what it was to
-    /// empty.
-    pub(crate) fn clear<E>(
+    /// Empties the clipboard of a secret, under one hold from the read to the clear: `open`
+    /// takes the clipboard, `None` when it cannot be had, `holds` reads whether the secret
+    /// is still on it, and `empty` clears it. Left as it is when something else changed it
+    /// since just before the read. It is no copy: a text still waiting stays waiting.
+    pub(crate) fn clear<H, E>(
         &self,
-        number: u64,
         sequence: impl Fn() -> Option<NonZeroU32>,
-        write: impl FnOnce() -> Result<(), E>,
+        open: impl FnOnce() -> Option<H>,
+        holds: impl FnOnce(&H) -> bool,
+        empty: impl FnOnce(H) -> Result<(), E>,
     ) -> Result<(), E> {
-        if self.lock().number > number {
+        let mut ours = self.lock();
+        let before = sequence();
+        // Declared after the lock: given back before it.
+        let Some(held) = open() else {
+            return Ok(());
+        };
+        if !holds(&held) || changed_by_another(before, sequence(), None) {
             return Ok(());
         }
-        self.make(number, sequence, write)
+        let emptied = empty(held);
+        *ours = sequence();
+        emptied
     }
 
     /// Writes the text `asked` for: `open` takes the clipboard, `None` while it is held, and
     /// `set` writes on it. Asked again after `pause`, `attempts` times in all. Before every
-    /// attempt, the write is given up (`None`) once a later one was asked for, or once
-    /// something else changed the clipboard; else whether it was written.
+    /// attempt, the write is given up without a word (`None`) once a later copy was asked
+    /// for; else whether it was written, a clipboard something else changed meanwhile being
+    /// left as it is and said not written.
     fn write_text<H, E>(
         &self,
         asked: Asked,
@@ -145,27 +166,20 @@ impl Board {
             if attempt > 0 {
                 pause();
             }
-            let mut written = self.lock();
+            let mut ours = self.lock();
             // Held from here: nothing changes the clipboard between the look and the write.
             let held = open();
             if self.latest.load(Ordering::SeqCst) != asked.number {
                 return None;
             }
             // A change our own last write made is not another's: it was asked for first.
-            if let (Some(then), Some(now)) = (asked.sequence, sequence())
-                && then != now
-                && written.sequence != Some(now)
-            {
-                return None;
+            if changed_by_another(asked.sequence, sequence(), *ours) {
+                return Some(false);
             }
             if let Some(held) = held {
                 let done = set(held).is_ok();
-                if done {
-                    *written = Written {
-                        number: asked.number,
-                        sequence: sequence(),
-                    };
-                }
+                // Held until here: a change, even of a write that failed, is this one's.
+                *ours = sequence();
                 return Some(done);
             }
         }
@@ -174,7 +188,7 @@ impl Board {
 }
 
 /// `text` written to the clipboard. On Windows `done` is told whether it was written, unless
-/// it was given up for something copied since; elsewhere nothing is told. The text is never
+/// a later copy of ours replaced it; elsewhere nothing is told. The text is never
 /// logged.
 pub fn write(text: String, done: impl Fn(bool) -> Message + Send + 'static) -> Task<Message> {
     #[cfg(windows)]
@@ -284,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clipboard_changed_between_two_attempts_is_left_as_it_is() {
+    fn a_clipboard_another_changed_is_left_as_it_is_and_said_not_written() {
         let board = Board::new();
         let number = board.ticket();
         let sequence = Cell::new(7);
@@ -300,7 +314,7 @@ mod tests {
             },
             || sequence.set(8),
         );
-        assert_eq!((written, set.get()), (None, false));
+        assert_eq!((written, set.get()), (Some(false), false));
     }
 
     #[test]
@@ -335,13 +349,12 @@ mod tests {
                 Ok::<(), ()>(())
             },
             || {
-                let secret = board.ticket();
+                board.ticket();
                 let made = board.make(
-                    secret,
                     || numbered(1),
                     || {
                         written.borrow_mut().push("secret");
-                        Ok::<(), ()>(())
+                        Ok::<(), Failed<()>>(())
                     },
                 );
                 assert_eq!(made, Ok(()));
@@ -351,53 +364,89 @@ mod tests {
         assert_eq!(*written.borrow(), ["secret"]);
     }
 
-    #[test]
-    fn a_change_made_by_our_own_earlier_write_is_not_anothers() {
-        let board = Board::new();
-        let secret = board.ticket();
-        let text = board.ticket();
-        // The text is asked for before the secret lands, which moves the number.
-        let made = board.make(secret, || numbered(2), || Ok::<(), ()>(()));
-        assert_eq!(made, Ok(()));
-        let written = board.write_text(
-            asked(text, numbered(1)),
+    /// The text asked for when the number was 1, written at once, the number now `now`.
+    fn text_at(board: &Board, number: u64, now: u32) -> Option<bool> {
+        board.write_text(
+            asked(number, numbered(1)),
             1,
-            || numbered(2),
+            || numbered(now),
             held_for(0),
             |()| Ok::<(), ()>(()),
             || {},
-        );
-        assert_eq!(written, Some(true));
+        )
     }
 
     #[test]
-    fn a_clear_is_made_unless_a_later_write_already_replaced_the_secret() {
+    fn a_change_made_by_our_own_earlier_write_is_not_anothers() {
+        // The text is asked for before the secret lands, which moves the number: written,
+        // or emptied again because its markers could not be set.
+        for (secret, said) in [
+            (Ok(()), Ok(())),
+            (
+                Err(Failed {
+                    error: (),
+                    changed: true,
+                }),
+                Err(()),
+            ),
+        ] {
+            let board = Board::new();
+            board.ticket();
+            let text = board.ticket();
+            assert_eq!(board.make(|| numbered(2), || secret), said);
+            assert_eq!(text_at(&board, text, 2), Some(true));
+        }
+        // A write that failed before it touched anything claims no change.
         let board = Board::new();
-        let cleared = Cell::new(0);
-        let clear = |number| {
-            let made = board.clear(
-                number,
-                || None,
-                || {
-                    cleared.set(cleared.get() + 1);
-                    Ok::<(), ()>(())
-                },
-            );
-            assert_eq!(made, Ok(()));
+        let text = board.ticket();
+        let untouched = Failed {
+            error: (),
+            changed: false,
         };
-        let first = board.ticket();
-        // A copy asked for meanwhile that has not been written leaves the clear to be made.
-        let _waiting = board.ticket();
-        clear(first);
-        assert_eq!(cleared.get(), 1);
+        assert_eq!(board.make(|| numbered(2), || Err(untouched)), Err(()));
+        assert_eq!(text_at(&board, text, 2), Some(false));
+    }
 
-        let second = board.ticket();
-        let later = board.ticket();
-        assert_eq!(
-            board.make(later, || None, || Ok::<(), ()>(())),
-            Ok::<(), ()>(())
+    /// Clears a clipboard holding the secret when `holds`, its number read from `sequence`,
+    /// moved by `meanwhile` while it is read; whether it was emptied.
+    fn cleared(board: &Board, holds: bool, sequence: &Cell<u32>, meanwhile: u32) -> bool {
+        let emptied = Cell::new(false);
+        let made = board.clear(
+            || numbered(sequence.get()),
+            || Some(()),
+            |()| {
+                sequence.set(sequence.get() + meanwhile);
+                holds
+            },
+            |()| {
+                emptied.set(true);
+                sequence.set(sequence.get() + 1);
+                Ok::<(), ()>(())
+            },
         );
-        clear(second);
-        assert_eq!(cleared.get(), 1);
+        assert_eq!(made, Ok(()));
+        emptied.get()
+    }
+
+    #[test]
+    fn a_secret_still_held_is_cleared_and_anything_else_is_left() {
+        let board = Board::new();
+        assert!(cleared(&board, true, &Cell::new(1), 0));
+        assert!(!cleared(&board, false, &Cell::new(1), 0), "copied over");
+    }
+
+    #[test]
+    fn a_clear_is_given_up_once_the_clipboard_changed_since_before_the_read() {
+        assert!(!cleared(&Board::new(), true, &Cell::new(1), 1));
+    }
+
+    #[test]
+    fn a_clear_leaves_a_newer_text_waiting_and_is_not_anothers_change() {
+        let board = Board::new();
+        // A text asked for while the secret is on the clipboard, then the secret's clear.
+        let text = board.ticket();
+        let sequence = Cell::new(1);
+        assert!(cleared(&board, true, &sequence, 0));
+        assert_eq!(text_at(&board, text, sequence.get()), Some(true));
     }
 }
