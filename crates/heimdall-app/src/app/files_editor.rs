@@ -250,7 +250,7 @@ impl App {
             }
             Err(error) => {
                 let Some(edit) = files.editor.take() else {
-                    return;
+                    return Vec::new();
                 };
                 // Opened by Open: a file that is not text is offered for download, as the C#.
                 if edit.from_open && error == FilesError::LooksBinary {
