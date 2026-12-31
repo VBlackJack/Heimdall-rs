@@ -1,0 +1,119 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+//! The tree after a change, as the C# Heimdall's: no undo offered past a deletion, and the
+//! cursor of a folder moved going with it.
+
+use std::path::Path;
+
+use heimdall_app::{App, AppConfig, DropTarget, FolderMessage, Message};
+use heimdall_core::profile::{ProfileId, SshProfile};
+use heimdall_core::store::ProfileStore;
+use heimdall_ssh::AgentSource;
+use heimdall_term::GridSize;
+
+fn profile(id: &str) -> SshProfile {
+    SshProfile {
+        certificate_path: None,
+        id: ProfileId::new(id),
+        name: format!("server {id}"),
+        group: None,
+        host: format!("{id}.lab"),
+        port: 22,
+        username: Some("admin".to_owned()),
+        key_path: None,
+        gateway: None,
+        local_tunnel_port: None,
+        vault_entry: None,
+        local_forwards: Vec::new(),
+        forwards: heimdall_core::profile::Forwards::default(),
+        post_connect: heimdall_core::post_connect::PostConnect::default(),
+        forward_agent: false,
+        compression: false,
+        sftp: false,
+        legacy_algorithms: false,
+        session_logging: None,
+        ssh_mode: heimdall_core::profile::SshMode::Embedded,
+        x11_forwarding: false,
+        remote_os: heimdall_core::profile::RemoteOs::Auto,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }
+}
+
+/// Two sessions, "a" in folder Alpha and "b" in folder Beta.
+fn app(dir: &Path) -> App {
+    let profiles_file = dir.join("profiles.toml");
+    let mut store = ProfileStore::open(&profiles_file).expect("store");
+    store.merge(
+        [("a", "Alpha"), ("b", "Beta")].map(|(id, group)| SshProfile {
+            group: Some(group.to_owned()),
+            ..profile(id)
+        }),
+    );
+    store.save().expect("save");
+    App::new(AppConfig {
+        profiles_file,
+        known_hosts: dir.join("known_hosts"),
+        legacy_dir: None,
+        agent: AgentSource::Disabled,
+        initial_grid: GridSize { cols: 80, rows: 24 },
+        files_start: dir.to_owned(),
+        system_credentials: heimdall_app::SystemCredentials::memory(),
+    })
+}
+
+fn moved(app: &mut App) {
+    app.update(Message::DropProfiles {
+        ids: vec![ProfileId::new("a")],
+        onto: DropTarget::Folder("Beta".to_owned()),
+    });
+    assert!(app.undo_offer().is_some(), "the move can be undone");
+}
+
+#[test]
+fn a_session_deleted_leaves_no_undo_of_the_move_before_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    moved(&mut app);
+    app.update(Message::RequestDeleteProfile(ProfileId::new("b")));
+    app.update(Message::ConfirmDialog);
+    assert_eq!(app.profile_summaries().len(), 1, "deleted");
+    assert_eq!(app.undo_offer(), None);
+}
+
+#[test]
+fn a_folder_deleted_leaves_no_undo_of_the_move_before_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    moved(&mut app);
+    app.update(Message::Folder(FolderMessage::RequestDelete(
+        "Beta".to_owned(),
+    )));
+    app.update(Message::ConfirmDialog);
+    assert_eq!(app.undo_offer(), None);
+}
+
+#[test]
+fn the_cursor_of_a_folder_dropped_elsewhere_goes_with_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    app.update(Message::SelectFolder("Alpha".to_owned()));
+    app.update(Message::DropFolder {
+        path: "Alpha".to_owned(),
+        onto: DropTarget::Folder("Beta".to_owned()),
+    });
+    assert_eq!(app.selected_folder.as_deref(), Some("Beta/Alpha"));
+}

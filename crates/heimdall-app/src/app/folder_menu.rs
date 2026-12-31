@@ -375,6 +375,15 @@ impl App {
                 self.closed_folders.insert(folder::relabel(&key, path, to));
             }
         }
+        // The tree's cursor on a folder moved goes with it: left on the old path, the next
+        // arrow would start again from the first row.
+        if let Some(selected) = self.selected_folder.as_deref()
+            && selected != NO_FOLDER
+            && folder::is_within(selected, path)
+        {
+            let moved = folder::relabel(selected, path, to);
+            self.refocus_folder(&moved);
+        }
     }
 
     /// Deletes folder `path` as asked; its profiles go to no folder.
@@ -386,6 +395,8 @@ impl App {
         let order = order_without(&self.settings.folder_order, path);
         self.keep_folder_order(order);
         self.forget_folder_reveal();
+        // No undo offered of what was done before a deletion.
+        self.last_move = None;
     }
 
     /// Opens every session folder `path` holds, as asked.

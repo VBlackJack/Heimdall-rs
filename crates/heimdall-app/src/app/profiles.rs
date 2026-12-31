@@ -532,6 +532,9 @@ impl App {
             Ok(_) => {
                 self.give_up_changed_launches(id);
                 self.forget_password(id);
+                // As the C#: an undo cannot bring the entry back, so the change made
+                // before is no longer offered as the last one.
+                self.last_move = None;
             }
             Err(error) => {
                 self.dialog = Some(Dialog::save_failed(&error));

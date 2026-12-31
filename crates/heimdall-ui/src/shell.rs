@@ -104,6 +104,8 @@ mod recovered_hand_over;
 mod save_gate_tests;
 mod settings_page;
 mod tab_strip;
+#[cfg(test)]
+mod tree_parity_tests;
 
 pub use settings_page::applies_glyph_id as settings_applies_glyph_id;
 pub use settings_page::search_field_id as settings_search_field_id;
@@ -5365,6 +5367,12 @@ impl Shell {
             Some(Dialog::BulkPassword { .. }) => {
                 (Some(DialogFocus::BulkPassword), bulk_password_field_id(0))
             }
+            // The protocol is chosen first, on cards: no field yet, and the name takes the
+            // focus once the form shows, after a Back and a second choice too.
+            Some(Dialog::EditProfile { draft, .. }) if !draft.protocol_chosen => {
+                self.dialog_focus = None;
+                return Task::none();
+            }
             Some(Dialog::EditProfile { error, .. }) => {
                 match self.form_focus(DialogForm::Profile, *error, profile_field_id) {
                     Some(focus) => focus,
@@ -8839,9 +8847,11 @@ impl Shell {
             }
             FilesKey::Previous | FilesKey::Next => {
                 let rows = self.tree_cursors();
-                let at = cursor
-                    .as_ref()
-                    .and_then(|cursor| rows.iter().position(|row| row == cursor));
+                let at = cursor.as_ref().and_then(|cursor| {
+                    rows.iter()
+                        .position(|row| row == cursor)
+                        .or_else(|| self.closed_folder_holding(cursor))
+                });
                 let next = match (key, at) {
                     (FilesKey::Previous, Some(at)) => at.checked_sub(1),
                     (_, Some(at)) => Some(at + 1),
@@ -8882,6 +8892,9 @@ impl Shell {
                 effects
             }
             FilesKey::Focus(side) => self.tree_fold(cursor, side == Side::Remote),
+            // Escape, as the C# tree's: several sessions selected come down to the one the
+            // keyboard is on, else the search is cleared.
+            FilesKey::CancelLoad => self.tree_escape(several),
             FilesKey::Open => match cursor {
                 Some(TreeCursor::Folder(path)) => {
                     let effects = self.app.update(AppMessage::ToggleFolder(path.clone()));
@@ -8925,6 +8938,48 @@ impl Shell {
             },
             _ => Vec::new(),
         })
+    }
+
+    /// Escape in the tree: the selection of several reduced to the focused session, else
+    /// the search cleared.
+    fn tree_escape(&mut self, several: bool) -> Vec<Effect> {
+        if several
+            && let Some(id) = self
+                .tree_focus
+                .take()
+                .or_else(|| self.app.selected_profile.clone())
+        {
+            return self.app.update(AppMessage::SelectProfile(id));
+        }
+        self.search.clear();
+        Vec::new()
+    }
+
+    /// The place among [`Self::tree_cursors`] of the closed folder hiding the session
+    /// `cursor` names: where the keyboard goes on from when its row is not shown.
+    fn closed_folder_holding(&self, cursor: &TreeCursor) -> Option<usize> {
+        let TreeCursor::Profile(id) = cursor else {
+            return None;
+        };
+        let group = self
+            .app
+            .profile_summaries()
+            .into_iter()
+            .find(|profile| profile.id == *id)?
+            .group
+            .filter(|group| !group.is_empty());
+        self.app
+            .tree_rows(&self.search)
+            .iter()
+            .position(|row| match row {
+                TreeRow::Folder {
+                    path, open: false, ..
+                } => match &group {
+                    Some(group) => heimdall_core::folder::is_within(group, path),
+                    None => path == heimdall_app::NO_FOLDER,
+                },
+                _ => false,
+            })
     }
 
     /// The session or the folder the keyboard is on, one place up or `down`, as the C#

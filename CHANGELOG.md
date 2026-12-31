@@ -13,6 +13,11 @@ meant for users is published separately.
 
 ### Added
 
+- The session tree, as the C# v2026.123001: after a session or a folder is deleted, no undo
+  is offered of the change made before; after a drag, the arrows go on from the folder moved,
+  or from the closed folder hiding the session; Escape reduces a selection of several to the
+  focused session, else clears the search. In the new session window the name takes the
+  focus once the protocol is chosen.
 - Authorized Keys: **Search on several servers** looks for one key (a `.pub` file, a pasted
   public key or a full SHA256 fingerprint) in the connected SSH sessions you tick, four at a
   time, with the same read-only listing as the tool. Each server says where the key is (file,
