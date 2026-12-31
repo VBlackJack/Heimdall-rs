@@ -20,7 +20,8 @@ use std::path::Path;
 
 use heimdall_app::tools::ToolId;
 use heimdall_app::{
-    App, AppConfig, ConnectionEvent, Effect, FilesMessage, Message as AppMessage, TabId, open_vault,
+    App, AppConfig, ConnectionEvent, Effect, FilesMessage, Message as AppMessage, PinMessage,
+    TabId, open_vault,
 };
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
@@ -102,6 +103,12 @@ fn app(dir: &Path) -> App {
 async fn files_shell(dir: &Path) -> (Shell, TabId) {
     let mut core = app(dir);
     submit_master(&mut core, true).await;
+    let tab = open_listed(&mut core).await;
+    (Shell::with_app(core), tab)
+}
+
+/// A Files tab of "a" on a listed folder.
+async fn open_listed(core: &mut App) -> TabId {
     let (tab, attempt) = match core
         .update(AppMessage::OpenFiles(ProfileId::new("a")))
         .as_slice()
@@ -133,7 +140,7 @@ async fn files_shell(dir: &Path) -> (Shell, TabId) {
             LeftOut::default(),
         )),
     }));
-    (Shell::with_app(core), tab)
+    tab
 }
 
 /// The master password given: a new vault's when `create`, else the lock screen's answer.
@@ -174,6 +181,32 @@ fn transfers(shell: &Shell, tab: TabId) -> usize {
 fn drop_on_main(shell: &mut Shell, path: &Path) {
     let _ = shell.update(Message::FileDropped(path.to_owned()));
     let _ = shell.update(Message::DropGathered(DropPlace::Main));
+}
+
+#[tokio::test]
+async fn a_drop_while_the_pin_is_asked_at_start_reaches_no_tab() {
+    let dir = tempfile::tempdir().expect("dir");
+    let dropped = dir.path().join("dropped.txt");
+    std::fs::write(&dropped, b"x").expect("written");
+    let pin = || Secret::new("2468".to_owned());
+    let mut first = app(dir.path());
+    first.update(AppMessage::Pin(PinMessage::Configure));
+    first.update(AppMessage::Pin(PinMessage::Save {
+        current: Secret::new(String::new()),
+        new: pin(),
+        confirm: pin(),
+    }));
+    drop(first);
+    // Started again, the PIN is asked first; a Files tab is opened behind it all the same.
+    let mut core = app(dir.path());
+    assert!(core.pin_asked());
+    let tab = open_listed(&mut core).await;
+    let mut shell = Shell::with_app(core);
+    drop_on_main(&mut shell, &dropped);
+    assert_eq!(transfers(&shell, tab), 0);
+    shell.app.update(AppMessage::Pin(PinMessage::Submit(pin())));
+    drop_on_main(&mut shell, &dropped);
+    assert_eq!(transfers(&shell, tab), 1);
 }
 
 #[tokio::test]

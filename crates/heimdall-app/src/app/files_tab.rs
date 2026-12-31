@@ -1225,6 +1225,18 @@ impl App {
         {
             files.focus = side;
         }
+        // A picker or a clipboard read left open when the workspace locked: what it answers
+        // writes nothing, on either side.
+        if self.is_locked()
+            && matches!(
+                message,
+                FilesMessage::UploadPicked { .. }
+                    | FilesMessage::ExplorerFilesRead { .. }
+                    | FilesMessage::DownloadFolderPicked { .. }
+            )
+        {
+            return Vec::new();
+        }
         match message {
             FilesMessage::RemoteListed {
                 tab,

@@ -48,6 +48,10 @@ meant for users is published separately.
 
 ### Fixed
 
+- A file picker left open while the workspace locks no longer acts on its answer: nothing is
+  uploaded, downloaded or saved from a remote desktop behind the lock, and neither are files
+  read from the clipboard.
+
 - Files dropped on the window while the workspace is locked, or while the application PIN is
   asked, are no longer taken: they reached the Files tab or the hash tool hidden behind the
   lock. Nor do files dropped on the Tunnels, Scheduled, Tools or About page reach the tab behind
