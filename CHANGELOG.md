@@ -11,6 +11,10 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+## [2026.123101] - 2026-12-31
+
+Unsigned pre-release, for testing only.
+
 ### Added
 
 - SSH Server Audit: **Several servers** audits ticked SSH and SFTP sessions and typed
@@ -481,7 +485,8 @@ release is published.
 - A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
   master password asked at start: it is shown after the unlock.
 
-[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123001...master
+[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123101...master
+[2026.123101]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123001...v2026.123101
 [2026.123001]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122501...v2026.123001
 [2026.122501]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122401...v2026.122501
 [2026.122401]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...v2026.122401
