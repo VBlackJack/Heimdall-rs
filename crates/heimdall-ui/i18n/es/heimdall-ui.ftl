@@ -4618,6 +4618,7 @@ ui-tool-sshaudit-strong = Fuerte
 ui-tool-sshaudit-acceptable = Aceptable
 ui-tool-sshaudit-weak = Débil
 ui-tool-sshaudit-deprecated = Obsoleto
+ui-tool-sshaudit-not-evaluated = No evaluada
 ui-tool-sshaudit-bits = { $bits } bits
 ui-tool-sshaudit-copy-fingerprint = Copiar huella
 ui-tool-sshaudit-empty-state = Pega una clave SSH o busca un archivo de clave para auditar su seguridad
