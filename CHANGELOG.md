@@ -56,6 +56,8 @@ meant for users is published separately.
   tools stays in memory, hidden, while locked. A typed HMAC key, parameter values and a run's
   values are still wiped. Quitting while locked asks first.
 - A save window left open behind a lock no longer writes its file; it is said after the unlock.
+- A folder pasted from another server now says how many links, special files or unusable names
+  it left out, instead of only "Paste complete".
 
 ## [2026.123101] - 2026-12-31
 

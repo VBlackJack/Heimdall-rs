@@ -2387,6 +2387,10 @@ ui-status-files-cut = { $count ->
    *[other] { $count } items cut
 }
 ui-status-files-pasted = Paste complete
+ui-status-files-pasted-left-out = { $count ->
+    [one] Paste complete, { $count } entry left out (a link, a special file or an unusable name)
+   *[other] Paste complete, { $count } entries left out (links, special files or unusable names)
+}
 ui-status-path-copied = Path copied: { $path }
 ui-files-menu-copy = Copy
 ui-files-menu-duplicate = Duplicate

@@ -2222,6 +2222,10 @@ ui-status-files-cut = { $count ->
    *[other] { $count } éléments coupés
 }
 ui-status-files-pasted = Collage terminé
+ui-status-files-pasted-left-out = { $count ->
+    [one] Collage terminé, { $count } élément laissé de côté (un lien, un fichier spécial ou un nom inutilisable)
+   *[other] Collage terminé, { $count } éléments laissés de côté (liens, fichiers spéciaux ou noms inutilisables)
+}
 ui-status-path-copied = Chemin copié : { $path }
 ui-files-menu-copy = Copier
 ui-files-menu-duplicate = Dupliquer

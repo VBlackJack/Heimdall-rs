@@ -2216,6 +2216,10 @@ ui-status-files-cut = { $count ->
    *[other] { $count } elementos cortados
 }
 ui-status-files-pasted = Pegado completo
+ui-status-files-pasted-left-out = { $count ->
+    [one] Pegado completo, { $count } elemento omitido (un enlace, un archivo especial o un nombre inutilizable)
+   *[other] Pegado completo, { $count } elementos omitidos (enlaces, archivos especiales o nombres inutilizables)
+}
 ui-status-path-copied = Ruta copiada: { $path }
 ui-files-menu-copy = Copiar
 ui-files-menu-duplicate = Duplicar

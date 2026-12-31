@@ -522,6 +522,13 @@ pub enum FilesMessage {
         /// A duplicate, rather than a paste.
         duplicate: bool,
     },
+    /// A paste from another server ended.
+    CopiedAcross {
+        /// Tab pasted in.
+        tab: TabId,
+        /// What was copied, and what was left out.
+        across: crate::files::Across,
+    },
     /// The moves of a paste ended.
     Moved {
         /// Tab.
@@ -884,6 +891,9 @@ impl std::fmt::Debug for FilesMessage {
             Self::OpenWith { tab, index } => write!(f, "OpenWith({}, {index})", tab.value()),
             Self::OpenInEditor { tab, index } => {
                 write!(f, "OpenInEditor({}, {index})", tab.value())
+            }
+            Self::CopiedAcross { tab, across } => {
+                write!(f, "CopiedAcross({}, {})", tab.value(), across.results.len())
             }
             Self::Copied { tab, results, .. } => {
                 write!(f, "Copied({}, {})", tab.value(), results.len())
@@ -1347,6 +1357,7 @@ impl App {
                 results,
                 duplicate,
             } => self.copied(tab, results, duplicate),
+            FilesMessage::CopiedAcross { tab, across } => self.copied_across(tab, across),
             message @ (FilesMessage::PathEdited { .. }
             | FilesMessage::PathCancelled { .. }
             | FilesMessage::GoTo { .. }

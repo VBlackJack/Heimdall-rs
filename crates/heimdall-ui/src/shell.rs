@@ -15454,12 +15454,11 @@ fn files_task(effect: Effect, journal: Option<OperationJournal>) -> Task<Message
             staging,
             cancel,
         } => Task::perform(
-            heimdall_app::files::copy_across(from, to, sources, folder, staging, cancel),
-            move |results| {
-                Message::App(AppMessage::Files(FilesMessage::Copied {
+            heimdall_app::files::copy_across_counted(from, to, sources, folder, staging, cancel),
+            move |across| {
+                Message::App(AppMessage::Files(FilesMessage::CopiedAcross {
                     tab,
-                    results,
-                    duplicate: false,
+                    across,
                 }))
             },
         ),

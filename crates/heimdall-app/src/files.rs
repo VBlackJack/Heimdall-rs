@@ -2485,16 +2485,50 @@ pub async fn copy_across(
     staging: PathBuf,
     cancel: CancellationToken,
 ) -> Vec<(RemotePath, Result<RemotePath, FilesError>)> {
+    copy_across_counted(from, to, sources, folder, staging, cancel)
+        .await
+        .results
+}
+
+/// What a copy from another server did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Across {
+    /// Each source, and the copy made or why not.
+    pub results: Vec<(RemotePath, Result<RemotePath, FilesError>)>,
+    /// Entries inside the folders copied that were not: links, special files, and names or
+    /// listing lines that cannot be used.
+    pub left_out: usize,
+}
+
+/// As [`copy_across`], counting what a folder held that was not copied.
+pub async fn copy_across_counted(
+    from: RemoteSession,
+    to: RemoteSession,
+    sources: Vec<CopySource>,
+    folder: RemotePath,
+    staging: PathBuf,
+    cancel: CancellationToken,
+) -> Across {
     let mut results = Vec::with_capacity(sources.len());
+    let mut left_out = 0;
     for source in sources {
-        let result = copy_across_one(&from, &to, &source, &folder, &staging, &cancel).await;
+        let result = copy_across_one(
+            &from,
+            &to,
+            &source,
+            &folder,
+            &staging,
+            &cancel,
+            &mut left_out,
+        )
+        .await;
         let failed = result.is_err();
         results.push((source.path, result));
         if failed {
             break;
         }
     }
-    results
+    Across { results, left_out }
 }
 
 async fn copy_across_one(
@@ -2504,6 +2538,7 @@ async fn copy_across_one(
     folder: &RemotePath,
     staging: &Path,
     cancel: &CancellationToken,
+    left_out: &mut usize,
 ) -> Result<RemotePath, FilesError> {
     let remote = |error: RemoteError| FilesError::from(&error);
     let name = source.path.file_name().ok_or(FilesError::NotAFile)?;
@@ -2538,7 +2573,9 @@ async fn copy_across_one(
     let mut pending = vec![(source.path.clone(), destination.clone())];
     let mut walked = 0;
     while let Some((from_folder, to_folder)) = pending.pop() {
-        for item in from.list(&from_folder).await.map_err(remote)? {
+        let listing = from.list_counted(&from_folder).await.map_err(remote)?;
+        *left_out += listing.left_out.unsafe_names + listing.left_out.unread_lines;
+        for item in listing.items {
             walked += 1;
             if walked > heimdall_sftp::tree::MAX_ENTRIES {
                 return Err(FilesError::TooLarge);
@@ -2553,7 +2590,7 @@ async fn copy_across_one(
                     copy_file_across(from, to, &inside, &target, staging, cancel).await?;
                 }
                 // Links and special files are not copied, as a folder transfer leaves them.
-                ItemKind::Link | ItemKind::Other(_) => {}
+                ItemKind::Link | ItemKind::Other(_) => *left_out += 1,
             }
         }
     }

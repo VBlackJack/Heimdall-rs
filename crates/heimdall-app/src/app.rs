@@ -2107,7 +2107,7 @@ pub enum Effect {
         duplicate: bool,
     },
     /// Copy entries of another server's tab into a folder of this one, through this
-    /// computer, then send [`FilesMessage::Copied`].
+    /// computer, then send [`FilesMessage::CopiedAcross`].
     CopyAcross {
         /// Tab pasted in.
         tab: TabId,
