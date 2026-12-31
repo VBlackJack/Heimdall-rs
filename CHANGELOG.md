@@ -60,6 +60,8 @@ meant for users is published separately.
   it left out, instead of only "Paste complete".
 - An FTP replace interrupted after the old file was set aside now names the hidden backup, and
   a folder upload stops there.
+- A file whose name is close to 255 bytes is uploaded, downloaded and copied: the names of the
+  temporary, part, backup and staging files made from it are shortened.
 
 ## [2026.123101] - 2026-12-31
 

@@ -50,12 +50,14 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use heimdall_sftp::RemotePath;
 use heimdall_sftp::path::is_child_name;
+use heimdall_sftp::temp_name::{fitted, fitted_local};
 use heimdall_sftp::transfer::Fingerprint;
 use suppaftp::list::{File as Listed, ListParser};
 use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
@@ -1023,10 +1025,9 @@ fn random_hex() -> Option<String> {
     )
 }
 
-/// The hidden name beside `path`: its own name after `prefix`.
+/// The hidden name beside `path`: its own name after `prefix`, cut when too long.
 fn beside(path: &RemotePath, prefix: &[u8]) -> RemotePath {
-    let mut name = prefix.to_vec();
-    name.extend_from_slice(path.file_name().unwrap_or_default());
+    let name = fitted(prefix, path.file_name().unwrap_or_default(), b"");
     path.parent().join(&name)
 }
 
@@ -1074,9 +1075,18 @@ async fn download_locked(
             date.second(),
         )
     });
-    let part = with_suffix(local, PART_SUFFIX);
-    let record = with_suffix(local, RESUME_SUFFIX);
-    let signature = format!("{RESUME_HEADER}\n{size:?}\n{modified:?}\n");
+    let part = fitted_local(local, PART_SUFFIX);
+    let record = fitted_local(local, RESUME_SUFFIX);
+    let mut signature = format!("{RESUME_HEADER}\n{size:?}\n{modified:?}\n");
+    // A shortened part name could be another long name's: its record says which file it
+    // holds. Records of other names stay as they were, so their downloads resume.
+    let mut plain = local.as_os_str().to_owned();
+    plain.push(PART_SUFFIX);
+    if part.as_os_str() != plain {
+        for byte in remote.as_bytes() {
+            let _ = write!(signature, "{byte:02x}");
+        }
+    }
     let resumable = size.is_some()
         && modified.is_some()
         && tokio::fs::read_to_string(&record).await.ok().as_deref() == Some(signature.as_str());
@@ -1224,12 +1234,6 @@ async fn copy(
 /// `path` as FTP commands take it: its bytes, read as UTF-8 as servers now do.
 fn text(path: &RemotePath) -> String {
     String::from_utf8_lossy(path.as_bytes()).into_owned()
-}
-
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    PathBuf::from(name)
 }
 
 /// The entries a listing's `lines` describe: machine lines (`MLSD`) or human ones (`LIST`,
