@@ -172,7 +172,10 @@ pub use sshaudit_tool::{
     LoadedFile as SshAuditLoadedFile, Outcome as SshAuditOutcome, SshAuditMessage,
 };
 pub use sshkey_tool::{AlgorithmChoice, SshCopy, SshKeyMessage, SshSave};
-pub use sshserveraudit_tool::{ProbeFailure as SshServerAuditFailure, SshServerAuditMessage};
+pub use sshserveraudit_tool::{
+    BatchMessage as SshServerAuditBatchMessage, ProbeFailure as SshServerAuditFailure,
+    SshServerAuditMessage,
+};
 pub use subnet_tool::{SubnetField, SubnetMessage};
 pub use tcp_ping_tool::TcpPingMessage;
 pub use tcp_traceroute_tool::TcpTracerouteMessage;
@@ -626,6 +629,8 @@ pub enum CopySlot {
     SshServerAuditHtml,
     /// The SSH server audit's CSV report.
     SshServerAuditCsv,
+    /// The CSV of the audit of several SSH servers.
+    SshServerAuditBatchCsv,
     /// The TLS auditor's report text.
     TlsAuditReport,
     /// The DNS security checker's report text.
@@ -1338,11 +1343,15 @@ impl ToolPanes {
         let agents = app.agent_source();
         let gated = app.is_locked() || app.pin_asked();
         for state in self.panes.values_mut() {
-            if let Pane::SshAudit(pane) = &mut state.pane {
-                pane.agent.set_source(agents.clone());
-                if gated {
-                    pane.agent.gate();
+            match &mut state.pane {
+                Pane::SshAudit(pane) => {
+                    pane.agent.set_source(agents.clone());
+                    if gated {
+                        pane.agent.gate();
+                    }
                 }
+                Pane::SshServerAudit(pane) if gated => pane.gate(),
+                _ => {}
             }
         }
         // The SSH sessions the authorized_keys manager can work on, as the core offers them
@@ -1752,6 +1761,21 @@ impl ToolPanes {
                     sshaudit_tool::Outcome::Task(task) => task,
                     sshaudit_tool::Outcome::Save(export) => state.export(tab, export, main),
                     sshaudit_tool::Outcome::None => Task::none(),
+                };
+            }
+            (
+                ToolMessage::SshServerAudit(SshServerAuditMessage::Batch(message)),
+                Pane::SshServerAudit(pane),
+            ) => {
+                // Each server's route is resolved by the batch, from the sessions as they are.
+                let chosen = state.route.selected().cloned();
+                return match pane.update_batch(message, tab, app, chosen.as_ref()) {
+                    sshserveraudit_tool::Outcome::Copy(slot, content) => {
+                        state.copy(tab, slot, content)
+                    }
+                    sshserveraudit_tool::Outcome::Task(task) => task,
+                    sshserveraudit_tool::Outcome::Save(export) => state.export(tab, export, main),
+                    sshserveraudit_tool::Outcome::None => Task::none(),
                 };
             }
             (ToolMessage::SshServerAudit(message), Pane::SshServerAudit(pane)) => {

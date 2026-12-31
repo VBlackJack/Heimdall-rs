@@ -79,7 +79,6 @@ impl RouteBar {
     }
 
     /// The gateway chosen, `None` for Direct.
-    #[cfg(test)]
     #[must_use]
     pub fn selected(&self) -> Option<&ProfileId> {
         self.selected.as_ref()

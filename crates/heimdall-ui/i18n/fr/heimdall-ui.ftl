@@ -4861,6 +4861,39 @@ ui-tool-sshserveraudit-column-category = Catégorie
 ui-tool-sshserveraudit-column-algorithm = Algorithme
 ui-tool-sshserveraudit-column-rating = Note
 ui-tool-sshserveraudit-column-notes = Remarques
+ui-tool-sshserveraudit-batch-title = Plusieurs serveurs
+ui-tool-sshserveraudit-batch-choose = Choisir les sessions
+ui-tool-sshserveraudit-batch-close = Masquer le choix
+ui-tool-sshserveraudit-batch-sessions = Sessions SSH et SFTP enregistrées
+ui-tool-sshserveraudit-batch-no-sessions = Aucune session SSH ou SFTP enregistrée
+ui-tool-sshserveraudit-batch-typed = Autres serveurs, un hôte ou hôte:port par ligne
+ui-tool-sshserveraudit-batch-review = Vérifier les cibles
+ui-tool-sshserveraudit-batch-targets = { $count ->
+    [one] 1 serveur
+   *[other] { $count } serveurs
+ }
+ui-tool-sshserveraudit-batch-sign-in = Passerelles à ouvrir : { $names }. Votre agent SSH peut vous solliciter.
+ui-tool-sshserveraudit-batch-start = Démarrer
+ui-tool-sshserveraudit-batch-progress = { $done } serveur(s) terminé(s) sur { $total }
+ui-tool-sshserveraudit-batch-error-none = Cochez une session ou saisissez un serveur
+ui-tool-sshserveraudit-batch-error-too-many = { $count } serveurs : au plus { $max } peuvent être audités à la fois
+ui-tool-sshserveraudit-batch-error-line = La ligne { $line } n'est ni un hôte ni un hôte:port
+ui-tool-sshserveraudit-batch-error-changed = Les sessions ou les routes ont changé depuis leur affichage : vérifiez la liste, puis démarrez
+ui-tool-sshserveraudit-batch-waiting = En attente
+ui-tool-sshserveraudit-batch-cancelled = Annulé
+ui-tool-sshserveraudit-batch-locked = Arrêté par le verrouillage
+ui-tool-sshserveraudit-batch-proxy = Non pris en charge : la session passe par un proxy
+ui-tool-sshserveraudit-batch-missing = La passerelle de ce serveur est introuvable
+ui-tool-sshserveraudit-batch-via = via { $gateway }
+ui-tool-sshserveraudit-batch-verdict = Note { $grade } - ANSSI { $anssi } - Post-quantique { $pq } - KEX strict { $strict }
+ui-tool-sshserveraudit-batch-drift-regressed = Dégradé
+ui-tool-sshserveraudit-batch-drift-improved = Amélioré
+ui-tool-sshserveraudit-batch-drift-changed = Modifié
+ui-tool-sshserveraudit-batch-drift-same = Identique
+ui-tool-sshserveraudit-batch-drift-new = Nouveau
+ui-tool-sshserveraudit-batch-drift-not-compared = Non comparé
+ui-tool-sshserveraudit-batch-use-reference = Prendre comme référence
+ui-tool-sshserveraudit-batch-reference-note = Les références ne sont gardées que dans cet onglet : le fermer les perd
 ui-tool-sshserveraudit-help =
     Audit de serveur SSH
 
@@ -4876,6 +4909,8 @@ ui-tool-sshserveraudit-help =
     - Échange de clés post-quantique et KEX strict (Terrapin, CVE-2023-48795)
     - Socle ANSSI / SecNumCloud et note globale (de A+ à F)
     - Un fichier sshd_config.d durci, limité aux algorithmes recommandés que le serveur propose déjà
+
+    "Passer par" atteint le serveur par une passerelle. "Plusieurs serveurs" audite à la fois les sessions cochées et les serveurs saisis : la liste et chaque route sont affichées avant de démarrer, et chaque résultat est comparé au premier de l'onglet.
 
 ui-tool-tlsaudit-name = Auditeur TLS
 ui-tool-tlsaudit-description = Auditeur de configuration TLS/SSL avec analyse des suites de chiffrement

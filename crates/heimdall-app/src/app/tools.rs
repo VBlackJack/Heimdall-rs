@@ -311,6 +311,13 @@ impl App {
             .then(|| gateway.clone())
     }
 
+    /// Whether a route to gateway `id` can be made: it is there, and so are those it is
+    /// reached through. No secret is read.
+    #[must_use]
+    pub(crate) fn gateway_route_exists(&self, id: &ProfileId) -> bool {
+        self.store.route(Some(id)).is_ok()
+    }
+
     /// The route to gateway `id` as it is now, each hop with the secrets saved for it and for
     /// its endpoint only; `None` when the gateway is gone or its route is not one (a loop, too
     /// deep), so that a tool whose gateway cannot be found fails rather than runs direct.

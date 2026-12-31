@@ -32,7 +32,8 @@
 )]
 
 use heimdall_app::tool_route::ToolRoute;
-use heimdall_app::{TabId, visible_text};
+use heimdall_app::{App, TabId, visible_text};
+use heimdall_core::profile::ProfileId;
 use heimdall_core::tools::net_host::checked_host;
 use heimdall_core::tools::net_input::parse_port;
 use heimdall_core::tools::ssh_server_audit::{
@@ -42,6 +43,10 @@ use heimdall_core::tools::ssh_server_audit::{
 use heimdall_ssh::kex_probe::{self, ProbeError};
 use iced::widget::{column, container, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Task, Theme};
+
+mod batch;
+
+pub use batch::BatchMessage;
 
 use super::LocalizedText;
 use super::file_export::FileExport;
@@ -95,6 +100,8 @@ pub enum SshServerAuditMessage {
     ExportHtml,
     /// Save the CSV report to a file.
     ExportCsv,
+    /// The audit of several servers.
+    Batch(BatchMessage),
 }
 
 /// Why a probe failed, by kind: the error text of a connection can carry a host name or an
@@ -153,6 +160,8 @@ pub struct SshServerAuditPane {
     run: u64,
     /// The audit's task: dropped, it is aborted.
     handle: Option<iced::task::Handle>,
+    /// The audit of several servers.
+    batch: batch::Batch,
 }
 
 impl Default for SshServerAuditPane {
@@ -165,6 +174,7 @@ impl Default for SshServerAuditPane {
             report: None,
             run: 0,
             handle: None,
+            batch: batch::Batch::default(),
         }
     }
 }
@@ -225,8 +235,27 @@ impl SshServerAuditPane {
         }
     }
 
+    /// Applies a message of the audit of several servers. `chosen` is the gateway picked in
+    /// "Route via".
+    pub fn update_batch(
+        &mut self,
+        message: BatchMessage,
+        tab: TabId,
+        app: &App,
+        chosen: Option<&ProfileId>,
+    ) -> Outcome {
+        self.batch.update(message, tab, app, chosen)
+    }
+
+    /// The workspace locked: the audit of several servers stops.
+    pub fn gate(&mut self) {
+        self.batch.gate();
+    }
+
     fn apply(&mut self, message: SshServerAuditMessage) -> Applied {
         match message {
+            // Applied by `update_batch`, which reads the sessions.
+            SshServerAuditMessage::Batch(_) => Applied::None,
             SshServerAuditMessage::HostChanged(host) => {
                 self.host = host;
                 Applied::None
@@ -444,6 +473,7 @@ impl SshServerAuditPane {
                 .spacing(spacing::SM),
             );
         }
+        body = body.push(self.batch.view(tab, state, theme));
         super::content_column(body)
     }
 }
