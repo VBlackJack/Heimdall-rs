@@ -123,3 +123,47 @@ fn the_csharp_preference_is_carried_over_when_changed_and_valid() {
         5_000
     );
 }
+
+/// A negative or a text value fails the whole file, as for the other numbers of it.
+#[test]
+fn a_negative_or_a_text_value_fails_the_file() {
+    let read = |value: &str| {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("settings.toml");
+        let text = format!("version = 1\n[terminal]\n{value}\n");
+        std::fs::write(&path, text).expect("write");
+        Settings::load(&path)
+    };
+    assert!(read("scrollback_lines = 2000").is_ok());
+    for value in ["-1", r#""7""#] {
+        assert!(
+            read(&format!("scrollback_lines = {value}")).is_err(),
+            "{value}"
+        );
+    }
+}
+
+/// A file at the defaults is, byte for byte, the one it was before the settings changed and
+/// went back.
+#[test]
+fn a_file_back_at_the_defaults_holds_the_same_bytes() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("settings.toml");
+    Settings::default().save(&path).expect("save");
+    let before = std::fs::read(&path).expect("read");
+
+    let mut settings = Settings::load(&path).expect("load");
+    settings.save(&path).expect("save");
+    assert_eq!(std::fs::read(&path).expect("read"), before);
+
+    settings.terminal_scrollback_lines = 20_000;
+    settings.tunnel_reconnect_attempts = 7;
+    settings.save(&path).expect("save");
+    assert_ne!(std::fs::read(&path).expect("read"), before);
+
+    let mut settings = Settings::load(&path).expect("load");
+    settings.terminal_scrollback_lines = 10_000;
+    settings.tunnel_reconnect_attempts = 5;
+    settings.save(&path).expect("save");
+    assert_eq!(std::fs::read(&path).expect("read"), before);
+}

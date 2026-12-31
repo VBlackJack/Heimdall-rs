@@ -117,3 +117,22 @@ fn the_csharp_preference_is_carried_over_when_changed_and_valid() {
         3
     );
 }
+
+/// A negative or a text value fails the whole file, as for the other numbers of it.
+#[test]
+fn a_negative_or_a_text_value_fails_the_file() {
+    let read = |value: &str| {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("settings.toml");
+        let text = format!("version = 1\n[ssh]\n{value}\n");
+        std::fs::write(&path, text).expect("write");
+        Settings::load(&path)
+    };
+    assert!(read("tunnel_reconnect_attempts = 7").is_ok());
+    for value in ["-1", r#""7""#] {
+        assert!(
+            read(&format!("tunnel_reconnect_attempts = {value}")).is_err(),
+            "{value}"
+        );
+    }
+}
