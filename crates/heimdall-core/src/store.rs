@@ -58,6 +58,9 @@ const OLDEST_READ_VERSION: u32 = 1;
 #[derive(Debug, Serialize, Deserialize)]
 struct ProfileFile {
     version: u32,
+    /// There is an SSH policy file beside this one, see [`crate::ssh_policy`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ssh_policy_file: bool,
     #[serde(default)]
     ssh: Vec<SshProfile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -336,6 +339,7 @@ fn read_profile_file(path: &Path) -> Result<Option<ReadFile>, StoreError> {
 #[derive(Debug, Clone)]
 pub struct ProfileStore {
     path: PathBuf,
+    ssh_policy_file: bool,
     ssh: Vec<SshProfile>,
     rdp: Vec<RdpProfile>,
     telnet: Vec<TelnetProfile>,
@@ -420,6 +424,7 @@ impl ProfileStore {
     pub fn empty(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
+            ssh_policy_file: false,
             ssh: Vec::new(),
             rdp: Vec::new(),
             telnet: Vec::new(),
@@ -482,6 +487,7 @@ impl ProfileStore {
         let approved_ica = file.citrix_ica_approved;
         let mut store = Self {
             path,
+            ssh_policy_file: file.ssh_policy_file,
             ssh: file.ssh,
             rdp: file.rdp,
             telnet: file.telnet,
@@ -702,6 +708,17 @@ impl ProfileStore {
     #[must_use]
     pub fn recovered_from_backup(&self) -> bool {
         self.recovered
+    }
+
+    /// Whether the file says there is an SSH policy file beside it.
+    #[must_use]
+    pub fn ssh_policy_file(&self) -> bool {
+        self.ssh_policy_file
+    }
+
+    /// Sets the SSH policy marker; [`crate::ssh_policy`] alone writes it.
+    pub(crate) fn set_ssh_policy_file(&mut self, marked: bool) {
+        self.ssh_policy_file = marked;
     }
 
     /// File this store reads and writes.
@@ -1974,6 +1991,7 @@ impl ProfileStore {
     fn write(&self) -> Result<String, StoreError> {
         let text = toml::to_string_pretty(&ProfileFile {
             version: PROFILE_FILE_VERSION,
+            ssh_policy_file: self.ssh_policy_file,
             ssh: self.ssh.clone(),
             rdp: self.rdp.clone(),
             telnet: self.telnet.clone(),

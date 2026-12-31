@@ -1,0 +1,406 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+use super::*;
+use crate::profile::SshGateway;
+
+const STRICT: PolicyChoice = PolicyChoice::Known(CryptoPolicy::StrictModern);
+const OLD: PolicyChoice = PolicyChoice::Known(CryptoPolicy::Legacy);
+
+fn id(name: &str) -> ProfileId {
+    ProfileId::new(name)
+}
+
+/// A folder with a saved profile file holding the gateway `g`.
+fn setup() -> (tempfile::TempDir, ProfileStore) {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut profiles = ProfileStore::open(dir.path().join("profiles.toml")).expect("open");
+    profiles
+        .apply(|store| {
+            let gateway: SshGateway =
+                toml::from_str("id = \"g\"\nname = \"g\"\nhost = \"g\"\nport = 22\n")
+                    .expect("gateway");
+            store.merge_gateways([gateway]);
+        })
+        .expect("save");
+    (dir, profiles)
+}
+
+fn strict() -> SshPolicy {
+    let mut policy = SshPolicy::default();
+    policy.set_global(Some(STRICT));
+    policy
+}
+
+fn profile_text(profiles: &ProfileStore) -> String {
+    fs::read_to_string(profiles.path()).expect("profiles")
+}
+
+fn marked_on_disk(profiles: &ProfileStore) -> bool {
+    profile_text(profiles).contains("ssh_policy_file = true")
+}
+
+fn reopen(profiles: &ProfileStore) -> (ProfileStore, SshPolicyStore) {
+    let profiles = ProfileStore::open(profiles.path()).expect("profiles");
+    let policy = SshPolicyStore::open(&profiles);
+    (profiles, policy)
+}
+
+/// A policy file with `text`, the marker set or not.
+fn with_file(text: &str, marker: bool) -> (tempfile::TempDir, ProfileStore, SshPolicyStore) {
+    let (dir, mut profiles) = setup();
+    mark(&mut profiles, marker).expect("mark");
+    fs::write(dir.path().join(SSH_POLICY_FILE_NAME), text).expect("policy");
+    let policy = SshPolicyStore::open(&profiles);
+    (dir, profiles, policy)
+}
+
+fn crash() -> io::Result<()> {
+    Err(io::Error::other("injected"))
+}
+
+#[test]
+fn nothing_is_the_default_and_leaves_the_profile_file_as_it_was() {
+    let (_dir, mut profiles) = setup();
+    let before = profile_text(&profiles);
+    let mut store = SshPolicyStore::open(&profiles);
+    assert_eq!(store.state(), PolicyState::Default);
+    assert_eq!(store.resolve(&id("g")), Ok(CryptoPolicy::Standard));
+    let mut policy = SshPolicy::default();
+    policy.set_global(Some(PolicyChoice::Known(CryptoPolicy::Standard)));
+    policy.set_confirm_agent_signing(false);
+    store.save(policy, &mut profiles).expect("save");
+    assert!(!store.path().exists());
+    assert_eq!(profile_text(&profiles), before);
+}
+
+#[test]
+fn a_saved_policy_is_read_back_and_going_back_removes_marker_then_file() {
+    let (_dir, mut profiles) = setup();
+    let before = profile_text(&profiles);
+    let mut store = SshPolicyStore::open(&profiles);
+    let mut policy = strict();
+    policy.set_own(&id("g"), Some(OLD));
+    policy.set_variables(&id("g"), vec!["A=1".to_owned()]);
+    policy.set_confirm_agent_signing(true);
+    let path = store.path().to_owned();
+    let marker = profiles.path().to_owned();
+    store
+        .save_between(policy.clone(), &mut profiles, || {
+            assert!(path.exists(), "the policy is written first");
+            assert!(!fs::read_to_string(&marker)?.contains("ssh_policy_file"));
+            Ok(())
+        })
+        .expect("save");
+    assert!(marked_on_disk(&profiles));
+    let (mut profiles, mut store) = reopen(&profiles);
+    assert_eq!(store.state(), PolicyState::Loaded(&policy));
+    assert_eq!(store.resolve(&id("g")), Ok(CryptoPolicy::Legacy));
+    assert_eq!(store.resolve(&id("x")), Ok(CryptoPolicy::StrictModern));
+    store
+        .save_between(SshPolicy::default(), &mut profiles, || {
+            assert!(path.exists(), "the marker is removed first");
+            assert!(!fs::read_to_string(&marker)?.contains("ssh_policy_file"));
+            Ok(())
+        })
+        .expect("back");
+    assert!(!path.exists());
+    assert_eq!(profile_text(&profiles), before);
+}
+
+#[test]
+fn a_marker_without_file_refuses_until_a_reset() {
+    let (_dir, mut profiles) = setup();
+    mark(&mut profiles, true).expect("mark");
+    let mut store = SshPolicyStore::open(&profiles);
+    assert_eq!(store.state(), PolicyState::Unusable(Unusable::Missing));
+    assert_eq!(
+        store.resolve(&id("g")),
+        Err(Refusal::File(Unusable::Missing))
+    );
+    assert!(matches!(
+        store.save(strict(), &mut profiles),
+        Err(SshPolicyError::Unusable(Unusable::Missing))
+    ));
+    store.reset(&mut profiles).expect("reset");
+    assert_eq!(store.state(), PolicyState::Default);
+    assert!(!marked_on_disk(&profiles));
+}
+
+#[test]
+fn a_file_without_marker_is_honoured_and_the_next_save_marks() {
+    let (_dir, mut profiles, mut store) =
+        with_file("version = 1\nglobal = \"strict-modern\"\n", false);
+    assert_eq!(store.resolve(&id("g")), Ok(CryptoPolicy::StrictModern));
+    let policy = store.policy().expect("usable").clone();
+    store.save(policy, &mut profiles).expect("save");
+    assert!(marked_on_disk(&profiles));
+}
+
+#[test]
+fn a_file_that_cannot_be_used_refuses_and_is_left_as_it_is() {
+    let cases = [
+        ("", Unusable::Damaged),
+        ("version = ", Unusable::Damaged),
+        ("global = \"legacy\"\n", Unusable::Damaged),
+        ("version = 0\n", Unusable::Damaged),
+        ("version = 1\nother = true\n", Unusable::Damaged),
+        ("version = 1\npolicy = 3\n", Unusable::Damaged),
+        ("version = 1\n[variables]\ng = \"A=1\"\n", Unusable::Damaged),
+        ("version = 2\nother = true\n", Unusable::NewerVersion(2)),
+    ];
+    for (text, reason) in cases {
+        for marker in [true, false] {
+            let (_dir, mut profiles, mut store) = with_file(text, marker);
+            assert_eq!(store.state(), PolicyState::Unusable(reason), "{text:?}");
+            assert_eq!(store.resolve(&id("g")), Err(Refusal::File(reason)));
+            assert!(store.save(strict(), &mut profiles).is_err());
+            assert!(store.save(SshPolicy::default(), &mut profiles).is_err());
+            assert_eq!(fs::read_to_string(store.path()).expect("kept"), text);
+        }
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_read_refuses_and_cannot_be_reset() {
+    let (dir, mut profiles) = setup();
+    fs::create_dir(dir.path().join(SSH_POLICY_FILE_NAME)).expect("a folder in its place");
+    let mut store = SshPolicyStore::open(&profiles);
+    assert!(matches!(
+        store.state(),
+        PolicyState::Unusable(Unusable::Unreadable(_))
+    ));
+    assert!(store.reset(&mut profiles).is_err());
+    assert!(store.path().exists());
+}
+
+#[test]
+fn an_unreadable_value_refuses_its_owner_only_and_is_written_back() {
+    let (_dir, mut profiles, mut store) = with_file(
+        "version = 1\n[policy]\ng = \"future\"\nh = 7\ni = \"legacy\"\n",
+        true,
+    );
+    assert_eq!(store.resolve(&id("g")), Err(Refusal::Own));
+    assert_eq!(store.resolve(&id("h")), Err(Refusal::Own));
+    assert_eq!(store.resolve(&id("i")), Ok(CryptoPolicy::Legacy));
+    assert_eq!(store.resolve(&id("x")), Ok(CryptoPolicy::Standard));
+    let policy = store.policy().expect("usable").clone();
+    store.save(policy.clone(), &mut profiles).expect("save");
+    assert_eq!(reopen(&profiles).1.state(), PolicyState::Loaded(&policy));
+}
+
+#[test]
+fn an_unreadable_global_value_refuses_every_owner_without_its_own() {
+    for global in ["\"future\"", "4", "{ level = 1 }"] {
+        let text = format!("version = 1\nglobal = {global}\n[policy]\ng = \"legacy\"\n");
+        let (_dir, mut profiles, mut store) = with_file(&text, true);
+        assert_eq!(store.resolve(&id("g")), Ok(CryptoPolicy::Legacy));
+        assert_eq!(store.resolve(&id("x")), Err(Refusal::Global));
+        let policy = store.policy().expect("usable").clone();
+        store.save(policy.clone(), &mut profiles).expect("save");
+        assert_eq!(reopen(&profiles).1.state(), PolicyState::Loaded(&policy));
+    }
+}
+
+#[test]
+fn a_confirmation_that_is_not_a_boolean_is_on_and_reported() {
+    let (_dir, _profiles, store) = with_file("version = 1\nconfirm_agent_signing = \"no\"\n", true);
+    let policy = store.policy().expect("usable");
+    assert!(policy.confirm_agent_signing());
+    assert!(policy.confirm_agent_signing_unreadable());
+}
+
+#[test]
+fn a_crash_after_the_policy_leaves_it_in_force_without_marker() {
+    let (_dir, mut profiles) = setup();
+    let mut store = SshPolicyStore::open(&profiles);
+    assert!(store.save_between(strict(), &mut profiles, crash).is_err());
+    assert!(!marked_on_disk(&profiles));
+    let (_, store) = reopen(&profiles);
+    assert_eq!(store.resolve(&id("g")), Ok(CryptoPolicy::StrictModern));
+}
+
+#[test]
+fn a_crash_after_the_marker_is_removed_keeps_the_policy() {
+    let (_dir, mut profiles) = setup();
+    let mut store = SshPolicyStore::open(&profiles);
+    store.save(strict(), &mut profiles).expect("save");
+    assert!(
+        store
+            .save_between(SshPolicy::default(), &mut profiles, crash)
+            .is_err()
+    );
+    assert!(!marked_on_disk(&profiles));
+    let (_, store) = reopen(&profiles);
+    assert_eq!(store.resolve(&id("g")), Ok(CryptoPolicy::StrictModern));
+}
+
+#[test]
+fn a_reset_copies_first_and_a_crash_in_it_still_refuses() {
+    let (dir, mut profiles, mut store) = with_file("version = 9\n", true);
+    let earlier = dir.path().join("ssh-policy.unreadable.toml");
+    fs::write(&earlier, "earlier").expect("an earlier copy");
+    let copy = dir.path().join("ssh-policy.unreadable-2.toml");
+    assert!(store.reset_between(&mut profiles, crash).is_err());
+    assert_eq!(fs::read_to_string(&earlier).expect("kept"), "earlier");
+    assert_eq!(fs::read_to_string(&copy).expect("copy"), "version = 9\n");
+    assert!(!marked_on_disk(&profiles));
+    let (mut profiles, mut store) = reopen(&profiles);
+    assert_eq!(
+        store.state(),
+        PolicyState::Unusable(Unusable::NewerVersion(9))
+    );
+    store.reset(&mut profiles).expect("reset");
+    assert_eq!(store.state(), PolicyState::Default);
+    assert!(!store.path().exists());
+    assert!(!store.path().with_extension("toml.bak").exists());
+}
+
+#[test]
+fn a_reset_that_cannot_copy_changes_nothing() {
+    let (dir, mut profiles, mut store) = with_file("version = 9\n", true);
+    for number in 1..=crate::set_aside::COPIES_MAX {
+        let suffix = if number == 1 {
+            String::new()
+        } else {
+            format!("-{number}")
+        };
+        let taken = format!("ssh-policy.unreadable{suffix}.toml");
+        fs::write(dir.path().join(taken), "taken").expect("taken");
+    }
+    assert!(store.reset(&mut profiles).is_err());
+    assert!(store.path().exists());
+    assert!(marked_on_disk(&profiles));
+}
+
+#[test]
+fn a_read_only_file_is_neither_written_nor_removed() {
+    let text = "version = 1\nglobal = \"legacy\"\n";
+    let (_dir, mut profiles, mut store) = with_file(text, true);
+    let original = fs::metadata(store.path()).expect("metadata").permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(store.path(), read_only).expect("read only");
+    for policy in [strict(), SshPolicy::default()] {
+        assert!(matches!(
+            store.save(policy, &mut profiles),
+            Err(SshPolicyError::ReadOnly)
+        ));
+    }
+    assert!(matches!(
+        store.reset(&mut profiles),
+        Err(SshPolicyError::ReadOnly)
+    ));
+    assert!(marked_on_disk(&profiles));
+    assert_eq!(fs::read_to_string(store.path()).expect("kept"), text);
+    fs::set_permissions(store.path(), original).expect("writable again");
+}
+
+#[test]
+fn a_file_changed_or_created_outside_is_left_as_it_is() {
+    let (_dir, mut profiles) = setup();
+    let mut store = SshPolicyStore::open(&profiles);
+    let outside = "version = 1\nglobal = \"legacy\"\n";
+    fs::write(store.path(), outside).expect("created outside");
+    for policy in [strict(), SshPolicy::default()] {
+        assert!(matches!(
+            store.save(policy, &mut profiles),
+            Err(SshPolicyError::ChangedOutside)
+        ));
+    }
+    assert_eq!(fs::read_to_string(store.path()).expect("kept"), outside);
+}
+
+/// A policy holding something for the gateway `g`, saved.
+fn saved_for_gateway(profiles: &mut ProfileStore) -> (SshPolicyStore, SshPolicy) {
+    let mut store = SshPolicyStore::open(profiles);
+    let mut policy = strict();
+    policy.set_own(&id("g"), Some(OLD));
+    policy.set_variables(&id("g"), vec!["A=1".to_owned()]);
+    store.save(policy.clone(), profiles).expect("save");
+    (store, policy)
+}
+
+fn delete_gateway(profiles: &mut ProfileStore, store: &mut SshPolicyStore) -> RemovedPolicy {
+    profiles
+        .apply(|profiles| profiles.remove_gateway(&id("g")))
+        .expect("the profiles first");
+    let mut policy = store.policy().expect("usable").clone();
+    let removed = policy.remove(&id("g"));
+    store.save(policy, profiles).expect("then the policy");
+    removed
+}
+
+#[test]
+fn a_deletion_removes_its_entries_and_its_undo_gives_them_back() {
+    let (_dir, mut profiles) = setup();
+    let (mut store, before) = saved_for_gateway(&mut profiles);
+    let removed = delete_gateway(&mut profiles, &mut store);
+    let mut policy = reopen(&profiles).1.policy().expect("usable").clone();
+    assert_eq!(policy, strict());
+    policy.restore(&id("g"), removed);
+    assert_eq!(policy, before);
+}
+
+#[test]
+fn a_recovered_store_prunes_nothing_and_still_deletes() {
+    let (_dir, mut profiles) = setup();
+    let (_, before) = saved_for_gateway(&mut profiles);
+    // A second save, so the copy holds the marker and the gateway.
+    profiles.apply(|_| ()).expect("save");
+    fs::write(profiles.path(), "\0\0").expect("damaged");
+    let (mut profiles, mut store) = reopen(&profiles);
+    assert!(profiles.recovered_from_backup());
+    assert_eq!(store.state(), PolicyState::Loaded(&before));
+    delete_gateway(&mut profiles, &mut store);
+    assert_eq!(reopen(&profiles).1.state(), PolicyState::Loaded(&strict()));
+}
+
+#[test]
+fn a_new_identifier_keeps_only_what_is_strict_or_unreadable() {
+    let unreadable = PolicyChoice::Unreadable(Value::Integer(1));
+    for (choice, kept) in [
+        (STRICT, true),
+        (unreadable, true),
+        (OLD, false),
+        (PolicyChoice::Known(CryptoPolicy::Standard), false),
+    ] {
+        let mut policy = SshPolicy::default();
+        policy.set_own(&id("g"), Some(choice.clone()));
+        policy.set_variables(&id("g"), vec!["A=1".to_owned()]);
+        policy.admit_new(&id("g"));
+        assert_eq!(policy.own(&id("g")), kept.then_some(&choice));
+        assert!(policy.variables(&id("g")).is_empty());
+    }
+}
+
+#[test]
+fn debug_holds_counts_only() {
+    let (_dir, mut profiles) = setup();
+    let mut store = SshPolicyStore::open(&profiles);
+    let mut policy = SshPolicy::default();
+    policy.set_global(Some(PolicyChoice::Unreadable(Value::from("secret-global"))));
+    policy.set_own(&id("secret-owner"), Some(STRICT));
+    policy.set_variables(&id("secret-owner"), vec!["SECRET_NAME=secret".to_owned()]);
+    store.save(policy, &mut profiles).expect("save");
+    let removed = store
+        .policy()
+        .expect("usable")
+        .clone()
+        .remove(&id("secret-owner"));
+    let shown = format!("{store:?} {removed:?} {:?}", store.state()).to_lowercase();
+    assert!(!shown.contains("secret"), "{shown}");
+}

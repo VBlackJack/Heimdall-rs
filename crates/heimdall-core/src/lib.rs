@@ -59,6 +59,7 @@ pub mod settings;
 pub mod shared_passwords;
 pub mod shared_sessions;
 pub mod split_layouts;
+pub mod ssh_policy;
 pub mod store;
 pub mod terminal_highlight;
 pub mod tool_packs;
