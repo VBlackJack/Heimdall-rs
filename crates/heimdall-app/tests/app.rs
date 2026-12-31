@@ -1808,3 +1808,40 @@ fn the_default_scrollback_is_the_emulators_own() {
         heimdall_term::DEFAULT_SCROLLBACK_LINES
     );
 }
+
+// ---- OSC 52 -----------------------------------------------------------------------------
+
+/// The text the programs' output asked to put on the clipboard.
+fn remote_copies(effects: &[Effect]) -> Vec<&str> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::WriteRemoteClipboard(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_program_writes_the_clipboard_only_once_allowed_and_never_reads_it() {
+    const STORE: &[u8] = b"\x1b]52;c;aGVsbG8=\x07";
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut app = App::new(config(dir.path()));
+    let (tab, attempt, sink) = connected(&mut app, "a");
+    assert!(remote_copies(&output(&mut app, tab, attempt, STORE)).is_empty());
+    let allow = |app: &mut App, on| {
+        app.update(Message::Settings(
+            heimdall_app::SettingsMessage::TerminalOsc52Write(on),
+        ));
+    };
+    // The tab already open is reached, on and then off.
+    allow(&mut app, true);
+    assert_eq!(
+        remote_copies(&output(&mut app, tab, attempt, STORE)),
+        ["hello"]
+    );
+    output(&mut app, tab, attempt, b"\x1b]52;c;?\x07");
+    assert!(sink.written().is_empty(), "no read is answered");
+    allow(&mut app, false);
+    assert!(remote_copies(&output(&mut app, tab, attempt, STORE)).is_empty());
+}

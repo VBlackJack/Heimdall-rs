@@ -1599,6 +1599,10 @@ pub enum Effect {
     Cast(CastEffect),
     /// Put text on the clipboard.
     WriteClipboard(String),
+    /// Put on the clipboard the text a terminal's program asked for (OSC 52). Unlike
+    /// [`Effect::WriteClipboard`] it is no copy of the user's: it replaces none still waiting
+    /// and nothing is said of it.
+    WriteRemoteClipboard(String),
     /// Put a secret on the clipboard, kept out of the clipboard history, the cloud clipboard
     /// and the monitors where the system allows it: a share's access token. The shell
     /// answers with [`Message::SensitiveCopied`] once the write is over; `copied` is what is
@@ -2226,6 +2230,7 @@ impl fmt::Debug for Effect {
             }
             Self::Cast(effect) => write!(f, "{effect:?}"),
             Self::WriteClipboard(_) => f.write_str("WriteClipboard(..)"),
+            Self::WriteRemoteClipboard(_) => f.write_str("WriteRemoteClipboard(..)"),
             Self::WriteSensitiveClipboard { .. } => f.write_str("WriteSensitiveClipboard(..)"),
             Self::Redact { run, text, .. } => write!(f, "Redact({run}, {} bytes)", text.len()),
             Self::WriteFileList(paths) => write!(f, "WriteFileList({})", paths.len()),
@@ -5229,6 +5234,7 @@ impl App {
     #[expect(clippy::too_many_lines, reason = "one arm per connection event")]
     fn apply_session_event(&mut self, tab_id: TabId, event: ConnectionEvent) -> Vec<Effect> {
         let active = self.in_sight(tab_id);
+        let locked = self.is_locked();
         let remember = matches!(&event, ConnectionEvent::Question { kind, .. }
             if self.offers_remember(tab_id, kind))
         .then_some(false);
@@ -5355,7 +5361,7 @@ impl App {
                 }
                 let mut output = tab.terminal.feed(&bytes);
                 let directory = output.working_directory.take();
-                let mut effects = handle_feed(tab, output, active);
+                let mut effects = handle_feed(tab, output, active, locked);
                 if let Some(directory) = directory {
                     effects.extend(self.working_directory_reported(tab_id, directory));
                 }
@@ -5830,6 +5836,7 @@ impl App {
 
     fn sync_deadline(&mut self, tab_id: TabId, generation: u64) -> Vec<Effect> {
         let active = self.in_sight(tab_id);
+        let locked = self.is_locked();
         let Some(tab) = self.tab_mut(tab_id) else {
             return Vec::new();
         };
@@ -5847,7 +5854,7 @@ impl App {
             }
             Some(_) => {
                 let output = tab.terminal.flush_sync();
-                handle_feed(tab, output, active)
+                handle_feed(tab, output, active, locked)
             }
             None => Vec::new(),
         }
@@ -6423,7 +6430,7 @@ fn terminal_size(grid: GridSize, cell: Option<CellPixels>) -> TerminalSize {
     }
 }
 
-fn handle_feed(tab: &mut Tab, output: FeedOutput, active: bool) -> Vec<Effect> {
+fn handle_feed(tab: &mut Tab, output: FeedOutput, active: bool, locked: bool) -> Vec<Effect> {
     let mut effects = Vec::new();
     tab.write(output.replies);
     match output.title {
@@ -6439,8 +6446,9 @@ fn handle_feed(tab: &mut Tab, output: FeedOutput, active: bool) -> Vec<Effect> {
     if output.bell && !active {
         tab.bell = true;
     }
-    if let Some(text) = output.clipboard {
-        effects.push(Effect::WriteClipboard(text));
+    // Behind the lock screen nothing is written: the text is dropped, not kept for later.
+    if let Some(text) = output.clipboard.filter(|_| !locked) {
+        effects.push(Effect::WriteRemoteClipboard(text));
     }
     if let Some(deadline) = tab.terminal.sync_deadline() {
         tab.sync_generation += 1;

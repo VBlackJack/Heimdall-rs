@@ -17,6 +17,11 @@ meant for users is published separately.
   terminal, 10,000 by default as before. It applies to the tabs opened after the change, is
   carried over from the C# `TerminalScrollbackLines`, and is written to the settings file
   only when it differs from the default.
+- **Let terminal programs write to the clipboard (OSC 52)** setting (Terminal settings),
+  off by default: a program such as tmux or vim, on a server included, can copy text to this
+  computer's clipboard, up to 128 KiB. Reading the clipboard is never answered, nothing is
+  written while the workspace is locked, and switching it off reaches the open terminals.
+  Carried over from the C# `TerminalAllowOsc52Clipboard`.
 - **Tunnel auto-reconnect max attempts** setting (SSH auto-reconnect settings): 1 to 20
   attempts for a dropped tunnel, 5 by default as before. It is read when a tunnel drops, is
   carried over from the C# `TunnelAutoReconnectMaxAttempts`, and is written to the settings

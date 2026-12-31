@@ -1792,6 +1792,8 @@ ui-settings-lines-unit = lines
 ui-settings-terminal-scrollback = Scrollback buffer
 ui-settings-terminal-scrollback-hint = Memory is used by each tab as its history fills: for a terminal 200 columns wide, up to about 48 MB at 10,000 lines and 480 MB at 100,000.
 ui-settings-terminal-scrollback-refused = Terminal scrollback must be between { $min } and { $max } lines.
+ui-settings-terminal-osc52-write = Let terminal programs write to the clipboard (OSC 52)
+ui-settings-terminal-osc52-write-hint = A program in a terminal, on a server included, can then replace what you are about to paste. Reading the clipboard stays blocked.
 
 ## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
 ui-settings-terminal-highlights = Highlight log keywords in terminals

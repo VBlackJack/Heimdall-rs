@@ -450,6 +450,7 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
     ("TerminalFontSize", "18"),
     ("TerminalColorScheme", r#""Nord""#),
     ("TerminalScrollbackLines", "20000"),
+    ("TerminalAllowOsc52Clipboard", "true"),
     ("PowerShellExecutionPolicy", r#""RemoteSigned""#),
     ("SshDefaultMode", r#""External""#),
     ("SshAgentPreference", r#""AutoPageantFirst""#),

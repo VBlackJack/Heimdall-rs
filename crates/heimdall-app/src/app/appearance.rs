@@ -36,7 +36,9 @@ use heimdall_core::settings::{
     windows_hello_grace_minutes_accepted, windows_hello_vault_max_days_accepted,
 };
 use heimdall_core::store::ProfileStore;
-use heimdall_term::{DEFAULT_SCROLLBACK_LINES, MinimumContrast, Palette, TerminalConfig};
+use heimdall_term::{
+    ClipboardPolicy, DEFAULT_SCROLLBACK_LINES, MinimumContrast, Palette, TerminalConfig,
+};
 
 use super::{App, AppConfig, Dialog, Effect, SettingsSource, TrustedKeysMessage, UnusableFile};
 
@@ -105,6 +107,8 @@ pub enum SettingsMessage {
     /// Lines of history a terminal opened afterwards keeps; one out of the accepted range is
     /// ignored.
     TerminalScrollbackLines(u32),
+    /// Whether a terminal's program may write to the clipboard (OSC 52), open ones included.
+    TerminalOsc52Write(bool),
     /// Attempts to open a dropped tunnel again, from the next drop; one out of the
     /// accepted range is ignored.
     TunnelReconnectAttempts(u32),
@@ -346,8 +350,28 @@ impl App {
         TerminalConfig {
             scrollback_lines: usize::try_from(self.settings.terminal_scrollback_lines)
                 .unwrap_or(DEFAULT_SCROLLBACK_LINES),
+            clipboard: self.clipboard_policy(),
             palette: self.terminal_palette(),
-            ..TerminalConfig::default()
+        }
+    }
+
+    /// Whether the terminals' programs may write to the clipboard.
+    fn clipboard_policy(&self) -> ClipboardPolicy {
+        if self.settings.terminal_osc52_write {
+            ClipboardPolicy::AllowWrite
+        } else {
+            ClipboardPolicy::Disabled
+        }
+    }
+
+    /// What a settings change does to the terminals already open: their colours, and whether
+    /// their programs may write to the clipboard.
+    pub(super) fn apply_to_open_terminals(&mut self) {
+        let palette = self.terminal_palette();
+        let clipboard = self.clipboard_policy();
+        for tab in &mut self.tabs {
+            tab.terminal.set_palette(palette);
+            tab.terminal.set_clipboard_policy(clipboard);
         }
     }
 
@@ -760,7 +784,8 @@ impl App {
             message @ (SettingsMessage::DisconnectOnLock(_)
             | SettingsMessage::RequireCredentialGuard(_)
             | SettingsMessage::RequireWindowsHello(_)
-            | SettingsMessage::SyncKnownHostsAtStartup(_)) => self.set_security_flag(message),
+            | SettingsMessage::SyncKnownHostsAtStartup(_)
+            | SettingsMessage::TerminalOsc52Write(_)) => self.set_security_flag(message),
             SettingsMessage::CitrixSelfServicePath(path) => {
                 match checked_citrix(path, citrix_cache::self_service_path_valid) {
                     Some(path) => {
@@ -853,10 +878,7 @@ impl App {
             self.dialog = Some(Dialog::save_failed(&error));
             return Vec::new();
         }
-        let palette = self.terminal_palette();
-        for tab in &mut self.tabs {
-            tab.terminal.set_palette(palette);
-        }
+        self.apply_to_open_terminals();
         self.settings_changed(&before)
     }
 
@@ -874,6 +896,7 @@ impl App {
             SettingsMessage::SyncKnownHostsAtStartup(on) => {
                 self.settings.sync_known_hosts_at_startup = *on;
             }
+            SettingsMessage::TerminalOsc52Write(on) => self.settings.terminal_osc52_write = *on,
             _ => {}
         }
     }

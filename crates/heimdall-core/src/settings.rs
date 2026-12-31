@@ -804,6 +804,9 @@ pub struct Settings {
     /// `TerminalScrollbackLines`: within [`TERMINAL_SCROLLBACK_LINES_MIN`] and
     /// [`TERMINAL_SCROLLBACK_LINES_MAX`].
     pub terminal_scrollback_lines: u32,
+    /// A terminal's program, on a server included, may write to this computer's clipboard
+    /// (OSC 52), as the C# `TerminalAllowOsc52Clipboard`: off unless chosen. It never reads.
+    pub terminal_osc52_write: bool,
     /// Attempts made to open a dropped tunnel again, as the C#
     /// `TunnelAutoReconnectMaxAttempts`: within [`TUNNEL_RECONNECT_ATTEMPTS_MIN`] and
     /// [`TUNNEL_RECONNECT_ATTEMPTS_MAX`].
@@ -1657,6 +1660,7 @@ impl Default for Settings {
             terminal_highlights: false,
             terminal_highlight_rules: default_highlight_rules(),
             terminal_scrollback_lines: TERMINAL_SCROLLBACK_LINES_DEFAULT,
+            terminal_osc52_write: false,
             tunnel_reconnect_attempts: TUNNEL_RECONNECT_ATTEMPTS_DEFAULT,
             collapse_tunnels_panel: true,
             prevent_sleep: true,
@@ -2421,6 +2425,9 @@ struct TerminalSection {
     /// Absent is the C# default; the saved file leaves it out at that default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scrollback_lines: Option<u32>,
+    /// Absent is off; the saved file leaves it out when off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    osc52_write: Option<bool>,
     /// Absent, from a file written before it, is the built-in rules; present and empty, none.
     /// Last: a list of tables is written after the plain values.
     #[serde(default)]
@@ -2443,6 +2450,7 @@ impl TerminalSection {
             minimum_contrast: Some(settings.terminal_minimum_contrast.name().to_owned()),
             highlights: Some(settings.terminal_highlights),
             scrollback_lines: Some(settings.terminal_scrollback_lines),
+            osc52_write: Some(settings.terminal_osc52_write),
             highlight_rules: Some(settings.terminal_highlight_rules.clone()),
         }
     }
@@ -2812,6 +2820,7 @@ impl Settings {
                 terminal_scrollback_lines_accepted,
                 TERMINAL_SCROLLBACK_LINES_DEFAULT,
             ),
+            terminal_osc52_write: file.terminal.osc52_write.unwrap_or_default(),
             tunnel_reconnect_attempts: within(
                 file.ssh.tunnel_reconnect_attempts,
                 tunnel_reconnect_attempts_accepted,
@@ -3018,6 +3027,9 @@ impl Settings {
         let mut file = self.file();
         if self.terminal_scrollback_lines == TERMINAL_SCROLLBACK_LINES_DEFAULT {
             file.terminal.scrollback_lines = None;
+        }
+        if !self.terminal_osc52_write {
+            file.terminal.osc52_write = None;
         }
         if self.tunnel_reconnect_attempts == TUNNEL_RECONNECT_ATTEMPTS_DEFAULT {
             file.ssh.tunnel_reconnect_attempts = None;

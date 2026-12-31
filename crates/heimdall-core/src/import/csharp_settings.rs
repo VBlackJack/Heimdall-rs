@@ -881,6 +881,11 @@ fn preferences_table() -> Vec<Preference> {
             terminal_scrollback_lines
         ),
         preference!(
+            "TerminalAllowOsc52Clipboard",
+            |value, settings| flag(value, false, &mut settings.terminal_osc52_write),
+            terminal_osc52_write
+        ),
+        preference!(
             "TunnelAutoReconnectMaxAttempts",
             |value, settings| number(
                 value,

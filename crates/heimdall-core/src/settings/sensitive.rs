@@ -107,6 +107,8 @@ pub(super) const CLASSIFIED: &[(&str, Review)] = &[
     ("terminal.highlights", PLAIN),
     ("terminal.highlight_rules", PLAIN),
     ("terminal.scrollback_lines", PLAIN),
+    // C# `TerminalAllowOsc52Clipboard`: a server writing what is pasted next.
+    ("terminal.osc52_write", OFF_STRICT),
     // Every session's transcript written to disk, what was typed and shown included.
     ("session_log.enabled", OFF_STRICT),
     ("session_log.directory", PLAIN),

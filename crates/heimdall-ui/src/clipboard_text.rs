@@ -103,6 +103,16 @@ impl Board {
         self.latest.fetch_add(1, Ordering::SeqCst) + 1
     }
 
+    /// A write that is no copy of the user's, a terminal program's: it takes no number, so a
+    /// text still waiting stays waiting, and a later copy replaces it. `sequence` is the
+    /// clipboard's sequence number now.
+    pub(crate) fn unnumbered(&self, sequence: Option<NonZeroU32>) -> Asked {
+        Asked {
+            number: self.latest.load(Ordering::SeqCst),
+            sequence,
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Option<NonZeroU32>> {
         // What it guards is written whole: a writer that panicked left nothing half done.
         self.ours.lock().unwrap_or_else(PoisonError::into_inner)
@@ -187,38 +197,64 @@ impl Board {
     }
 }
 
+/// Writes the text `asked` for on the system's clipboard, asked again while another program
+/// holds it. The text is never logged.
+#[cfg(windows)]
+fn write_asked(asked: Asked, text: &str) -> Option<bool> {
+    use clipboard_win::{Clipboard, raw};
+
+    BOARD.write_text(
+        asked,
+        CLIPBOARD_ATTEMPTS,
+        raw::seq_num,
+        || Clipboard::new().ok(),
+        |_held| {
+            raw::set_string(text)
+                .inspect_err(|error| log::warn!("the text was not copied: {error}"))
+        },
+        || std::thread::sleep(CLIPBOARD_RETRY),
+    )
+}
+
+/// `text` a terminal's program asked to put on the clipboard (OSC 52). Nothing is said of it
+/// on screen; on Windows a write that failed is logged.
+pub fn write_remote(text: String) -> Task<Message> {
+    #[cfg(windows)]
+    {
+        let asked = BOARD.unnumbered(clipboard_win::raw::seq_num());
+        Task::future(async move {
+            match tokio::task::spawn_blocking(move || write_asked(asked, &text)).await {
+                Ok(Some(false)) => log::warn!("a terminal's text was not copied"),
+                Ok(_) => {}
+                Err(error) => log::warn!("a terminal's text was not copied: {error}"),
+            }
+        })
+        .discard()
+    }
+    #[cfg(not(windows))]
+    {
+        iced::clipboard::write(text)
+    }
+}
+
 /// `text` written to the clipboard. On Windows `done` is told whether it was written, unless
 /// a later copy of ours replaced it; elsewhere nothing is told. The text is never
 /// logged.
 pub fn write(text: String, done: impl Fn(bool) -> Message + Send + 'static) -> Task<Message> {
     #[cfg(windows)]
     {
-        use clipboard_win::{Clipboard, raw};
-
         // Both taken now, in the order asked; written only once the task runs.
         let asked = Asked {
             number: BOARD.ticket(),
-            sequence: raw::seq_num(),
+            sequence: clipboard_win::raw::seq_num(),
         };
         Task::future(async move {
-            tokio::task::spawn_blocking(move || {
-                BOARD.write_text(
-                    asked,
-                    CLIPBOARD_ATTEMPTS,
-                    raw::seq_num,
-                    || Clipboard::new().ok(),
-                    |_held| {
-                        raw::set_string(&text)
-                            .inspect_err(|error| log::warn!("the text was not copied: {error}"))
-                    },
-                    || std::thread::sleep(CLIPBOARD_RETRY),
-                )
-            })
-            .await
-            .unwrap_or_else(|error| {
-                log::warn!("the text was not copied: {error}");
-                Some(false)
-            })
+            tokio::task::spawn_blocking(move || write_asked(asked, &text))
+                .await
+                .unwrap_or_else(|error| {
+                    log::warn!("the text was not copied: {error}");
+                    Some(false)
+                })
         })
         .then(move |written| written.map_or_else(Task::none, |written| Task::done(done(written))))
     }
@@ -275,6 +311,24 @@ mod tests {
         assert_eq!(write(2, Ok(())), Some(true));
         assert_eq!(write(0, Err(())), Some(false));
         assert_eq!(write(3, Ok(())), Some(false), "held all along");
+    }
+
+    #[test]
+    fn a_terminals_write_replaces_no_waiting_copy_and_yields_to_a_later_one() {
+        let board = Board::new();
+        let copy = board.ticket();
+        let remote = board.unnumbered(numbered(1));
+        assert_eq!(text_at(&board, copy, 1), Some(true), "still waiting");
+        board.ticket();
+        let written = board.write_text(
+            remote,
+            1,
+            || numbered(1),
+            held_for(0),
+            |()| Ok::<(), ()>(()),
+            || {},
+        );
+        assert_eq!(written, None);
     }
 
     #[test]

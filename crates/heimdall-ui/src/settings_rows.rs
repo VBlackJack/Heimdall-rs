@@ -481,6 +481,8 @@ pub enum SettingRow {
     CtrlKTerminal,
     /// The execution policy a local `PowerShell` is started with.
     PowerShellPolicy,
+    /// A terminal's program may write to the clipboard.
+    TerminalOsc52Write,
     /// Every session keeps a transcript.
     SessionLogging,
     /// Where the transcripts go.
@@ -591,7 +593,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 92] = [
+    pub const ALL: [Self; 93] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -629,6 +631,7 @@ impl SettingRow {
         Self::CtrlVPaste,
         Self::CtrlKTerminal,
         Self::PowerShellPolicy,
+        Self::TerminalOsc52Write,
         Self::SessionLogging,
         Self::SessionLogDirectory,
         Self::TranscriptRetention,
@@ -725,7 +728,8 @@ impl SettingRow {
             | Self::TerminalScrollback
             | Self::CtrlVPaste
             | Self::CtrlKTerminal
-            | Self::PowerShellPolicy => SettingsCard::Terminal,
+            | Self::PowerShellPolicy
+            | Self::TerminalOsc52Write => SettingsCard::Terminal,
             Self::SessionLogging | Self::SessionLogDirectory | Self::TranscriptRetention => {
                 SettingsCard::SessionLogging
             }
@@ -1012,6 +1016,7 @@ impl SettingRow {
             Self::Reachability => settings.reachability.enabled,
             Self::SessionLogging => settings.session_logging,
             Self::TerminalHighlights => settings.terminal_highlights,
+            Self::TerminalOsc52Write => settings.terminal_osc52_write,
             Self::SshAutoReconnect => settings.ssh_auto_reconnect,
             Self::DisconnectOnLock => settings.disconnect_on_lock,
             Self::SftpBrowser => sftp.enabled,
@@ -1081,6 +1086,7 @@ impl SettingRow {
             Self::Reachability => SettingsMessage::Reachability(on),
             Self::SessionLogging => SettingsMessage::SessionLogging(on),
             Self::TerminalHighlights => SettingsMessage::TerminalHighlights(on),
+            Self::TerminalOsc52Write => SettingsMessage::TerminalOsc52Write(on),
             Self::SshAutoReconnect => SettingsMessage::SshAutoReconnect(on),
             Self::DisconnectOnLock => SettingsMessage::DisconnectOnLock(on),
             Self::X11AutoStart => SettingsMessage::X11AutoStart(on),

@@ -5586,6 +5586,7 @@ impl Shell {
             Effect::WriteClipboard(content) => crate::clipboard_text::write(content, |written| {
                 Message::App(AppMessage::ClipboardWritten(written))
             }),
+            Effect::WriteRemoteClipboard(content) => crate::clipboard_text::write_remote(content),
             Effect::WriteSensitiveClipboard { content, copied } => {
                 crate::tools::sensitive_clipboard_write(content, move |written| {
                     Message::App(AppMessage::SensitiveCopied {

@@ -1660,6 +1660,8 @@ ui-settings-lines-unit = lignes
 ui-settings-terminal-scrollback = Historique de défilement
 ui-settings-terminal-scrollback-hint = Chaque onglet consomme de la mémoire à mesure que son historique se remplit : pour un terminal large de 200 colonnes, jusqu'à environ 48 Mo à 10 000 lignes et 480 Mo à 100 000.
 ui-settings-terminal-scrollback-refused = L'historique du terminal doit être compris entre { $min } et { $max } lignes.
+ui-settings-terminal-osc52-write = Autoriser les programmes du terminal à écrire dans le presse-papiers (OSC 52)
+ui-settings-terminal-osc52-write-hint = Un programme d'un terminal, y compris sur un serveur, peut alors remplacer ce que vous allez coller. La lecture du presse-papiers reste bloquée.
 
 ## Règles de surlignage du terminal dans la page Paramètres, comme les "Règles de surlignage" de la carte Terminal du C#.
 ui-settings-terminal-highlights = Surligner les mots-clés des journaux dans les terminaux
