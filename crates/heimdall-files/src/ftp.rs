@@ -712,8 +712,8 @@ impl FtpClient {
     ///
     /// # Errors
     ///
-    /// [`RemoteError`]; [`RemoteError::Cancelled`] when `cancel` fired. The temporary file
-    /// is removed whatever stopped the upload.
+    /// [`RemoteError`]; [`RemoteError::Cancelled`] when `cancel` fired. The temporary file,
+    /// once sent, is removed whatever stopped the upload.
     pub async fn upload(
         &self,
         local: &Path,
@@ -837,7 +837,7 @@ impl FtpClient {
     ///
     /// [`RemoteError::Changed`] with the file left as it is,
     /// [`RemoteError::DestinationNotAFile`], [`RemoteError::Cancelled`], or the server's. The
-    /// temporary file is removed whatever stopped the replace.
+    /// temporary file, once sent, is removed whatever stopped the replace.
     pub async fn replace_if(
         &self,
         path: &RemotePath,
@@ -847,9 +847,12 @@ impl FtpClient {
     ) -> Result<Fingerprint, RemoteError> {
         let mut control = self.control.lock().await;
         let temporary = beside(path, UPLOAD_PREFIX.as_bytes());
+        // Until then, a file of that name is not this write's.
+        let mut sending = false;
         let replaced = async {
             self.unchanged_locked(&mut control, path, expected).await?;
             let mut source = data;
+            sending = true;
             let mut stream = control
                 .put_with_stream(text(&temporary))
                 .await
@@ -864,8 +867,10 @@ impl FtpClient {
         }
         .await;
         if let Err(error) = replaced {
-            self.remove_temporary_locked(&mut control, &temporary, cancel.is_cancelled())
-                .await;
+            if sending {
+                self.remove_temporary_locked(&mut control, &temporary, cancel.is_cancelled())
+                    .await;
+            }
             return Err(error);
         }
         self.fingerprint_locked(&mut control, path)
@@ -876,7 +881,8 @@ impl FtpClient {
     /// Removes `temporary`, the upload file of a write that did not land, best effort: a
     /// file that stays there is said in the log, as the C#
     /// `FtpBrowser.RollbackUploadTempFileAsync` warns (FtpBrowser.cs:1039). One that is not
-    /// there, the data never sent, is no failure, as the C# looks before it deletes. After a
+    /// there is no failure, as the C# looks before it deletes. Called only once the data was
+    /// being sent: before that, a file of this name is another session's. After a
     /// `cancelled` write it is tried again, unless the connection is gone: a file not there
     /// yet may still arrive. The log says that a file was left, never its path nor the
     /// server's reply: a path names a folder of the server, and the reply may repeat it.
@@ -1125,7 +1131,10 @@ async fn upload_locked(
     let mut source = tokio::fs::File::open(local)
         .await
         .map_err(|e| local_error(&e))?;
+    // Until then, a file of that name is not this write's.
+    let mut sending = false;
     let sent = async {
+        sending = true;
         let mut data = control
             .put_with_stream(text(&temporary))
             .await
@@ -1152,7 +1161,7 @@ async fn upload_locked(
         Ok(total)
     }
     .await;
-    if sent.is_err() {
+    if sent.is_err() && sending {
         client
             .remove_temporary_locked(control, &temporary, cancel.is_cancelled())
             .await;

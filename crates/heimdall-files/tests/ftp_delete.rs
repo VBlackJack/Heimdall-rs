@@ -515,9 +515,37 @@ async fn a_cancelled_upload_whose_file_stays_says_so_once() {
 async fn an_upload_refused_without_a_cancel_tries_once() {
     capture_log();
     let mut scripted = refusing(usize::MAX, true);
-    scripted.nodes.insert("/tree/file".to_owned(), Node::File);
+    // Another client takes the name while the data is sent.
+    scripted.arriving = Some(("STOR", "/tree/file"));
     let (client, server) = connect(scripted).await;
-    // The replace is refused: the file on the server is not the one expected.
+    let local = tempfile::tempdir().expect("local");
+    let source = local.path().join("file");
+    std::fs::write(&source, b"new").expect("source");
+    let outcome = client
+        .upload(
+            &source,
+            &RemotePath::from("/tree/file"),
+            false,
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await;
+    assert!(
+        matches!(outcome, Err(RemoteError::Refused { .. })),
+        "{outcome:?}"
+    );
+    assert_eq!(deletes(&server), 1);
+}
+
+#[tokio::test]
+async fn a_replace_refused_before_the_data_is_sent_deletes_nothing() {
+    // The upload file of that name is another session's.
+    let scripted = Server::with(&[
+        ("/tree", Node::Folder),
+        ("/tree/file", Node::File),
+        (UPLOAD_FILE, Node::File),
+    ]);
+    let (client, server) = connect(scripted).await;
     let outcome = client
         .replace_if(
             &RemotePath::from("/tree/file"),
@@ -532,7 +560,8 @@ async fn an_upload_refused_without_a_cancel_tries_once() {
         )
         .await;
     assert_eq!(outcome, Err(RemoteError::Changed));
-    assert_eq!(deletes(&server), 1);
+    assert_eq!(deletes(&server), 0);
+    assert_eq!(left(&server), ["/tree", UPLOAD_FILE, "/tree/file"]);
 }
 
 #[tokio::test]
