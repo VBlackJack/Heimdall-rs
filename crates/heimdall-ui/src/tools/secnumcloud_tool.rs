@@ -68,6 +68,7 @@ use iced::{Alignment, Background, Border, Element, Length, Task, Theme};
 use tokio::io::AsyncReadExt;
 use tokio::time::timeout;
 
+use super::LocalizedText;
 use super::file_export::FileExport;
 use super::tls_probe::{
     probe_handshake_flight, probe_hello, probe_weak_suites, version_probe_suites,
@@ -159,9 +160,9 @@ pub enum SecNumCloudMessage {
     /// Cancel the ongoing audit.
     Cancel,
     /// Progress notification from background task: (scan_id, fraction, description).
-    Progress(u64, f32, String),
+    Progress(u64, f32, LocalizedText),
     /// The audit finished: (scan_id, outcome).
-    Finished(u64, Result<AuditReport, String>),
+    Finished(u64, Result<AuditReport, LocalizedText>),
     /// Save the CSV evidence to a file.
     ExportCsv,
     /// Save the HTML report to a file.
@@ -188,10 +189,10 @@ pub struct SecNumCloudPane {
     check_access: bool,
     check_operations: bool,
     is_auditing: bool,
-    progress: Option<(f32, String)>,
-    error: Option<String>,
+    progress: Option<(f32, LocalizedText)>,
+    error: Option<LocalizedText>,
     /// Said when Stop ended an audit (as the sibling tools' "stopped" line).
-    notice: Option<String>,
+    notice: Option<LocalizedText>,
     last_report: Option<AuditReport>,
     csv_text: String,
     html_text: String,
@@ -259,7 +260,9 @@ impl SecNumCloudPane {
             SecNumCloudMessage::StartAudit => {
                 let trimmed = self.scope.trim();
                 if trimmed.is_empty() {
-                    self.error = Some(fl!("ui-tool-secnumcloud-error-scope"));
+                    self.error = Some(LocalizedText::new(|| {
+                        fl!("ui-tool-secnumcloud-error-scope")
+                    }));
                     return Outcome::None;
                 }
 
@@ -269,12 +272,14 @@ impl SecNumCloudPane {
                 // were a host name.
                 let scope = match parse_scope(&self.scope) {
                     Ok(scope) if scope.targets.is_empty() && scope.subnet.is_none() => {
-                        self.error = Some(fl!("ui-tool-secnumcloud-error-scope"));
+                        self.error = Some(LocalizedText::new(|| {
+                            fl!("ui-tool-secnumcloud-error-scope")
+                        }));
                         return Outcome::None;
                     }
                     Ok(scope) => scope,
                     Err(problem) => {
-                        self.error = Some(problem_message(problem));
+                        self.error = Some(LocalizedText::new(move || problem_message(problem)));
                         return Outcome::None;
                     }
                 };
@@ -332,7 +337,7 @@ impl SecNumCloudPane {
             stop.abort();
         }
         if self.is_auditing {
-            self.notice = Some(fl!("ui-tool-secnumcloud-stopped"));
+            self.notice = Some(LocalizedText::new(|| fl!("ui-tool-secnumcloud-stopped")));
         }
         self.is_auditing = false;
         self.progress = None;
@@ -341,7 +346,7 @@ impl SecNumCloudPane {
 
     /// Audit `scan_id` ended with `res`: its report and its exports kept, or why it failed;
     /// the end of an audit cancelled or replaced is let go.
-    fn finished(&mut self, scan_id: u64, res: Result<AuditReport, String>) {
+    fn finished(&mut self, scan_id: u64, res: Result<AuditReport, LocalizedText>) {
         if self.scan_id_counter != scan_id {
             return;
         }
@@ -476,7 +481,7 @@ impl SecNumCloudPane {
         if let Some(err) = &self.error {
             body_col = body_col.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -487,7 +492,7 @@ impl SecNumCloudPane {
 
         if let Some(notice) = &self.notice {
             body_col = body_col.push(
-                text(notice.as_str())
+                text(notice.text())
                     .size(font_size::BODY)
                     .style(text::secondary),
             );
@@ -498,7 +503,7 @@ impl SecNumCloudPane {
             if let Some((fraction, desc)) = &self.progress {
                 let progress_col = column![
                     row![
-                        text(desc)
+                        text(desc.text())
                             .size(font_size::BODY)
                             .style(text::secondary)
                             .width(Length::Fill),
@@ -831,7 +836,7 @@ fn audit_stream(
             Some(route) => match route.open().await {
                 Ok(gateway) => Some(gateway),
                 Err(error) => {
-                    let said = super::route_bar::failure_text(error);
+                    let said = super::route_bar::localized_failure(error);
                     let _ = out
                         .send(SecNumCloudMessage::Finished(scan_id, Err(said)))
                         .await;
@@ -847,7 +852,9 @@ fn audit_stream(
             let _ = out
                 .send(SecNumCloudMessage::Finished(
                     scan_id,
-                    Err(fl!("ui-tool-secnumcloud-error-scope")),
+                    Err(LocalizedText::new(|| {
+                        fl!("ui-tool-secnumcloud-error-scope")
+                    })),
                 ))
                 .await;
             return;
@@ -858,7 +865,7 @@ fn audit_stream(
             .send(SecNumCloudMessage::Progress(
                 scan_id,
                 0.10,
-                fl!("ui-tool-secnumcloud-phase-discovery"),
+                LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-discovery")),
             ))
             .await;
 
@@ -885,7 +892,7 @@ fn audit_stream(
                 .send(SecNumCloudMessage::Progress(
                     scan_id,
                     0.30,
-                    fl!("ui-tool-secnumcloud-phase-network"),
+                    LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-network")),
                 ))
                 .await;
 
@@ -907,7 +914,7 @@ fn audit_stream(
                 .send(SecNumCloudMessage::Progress(
                     scan_id,
                     0.50,
-                    fl!("ui-tool-secnumcloud-phase-crypto"),
+                    LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-crypto")),
                 ))
                 .await;
 
@@ -931,7 +938,7 @@ fn audit_stream(
                 .send(SecNumCloudMessage::Progress(
                     scan_id,
                     0.70,
-                    fl!("ui-tool-secnumcloud-phase-access"),
+                    LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-access")),
                 ))
                 .await;
 
@@ -952,7 +959,7 @@ fn audit_stream(
                 .send(SecNumCloudMessage::Progress(
                     scan_id,
                     0.90,
-                    fl!("ui-tool-secnumcloud-phase-operations"),
+                    LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-operations")),
                 ))
                 .await;
 
@@ -1000,7 +1007,7 @@ fn audit_stream(
             .send(SecNumCloudMessage::Progress(
                 scan_id,
                 1.0,
-                fl!("ui-tool-secnumcloud-phase-complete"),
+                LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-complete")),
             ))
             .await;
 
@@ -1065,11 +1072,13 @@ async fn discover_subnet<O: Opener>(
                 .send(SecNumCloudMessage::Progress(
                     scan_id,
                     fraction,
-                    fl!(
-                        "ui-tool-secnumcloud-phase-sweep",
-                        done = done,
-                        total = swept
-                    ),
+                    LocalizedText::new(move || {
+                        fl!(
+                            "ui-tool-secnumcloud-phase-sweep",
+                            done = done,
+                            total = swept
+                        )
+                    }),
                 ))
                 .await;
         }
@@ -2796,5 +2805,21 @@ mod tests {
         pane.finished(1, Ok(report));
         let html = pane.export_html().expect("a report");
         assert!(!html.content().contains("0%"));
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = SecNumCloudPane::default();
+        let _ = pane.update(SecNumCloudMessage::StartAudit, tab, None);
+        assert!(deferred(pane.error.as_ref()), "no scope");
+        pane.scope = "https://host/path".to_owned();
+        let _ = pane.update(SecNumCloudMessage::StartAudit, tab, None);
+        assert!(deferred(pane.error.as_ref()), "a refused scope");
+        pane.is_auditing = true;
+        pane.cancel();
+        assert!(deferred(pane.notice.as_ref()), "stopped");
     }
 }

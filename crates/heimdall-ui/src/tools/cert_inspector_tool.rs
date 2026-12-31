@@ -49,6 +49,7 @@ use heimdall_core::tools::net_host::checked_host;
 use heimdall_core::tools::tls_audit::TlsProtocol;
 use heimdall_ssh::tool_route::ToolGateway;
 
+use super::LocalizedText;
 use super::file_export::FileExport;
 use super::network_run::RunSlot;
 use super::{CopySlot, ToolPane};
@@ -110,7 +111,7 @@ pub enum CertInspectorMessage {
     /// Run `.0` probed every port.
     Done(u64),
     /// The gateway run `.0` goes through could not be opened: why, said.
-    RouteFailed(u64, String),
+    RouteFailed(u64, LocalizedText),
     /// Copy plain text details.
     CopyDetails,
     /// Save the CSV export to a file, as the C# `OnExportCsvClick`.
@@ -156,9 +157,9 @@ pub struct CertInspectorPane {
     total: usize,
     /// Ports it probed so far.
     probed: usize,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     /// What the run shown found, said when it is over.
-    notice: Option<String>,
+    notice: Option<LocalizedText>,
     /// The certificates read, by port.
     results: Vec<CertInspectionSummary>,
     /// The ports whose certificate could not be read, and why.
@@ -256,7 +257,7 @@ impl CertInspectorPane {
             CertInspectorMessage::Stop => {
                 if self.run.running() {
                     self.run.stop();
-                    self.notice = Some(self.found_text(true));
+                    self.notice = Some(self.found_notice(true));
                 }
                 Step::None
             }
@@ -340,11 +341,15 @@ impl CertInspectorPane {
         }
         let host = self.host.trim().to_owned();
         if host.is_empty() {
-            self.error = Some(fl!("ui-tool-cert-error-host-required"));
+            self.error = Some(LocalizedText::new(|| {
+                fl!("ui-tool-cert-error-host-required")
+            }));
             return Step::None;
         }
         let Some(host) = checked_host(&host) else {
-            self.error = Some(fl!("ui-tool-cert-error-invalid-host"));
+            self.error = Some(LocalizedText::new(|| {
+                fl!("ui-tool-cert-error-invalid-host")
+            }));
             return Step::None;
         };
         let ports = if self.ports.trim().is_empty() {
@@ -353,15 +358,20 @@ impl CertInspectorPane {
             cert_inspector::parse_ports(&self.ports)
         };
         if ports.is_empty() {
-            self.error = Some(fl!("ui-tool-cert-error-invalid-port"));
+            self.error = Some(LocalizedText::new(|| {
+                fl!("ui-tool-cert-error-invalid-port")
+            }));
             return Step::None;
         }
         if ports.len() > MAX_SCAN_PORTS {
-            self.error = Some(fl!(
-                "ui-tool-cert-error-too-many-ports",
-                count = ports.len(),
-                max = MAX_SCAN_PORTS
-            ));
+            let count = ports.len();
+            self.error = Some(LocalizedText::new(move || {
+                fl!(
+                    "ui-tool-cert-error-too-many-ports",
+                    count = count,
+                    max = MAX_SCAN_PORTS
+                )
+            }));
             return Step::None;
         }
         self.error = None;
@@ -381,24 +391,30 @@ impl CertInspectorPane {
         if self.total == 1
             && let [(port, error)] = self.failures.as_slice()
         {
-            self.error = Some(failure_text(&self.inspected_host, *port, error));
+            let (host, port, error) = (self.inspected_host.clone(), *port, error.clone());
+            self.error = Some(LocalizedText::new(move || {
+                failure_text(&host, port, &error)
+            }));
             return;
         }
-        self.notice = Some(self.found_text(false));
+        self.notice = Some(self.found_notice(false));
     }
 
     /// What the run found: the certificates read on the ports probed, `stopped` or not.
-    fn found_text(&self, stopped: bool) -> String {
-        let found = fl!(
-            "ui-tool-cert-scan-found",
-            certificates = self.results.len(),
-            ports = self.probed
-        );
-        if stopped {
-            fl!("ui-tool-cert-stopped", found = found)
-        } else {
-            found
-        }
+    fn found_notice(&self, stopped: bool) -> LocalizedText {
+        let (certificates, ports) = (self.results.len(), self.probed);
+        LocalizedText::new(move || {
+            let found = fl!(
+                "ui-tool-cert-scan-found",
+                certificates = certificates,
+                ports = ports
+            );
+            if stopped {
+                fl!("ui-tool-cert-stopped", found = found)
+            } else {
+                found
+            }
+        })
     }
 
     /// Renders the Certificate Inspector tool view.
@@ -494,7 +510,7 @@ impl CertInspectorPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -504,7 +520,7 @@ impl CertInspectorPane {
         }
         if let Some(notice) = &self.notice {
             body = body.push(
-                text(notice.as_str())
+                text(notice.text())
                     .size(font_size::BODY)
                     .style(text::secondary),
             );
@@ -1072,7 +1088,7 @@ fn probes(
             Some(route) => match route.open().await {
                 Ok(gateway) => Some(Arc::new(gateway)),
                 Err(error) => {
-                    let said = super::route_bar::failure_text(error);
+                    let said = super::route_bar::localized_failure(error);
                     let _ = out.send(CertInspectorMessage::RouteFailed(run, said)).await;
                     return;
                 }
@@ -1462,5 +1478,25 @@ mod tests {
     fn what_a_server_or_the_system_says_is_cleaned_and_bounded() {
         assert_eq!(detail("refused\r\n\u{1b}[31m"), "refused [31m");
         assert_eq!(detail(&"x".repeat(1000)).chars().count(), MAX_DETAIL_CHARS);
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = CertInspectorPane::default();
+        pane.apply(CertInspectorMessage::Inspect);
+        assert!(deferred(pane.error.as_ref()), "no host");
+        let run = inspecting(&mut pane, "443");
+        pane.apply(CertInspectorMessage::Probed(
+            run,
+            443,
+            Err(ProbeError::Timeout),
+        ));
+        pane.apply(CertInspectorMessage::Done(run));
+        assert!(deferred(pane.error.as_ref()), "a single port's failure");
+        inspecting(&mut pane, "443");
+        pane.apply(CertInspectorMessage::Stop);
+        assert!(deferred(pane.notice.as_ref()), "what a stopped run found");
     }
 }

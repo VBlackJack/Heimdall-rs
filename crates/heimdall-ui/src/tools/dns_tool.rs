@@ -36,6 +36,7 @@ use heimdall_core::tools::dns_lookup::{
     self, DnsLookupError, DnsLookupRequest, DnsLookupResult, DnsRecordType, DnsServerPreset,
 };
 
+use super::LocalizedText;
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -97,7 +98,7 @@ pub struct DnsPane {
     run: u64,
     /// Aborts the lookup under way, also when the pane is dropped.
     stop: Option<Handle>,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     result: Option<DnsLookupResult>,
 }
 
@@ -180,7 +181,9 @@ impl DnsPane {
                     self.finish();
                     match answer {
                         Ok(result) => self.result = Some(result),
-                        Err(error) => self.error = Some(lookup_error(&error)),
+                        Err(error) => {
+                            self.error = Some(LocalizedText::new(move || lookup_error(&error)));
+                        }
                     }
                 }
             }
@@ -213,10 +216,10 @@ impl DnsPane {
                 Some(request)
             }
             Err(key) => {
-                self.error = Some(match key {
+                self.error = Some(LocalizedText::new(move || match key {
                     "ui-tool-dns-error-host-required" => fl!("ui-tool-dns-error-host-required"),
                     _ => fl!("ui-tool-dns-error-host-invalid"),
-                });
+                }));
                 None
             }
         }
@@ -306,7 +309,7 @@ impl DnsPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -418,7 +421,7 @@ mod tests {
         pane.apply(DnsMessage::HostChanged("-type=ANY".into()));
         assert_eq!(pane.start(), None);
         assert_eq!(
-            pane.error.as_deref(),
+            pane.error.as_ref().map(LocalizedText::text).as_deref(),
             Some(fl!("ui-tool-dns-error-host-invalid").as_str())
         );
     }
@@ -431,7 +434,10 @@ mod tests {
             pane.run,
             Err(DnsLookupError::TimedOut),
         ));
-        assert_eq!(pane.error, Some(fl!("ui-tool-dns-error-timeout")));
+        assert_eq!(
+            pane.error.as_ref().map(LocalizedText::text),
+            Some(fl!("ui-tool-dns-error-timeout"))
+        );
         assert!(!pane.running);
     }
 
@@ -446,5 +452,21 @@ mod tests {
                 .to_string()
                 .contains("9.9.9.9")
         );
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = DnsPane::default();
+        assert!(pane.start().is_none());
+        assert!(deferred(pane.error.as_ref()), "no host");
+        pane.host = "example.com".to_owned();
+        assert!(pane.start().is_some());
+        pane.apply(DnsMessage::Finished(
+            pane.run,
+            Err(DnsLookupError::TimedOut),
+        ));
+        assert!(deferred(pane.error.as_ref()), "a failed lookup");
     }
 }

@@ -40,6 +40,10 @@ meant for users is published separately.
   a row (`refuseOptionOrTraversal`), as in the C#. The four SSH key parameters of the shipped
   catalogue, resynchronised with v2026.122302, now ask for it: for them `..` is newly refused,
   while a leading dash was already refused and now gets a clearer message.
+- Most tools: an error, notice or status left on screen follows a language change instead of
+  staying in the previous language, as does the progress line of a running DNS security,
+  TLS or SecNumCloud audit. Banner, TCP ping, WHOIS, notes, SSH key and Base64 still keep the
+  previous language until their next run.
 - Files tabs on one server share their bookmarks: a bookmark added or removed in one tab shows
   in the others, and a tab no longer writes its own list over theirs. When writing the
   bookmarks file fails, nothing changes and the status bar says so. A file written by a newer

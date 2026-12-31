@@ -34,6 +34,7 @@ use heimdall_core::tools::dns_batch::{
     self, DnsBatchFailure, DnsBatchItemResult, DnsBatchItemStatus, DnsBatchSummary,
 };
 
+use super::LocalizedText;
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -72,7 +73,7 @@ pub struct DnsBatchPane {
     run: u64,
     /// Aborts the batch under way, also when the pane is dropped.
     stop: Option<Handle>,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     results: Vec<DnsBatchItemResult>,
     /// The hostnames of the batch.
     total: usize,
@@ -197,15 +198,20 @@ impl DnsBatchPane {
         }
         let hostnames = dns_batch::parse_hostnames(&self.editor.text());
         if hostnames.is_empty() {
-            self.error = Some(fl!("ui-tool-dnsbatch-error-required"));
+            self.error = Some(LocalizedText::new(|| {
+                fl!("ui-tool-dnsbatch-error-required")
+            }));
             return None;
         }
         if hostnames.len() > dns_batch::MAX_BATCH_HOSTS {
-            self.error = Some(fl!(
-                "ui-tool-dnsbatch-error-too-many",
-                count = hostnames.len().to_string(),
-                max = dns_batch::MAX_BATCH_HOSTS.to_string()
-            ));
+            let count = hostnames.len();
+            self.error = Some(LocalizedText::new(move || {
+                fl!(
+                    "ui-tool-dnsbatch-error-too-many",
+                    count = count.to_string(),
+                    max = dns_batch::MAX_BATCH_HOSTS.to_string()
+                )
+            }));
             return None;
         }
         self.run = self.run.wrapping_add(1);
@@ -276,7 +282,7 @@ impl DnsBatchPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -467,7 +473,7 @@ mod tests {
         assert_eq!(pane.start(), None);
         assert!(!pane.running);
         assert_eq!(
-            pane.error,
+            pane.error.as_ref().map(LocalizedText::text),
             Some(fl!(
                 "ui-tool-dnsbatch-error-too-many",
                 count = (dns_batch::MAX_BATCH_HOSTS + 1).to_string(),
@@ -480,5 +486,14 @@ mod tests {
     fn an_ipv6_address_is_resolved_whole() {
         let mut pane = listing("2001:db8::1");
         assert_eq!(pane.start(), Some(vec!["2001:db8::1".to_owned()]));
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = listing("");
+        assert_eq!(pane.start(), None);
+        assert!(deferred(pane.error.as_ref()));
     }
 }

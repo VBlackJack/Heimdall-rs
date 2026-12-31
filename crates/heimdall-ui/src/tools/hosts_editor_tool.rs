@@ -30,6 +30,7 @@ use heimdall_core::tools::hosts_editor::{
     self, EntryError, HostEntry, HostsDocument, HostsError, LoadedHosts, SavedHosts,
 };
 
+use super::LocalizedText;
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -139,8 +140,8 @@ pub struct HostsEditorPane {
     editing: Option<Editing>,
     /// When the file was last written, as the C# `TxtLastModified`.
     modified: Option<SystemTime>,
-    error: Option<String>,
-    status: Option<String>,
+    error: Option<LocalizedText>,
+    status: Option<LocalizedText>,
 }
 
 impl Default for HostsEditorPane {
@@ -273,17 +274,17 @@ impl HostsEditorPane {
                     original: loaded.original,
                     document: loaded.document,
                 });
-                self.status = Some(fl!(
-                    "ui-tool-hosts-loaded",
-                    count = count,
-                    path = self.path.display().to_string()
-                ));
+                let path = self.path.display().to_string();
+                self.status = Some(LocalizedText::new(move || {
+                    fl!("ui-tool-hosts-loaded", count = count, path = path.as_str())
+                }));
                 Outcome::None
             }
             HostsMessage::Loaded(_, Err(error)) => {
                 // What was loaded before stays, and stays the base of a save.
                 self.loading = false;
-                self.error = Some(hosts_error_text(&error));
+                log_hosts_error(&error);
+                self.error = Some(LocalizedText::new(move || hosts_error_text(&error)));
                 Outcome::None
             }
             HostsMessage::ToggleEntry(idx) => {
@@ -384,7 +385,9 @@ impl HostsEditorPane {
                         self.error = None;
                     }
                     // The boxes keep what was typed, to be corrected.
-                    Err(error) => self.error = Some(entry_error_text(error)),
+                    Err(error) => {
+                        self.error = Some(LocalizedText::new(move || entry_error_text(error)));
+                    }
                 }
                 Outcome::None
             }
@@ -421,7 +424,9 @@ impl HostsEditorPane {
                         self.new_host.clear();
                         self.new_comment.clear();
                     }
-                    Err(error) => self.error = Some(entry_error_text(error)),
+                    Err(error) => {
+                        self.error = Some(LocalizedText::new(move || entry_error_text(error)));
+                    }
                 }
                 Outcome::None
             }
@@ -463,17 +468,20 @@ impl HostsEditorPane {
                     original: saved.written,
                 });
                 self.status = Some(match saved.backup {
-                    Some(backup) => fl!(
-                        "ui-tool-hosts-save-success",
-                        backup = backup.display().to_string()
-                    ),
-                    None => fl!("ui-tool-hosts-unchanged"),
+                    Some(backup) => {
+                        let backup = backup.display().to_string();
+                        LocalizedText::new(move || {
+                            fl!("ui-tool-hosts-save-success", backup = backup.as_str())
+                        })
+                    }
+                    None => LocalizedText::new(|| fl!("ui-tool-hosts-unchanged")),
                 });
                 Outcome::None
             }
             HostsMessage::Saved(Err(error)) => {
                 self.saving = false;
-                self.error = Some(hosts_error_text(&error));
+                log_hosts_error(&error);
+                self.error = Some(LocalizedText::new(move || hosts_error_text(&error)));
                 Outcome::None
             }
             HostsMessage::CopyAll => match &self.loaded {
@@ -573,7 +581,7 @@ impl HostsEditorPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -584,7 +592,7 @@ impl HostsEditorPane {
 
         if let Some(status) = &self.status {
             body = body.push(
-                text(status.as_str())
+                text(status.text())
                     .size(font_size::CAPTION)
                     .style(text::secondary),
             );
@@ -829,25 +837,30 @@ fn log_detail(operation: &str, detail: &str) {
     log::warn!("hosts editor: {operation} failed: {detail}");
 }
 
+/// The system's detail of `error`, of a load or a save, written to the log once: the text
+/// shown is written again at each view, and says none of it.
+fn log_hosts_error(error: &HostsError) {
+    match error {
+        HostsError::Read(detail) => log_detail("read", detail),
+        HostsError::Backup(detail) => log_detail("backup", detail),
+        HostsError::Write(detail) => log_detail("write", detail),
+        HostsError::NotFound
+        | HostsError::ReadDenied
+        | HostsError::AdminRequired
+        | HostsError::ChangedOnDisk => {}
+    }
+}
+
 /// What `error`, of a load or a save, says to the user.
 fn hosts_error_text(error: &HostsError) -> String {
     match error {
         HostsError::NotFound => fl!("ui-tool-hosts-error-not-found"),
         HostsError::ReadDenied => fl!("ui-tool-hosts-error-read-denied"),
-        HostsError::Read(detail) => {
-            log_detail("read", detail);
-            fl!("ui-tool-hosts-error-read")
-        }
+        HostsError::Read(_) => fl!("ui-tool-hosts-error-read"),
         HostsError::AdminRequired => fl!("ui-tool-hosts-error-admin-required"),
         HostsError::ChangedOnDisk => fl!("ui-tool-hosts-error-changed"),
-        HostsError::Backup(detail) => {
-            log_detail("backup", detail);
-            fl!("ui-tool-hosts-error-backup")
-        }
-        HostsError::Write(detail) => {
-            log_detail("write", detail);
-            fl!("ui-tool-hosts-save-failed")
-        }
+        HostsError::Backup(_) => fl!("ui-tool-hosts-error-backup"),
+        HostsError::Write(_) => fl!("ui-tool-hosts-save-failed"),
     }
 }
 
@@ -1158,5 +1171,24 @@ mod tests {
         let _ = pane.update(tab, HostsMessage::AddEntry);
         assert_eq!(pane.entries().len(), 1);
         assert!(pane.error.is_none());
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = HostsEditorPane::new(PathBuf::from("hosts"));
+        let _ = pane.open(tab);
+        let _ = pane.update(
+            tab,
+            HostsMessage::Loaded(pane.run, Err(HostsError::ReadDenied)),
+        );
+        assert!(deferred(pane.error.as_ref()), "a failed load");
+        let _ = pane.update(tab, HostsMessage::Reload);
+        let _ = pane.update(tab, HostsMessage::Loaded(pane.run, Ok(loaded(b""))));
+        assert!(deferred(pane.status.as_ref()), "what was loaded");
+        let _ = pane.update(tab, HostsMessage::AddEntry);
+        assert!(deferred(pane.error.as_ref()), "a bad entry");
     }
 }

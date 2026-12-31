@@ -43,6 +43,7 @@ use heimdall_core::tools::port_scanner::{
     PortStatus,
 };
 
+use super::LocalizedText;
 use super::file_export::FileExport;
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
@@ -86,7 +87,7 @@ pub enum PortScanMessage {
     /// The host of scan `.0` did not resolve.
     Unresolved(u64, ResolveFailure),
     /// The gateway scan `.0` goes through could not be opened: why, said.
-    RouteFailed(u64, String),
+    RouteFailed(u64, LocalizedText),
     /// Ports of scan `.0` probed.
     Probed(u64, Vec<PortProbeResult>),
     /// Scan `.0` probed every port.
@@ -118,7 +119,7 @@ pub struct PortScanPane {
     stop: Option<Handle>,
     /// The port count of a scan waiting for its confirmation.
     confirming: Option<usize>,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     /// The host of the latest scan, when it was made from this computer: what the browser
     /// is pointed at, whatever the field says since. None for a scan through a gateway, whose
     /// hosts the browser would look for from here.
@@ -213,7 +214,7 @@ fn scan_run(
             let gateway = match route.open().await {
                 Ok(gateway) => Arc::new(gateway),
                 Err(error) => {
-                    let said = super::route_bar::failure_text(error);
+                    let said = super::route_bar::localized_failure(error);
                     let _ = out.send(PortScanMessage::RouteFailed(run, said)).await;
                     return;
                 }
@@ -314,7 +315,7 @@ impl PortScanPane {
             PortScanMessage::Stop => self.finish(),
             PortScanMessage::Unresolved(run, failure) => {
                 if run == self.run && self.running {
-                    self.error = Some(unresolved_text(&failure));
+                    self.error = Some(LocalizedText::new(move || unresolved_text(&failure)));
                     self.finish();
                 }
             }
@@ -376,7 +377,7 @@ impl PortScanPane {
         let request = match checked {
             Ok(request) => request,
             Err(key) => {
-                self.error = Some(input_error(key));
+                self.error = Some(LocalizedText::new(move || input_error(key)));
                 return None;
             }
         };
@@ -525,7 +526,7 @@ impl PortScanPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -788,7 +789,7 @@ mod tests {
         assert!(!pane.running);
         assert!(pane.results.is_empty());
         assert_eq!(
-            pane.error.as_deref(),
+            pane.error.as_ref().map(LocalizedText::text).as_deref(),
             Some(fl!("ui-tool-portscan-error-unresolved").as_str())
         );
     }
@@ -798,14 +799,14 @@ mod tests {
         let mut pane = filled("-sS", "22");
         assert_eq!(pane.start(false), None);
         assert_eq!(
-            pane.error.as_deref(),
+            pane.error.as_ref().map(LocalizedText::text).as_deref(),
             Some(fl!("ui-tool-portscan-error-host-invalid").as_str())
         );
         let mut pane = filled("192.0.2.1", "22");
         pane.apply(PortScanMessage::TimeoutChanged("99999".into()));
         assert_eq!(pane.start(false), None);
         assert_eq!(
-            pane.error.as_deref(),
+            pane.error.as_ref().map(LocalizedText::text).as_deref(),
             Some(fl!("ui-tool-portscan-error-timeout-invalid").as_str()),
             "not replaced by the default"
         );
@@ -945,5 +946,15 @@ mod tests {
         let shown = pane.shown();
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].port, 443);
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = PortScanPane::default();
+        pane.host.clear();
+        assert!(pane.start(false).is_none());
+        assert!(deferred(pane.error.as_ref()));
     }
 }

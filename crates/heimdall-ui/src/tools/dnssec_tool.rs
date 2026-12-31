@@ -42,6 +42,7 @@ use iced::futures::SinkExt;
 use iced::widget::{column, container, progress_bar, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Task, Theme};
 
+use super::LocalizedText;
 use super::{CopySlot, ToolPane, key_parts};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -61,9 +62,9 @@ pub enum DnsSecMessage {
     /// Cancel the ongoing audit.
     Cancel,
     /// Progress update during query execution.
-    Progress(u64, f32, String),
+    Progress(u64, f32, LocalizedText),
     /// DNS security check completed.
-    Finished(u64, Result<DnsSecurityReport, String>),
+    Finished(u64, Result<DnsSecurityReport, LocalizedText>),
     /// Copy the complete report to the clipboard.
     CopyReport,
 }
@@ -84,8 +85,8 @@ pub struct DnsSecPane {
     domain: String,
     is_checking: bool,
     check_id: u64,
-    progress: Option<(f32, String)>,
-    error: Option<String>,
+    progress: Option<(f32, LocalizedText)>,
+    error: Option<LocalizedText>,
     report: Option<DnsSecurityReport>,
     report_text: String,
 }
@@ -121,7 +122,9 @@ impl DnsSecPane {
             DnsSecMessage::Check => {
                 let normalized = dns_security::normalize_domain_input(&self.domain);
                 if normalized.is_empty() {
-                    self.error = Some(fl!("ui-tool-dnssec-error-domain-required"));
+                    self.error = Some(LocalizedText::new(|| {
+                        fl!("ui-tool-dnssec-error-domain-required")
+                    }));
                     self.report = None;
                     self.report_text.clear();
                     return Outcome::None;
@@ -130,7 +133,9 @@ impl DnsSecPane {
                 // Strict validation: the domain reaches `nslookup` as a bare argument, so a
                 // name starting with "-" (or otherwise malformed) must never be accepted.
                 if !normalized.contains('.') || !dns_security::is_valid_lookup_domain(&normalized) {
-                    self.error = Some(fl!("ui-tool-dnssec-error-invalid-domain"));
+                    self.error = Some(LocalizedText::new(|| {
+                        fl!("ui-tool-dnssec-error-invalid-domain")
+                    }));
                     self.report = None;
                     self.report_text.clear();
                     return Outcome::None;
@@ -140,14 +145,7 @@ impl DnsSecPane {
                 self.check_id += 1;
                 let id = self.check_id;
                 self.error = None;
-                self.progress = Some((
-                    0.0,
-                    fl!(
-                        "ui-tool-dnssec-progress",
-                        record = "SPF",
-                        domain = normalized.as_str()
-                    ),
-                ));
+                self.progress = Some((0.0, progress_text("SPF", normalized.clone())));
 
                 let stream = check_stream(normalized, id);
                 Outcome::Task(Task::run(stream, move |m| {
@@ -240,7 +238,7 @@ impl DnsSecPane {
         if let Some(err) = &self.error {
             body_col = body_col.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -253,7 +251,7 @@ impl DnsSecPane {
             if let Some((fraction, desc)) = &self.progress {
                 let progress_col = column![
                     row![
-                        text(desc)
+                        text(desc.text())
                             .size(font_size::BODY)
                             .style(text::secondary)
                             .width(Length::Fill),
@@ -601,6 +599,17 @@ async fn run_query(record_type: &'static str, target: String) -> Result<String, 
         .unwrap_or(Err(DnsQueryError::Other))
 }
 
+/// The step said while the `record` records of `domain` are asked for.
+fn progress_text(record: &'static str, domain: String) -> LocalizedText {
+    LocalizedText::new(move || {
+        fl!(
+            "ui-tool-dnssec-progress",
+            record = record,
+            domain = domain.as_str()
+        )
+    })
+}
+
 /// Asynchronous streaming DNS security checks.
 fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Item = DnsSecMessage> {
     iced::stream::channel(16, async move |mut out| {
@@ -612,11 +621,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 1.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "SPF",
-                    domain = domain.as_str()
-                ),
+                progress_text("SPF", domain.clone()),
             ))
             .await;
 
@@ -628,7 +633,9 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
                 let _ = out
                     .send(DnsSecMessage::Finished(
                         check_id,
-                        Err(fl!("ui-tool-dnssec-error-nslookup-missing")),
+                        Err(LocalizedText::new(|| {
+                            fl!("ui-tool-dnssec-error-nslookup-missing")
+                        })),
                     ))
                     .await;
                 return;
@@ -642,11 +649,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 2.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "DKIM",
-                    domain = domain.as_str()
-                ),
+                progress_text("DKIM", domain.clone()),
             ))
             .await;
 
@@ -678,11 +681,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 3.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "DMARC",
-                    domain = domain.as_str()
-                ),
+                progress_text("DMARC", domain.clone()),
             ))
             .await;
 
@@ -695,11 +694,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 4.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "CAA",
-                    domain = domain.as_str()
-                ),
+                progress_text("CAA", domain.clone()),
             ))
             .await;
 
@@ -711,11 +706,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 5.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "DNSSEC",
-                    domain = domain.as_str()
-                ),
+                progress_text("DNSSEC", domain.clone()),
             ))
             .await;
 
@@ -736,11 +727,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 6.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "MX",
-                    domain = domain.as_str()
-                ),
+                progress_text("MX", domain.clone()),
             ))
             .await;
 
@@ -752,4 +739,22 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Finished(check_id, Ok(report)))
             .await;
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = DnsSecPane::default();
+        let _ = pane.update(DnsSecMessage::Check, tab);
+        assert!(deferred(pane.error.as_ref()), "no domain");
+        pane.domain = "-x".to_owned();
+        let _ = pane.update(DnsSecMessage::Check, tab);
+        assert!(deferred(pane.error.as_ref()), "a refused domain");
+    }
 }

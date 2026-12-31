@@ -40,6 +40,7 @@ use iced::widget::{column, container, row, text};
 use iced::{Alignment, Background, Border, Element, Length, Task, Theme, window};
 use zeroize::Zeroizing;
 
+use super::LocalizedText;
 use super::{CopySlot, ToolMessage, ToolPane, key_parts};
 use crate::file_dialog::{FileDialog, Pick};
 use crate::i18n::fl;
@@ -70,14 +71,14 @@ pub enum SshAuditMessage {
 pub enum LoadedFile {
     Text(String),
     TooLarge(usize),
-    ReadError(String),
+    ReadError(LocalizedText),
 }
 
 /// The SSH Key Auditor view state.
 #[derive(Default)]
 pub struct SshAuditPane {
     input: Content,
-    file_error: Option<String>,
+    file_error: Option<LocalizedText>,
     result: Option<SshKeyAuditResult>,
     has_input: bool,
 }
@@ -137,14 +138,15 @@ impl SshAuditPane {
                 Outcome::None
             }
             SshAuditMessage::Loaded(Some(LoadedFile::TooLarge(limit))) => {
-                self.file_error = Some(fl!("ui-tool-sshaudit-file-too-large", limit = limit));
+                self.file_error = Some(LocalizedText::new(move || {
+                    fl!("ui-tool-sshaudit-file-too-large", limit = limit)
+                }));
                 Outcome::None
             }
             SshAuditMessage::Loaded(Some(LoadedFile::ReadError(error))) => {
-                self.file_error = Some(fl!(
-                    "ui-tool-sshaudit-file-read-error",
-                    error = error.as_str()
-                ));
+                self.file_error = Some(LocalizedText::new(move || {
+                    fl!("ui-tool-sshaudit-file-read-error", error = error.text())
+                }));
                 Outcome::None
             }
             SshAuditMessage::Loaded(None) => Outcome::None,
@@ -189,7 +191,7 @@ impl SshAuditPane {
 
         if let Some(err) = &self.file_error {
             input_col = input_col.push(
-                text(err.as_str())
+                text(err.text())
                     .size(font_size::CAPTION)
                     .style(styles::error_text),
             );
@@ -445,7 +447,9 @@ async fn read_picked(pick: Pick<PathBuf>) -> Option<LoadedFile> {
     match pick.await {
         Ok(Some(path)) => Some(read_file(path).await),
         Ok(None) => None,
-        Err(unavailable) => Some(LoadedFile::ReadError(unavailable.message())),
+        Err(unavailable) => Some(LoadedFile::ReadError(LocalizedText::new(move || {
+            unavailable.message()
+        }))),
     }
 }
 
@@ -458,8 +462,27 @@ async fn read_file(path: PathBuf) -> LoadedFile {
         }
         Ok(_) => match tokio::fs::read_to_string(&path).await {
             Ok(content) => LoadedFile::Text(content),
-            Err(error) => LoadedFile::ReadError(error.to_string()),
+            Err(error) => LoadedFile::ReadError(LocalizedText::fixed(error.to_string())),
         },
-        Err(error) => LoadedFile::ReadError(error.to_string()),
+        Err(error) => LoadedFile::ReadError(LocalizedText::fixed(error.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = SshAuditPane::default();
+        let too_large = SshAuditMessage::Loaded(Some(LoadedFile::TooLarge(1)));
+        let _ = pane.update(too_large, tab, None);
+        assert!(deferred(pane.file_error.as_ref()), "too large");
+        let unread = LoadedFile::ReadError(LocalizedText::fixed("denied"));
+        let _ = pane.update(SshAuditMessage::Loaded(Some(unread)), tab, None);
+        assert!(deferred(pane.file_error.as_ref()), "unread");
     }
 }
