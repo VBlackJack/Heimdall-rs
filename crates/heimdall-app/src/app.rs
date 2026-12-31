@@ -64,6 +64,7 @@ use crate::profile_draft::{
 };
 use crate::rdp_driver::RdpRequest;
 use crate::sink::InputSink;
+use crate::ssh_fleet_audit::{FleetInput, FleetTarget};
 use crate::steps_draft::StepEdit;
 use crate::telnet_driver::TelnetRequest;
 use crate::text::{server_prompt_text, server_text};
@@ -4330,6 +4331,26 @@ impl App {
     #[must_use]
     pub fn profiles(&self) -> &[SshProfile] {
         self.store.ssh_profiles()
+    }
+
+    /// What the offline SSH compliance scan reads: the saved SSH and SFTP profiles, the
+    /// gateways and where the trusted host keys are. Those of shared sources are left out,
+    /// and no secret is read.
+    #[must_use]
+    pub fn ssh_fleet_input(&self) -> FleetInput {
+        FleetInput {
+            profiles: self
+                .profiles()
+                .iter()
+                .map(FleetTarget::of_profile)
+                .collect(),
+            gateways: self
+                .gateways()
+                .iter()
+                .map(FleetTarget::of_gateway)
+                .collect(),
+            known_hosts: self.config.known_hosts.clone(),
+        }
     }
 
     /// Saved RDP profiles.

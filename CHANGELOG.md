@@ -13,6 +13,10 @@ meant for users is published separately.
 
 ### Added
 
+- SSH Key Auditor: **Scan Fleet** looks over the key and certificate files of the saved SSH
+  profiles and gateways and the trusted host keys, offline, and exports the findings as CSV.
+  No score; what cannot be looked at (network paths, hashed or wildcard hosts, pinned
+  fingerprints) is counted as not checked. Carried over from the C# fleet compliance panel.
 - Terminal search: **match case** (`Aa`) and **regular expression** (`.*`) options, as the C#
   search bar. An invalid expression, or a search too costly to make, is said in the bar.
 - Files tabs: once something ran as root in a server pane, a **root** badge counts the

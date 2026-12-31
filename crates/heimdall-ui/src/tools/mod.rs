@@ -616,6 +616,8 @@ pub enum CopySlot {
     SshConfigOutput,
     /// The SSH key auditor's fingerprint.
     SshAuditFingerprint,
+    /// The SSH key auditor's fleet report.
+    SshAuditFleetCsv,
     /// The SSH server audit's report text.
     SshServerAuditReport,
     /// The SSH server audit's `sshd_config` drop-in.
@@ -1727,10 +1729,18 @@ impl ToolPanes {
                     outcome => outcome.task(tab),
                 };
             }
+            (ToolMessage::SshAudit(SshAuditMessage::ScanFleet), Pane::SshAudit(pane)) => {
+                // Behind the lock, the profiles are not read.
+                if app.is_locked() || app.pin_asked() {
+                    return Task::none();
+                }
+                return pane.scan_fleet(tab, app.ssh_fleet_input());
+            }
             (ToolMessage::SshAudit(message), Pane::SshAudit(pane)) => {
                 return match pane.update(message, tab, main) {
                     sshaudit_tool::Outcome::Copy(slot, content) => state.copy(tab, slot, content),
                     sshaudit_tool::Outcome::Task(task) => task,
+                    sshaudit_tool::Outcome::Save(export) => state.export(tab, export, main),
                     sshaudit_tool::Outcome::None => Task::none(),
                 };
             }

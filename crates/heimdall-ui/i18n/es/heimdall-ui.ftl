@@ -4668,6 +4668,62 @@ ui-tool-sshaudit-finding-ecdsa-ok = ECDSA de 256 bits es aceptable; considera Ed
 ui-tool-sshaudit-finding-unencrypted = La clave privada no está cifrada; añade una frase de contraseña para protegerla
 ui-tool-sshaudit-finding-encrypted = La clave privada está cifrada con una frase de contraseña
 ui-tool-sshaudit-finding-old-format = El formato PEM antiguo usa cifrado débil basado en MD5; convierte al formato OpenSSH
+ui-tool-sshaudit-fleet-title = Cumplimiento de flota SSH (perfiles locales)
+ui-tool-sshaudit-fleet-scan = Analizar flota
+ui-tool-sshaudit-fleet-export = Exportar CSV
+ui-tool-sshaudit-fleet-empty = Haz clic en Analizar flota para auditar sin conexión perfiles SSH locales, pasarelas, certificados y claves de host.
+ui-tool-sshaudit-fleet-clean = No se encontraron problemas de cumplimiento en tu flota SSH local.
+ui-tool-sshaudit-fleet-incomplete = No se encontró nada anómalo en lo comprobado; el resto no se comprobó.
+ui-tool-sshaudit-fleet-error = Error al analizar la flota SSH: { $error }
+ui-tool-sshaudit-fleet-target-profile = Perfil
+ui-tool-sshaudit-fleet-target-gateway = Pasarela
+ui-tool-sshaudit-fleet-target-host-key = Clave de host
+ui-tool-sshaudit-fleet-finding-legacy = Permite algoritmos criptográficos heredados (SHA-1 / CBC / ssh-rsa).
+ui-tool-sshaudit-fleet-finding-key-missing = El archivo de clave SSH configurado no existe o no se puede leer.
+ui-tool-sshaudit-fleet-finding-key-unparseable = El archivo de clave SSH configurado está dañado o en un formato no reconocido.
+ui-tool-sshaudit-fleet-finding-unencrypted = La clave privada SSH se guarda sin frase de contraseña.
+ui-tool-sshaudit-fleet-finding-cert-missing = El certificado de usuario OpenSSH configurado no existe o no se puede leer.
+ui-tool-sshaudit-fleet-finding-cert-invalid = No se pudo analizar el certificado de usuario OpenSSH.
+ui-tool-sshaudit-fleet-finding-revoked = La clave de host fijada coincide con una regla local @revoked.
+ui-tool-sshaudit-fleet-finding-weak-key = La clave SSH configurada usa un algoritmo o un tamaño débil ({ $algorithm }, { $bits } bits).
+ui-tool-sshaudit-fleet-finding-cert-expired = El certificado de usuario OpenSSH caducó el { $date }.
+ui-tool-sshaudit-fleet-finding-hostkey-algorithm = La clave de host fijada usa el algoritmo antiguo { $algorithm } (prefiera ssh-ed25519 o rsa-sha2-*).
+ui-tool-sshaudit-fleet-finding-hostkey-short = La clave de host RSA fijada es demasiado corta ({ $bits } bits, mínimo { $minimum }).
+ui-tool-sshaudit-fleet-profiles =
+    { $count ->
+        [one] { $count } perfil
+       *[other] { $count } perfiles
+    }
+ui-tool-sshaudit-fleet-gateways =
+    { $count ->
+        [one] { $count } pasarela
+       *[other] { $count } pasarelas
+    }
+ui-tool-sshaudit-fleet-host-keys =
+    { $count ->
+        [one] { $count } clave de host
+       *[other] { $count } claves de host
+    }
+ui-tool-sshaudit-fleet-critical =
+    { $count ->
+        [one] { $count } crítico
+       *[other] { $count } críticos
+    }
+ui-tool-sshaudit-fleet-warnings =
+    { $count ->
+        [one] { $count } advertencia
+       *[other] { $count } advertencias
+    }
+ui-tool-sshaudit-fleet-not-checked =
+    { $count ->
+        [one] { $count } sin comprobar
+       *[other] { $count } sin comprobar
+    }
+ui-tool-sshaudit-fleet-finding-cert-expiring =
+    { $days ->
+        [one] El certificado de usuario OpenSSH caduca en { $days } día ({ $date }).
+       *[other] El certificado de usuario OpenSSH caduca en { $days } días ({ $date }).
+    }
 ui-tool-sshaudit-help =
     Auditor de claves SSH
 
@@ -4687,6 +4743,8 @@ ui-tool-sshaudit-help =
     - Adecuación del tamaño de clave (RSA: mín. 2048, recomendado 4096)
     - Estado de cifrado (se señalan las claves privadas sin cifrar)
     - Seguridad del formato (cifrado PEM antiguo vs OpenSSH moderno)
+
+    El análisis de cumplimiento de la flota lee los archivos de clave y de certificado que indican sus perfiles y pasarelas locales, y las claves de host en las que confía, sin conectarse. No se incluyen los perfiles ni las pasarelas de las fuentes compartidas.
 
 ui-tool-sshserveraudit-name = Auditoría de servidor SSH
 ui-tool-sshserveraudit-description = Auditoría criptográfica de los algoritmos de intercambio de claves, clave de host, cifrado y MAC de un servidor SSH

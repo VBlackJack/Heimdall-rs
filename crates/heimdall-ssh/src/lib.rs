@@ -65,7 +65,7 @@ pub use certificate::{
     Assessment as CertificateAssessment, EXPIRING_SOON_DAYS as CERTIFICATE_EXPIRING_SOON_DAYS,
     FileProblem as CertificateFileProblem, Inspection as CertificateInspection,
     SECONDS_PER_DAY as CERTIFICATE_SECONDS_PER_DAY, Status as CertificateStatus,
-    assess as assess_certificate, inspect as inspect_certificate,
+    assess as assess_certificate, expiry as certificate_expiry, inspect as inspect_certificate,
 };
 pub use client::{
     Routed, at_gateway, connect, establish, establish_via, establish_via_keeping_gateway,

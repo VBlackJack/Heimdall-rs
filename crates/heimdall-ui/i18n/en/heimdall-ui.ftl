@@ -4615,6 +4615,62 @@ ui-tool-sshaudit-finding-ecdsa-ok = ECDSA 256-bit is acceptable - consider Ed255
 ui-tool-sshaudit-finding-unencrypted = Private key is not encrypted - add a passphrase for protection
 ui-tool-sshaudit-finding-encrypted = Private key is encrypted with a passphrase
 ui-tool-sshaudit-finding-old-format = Old PEM format uses weak MD5-based encryption - convert to OpenSSH format
+ui-tool-sshaudit-fleet-title = SSH Fleet Compliance (Local Profiles)
+ui-tool-sshaudit-fleet-scan = Scan Fleet
+ui-tool-sshaudit-fleet-export = Export CSV
+ui-tool-sshaudit-fleet-empty = Click Scan Fleet to audit local SSH profiles, gateways, certificates, and pinned host keys offline.
+ui-tool-sshaudit-fleet-clean = No compliance issues found across your local SSH fleet.
+ui-tool-sshaudit-fleet-incomplete = Nothing wrong was found in what was checked; the rest was not checked.
+ui-tool-sshaudit-fleet-error = Fleet compliance scan failed: { $error }
+ui-tool-sshaudit-fleet-target-profile = Profile
+ui-tool-sshaudit-fleet-target-gateway = Gateway
+ui-tool-sshaudit-fleet-target-host-key = HostKey
+ui-tool-sshaudit-fleet-finding-legacy = Allows legacy cryptographic algorithms (SHA-1 / CBC / ssh-rsa).
+ui-tool-sshaudit-fleet-finding-key-missing = Configured SSH key file is missing or unreadable.
+ui-tool-sshaudit-fleet-finding-key-unparseable = Configured SSH key file is corrupt or not a recognized SSH key format.
+ui-tool-sshaudit-fleet-finding-unencrypted = Private SSH key file is stored without a passphrase.
+ui-tool-sshaudit-fleet-finding-cert-missing = Configured OpenSSH user certificate file is missing or unreadable.
+ui-tool-sshaudit-fleet-finding-cert-invalid = OpenSSH user certificate file could not be parsed.
+ui-tool-sshaudit-fleet-finding-revoked = Pinned host key matches a local @revoked rule.
+ui-tool-sshaudit-fleet-finding-weak-key = Configured SSH key uses a weak algorithm or key size ({ $algorithm }, { $bits } bits).
+ui-tool-sshaudit-fleet-finding-cert-expired = OpenSSH user certificate expired on { $date }.
+ui-tool-sshaudit-fleet-finding-hostkey-algorithm = Pinned host key uses legacy algorithm { $algorithm } (prefer ssh-ed25519 or rsa-sha2-*).
+ui-tool-sshaudit-fleet-finding-hostkey-short = Pinned RSA host key is too short ({ $bits } bits, minimum { $minimum }).
+ui-tool-sshaudit-fleet-profiles =
+    { $count ->
+        [one] { $count } profile
+       *[other] { $count } profiles
+    }
+ui-tool-sshaudit-fleet-gateways =
+    { $count ->
+        [one] { $count } gateway
+       *[other] { $count } gateways
+    }
+ui-tool-sshaudit-fleet-host-keys =
+    { $count ->
+        [one] { $count } host key
+       *[other] { $count } host keys
+    }
+ui-tool-sshaudit-fleet-critical =
+    { $count ->
+        [one] { $count } critical
+       *[other] { $count } critical
+    }
+ui-tool-sshaudit-fleet-warnings =
+    { $count ->
+        [one] { $count } warning
+       *[other] { $count } warnings
+    }
+ui-tool-sshaudit-fleet-not-checked =
+    { $count ->
+        [one] { $count } not checked
+       *[other] { $count } not checked
+    }
+ui-tool-sshaudit-fleet-finding-cert-expiring =
+    { $days ->
+        [one] OpenSSH user certificate expires in { $days } day ({ $date }).
+       *[other] OpenSSH user certificate expires in { $days } days ({ $date }).
+    }
 ui-tool-sshaudit-help =
     SSH Key Auditor
 
@@ -4634,6 +4690,8 @@ ui-tool-sshaudit-help =
     - Key size adequacy (RSA: min 2048, recommended 4096)
     - Encryption status (unencrypted private keys flagged)
     - Format security (old PEM encryption vs modern OpenSSH)
+
+    The fleet compliance scan reads the key and certificate files your local profiles and gateways name, and the host keys you trust, without connecting. Profiles and gateways of shared sources are not included.
 
 ui-tool-sshserveraudit-name = SSH Server Audit
 ui-tool-sshserveraudit-description = Cryptographic audit of an SSH server's key exchange, host key, cipher and MAC algorithms

@@ -32,6 +32,9 @@
 use std::path::PathBuf;
 
 use heimdall_app::TabId;
+use heimdall_app::ssh_fleet_audit::{
+    self as fleet, Finding, FleetInput, Issue, Report, ScanError, Severity, TargetKind,
+};
 use heimdall_core::tools::ssh_key_audit::{
     self, FindingKind, FindingSeverity, SecurityRating, SshKeyAuditResult,
 };
@@ -42,6 +45,7 @@ use zeroize::Zeroizing;
 
 use super::LocalizedText;
 use super::agent_card::{AgentCard, AgentCardMessage};
+use super::file_export::FileExport;
 use super::{CopySlot, ToolMessage, ToolPane, key_parts};
 use crate::file_dialog::{FileDialog, Pick};
 use crate::i18n::fl;
@@ -53,6 +57,9 @@ use crate::tokens::{font_size, radius, spacing};
 const PASS_MARK: &str = "\u{2713}";
 const WARN_MARK: &str = "!";
 const FAIL_MARK: &str = "\u{2717}";
+
+/// What the fleet report's file name starts with, as the C#.
+const FLEET_REPORT_PREFIX: &str = "ssh-fleet-compliance";
 
 /// Messages dispatched by the SSH Key Auditor.
 #[derive(Debug, Clone)]
@@ -67,6 +74,12 @@ pub enum SshAuditMessage {
     CopyFingerprint,
     /// The card of the agents' keys.
     Agent(AgentCardMessage),
+    /// Scan the saved profiles and gateways and the trusted host keys.
+    ScanFleet,
+    /// The scan ended.
+    FleetScanned(Result<Report, ScanError>),
+    /// Save the findings as CSV.
+    ExportFleet,
 }
 
 /// The result of reading a key file chosen from the dialog.
@@ -84,6 +97,12 @@ pub struct SshAuditPane {
     file_error: Option<LocalizedText>,
     result: Option<SshKeyAuditResult>,
     has_input: bool,
+    /// Whether a fleet scan is under way.
+    scanning: bool,
+    /// What the latest fleet scan found.
+    fleet: Option<Report>,
+    /// Why the latest fleet scan failed.
+    fleet_error: Option<LocalizedText>,
     /// The keys the running agents hold.
     pub(super) agent: AgentCard,
 }
@@ -104,6 +123,7 @@ pub enum Outcome {
     None,
     Copy(CopySlot, String),
     Task(Task<Message>),
+    Save(FileExport),
 }
 
 impl SshAuditPane {
@@ -156,6 +176,21 @@ impl SshAuditPane {
             }
             SshAuditMessage::Loaded(None) => Outcome::None,
             SshAuditMessage::Agent(message) => Outcome::Task(self.agent.update(message, tab)),
+            // Started by [`Self::scan_fleet`], which is given what to scan.
+            SshAuditMessage::ScanFleet => Outcome::None,
+            SshAuditMessage::FleetScanned(scanned) => {
+                self.fleet_scanned(scanned);
+                Outcome::None
+            }
+            SshAuditMessage::ExportFleet => self.fleet.as_ref().map_or(Outcome::None, |report| {
+                Outcome::Save(FileExport::csv(
+                    CopySlot::SshAuditFleetCsv,
+                    fl!("ui-tool-sshaudit-fleet-title"),
+                    FLEET_REPORT_PREFIX,
+                    None,
+                    fleet::csv(report),
+                ))
+            }),
             SshAuditMessage::CopyFingerprint => {
                 if let Some(res) = &self.result {
                     if !res.fingerprint.is_empty() {
@@ -168,6 +203,126 @@ impl SshAuditPane {
                 Outcome::None
             }
         }
+    }
+
+    /// Scans `input` off the UI thread, unless a scan is under way.
+    pub fn scan_fleet(&mut self, tab: TabId, input: FleetInput) -> Task<Message> {
+        if self.scanning {
+            return Task::none();
+        }
+        self.scanning = true;
+        self.fleet_error = None;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || fleet::analyze(&input, fleet::now()))
+                    .await
+                    .unwrap_or_else(|error| Err(ScanError::new(error.to_string())))
+            },
+            move |scanned| {
+                Message::Tool(
+                    tab,
+                    ToolMessage::SshAudit(SshAuditMessage::FleetScanned(scanned)),
+                )
+            },
+        )
+    }
+
+    /// Keeps what the scan found; a failed one leaves no earlier report to be read as its own.
+    fn fleet_scanned(&mut self, scanned: Result<Report, ScanError>) {
+        self.scanning = false;
+        match scanned {
+            Ok(report) => {
+                log::info!(
+                    "ssh fleet audit: {} findings, {} not checked",
+                    report.findings.len(),
+                    report.not_checked
+                );
+                self.fleet = Some(report);
+                self.fleet_error = None;
+            }
+            Err(error) => {
+                log::warn!("ssh fleet audit: the trusted host keys could not be read");
+                self.fleet = None;
+                self.fleet_error = Some(LocalizedText::new(move || {
+                    fl!("ui-tool-sshaudit-fleet-error", error = error.detail())
+                }));
+            }
+        }
+    }
+
+    /// The card of the offline compliance scan, shown with or without a key pasted.
+    fn fleet_card<'a>(
+        &'a self,
+        tab: TabId,
+        state: &ToolPane,
+        theme: &Theme,
+    ) -> Element<'a, Message> {
+        let send = move |message| Message::Tool(tab, ToolMessage::SshAudit(message));
+        let mut header = row![
+            container(key_parts::section_title(fl!(
+                "ui-tool-sshaudit-fleet-title"
+            )))
+            .width(Length::Fill),
+            super::action_button(
+                fl!("ui-tool-sshaudit-fleet-scan"),
+                false,
+                (!self.scanning).then(|| send(SshAuditMessage::ScanFleet)),
+            ),
+        ]
+        .spacing(spacing::SM)
+        .align_y(Alignment::Center);
+        if self.fleet.is_some() {
+            header = header.push(super::copy_button(
+                fl!("ui-tool-sshaudit-fleet-export"),
+                state.copied(CopySlot::SshAuditFleetCsv),
+                send(SshAuditMessage::ExportFleet),
+                super::COPY_PADDING,
+            ));
+        }
+        let mut content = column![header].spacing(spacing::SM);
+        if let Some(error) = &self.fleet_error {
+            content = content.push(
+                text(error.text())
+                    .size(font_size::CAPTION)
+                    .style(styles::error_text),
+            );
+        } else if let Some(report) = &self.fleet {
+            content = content.push(text(fleet_summary(report)).size(font_size::CAPTION));
+            if report.findings.is_empty() {
+                let said = if report.not_checked == 0 {
+                    fl!("ui-tool-sshaudit-fleet-clean")
+                } else {
+                    fl!("ui-tool-sshaudit-fleet-incomplete")
+                };
+                content = content.push(text(said).size(font_size::BODY));
+            }
+            for finding in &report.findings {
+                let (mark, color) = match finding.issue.severity() {
+                    Severity::Critical => (FAIL_MARK, styles::error_text_color(theme)),
+                    Severity::Warning => (WARN_MARK, styles::warning_text_color(theme)),
+                };
+                content = content.push(
+                    row![
+                        container(
+                            text(mark)
+                                .size(font_size::BODY_LARGE)
+                                .font(styles::SEMIBOLD)
+                                .style(move |_| text::Style { color: Some(color) })
+                        )
+                        .width(Length::Fixed(24.0)),
+                        text(finding_line(finding))
+                            .size(font_size::BODY)
+                            .width(Length::Fill),
+                    ]
+                    .spacing(spacing::SM)
+                    .align_y(Alignment::Center),
+                );
+            }
+        } else {
+            content =
+                content.push(text(fl!("ui-tool-sshaudit-fleet-empty")).size(font_size::CAPTION));
+        }
+        key_parts::card(content)
     }
 
     /// Renders the SSH Key Auditor tool page.
@@ -224,7 +379,10 @@ impl SshAuditPane {
             .into()
         };
 
-        super::content_column(column![input_card, body, self.agent.view(tab)].spacing(spacing::MD))
+        let compliance = self.fleet_card(tab, state, theme);
+        super::content_column(
+            column![input_card, body, self.agent.view(tab), compliance].spacing(spacing::MD),
+        )
     }
 
     fn badges_row<'a>(&'a self, res: &'a SshKeyAuditResult) -> Element<'a, Message> {
@@ -424,6 +582,72 @@ impl SshAuditPane {
     }
 }
 
+/// How many were looked at, then how many findings of each severity.
+fn fleet_summary(report: &Report) -> String {
+    let mut parts = vec![
+        fl!("ui-tool-sshaudit-fleet-profiles", count = report.profiles),
+        fl!("ui-tool-sshaudit-fleet-gateways", count = report.gateways),
+        fl!("ui-tool-sshaudit-fleet-host-keys", count = report.host_keys),
+        fl!(
+            "ui-tool-sshaudit-fleet-critical",
+            count = report.count(Severity::Critical)
+        ),
+        fl!(
+            "ui-tool-sshaudit-fleet-warnings",
+            count = report.count(Severity::Warning)
+        ),
+    ];
+    if report.not_checked > 0 {
+        parts.push(fl!(
+            "ui-tool-sshaudit-fleet-not-checked",
+            count = report.not_checked
+        ));
+    }
+    parts.join(", ")
+}
+
+/// A finding as the C# writes its line: what it is about, its name, then what is wrong.
+fn finding_line(finding: &Finding) -> String {
+    let kind = match finding.kind {
+        TargetKind::Profile => fl!("ui-tool-sshaudit-fleet-target-profile"),
+        TargetKind::Gateway => fl!("ui-tool-sshaudit-fleet-target-gateway"),
+        TargetKind::HostKey => fl!("ui-tool-sshaudit-fleet-target-host-key"),
+    };
+    let what = match &finding.issue {
+        Issue::LegacyCrypto => fl!("ui-tool-sshaudit-fleet-finding-legacy"),
+        Issue::KeyMissing => fl!("ui-tool-sshaudit-fleet-finding-key-missing"),
+        Issue::KeyUnparseable => fl!("ui-tool-sshaudit-fleet-finding-key-unparseable"),
+        Issue::UnencryptedKey => fl!("ui-tool-sshaudit-fleet-finding-unencrypted"),
+        Issue::WeakKey { algorithm, bits } => fl!(
+            "ui-tool-sshaudit-fleet-finding-weak-key",
+            algorithm = algorithm.as_str(),
+            bits = *bits
+        ),
+        Issue::CertificateMissing => fl!("ui-tool-sshaudit-fleet-finding-cert-missing"),
+        Issue::CertificateInvalid => fl!("ui-tool-sshaudit-fleet-finding-cert-invalid"),
+        Issue::CertificateExpired { date, .. } => fl!(
+            "ui-tool-sshaudit-fleet-finding-cert-expired",
+            date = date.as_str()
+        ),
+        Issue::CertificateExpiring { days, date } => fl!(
+            "ui-tool-sshaudit-fleet-finding-cert-expiring",
+            days = *days,
+            date = date.as_str()
+        ),
+        Issue::HostKeyRevoked => fl!("ui-tool-sshaudit-fleet-finding-revoked"),
+        Issue::HostKeyWeakAlgorithm(algorithm) => fl!(
+            "ui-tool-sshaudit-fleet-finding-hostkey-algorithm",
+            algorithm = algorithm.as_str()
+        ),
+        Issue::HostKeyShortRsa { bits } => fl!(
+            "ui-tool-sshaudit-fleet-finding-hostkey-short",
+            bits = *bits,
+            minimum = fleet::MIN_RSA_HOST_KEY_BITS
+        ),
+    };
+    format!("[{kind}] {}: {what}", finding.target)
+}
+
 fn pick_file(tab: TabId, main: Option<window::Id>) -> Task<Message> {
     let title = fl!("ui-tool-sshaudit-title");
     let done =
@@ -490,5 +714,40 @@ mod tests {
         let unread = LoadedFile::ReadError(LocalizedText::fixed("denied"));
         let _ = pane.update(SshAuditMessage::Loaded(Some(unread)), tab, None);
         assert!(deferred(pane.file_error.as_ref()), "unread");
+    }
+
+    #[test]
+    fn a_fleet_scan_is_reported_and_a_failed_one_leaves_no_report() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = SshAuditPane::default();
+        let report = Report {
+            profiles: 1,
+            findings: vec![Finding {
+                kind: TargetKind::Profile,
+                target: "server".to_owned(),
+                issue: Issue::UnencryptedKey,
+            }],
+            ..Report::default()
+        };
+        pane.scanning = true;
+        let _ = pane.update(SshAuditMessage::FleetScanned(Ok(report)), tab, None);
+        assert!(!pane.scanning);
+        let report = pane.fleet.as_ref().expect("a report");
+        assert!(finding_line(&report.findings[0]).contains("server"));
+        assert!(matches!(
+            pane.update(SshAuditMessage::ExportFleet, tab, None),
+            Outcome::Save(_)
+        ));
+
+        let failed = Err(ScanError::new("denied"));
+        let _ = pane.update(SshAuditMessage::FleetScanned(failed), tab, None);
+        assert!(pane.fleet.is_none());
+        assert!(deferred(pane.fleet_error.as_ref()));
+        assert!(matches!(
+            pane.update(SshAuditMessage::ExportFleet, tab, None),
+            Outcome::None
+        ));
     }
 }

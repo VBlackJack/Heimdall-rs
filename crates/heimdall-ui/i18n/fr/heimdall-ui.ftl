@@ -4677,6 +4677,62 @@ ui-tool-sshaudit-finding-ecdsa-ok = ECDSA 256 bits est acceptable - considérez 
 ui-tool-sshaudit-finding-unencrypted = La clé privée n'est pas chiffrée - ajoutez une phrase de passe
 ui-tool-sshaudit-finding-encrypted = La clé privée est chiffrée avec une phrase de passe
 ui-tool-sshaudit-finding-old-format = L'ancien format PEM utilise un chiffrement MD5 faible - convertissez au format OpenSSH
+ui-tool-sshaudit-fleet-title = Conformité du parc SSH (profils locaux)
+ui-tool-sshaudit-fleet-scan = Analyser le parc
+ui-tool-sshaudit-fleet-export = Exporter CSV
+ui-tool-sshaudit-fleet-empty = Cliquez sur Analyser le parc pour auditer hors-ligne les profils SSH locaux, passerelles, certificats et clés d'hôte.
+ui-tool-sshaudit-fleet-clean = Aucun problème de conformité détecté sur votre parc SSH local.
+ui-tool-sshaudit-fleet-incomplete = Rien d'anormal dans ce qui a été vérifié ; le reste n'a pas été vérifié.
+ui-tool-sshaudit-fleet-error = Échec de l'analyse de conformité du parc : { $error }
+ui-tool-sshaudit-fleet-target-profile = Profil
+ui-tool-sshaudit-fleet-target-gateway = Passerelle
+ui-tool-sshaudit-fleet-target-host-key = Clé d'hôte
+ui-tool-sshaudit-fleet-finding-legacy = Autorise des algorithmes cryptographiques anciens (SHA-1 / CBC / ssh-rsa).
+ui-tool-sshaudit-fleet-finding-key-missing = Le fichier de clé SSH configuré est introuvable ou illisible.
+ui-tool-sshaudit-fleet-finding-key-unparseable = Le fichier de clé SSH configuré est corrompu ou dans un format non reconnu.
+ui-tool-sshaudit-fleet-finding-unencrypted = La clé privée SSH est stockée sans phrase secrète.
+ui-tool-sshaudit-fleet-finding-cert-missing = Le certificat utilisateur OpenSSH configuré est introuvable ou illisible.
+ui-tool-sshaudit-fleet-finding-cert-invalid = Le certificat utilisateur OpenSSH n'a pas pu être analysé.
+ui-tool-sshaudit-fleet-finding-revoked = La clé d'hôte épinglée correspond à une règle locale @revoked.
+ui-tool-sshaudit-fleet-finding-weak-key = La clé SSH configurée utilise un algorithme ou une taille faible ({ $algorithm }, { $bits } bits).
+ui-tool-sshaudit-fleet-finding-cert-expired = Le certificat utilisateur OpenSSH a expiré le { $date }.
+ui-tool-sshaudit-fleet-finding-hostkey-algorithm = La clé d'hôte épinglée utilise l'ancien algorithme { $algorithm } (préférez ssh-ed25519 ou rsa-sha2-*).
+ui-tool-sshaudit-fleet-finding-hostkey-short = La clé d'hôte RSA épinglée est trop courte ({ $bits } bits, minimum { $minimum }).
+ui-tool-sshaudit-fleet-profiles =
+    { $count ->
+        [one] { $count } profil
+       *[other] { $count } profils
+    }
+ui-tool-sshaudit-fleet-gateways =
+    { $count ->
+        [one] { $count } passerelle
+       *[other] { $count } passerelles
+    }
+ui-tool-sshaudit-fleet-host-keys =
+    { $count ->
+        [one] { $count } clé d'hôte
+       *[other] { $count } clés d'hôte
+    }
+ui-tool-sshaudit-fleet-critical =
+    { $count ->
+        [one] { $count } critique
+       *[other] { $count } critiques
+    }
+ui-tool-sshaudit-fleet-warnings =
+    { $count ->
+        [one] { $count } avertissement
+       *[other] { $count } avertissements
+    }
+ui-tool-sshaudit-fleet-not-checked =
+    { $count ->
+        [one] { $count } non vérifié
+       *[other] { $count } non vérifiés
+    }
+ui-tool-sshaudit-fleet-finding-cert-expiring =
+    { $days ->
+        [one] Le certificat utilisateur OpenSSH expire dans { $days } jour ({ $date }).
+       *[other] Le certificat utilisateur OpenSSH expire dans { $days } jours ({ $date }).
+    }
 ui-tool-sshaudit-help =
     Auditeur de clé SSH
 
@@ -4696,6 +4752,8 @@ ui-tool-sshaudit-help =
     - Taille adéquate de la clé (RSA : min 2048, recommandé 4096)
     - Statut de chiffrement (clés privées non chiffrées signalées)
     - Sécurité du format (chiffrement PEM ancien vs OpenSSH moderne)
+
+    L'analyse de conformité du parc lit les fichiers de clé et de certificat que nomment vos profils et passerelles locaux, et les clés d'hôte que vous approuvez, sans se connecter. Les profils et passerelles des sources partagées ne sont pas inclus.
 
 ui-tool-sshserveraudit-name = Audit de serveur SSH
 ui-tool-sshserveraudit-description = Audit cryptographique des algorithmes d'échange de clés, de clé d'hôte, de chiffrement et de MAC d'un serveur SSH
