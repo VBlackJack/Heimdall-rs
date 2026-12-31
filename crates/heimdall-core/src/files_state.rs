@@ -133,23 +133,57 @@ impl FilesState {
         self.file.bookmarks.get(server).map_or(&[], Vec::as_slice)
     }
 
+    /// Bookmarks `path` on `server`, after the others, and writes the file when it changed.
+    ///
+    /// # Errors
+    ///
+    /// The file could not be written; the bookmarks are as they were.
+    pub fn add_bookmark(&mut self, server: &str, path: &str) -> Result<(), StoreError> {
+        let mut bookmarks = self.bookmarks(server).to_vec();
+        if bookmarks.iter().any(|kept| kept == path) {
+            return Ok(());
+        }
+        bookmarks.push(path.to_owned());
+        self.set_bookmarks(server, bookmarks)
+    }
+
+    /// Takes `path` off the bookmarks of `server`, and writes the file when it changed.
+    ///
+    /// # Errors
+    ///
+    /// The file could not be written; the bookmarks are as they were.
+    pub fn remove_bookmark(&mut self, server: &str, path: &str) -> Result<(), StoreError> {
+        let mut bookmarks = self.bookmarks(server).to_vec();
+        let before = bookmarks.len();
+        bookmarks.retain(|kept| kept != path);
+        if bookmarks.len() == before {
+            return Ok(());
+        }
+        self.set_bookmarks(server, bookmarks)
+    }
+
     /// Replaces the folders bookmarked on `server`, and writes the file, unless it is one
     /// this build does not write over.
     ///
     /// # Errors
     ///
-    /// The file could not be written.
+    /// The file could not be written; the bookmarks are as they were.
     pub fn set_bookmarks(
         &mut self,
         server: &str,
         bookmarks: Vec<String>,
     ) -> Result<(), StoreError> {
-        if bookmarks.is_empty() {
-            self.file.bookmarks.remove(server);
+        let before = if bookmarks.is_empty() {
+            self.file.bookmarks.remove(server)
         } else {
-            self.file.bookmarks.insert(server.to_owned(), bookmarks);
-        }
-        self.save()
+            self.file.bookmarks.insert(server.to_owned(), bookmarks)
+        };
+        self.save().inspect_err(|_| {
+            match before {
+                Some(before) => self.file.bookmarks.insert(server.to_owned(), before),
+                None => self.file.bookmarks.remove(server),
+            };
+        })
     }
 
     /// The folder the last download went to, while it still is one.
@@ -253,6 +287,24 @@ mod tests {
             None,
             "a folder no longer there"
         );
+    }
+
+    #[test]
+    fn a_bookmark_change_whose_save_fails_is_put_back() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join(FILES_STATE_FILE_NAME);
+        let mut state = FilesState::open(&path);
+        state.add_bookmark("sftp://a", "/srv").expect("saved");
+        state.add_bookmark("sftp://a", "/etc").expect("saved");
+        std::fs::remove_file(&path).expect("removed");
+        // A folder of that name: the file can no longer be written.
+        std::fs::create_dir(&path).expect("folder");
+        assert!(state.add_bookmark("sftp://a", "/tmp").is_err());
+        assert!(state.remove_bookmark("sftp://a", "/srv").is_err());
+        assert!(state.set_bookmarks("sftp://a", Vec::new()).is_err());
+        assert!(state.add_bookmark("sftp://b", "/tmp").is_err());
+        assert_eq!(state.bookmarks("sftp://a"), ["/srv", "/etc"]);
+        assert!(state.bookmarks("sftp://b").is_empty());
     }
 
     #[test]

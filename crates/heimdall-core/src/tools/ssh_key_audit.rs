@@ -82,6 +82,8 @@ pub enum SecurityRating {
     Acceptable,
     Weak,
     Deprecated,
+    /// The strength could not be read, for example from an encrypted private key.
+    NotEvaluated,
 }
 
 /// Severity level for an individual audit finding.
@@ -270,7 +272,7 @@ fn parse_pkcs1_rsa_private_key(pem: &str) -> Option<SshKeyAuditResult> {
             format: "PEM (PKCS#1)".to_owned(),
             is_private_key: true,
             is_encrypted: true,
-            rating: SecurityRating::Acceptable,
+            rating: SecurityRating::NotEvaluated,
             findings: build_findings("RSA", 0, true, true, is_old_format),
         });
     }
@@ -340,7 +342,7 @@ fn parse_legacy_ec_private_key(pem: &str) -> Option<SshKeyAuditResult> {
             format: "PEM (Legacy EC)".to_owned(),
             is_private_key: true,
             is_encrypted: true,
-            rating: SecurityRating::Acceptable,
+            rating: SecurityRating::NotEvaluated,
             findings: build_findings("ECDSA", 0, true, true, true),
         });
     }
@@ -371,7 +373,7 @@ fn parse_pkcs8_private_key(pem: &str, is_encrypted: bool) -> Option<SshKeyAuditR
             format: "PEM (PKCS#8, encrypted)".to_owned(),
             is_private_key: true,
             is_encrypted: true,
-            rating: SecurityRating::Acceptable,
+            rating: SecurityRating::NotEvaluated,
             findings: build_findings("Unknown", 0, true, true, false),
         });
     }
@@ -542,7 +544,7 @@ pub fn determine_rating(algorithm: &str, key_size: usize) -> SecurityRating {
         "RSA" if key_size >= MIN_RSA_KEY_SIZE => SecurityRating::Acceptable,
         "ECDSA" if key_size >= STRONG_ECDSA_KEY_SIZE => SecurityRating::Strong,
         "ECDSA" if key_size > 0 => SecurityRating::Acceptable,
-        _ => SecurityRating::Acceptable,
+        _ => SecurityRating::NotEvaluated,
     }
 }
 
@@ -954,6 +956,36 @@ mod tests {
         assert_eq!(findings.len(), 2);
         assert_eq!(findings[1].severity, FindingSeverity::Pass);
         assert_eq!(findings[1].kind, FindingKind::EncryptedPrivateKey);
+    }
+
+    #[test]
+    fn encrypted_key_of_unread_strength_is_not_evaluated() {
+        for pem in [
+            "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nAAAA\n-----END RSA PRIVATE KEY-----",
+            "-----BEGIN EC PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nAAAA\n-----END EC PRIVATE KEY-----",
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----",
+        ] {
+            let result = audit(pem).expect("audit succeeds");
+            assert_eq!(result.rating, SecurityRating::NotEvaluated, "{pem}");
+        }
+    }
+
+    #[test]
+    fn encrypted_dsa_key_stays_deprecated() {
+        let pem = "-----BEGIN DSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nAAAA\n-----END DSA PRIVATE KEY-----";
+        let result = audit(pem).expect("audit succeeds");
+        assert_eq!(result.rating, SecurityRating::Deprecated);
+    }
+
+    #[test]
+    fn unread_size_or_unknown_algorithm_is_not_evaluated() {
+        for algorithm in ["RSA", "ECDSA", "Unknown"] {
+            assert_eq!(
+                determine_rating(algorithm, 0),
+                SecurityRating::NotEvaluated,
+                "{algorithm}"
+            );
+        }
     }
 
     #[test]
