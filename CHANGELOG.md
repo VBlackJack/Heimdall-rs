@@ -23,6 +23,21 @@ meant for users is published separately.
   route are listed before Start, rows arrive as servers answer, and each result is compared with
   the first one of the tool tab (kept in memory only). Exported as CSV.
 - SSH Server Audit: **Route via** a gateway, and Cancel now stops the probe itself.
+- **Copy text as soon as it is selected** setting (Terminal settings), on by default: off,
+  selecting copies nothing, and a right click or Ctrl+C copies the selected text, then drops
+  the selection; without a selection, a right click pastes and Ctrl+C reaches the shell. It
+  is written to the settings file only when off; an older version drops it at its first save
+  and copies on selection again.
+
+### Fixed
+
+- A lock that disconnects keeps open the tool tabs holding typed text in: the Hosts File Editor,
+  the Command Library (a command or runbook being written), DNS Batch, Firewall Tester, the SSH
+  Server Audit list, the Network Calculator, Diff, JSON, Regex, Text Case, Base64, Hash, the HMAC
+  message, URL, Cron Job, Crontab, SSH Config and the Authorized Keys options. Text pasted in these
+  tools stays in memory, hidden, while locked. A typed HMAC key, parameter values and a run's
+  values are still wiped. Quitting while locked asks first.
+- A save window left open behind a lock no longer writes its file; it is said after the unlock.
 
 ## [2026.123101] - 2026-12-31
 
@@ -44,11 +59,6 @@ Unsigned pre-release, for testing only.
   terminal, 10,000 by default as before. It applies to the tabs opened after the change, is
   carried over from the C# `TerminalScrollbackLines`, and is written to the settings file
   only when it differs from the default.
-- **Copy text as soon as it is selected** setting (Terminal settings), on by default: off,
-  selecting copies nothing, and a right click or Ctrl+C copies the selected text, then drops
-  the selection; without a selection, a right click pastes and Ctrl+C reaches the shell. It
-  is written to the settings file only when off; an older version drops it at its first save
-  and copies on selection again.
 - **Let terminal programs write to the clipboard (OSC 52)** setting (Terminal settings),
   off by default: a program such as tmux or vim, on a server included, can copy text to this
   computer's clipboard, up to 128 KiB. Reading the clipboard is never answered, nothing is
@@ -91,13 +101,6 @@ Unsigned pre-release, for testing only.
 
 ### Fixed
 
-- A lock that disconnects keeps open the tool tabs holding typed text in: the Hosts File Editor,
-  the Command Library (a command or runbook being written), DNS Batch, Firewall Tester, the SSH
-  Server Audit list, the Network Calculator, Diff, JSON, Regex, Text Case, Base64, Hash, the HMAC
-  message, URL, Cron Job, Crontab, SSH Config and the Authorized Keys options. Text pasted in these
-  tools stays in memory, hidden, while locked. A typed HMAC key, parameter values and a run's
-  values are still wiped. Quitting while locked asks first.
-- A save window left open behind a lock no longer writes its file; it is said after the unlock.
 - A save made in an external editor and not yet sent to the server is kept, encrypted, in the
   recovered edits when a lock that disconnects closes its tab, and offered after the unlock.
   Closing such a tab says that the save was not sent, and quitting asks about it on a tab no
