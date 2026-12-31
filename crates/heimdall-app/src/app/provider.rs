@@ -19,7 +19,9 @@
 
 use std::time::Duration;
 
-use heimdall_core::credential_provider::{MAX_TIMEOUT, MIN_TIMEOUT, PRESETS, ProviderKind};
+use heimdall_core::credential_provider::{
+    MAX_TIMEOUT, MIN_TIMEOUT, PRESETS, ProviderKind, ProviderSettings, preset_index_of,
+};
 use heimdall_ssh::Secret;
 
 use super::{App, Dialog, Effect};
@@ -131,13 +133,17 @@ impl App {
                 provider.timeout = timeout;
             }
             ProviderMessage::Preset(index) => {
-                let Some(preset) = PRESETS.get(index) else {
+                if PRESETS.get(index).is_none() {
                     return Vec::new();
-                };
-                preset.command.clone_into(&mut provider.command);
-                // The tool prints more than the value (KPScript's status line, pass's notes):
-                // only its first line is read. Every other preset turns it off.
-                provider.first_line_only = preset.first_line_only;
+                }
+                // A command the user wrote is theirs to give up: asked first.
+                if !provider.command.trim().is_empty()
+                    && preset_index_of(&provider.command).is_none()
+                {
+                    self.dialog = Some(Dialog::ConfirmProviderPreset(index));
+                    return Vec::new();
+                }
+                return self.apply_preset(index);
             }
             ProviderMessage::SaveUnlockSecret(secret) => {
                 let bytes = (!secret.expose().is_empty()).then(|| secret.expose().as_bytes());
@@ -161,7 +167,27 @@ impl App {
                 return Vec::new();
             }
         }
-        if *provider == before {
+        self.keep_provider(before)
+    }
+
+    /// Writes preset `index`'s command over the one there.
+    pub(super) fn apply_preset(&mut self, index: usize) -> Vec<Effect> {
+        let Some(preset) = PRESETS.get(index) else {
+            return Vec::new();
+        };
+        let provider = &mut self.settings.credential_provider;
+        let before = provider.clone();
+        preset.command.clone_into(&mut provider.command);
+        // The tool prints more than the value (KPScript's status line, pass's notes):
+        // only its first line is read. Every other preset turns it off.
+        provider.first_line_only = preset.first_line_only;
+        self.keep_provider(before)
+    }
+
+    /// Saves the provider's settings when they differ from `before`, put back when they
+    /// cannot be saved.
+    fn keep_provider(&mut self, before: ProviderSettings) -> Vec<Effect> {
+        if self.settings.credential_provider == before {
             return Vec::new();
         }
         self.provider_test = None;

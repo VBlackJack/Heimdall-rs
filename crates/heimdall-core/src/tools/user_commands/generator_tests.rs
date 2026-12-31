@@ -1843,3 +1843,18 @@ fn a_choice_is_exempt_from_the_rule_and_a_choice_with_no_values_is_not() {
         )]))
     );
 }
+
+#[test]
+fn a_choice_is_put_in_as_it_is_offered() {
+    let mut choice = parameter("v", true);
+    choice.kind = CHOICE_TYPE.to_owned();
+    choice.allowed_values = Some(vec!["B".to_owned(), "-v".to_owned(), "-V".to_owned()]);
+    assert_eq!(choice.choices(), ["B", "-v", "-V"]);
+    for (typed, put) in [("B", "B"), ("-V", "-V"), ("-v", "-v")] {
+        let made = render_one(LINUX, "x {v}", choice.clone(), typed).expect("offered");
+        assert!(made.contains(put), "{typed}: {made}");
+    }
+    choice.default_value = Some("b".to_owned());
+    let made = render_one(LINUX, "x {v}", choice, "").expect("the default");
+    assert!(made.contains('B'), "{made}");
+}
