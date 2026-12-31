@@ -216,6 +216,13 @@ fn assert_presets_alone(dir: &Path, app: &App, sessions: usize) {
         "{:?}",
         summary.warnings
     );
+    assert!(
+        summary
+            .warnings
+            .contains(&FileWarning::TunnelPresetsImported { count: 1 }),
+        "{:?}",
+        summary.warnings
+    );
     let store = ProfileStore::open(dir.join("profiles.toml")).expect("store");
     assert_eq!(store.tunnel_presets().len(), 1);
     assert_eq!(store.ssh_profiles().len(), sessions, "none added");
@@ -285,4 +292,32 @@ fn an_export_whose_presets_have_no_gateway_says_why_nothing_came() {
         warnings.as_slice(),
         [FileWarning::TunnelPresetsWithoutGateway { count: 1 }]
     );
+}
+
+#[test]
+fn an_import_that_writes_no_session_leaves_the_folders_as_they_are() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
+    store.merge_gateways([gateway("gw")]);
+    store.add_folders(&["Lab".to_owned()]);
+    store.save().expect("save");
+    let mut app = App::new(config(dir.path(), None));
+    app.update(Message::Sessions(SessionsMessage::FileRead(Ok(
+        ImportFile {
+            name: "export.json".to_owned(),
+            text: r#"{"schemaVersion":1,"servers":[]}"#.to_owned(),
+            settings: Some(format!(
+                r##"{{"sshGateways":[{{"id":"gw1","name":"Jump","host":"jump.lab","port":22}},
+                    {{"id":"gw2","name":"Unused","host":"unused.lab","port":22}}],
+                    "groupDefaults":{{"Lab":{{"color":"#FF5555","sshGatewayId":"gw2",
+                        "sshUsername":"intruder"}}}},
+                    "savedTunnelPresets":[{THROUGH_THE_FILE}]}}"##
+            )),
+            rename: "{name} (Imported {n})".to_owned(),
+        },
+    ))));
+    let store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
+    assert_eq!(store.tunnel_presets().len(), 1, "{:?}", app.dialog);
+    assert_eq!(store.folder_defaults().count(), 0);
+    assert_eq!(store.folder_color("Lab"), None);
 }

@@ -21,7 +21,8 @@ meant for users is published separately.
 - **Saved tunnel presets**, as in the C#: **Save as favorite preset** in the New tunnel dialog,
   and the list on the Tunnels page, each started in one click and checked as a typed tunnel
   is. Carried over from the C# `SavedTunnelPresets`, reverse ones left out and counted. They come even
-  when an import writes no session, with the gateways they need. They are
+  when an import writes no session, with the gateways they need. The import summary says
+  how many came in. They are
   written to `profiles.toml`; **an older version of Heimdall-rs drops them at its first save**.
 - **Agreement before a password manager lookup** of an imported session: until you allow it,
   the external credential provider is not asked, and the password is typed as usual. The

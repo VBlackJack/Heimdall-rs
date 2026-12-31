@@ -7558,7 +7558,7 @@ ui-lookup-none = aucun
 ui-lookup-allow = Autoriser
 ui-lookup-confirm-title = Autoriser la recherche d'identifiants ?
 ui-lookup-confirm-body = Le gestionnaire de mots de passe sera interrogé avec ces valeurs, et le mot de passe qu'il donne est envoyé à cet hôte.
-ui-status-lookup-waiting = Le gestionnaire de mots de passe n'a pas été interrogé : cette session a été importée. Clic droit, puis Confirmer la recherche d'identifiants.
+ui-status-lookup-waiting = Le gestionnaire de mots de passe n'a pas été interrogé : cette session vient d'un fichier importé. Clic droit sur la session importée dans la liste, puis Confirmer la recherche d'identifiants.
 ui-profile-error-lookup-not-saved = Le choix du gestionnaire de mots de passe n'a pas pu être enregistré. Vos modifications sont conservées.
 ui-import-tunnel-presets-without-gateway = { $count ->
     [one] { $count } favori de tunnel n'a pas été importé : sa passerelle n'est ni enregistrée ni dans le fichier.
@@ -7604,3 +7604,7 @@ ui-tool-authkeys-search-doubt-unread = { $count ->
 }
 ui-tool-authkeys-search-timed-out = Le serveur a mis trop de temps à répondre.
 ui-tool-authkeys-search-open-named = Ouvrir { $server }
+ui-import-tunnel-presets-imported = { $count ->
+    [one] { $count } favori de tunnel importé.
+   *[other] { $count } favoris de tunnel importés.
+  }

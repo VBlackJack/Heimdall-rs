@@ -172,6 +172,11 @@ pub(crate) fn unlimited_line(unlimited: usize) -> Option<String> {
     (unlimited > 0).then(|| fl!("ui-dialog-import-agent-key-unlimited", count = unlimited))
 }
 
+/// How many saved tunnel presets came in.
+fn imported_presets_line(count: usize) -> String {
+    fl!("ui-import-tunnel-presets-imported", count = count)
+}
+
 /// How many saved tunnel presets were not imported, and why.
 fn presets_line(count: usize, without_gateway: bool) -> String {
     if without_gateway {
@@ -199,6 +204,7 @@ pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {
                 let count: usize = *count;
                 fl!("ui-import-file-folders-created", count = count)
             }
+            FileWarning::TunnelPresetsImported { count } => imported_presets_line(*count),
             FileWarning::TunnelPresetsLeftOut { count } => presets_line(*count, false),
             FileWarning::TunnelPresetsWithoutGateway { count } => presets_line(*count, true),
             FileWarning::UnresolvedVariable { session, name } => fl!(

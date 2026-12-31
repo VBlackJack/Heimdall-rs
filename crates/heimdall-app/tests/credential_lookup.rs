@@ -522,3 +522,78 @@ fn a_choice_that_cannot_be_saved_keeps_the_form_and_says_so() {
     assert_eq!(*error, Some(DraftError::LookupNotSaved));
     assert!(app.waiting_lookup(&id()).is_some());
 }
+
+/// Gives the saved session `a` the host `host`, from the editor.
+fn change_host(app: &mut App, host: &str) {
+    app.update(Message::EditProfile(id()));
+    app.update(Message::ProfileField {
+        field: ProfileField::Host,
+        value: host.to_owned(),
+    });
+    app.update(Message::SaveProfile {
+        password: None,
+        passphrase: None,
+    });
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+}
+
+fn allow(app: &mut App) {
+    let shown = app.waiting_lookup(&id()).expect("waiting");
+    app.update(Message::AllowCredentialLookup { id: id(), shown });
+}
+
+#[test]
+fn a_tab_is_free_once_the_saved_session_is_allowed_and_says_what_it_holds() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = imported(dir.path());
+    let tab = open(&mut app);
+    change_host(&mut app, "b.lab");
+    allow(&mut app);
+    assert!(!tab_asks_provider(&mut app, tab, "a.lab"));
+    change_host(&mut app, "a.lab");
+    assert!(tab_asks_provider(&mut app, tab, "a.lab"));
+}
+
+/// The waiting SSH session `a` connected as RDP.
+fn connect_as_rdp(app: &mut App) -> (TabId, AttemptId) {
+    let effects = app.update(Message::ConnectAs {
+        id: id(),
+        protocol: ConnectAs::Rdp,
+    });
+    let [Effect::ConnectRdp { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    (*tab, *attempt)
+}
+
+/// Asks the RDP tab its password at `a.lab`: whether the provider is asked.
+fn rdp_tab_asks_provider(app: &mut App, (tab, attempt): (TabId, AttemptId)) -> bool {
+    let effects = app.update(Message::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::Question {
+            question: QuestionId::fresh(),
+            kind: password(3389),
+        },
+    });
+    matches!(effects.as_slice(), [Effect::AskCredentialProvider(_)])
+}
+
+#[test]
+fn a_connect_as_tab_is_free_once_its_source_is_allowed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = imported(dir.path());
+    let tab = connect_as_rdp(&mut app);
+    allow(&mut app);
+    assert!(rdp_tab_asks_provider(&mut app, tab));
+}
+
+#[test]
+fn a_connect_as_tab_stays_held_when_its_source_is_allowed_elsewhere() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = imported(dir.path());
+    let tab = connect_as_rdp(&mut app);
+    change_host(&mut app, "b.lab");
+    allow(&mut app);
+    assert!(!rdp_tab_asks_provider(&mut app, tab));
+}

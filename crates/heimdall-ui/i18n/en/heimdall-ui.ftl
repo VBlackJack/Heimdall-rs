@@ -7484,7 +7484,7 @@ ui-lookup-none = none
 ui-lookup-allow = Allow
 ui-lookup-confirm-title = Allow the credential lookup?
 ui-lookup-confirm-body = The password manager will be asked with these values, and the password it gives is sent to this host.
-ui-status-lookup-waiting = The password manager was not asked: this session was imported. Right-click it, then Confirm credential lookup.
+ui-status-lookup-waiting = The password manager was not asked: this session comes from an imported file. Right-click the imported session in the list, then Confirm credential lookup.
 ui-profile-error-lookup-not-saved = The password manager choice could not be saved. Your changes are still here.
 ui-import-tunnel-presets-without-gateway = { $count ->
     [one] { $count } saved tunnel preset was not imported: its gateway is neither saved nor in the file.
@@ -7530,3 +7530,7 @@ ui-tool-authkeys-search-doubt-unread = { $count ->
 }
 ui-tool-authkeys-search-timed-out = The server took too long to answer.
 ui-tool-authkeys-search-open-named = Open { $server }
+ui-import-tunnel-presets-imported = { $count ->
+    [one] { $count } saved tunnel preset imported.
+   *[other] { $count } saved tunnel presets imported.
+  }

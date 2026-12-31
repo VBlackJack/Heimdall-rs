@@ -4018,7 +4018,7 @@ pub struct App {
     kept_agent_keys: std::collections::HashMap<ProfileId, String>,
     /// What tabs opened on sessions still waiting would send to the password manager: held
     /// back until those very values are allowed, whatever became of the saved profile.
-    held_lookups: Vec<(ProfileId, LookupTarget)>,
+    held_lookups: Vec<provider_connect::HeldLookup>,
     /// The survey of the agents now awaited: an answer carrying another number is dropped.
     agent_survey_generation: u64,
     /// What the certificate chip of the profile form and the gateway dialog knows.

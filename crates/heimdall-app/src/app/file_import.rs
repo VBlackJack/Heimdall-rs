@@ -467,6 +467,7 @@ impl App {
             |item| !matches!(&item.subject, ResetSubject::Profile(id) if known.contains(id)),
         );
         let limited = self.limited_sessions();
+        let presets = report.tunnel_presets.len();
         // Before anything is written or removed.
         let before = await_lookups.then(|| self.store.lookups_before(session_ids(&report)));
         let merged = self.store.apply(|store| {
@@ -533,7 +534,7 @@ impl App {
                 warnings: summary_warnings(
                     reset_and_kept_warnings(resets, kept),
                     self.forget_moved_passwords(&moved),
-                    report.tunnel_presets_left_out,
+                    (presets, report.tunnel_presets_left_out),
                     created_folders,
                 ),
                 stored_credentials: None,
@@ -565,15 +566,18 @@ impl App {
 }
 
 /// The lines of the summary: what was `reset` or kept, the passwords `moved` sessions lost,
-/// the presets left out and the empty folders made.
+/// the presets imported and left out, and the empty folders made.
 fn summary_warnings(
     reset: Vec<FileWarning>,
     moved: Vec<FileWarning>,
-    presets_left_out: usize,
+    (presets, presets_left_out): (usize, usize),
     created_folders: usize,
 ) -> Vec<FileWarning> {
     let mut warnings = reset;
     warnings.extend(moved);
+    if presets > 0 {
+        warnings.push(FileWarning::TunnelPresetsImported { count: presets });
+    }
     if presets_left_out > 0 {
         warnings.push(FileWarning::TunnelPresetsLeftOut {
             count: presets_left_out,
@@ -711,8 +715,9 @@ pub(super) fn recording_names(report: &ImportReport) -> Vec<String> {
 }
 
 /// For an import that writes no session: keeps the tunnel presets whose gateway is saved
-/// or in the file, and of the file's gateways only those they go through. How many presets
-/// are left out.
+/// or in the file, and of the file's gateways only those they go through. What the file
+/// says of folders and sessions is dropped: it would change those saved already. How many
+/// presets are left out.
 pub(super) fn keep_presets_only(report: &mut ImportReport, saved: &[SshGateway]) -> usize {
     let folded = |id: &ProfileId| id.as_str().trim().to_lowercase();
     let known: HashSet<String> = saved
@@ -749,6 +754,10 @@ pub(super) fn keep_presets_only(report: &mut ImportReport, saved: &[SshGateway])
     if report.gateways.is_empty() {
         report.gateway_dropped.clear();
     }
+    report.folder_colors.clear();
+    report.folder_defaults.clear();
+    report.favorites.clear();
+    report.metadata.clear();
     before - report.tunnel_presets.len()
 }
 

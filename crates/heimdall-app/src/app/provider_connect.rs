@@ -133,6 +133,24 @@ pub(super) fn lookup_of(profile: &TabProfile) -> Option<(&ProfileId, LookupTarge
     })
 }
 
+/// What a tab opened on a session still waiting would send.
+#[derive(PartialEq, Eq)]
+pub(super) struct HeldLookup {
+    /// The tab's profile.
+    id: ProfileId,
+    /// What it would send.
+    values: LookupTarget,
+    /// For a session derived from a saved one, as Connect as does: that one, and what it
+    /// sent then.
+    source: Option<(ProfileId, LookupTarget)>,
+}
+
+/// Whether `now` sends what `then` did, the account apart: it is typed for the session.
+fn same_destination(now: &LookupTarget, then: &LookupTarget) -> bool {
+    (&now.title, &now.host, now.port, &now.gateway)
+        == (&then.title, &then.host, then.port, &then.gateway)
+}
+
 impl App {
     /// The attempt tab `id` is in, for a question to the provider to be dropped when the
     /// attempt is given up while the tab stays open.
@@ -178,15 +196,45 @@ impl App {
         if let Some((id, target)) = lookup_of(profile)
             && self.store.awaits_credential_lookup(id)
         {
-            self.hold_values(id.clone(), target);
+            self.hold_values(HeldLookup {
+                id: id.clone(),
+                values: target,
+                source: None,
+            });
         }
     }
 
-    /// Holds back the lookup of `target` for profile `id` until it is allowed.
-    pub(super) fn hold_values(&mut self, id: ProfileId, target: LookupTarget) {
-        let held = (id, target);
+    /// Holds back the lookup of `derived`, a session made from the saved one `source`,
+    /// while that one waits.
+    pub(super) fn hold_derived_lookup(&mut self, source: &ProfileId, derived: &TabProfile) {
+        if self.store.awaits_credential_lookup(source)
+            && let Some(then) = self.store.lookup_target(source)
+            && let Some((id, values)) = lookup_of(derived)
+        {
+            self.hold_values(HeldLookup {
+                id: id.clone(),
+                values,
+                source: Some((source.clone(), then)),
+            });
+        }
+    }
+
+    fn hold_values(&mut self, held: HeldLookup) {
         if !self.held_lookups.contains(&held) {
             self.held_lookups.push(held);
+        }
+    }
+
+    /// Whether the saved session `held` goes back to is allowed for what it holds.
+    fn released(&self, held: &HeldLookup) -> bool {
+        let allowed = |id: &ProfileId| {
+            (!self.store.awaits_credential_lookup(id))
+                .then(|| self.store.lookup_target(id))
+                .flatten()
+        };
+        match &held.source {
+            None => allowed(&held.id).is_some_and(|now| now == held.values),
+            Some((source, then)) => allowed(source).is_some_and(|now| same_destination(&now, then)),
         }
     }
 
@@ -197,7 +245,7 @@ impl App {
                 || self
                     .held_lookups
                     .iter()
-                    .any(|(held, values)| held == id && *values == target)
+                    .any(|held| held.id == *id && held.values == target && !self.released(held))
         })
     }
 
@@ -211,7 +259,7 @@ impl App {
         match allowed {
             Ok(true) => self
                 .held_lookups
-                .retain(|(held, values)| held != id || values != shown),
+                .retain(|held| held.id != *id || held.values != *shown),
             // The editor's notice already shows what the profile says now.
             Ok(false) if matches!(self.dialog, Some(Dialog::EditProfile { .. })) => {}
             Ok(false) => self.ask_credential_lookup(id),

@@ -152,6 +152,11 @@ pub enum FileWarning {
         /// How many folders are kept.
         limit: usize,
     },
+    /// Saved tunnel presets the import brought: said in the summary.
+    TunnelPresetsImported {
+        /// How many.
+        count: usize,
+    },
     /// Saved tunnel presets the file holds that are not imported.
     TunnelPresetsLeftOut {
         /// How many.
