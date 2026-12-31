@@ -4642,6 +4642,7 @@ ui-tool-sshaudit-fleet-error = Fleet compliance scan failed: { $error }
 ui-tool-sshaudit-fleet-target-profile = Profile
 ui-tool-sshaudit-fleet-target-gateway = Gateway
 ui-tool-sshaudit-fleet-target-host-key = HostKey
+ui-tool-sshaudit-fleet-line = [{ $kind }] { $name }: { $what }
 ui-tool-sshaudit-fleet-finding-legacy = Allows legacy cryptographic algorithms (SHA-1 / CBC / ssh-rsa).
 ui-tool-sshaudit-fleet-finding-key-missing = Configured SSH key file is missing or unreadable.
 ui-tool-sshaudit-fleet-finding-key-unparseable = Configured SSH key file is corrupt or not a recognized SSH key format.

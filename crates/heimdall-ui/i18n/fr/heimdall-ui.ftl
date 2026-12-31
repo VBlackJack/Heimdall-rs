@@ -4704,6 +4704,7 @@ ui-tool-sshaudit-fleet-error = Échec de l'analyse de conformité du parc : { $e
 ui-tool-sshaudit-fleet-target-profile = Profil
 ui-tool-sshaudit-fleet-target-gateway = Passerelle
 ui-tool-sshaudit-fleet-target-host-key = Clé d'hôte
+ui-tool-sshaudit-fleet-line = [{ $kind }] { $name } : { $what }
 ui-tool-sshaudit-fleet-finding-legacy = Autorise des algorithmes cryptographiques anciens (SHA-1 / CBC / ssh-rsa).
 ui-tool-sshaudit-fleet-finding-key-missing = Le fichier de clé SSH configuré est introuvable ou illisible.
 ui-tool-sshaudit-fleet-finding-key-unparseable = Le fichier de clé SSH configuré est corrompu ou dans un format non reconnu.

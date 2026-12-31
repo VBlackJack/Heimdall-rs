@@ -671,7 +671,12 @@ fn finding_line(finding: &Finding) -> String {
             minimum = fleet::MIN_RSA_HOST_KEY_BITS
         ),
     };
-    format!("[{kind}] {}: {what}", finding.target)
+    fl!(
+        "ui-tool-sshaudit-fleet-line",
+        kind = kind.as_str(),
+        name = finding.target.as_str(),
+        what = what.as_str()
+    )
 }
 
 fn pick_file(tab: TabId, main: Option<window::Id>) -> Task<Message> {

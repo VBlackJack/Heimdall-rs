@@ -4695,6 +4695,7 @@ ui-tool-sshaudit-fleet-error = Error al analizar la flota SSH: { $error }
 ui-tool-sshaudit-fleet-target-profile = Perfil
 ui-tool-sshaudit-fleet-target-gateway = Pasarela
 ui-tool-sshaudit-fleet-target-host-key = Clave de host
+ui-tool-sshaudit-fleet-line = [{ $kind }] { $name }: { $what }
 ui-tool-sshaudit-fleet-finding-legacy = Permite algoritmos criptográficos heredados (SHA-1 / CBC / ssh-rsa).
 ui-tool-sshaudit-fleet-finding-key-missing = El archivo de clave SSH configurado no existe o no se puede leer.
 ui-tool-sshaudit-fleet-finding-key-unparseable = El archivo de clave SSH configurado está dañado o en un formato no reconocido.
