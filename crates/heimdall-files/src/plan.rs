@@ -123,7 +123,7 @@ pub struct Plan {
     /// Entries each picked entry's walk left out: links, special files, unusable names.
     left_out: Vec<usize>,
     /// What replacing the files in the way would lose, by their entry: those asked.
-    losses: HashMap<usize, Losses>,
+    losses: Box<[(usize, Losses)]>,
 }
 
 impl Plan {
@@ -158,15 +158,20 @@ impl Plan {
             .copied()
     }
 
-    /// Keeps what replacing the file of entry `index` would lose.
-    pub fn set_losses(&mut self, index: usize, losses: Losses) {
-        self.losses.insert(index, losses);
+    /// Keeps what replacing the files of the entries named would lose.
+    pub fn set_losses(&mut self, mut losses: Vec<(usize, Losses)>) {
+        losses.sort_unstable_by_key(|&(index, _)| index);
+        self.losses = losses.into_boxed_slice();
     }
 
     /// What replacing the file of entry `index` would lose; nothing when not asked.
     #[must_use]
     pub fn losses(&self, index: usize) -> Losses {
-        self.losses.get(&index).copied().unwrap_or_default()
+        self.losses
+            .binary_search_by_key(&index, |&(at, _)| at)
+            .ok()
+            .map(|at| self.losses[at].1)
+            .unwrap_or_default()
     }
 
     /// Entries the walk of picked entry `root` left out.
@@ -591,7 +596,7 @@ impl Walk {
             Policy::Transfer,
         );
         Plan {
-            losses: HashMap::new(),
+            losses: Box::default(),
             download,
             roots: self.left_out.len(),
             steps: self.steps,

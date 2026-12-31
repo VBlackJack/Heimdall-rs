@@ -106,9 +106,12 @@ fn details<'a>(row: &ConflictRow) -> Column<'a, Message> {
     }
     if row.losses.any() {
         lines = lines.push(
-            text(fl!("ui-files-loss", what = texts::losses(row.losses)))
-                .size(font_size::CAPTION)
-                .style(styles::warning_text),
+            text(fl!(
+                "ui-files-loss",
+                what = crate::texts::losses(row.losses)
+            ))
+            .size(font_size::CAPTION)
+            .style(styles::warning_text),
         );
     }
     lines

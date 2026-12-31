@@ -2117,9 +2117,7 @@ async fn ask_losses(shell: &heimdall_ssh::Connection, plan: &mut Plan, cancel: &
         })
         .unzip();
     let found = crate::loss::probe_losses(shell, &files, cancel).await;
-    for (index, losses) in indices.into_iter().zip(found) {
-        plan.set_losses(index, losses);
-    }
+    plan.set_losses(indices.into_iter().zip(found).collect());
 }
 
 /// What planning a transfer reports.

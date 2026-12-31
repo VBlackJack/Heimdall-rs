@@ -15257,10 +15257,7 @@ fn edit_task(effect: Effect) -> Task<Message> {
         | Effect::SudoListRemote { .. }) => sudo_task(effect),
         Effect::ProbeLoss { tab, shell, file } => Task::perform(
             async move {
-                let cancel = tokio_util::sync::CancellationToken::new();
-                let asked = std::slice::from_ref(&file);
-                let found = heimdall_app::loss::probe_losses(&shell, asked, &cancel).await;
-                let losses = found.first().copied().unwrap_or_default();
+                let losses = heimdall_app::loss::probe_one(&shell, &file).await;
                 (file.path, losses)
             },
             move |(remote, losses)| {

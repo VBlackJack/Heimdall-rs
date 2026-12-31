@@ -41,6 +41,13 @@ pub struct Replaced {
     pub modified: Option<u64>,
 }
 
+/// What saving over `file` would lose, asked alone, as it is opened in an editor.
+pub async fn probe_one(shell: &Connection, file: &Replaced) -> Losses {
+    let asked = std::slice::from_ref(file);
+    let found = probe_losses(shell, asked, &CancellationToken::new()).await;
+    found.first().copied().unwrap_or_default()
+}
+
 /// What replacing each of `files` would lose, in their order. A shell that refuses, fails or
 /// does not answer in time leaves them not fully checked: said in the log alone.
 pub async fn probe_losses(
