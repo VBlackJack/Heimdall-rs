@@ -127,8 +127,9 @@ impl App {
     /// before a deletion, as the C# bar goes then.
     ///
     /// Only the bar goes: the change itself is kept, so an undo asked for (Ctrl+Z) still
-    /// runs its own check. An unrelated deletion does not lose the undo, and one that
-    /// touched what would be put back is refused with a conflict.
+    /// runs its own check: refused with a conflict when what the change left is no longer
+    /// as it was. Deleting the folder a move emptied is not such a case: the undo brings
+    /// back what was moved, and that folder with it, nothing lost.
     #[must_use]
     pub fn undo_offer(&self) -> Option<OrganizationChange> {
         let (last, at) = self.last_move.as_ref()?;

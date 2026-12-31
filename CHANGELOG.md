@@ -19,8 +19,9 @@ meant for users is published separately.
 ### Added
 
 - The session tree, as the C# v2026.123001: after a session or a folder is deleted, the Undo
-  bar no longer offers the change made before (Ctrl+Z still undoes it, unless the deletion
-  touched what it would put back); after a drag, the arrows go on from the folder moved,
+  bar no longer offers the change made before (Ctrl+Z still undoes it, unless what it
+  left has changed; after the folder a move emptied is deleted, it brings back what was
+  moved and that folder); after a drag, the arrows go on from the folder moved,
   or from the closed folder hiding the session; Escape reduces a selection of several to the
   focused session, else clears the search. In the new session window the name takes the
   focus once the protocol is chosen.
