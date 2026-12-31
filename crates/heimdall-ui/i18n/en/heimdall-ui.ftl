@@ -7227,3 +7227,5 @@ ui-health-uptime = Uptime
 ui-health-load = Load Avg
 ui-health-uptime-value = { $days } d { $hours } h { $minutes } min
 ui-health-load-value = { $one } { $five } { $fifteen }
+
+ui-tool-portscan-open-browser = Open in Browser ({ $url })

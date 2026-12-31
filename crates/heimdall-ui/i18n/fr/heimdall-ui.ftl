@@ -7301,3 +7301,5 @@ ui-health-uptime = Disponibilité
 ui-health-load = Charge moy.
 ui-health-uptime-value = { $days } j { $hours } h { $minutes } min
 ui-health-load-value = { $one } { $five } { $fifteen }
+
+ui-tool-portscan-open-browser = Ouvrir dans le navigateur ({ $url })

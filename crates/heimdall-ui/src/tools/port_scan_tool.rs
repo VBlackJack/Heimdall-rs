@@ -23,7 +23,7 @@
 //! connections under way; each batch of results carries its scan's number, so one of an
 //! earlier scan never lands in a later one. Above
 //! [`port_scanner::LARGE_PORT_COUNT_WARNING`] ports the scan is confirmed first, as the C#
-//! asks.
+//! asks. An open web port of a scan made from here opens in the browser.
 
 use std::time::Duration;
 
@@ -62,6 +62,12 @@ const EVENT_BUFFER: usize = 16;
 /// What the CSV export's suggested name starts with, as the C# `portscan_{host}_{now}.csv`.
 const EXPORT_PREFIX: &str = "portscan";
 
+/// The ports the C# offers to open in the browser.
+const WEB_PORTS: [u16; 8] = [80, 443, 8080, 8443, 8006, 5000, 3000, 9090];
+
+/// Those of [`WEB_PORTS`] opened over HTTPS; the others over HTTP.
+const HTTPS_PORTS: [u16; 2] = [443, 8443];
+
 /// Messages emitted by the port scanner view.
 #[derive(Debug, Clone)]
 pub enum PortScanMessage {
@@ -87,6 +93,8 @@ pub enum PortScanMessage {
     Ended(u64),
     /// Save the CSV export to a file, as the C# `OnExportCsvClick`.
     ExportCsv,
+    /// Open this address of an open web port in the browser.
+    OpenInBrowser(String),
 }
 
 /// What a scan is asked for, once validated.
@@ -111,6 +119,10 @@ pub struct PortScanPane {
     /// The port count of a scan waiting for its confirmation.
     confirming: Option<usize>,
     error: Option<String>,
+    /// The host of the latest scan, when it was made from this computer: what the browser
+    /// is pointed at, whatever the field says since. None for a scan through a gateway, whose
+    /// hosts the browser would look for from here.
+    browser_host: Option<String>,
     /// Every result, in port order.
     results: Vec<PortProbeResult>,
     /// The ports of the scan.
@@ -129,6 +141,7 @@ impl Default for PortScanPane {
             stop: None,
             confirming: None,
             error: None,
+            browser_host: None,
             results: Vec::new(),
             total: 0,
             summary: PortScanSummary::default(),
@@ -143,6 +156,8 @@ pub enum Outcome {
     Task(Task<Message>),
     /// Save this export to the file the user picks.
     Save(FileExport),
+    /// Open this address in the system's browser.
+    Open(String),
 }
 
 /// The text of a validation error key of [`port_scanner`].
@@ -153,6 +168,17 @@ fn input_error(key: &str) -> String {
         "ui-tool-portscan-error-timeout-invalid" => fl!("ui-tool-portscan-error-timeout-invalid"),
         _ => fl!("ui-tool-portscan-error-ports-invalid"),
     }
+}
+
+/// The address the browser is given for `port` of `host`; `None` for a port that is no web
+/// port, or a host that forms no address.
+fn web_url(host: &str, port: u16) -> Option<String> {
+    if !WEB_PORTS.contains(&port) {
+        return None;
+    }
+    let use_http = !HTTPS_PORTS.contains(&port);
+    let url = heimdall_core::web::address(host, port, use_http, None).ok()?;
+    heimdall_app::external_url::launchable_url(&url)
 }
 
 /// Why the host gave no address, in the user's words.
@@ -255,6 +281,9 @@ impl PortScanPane {
         };
         match self.start(confirmed) {
             Some(request) => {
+                if via.is_some() {
+                    self.browser_host = None;
+                }
                 let (task, handle) = scan_run(tab, self.run, request, via);
                 self.stop = Some(handle.abort_on_drop());
                 Outcome::Task(task)
@@ -308,6 +337,7 @@ impl PortScanPane {
                     self.finish();
                 }
             }
+            PortScanMessage::OpenInBrowser(url) => return Outcome::Open(url),
             PortScanMessage::ExportCsv => {
                 if !self.results.is_empty() {
                     let csv = port_scanner::format_port_scan_csv(&self.results);
@@ -360,6 +390,7 @@ impl PortScanPane {
         self.run = self.run.wrapping_add(1);
         self.running = true;
         self.error = None;
+        self.browser_host = Some(request.host.clone());
         self.results.clear();
         self.total = count;
         self.summary = PortScanSummary::default();
@@ -372,6 +403,14 @@ impl PortScanPane {
         if let Some(stop) = self.stop.take() {
             stop.abort();
         }
+    }
+
+    /// The address `result` opens in the browser, when it has one.
+    fn browser_url(&self, result: &PortProbeResult) -> Option<String> {
+        if result.status != PortStatus::Open {
+            return None;
+        }
+        web_url(self.browser_host.as_deref()?, result.port)
     }
 
     /// The rows shown: every result, or past [`MAX_SHOWN_ROWS`] the open ports alone.
@@ -591,7 +630,7 @@ impl PortScanPane {
                     fl!("ui-tool-portscan-no-latency")
                 };
 
-                let item_row = row![
+                let mut item_row = row![
                     text(fl!("ui-tool-portscan-port", port = r.port.to_string()))
                         .size(font_size::BODY)
                         .font(super::BOX_FONT)
@@ -608,6 +647,13 @@ impl PortScanPane {
                 ]
                 .spacing(spacing::SM)
                 .align_y(Alignment::Center);
+                if let Some(url) = self.browser_url(r) {
+                    item_row = item_row.push(super::action_button(
+                        fl!("ui-tool-portscan-open-browser", url = url.as_str()),
+                        false,
+                        Some(send(PortScanMessage::OpenInBrowser(url.clone()))),
+                    ));
+                }
 
                 list_col = list_col.push(
                     container(item_row)
@@ -782,6 +828,111 @@ mod tests {
         );
         pane.apply(PortScanMessage::PortsChanged("1-30000".into()));
         assert_eq!(pane.confirming, None, "a new range is asked again");
+    }
+
+    fn open(port: u16) -> PortProbeResult {
+        PortProbeResult {
+            status: PortStatus::Open,
+            latency_ms: 1.0,
+            ..closed(port)
+        }
+    }
+
+    #[test]
+    fn an_open_web_port_has_an_address_over_the_schemes_of_the_csharp() {
+        let mut pane = filled("web.lab", "22");
+        started(&mut pane);
+        for (port, url) in [
+            (80, "http://web.lab"),
+            (443, "https://web.lab"),
+            (8080, "http://web.lab:8080"),
+            (8443, "https://web.lab:8443"),
+            (8006, "http://web.lab:8006"),
+            (5000, "http://web.lab:5000"),
+            (3000, "http://web.lab:3000"),
+            (9090, "http://web.lab:9090"),
+        ] {
+            assert_eq!(pane.browser_url(&open(port)).as_deref(), Some(url));
+        }
+        assert_eq!(pane.browser_url(&closed(80)), None, "a closed port");
+        assert_eq!(pane.browser_url(&open(22)), None, "no web port");
+        let mut filtered = closed(443);
+        filtered.status = PortStatus::Filtered;
+        assert_eq!(pane.browser_url(&filtered), None);
+    }
+
+    #[test]
+    fn an_ipv6_host_is_bracketed_and_a_zone_has_no_address() {
+        assert_eq!(
+            web_url("fe80::1", 8443).as_deref(),
+            Some("https://[fe80::1]:8443")
+        );
+        assert_eq!(web_url("::1", 80).as_deref(), Some("http://[::1]"));
+        assert_eq!(web_url("fe80::1%eth0", 80), None);
+    }
+
+    #[test]
+    fn the_address_is_of_the_host_scanned_not_of_the_field_edited_since() {
+        let mut pane = filled("first.lab", "80");
+        started(&mut pane);
+        pane.apply(PortScanMessage::Ended(pane.run));
+        pane.apply(PortScanMessage::HostChanged("other.lab".into()));
+        assert_eq!(
+            pane.browser_url(&open(80)).as_deref(),
+            Some("http://first.lab")
+        );
+        assert!(matches!(
+            pane.apply(PortScanMessage::OpenInBrowser("http://first.lab".into())),
+            Outcome::Open(url) if url == "http://first.lab"
+        ));
+    }
+
+    /// A tab identifier, made by opening a tool in an application of its own folder.
+    fn tab_id() -> TabId {
+        use heimdall_app::tools::{ToolContext, ToolId};
+        use heimdall_app::{App, AppConfig, Message as AppMessage, ToolsMessage};
+        let folder = tempfile::tempdir().expect("folder");
+        let mut app = App::new(AppConfig {
+            profiles_file: folder.path().join("profiles.toml"),
+            known_hosts: folder.path().join("known_hosts"),
+            legacy_dir: None,
+            agent: heimdall_ssh::AgentSource::Disabled,
+            initial_grid: heimdall_term::GridSize { cols: 80, rows: 24 },
+            files_start: folder.path().to_owned(),
+            system_credentials: heimdall_app::SystemCredentials::memory(),
+        });
+        let _ = app.update(AppMessage::Tools(ToolsMessage::Open {
+            tool: ToolId::PortScan,
+            title: "scan".to_owned(),
+            context: ToolContext::default(),
+        }));
+        app.tabs.last().expect("a tab").id
+    }
+
+    #[test]
+    fn a_scan_through_a_gateway_offers_no_browser() {
+        let tab = tab_id();
+        let route = ToolRoute::new(
+            Vec::new(),
+            Vec::new(),
+            heimdall_ssh::ConnectOptions::new("known_hosts".into()),
+        );
+        let mut pane = filled("web.lab", "80");
+        // The scan's task is never run.
+        assert!(matches!(
+            pane.update(tab, PortScanMessage::Start, Some(route)),
+            Outcome::Task(_)
+        ));
+        assert_eq!(pane.browser_url(&open(80)), None);
+        pane.apply(PortScanMessage::Stop);
+        assert!(matches!(
+            pane.update(tab, PortScanMessage::Start, None),
+            Outcome::Task(_)
+        ));
+        assert_eq!(
+            pane.browser_url(&open(80)).as_deref(),
+            Some("http://web.lab")
+        );
     }
 
     #[test]

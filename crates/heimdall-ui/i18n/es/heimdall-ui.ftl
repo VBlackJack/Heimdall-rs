@@ -7287,3 +7287,5 @@ ui-health-uptime = Tiempo activo
 ui-health-load = Carga prom.
 ui-health-uptime-value = { $days } d { $hours } h { $minutes } min
 ui-health-load-value = { $one } { $five } { $fifteen }
+
+ui-tool-portscan-open-browser = Abrir en el navegador ({ $url })

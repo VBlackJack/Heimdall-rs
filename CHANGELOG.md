@@ -14,6 +14,8 @@ meant for users is published separately.
 ### Added
 
 - The server health panel shows the uptime and the load averages of a Linux server.
+- Port scanner: an open port 80, 443, 8080, 8443, 8006, 5000, 3000 or 9090 has an **Open in
+  Browser** button, over HTTPS for 443 and 8443. A scan through a gateway has none.
 
 ### Fixed
 
