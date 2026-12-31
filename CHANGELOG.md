@@ -14,8 +14,10 @@ meant for users is published separately.
 ### Fixed
 
 - Files tabs on one server share their bookmarks: a bookmark added or removed in one tab shows
-  in the others, and a tab no longer writes its own list over theirs. When the bookmarks file
-  cannot be written, nothing changes and the status bar says so.
+  in the others, and a tab no longer writes its own list over theirs. When writing the
+  bookmarks file fails, nothing changes and the status bar says so. A file written by a newer
+  version, or one that could not be read at start, is still left as it is: the change then
+  lasts for the run only.
 - SSH key audit: an encrypted key whose strength cannot be read is rated **Not evaluated**
   instead of **Acceptable**, as is an RSA or ECDSA key whose size cannot be read.
 - New tunnel: a remote host written with a port, such as `db:5432`, is refused instead of

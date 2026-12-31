@@ -1684,8 +1684,32 @@ async fn a_bookmark_change_that_cannot_be_saved_changes_no_tab_and_says_so() {
         assert_eq!(bookmarked(&app, tab), ["/var/log"], "add");
     }
 
-    listed_remote(&mut app, first, "/srv", Vec::new());
-    files(&mut app, FilesMessage::Bookmark { tab: first });
+    // Another notice in between, so that the removal has to say it again.
+    listed_remote(
+        &mut app,
+        first,
+        "/srv",
+        vec![remote_entry(b"run.sh", EntryKind::File, 1)],
+    );
+    files(
+        &mut app,
+        FilesMessage::Select {
+            tab: first,
+            side: Side::Remote,
+            index: 0,
+        },
+    );
+    files(
+        &mut app,
+        FilesMessage::CopyPath {
+            tab: first,
+            side: Side::Remote,
+        },
+    );
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::PathCopied("/srv/run.sh".to_owned()))
+    );
     files(
         &mut app,
         FilesMessage::RemoveBookmark {
@@ -1697,4 +1721,59 @@ async fn a_bookmark_change_that_cannot_be_saved_changes_no_tab_and_says_so() {
     for tab in [first, second] {
         assert_eq!(bookmarked(&app, tab), ["/var/log"], "remove");
     }
+}
+
+#[tokio::test]
+async fn a_session_ready_again_merges_the_stored_bookmarks_and_the_tabs_unsaved_ones() {
+    let dir = tempfile::tempdir().expect("dir");
+    FilesState::open(dir.path().join(FILES_STATE_FILE_NAME))
+        .set_bookmarks(SERVER_A, vec!["/opt".to_owned(), "/opt".to_owned()])
+        .expect("saved");
+    let mut app = app(dir.path());
+    let (first, attempt) = match app
+        .update(Message::OpenFiles(ProfileId::new("a")))
+        .as_slice()
+    {
+        [Effect::Connect { tab, attempt, .. }] => (*tab, *attempt),
+        other => panic!("expected a connect, got {other:?}"),
+    };
+    ready(&mut app, first, attempt).await;
+    assert_eq!(bookmarked(&app, first), ["/opt"], "once each");
+    let (second, _) = opened(&mut app).await;
+
+    // A folder whose name is not text: not stored, so its own tab's alone.
+    let request = remote_request(&mut app, first);
+    files(
+        &mut app,
+        FilesMessage::RemoteListed {
+            tab: first,
+            request,
+            result: Ok((
+                RemotePath::from_bytes(b"/caf\xE9".to_vec()),
+                Vec::new(),
+                LeftOut::default(),
+            )),
+        },
+    );
+    files(&mut app, FilesMessage::Bookmark { tab: first });
+    bookmark_folder(&mut app, first, "/etc");
+    let unsaved = RemotePath::from_bytes(b"/caf\xE9".to_vec()).display();
+    assert_eq!(bookmarked(&app, first), ["/opt", unsaved.as_str(), "/etc"]);
+    assert_eq!(bookmarked(&app, second), ["/opt", "/etc"]);
+    files(
+        &mut app,
+        FilesMessage::RemoveBookmark {
+            tab: second,
+            index: 0,
+        },
+    );
+
+    app.update(Message::Connection {
+        tab: first,
+        attempt,
+        event: ConnectionEvent::Closed { exit_status: None },
+    });
+    ready(&mut app, first, attempt).await;
+    assert_eq!(bookmarked(&app, first), ["/etc", unsaved.as_str()]);
+    assert_eq!(bookmarked(&app, second), ["/etc"]);
 }
