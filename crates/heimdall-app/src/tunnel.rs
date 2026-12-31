@@ -198,7 +198,7 @@ pub struct TunnelForm {
     /// Label, as typed.
     pub label: String,
     /// The "Reconnect automatically" box: the tunnel opens again by itself when its gateway
-    /// connection drops. Not saved, as the tunnel is not.
+    /// connection drops. Saved only in a preset, the tunnel itself is not.
     pub auto_reconnect: bool,
     /// The "Save as favorite preset" box: opening the tunnel keeps it too.
     pub save_preset: bool,

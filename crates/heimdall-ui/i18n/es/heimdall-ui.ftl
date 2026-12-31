@@ -7541,3 +7541,7 @@ ui-lookup-confirm-title = ¿Permitir la búsqueda de credenciales?
 ui-lookup-confirm-body = Se consultará el gestor de contraseñas con estos valores, y la contraseña que devuelva se enviará a este host.
 ui-status-lookup-waiting = No se ha consultado el gestor de contraseñas: esta sesión se ha importado. Haga clic derecho en ella y confirme la búsqueda de credenciales.
 ui-profile-error-lookup-not-saved = No se pudo guardar la elección del gestor de contraseñas. Sus cambios siguen aquí.
+ui-import-tunnel-presets-without-gateway = { $count ->
+    [one] No se ha importado { $count } favorito de túnel: su pasarela no está guardada ni en el archivo.
+   *[other] No se han importado { $count } favoritos de túnel: su pasarela no está guardada ni en el archivo.
+  }

@@ -20,10 +20,11 @@ use std::path::Path;
 
 use heimdall_app::tunnel::{TunnelField, TunnelProblem};
 use heimdall_app::{
-    App, AppConfig, Dialog, Effect, GatewaysMessage, ImportSummary, Message, Notice,
-    SystemCredentials, TunnelMessage,
+    App, AppConfig, Dialog, Effect, GatewaysMessage, ImportFile, ImportSummary, Message, Notice,
+    ProfileImportMessage, SessionsMessage, SystemCredentials, TunnelMessage,
 };
 use heimdall_core::import::foreign::FileWarning;
+use heimdall_core::import::rdp_file::Conflict;
 use heimdall_core::profile::{ProfileId, SshGateway};
 use heimdall_core::store::ProfileStore;
 use heimdall_core::tunnel_preset::{PresetMode, TunnelPreset};
@@ -178,5 +179,110 @@ fn the_csharp_presets_imported_twice_are_listed_once_and_those_left_out_said() {
         app.preset_gateway(preset)
             .map(|gateway| gateway.name.as_str()),
         Some("Bastion")
+    );
+}
+
+/// Reads an export holding `servers` and, in its settings, two gateways and a preset
+/// through the first, beside one through a gateway nowhere to be found.
+fn read_export(app: &mut App, servers: &str, presets: &str) {
+    app.update(Message::Sessions(SessionsMessage::FileRead(Ok(
+        ImportFile {
+            name: "export.json".to_owned(),
+            text: format!(r#"{{"schemaVersion":1,"servers":[{servers}]}}"#),
+            settings: Some(format!(
+                r#"{{"sshGateways":[{{"id":"gw1","name":"Jump","host":"jump.lab","port":22}},
+                    {{"id":"gw2","name":"Unused","host":"unused.lab","port":22}}],
+                    "savedTunnelPresets":[{presets}]}}"#
+            )),
+            rename: "{name} (Imported {n})".to_owned(),
+        },
+    ))));
+}
+
+const THROUGH_THE_FILE: &str =
+    r#"{"id":"p1","gatewayId":"gw1","localPort":9443,"remoteHost":"wiki.lab","remotePort":443}"#;
+const THROUGH_NOTHING: &str =
+    r#"{"id":"p2","gatewayId":"gone","localPort":9444,"remoteHost":"git.lab","remotePort":443}"#;
+
+/// What an import that wrote no session brought, and what it says it left out.
+fn assert_presets_alone(dir: &Path, app: &App, sessions: usize) {
+    let Some(Dialog::ImportDone(summary)) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert!(
+        summary
+            .warnings
+            .contains(&FileWarning::TunnelPresetsWithoutGateway { count: 1 }),
+        "{:?}",
+        summary.warnings
+    );
+    let store = ProfileStore::open(dir.join("profiles.toml")).expect("store");
+    assert_eq!(store.tunnel_presets().len(), 1);
+    assert_eq!(store.ssh_profiles().len(), sessions, "none added");
+    let mut names: Vec<&str> = store.gateways().iter().map(|g| g.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["Jump", "bastion"],
+        "only the gateway a preset needs"
+    );
+    assert!(app.preset_gateway(&store.tunnel_presets()[0]).is_some());
+}
+
+#[test]
+fn presets_come_from_an_export_with_no_session() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    read_export(
+        &mut app,
+        "",
+        &format!("{THROUGH_THE_FILE},{THROUGH_NOTHING}"),
+    );
+    assert_presets_alone(dir.path(), &app, 0);
+}
+
+#[test]
+fn presets_come_when_every_session_of_the_export_is_skipped() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let server =
+        r#"{"id":"w","displayName":"Web","remoteServer":"web.lab","connectionType":"SSH"}"#;
+    // Saved first, so that the export's session clashes and is skipped.
+    app.update(Message::Sessions(SessionsMessage::FileRead(Ok(
+        ImportFile {
+            name: "export.json".to_owned(),
+            text: format!(r#"{{"schemaVersion":1,"servers":[{server}]}}"#),
+            settings: None,
+            rename: "{name} (Imported {n})".to_owned(),
+        },
+    ))));
+    app.update(Message::ConfirmDialog);
+    app.update(Message::DismissDialog);
+    read_export(
+        &mut app,
+        server,
+        &format!("{THROUGH_THE_FILE},{THROUGH_NOTHING}"),
+    );
+    app.update(Message::ProfileImport(ProfileImportMessage::ChooseAll(
+        true,
+    )));
+    app.update(Message::ProfileImport(ProfileImportMessage::ConflictAll(
+        Conflict::Skip,
+    )));
+    app.update(Message::ConfirmDialog);
+    assert_presets_alone(dir.path(), &app, 1);
+}
+
+#[test]
+fn an_export_whose_presets_have_no_gateway_says_why_nothing_came() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    read_export(&mut app, "", THROUGH_NOTHING);
+    let Some(Dialog::ImportNothing { warnings, .. }) = &app.dialog else {
+        panic!("{:?}", app.dialog);
+    };
+    assert_eq!(
+        warnings.as_slice(),
+        [FileWarning::TunnelPresetsWithoutGateway { count: 1 }]
     );
 }

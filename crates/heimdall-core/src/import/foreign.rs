@@ -157,6 +157,12 @@ pub enum FileWarning {
         /// How many.
         count: usize,
     },
+    /// Saved tunnel presets not imported by an import that writes no session: their
+    /// gateway is neither saved nor in the file.
+    TunnelPresetsWithoutGateway {
+        /// How many.
+        count: usize,
+    },
     /// Empty folders the import created: said in the summary, as the C#
     /// `ImportEmptyFoldersCreated`.
     EmptyFoldersCreated {

@@ -567,7 +567,18 @@ pub fn presets(rows: Vec<PresetRow<'_>>) -> Option<Element<'_, Message>> {
             .align_y(Alignment::Center),
         );
     }
-    Some(styles::scroll(list).height(Length::Shrink).into())
+    // Capped, so that the open tunnels below stay in sight however many are saved.
+    Some(
+        container(
+            styles::scroll(container(list).padding(iced::Padding {
+                right: styles::SCROLLBAR_WIDTH,
+                ..iced::Padding::ZERO
+            }))
+            .height(Length::Shrink),
+        )
+        .max_height(crate::tokens::PRESET_LIST_MAX_HEIGHT)
+        .into(),
+    )
 }
 
 /// Whether the Tunnels page has nothing to list: no tunnel opened by hand, no session route

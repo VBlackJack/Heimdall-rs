@@ -49,7 +49,7 @@ use heimdall_core::import::trust::{
 use heimdall_core::import::{mobaxterm, mremoteng, rdcman};
 use heimdall_core::metadata::{ProfileMetadata, ProfileOrigin};
 use heimdall_core::profile::{
-    ProfileId, RdpDefaults, RdpProfile, SshMode, SshProfile, TelnetProfile, VncProfile,
+    ProfileId, RdpDefaults, RdpProfile, SshGateway, SshMode, SshProfile, TelnetProfile, VncProfile,
 };
 use heimdall_core::store::{MergeReport, ProfileStore};
 
@@ -176,16 +176,13 @@ impl App {
                     // What the import takes away is taken once the rows are chosen.
                     // As the C# `ImportJsonProfilesAsync`: nothing in the file is said, the
                     // rest previewed profile by profile.
-                    self.dialog = Some(if report_count(&report) == 0 {
-                        nothing(report, Vec::new())
+                    if report_count(&report) == 0 {
+                        self.import_without_sessions(report);
                     } else {
-                        Dialog::ProfileImportPreview(Box::new(self.profile_preview(
-                            file.name,
-                            &file.text,
-                            file.rename,
-                            report,
-                        )))
-                    });
+                        self.dialog = Some(Dialog::ProfileImportPreview(Box::new(
+                            self.profile_preview(file.name, &file.text, file.rename, report),
+                        )));
+                    }
                     return Vec::new();
                 }
                 Err(error) => {
@@ -309,6 +306,27 @@ impl App {
             }
         }
         missing
+    }
+
+    /// A file with no session to preview: its saved tunnel presets alone are imported,
+    /// with what they go through, else there is nothing to import.
+    fn import_without_sessions(&mut self, mut report: ImportReport) {
+        let without_gateway = keep_presets_only(&mut report, self.store.gateways());
+        let mut warnings = without_gateway_warning(without_gateway);
+        if report.tunnel_presets.is_empty() {
+            if report.tunnel_presets_left_out > 0 {
+                warnings.push(FileWarning::TunnelPresetsLeftOut {
+                    count: report.tunnel_presets_left_out,
+                });
+            }
+            self.dialog = Some(nothing(report, warnings));
+            return;
+        }
+        distrust(&mut report);
+        if let Some(mut summary) = self.merge_import(report) {
+            summary.warnings.extend(warnings);
+            self.dialog = Some(Dialog::ImportDone(summary));
+        }
     }
 
     /// An import's preview or question confirmed: what it chose imported.
@@ -689,6 +707,56 @@ pub(super) fn recording_names(report: &ImportReport) -> Vec<String> {
         .chain(local)
         .filter(|(_, logging)| *logging == Some(true))
         .map(|(name, _)| server_text(name))
+        .collect()
+}
+
+/// For an import that writes no session: keeps the tunnel presets whose gateway is saved
+/// or in the file, and of the file's gateways only those they go through. How many presets
+/// are left out.
+pub(super) fn keep_presets_only(report: &mut ImportReport, saved: &[SshGateway]) -> usize {
+    let folded = |id: &ProfileId| id.as_str().trim().to_lowercase();
+    let known: HashSet<String> = saved
+        .iter()
+        .chain(&report.gateways)
+        .map(|gateway| folded(&gateway.id))
+        .collect();
+    let before = report.tunnel_presets.len();
+    report
+        .tunnel_presets
+        .retain(|preset| known.contains(&folded(&preset.gateway)));
+    let mut needed: HashSet<String> = report
+        .tunnel_presets
+        .iter()
+        .map(|preset| folded(&preset.gateway))
+        .collect();
+    // A gateway needed needs those it goes through.
+    loop {
+        let parents: Vec<String> = report
+            .gateways
+            .iter()
+            .filter(|gateway| needed.contains(&folded(&gateway.id)))
+            .filter_map(|gateway| gateway.parent.as_ref().map(folded))
+            .filter(|parent| !needed.contains(parent))
+            .collect();
+        if parents.is_empty() {
+            break;
+        }
+        needed.extend(parents);
+    }
+    report
+        .gateways
+        .retain(|gateway| needed.contains(&folded(&gateway.id)));
+    if report.gateways.is_empty() {
+        report.gateway_dropped.clear();
+    }
+    before - report.tunnel_presets.len()
+}
+
+/// The summary's line for the presets left out for lack of a gateway.
+pub(super) fn without_gateway_warning(count: usize) -> Vec<FileWarning> {
+    (count > 0)
+        .then_some(FileWarning::TunnelPresetsWithoutGateway { count })
+        .into_iter()
         .collect()
 }
 
