@@ -144,11 +144,12 @@ fn a_marker_without_file_refuses_until_a_reset() {
 fn a_file_without_marker_is_honoured_and_the_next_save_marks() {
     let (_dir, mut profiles, store) = with_file("version = 1\nglobal = \"strict-modern\"\n", false);
     assert_eq!(store.resolve(&id("g")), Ok(CryptoPolicy::StrictModern));
-    assert!(store.unmarked(&profiles));
+    assert!(store.unmarked());
     assert!(!marked_on_disk(&profiles), "nothing is written at open");
     profiles.apply(|_| ()).expect("any save of the profiles");
     assert!(marked_on_disk(&profiles));
-    assert!(!store.unmarked(&profiles));
+    assert!(store.unmarked(), "kept for the start message");
+    assert!(!reopen(&profiles).1.unmarked());
 }
 
 #[test]
@@ -549,4 +550,72 @@ fn debug_holds_counts_only() {
     store.save(policy, &mut profiles).expect("save");
     let shown = format!("{store:?} {:?}", store.state()).to_lowercase();
     assert!(!shown.contains("secret"), "{shown}");
+}
+
+#[test]
+fn a_save_never_brings_back_a_file_removed_since() {
+    let (_dir, mut profiles) = setup();
+    let mut store = SshPolicyStore::open(&mut profiles);
+    let mut policy = strict();
+    policy.set_own(&id("g"), Some(OLD));
+    store.save(policy.clone(), &mut profiles).expect("save");
+    let (mut other_profiles, mut other) = reopen(&profiles);
+    other.reset(&mut other_profiles).expect("reset elsewhere");
+    for again in [policy, SshPolicy::default()] {
+        assert!(matches!(
+            store.save(again, &mut profiles),
+            Err(SshPolicyError::ChangedOutside)
+        ));
+    }
+    assert!(!store.path().exists());
+}
+
+#[test]
+fn a_failed_reset_reads_the_profiles_again_only_when_they_changed_and_can_be_read() {
+    let (_dir, mut profiles) = setup();
+    let (mut store, _) = saved_for_gateway(&mut profiles);
+    profiles.apply(|_| ()).expect("a second save, for the copy");
+    fs::write(profiles.path(), "\0\0").expect("damaged");
+    assert!(matches!(
+        store.reset(&mut profiles),
+        Err(SshPolicyError::NotReset(StoreError::ChangedOutside { .. }))
+    ));
+    assert!(!profiles.recovered_from_backup(), "not read from the copy");
+    fs::remove_file(profiles.path()).expect("removed");
+    profiles.reload().expect("left as it is");
+    assert_eq!(profiles.gateways().len(), 1);
+}
+
+#[test]
+fn a_change_under_an_unusable_policy_saves_the_profiles_and_says_so() {
+    let (_dir, mut profiles, mut store) = with_file("version = 9\n", true);
+    let (g, h) = (id("g"), id("h"));
+    let outcome = store.change_profiles(
+        &mut profiles,
+        ProfileChange::Duplicate { from: &g, to: &h },
+        |profiles| profiles.remove_gateway(&g),
+    );
+    assert!(matches!(
+        outcome,
+        Err(SshPolicyError::ProfilesSavedPolicyUnusable(
+            Unusable::NewerVersion(9)
+        ))
+    ));
+    assert!(reopen(&profiles).0.gateways().is_empty());
+    assert_eq!(
+        fs::read_to_string(store.path()).expect("kept"),
+        "version = 9\n"
+    );
+}
+
+#[test]
+fn a_rename_to_the_same_identifier_changes_nothing() {
+    let (_dir, mut profiles) = setup();
+    let (mut store, before) = saved_for_gateway(&mut profiles);
+    let g = id("g");
+    let rename = ProfileChange::Rename { from: &g, to: &g };
+    store
+        .change_profiles(&mut profiles, rename, |_| ())
+        .expect("renamed");
+    assert_eq!(reopen(&profiles).1.state(), PolicyState::Loaded(&before));
 }

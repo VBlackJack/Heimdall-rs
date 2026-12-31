@@ -340,6 +340,9 @@ impl SshPolicy {
 
     /// Gives `to` what `from` holds.
     fn copy(&mut self, from: &ProfileId, to: &ProfileId) {
+        if from == to {
+            return;
+        }
         self.admit(to);
         if let Some(choice) = self.policies.get(from).cloned() {
             self.policies.insert(to.clone(), choice);
@@ -451,6 +454,9 @@ pub enum SshPolicyError {
     /// The profiles were saved, the policy was not brought up to date.
     #[error("the profiles were saved, but not the SSH policy: {0}")]
     ProfilesSaved(#[source] Box<SshPolicyError>),
+    /// The profiles were saved; the policy cannot be used, so it did not follow them.
+    #[error("the profiles were saved, but the SSH policy cannot be used: {0}")]
+    ProfilesSavedPolicyUnusable(Unusable),
     /// The policy file could not be read or removed.
     #[error("the SSH policy file could not be accessed: {0}")]
     Io(#[from] io::Error),
@@ -499,6 +505,8 @@ pub struct SshPolicyStore {
     unusable: Option<Unusable>,
     /// The bytes last read or written; `None` when there was no file.
     held: Option<Vec<u8>>,
+    /// [`Self::unmarked`].
+    unmarked: bool,
 }
 
 impl fmt::Debug for SshPolicyStore {
@@ -522,9 +530,13 @@ impl SshPolicyStore {
             policy: SshPolicy::default(),
             unusable: None,
             held: None,
+            unmarked: false,
         };
         let now = read(&store.path);
+        // Asked before anything is set in memory: a later save writes the marker.
+        let marked = profiles.ssh_policy_file_on_disk();
         store.load(now, profiles);
+        store.unmarked = store.held.is_some() && marked == Some(false);
         store
     }
 
@@ -582,11 +594,12 @@ impl SshPolicyStore {
         self.held = held;
     }
 
-    /// Whether there is a policy file that the profile file does not record, honoured all the
-    /// same: for the UI to say.
+    /// Whether, at open, there was a policy file that the profile file did not record,
+    /// honoured all the same: for the UI to say at start. It stays true after a save wrote the
+    /// marker.
     #[must_use]
-    pub fn unmarked(&self, profiles: &ProfileStore) -> bool {
-        self.held.is_some() && profiles.ssh_policy_file_on_disk() == Some(false)
+    pub fn unmarked(&self) -> bool {
+        self.unmarked
     }
 
     /// The policy file.
@@ -680,7 +693,9 @@ impl SshPolicyStore {
     /// # Errors
     ///
     /// [`SshPolicyError`]. [`SshPolicyError::ProfilesSaved`] says the profiles are saved and
-    /// the policy is not up to date; any other error leaves the profiles as they were.
+    /// the policy is not up to date, [`SshPolicyError::ProfilesSavedPolicyUnusable`] that they
+    /// are saved and the policy cannot be used; any other error leaves the profiles as they
+    /// were.
     pub fn change_profiles<T>(
         &mut self,
         profiles: &mut ProfileStore,
@@ -699,8 +714,9 @@ impl SshPolicyStore {
         between: impl FnOnce() -> io::Result<()>,
     ) -> Result<T, SshPolicyError> {
         self.refresh(profiles);
-        if self.unusable.is_some() {
-            return Ok(profiles.apply(apply)?);
+        if let Some(reason) = self.unusable {
+            profiles.apply(apply)?;
+            return Err(SshPolicyError::ProfilesSavedPolicyUnusable(reason));
         }
         let mut before = self.policy.clone();
         match change {
@@ -747,7 +763,8 @@ impl SshPolicyStore {
     /// [`SshPolicyError`]; nothing is reset when the file is read-only, cannot be read or
     /// copied, or changed since it was read ([`SshPolicyError::ChangedOutside`]: it is read
     /// again, to ask again), or when the profile file cannot be written
-    /// ([`SshPolicyError::NotReset`]: `profiles` is read again).
+    /// ([`SshPolicyError::NotReset`]: `profiles` is read again when it was changed outside and
+    /// can be read).
     pub fn reset(&mut self, profiles: &mut ProfileStore) -> Result<(), SshPolicyError> {
         self.reset_between(profiles, || Ok(()))
     }
@@ -768,7 +785,9 @@ impl SshPolicyStore {
             copy_aside(&self.path, bytes)?;
         }
         if let Err(error) = mark(profiles, false) {
-            if let Err(again) = profiles.reload() {
+            if matches!(error, StoreError::ChangedOutside { .. })
+                && let Err(again) = profiles.reload()
+            {
                 log::warn!("the profile file was not read again: {}", again.loggable());
             }
             return Err(SshPolicyError::NotReset(error));
@@ -781,12 +800,13 @@ impl SshPolicyStore {
         Ok(())
     }
 
-    /// Fails when the file holds something other than what was last read or written. A file
-    /// removed since is not a change that writing over would lose.
+    /// Fails when the file holds something other than what was last read or written, one
+    /// removed since included: writing it again could bring back what a reset dropped.
     fn check_unchanged(&self) -> Result<(), SshPolicyError> {
-        match read(&self.path)? {
-            Some(now) if self.held.as_ref() != Some(&now) => Err(SshPolicyError::ChangedOutside),
-            _ => Ok(()),
+        if read(&self.path)? == self.held {
+            Ok(())
+        } else {
+            Err(SshPolicyError::ChangedOutside)
         }
     }
 

@@ -728,9 +728,16 @@ impl ProfileStore {
         )
     }
 
-    /// Reads the file again, the shared gateways, which it does not hold, kept.
+    /// Reads the file again, the shared gateways, which it does not hold, kept. A missing file,
+    /// or one only its last good copy can be read for, leaves the store as it is.
     pub(crate) fn reload(&mut self) -> Result<(), StoreError> {
+        if !self.path.exists() {
+            return Ok(());
+        }
         let mut read = Self::open(self.path.clone())?;
+        if read.recovered {
+            return Ok(());
+        }
         read.shared_gateways = std::mem::take(&mut self.shared_gateways);
         *self = read;
         Ok(())
