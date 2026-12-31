@@ -43,6 +43,9 @@ meant for users is published separately.
   (server identification, key exchange, host key, cipher, MAC, compression, active forwards)
   and copies it on a click, as the C#. It is amber for a weak algorithm and green for a
   post-quantum key exchange. A gateway's own connection is not shown.
+- SSH Key Audit: a **Loaded SSH Agents** card lists, on Refresh, the keys each running agent
+  holds, removes one, or empties an agent, each after a question naming the agent. Adding a key
+  to an agent is not offered.
 
 ### Fixed
 

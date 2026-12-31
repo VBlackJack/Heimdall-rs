@@ -23,6 +23,7 @@
 //! through a [`Prompter`], raced against cancellation and a deadline.
 
 mod agent;
+mod agent_keys;
 mod auth;
 mod certificate;
 mod client;
@@ -57,6 +58,9 @@ mod x11;
 mod xauthority;
 
 pub use agent::{AgentKey, AgentSurvey, probe as probe_agents, survey as survey_agents};
+pub use agent_keys::{
+    AgentOpError, LoadedAgent, LoadedKey, clear as clear_agent, list_loaded, remove_key,
+};
 pub use certificate::{
     Assessment as CertificateAssessment, EXPIRING_SOON_DAYS as CERTIFICATE_EXPIRING_SOON_DAYS,
     FileProblem as CertificateFileProblem, Inspection as CertificateInspection,

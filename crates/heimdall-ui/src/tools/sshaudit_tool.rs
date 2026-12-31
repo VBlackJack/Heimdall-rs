@@ -41,6 +41,7 @@ use iced::{Alignment, Background, Border, Element, Length, Task, Theme, window};
 use zeroize::Zeroizing;
 
 use super::LocalizedText;
+use super::agent_card::{AgentCard, AgentCardMessage};
 use super::{CopySlot, ToolMessage, ToolPane, key_parts};
 use crate::file_dialog::{FileDialog, Pick};
 use crate::i18n::fl;
@@ -64,6 +65,8 @@ pub enum SshAuditMessage {
     Loaded(Option<LoadedFile>),
     /// Copy the key fingerprint to the clipboard.
     CopyFingerprint,
+    /// The card of the agents' keys.
+    Agent(AgentCardMessage),
 }
 
 /// The result of reading a key file chosen from the dialog.
@@ -81,6 +84,8 @@ pub struct SshAuditPane {
     file_error: Option<LocalizedText>,
     result: Option<SshKeyAuditResult>,
     has_input: bool,
+    /// The keys the running agents hold.
+    pub(super) agent: AgentCard,
 }
 
 impl std::fmt::Debug for SshAuditPane {
@@ -150,6 +155,7 @@ impl SshAuditPane {
                 Outcome::None
             }
             SshAuditMessage::Loaded(None) => Outcome::None,
+            SshAuditMessage::Agent(message) => Outcome::Task(self.agent.update(message, tab)),
             SshAuditMessage::CopyFingerprint => {
                 if let Some(res) = &self.result {
                     if !res.fingerprint.is_empty() {
@@ -218,7 +224,7 @@ impl SshAuditPane {
             .into()
         };
 
-        super::content_column(column![input_card, body].spacing(spacing::MD))
+        super::content_column(column![input_card, body, self.agent.view(tab)].spacing(spacing::MD))
     }
 
     fn badges_row<'a>(&'a self, res: &'a SshKeyAuditResult) -> Element<'a, Message> {
