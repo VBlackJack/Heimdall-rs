@@ -1,0 +1,82 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+//! Asks a server's shell what replacing files of it would lose.
+
+use std::time::Duration;
+
+use heimdall_files::RemotePath;
+use heimdall_files::loss_probe::{Losses, PROBE_PATHS, Probed, probe_script, read_probe};
+use heimdall_files::server_copy::random_token;
+use heimdall_ssh::Connection;
+use tokio_util::sync::CancellationToken;
+
+/// The script arrives on the input of a plain shell.
+const PROBE_SHELL: &str = "sh -s";
+
+/// Longest wait for one script: the question it informs is not held for longer.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A file to ask about, with its size and modification time as the file session says them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replaced {
+    /// On the server.
+    pub path: RemotePath,
+    /// In bytes, when known.
+    pub size: Option<u64>,
+    /// In seconds since 1970, when known.
+    pub modified: Option<u64>,
+}
+
+/// What replacing each of `files` would lose, in their order. A shell that refuses, fails or
+/// does not answer in time leaves them not fully checked: said in the log alone.
+pub async fn probe_losses(
+    shell: &Connection,
+    files: &[Replaced],
+    cancel: &CancellationToken,
+) -> Vec<Losses> {
+    let mut found = Vec::with_capacity(files.len());
+    for chunk in files.chunks(PROBE_PATHS) {
+        let asked: Vec<Probed<'_>> = chunk
+            .iter()
+            .map(|file| Probed {
+                path: file.path.as_bytes(),
+                size: file.size,
+                modified: file.modified,
+            })
+            .collect();
+        let Some(token) = random_token() else {
+            found.extend(std::iter::repeat_n(Losses::UNCHECKED, chunk.len()));
+            continue;
+        };
+        let script = probe_script(&asked, token);
+        match shell
+            .run_command(PROBE_SHELL, &script, PROBE_TIMEOUT, cancel.clone())
+            .await
+        {
+            Ok(ended) => found.extend(read_probe(&ended.stdout, &asked, token)),
+            Err(error) => {
+                log::debug!("what a replace would lose could not be asked: {error}");
+                found.extend(std::iter::repeat_n(Losses::UNCHECKED, chunk.len()));
+            }
+        }
+    }
+    let unchecked = found.iter().filter(|losses| losses.unchecked).count();
+    if unchecked > 0 {
+        log::info!("what a replace would lose: {unchecked} file(s) not fully checked");
+    }
+    found
+}
