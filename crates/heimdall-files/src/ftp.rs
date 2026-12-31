@@ -30,7 +30,8 @@
 //! - a folder delete the server refuses over entries its listing did not show is taken up
 //!   again with `LIST -a`: without `MLSD`, the whole tree; with it, a folder said not to be
 //!   empty, only when what `LIST -a` shows there is links alone. Only for an absolute path,
-//!   and the first refusal stands when this does not get further.
+//!   and the first refusal stands when this does not get further. A server that lists for
+//!   `LIST -a` a path that cannot exist ignores the path: nothing is taken from it.
 //! - that second pass deletes nothing in a folder listed before that now shows a new entry
 //!   that is neither a link nor hidden: it arrived meanwhile. A hidden file arriving
 //!   meanwhile cannot be told apart from one the first listing did not show, and is deleted.
@@ -83,8 +84,8 @@ const UPLOAD_PREFIX: &str = ".heimdall-upload-";
 /// hidden, beside it, with a random part.
 const BACKUP_PREFIX: &str = ".heimdall-backup-";
 
-/// Random bytes in a backup's name: two replaces of one file never share it.
-const BACKUP_TOKEN_BYTES: usize = 6;
+/// Random bytes in a name made for one use: two replaces of one file never share a backup.
+const RANDOM_NAME_BYTES: usize = 6;
 
 /// The file type bits of a fingerprint's mode, as POSIX: a folder, a regular file, a link.
 const TYPE_DIRECTORY: u32 = 0o040_000;
@@ -102,6 +103,10 @@ const MLSD_FEATURE: &str = "MLST";
 
 /// What asks `LIST` for the hidden entries too, ahead of the folder.
 const LIST_ALL: &str = "-a ";
+
+/// What starts the name asked of `LIST -a` to see whether the server reads the path: random
+/// after it, so that nothing has it.
+const PROBE_PREFIX: &str = ".heimdall-probe-";
 
 /// What the reply to `RMD` says of a folder that still holds something, in lower case.
 const NOT_EMPTY: &str = "not empty";
@@ -134,6 +139,8 @@ struct Walked {
     listed: HashSet<Vec<u8>>,
     /// The folders it knew of: the one deleted, and those its listings showed.
     folders: HashSet<Vec<u8>>,
+    /// Whether the server reads the path `LIST -a` is given, once asked.
+    reads_path: Option<bool>,
 }
 
 impl Walked {
@@ -493,6 +500,12 @@ impl FtpClient {
             Ok(()) => Ok(()),
             // Without `MLSD`, a hidden entry may be what was left: once more, seeing them.
             Err(Stopped::Folder(refusal)) if !self.machine_listing && path.is_absolute() => {
+                if !self
+                    .list_all_reads_path(&mut control, path, &mut walked)
+                    .await?
+                {
+                    return Err(refusal);
+                }
                 match self
                     .empty_locked(&mut control, path, Show::All, &mut walked)
                     .await
@@ -506,6 +519,34 @@ impl FtpClient {
             }
             Err(Stopped::Folder(error) | Stopped::Other(error)) => Err(error),
         }
+    }
+
+    /// Whether `LIST -a` lists the path it is given, asked once in a delete with a name in
+    /// `folder` that nothing has: a server showing entries for it lists some other folder,
+    /// whatever the path. An error reply or an empty listing means the path is read.
+    async fn list_all_reads_path(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        folder: &RemotePath,
+        walked: &mut Walked,
+    ) -> Result<bool, RemoteError> {
+        if let Some(reads) = walked.reads_path {
+            return Ok(reads);
+        }
+        let Some(token) = random_hex() else {
+            return Ok(false);
+        };
+        let absent = folder.join(format!("{PROBE_PREFIX}{token}").as_bytes());
+        let reads = match self
+            .listing_locked(control, &absent, log::Level::Debug, Show::All)
+            .await
+        {
+            Ok(listing) => listing.items.is_empty(),
+            Err(RemoteError::Refused { .. }) => true,
+            Err(error) => return Err(error),
+        };
+        walked.reads_path = Some(reads);
+        Ok(reads)
     }
 
     /// Removes folder `top` and everything in it, listed as `show` says. The pass showing
@@ -524,7 +565,7 @@ impl FtpClient {
         let mut pending = vec![(top.clone(), false)];
         while let Some((folder, emptied)) = pending.pop() {
             if emptied {
-                self.remove_folder_locked(control, &folder).await?;
+                self.remove_folder_locked(control, &folder, walked).await?;
                 continue;
             }
             pending.push((folder.clone(), true));
@@ -579,6 +620,7 @@ impl FtpClient {
         &self,
         control: &mut AsyncRustlsFtpStream,
         folder: &RemotePath,
+        walked: &mut Walked,
     ) -> Result<(), Stopped> {
         let Err(error) = control.rmdir(text(folder)).await else {
             return Ok(());
@@ -588,7 +630,7 @@ impl FtpClient {
             return Err(Stopped::Other(refusal));
         }
         if self.machine_listing && folder.is_absolute() && says_not_empty(&refusal) {
-            match self.remove_unlisted_links(control, folder).await {
+            match self.remove_unlisted_links(control, folder, walked).await {
                 Ok(true) => return Ok(()),
                 Err(RemoteError::SessionClosed) => {
                     return Err(Stopped::Other(RemoteError::SessionClosed));
@@ -605,7 +647,11 @@ impl FtpClient {
         &self,
         control: &mut AsyncRustlsFtpStream,
         folder: &RemotePath,
+        walked: &mut Walked,
     ) -> Result<bool, RemoteError> {
+        if !self.list_all_reads_path(control, folder, walked).await? {
+            return Ok(false);
+        }
         let listing = self
             .listing_locked(control, folder, log::Level::Debug, Show::All)
             .await?;
@@ -865,13 +911,23 @@ impl FtpClient {
     }
 
     /// Whether the listing of its folder says nothing is at `path`; false when it cannot be
-    /// listed. Without `MLSD`, asked with `LIST -a`: the upload file is a hidden one.
+    /// listed. Without `MLSD`, asked with `LIST -a`, the upload file being a hidden one, and
+    /// only of a server that reads the path: another folder's listing would not show it.
     async fn absent_locked(&self, control: &mut AsyncRustlsFtpStream, path: &RemotePath) -> bool {
         let show = if self.machine_listing {
             Show::Usual
         } else {
             Show::All
         };
+        if matches!(show, Show::All)
+            && !matches!(
+                self.list_all_reads_path(control, &path.parent(), &mut Walked::default())
+                    .await,
+                Ok(true)
+            )
+        {
+            return false;
+        }
         let name = path.file_name();
         self.listing_locked(control, &path.parent(), log::Level::Debug, show)
             .await
@@ -910,13 +966,8 @@ async fn commit_replace(
     temporary: &RemotePath,
     target: &RemotePath,
 ) -> Result<(), RemoteError> {
-    let token = crate::server_copy::random_token().ok_or(RemoteError::ReplaceNotSafe)?;
-    let mut prefix = BACKUP_PREFIX.as_bytes().to_vec();
-    for byte in &token[..BACKUP_TOKEN_BYTES] {
-        prefix.extend_from_slice(format!("{byte:02x}").as_bytes());
-    }
-    prefix.push(b'-');
-    let backup = beside(target, &prefix);
+    let token = random_hex().ok_or(RemoteError::ReplaceNotSafe)?;
+    let backup = beside(target, format!("{BACKUP_PREFIX}{token}-").as_bytes());
     control
         .rename(text(target), text(&backup))
         .await
@@ -929,6 +980,18 @@ async fn commit_replace(
     // A backup left behind, the delete refused, is a stale copy, never the file.
     let _ = control.rm(text(&backup)).await;
     Ok(())
+}
+
+/// The random part of a name, in hex; `None` when the system gives no randomness.
+fn random_hex() -> Option<String> {
+    let token = crate::server_copy::random_token()?;
+    Some(
+        token[..RANDOM_NAME_BYTES]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .concat(),
+    )
 }
 
 /// The hidden name beside `path`: its own name after `prefix`.

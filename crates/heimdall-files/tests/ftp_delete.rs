@@ -55,6 +55,8 @@ struct Server {
     machine_listing: bool,
     /// Whether `LIST -a` is refused.
     no_list_all: bool,
+    /// Whether `LIST -a` lists the root whatever path it is given.
+    ignores_path: bool,
     /// The entries no usual listing shows.
     unlisted: BTreeSet<String>,
     /// The `type` value `MLSD` gives a link.
@@ -100,6 +102,7 @@ impl Server {
         if all && self.no_list_all {
             return None;
         }
+        let folder = if all && self.ignores_path { "" } else { folder };
         let mut lines = String::new();
         for (path, name, node) in self.children(folder) {
             let hidden = name.starts_with('.') && !self.machine_listing;
@@ -299,6 +302,35 @@ async fn a_file_that_arrives_during_a_delete_stays_and_the_refusal_stands() {
     let outcome = remove_tree(&client).await;
     assert!(not_empty(&outcome), "{outcome:?}");
     assert_eq!(left(&server), ["/tree", "/tree/new.csv"]);
+}
+
+#[tokio::test]
+async fn a_server_that_ignores_the_path_of_list_all_has_nothing_more_deleted() {
+    for machine_listing in [false, true] {
+        let mut scripted = Server::with(&[
+            ("/index", Node::Link),
+            ("/tree", Node::Folder),
+            ("/tree/.env", Node::File),
+        ]);
+        scripted.machine_listing = machine_listing;
+        scripted.unlisted.insert("/tree/.env".to_owned());
+        scripted.ignores_path = true;
+        let (client, server) = connect(scripted).await;
+        let outcome = remove_tree(&client).await;
+        assert!(not_empty(&outcome), "{outcome:?}");
+        assert_eq!(left(&server), ["/index", "/tree", "/tree/.env"]);
+        let sent = commands(&server);
+        let asked: Vec<&String> = sent
+            .iter()
+            .filter(|line| line.starts_with("LIST -a "))
+            .collect();
+        assert_eq!(asked.len(), 1, "{sent:?}");
+        assert!(asked[0].starts_with("LIST -a /tree/.heimdall-probe-"));
+        assert!(
+            !sent.iter().any(|line| line.starts_with("DELE")),
+            "{sent:?}"
+        );
+    }
 }
 
 #[tokio::test]
