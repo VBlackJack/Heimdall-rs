@@ -149,13 +149,22 @@ macro_rules! probe_work_read {
 
 /// Probes, in the work folder, what the replace needs (and leaves it empty): hard links, the attributes-only copy,
 /// the rename of a file over another, a flush of one file system, and `sha256sum`.
+///
+/// A `sync` without `-f` (coreutils before 8.24) is replaced by a function of the same name
+/// that flushes the payload with `dd` and leaves the folder unflushed: on those servers, a
+/// crash just after a save may bring the old file back. A `sync` whose help names
+/// `--file-system` and that fails is a real failure, not an old tool.
 macro_rules! probe_work_replace {
     () => {
         concat!(
             "printf x > probe-a; chmod 640 probe-a; : > probe-b; printf y > probe-d; ",
             "ln -P -T -- probe-a probe-c 2>/dev/null || fail \"ln -P\"; ",
             "mv -fT -- probe-c probe-d 2>/dev/null || fail \"mv -T\"; ",
-            "sync -f probe-d 2>/dev/null || fail \"sync -f\"; ",
+            "if ! sync -f probe-d 2>/dev/null; then ",
+            "case \"$(sync --help 2>/dev/null)\" in *--file-system*) fail \"sync -f\";; esac; ",
+            "command -v dd >/dev/null 2>&1 || fail dd; ",
+            "sync() { case \"$2\" in payload) dd if=/dev/null of=payload conv=notrunc,fsync 2>/dev/null ",
+            "|| { echo \"flush failed: dd\" >&2; return 1; };; esac; }; fi; ",
             "cp --attributes-only --preserve=mode,ownership,xattr -- probe-a probe-b 2>/dev/null ",
             "&& [ \"$(stat -c %a -- probe-b)\" = 640 ] && [ \"$(stat -c %s -- probe-b)\" = 0 ] ",
             "|| fail \"cp --attributes-only\"; ",
@@ -1129,6 +1138,60 @@ esac"#;
         };
         let out = run_word(shim, word, &args, b"new");
         (out.status.code(), out)
+    }
+
+    /// A `sync` of coreutils before 8.24: no `-f`, and no `--file-system` in its help.
+    #[cfg(unix)]
+    const OLD_SYNC: &str = "sync() { case \"$1\" in --help) echo \"Usage: sync [OPTION]\";; \
+                            *) echo \"sync: invalid option\" >&2; return 1;; esac; }; ";
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_with_an_old_sync_saves_the_file() {
+        use super::REPLACE;
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::write(dir.path().join("f"), b"content").expect("file");
+        let (status, out) = run_over_file(REPLACE, OLD_SYNC, dir.path());
+        assert_eq!(status, Some(0), "{out:?}");
+        assert_eq!(std::fs::read(dir.path().join("f")).expect("saved"), b"new");
+        assert!(!work_folders(dir.path()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_flush_by_dd_that_fails_leaves_the_file_as_it_was() {
+        use super::REPLACE;
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::write(dir.path().join("f"), b"content").expect("file");
+        let shim = format!("{OLD_SYNC}dd() {{ return 1; }}; ");
+        let (status, out) = run_over_file(REPLACE, &shim, dir.path());
+        assert_eq!(status, Some(1), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert_eq!(
+            std::fs::read(dir.path().join("f")).expect("kept"),
+            b"content"
+        );
+        assert!(!work_folders(dir.path()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sync_that_knows_the_option_and_fails_stops_the_script_with_tooling() {
+        use super::REPLACE;
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::write(dir.path().join("f"), b"content").expect("file");
+        let shim = "sync() { case \"$1\" in --help) echo \"  -f, --file-system\";; \
+                    *) return 1;; esac; }; ";
+        let (status, out) = run_over_file(REPLACE, shim, dir.path());
+        assert_eq!(
+            status,
+            Some(i32::try_from(TOOLING).expect("fits")),
+            "{out:?}"
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("f")).expect("kept"),
+            b"content"
+        );
     }
 
     /// A signal ends the script, after its cleanup and not past it: it does not go on from `/`.
