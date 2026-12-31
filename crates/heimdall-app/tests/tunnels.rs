@@ -1199,7 +1199,12 @@ fn a_change_of_the_attempts_during_a_series_is_for_the_next_drop() {
         Some(&stopped_for(ReconnectStop::ExhaustedAfter(2)))
     );
     // Opened by hand and dropped again: the value set meanwhile.
-    tunnel(&mut app, TunnelMessage::Reopen(id));
-    event(&mut app, id, TunnelEvent::Opened(local()));
-    assert_eq!(attempts_of_a_drop(&mut app, id, |_| {}), 7);
+    // A tunnel opened by hand is a new attempt, under an identifier of its own.
+    let effects = tunnel(&mut app, TunnelMessage::Reopen(id));
+    let [Effect::OpenTunnel { id: again, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let again = *again;
+    event(&mut app, again, TunnelEvent::Opened(local()));
+    assert_eq!(attempts_of_a_drop(&mut app, again, |_| {}), 7);
 }

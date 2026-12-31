@@ -888,7 +888,8 @@ mod tests {
         ));
     }
 
-    /// A tab identifier, made by opening a tool in an application of its own folder.
+    /// A tab identifier, made by opening a tool in an application of its own folder: one of a
+    /// pack that is on by default, as the port scanner's is not.
     fn tab_id() -> TabId {
         use heimdall_app::tools::{ToolContext, ToolId};
         use heimdall_app::{App, AppConfig, Message as AppMessage, ToolsMessage};
@@ -903,7 +904,7 @@ mod tests {
             system_credentials: heimdall_app::SystemCredentials::memory(),
         });
         let _ = app.update(AppMessage::Tools(ToolsMessage::Open {
-            tool: ToolId::PortScan,
+            tool: ToolId::Hash,
             title: "scan".to_owned(),
             context: ToolContext::default(),
         }));
