@@ -25,7 +25,16 @@
 //!   FTP has no atomic form of this; the window between the look and the rename is the
 //!   same as the C# client's.
 //! - a delete never follows a link: a link, which a listing shows as such, is deleted with
-//!   `DELE`, never walked.
+//!   `DELE`, never walked. A server that lists a link as a plain folder cannot be told
+//!   apart: such a link is walked.
+//! - a folder delete the server refuses over entries its listing did not show is taken up
+//!   again with `LIST -a`: without `MLSD`, the whole tree; with it, a folder said not to be
+//!   empty, only when what `LIST -a` shows there is links alone. Only for an absolute path,
+//!   and the first refusal stands when this does not get further. A server that lists for
+//!   `LIST -a` a path that cannot exist ignores the path: nothing is taken from it.
+//! - that second pass deletes nothing in a folder listed before that now shows a new entry
+//!   that is neither a link nor hidden: it arrived meanwhile. A hidden file arriving
+//!   meanwhile cannot be told apart from one the first listing did not show, and is deleted.
 //! - a download reads only a regular file, into `<name>.heimdall-part`, renamed once
 //!   complete. A later attempt resumes with `REST` when the remote file has the same size
 //!   and date as when it started, recorded beside the part file; otherwise it starts over.
@@ -39,6 +48,8 @@
 //!   milliseconds, the name is free. The new file takes the server's permissions for a new
 //!   file: a listing does not always say the old one's, and guessing them could open it up.
 
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -73,8 +84,8 @@ const UPLOAD_PREFIX: &str = ".heimdall-upload-";
 /// hidden, beside it, with a random part.
 const BACKUP_PREFIX: &str = ".heimdall-backup-";
 
-/// Random bytes in a backup's name: two replaces of one file never share it.
-const BACKUP_TOKEN_BYTES: usize = 6;
+/// Random bytes in a name made for one use: two replaces of one file never share a backup.
+const RANDOM_NAME_BYTES: usize = 6;
 
 /// The file type bits of a fingerprint's mode, as POSIX: a folder, a regular file, a link.
 const TYPE_DIRECTORY: u32 = 0o040_000;
@@ -89,6 +100,74 @@ const MAX_ENTRIES: usize = heimdall_sftp::tree::MAX_ENTRIES;
 
 /// The feature a server lists when it has the machine listing (`MLSD`).
 const MLSD_FEATURE: &str = "MLST";
+
+/// What asks `LIST` for the hidden entries too, ahead of the folder.
+const LIST_ALL: &str = "-a ";
+
+/// What starts the name asked of `LIST -a` to see whether the server reads the path: random
+/// after it, so that nothing has it.
+const PROBE_PREFIX: &str = ".heimdall-probe-";
+
+/// What the reply to `RMD` says of a folder that still holds something, in lower case.
+const NOT_EMPTY: &str = "not empty";
+
+/// What an `MLSD` line writes between its facts and the name.
+const FACTS_END: &str = "; ";
+
+/// The `type` fact of a link as the parser reads it.
+const LINK_FACT: &str = "type=link";
+
+/// How the `type` values of a link that names its target start, in lower case.
+const TARGETED_LINK_TYPES: [&str; 2] = ["os.unix=slink", "os.unix=symlink"];
+
+/// The `type` value of a link some servers write in place of `link`.
+const SYMLINK_TYPE: &str = "symlink";
+
+/// Which entries a listing is asked for.
+#[derive(Debug, Clone, Copy)]
+enum Show {
+    /// What the server lists by itself: `MLSD` when it has it, `LIST` otherwise.
+    Usual,
+    /// `LIST -a`: the hidden entries too.
+    All,
+}
+
+/// What the first pass of a folder delete saw, each folder by the bytes of its path.
+#[derive(Default)]
+struct Walked {
+    /// The folders it listed.
+    listed: HashSet<Vec<u8>>,
+    /// The folders it knew of: the one deleted, and those its listings showed.
+    folders: HashSet<Vec<u8>>,
+    /// Whether the server reads the path `LIST -a` is given, once asked.
+    reads_path: Option<bool>,
+}
+
+impl Walked {
+    /// Whether `entry`, shown by `LIST -a` in the listed `folder`, is one the first pass may
+    /// have left there: a link, a hidden entry, or a folder it knew of.
+    fn may_have_left(&self, folder: &RemotePath, entry: &RemoteItem) -> bool {
+        match entry.kind {
+            ItemKind::Link => true,
+            _ if entry.name.starts_with(b".") => true,
+            ItemKind::Directory => self.folders.contains(folder.join(&entry.name).as_bytes()),
+            _ => false,
+        }
+    }
+}
+
+/// Why emptying a folder stopped.
+enum Stopped {
+    /// The server refused, in a reply, to remove a folder.
+    Folder(RemoteError),
+    /// Anything else.
+    Other(RemoteError),
+}
+
+/// How many times the removal of a cancelled write's upload file is tried, and the pause
+/// between two tries: the server may still hold the file of the stopped transfer.
+const CANCELLED_REMOVAL_TRIES: u32 = 3;
+const CANCELLED_REMOVAL_PAUSE: Duration = Duration::from_millis(250);
 
 /// How a connection is secured.
 #[derive(Clone)]
@@ -287,14 +366,26 @@ impl FtpClient {
         path: &RemotePath,
         level: log::Level,
     ) -> Result<Listing, RemoteError> {
+        self.listing_locked(control, path, level, Show::Usual).await
+    }
+
+    /// As [`Self::list_locked`], asking for the entries `show` says.
+    async fn listing_locked(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        path: &RemotePath,
+        level: log::Level,
+        show: Show,
+    ) -> Result<Listing, RemoteError> {
         let folder = text(path);
-        let lines = if self.machine_listing {
-            control.mlsd(Some(&folder)).await
-        } else {
-            control.list(Some(&folder)).await
+        let machine = self.machine_listing && matches!(show, Show::Usual);
+        let lines = match show {
+            Show::Usual if machine => control.mlsd(Some(&folder)).await,
+            Show::Usual => control.list(Some(&folder)).await,
+            Show::All => control.list(Some(&format!("{LIST_ALL}{folder}"))).await,
         }
         .map_err(|e| ftp_error(&e))?;
-        let listing = read_lines(&lines, self.machine_listing);
+        let listing = read_lines(&lines, machine);
         // An entry a listing hides may be what an administrator looks for. Server data: the
         // counts only, never the lines, the names or the folder.
         let LeftOut {
@@ -401,37 +492,193 @@ impl FtpClient {
         if !walks(kind) {
             return control.rm(text(path)).await.map_err(|e| ftp_error(&e));
         }
+        let mut walked = Walked::default();
+        match self
+            .empty_locked(&mut control, path, Show::Usual, &mut walked)
+            .await
+        {
+            Ok(()) => Ok(()),
+            // Without `MLSD`, a hidden entry may be what was left: once more, seeing them.
+            Err(Stopped::Folder(refusal)) if !self.machine_listing && path.is_absolute() => {
+                // Replaced by a link meanwhile, `LIST -a` could show what it points to.
+                if !self.still_folder(&mut control, path).await
+                    || !self
+                        .list_all_reads_path(&mut control, path, &mut walked)
+                        .await?
+                {
+                    return Err(refusal);
+                }
+                match self
+                    .empty_locked(&mut control, path, Show::All, &mut walked)
+                    .await
+                {
+                    Ok(()) => Ok(()),
+                    Err(Stopped::Other(
+                        error @ (RemoteError::TooLarge | RemoteError::SessionClosed),
+                    )) => Err(error),
+                    Err(_) => Err(refusal),
+                }
+            }
+            Err(Stopped::Folder(error) | Stopped::Other(error)) => Err(error),
+        }
+    }
+
+    /// Whether the usual listing still shows a folder at `path`: false for a link, another
+    /// entry, nothing, or a lookup that fails.
+    async fn still_folder(&self, control: &mut AsyncRustlsFtpStream, path: &RemotePath) -> bool {
+        matches!(self.entry_locked(control, path).await, Ok(Some(entry)) if walks(entry.kind))
+    }
+
+    /// Whether `LIST -a` lists the path it is given, asked once in a delete with a name in
+    /// `folder` that nothing has: a server showing entries for it lists some other folder,
+    /// whatever the path. An error reply or an empty listing means the path is read.
+    async fn list_all_reads_path(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        folder: &RemotePath,
+        walked: &mut Walked,
+    ) -> Result<bool, RemoteError> {
+        if let Some(reads) = walked.reads_path {
+            return Ok(reads);
+        }
+        let Some(token) = random_hex() else {
+            return Ok(false);
+        };
+        let absent = folder.join(format!("{PROBE_PREFIX}{token}").as_bytes());
+        let reads = match self
+            .listing_locked(control, &absent, log::Level::Debug, Show::All)
+            .await
+        {
+            Ok(listing) => listing.items.is_empty(),
+            Err(RemoteError::Refused { .. }) => true,
+            Err(error) => return Err(error),
+        };
+        walked.reads_path = Some(reads);
+        Ok(reads)
+    }
+
+    /// Removes folder `top` and everything in it, listed as `show` says. The pass showing
+    /// the usual entries records them in `walked`; the one showing all stops, before any
+    /// delete in it, at a folder listed then that shows an entry new since.
+    async fn empty_locked(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        top: &RemotePath,
+        show: Show,
+        walked: &mut Walked,
+    ) -> Result<(), Stopped> {
+        walked.folders.insert(top.as_bytes().to_vec());
         // Depth first: a folder is removed once everything in it is.
         let mut visited = 0usize;
-        let mut pending = vec![(path.clone(), false)];
+        let mut pending = vec![(top.clone(), false)];
         while let Some((folder, emptied)) = pending.pop() {
             if emptied {
-                control
-                    .rmdir(text(&folder))
-                    .await
-                    .map_err(|e| ftp_error(&e))?;
+                self.remove_folder_locked(control, &folder, walked).await?;
                 continue;
             }
             pending.push((folder.clone(), true));
-            for entry in self
-                .list_locked(&mut control, &folder, log::Level::Debug)
-                .await?
-                .items
-            {
+            let items = self
+                .listing_locked(control, &folder, log::Level::Debug, show)
+                .await
+                .map_err(Stopped::Other)?
+                .items;
+            match show {
+                Show::Usual => {
+                    walked.listed.insert(folder.as_bytes().to_vec());
+                    walked.folders.extend(
+                        items
+                            .iter()
+                            .filter(|entry| walks(entry.kind))
+                            .map(|entry| folder.join(&entry.name).as_bytes().to_vec()),
+                    );
+                }
+                Show::All
+                    if walked.listed.contains(folder.as_bytes())
+                        && !items
+                            .iter()
+                            .all(|entry| walked.may_have_left(&folder, entry)) =>
+                {
+                    return Err(Stopped::Other(refused(Refusal::Failure)));
+                }
+                Show::All => {}
+            }
+            for entry in items {
                 visited += 1;
                 if visited > MAX_ENTRIES {
-                    return Err(RemoteError::TooLarge);
+                    return Err(Stopped::Other(RemoteError::TooLarge));
                 }
                 let child = folder.join(&entry.name);
                 if walks(entry.kind) {
                     pending.push((child, false));
                 } else {
                     // A link is deleted itself, never what it points to.
-                    control.rm(text(&child)).await.map_err(|e| ftp_error(&e))?;
+                    control
+                        .rm(text(&child))
+                        .await
+                        .map_err(|e| Stopped::Other(ftp_error(&e)))?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// Removes the emptied `folder`; one `MLSD` showed empty that the server says is not has
+    /// the links it did not list removed first.
+    async fn remove_folder_locked(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        folder: &RemotePath,
+        walked: &mut Walked,
+    ) -> Result<(), Stopped> {
+        let Err(error) = control.rmdir(text(folder)).await else {
+            return Ok(());
+        };
+        let refusal = ftp_error(&error);
+        if !matches!(error, FtpError::UnexpectedResponse(_)) {
+            return Err(Stopped::Other(refusal));
+        }
+        if self.machine_listing && folder.is_absolute() && says_not_empty(&refusal) {
+            match self.remove_unlisted_links(control, folder, walked).await {
+                Ok(true) => return Ok(()),
+                Err(RemoteError::SessionClosed) => {
+                    return Err(Stopped::Other(RemoteError::SessionClosed));
+                }
+                Ok(false) | Err(_) => {}
+            }
+        }
+        Err(Stopped::Folder(refusal))
+    }
+
+    /// Removes `folder` when all `LIST -a` shows in it is links, those links first; false,
+    /// with nothing deleted, when it shows anything else.
+    async fn remove_unlisted_links(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        folder: &RemotePath,
+        walked: &mut Walked,
+    ) -> Result<bool, RemoteError> {
+        if !self.still_folder(control, folder).await
+            || !self.list_all_reads_path(control, folder, walked).await?
+        {
+            return Ok(false);
+        }
+        let listing = self
+            .listing_locked(control, folder, log::Level::Debug, Show::All)
+            .await?;
+        if !only_links(&listing) {
+            return Ok(false);
+        }
+        for entry in &listing.items {
+            control
+                .rm(text(&folder.join(&entry.name)))
+                .await
+                .map_err(|e| ftp_error(&e))?;
+        }
+        control
+            .rmdir(text(folder))
+            .await
+            .map_err(|e| ftp_error(&e))?;
+        Ok(true)
     }
 
     /// Downloads regular file `remote` to `local`, resuming an earlier attempt when the
@@ -475,8 +722,8 @@ impl FtpClient {
     ///
     /// # Errors
     ///
-    /// [`RemoteError`]; [`RemoteError::Cancelled`] when `cancel` fired. The temporary file
-    /// is removed whatever stopped the upload.
+    /// [`RemoteError`]; [`RemoteError::Cancelled`] when `cancel` fired. The temporary file,
+    /// once sent, is removed whatever stopped the upload.
     pub async fn upload(
         &self,
         local: &Path,
@@ -600,7 +847,7 @@ impl FtpClient {
     ///
     /// [`RemoteError::Changed`] with the file left as it is,
     /// [`RemoteError::DestinationNotAFile`], [`RemoteError::Cancelled`], or the server's. The
-    /// temporary file is removed whatever stopped the replace.
+    /// temporary file, once sent, is removed whatever stopped the replace.
     pub async fn replace_if(
         &self,
         path: &RemotePath,
@@ -610,9 +857,12 @@ impl FtpClient {
     ) -> Result<Fingerprint, RemoteError> {
         let mut control = self.control.lock().await;
         let temporary = beside(path, UPLOAD_PREFIX.as_bytes());
+        // Until then, a file of that name is not this write's.
+        let mut sending = false;
         let replaced = async {
             self.unchanged_locked(&mut control, path, expected).await?;
             let mut source = data;
+            sending = true;
             let mut stream = control
                 .put_with_stream(text(&temporary))
                 .await
@@ -627,7 +877,10 @@ impl FtpClient {
         }
         .await;
         if let Err(error) = replaced {
-            self.remove_temporary_locked(&mut control, &temporary).await;
+            if sending {
+                self.remove_temporary_locked(&mut control, &temporary, cancel.is_cancelled())
+                    .await;
+            }
             return Err(error);
         }
         self.fingerprint_locked(&mut control, path)
@@ -638,22 +891,68 @@ impl FtpClient {
     /// Removes `temporary`, the upload file of a write that did not land, best effort: a
     /// file that stays there is said in the log, as the C#
     /// `FtpBrowser.RollbackUploadTempFileAsync` warns (FtpBrowser.cs:1039). One that is not
-    /// there, the data never sent, is no failure, as the C# looks before it deletes. The
-    /// log says that a file was left, never its path nor the server's reply: a path names a
-    /// folder of the server, and the reply may repeat it.
+    /// there is no failure, as the C# looks before it deletes. Called only once the data was
+    /// being sent: before that, a file of this name is another session's. After a
+    /// `cancelled` write it is tried again, unless the connection is gone: a file not there
+    /// yet may still arrive. The log says that a file was left, never its path nor the
+    /// server's reply: a path names a folder of the server, and the reply may repeat it.
     async fn remove_temporary_locked(
         &self,
         control: &mut AsyncRustlsFtpStream,
         temporary: &RemotePath,
+        cancelled: bool,
     ) {
-        let Err(error) = control.rm(text(temporary)).await else {
-            return;
+        let tries = if cancelled {
+            CANCELLED_REMOVAL_TRIES
+        } else {
+            1
         };
-        if matches!(self.entry_locked(control, temporary).await, Ok(None)) {
+        let mut attempt = 1;
+        let error = loop {
+            let Err(error) = control.rm(text(temporary)).await else {
+                return;
+            };
+            if attempt >= tries || connection_over(&error) {
+                break error;
+            }
+            attempt += 1;
+            // Not stopped by the token that cancelled the write.
+            tokio::time::sleep(CANCELLED_REMOVAL_PAUSE).await;
+        };
+        if self.absent_locked(control, temporary).await {
             return;
         }
         let failure = crate::log_id::variant_name(&error);
         log::warn!("FTP temporary upload file could not be removed: {failure}");
+    }
+
+    /// Whether the listing of its folder says nothing is at `path`; false when it cannot be
+    /// listed. Without `MLSD`, asked with `LIST -a`, the upload file being a hidden one, and
+    /// only of a server that reads the path: another folder's listing would not show it.
+    async fn absent_locked(&self, control: &mut AsyncRustlsFtpStream, path: &RemotePath) -> bool {
+        let show = if self.machine_listing {
+            Show::Usual
+        } else {
+            Show::All
+        };
+        if matches!(show, Show::All)
+            && !matches!(
+                self.list_all_reads_path(control, &path.parent(), &mut Walked::default())
+                    .await,
+                Ok(true)
+            )
+        {
+            return false;
+        }
+        let name = path.file_name();
+        self.listing_locked(control, &path.parent(), log::Level::Debug, show)
+            .await
+            .is_ok_and(|listing| {
+                listing
+                    .items
+                    .iter()
+                    .all(|entry| Some(entry.name.as_slice()) != name)
+            })
     }
 
     /// Whether `path` is still the regular file `expected` describes.
@@ -683,13 +982,8 @@ async fn commit_replace(
     temporary: &RemotePath,
     target: &RemotePath,
 ) -> Result<(), RemoteError> {
-    let token = crate::server_copy::random_token().ok_or(RemoteError::ReplaceNotSafe)?;
-    let mut prefix = BACKUP_PREFIX.as_bytes().to_vec();
-    for byte in &token[..BACKUP_TOKEN_BYTES] {
-        prefix.extend_from_slice(format!("{byte:02x}").as_bytes());
-    }
-    prefix.push(b'-');
-    let backup = beside(target, &prefix);
+    let token = random_hex().ok_or(RemoteError::ReplaceNotSafe)?;
+    let backup = beside(target, format!("{BACKUP_PREFIX}{token}-").as_bytes());
     control
         .rename(text(target), text(&backup))
         .await
@@ -702,6 +996,18 @@ async fn commit_replace(
     // A backup left behind, the delete refused, is a stale copy, never the file.
     let _ = control.rm(text(&backup)).await;
     Ok(())
+}
+
+/// The random part of a name, in hex; `None` when the system gives no randomness.
+fn random_hex() -> Option<String> {
+    let token = crate::server_copy::random_token()?;
+    Some(
+        token[..RANDOM_NAME_BYTES]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .concat(),
+    )
 }
 
 /// The hidden name beside `path`: its own name after `prefix`.
@@ -835,7 +1141,10 @@ async fn upload_locked(
     let mut source = tokio::fs::File::open(local)
         .await
         .map_err(|e| local_error(&e))?;
+    // Until then, a file of that name is not this write's.
+    let mut sending = false;
     let sent = async {
+        sending = true;
         let mut data = control
             .put_with_stream(text(&temporary))
             .await
@@ -862,8 +1171,10 @@ async fn upload_locked(
         Ok(total)
     }
     .await;
-    if sent.is_err() {
-        client.remove_temporary_locked(control, &temporary).await;
+    if sent.is_err() && sending {
+        client
+            .remove_temporary_locked(control, &temporary, cancel.is_cancelled())
+            .await;
     }
     sent
 }
@@ -939,10 +1250,74 @@ fn read_lines(lines: &[String], machine: bool) -> Listing {
     }
 }
 
+/// Whether `error` leaves no connection to try again on: a lost one, or the reply 421.
+fn connection_over(error: &FtpError) -> bool {
+    match error {
+        FtpError::ConnectionError(_) => true,
+        FtpError::UnexpectedResponse(response) => response.status == Status::NotAvailable,
+        _ => false,
+    }
+}
+
+/// Whether the server's words in `refusal` say a folder still holds something.
+fn says_not_empty(refusal: &RemoteError) -> bool {
+    matches!(refusal, RemoteError::Refused { message, .. }
+        if String::from_utf8_lossy(message).to_ascii_lowercase().contains(NOT_EMPTY))
+}
+
+/// Whether a listing shows links and nothing else: at least one, each name once, and no
+/// line or name left out.
+fn only_links(listing: &Listing) -> bool {
+    let mut names = HashSet::new();
+    !listing.items.is_empty()
+        && !listing.left_out.any()
+        && listing
+            .items
+            .iter()
+            .all(|entry| entry.kind == ItemKind::Link && names.insert(&entry.name))
+}
+
+/// The value of `fact` when it is the `type` one, in lower case.
+fn type_value(fact: &str) -> Option<String> {
+    let (key, value) = fact.split_once('=')?;
+    key.eq_ignore_ascii_case("type")
+        .then(|| value.to_ascii_lowercase())
+}
+
+/// An `MLSD` line with the link types the parser refuses (`symlink`, `OS.unix=slink`,
+/// `OS.unix=symlink`) written as `type=link`, in its facts only. None for a link that names
+/// its target on a line with a second `"; "`: the target may hold it, so where the name
+/// starts cannot be told.
+fn machine_line(line: &str) -> Option<Cow<'_, str>> {
+    let Some((facts, name)) = line.split_once(FACTS_END) else {
+        return Some(Cow::Borrowed(line));
+    };
+    let targeted = |value: &str| {
+        TARGETED_LINK_TYPES
+            .iter()
+            .any(|start| value.starts_with(start))
+    };
+    let types: Vec<String> = facts.split(';').filter_map(type_value).collect();
+    let names_target = types.iter().any(|value| targeted(value));
+    // A line starting with a space has no facts, only a name.
+    if line.starts_with(' ') || !(names_target || types.iter().any(|v| v == SYMLINK_TYPE)) {
+        return Some(Cow::Borrowed(line));
+    }
+    if names_target && name.contains(FACTS_END) {
+        return None;
+    }
+    // Every `type` fact: a target holding ";" must not leave another one to be read.
+    let facts: Vec<&str> = facts
+        .split(';')
+        .map(|fact| type_value(fact).map_or(fact, |_| LINK_FACT))
+        .collect();
+    Some(Cow::Owned(format!("{}{FACTS_END}{name}", facts.join(";"))))
+}
+
 /// The entry one listing line describes, if it reads.
 fn entry(line: &str, machine: bool) -> Option<RemoteItem> {
     let (listed, owner, tolerated) = if machine {
-        let listed = ListParser::parse_mlsd(line).ok()?;
+        let listed = ListParser::parse_mlsd(&machine_line(line)?).ok()?;
         (listed, machine_owner(line), None)
     } else if let Ok(listed) = ListParser::parse_posix(line) {
         let owner = Owner {
@@ -1377,7 +1752,8 @@ mod tests {
     use suppaftp::{FtpError, Status};
 
     use super::{
-        Owner, ftp_error, machine_owner, read_lines, tolerated, unix_owner, utc_unix_seconds, walks,
+        Owner, ftp_error, machine_line, machine_owner, read_lines, tolerated, unix_owner,
+        utc_unix_seconds, walks,
     };
     use crate::{ItemKind, LeftOut, Refusal, RemoteError, RemoteItem};
 
@@ -1915,6 +2291,48 @@ mod tests {
         }
         // The lines a piece left readable did read: the loop did reach the parsers.
         assert!(read_lines > 0);
+    }
+
+    #[test]
+    fn a_link_type_the_parser_refuses_is_read_as_a_link() {
+        let lines = [
+            "type=symlink;size=4; a",
+            "Type=OS.unix=slink:/srv/data;size=4; b",
+            "type=OS.UNIX=symlink;size=4; c",
+            "type=OS.unix=slink:/x;type=dir;size=4; d",
+            // The name is no fact, and one holding "; " stays whole without a target.
+            "type=file;size=1; e;type=symlink",
+            "type=symlink; f; g",
+        ];
+        let link = |name: &str| (name.to_owned(), ItemKind::Link);
+        assert_eq!(
+            kinds(&lines, true),
+            [
+                link("a"),
+                link("b"),
+                link("c"),
+                link("d"),
+                ("e;type=symlink".to_owned(), ItemKind::File),
+                link("f; g"),
+            ]
+        );
+        assert_eq!(
+            machine_line(" type=symlink; h").as_deref(),
+            Some(" type=symlink; h")
+        );
+    }
+
+    #[test]
+    fn a_link_whose_target_may_hold_the_end_of_the_facts_stays_left_out() {
+        for line in [
+            "type=OS.unix=slink:/a; b;size=4; name",
+            "type=OS.unix=symlink;size=4; a; b",
+        ] {
+            assert_eq!(machine_line(line), None, "{line}");
+            let read = read_lines(&[line.to_owned()], true);
+            assert_eq!(read.items, []);
+            assert_eq!(read.left_out.unread_lines, 1);
+        }
     }
 
     #[test]
