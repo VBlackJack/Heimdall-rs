@@ -7450,3 +7450,35 @@ ui-tool-authkeys-confirm-options = Written with the options: { $options }
 ui-tool-authkeys-confirm-no-options = Written with no options.
 ui-agent-manage-error-lost = The connection to the agent was lost before it answered. Check the list.
 ui-tool-authkeys-confirm-comment = Comment: { $comment }
+ui-tool-authkeys-search-title = Search on several servers
+ui-tool-authkeys-search-choose = Choose servers
+ui-tool-authkeys-search-hide = Hide
+ui-tool-authkeys-search-limits = Only the account each session is signed in as is looked at. Other accounts, system key files, AuthorizedKeysCommand and certificates are not seen. Nothing is written to a server.
+ui-tool-authkeys-search-key-label = Key to find
+ui-tool-authkeys-search-key-placeholder = Public key line, or SHA256: fingerprint
+ui-tool-authkeys-search-sessions = Connected SSH sessions
+ui-tool-authkeys-search-start = Search
+ui-tool-authkeys-search-open = Open
+ui-tool-authkeys-search-error-key = Enter a public key line or a full SHA256: fingerprint.
+ui-tool-authkeys-search-error-none = Tick at least one session.
+ui-tool-authkeys-search-progress = { $done } of { $total ->
+    [one] { $total } server searched
+   *[other] { $total } servers searched
+}
+ui-tool-authkeys-search-searched = Key searched: { $fingerprint }
+ui-tool-authkeys-search-waiting = Waiting...
+ui-tool-authkeys-search-found = Found
+ui-tool-authkeys-search-place = { $file }: { $count ->
+    [one] { $count } line
+   *[other] { $count } lines
+}
+ui-tool-authkeys-search-options = Options: { $options }
+ui-tool-authkeys-search-not-found = Not found in the files this server reads.
+ui-tool-authkeys-search-not-certain = Not found, but the list is not certain.
+ui-tool-authkeys-search-doubt-default = The server's key file setting could not be read: only the default files were looked at.
+ui-tool-authkeys-search-doubt-outside = The server also reads key files outside the home folder, which were not looked at.
+ui-tool-authkeys-search-doubt-none = The server reads no authorized_keys file.
+ui-tool-authkeys-search-failed = Failed: { $reason }
+ui-tool-authkeys-search-cancelled = Cancelled.
+ui-tool-authkeys-search-locked = Stopped by the lock.
+ui-tool-authkeys-search-closed = The session was closed.

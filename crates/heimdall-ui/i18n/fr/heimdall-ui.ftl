@@ -7524,3 +7524,35 @@ ui-tool-authkeys-confirm-options = Écrite avec les options : { $options }
 ui-tool-authkeys-confirm-no-options = Écrite sans options.
 ui-agent-manage-error-lost = La connexion à l'agent a été perdue avant sa réponse. Vérifiez la liste.
 ui-tool-authkeys-confirm-comment = Commentaire : { $comment }
+ui-tool-authkeys-search-title = Rechercher sur plusieurs serveurs
+ui-tool-authkeys-search-choose = Choisir les serveurs
+ui-tool-authkeys-search-hide = Masquer
+ui-tool-authkeys-search-limits = Seul le compte avec lequel chaque session est ouverte est examiné. Les autres comptes, les fichiers de clés du système, AuthorizedKeysCommand et les certificats ne sont pas vus. Rien n'est écrit sur un serveur.
+ui-tool-authkeys-search-key-label = Clé à rechercher
+ui-tool-authkeys-search-key-placeholder = Ligne de clé publique, ou empreinte SHA256:
+ui-tool-authkeys-search-sessions = Sessions SSH connectées
+ui-tool-authkeys-search-start = Rechercher
+ui-tool-authkeys-search-open = Ouvrir
+ui-tool-authkeys-search-error-key = Saisissez une ligne de clé publique ou une empreinte SHA256: complète.
+ui-tool-authkeys-search-error-none = Cochez au moins une session.
+ui-tool-authkeys-search-progress = { $done } sur { $total ->
+    [one] { $total } serveur examiné
+   *[other] { $total } serveurs examinés
+}
+ui-tool-authkeys-search-searched = Clé recherchée : { $fingerprint }
+ui-tool-authkeys-search-waiting = En attente...
+ui-tool-authkeys-search-found = Trouvée
+ui-tool-authkeys-search-place = { $file } : { $count ->
+    [one] { $count } ligne
+   *[other] { $count } lignes
+}
+ui-tool-authkeys-search-options = Options : { $options }
+ui-tool-authkeys-search-not-found = Absente des fichiers que ce serveur lit.
+ui-tool-authkeys-search-not-certain = Non trouvée, mais la liste n'est pas sûre.
+ui-tool-authkeys-search-doubt-default = Le réglage du fichier de clés du serveur n'a pas pu être lu : seuls les fichiers par défaut ont été examinés.
+ui-tool-authkeys-search-doubt-outside = Le serveur lit aussi des fichiers de clés hors du dossier personnel, qui n'ont pas été examinés.
+ui-tool-authkeys-search-doubt-none = Le serveur ne lit aucun fichier authorized_keys.
+ui-tool-authkeys-search-failed = Échec : { $reason }
+ui-tool-authkeys-search-cancelled = Annulé.
+ui-tool-authkeys-search-locked = Arrêté par le verrouillage.
+ui-tool-authkeys-search-closed = La session a été fermée.

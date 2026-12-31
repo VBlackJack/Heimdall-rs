@@ -13,6 +13,11 @@ meant for users is published separately.
 
 ### Added
 
+- Authorized Keys: **Search on several servers** looks for one key (a `.pub` file, a pasted
+  public key or a full SHA256 fingerprint) in the connected SSH sessions you tick, four at a
+  time, with the same read-only listing as the tool. Each server says where the key is (file,
+  lines, options), that it is not there, or why that is not certain. Nothing is written and no
+  new sign-in is made.
 - SSH Server Audit: **Several servers** audits ticked SSH and SFTP sessions and typed
   `host[:port]` lines at once (200 at most, four at a time on each route). Each server and its
   route are listed before Start, rows arrive as servers answer, and each result is compared with

@@ -119,7 +119,7 @@ use iced::{Color, Element, Length, Subscription, Task, Theme, window};
 
 pub use agent_card::{AgentCardMessage, Done as AgentDone};
 pub use arp_monitor_tool::ArpMonitorMessage;
-pub use authorized_keys_tool::AuthorizedKeysMessage;
+pub use authorized_keys_tool::{AuthorizedKeysMessage, SearchMessage};
 pub use banner_tool::BannerMessage;
 pub use base64_tool::Base64Message;
 pub use cert_inspector_tool::CertInspectorMessage;
@@ -1602,6 +1602,9 @@ impl ToolPanes {
                     AuthorizedKeysMessage::Browsed(_)
                         | AuthorizedKeysMessage::AgentKeys(..)
                         | AuthorizedKeysMessage::ConfirmAdd
+                        | AuthorizedKeysMessage::Search(
+                            SearchMessage::Browsed(_) | SearchMessage::Start
+                        )
                 )
         ) && (app.is_locked() || app.pin_asked())
         {
@@ -1998,6 +2001,10 @@ impl ToolPanes {
                 ToolMessage::AuthorizedKeys(AuthorizedKeysMessage::Browse),
                 Pane::AuthorizedKeys(_),
             ) => return authorized_keys_tool::AuthorizedKeysPane::browse(tab, main),
+            (
+                ToolMessage::AuthorizedKeys(AuthorizedKeysMessage::Search(SearchMessage::Browse)),
+                Pane::AuthorizedKeys(_),
+            ) => return authorized_keys_tool::AuthorizedKeysPane::browse_wanted(tab, main),
             (ToolMessage::AuthorizedKeys(message), Pane::AuthorizedKeys(pane)) => {
                 return pane.update(tab, message);
             }
