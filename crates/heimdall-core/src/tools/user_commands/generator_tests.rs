@@ -1821,14 +1821,11 @@ fn a_guarded_value_that_starts_with_a_dash_or_holds_two_dots_is_refused() {
 }
 
 #[test]
-fn a_parameter_without_the_rule_takes_those_values() {
+fn a_parameter_without_the_rule_takes_two_dots_and_refuses_a_dash_as_dangerous() {
     for platform in BOTH {
-        for value in ["-x", "a..b"] {
-            assert!(
-                render_one(platform, "x {v}", parameter("v", true), value).is_ok(),
-                "{value}"
-            );
-        }
+        assert!(render_one(platform, "x {v}", parameter("v", true), "a..b").is_ok());
+        let result = render_one(platform, "x {v}", parameter("v", true), "-x");
+        assert!(refused_dangerous(&result, "v"), "{result:?}");
     }
 }
 
