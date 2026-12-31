@@ -86,6 +86,16 @@ fn delay(attempt: u32, delays: [Duration; 3]) -> Duration {
     delays[index.min(delays.len() - 1)]
 }
 
+/// A session lost this soon after it connected, nothing put into it, was not really back.
+const LOST_AT_ONCE: Duration = Duration::from_secs(15);
+
+/// Whether a session that lasted `lasted` goes on with the chain that brought it back,
+/// rather than start one of its own: without it a server that accepts and drops at once
+/// is dialled for ever.
+fn lost_at_once(lasted: Option<Duration>, typed: bool) -> bool {
+    !typed && lasted.is_some_and(|lasted| lasted <= LOST_AT_ONCE)
+}
+
 /// The waits of an SSH shell's attempts, as the C# `SshAutoReconnect*DelaySeconds` settings
 /// give them.
 fn ssh_delays(settings: &Settings) -> [Duration; 3] {
@@ -131,7 +141,14 @@ impl App {
             (TabProfile::Ssh(_), Purpose::Shell) => ssh_attempts,
             _ => None,
         };
-        let attempt = match tab.retry {
+        // Taken: the chain that brought the session back counts against it once only.
+        let resumed = tab.resumed.take().filter(|_| {
+            was_live
+                && tab.purpose == Purpose::Shell
+                && lost_at_once(tab.session_lasted(), tab.typed)
+        });
+        let previous = tab.retry.or(resumed);
+        let attempt = match previous {
             Some(retry) => retry.attempt + 1,
             None if was_live => 1,
             None => return Vec::new(),
@@ -147,7 +164,7 @@ impl App {
             ssh_delays
         };
         let due = now + delay(attempt, delays);
-        let since = tab.retry.map_or(now, |retry| retry.since);
+        let since = previous.map_or(now, |retry| retry.since);
         tab.retry = Some(Retry {
             attempt,
             max,
@@ -278,6 +295,19 @@ mod tests {
         assert_eq!(delay(2, delays), Duration::from_secs(30));
         assert_eq!(delay(3, delays), Duration::from_secs(600));
         assert_eq!(delay(9, delays), Duration::from_secs(600));
+    }
+
+    #[test]
+    fn only_a_session_lost_within_15_s_with_nothing_typed_was_not_back() {
+        let at = |seconds| Some(Duration::from_secs(seconds));
+        assert!(lost_at_once(at(0), false));
+        assert!(lost_at_once(at(15), false));
+        assert!(!lost_at_once(
+            Some(Duration::from_secs(15) + Duration::from_millis(1)),
+            false
+        ));
+        assert!(!lost_at_once(at(1), true), "the user used it");
+        assert!(!lost_at_once(None, false), "it never connected");
     }
 
     #[test]

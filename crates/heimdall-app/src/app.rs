@@ -2529,6 +2529,10 @@ pub struct Tab {
     pub security_key_touch: Option<heimdall_ssh::SecurityKeyTouch>,
     /// The session waiting to open again by itself, after it dropped.
     pub retry: Option<Retry>,
+    /// The chain that brought this session back, for one lost at once to go on from.
+    resumed: Option<Retry>,
+    /// The user put something into the session.
+    typed: bool,
     /// The desktop size the user chose from the tab's "Resolution" menu, kept for the
     /// session's reconnections; `None`, as its profile says.
     pub(crate) desktop_sizing: Option<heimdall_core::profile::DesktopSizing>,
@@ -2799,6 +2803,8 @@ impl Tab {
             rdp_step: None,
             security_key_touch: None,
             retry: None,
+            resumed: None,
+            typed: false,
             desktop_sizing: None,
             desktop_area: None,
             desktop_aspect: match &profile {
@@ -5433,8 +5439,10 @@ impl App {
                 Vec::new()
             }
             ConnectionEvent::Connected { input } => {
-                // Back: the attempts stop, and a later loss starts a chain of its own.
-                tab.retry = None;
+                // Back: the attempts stop. A later loss starts a chain of its own, unless
+                // this session is lost at once with nothing put into it.
+                tab.resumed = tab.retry.take();
+                tab.typed = false;
                 tab.phase = Phase::Connected;
                 let grid = tab.terminal.size();
                 if grid != tab.connect_grid {
@@ -5672,6 +5680,7 @@ impl App {
             if let Some(recording) = tab.macro_recording.as_mut() {
                 recording.note_typed(&bytes, &tab.terminal);
             }
+            tab.typed = true;
             tab.write(bytes);
             // A selection waiting to be copied is given up by typing on.
             if !copy_on_select {
@@ -5700,6 +5709,7 @@ impl App {
                 modifiers: input.modifiers,
             };
             if let Some(bytes) = encode_mouse(&event, &mode, &mut tab.motion) {
+                tab.typed = true;
                 tab.write(bytes);
             }
             return Vec::new();
@@ -5767,6 +5777,7 @@ impl App {
                 if tab.phase == Phase::Connected
                     && let Some(bytes) = wheel_as_arrows(up, 1, &mode)
                 {
+                    tab.typed = true;
                     tab.write(bytes);
                 } else {
                     tab.terminal
@@ -5959,6 +5970,7 @@ impl App {
                 if let Some(recording) = tab.macro_recording.as_mut() {
                     recording.note_typed(&bytes, &tab.terminal);
                 }
+                tab.typed = true;
                 tab.write(bytes);
                 if !copy_on_select {
                     tab.terminal.clear_selection();

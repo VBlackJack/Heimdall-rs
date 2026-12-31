@@ -49,6 +49,9 @@ meant for users is published separately.
 
 ### Fixed
 
+- An SSH session lost within 15 seconds of coming back, with nothing typed into it, goes on
+  with the same reconnect attempts instead of starting over: a server that accepts and drops at
+  once is no longer dialled for ever.
 - A lock that disconnects keeps open the tool tabs holding typed text in: the Hosts File Editor,
   the Command Library (a command or runbook being written), DNS Batch, Firewall Tester, the SSH
   Server Audit list, the Network Calculator, Diff, JSON, Regex, Text Case, Base64, Hash, the HMAC

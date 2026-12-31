@@ -22,15 +22,15 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use heimdall_app::{
-    App, AppConfig, AttemptId, ConnectionEvent, Effect, Message, NetworkFailure, Phase, TabId,
-    UiError,
+    App, AppConfig, AttemptId, ConnectionEvent, Effect, KeyInput, Message, NetworkFailure, Phase,
+    TabId, UiError,
 };
 use heimdall_core::profile::{ProfileId, RdpProfile, SshProfile};
 use heimdall_core::settings::RDP_AUTO_RECONNECT_ATTEMPTS_MAX;
 use heimdall_core::store::ProfileStore;
 use heimdall_rdp::Framebuffer;
 use heimdall_ssh::AgentSource;
-use heimdall_term::GridSize;
+use heimdall_term::{GridSize, Key, KeyLocation, Modifiers};
 use tokio::sync::mpsc;
 
 fn app(dir: &Path) -> App {
@@ -546,6 +546,56 @@ fn a_shell_back_ends_its_chain_and_a_clean_end_or_a_refusal_never_starts_one() {
     });
     assert!(event(&mut app, tab, attempt, refused).is_empty());
     assert_eq!(app.tab(tab).expect("tab").retry, None);
+}
+
+/// The session of `tab` lost, its attempt due, and the new one connected: the new tab.
+fn lose_and_come_back(app: &mut App, tab: TabId, attempt: AttemptId) -> (TabId, AttemptId) {
+    let lost = ConnectionEvent::Failed(UiError::ConnectionLost);
+    assert!(!event(app, tab, attempt, lost).is_empty(), "waiting");
+    let effects = app.update(Message::AutoReconnect { tab, attempt });
+    let [Effect::Connect { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let (tab, attempt) = (*tab, *attempt);
+    let input = std::sync::Arc::new(NullSink);
+    event(app, tab, attempt, ConnectionEvent::Connected { input });
+    (tab, attempt)
+}
+
+#[test]
+fn a_server_that_drops_every_session_at_once_is_not_dialled_for_ever() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    ssh_auto_reconnect(&mut app, 2);
+    let (tab, attempt) = live_ssh(&mut app);
+    let (tab, attempt) = lose_and_come_back(&mut app, tab, attempt);
+    let (tab, attempt) = lose_and_come_back(&mut app, tab, attempt);
+    let lost = ConnectionEvent::Failed(UiError::ConnectionLost);
+    assert!(event(&mut app, tab, attempt, lost).is_empty(), "no third");
+    assert_eq!(app.tab(tab).expect("tab").retry, None, "left to the user");
+}
+
+#[test]
+fn a_session_the_user_typed_into_starts_a_chain_of_its_own() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    ssh_auto_reconnect(&mut app, 2);
+    let (tab, attempt) = live_ssh(&mut app);
+    let (tab, attempt) = lose_and_come_back(&mut app, tab, attempt);
+    app.update(Message::Key {
+        tab,
+        input: KeyInput {
+            key: Key::Character('a'),
+            text: Some("a".to_owned()),
+            physical_digit: None,
+            location: KeyLocation::Standard,
+            modifiers: Modifiers::default(),
+        },
+    });
+    let lost = ConnectionEvent::Failed(UiError::ConnectionLost);
+    event(&mut app, tab, attempt, lost);
+    let retry = app.tab(tab).expect("tab").retry.expect("waiting");
+    assert_eq!(retry.attempt, 1);
 }
 
 #[test]
