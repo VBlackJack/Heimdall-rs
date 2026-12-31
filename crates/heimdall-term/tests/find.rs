@@ -184,6 +184,8 @@ fn an_empty_range_is_no_match_and_a_matcher_that_stops_finds_nothing() {
     );
     assert_eq!(term.selected_text(), None);
 
+    // A fresh view: with no selection a search starts from what is shown.
+    let mut term = terminal();
     assert_eq!(term.find("error", FindDirection::Up), found(3, 3));
     let mut asked = 0;
     let stopped = term.find_with(FindDirection::Up, |row| {
