@@ -20,6 +20,8 @@ meant for users is published separately.
 - FTP: a cancelled upload or save no longer leaves its hidden temporary file when the server
   refuses to delete it at first: the delete is tried again, and a file that stays is said in the
   log, also on servers without `MLSD`.
+- Saving a file as root works on servers with coreutils older than 8.24, whose `sync` has no
+  `-f`: the new content is flushed with `dd`. The folder is not flushed on those servers.
 
 ## [2026.123001] - 2026-12-30
 
