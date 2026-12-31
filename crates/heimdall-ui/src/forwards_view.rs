@@ -457,7 +457,7 @@ fn crypto_button<'a>(
     let said = format!(
         "{}\n{}",
         fl!("ui-session-crypto-tooltip"),
-        summary(agreed, forwards)
+        crypto_text(agreed, forwards)
     );
     styles::tip(
         button(label)
@@ -474,11 +474,11 @@ fn crypto_button<'a>(
 /// What the button of a session with `forwards` copies; `None` when nothing is negotiated.
 #[must_use]
 pub fn crypto_summary(forwards: &SessionForwards) -> Option<String> {
-    negotiated(forwards).map(|agreed| summary(&agreed, forwards))
+    negotiated(forwards).map(|agreed| crypto_text(&agreed, forwards))
 }
 
 /// What was negotiated, as the C# `SessionCryptoInfoSummary`, with what is to be said of it.
-fn summary(agreed: &Negotiated, forwards: &SessionForwards) -> String {
+fn crypto_text(agreed: &Negotiated, forwards: &SessionForwards) -> String {
     let directions = |to_server: &str, to_client: &str| {
         if to_server == to_client {
             to_server.to_owned()

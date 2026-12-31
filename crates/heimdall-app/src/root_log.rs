@@ -236,8 +236,8 @@ mod tests {
     #[test]
     fn a_long_path_is_cut_on_a_character_and_debug_shows_no_path() {
         let mut log = RootLog::default();
-        let long = format!("/secret/{}", "\u{e9}".repeat(2000));
-        let path = RemotePath::from(long.as_str());
+        let raw = format!("/secret/{}", "\u{e9}".repeat(2000));
+        let path = RemotePath::from(raw.as_str());
         log.record(RootAction::Delete, &path, None);
         log.listed(&path, None);
         let kept = log.latest().next().map(|done| done.path.chars().count());
