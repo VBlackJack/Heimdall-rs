@@ -34,7 +34,7 @@ use heimdall_app::net_tools::{self, ResolveFailure};
 use heimdall_app::tool_route::ToolRoute;
 use iced::futures::{SinkExt as _, StreamExt as _};
 use iced::task::Handle;
-use iced::widget::{column, container, row, text, text_input};
+use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Task, Theme};
 
 use heimdall_core::tools::banner_grab;
@@ -652,11 +652,17 @@ impl PortScanPane {
                 // move them on this row alone.
                 let mut item = column![item_row].spacing(spacing::XS);
                 if let Some(url) = self.browser_url(r) {
-                    item = item.push(super::action_button(
-                        fl!("ui-tool-portscan-open-browser", url = url.as_str()),
-                        false,
-                        Some(send(PortScanMessage::OpenInBrowser(url.clone()))),
-                    ));
+                    // As `action_button`, its label also breaking inside a word: a host
+                    // longer than a narrow window is read whole.
+                    let label = text(fl!("ui-tool-portscan-open-browser", url = url.as_str()))
+                        .size(font_size::BODY)
+                        .wrapping(text::Wrapping::WordOrGlyph);
+                    item = item.push(
+                        button(label)
+                            .padding(super::PRIMARY_PADDING)
+                            .style(styles::secondary)
+                            .on_press(send(PortScanMessage::OpenInBrowser(url.clone()))),
+                    );
                 }
 
                 list_col = list_col.push(
