@@ -7288,3 +7288,11 @@ ui-agent-key-not-loaded = Non chargée actuellement
 ui-agent-key-refresh = Actualiser
 ui-agent-key-hint = C'est la seule clé d'agent proposée au serveur. Si elle n'est pas chargée dans l'agent, la connexion est refusée.
 ui-agent-key-forwarding-warning = Le transfert d'agent est activé : l'hôte distant peut quand même utiliser toutes les clés de l'agent, pas seulement celle choisie.
+
+ui-import-dropped-strict-crypto = politique cryptographique SSH moderne stricte
+ui-import-dropped-legacy-crypto = politique cryptographique SSH compatible ancien
+ui-import-dropped-startup-command = commande de démarrage
+ui-import-dropped-set-env = { $count ->
+    [one] { $count } variable d'environnement (SetEnv)
+   *[other] { $count } variables d'environnement (SetEnv)
+}

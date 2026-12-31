@@ -7214,3 +7214,11 @@ ui-agent-key-not-loaded = Not loaded now
 ui-agent-key-refresh = Refresh
 ui-agent-key-hint = This is the only agent key offered to the server. If it is not loaded in the agent, the connection is refused.
 ui-agent-key-forwarding-warning = Agent forwarding is on: the remote host can still use every key of the agent, not only the chosen one.
+
+ui-import-dropped-strict-crypto = strict modern SSH cryptographic policy
+ui-import-dropped-legacy-crypto = legacy compatible SSH cryptographic policy
+ui-import-dropped-startup-command = startup command
+ui-import-dropped-set-env = { $count ->
+    [one] { $count } environment variable (SetEnv)
+   *[other] { $count } environment variables (SetEnv)
+}

@@ -714,7 +714,7 @@ pub fn path_field(field: PathField) -> String {
     }
 }
 
-/// A setting an imported profile came without.
+/// A setting an imported profile or gateway came without.
 #[must_use]
 pub fn dropped_setting(dropped: Dropped) -> String {
     match dropped {
@@ -752,6 +752,10 @@ pub fn dropped_setting(dropped: Dropped) -> String {
             time = heimdall_core::scheduled::DEFAULT_TIME_OF_DAY
         ),
         Dropped::WebExternalProgram => fl!("ui-import-dropped-web-external-program"),
+        Dropped::StrictCrypto => fl!("ui-import-dropped-strict-crypto"),
+        Dropped::LegacyCrypto => fl!("ui-import-dropped-legacy-crypto"),
+        Dropped::StartupCommand => fl!("ui-import-dropped-startup-command"),
+        Dropped::SetEnv(count) => fl!("ui-import-dropped-set-env", count = count),
     }
 }
 
