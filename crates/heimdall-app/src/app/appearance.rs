@@ -854,6 +854,8 @@ impl App {
             }
             SettingsMessage::DiagnosticsLog(on) => self.settings.diagnostics_log = *on,
             SettingsMessage::UpdateChecks(on) => self.settings.updates.enabled = *on,
+            // Under a policy the box is off and stays the user's.
+            SettingsMessage::Reachability(_) if !self.probe_policy().allows() => return Vec::new(),
             SettingsMessage::Reachability(on) => self.settings.reachability.enabled = *on,
             SettingsMessage::ReachabilityInterval(_)
             | SettingsMessage::ReachabilityTimeout(_)
@@ -873,7 +875,11 @@ impl App {
             SettingsMessage::ResetRdpDefaults => self.settings.reset_rdp(),
             SettingsMessage::ResetAllSettings => {
                 let packs = std::mem::take(&mut self.settings.disabled_tool_packs);
+                let probes = self.settings.reachability.enabled;
                 self.settings.reset_all();
+                if !self.probe_policy().allows() {
+                    self.settings.reachability.enabled = probes;
+                }
                 // The packs the policy forbids keep what the user had chosen for them.
                 self.settings.disabled_tool_packs =
                     heimdall_core::tool_packs::reset_keeping_forbidden(

@@ -11,10 +11,28 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Changed
+
+- The sidebar of a new installation opens 320 px wide (250 before). An existing installation
+  keeps its width, also one that never dragged the sidebar.
+
 ### Added
 
 - Vault: while it is open, each saved secret stays sealed in memory under a random key of
   the run, opened only when it is used or the vault saved; the file format is unchanged.
+- The session tree, as the C# v2026.123001: after a session or a folder is deleted, the Undo
+  bar no longer offers the change made before (Ctrl+Z still undoes it, unless what it
+  left has changed; after the folder a move emptied is deleted, it brings back what was
+  moved and that folder); after a drag, the arrows go on from the folder moved,
+  or from the closed folder hiding the session; Escape reduces a selection of several to the
+  focused session, else clears the search. In the new session window the name takes the
+  focus once the protocol is chosen.
+- On Windows an administrator can turn off the background check of the servers with a
+  `REG_DWORD` value of 0 named `SessionHealthMonitor` under `HKLM\Software\Policies\Heimdall`,
+  as the C#; 1 or no value restricts nothing. Unlike the C#, any other value, or a key that
+  cannot be read, keeps the probes off too. It is read at start; the box then reads off and
+  cannot be ticked, the user's own choice is kept for when the policy goes, and "Test
+  reachability" still works. A convenience, not a security boundary.
 - Authorized Keys: **Search on several servers** looks for one key (a `.pub` file, a pasted
   public key or a full SHA256 fingerprint) in the connected SSH sessions you tick, four at a
   time, with the same read-only listing as the tool. Each server says where the key is (file,
