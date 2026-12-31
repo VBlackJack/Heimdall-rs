@@ -86,7 +86,8 @@ impl LocalizedText {
     }
 }
 
-/// Two texts are equal when they say the same in the language shown.
+/// Compares the text shown in the current language, not the cause it was written from: it
+/// exists for the tests, through the types that hold a text and derive equality.
 impl PartialEq for LocalizedText {
     fn eq(&self, other: &Self) -> bool {
         self.text() == other.text()

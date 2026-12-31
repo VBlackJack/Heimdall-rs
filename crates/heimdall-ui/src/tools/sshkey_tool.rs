@@ -656,7 +656,7 @@ mod tests {
     fn what_is_said_is_written_when_shown() {
         use super::super::localized_text::support::deferred;
         let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        let mut pane = SshKeyPane::default();
+        let mut pane = SshKeyPane::new();
         pane.update(SshKeyMessage::Saved(Err(save_failure_text(&error))));
         let Some(Said::SaveFailed(said)) = &pane.said else {
             panic!("the failure is said");
