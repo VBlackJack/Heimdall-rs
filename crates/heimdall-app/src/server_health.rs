@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-//! What an SSH server says of its CPU, memory and disk, as the C# `ServerHealthMonitor`
-//! asks it every 15 seconds: `top`, `free` and `df`, run on the session's own connection.
+//! What an SSH server says of its CPU, memory, disk, uptime and load, as the C#
+//! `ServerHealthMonitor` asks it every 15 seconds: `top`, `free`, `df` and `/proc`, run on the
+//! session's own connection.
 //! Their output is the server's: read for numbers only, never trusted beyond that.
 
 use std::time::Duration;
@@ -39,6 +40,17 @@ const SHELL: &str = "sh -s";
 const CPU_COMMAND: &str = "top -b -n 1 | head -5";
 const MEMORY_COMMAND: &str = "free -m | grep Mem";
 const DISK_COMMAND: &str = "df -h / | tail -1";
+/// Uptime and load together, each after its label so that one missing is never read as the
+/// other. It succeeds even where a file is missing.
+const UPTIME_AND_LOAD_COMMAND: &str =
+    "printf 'U '; cat /proc/uptime; printf '\\nL '; cat /proc/loadavg; true";
+
+/// The label of the uptime line, and of the load line.
+const UPTIME_LABEL: &str = "U ";
+const LOAD_LABEL: &str = "L ";
+
+/// The highest load average read as one: a larger number is not a load.
+const MAX_LOAD: f64 = 1_000_000.0;
 
 /// A shell tab's server health panel, as the C# SSH view's.
 #[derive(Debug, Default)]
@@ -83,11 +95,16 @@ pub struct ServerHealth {
     pub memory_mb: (u64, u64),
     /// The root file system's size and use, as `df -h` writes them, and its use in percent.
     pub disk: (String, String, u8),
+    /// How long the server has been up, to the second; `None` when it did not say.
+    pub uptime: Option<Duration>,
+    /// The load averages over 1, 5 and 15 minutes; `None` when it did not say.
+    pub load: Option<[f64; 3]>,
     /// The server answered as a Linux server does: what it said was read.
     pub supported: bool,
 }
 
-/// Asks the server over `connection` for its CPU, memory and disk, the three at once.
+/// Asks the server over `connection` for its CPU, memory and disk, the three at once, then
+/// for its uptime and load.
 pub async fn collect(connection: Connection) -> ServerHealth {
     let run = |command: &'static str| {
         let connection = connection.clone();
@@ -110,7 +127,45 @@ pub async fn collect(connection: Connection) -> ServerHealth {
     };
     let (cpu, memory, disk) =
         tokio::join!(run(CPU_COMMAND), run(MEMORY_COMMAND), run(DISK_COMMAND));
-    read(&cpu, &memory, &disk)
+    // After the three, so that no fourth channel is open beside them.
+    let uptime_and_load = run(UPTIME_AND_LOAD_COMMAND).await;
+    with_uptime_and_load(read(&cpu, &memory, &disk), &uptime_and_load)
+}
+
+/// `health` with the uptime and load `output` says; neither touches whether the server is
+/// supported.
+fn with_uptime_and_load(health: ServerHealth, output: &str) -> ServerHealth {
+    ServerHealth {
+        uptime: uptime(output),
+        load: load(output),
+        ..health
+    }
+}
+
+/// What follows `label` on the line of `output` that starts with it.
+fn labelled<'a>(output: &'a str, label: &str) -> Option<&'a str> {
+    output.lines().find_map(|line| line.strip_prefix(label))
+}
+
+/// The whole seconds of `/proc/uptime`'s first number. Its integer part alone is read: a
+/// server may write anything, and no float conversion to a duration is safe for all of it.
+fn uptime(output: &str) -> Option<Duration> {
+    let written = labelled(output, UPTIME_LABEL)?.split_whitespace().next()?;
+    let whole = written.split_once('.').map_or(written, |(whole, _)| whole);
+    whole.parse().ok().map(Duration::from_secs)
+}
+
+/// The three load averages of `/proc/loadavg`, all or none.
+fn load(output: &str) -> Option<[f64; 3]> {
+    let mut written = labelled(output, LOAD_LABEL)?.split_whitespace();
+    let mut next = || {
+        written
+            .next()?
+            .parse::<f64>()
+            .ok()
+            .filter(|load| load.is_finite() && load.is_sign_positive() && *load <= MAX_LOAD)
+    };
+    Some([next()?, next()?, next()?])
 }
 
 /// What `top`, `free` and `df` said, read as the C# reads it: supported when something
@@ -134,6 +189,8 @@ pub fn read(cpu: &str, memory: &str, disk: &str) -> ServerHealth {
         disk: disk_read
             .flatten()
             .unwrap_or_else(|| ("?".to_owned(), "?".to_owned(), 0)),
+        uptime: None,
+        load: None,
         supported: answered.contains(&true) && !failed,
     }
 }
@@ -216,7 +273,9 @@ fn disk_use(df: &str) -> Option<(String, String, u8)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cpu_percent, disk_use, memory_mb, read};
+    use std::time::Duration;
+
+    use super::{cpu_percent, disk_use, memory_mb, read, with_uptime_and_load};
 
     #[test]
     fn cpu_in_use_is_read_from_tops_summary_as_the_csharp_reads_it() {
@@ -268,6 +327,68 @@ mod tests {
         );
         let partly = read("", "Mem: 1000 250 750\n", "");
         assert!(partly.supported, "the C# shows what it could read");
+    }
+
+    /// A server read from `output` alone for its uptime and load.
+    fn up(output: &str) -> (Option<Duration>, Option<[f64; 3]>) {
+        let health = with_uptime_and_load(read("", "", ""), output);
+        (health.uptime, health.load)
+    }
+
+    #[test]
+    fn uptime_and_load_are_read_each_from_its_own_line() {
+        let both = "U 93784.51 1000.00\n\nL 0.10 0.25 1.50 1/200 4321\n";
+        assert_eq!(
+            up(both),
+            (Some(Duration::from_secs(93_784)), Some([0.10, 0.25, 1.50]))
+        );
+        assert_eq!(
+            up("U \nL 0.10 0.25 1.50 1/200 4321\n"),
+            (None, Some([0.10, 0.25, 1.50])),
+            "no uptime file: the load is not read as one"
+        );
+        assert_eq!(
+            up("U 60.00 1.00\n\nL "),
+            (Some(Duration::from_secs(60)), None),
+            "no load file"
+        );
+        assert_eq!(up("U \nL "), (None, None));
+        assert_eq!(up(""), (None, None));
+    }
+
+    #[test]
+    fn a_number_that_is_no_uptime_or_load_is_refused() {
+        for bad in ["NaN", "inf", "-inf", "1e300", "-5", "x", "1000001"] {
+            assert_eq!(up(&format!("L {bad} 0.1 0.1\n")).1, None, "{bad}");
+            assert_eq!(up(&format!("L 0.1 0.1 {bad}\n")).1, None, "{bad}");
+        }
+        assert_eq!(up("L -0.0 0.1 0.1\n").1, None);
+        assert_eq!(up("L 0.1 0.1\n").1, None, "two of three");
+        for bad in [
+            "NaN",
+            "inf",
+            "1e300",
+            "-5.0",
+            "99999999999999999999999",
+            ".5",
+        ] {
+            assert_eq!(up(&format!("U {bad} 1.0\n")).0, None, "{bad}");
+        }
+        assert_eq!(
+            up(&format!("U {}.9 1.0\n", u64::MAX)).0,
+            Some(Duration::from_secs(u64::MAX)),
+            "the integer part alone: nothing to overflow"
+        );
+        assert_eq!(up("garbage\nmore garbage\n"), (None, None));
+    }
+
+    #[test]
+    fn uptime_and_load_never_change_whether_the_server_is_supported() {
+        let read_well = read("", "Mem: 1000 250 750\n", "");
+        assert!(with_uptime_and_load(read_well.clone(), "garbage").supported);
+        assert!(!with_uptime_and_load(read("", "", ""), "U 5.0 1.0\nL 1 1 1\n").supported);
+        assert_eq!(read_well.uptime, None);
+        assert_eq!(read_well.load, None);
     }
 
     #[test]

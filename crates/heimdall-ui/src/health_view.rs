@@ -15,7 +15,8 @@
  */
 
 //! A shell tab's server health panel, beside its terminal, as the C# SSH view's: CPU,
-//! memory and disk, each a bar and its figures.
+//! memory and disk, each a bar and its figures, then the uptime and the load when the server
+//! says them.
 
 use heimdall_app::server_health::{HealthPane, ServerHealth};
 use iced::widget::{column, container, progress_bar, text};
@@ -28,6 +29,16 @@ use crate::tokens::{font_size, spacing};
 
 /// Width of the panel, as the C#'s.
 const PANEL_WIDTH: f32 = 180.0;
+
+/// Space under each figure.
+const FIGURE_GAP: f32 = 8.0;
+
+/// Decimals of a load average.
+const LOAD_DECIMALS: usize = 2;
+
+const SECONDS_PER_MINUTE: u64 = 60;
+const MINUTES_PER_HOUR: u64 = 60;
+const HOURS_PER_DAY: u64 = 24;
 
 /// The panel, from what the server last said.
 pub fn view<'a>(health: &HealthPane) -> Element<'a, Message> {
@@ -48,11 +59,12 @@ pub fn view<'a>(health: &HealthPane) -> Element<'a, Message> {
                     .girth(14.0)
                     .style(styles::progress),
             )
-            .push(
-                container(text(figure).size(font_size::CAPTION))
-                    .align_right(Length::Fill)
-                    .padding(iced::Padding::ZERO.bottom(8.0)),
-            );
+            .push(figure_line(figure));
+    }
+    for (label, figure) in extra_figures(health.last.as_ref()) {
+        panel = panel
+            .push(text(label).size(font_size::CAPTION).style(text::secondary))
+            .push(figure_line(figure));
     }
     container(panel)
         .width(PANEL_WIDTH)
@@ -60,6 +72,48 @@ pub fn view<'a>(health: &HealthPane) -> Element<'a, Message> {
         .padding(spacing::SM)
         .style(styles::panel)
         .into()
+}
+
+/// A figure, at the right under its label.
+fn figure_line<'a>(figure: String) -> Element<'a, Message> {
+    container(text(figure).size(font_size::CAPTION))
+        .align_right(Length::Fill)
+        .padding(iced::Padding::ZERO.bottom(FIGURE_GAP))
+        .into()
+}
+
+/// The labels and figures of the uptime and the load, those the server said.
+fn extra_figures(last: Option<&ServerHealth>) -> Vec<(String, String)> {
+    let mut figures = Vec::new();
+    let Some(health) = last else {
+        return figures;
+    };
+    if let Some(uptime) = health.uptime {
+        let minutes = uptime.as_secs() / SECONDS_PER_MINUTE;
+        let hours = minutes / MINUTES_PER_HOUR;
+        figures.push((
+            fl!("ui-health-uptime"),
+            fl!(
+                "ui-health-uptime-value",
+                days = (hours / HOURS_PER_DAY).to_string(),
+                hours = (hours % HOURS_PER_DAY).to_string(),
+                minutes = (minutes % MINUTES_PER_HOUR).to_string()
+            ),
+        ));
+    }
+    if let Some(load) = health.load {
+        let [one, five, fifteen] = load.map(|load| crate::i18n::decimal(load, LOAD_DECIMALS));
+        figures.push((
+            fl!("ui-health-load"),
+            fl!(
+                "ui-health-load-value",
+                one = one,
+                five = five,
+                fifteen = fifteen
+            ),
+        ));
+    }
+    figures
 }
 
 /// Each bar's share in percent and its figures: CPU, memory, disk.
@@ -116,4 +170,46 @@ fn narrow(percent: f64) -> f32 {
 )]
 fn share(used: u64, total: u64) -> f32 {
     narrow(used as f64 * 100.0 / total as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use heimdall_app::server_health::read;
+
+    use super::extra_figures;
+    use crate::i18n::fl;
+
+    #[test]
+    fn uptime_and_load_are_written_only_when_the_server_said_them() {
+        assert!(extra_figures(None).is_empty());
+        let mut health = read("", "", "");
+        assert!(extra_figures(Some(&health)).is_empty());
+        health.uptime = Some(Duration::from_secs(2 * 86_400 + 3 * 3_600 + 4 * 60 + 59));
+        health.load = Some([0.1, 1.25, 12.0]);
+        assert_eq!(
+            extra_figures(Some(&health)),
+            [
+                (
+                    fl!("ui-health-uptime"),
+                    fl!(
+                        "ui-health-uptime-value",
+                        days = "2",
+                        hours = "3",
+                        minutes = "4"
+                    )
+                ),
+                (
+                    fl!("ui-health-load"),
+                    fl!(
+                        "ui-health-load-value",
+                        one = crate::i18n::decimal(0.1, 2),
+                        five = crate::i18n::decimal(1.25, 2),
+                        fifteen = crate::i18n::decimal(12.0, 2)
+                    )
+                ),
+            ]
+        );
+    }
 }

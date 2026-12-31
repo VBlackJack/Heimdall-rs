@@ -7296,3 +7296,8 @@ ui-import-dropped-set-env = { $count ->
     [one] { $count } variable d'environnement (SetEnv)
    *[other] { $count } variables d'environnement (SetEnv)
 }
+
+ui-health-uptime = Disponibilité
+ui-health-load = Charge moy.
+ui-health-uptime-value = { $days } j { $hours } h { $minutes } min
+ui-health-load-value = { $one } { $five } { $fifteen }

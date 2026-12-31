@@ -11,6 +11,10 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Added
+
+- The server health panel shows the uptime and the load averages of a Linux server.
+
 ### Fixed
 
 - Import of the C# data: the summary says when a session had a strict or legacy SSH crypto
