@@ -158,6 +158,15 @@ pub enum FilesMessage {
         /// Pane.
         side: Side,
     },
+    /// Files dropped on an SSH shell: asked about before they are uploaded.
+    TerminalDropped {
+        /// The shell.
+        tab: TabId,
+        /// What was dropped.
+        paths: Vec<PathBuf>,
+    },
+    /// The upload of such a drop, agreed to.
+    TerminalUpload(Box<super::TerminalDrop>),
     /// Files and folders of this computer dropped on the tab together: sent to the server's
     /// folder shown in one transfer, as the C# tab sends what Explorer drops on it
     /// (`EmbeddedSftpView.xaml.cs:2124`, `2150`).
@@ -865,6 +874,10 @@ impl std::fmt::Debug for FilesMessage {
             Self::Moved { tab, results } => write!(f, "Moved({}, {})", tab.value(), results.len()),
             Self::Bookmark { tab } => write!(f, "Bookmark({})", tab.value()),
             Self::Dropped { tab, .. } => write!(f, "Dropped({}, ..)", tab.value()),
+            Self::TerminalDropped { tab, .. } => {
+                write!(f, "TerminalDropped({}, ..)", tab.value())
+            }
+            Self::TerminalUpload(upload) => write!(f, "TerminalUpload({upload:?})"),
             Self::Filter { tab, side, .. } => write!(f, "Filter({}, {side:?}, ..)", tab.value()),
             Self::ToggleLocal { tab } => write!(f, "ToggleLocal({})", tab.value()),
             Self::ToggleHidden { tab, side } => {
@@ -1306,6 +1319,11 @@ impl App {
             | FilesMessage::Dropped { .. }
             | FilesMessage::UploadPicked { .. }
             | FilesMessage::ExplorerFilesRead { .. }) => self.pane_message(message),
+            FilesMessage::TerminalDropped { tab, paths } => {
+                self.terminal_dropped(tab, paths);
+                Vec::new()
+            }
+            FilesMessage::TerminalUpload(upload) => self.terminal_upload(*upload),
             FilesMessage::Key { tab, key } => self.files_key(tab, key),
             FilesMessage::TypeAhead { tab, text, at } => self.files_type_ahead(tab, &text, at),
             FilesMessage::Transfer { tab, direction } => self.start_transfer(tab, direction),

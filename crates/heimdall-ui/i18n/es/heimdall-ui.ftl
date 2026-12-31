@@ -1899,6 +1899,13 @@ ui-files-drop-items = { $count ->
 ui-files-drop-overlay-target = Subir { $items } a { $folder }
 ui-files-drop-overlay-queued = Añadir { $items } a la cola hacia { $folder }
 
+## Files dropped on a SSH terminal, uploaded by SFTP.
+ui-terminal-drop-title = Subir archivos por SFTP
+ui-terminal-drop-body = ¿Subir { $items } ({ $names }) al directorio remoto { $folder }?
+ui-terminal-drop-no-profile = No se pueden subir los archivos: no se encontró un perfil SSH para esta sesión.
+ui-terminal-drop-lost = Subida cancelada: la sesión ya no está conectada.
+ui-terminal-drop-locked = Subida cancelada: el espacio de trabajo se ha bloqueado.
+
 ui-trusted-host-keys-title = Claves de host de confianza
 ui-trusted-host-keys-hint = Revisa las claves de host SSH en las que Heimdall confía para futuras conexiones.
 ui-settings-sync-known-hosts = Importar el archivo known_hosts de OpenSSH al iniciar

@@ -241,3 +241,58 @@ async fn a_drop_on_a_locked_window_does_not_reach_the_hash_tool() {
     drop_on_main(&mut shell, &dropped);
     assert!(hashing(&shell));
 }
+
+/// A session nobody reads.
+#[derive(Debug)]
+struct Quiet;
+
+impl heimdall_app::InputSink for Quiet {
+    fn write(&self, _bytes: Vec<u8>) -> Result<(), heimdall_ssh::SessionClosed> {
+        Ok(())
+    }
+    fn resize(&self, _size: heimdall_ssh::TerminalSize) -> Result<(), heimdall_ssh::SessionClosed> {
+        Ok(())
+    }
+    fn close(&self) {}
+}
+
+#[tokio::test]
+async fn a_drop_on_a_shell_asks_unless_it_holds_a_rdp_file_or_a_page_covers_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let dropped = dir.path().join("dropped.txt");
+    let desktop = dir.path().join("desk.RDP");
+    std::fs::write(&dropped, b"x").expect("written");
+    std::fs::write(&desktop, b"full address:s:desk.lab\n").expect("written");
+    let mut core = app(dir.path());
+    let effects = core.update(AppMessage::OpenProfile(ProfileId::new("a")));
+    let [Effect::Connect { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    core.update(AppMessage::Connection {
+        tab: *tab,
+        attempt: *attempt,
+        event: ConnectionEvent::Connected {
+            input: std::sync::Arc::new(Quiet),
+        },
+    });
+    let mut shell = Shell::with_app(core);
+    let asked = |shell: &Shell| {
+        matches!(
+            shell.app().dialog,
+            Some(heimdall_app::Dialog::ConfirmTerminalDrop(_))
+        )
+    };
+
+    for page in [Page::Tunnels, Page::Tools] {
+        shell.page = page;
+        drop_on_main(&mut shell, &dropped);
+        assert!(!asked(&shell));
+    }
+    shell.page = Page::Tab;
+    drop_on_main(&mut shell, &desktop);
+    assert!(!asked(&shell), "imported, as anywhere");
+    shell.app.update(AppMessage::DismissDialog);
+
+    drop_on_main(&mut shell, &dropped);
+    assert!(asked(&shell));
+}

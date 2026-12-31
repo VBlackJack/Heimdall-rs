@@ -1905,6 +1905,13 @@ ui-files-drop-items = { $count ->
 ui-files-drop-overlay-target = Envoyer { $items } vers { $folder }
 ui-files-drop-overlay-queued = Ajouter { $items } à la file d'attente vers { $folder }
 
+## Files dropped on a SSH terminal, uploaded by SFTP.
+ui-terminal-drop-title = Envoyer des fichiers via SFTP
+ui-terminal-drop-body = Envoyer { $items } ({ $names }) dans le répertoire distant { $folder } ?
+ui-terminal-drop-no-profile = Impossible d'envoyer les fichiers déposés : profil SSH introuvable.
+ui-terminal-drop-lost = Envoi annulé : la session n'est plus connectée.
+ui-terminal-drop-locked = Envoi annulé : l'espace de travail a été verrouillé.
+
 ui-trusted-host-keys-title = Clés d'hôtes approuvées
 ui-trusted-host-keys-hint = Contrôler les clés d'hôtes SSH que Heimdall approuve pour les prochaines connexions.
 ui-settings-sync-known-hosts = Importer le fichier known_hosts d'OpenSSH au démarrage

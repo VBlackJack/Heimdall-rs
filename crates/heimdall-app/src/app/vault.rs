@@ -1502,6 +1502,8 @@ impl App {
         self.release_held_texts();
         self.forget_vault_key();
         self.cancel_external_launches(None);
+        // Before anything is closed: files dropped on a shell are never sent once locked.
+        self.cancel_terminal_drops();
         if self.settings.disconnect_on_lock {
             self.close_all_for_lock();
             self.keep_closed_drafts();

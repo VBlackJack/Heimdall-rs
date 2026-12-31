@@ -371,6 +371,12 @@ pub enum Notice {
     /// An SFTP Files tab was not opened: the SFTP browser is off in the settings, as the C#
     /// `ErrorSftpBrowserDisabled`.
     SftpBrowserDisabled,
+    /// Files dropped on a shell whose profile is not saved, or names another server now.
+    TerminalDropNoProfile,
+    /// Files dropped on a shell, not sent: the session they were for is not connected.
+    TerminalDropLost,
+    /// Files dropped on a shell, not sent: the workspace was locked.
+    TerminalDropLocked,
     /// Sessions were put before or after another, in this folder, none for no folder, as
     /// the C# "Moved ... within ..."; the session's name when it is one.
     Reordered {

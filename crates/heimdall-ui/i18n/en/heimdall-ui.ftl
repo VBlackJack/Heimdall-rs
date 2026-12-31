@@ -2069,6 +2069,13 @@ ui-files-drop-items = { $count ->
 ui-files-drop-overlay-target = Upload { $items } to { $folder }
 ui-files-drop-overlay-queued = Add { $items } to the queue for { $folder }
 
+## Files dropped on a SSH terminal, uploaded by SFTP.
+ui-terminal-drop-title = Upload files via SFTP
+ui-terminal-drop-body = Upload { $items } ({ $names }) to remote directory { $folder }?
+ui-terminal-drop-no-profile = Cannot upload dropped files: no SSH profile found for this session.
+ui-terminal-drop-lost = Upload cancelled: the session is no longer connected.
+ui-terminal-drop-locked = Upload cancelled: the workspace was locked.
+
 ## The keys trusted for servers, on the Settings page, as the C# Host keys and Certificates pages.
 ui-trusted-host-keys-title = Trusted host keys
 ui-trusted-host-keys-hint = Review the SSH host keys Heimdall trusts for future connections.

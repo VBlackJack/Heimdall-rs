@@ -86,7 +86,7 @@ impl App {
     /// The saved profile the SFTP pane beside `shell` opens: the shell's own, read again
     /// from the store as the C# reads its inventory, when it has an account; none for a tab
     /// that is not an SSH shell, or whose session is saved nowhere.
-    fn sftp_companion(&self, shell: TabId) -> Option<SshProfile> {
+    pub(super) fn sftp_companion(&self, shell: TabId) -> Option<SshProfile> {
         let tab = self
             .tab(shell)
             .filter(|tab| tab.purpose == Purpose::Shell)?;
