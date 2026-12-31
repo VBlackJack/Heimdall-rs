@@ -871,7 +871,7 @@ pub async fn file_operation_recorded(
 }
 
 /// [`file_operation_recorded`], also saying whether it ran as root; one that did is
-/// recorded as privileged.
+/// recorded as privileged, unless sudo stopped at its password.
 pub async fn file_operation_recorded_rooted(
     operation: FileOperation,
     journal: Option<OperationJournal>,
@@ -882,7 +882,8 @@ pub async fn file_operation_recorded_rooted(
     if let Some((journal, mut record)) = record {
         record.duration = started.elapsed();
         record.outcome = OperationOutcome::of(&result);
-        record.privileged |= rooted;
+        record.privileged |=
+            rooted && !result.as_ref().is_err_and(|error| error.is_sudo_password());
         journal.record(&record);
     }
     (result, rooted)

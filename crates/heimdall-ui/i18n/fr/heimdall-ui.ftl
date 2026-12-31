@@ -7302,6 +7302,7 @@ ui-find-regex-tip = Utiliser une expression régulière (.*)
 ui-find-invalid = Regex invalide
 ui-find-too-costly = Motif trop coûteux
 ui-files-root-badge = root { $count }
+ui-files-root-badge-listings = root
 ui-files-root-tip = Root (sudo) utilisé dans ce panneau. Opérations : { $count }, en échec : { $failed }, listages de dossiers : { $listings }.
 ui-files-root-title = Actions root récentes
 ui-files-root-listing = Listages de dossiers en tant que root : { $count }, dernier : { $path }

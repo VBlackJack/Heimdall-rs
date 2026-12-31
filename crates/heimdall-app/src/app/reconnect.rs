@@ -177,6 +177,7 @@ impl App {
             self.tabs[index].pinned = old.pinned;
             self.tabs[index].layout = old.layout.take();
             self.repoint_pane(tab_id, reopened);
+            let same_account = same_account(&old.profile, &self.tabs[index].profile);
             // A local file browser the user closed stays closed.
             self.tabs[index].local_browser_closed = old.local_browser_closed;
             // A health panel shown stays shown, asked again once connected.
@@ -189,8 +190,11 @@ impl App {
                 old.files.as_deref_mut(),
             ) {
                 files.edits = std::mem::take(&mut before.edits);
-                // What it did as root stays said.
-                files.root_log = std::mem::take(&mut before.root_log);
+                // What it did as root stays said, of the same account on the same server
+                // only: the profile may have been edited since.
+                if same_account {
+                    files.root_log = std::mem::take(&mut before.root_log);
+                }
                 // The server's files alone, when they were.
                 files.show_local(!before.local_hidden);
                 // The transfers listed stay, those cut short stopped: Retry runs them on
@@ -302,5 +306,62 @@ pub(super) fn open_message(id: ProfileId, kind: ProfileKind, purpose: Purpose) -
         ProfileKind::Citrix => Message::OpenCitrix(id),
         ProfileKind::Web => Message::OpenWeb(id),
         ProfileKind::Tool => Message::Tools(super::ToolsMessage::OpenEntry(id)),
+    }
+}
+
+/// Whether `old` and `new` are SSH sessions of one account on one server.
+fn same_account(old: &TabProfile, new: &TabProfile) -> bool {
+    matches!(
+        (old, new),
+        (TabProfile::Ssh(old), TabProfile::Ssh(new))
+            if old.host.eq_ignore_ascii_case(&new.host)
+                && old.port == new.port
+                && old.username == new.username
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use heimdall_core::profile::SshProfile;
+
+    use super::*;
+
+    #[test]
+    fn only_the_same_account_on_the_same_server_is_the_same() {
+        let profile = SshProfile {
+            certificate_path: None,
+            id: ProfileId::new("a"),
+            name: "server a".to_owned(),
+            group: None,
+            host: "a.lab".to_owned(),
+            port: 22,
+            username: Some("admin".to_owned()),
+            key_path: None,
+            gateway: None,
+            local_tunnel_port: None,
+            vault_entry: None,
+            local_forwards: Vec::new(),
+            forwards: heimdall_core::profile::Forwards::default(),
+            post_connect: heimdall_core::post_connect::PostConnect::default(),
+            forward_agent: false,
+            compression: false,
+            sftp: false,
+            legacy_algorithms: false,
+            session_logging: None,
+            ssh_mode: heimdall_core::profile::SshMode::Embedded,
+            x11_forwarding: false,
+            remote_os: heimdall_core::profile::RemoteOs::Auto,
+            proxy: heimdall_core::proxy::ProxySettings::default(),
+        };
+        let same = |change: fn(&mut SshProfile)| {
+            let mut edited = profile.clone();
+            change(&mut edited);
+            same_account(&TabProfile::Ssh(profile.clone()), &TabProfile::Ssh(edited))
+        };
+        assert!(same(|p| p.name = "renamed".to_owned()));
+        assert!(same(|p| p.host = "A.LAB".to_owned()));
+        assert!(!same(|p| p.host = "b.lab".to_owned()));
+        assert!(!same(|p| p.port = 2222));
+        assert!(!same(|p| p.username = Some("root".to_owned())));
     }
 }

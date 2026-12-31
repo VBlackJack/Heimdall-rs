@@ -1332,6 +1332,11 @@ pub struct FilesPane {
     /// What this pane did as root, behind its badge: kept when the sudo mode is turned off
     /// and when the tab connects again.
     pub root_log: crate::root_log::RootLog,
+    /// The edits of the look running, as it started: the local copy, the server's file and
+    /// whether it was privileged, so its save runs as root.
+    pub(crate) root_checks: Vec<(PathBuf, RemotePath, bool)>,
+    /// The saves sent with sudo and not answered yet, likewise.
+    pub(crate) root_saves: Vec<(PathBuf, RemotePath)>,
     /// The server's file open in the integrated editor, shown in place of the lists: one
     /// at a time, as the C#.
     pub editor: Option<crate::integrated_edit::IntegratedEdit>,
@@ -1571,6 +1576,8 @@ impl FilesPane {
             sudo_password: None,
             sudo_mode: false,
             root_log: crate::root_log::RootLog::default(),
+            root_checks: Vec::new(),
+            root_saves: Vec::new(),
             editor: None,
             batch: None,
             follow: None,
@@ -2304,14 +2311,28 @@ pub async fn file_operation_rooted(operation: FileOperation) -> (Result<(), File
             )
             .await
         }
-        operation => {
-            let rooted = matches!(operation, FileOperation::RemoteSudoRemove { .. });
-            (carry_out(operation).await, rooted)
+        FileOperation::RemoteSudoRemove {
+            access,
+            path,
+            kind,
+            inode,
+            home,
+            ..
+        } => {
+            crate::sudo_mode::sudo_remove_rooted(
+                &access,
+                &path,
+                (kind, inode),
+                home.as_ref(),
+                heimdall_files::privileged::Sudo::System,
+            )
+            .await
         }
+        operation => (carry_out(operation).await, false),
     }
 }
 
-/// Every operation but a change of permissions, which says itself how it ran.
+/// Every operation that never runs as root.
 async fn carry_out(operation: FileOperation) -> Result<(), FilesError> {
     match operation {
         FileOperation::RemoteMakeFolder { client, path } => client
@@ -2324,23 +2345,6 @@ async fn carry_out(operation: FileOperation) -> Result<(), FilesError> {
             .map_err(|e| FilesError::from(&e)),
         FileOperation::RemoteRemove { client, path } => {
             client.remove(&path).await.map_err(|e| FilesError::from(&e))
-        }
-        FileOperation::RemoteSudoRemove {
-            access,
-            path,
-            kind,
-            inode,
-            home,
-            ..
-        } => {
-            crate::sudo_mode::sudo_remove(
-                &access,
-                &path,
-                (kind, inode),
-                home.as_ref(),
-                heimdall_files::privileged::Sudo::System,
-            )
-            .await
         }
         local => tokio::task::spawn_blocking(move || local_operation(&local))
             .await

@@ -766,6 +766,152 @@ async fn a_privileged_edits_saves_are_listed_as_root_and_retries_are_not() {
     );
 }
 
+#[tokio::test]
+async fn a_save_as_root_is_listed_when_its_edit_was_stopped_and_not_when_nothing_ran() {
+    use heimdall_app::external_edit::{EditCheck, EditSession};
+    use heimdall_app::root_log::RootAction;
+
+    let server = ssh::start(ssh::Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = shell(&server, dir.path()).await;
+    let (mut app, tab) = tab(dir.path(), idle_client().await, Some(connection));
+    app.set_edit_dir(dir.path().join("edits"));
+    let remote = RemotePath::from("/srv/a.txt");
+    let local = dir.path().join("edits").join("a.txt");
+    let session = EditSession {
+        remote: remote.clone(),
+        name: "a.txt".to_owned(),
+        local: local.clone(),
+        sent: [0; 32],
+        fingerprint: heimdall_files::Fingerprint {
+            size: None,
+            modified: None,
+            permissions: None,
+            uid_gid: None,
+        },
+        seen: None,
+        candidate: None,
+        refused: None,
+        privileged: true,
+    };
+    let open = |app: &mut App| {
+        files(
+            app,
+            FilesMessage::SudoOpened {
+                tab,
+                remote: remote.clone(),
+                result: Ok(Box::new(session.clone())),
+            },
+        );
+    };
+    let listed = |app: &App| -> Vec<(RootAction, bool)> {
+        app.tab(tab)
+            .expect("tab")
+            .files
+            .as_deref()
+            .expect("files")
+            .root_log
+            .latest()
+            .filter(|done| done.action == RootAction::Save)
+            .map(|done| (done.action, done.succeeded))
+            .collect()
+    };
+    let save = |app: &mut App| {
+        let saving = files(
+            app,
+            FilesMessage::EditSaveWithSudo {
+                tab,
+                local: local.clone(),
+            },
+        );
+        assert!(matches!(saving.as_slice(), [Effect::SudoSave { .. }]));
+    };
+    let saved = |app: &mut App, check| {
+        files(
+            app,
+            FilesMessage::SudoSaved {
+                tab,
+                local: local.clone(),
+                check,
+            },
+        );
+    };
+    let stop = |app: &mut App| {
+        files(
+            app,
+            FilesMessage::EditStop {
+                tab,
+                local: local.clone(),
+            },
+        );
+    };
+    let refused = |error| EditCheck::Refused {
+        modified: std::time::SystemTime::now(),
+        error,
+    };
+
+    // Nothing ran: the local copy not read, or too large to send.
+    open(&mut app);
+    for check in [
+        EditCheck::Failed(FilesError::Local {
+            detail: "locked".to_owned(),
+        }),
+        refused(FilesError::FileTooLarge),
+    ] {
+        save(&mut app);
+        saved(&mut app, check);
+    }
+    assert_eq!(listed(&app), []);
+
+    // Stopped while its save was on its way.
+    save(&mut app);
+    stop(&mut app);
+    saved(&mut app, refused(FilesError::SudoFailed));
+    assert_eq!(listed(&app), [(RootAction::Save, false)]);
+
+    // Stopped while a look was sending it.
+    open(&mut app);
+    files(&mut app, FilesMessage::EditTick);
+    stop(&mut app);
+    files(
+        &mut app,
+        FilesMessage::EditsChecked {
+            tab,
+            results: vec![(local.clone(), refused(FilesError::SudoFailed))],
+        },
+    );
+    assert_eq!(listed(&app).len(), 2);
+}
+
+#[tokio::test]
+async fn a_delete_refused_before_sudo_did_not_run_as_root() {
+    use heimdall_app::files::{FileOperation, file_operation_rooted};
+    use heimdall_app::sudo_mode::SudoAccess;
+
+    let server = ssh::start(ssh::Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = shell(&server, dir.path()).await;
+    let removal = |path: &str, inode| FileOperation::RemoteSudoRemove {
+        client: None,
+        access: SudoAccess {
+            shell: connection.clone(),
+            password: None,
+        },
+        path: RemotePath::from(path),
+        kind: EntryKind::Directory,
+        inode,
+        home: None,
+    };
+    assert_eq!(
+        file_operation_rooted(removal("/etc", Some(1))).await,
+        (Err(FilesError::SudoProtected), false)
+    );
+    assert_eq!(
+        file_operation_rooted(removal("/srv/logs", None)).await,
+        (Err(FilesError::ChangedSinceConfirmed), false)
+    );
+}
+
 /// The listing the server pane of `tab` waits for; one asked for by a refresh when none is.
 fn remote_request(
     app: &mut heimdall_app::App,

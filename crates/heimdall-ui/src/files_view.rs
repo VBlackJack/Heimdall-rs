@@ -1079,13 +1079,18 @@ fn sudo_toggle<'a>(tab: TabId, on: bool) -> Element<'a, Message> {
 }
 
 /// The "root" badge beside the "sudo" toggle, once something ran as root: how many
-/// operations, summed up in its tooltip; a click shows or hides their list.
+/// operations if any, summed up in its tooltip; a click shows or hides their list.
 fn root_badge<'a>(tab: TabId, log: &RootLog) -> Element<'a, Message> {
     styles::tip(
-        button(text(fl!("ui-files-root-badge", count = log.operations())))
-            .padding(crate::tokens::BUTTON_PADDING)
-            .style(styles::toggle(true))
-            .on_press(files(FilesMessage::ToggleRootLog { tab })),
+        // Listings alone carry no number, as the C# `HasRootOperations`.
+        button(text(if log.operations() == 0 {
+            fl!("ui-files-root-badge-listings")
+        } else {
+            fl!("ui-files-root-badge", count = log.operations())
+        }))
+        .padding(crate::tokens::BUTTON_PADDING)
+        .style(styles::toggle(true))
+        .on_press(files(FilesMessage::ToggleRootLog { tab })),
         text(fl!(
             "ui-files-root-tip",
             count = log.operations(),
@@ -1658,7 +1663,7 @@ fn pane<E: Listed>(parts: PaneParts<'_, E>) -> Element<'_, Message> {
         (chosen, chosen_size(entries, selected, marked)),
     );
     pane_frame(
-        pane_notes(content, tab, (toggles.sudo, root, error, left_out, batch))
+        pane_notes(content, tab, root, (toggles.sudo, error, left_out, batch))
             .push(listing)
             .push(pane_rule())
             .push(footer),
@@ -1675,9 +1680,9 @@ fn pane<E: Listed>(parts: PaneParts<'_, E>) -> Element<'_, Message> {
 fn pane_notes<'a>(
     mut content: Column<'a, Message>,
     tab: TabId,
-    (sudo, root, error, (left_out, terminal), batch): (
+    root: Option<&RootLog>,
+    (sudo, error, (left_out, terminal), batch): (
         Option<bool>,
-        Option<&RootLog>,
         Option<&FilesError>,
         (heimdall_files::LeftOut, bool),
         Option<&heimdall_app::files::Batch>,

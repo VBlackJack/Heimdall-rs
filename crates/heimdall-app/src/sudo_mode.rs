@@ -21,7 +21,7 @@
 
 use std::time::Duration;
 
-use heimdall_files::privileged::Sudo;
+use heimdall_files::privileged::{Sudo, SudoScript};
 use heimdall_files::privileged_mode::{
     CHANGED, NOT_A_FOLDER, chmod_script, deletable_as_root, list_output, list_script, remove_script,
 };
@@ -130,6 +130,42 @@ pub async fn sudo_remove(
     home: Option<&RemotePath>,
     sudo: Sudo<'_>,
 ) -> Result<(), FilesError> {
+    sudo_remove_rooted(access, path, (kind, inode), home, sudo)
+        .await
+        .0
+}
+
+/// [`sudo_remove`], also saying whether sudo was run: not for a delete refused before it.
+pub async fn sudo_remove_rooted(
+    access: &SudoAccess,
+    path: &RemotePath,
+    (kind, inode): (EntryKind, Option<u64>),
+    home: Option<&RemotePath>,
+    sudo: Sudo<'_>,
+) -> (Result<(), FilesError>, bool) {
+    let mut remove = match removal(access, path, (kind, inode), home, sudo) {
+        Ok(remove) => remove,
+        Err(refused) => return (Err(refused), false),
+    };
+    let ended = access
+        .shell
+        .run_command(SHELL, &remove.script, ROOT_TIME, CancellationToken::new())
+        .await;
+    remove.script.zeroize();
+    (
+        finished(ended, &remove.done, FilesError::ChangedSinceConfirmed),
+        true,
+    )
+}
+
+/// The script deleting `path` as root, or why nothing is run.
+fn removal(
+    access: &SudoAccess,
+    path: &RemotePath,
+    (kind, inode): (EntryKind, Option<u64>),
+    home: Option<&RemotePath>,
+    sudo: Sudo<'_>,
+) -> Result<SudoScript, FilesError> {
     let target =
         deletable_as_root(path.as_bytes(), home.map(RemotePath::as_bytes)).map_err(|refused| {
             log::warn!("delete as root refused: {refused:?}");
@@ -145,14 +181,8 @@ pub async fn sudo_remove(
     // Not listed as root: nothing to check it against.
     let inode = inode.ok_or(FilesError::ChangedSinceConfirmed)?;
     let token = random_token().ok_or(FilesError::SudoFailed)?;
-    let mut remove = remove_script(&target, (kind, inode), access.password(), token, sudo)
-        .map_err(|_| FilesError::InvalidName)?;
-    let ended = access
-        .shell
-        .run_command(SHELL, &remove.script, ROOT_TIME, CancellationToken::new())
-        .await;
-    remove.script.zeroize();
-    finished(ended, &remove.done, FilesError::ChangedSinceConfirmed)
+    remove_script(&target, (kind, inode), access.password(), token, sudo)
+        .map_err(|_| FilesError::InvalidName)
 }
 
 /// Gives the server's `path` the permission bits `mode` as root, as the C# chmod fallback;

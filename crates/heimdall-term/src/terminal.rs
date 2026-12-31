@@ -640,12 +640,22 @@ impl Terminal {
         direction: FindDirection,
         mut matcher: impl FnMut(&str) -> Option<Vec<Range<usize>>>,
     ) -> Option<Found> {
+        self.find_rows(direction, |row| matcher(row.trim_end_matches([' ', '\t'])))
+    }
+
+    /// As [`Self::find_with`], each row's trailing blanks kept, as [`Self::find`] reads
+    /// them: for a text looked for as typed, which may end in a space.
+    pub fn find_padded(
+        &mut self,
+        direction: FindDirection,
+        mut matcher: impl FnMut(&str) -> Option<Vec<Range<usize>>>,
+    ) -> Option<Found> {
         let (top, bottom) = (self.term.topmost_line(), self.term.bottommost_line());
         let mut matches = Vec::new();
         let mut line = top;
         while line <= bottom {
             let (text, columns) = self.row_text(line);
-            let Some(ranges) = matcher(text.trim_end_matches([' ', '\t'])) else {
+            let Some(ranges) = matcher(&text) else {
                 self.term.selection = None;
                 return None;
             };

@@ -19,15 +19,23 @@
 //! anywhere; a password sudo wants or refuses runs nothing, and is not counted.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::time::SystemTime;
 
 use heimdall_files::{RemotePath, display_bytes};
 
+use crate::external_edit::EditCheck;
 use crate::files::FilesError;
 use crate::text::visible_text;
 
 /// How many of the latest operations are kept.
 pub const ROOT_OPERATIONS_KEPT: usize = 50;
+
+/// The most characters of a path kept, as the C#.
+const ROOT_PATH_MAX_CHARS: usize = 1024;
+
+/// What `Debug` writes in place of a path.
+const MASKED: &str = "..";
 
 /// What was done as root; a folder listing is counted apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +51,7 @@ pub enum RootAction {
 }
 
 /// One operation done as root.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RootOperation {
     /// What was done.
     pub action: RootAction,
@@ -56,7 +64,7 @@ pub struct RootOperation {
 }
 
 /// What a pane did as root.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct RootLog {
     operations: usize,
     failed: usize,
@@ -67,9 +75,39 @@ pub struct RootLog {
     pub shown: bool,
 }
 
-/// `path` as the list shows it: nothing in it can hide, or pass for another line.
+// The server's paths are not written to a log: `Debug` leaves them out.
+impl fmt::Debug for RootOperation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RootOperation")
+            .field("action", &self.action)
+            .field("path", &MASKED)
+            .field("succeeded", &self.succeeded)
+            .field("at", &self.at)
+            .finish()
+    }
+}
+
+impl fmt::Debug for RootLog {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RootLog")
+            .field("operations", &self.operations)
+            .field("failed", &self.failed)
+            .field("listings", &self.listings)
+            .field("last_listing", &self.last_listing.as_ref().map(|_| MASKED))
+            .field("latest", &self.latest)
+            .field("shown", &self.shown)
+            .finish()
+    }
+}
+
+/// `path` as the list shows it: nothing in it can hide, or pass for another line; cut past
+/// [`ROOT_PATH_MAX_CHARS`].
 fn shown_path(path: &RemotePath) -> String {
-    visible_text(&display_bytes(path.as_bytes()))
+    let mut shown = visible_text(&display_bytes(path.as_bytes()));
+    if let Some((end, _)) = shown.char_indices().nth(ROOT_PATH_MAX_CHARS) {
+        shown.truncate(end);
+    }
+    shown
 }
 
 impl RootLog {
@@ -89,6 +127,18 @@ impl RootLog {
             succeeded: error.is_none(),
             at: SystemTime::now(),
         });
+    }
+
+    /// A save of `path` sent with sudo ended with `check`: counted when sent or refused by
+    /// the server's side. A file too large and a save that failed never ran as root.
+    pub(crate) fn saved(&mut self, path: &RemotePath, check: &EditCheck) {
+        match check {
+            EditCheck::Sent { .. } => self.record(RootAction::Save, path, None),
+            EditCheck::Refused { error, .. } if !matches!(error, FilesError::FileTooLarge) => {
+                self.record(RootAction::Save, path, Some(error));
+            }
+            _ => {}
+        }
     }
 
     /// The folder `path` was listed as root, ending with `error` when it failed.
@@ -169,6 +219,22 @@ mod tests {
         let paths: Vec<&str> = log.latest().map(|done| done.path.as_str()).collect();
         assert_eq!(paths.first(), Some(&"/srv/51"), "the newest first");
         assert_eq!(paths.last(), Some(&"/srv/2"));
+    }
+
+    #[test]
+    fn a_long_path_is_cut_on_a_character_and_debug_shows_no_path() {
+        let mut log = RootLog::default();
+        let long = format!("/secret/{}", "\u{e9}".repeat(2000));
+        let path = RemotePath::from(long.as_str());
+        log.record(RootAction::Delete, &path, None);
+        log.listed(&path, None);
+        let kept = log.latest().next().map(|done| done.path.chars().count());
+        assert_eq!(kept, Some(ROOT_PATH_MAX_CHARS));
+        assert_eq!(
+            log.last_listing().map(|path| path.chars().count()),
+            Some(ROOT_PATH_MAX_CHARS)
+        );
+        assert!(!format!("{log:?}").contains("secret"));
     }
 
     #[test]

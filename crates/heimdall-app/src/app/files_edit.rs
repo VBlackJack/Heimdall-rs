@@ -42,7 +42,10 @@ impl App {
                 Vec::new()
             }
             FilesMessage::EditTick => self.edit_tick(),
-            FilesMessage::EditsChecked { tab, results } => self.edits_checked(tab, results),
+            FilesMessage::EditsChecked { tab, results } => {
+                self.list_root_saves(tab, &results);
+                self.edits_checked(tab, results)
+            }
             FilesMessage::EditSendAnyway { tab, local } => self.edit_send_anyway(tab, &local),
             FilesMessage::EditSentAnyway { tab, local, check } => {
                 self.edit_sent_anyway(tab, local, check)
@@ -237,6 +240,11 @@ impl App {
                 continue;
             };
             files.checking_edits = true;
+            files.root_checks = files
+                .edits
+                .iter()
+                .map(|edit| (edit.local.clone(), edit.remote.clone(), edit.privileged))
+                .collect();
             effects.push(Effect::CheckEdits {
                 tab: tab.id,
                 client,
@@ -246,6 +254,29 @@ impl App {
             });
         }
         effects
+    }
+
+    /// Keeps the saves a look sent as root. What ran is what the look started with: an edit
+    /// privileged since did not, one stopped since did. A save sent anyway goes over SFTP:
+    /// never listed.
+    fn list_root_saves(&mut self, tab_id: TabId, results: &[(PathBuf, EditCheck)]) {
+        let Some(files) = self.files_mut(tab_id) else {
+            return;
+        };
+        let started = std::mem::take(&mut files.root_checks);
+        for (local, check) in results {
+            let at_start = started.iter().find(|(looked, ..)| looked == local);
+            let now = || files.edits.iter().find(|edit| edit.local == *local);
+            let remote = match at_start {
+                Some((_, remote, privileged)) => privileged.then(|| remote.clone()),
+                None => now()
+                    .filter(|edit| edit.privileged)
+                    .map(|edit| edit.remote.clone()),
+            };
+            if let Some(remote) = remote {
+                files.root_log.saved(&remote, check);
+            }
+        }
     }
 
     /// A look ended: each file takes what it found; a save sent or refused is said.
@@ -261,25 +292,6 @@ impl App {
                 continue;
             };
             session.apply(&check);
-            // A privileged edit's save ran as root; a file too large was never sent, and
-            // one that failed is tried again at every look.
-            if session.privileged {
-                match &check {
-                    EditCheck::Sent { .. } => {
-                        files
-                            .root_log
-                            .record(RootAction::Save, &session.remote, None);
-                    }
-                    EditCheck::Refused { error, .. }
-                        if !matches!(error, FilesError::FileTooLarge) =>
-                    {
-                        files
-                            .root_log
-                            .record(RootAction::Save, &session.remote, Some(error));
-                    }
-                    _ => {}
-                }
-            }
             match check {
                 EditCheck::Sent { .. } => {
                     sent_any = true;
@@ -400,10 +412,14 @@ impl App {
         let Some(edit) = files.edits.iter().find(|edit| edit.local == local) else {
             return Vec::new();
         };
+        let edit = edit.clone();
+        files
+            .root_saves
+            .push((edit.local.clone(), edit.remote.clone()));
         vec![Effect::SudoSave {
             tab: tab_id,
             shell,
-            edit: Box::new(edit.clone()),
+            edit: Box::new(edit),
             password: files.sudo_password.clone(),
         }]
     }
@@ -414,23 +430,14 @@ impl App {
         let Some(files) = self.files_mut(tab_id) else {
             return Vec::new();
         };
+        // Said even of an edit stopped meanwhile.
+        if let Some(remote) = take_remote(&mut files.root_saves, &local) {
+            files.root_log.saved(&remote, &check);
+        }
         let Some(session) = files.edits.iter_mut().find(|edit| edit.local == local) else {
             return Vec::new();
         };
         let name = session.name.clone();
-        match &check {
-            EditCheck::Sent { .. } => {
-                files
-                    .root_log
-                    .record(RootAction::Save, &session.remote, None);
-            }
-            EditCheck::Refused { error, .. } | EditCheck::Failed(error) => {
-                files
-                    .root_log
-                    .record(RootAction::Save, &session.remote, Some(error));
-            }
-            _ => {}
-        }
         match check {
             EditCheck::Sent { .. } => {
                 session.privileged = true;
@@ -525,6 +532,15 @@ impl App {
             password: files.sudo_password.clone(),
         }]
     }
+}
+
+/// The server's file of the save of local copy `local`, taken out of `waiting`.
+fn take_remote(
+    waiting: &mut Vec<(PathBuf, heimdall_files::RemotePath)>,
+    local: &std::path::Path,
+) -> Option<heimdall_files::RemotePath> {
+    let at = waiting.iter().position(|(saved, _)| saved == local)?;
+    Some(waiting.swap_remove(at).1)
 }
 
 /// What the password asked for sudo is for.

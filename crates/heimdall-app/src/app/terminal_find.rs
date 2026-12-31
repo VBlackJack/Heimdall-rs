@@ -30,6 +30,9 @@ use crate::ids::TabId;
 /// The most a compiled pattern, and the cache it matches with, may each take.
 const PATTERN_SIZE_LIMIT: usize = 256 * 1024;
 
+/// The most characters of a pattern compiled.
+const PATTERN_MAX_CHARS: usize = 1024;
+
 /// How long a search may take on the window's thread.
 const SEARCH_DEADLINE: Duration = Duration::from_millis(500);
 
@@ -44,6 +47,9 @@ pub enum FindProblem {
 
 /// `query` as a pattern, taken literally unless `regex`.
 fn compile(query: &str, match_case: bool, regex: bool) -> Result<Regex, FindProblem> {
+    if query.chars().count() > PATTERN_MAX_CHARS {
+        return Err(FindProblem::TooCostly);
+    }
     let pattern = if regex {
         query.to_owned()
     } else {
@@ -60,19 +66,35 @@ fn compile(query: &str, match_case: bool, regex: bool) -> Result<Regex, FindProb
         })
 }
 
-/// Looks for `pattern` in `terminal`, given up once `overdue`, asked before each row, says
-/// so.
+/// Looks for `pattern` in `terminal`, given up once `overdue`, asked before each row and
+/// each match, says so. `padded` reads each row with its trailing blanks, as a literal
+/// text is looked for; else they are trimmed, for `$` to be the end of what is written.
 fn search(
     terminal: &mut Terminal,
     pattern: &Regex,
+    padded: bool,
     direction: FindDirection,
     mut overdue: impl FnMut() -> bool,
 ) -> Result<Option<Found>, FindProblem> {
     let mut stopped = false;
-    let found = terminal.find_with(direction, |row| {
+    let matcher = |row: &str| {
         stopped = overdue();
-        (!stopped).then(|| pattern.find_iter(row).map(regex::Match::range).collect())
-    });
+        let mut ranges = Vec::new();
+        let mut matches = pattern.find_iter(row);
+        while !stopped {
+            let Some(found) = matches.next() else {
+                return Some(ranges);
+            };
+            ranges.push(found.range());
+            stopped = overdue();
+        }
+        None
+    };
+    let found = if padded {
+        terminal.find_padded(direction, matcher)
+    } else {
+        terminal.find_with(direction, matcher)
+    };
     if stopped {
         Err(FindProblem::TooCostly)
     } else {
@@ -97,9 +119,10 @@ impl App {
         let searched = if query.is_empty() || !(match_case || regex) {
             Ok(tab.terminal.find(query, direction))
         } else {
+            // The compilation counts too.
+            let started = Instant::now();
             compile(query, match_case, regex).and_then(|pattern| {
-                let started = Instant::now();
-                search(&mut tab.terminal, &pattern, direction, || {
+                search(&mut tab.terminal, &pattern, !regex, direction, || {
                     started.elapsed() >= SEARCH_DEADLINE
                 })
             })
@@ -145,7 +168,7 @@ mod tests {
     ) -> (Option<usize>, Option<String>) {
         terminal.clear_selection();
         let pattern = compile(query, match_case, regex).expect("pattern");
-        let total = search(terminal, &pattern, FindDirection::Up, || false)
+        let total = search(terminal, &pattern, !regex, FindDirection::Up, || false)
             .expect("searched")
             .map(|found| found.total);
         (total, terminal.selected_text())
@@ -198,11 +221,36 @@ mod tests {
     }
 
     #[test]
+    fn a_long_pattern_is_too_costly_and_a_trailing_space_is_found_as_without_options() {
+        let long = "a".repeat(PATTERN_MAX_CHARS + 1);
+        assert_eq!(
+            compile(&long, true, false).err(),
+            Some(FindProblem::TooCostly)
+        );
+        assert!(compile(&long[1..], true, false).is_ok());
+        let mut terminal = terminal("error\r\n");
+        assert_eq!(found(&mut terminal, "error ", true, false).0, Some(1));
+    }
+
+    #[test]
+    fn the_deadline_is_checked_between_the_matches_of_one_row() {
+        let mut terminal = terminal("aaaaaaaa");
+        let pattern = compile("a", true, false).expect("pattern");
+        let mut asked = 0;
+        let searched = search(&mut terminal, &pattern, true, FindDirection::Up, || {
+            asked += 1;
+            asked > 3
+        });
+        assert_eq!(searched, Err(FindProblem::TooCostly));
+        assert_eq!(asked, 4, "no match after it");
+    }
+
+    #[test]
     fn a_search_past_its_deadline_is_too_costly_and_selects_nothing() {
         let mut terminal = terminal("aa\r\naa\r\naa\r\n");
         let pattern = compile("aa", true, false).expect("pattern");
         let mut rows = 0;
-        let searched = search(&mut terminal, &pattern, FindDirection::Up, || {
+        let searched = search(&mut terminal, &pattern, true, FindDirection::Up, || {
             rows += 1;
             rows > 2
         });
