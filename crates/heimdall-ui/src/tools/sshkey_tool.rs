@@ -38,7 +38,7 @@ use zeroize::Zeroizing;
 
 use super::crypto_parts::{self, Tone};
 use super::key_parts;
-use super::{CopySlot, ToolMessage, ToolPane};
+use super::{CopySlot, LocalizedText, ToolMessage, ToolPane};
 use crate::i18n::fl;
 use crate::shell::Message;
 use crate::styles;
@@ -125,7 +125,7 @@ pub enum SshKeyMessage {
     /// Where to save, picked; `None` when cancelled.
     SaveTo(SshSave, Option<PathBuf>),
     /// The file was written, or why not.
-    Saved(Result<(), String>),
+    Saved(Result<(), LocalizedText>),
     /// Something done in a box, which does not change it.
     Box(SshBox, Action),
 }
@@ -214,7 +214,7 @@ impl Outcome {
                 },
                 move |written| {
                     send(SshKeyMessage::Saved(
-                        written.unwrap_or_else(|| Err(String::new())),
+                        written.unwrap_or_else(|| Err(LocalizedText::fixed(String::new()))),
                     ))
                 },
             ),
@@ -224,13 +224,13 @@ impl Outcome {
 
 /// The fixed sentence for a key file that could not be written; the system's code goes to the
 /// log, its text never to the screen, as it can name a folder under the user profile.
-fn save_failure_text(error: &std::io::Error) -> String {
+fn save_failure_text(error: &std::io::Error) -> LocalizedText {
     log::warn!(
         "ssh key tool: write failed: {:?} (code {:?})",
         error.kind(),
         error.raw_os_error()
     );
-    crate::texts::file_failure(error)
+    LocalizedText::file_failure(error, crate::texts::file_failure)
 }
 
 /// What the line under the button says.
@@ -241,7 +241,7 @@ enum Said {
     /// The generation failed, saying why.
     Failed(String),
     /// A file could not be written.
-    SaveFailed(String),
+    SaveFailed(LocalizedText),
 }
 
 /// The SSH Key Generator's state, as the C# view's fields.
@@ -443,7 +443,7 @@ impl SshKeyPane {
                     Tone::Error,
                 ),
                 Said::SaveFailed(error) => (
-                    fl!("ui-tool-sshkey-save-failed", error = error.as_str()),
+                    fl!("ui-tool-sshkey-save-failed", error = error.text()),
                     Tone::Error,
                 ),
             };
@@ -650,5 +650,17 @@ mod tests {
         assert!(pane.generating, "an older generation is let go");
         pane.update(SshKeyMessage::Generated(1, Some(Err("broken".to_owned()))));
         assert_eq!(pane.said, Some(Said::Failed("broken".to_owned())));
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+        let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let mut pane = SshKeyPane::default();
+        pane.update(SshKeyMessage::Saved(Err(save_failure_text(&error))));
+        let Some(Said::SaveFailed(said)) = &pane.said else {
+            panic!("the failure is said");
+        };
+        assert!(deferred(Some(said)));
     }
 }

@@ -18,6 +18,7 @@
 //! language shown rather than the one of the moment it was made.
 
 use std::fmt;
+use std::io;
 use std::sync::Arc;
 
 /// A text written each time it is read. Its closure holds data (counts, names, errors),
@@ -51,6 +52,15 @@ impl LocalizedText {
         }
     }
 
+    /// The sentence `sentence` writes for the file failure `error`, of which only its kind
+    /// and system code are kept.
+    pub(super) fn file_failure(error: &io::Error, sentence: fn(&io::Error) -> String) -> Self {
+        let (kind, code) = (error.kind(), error.raw_os_error());
+        Self::new(move || {
+            sentence(&code.map_or_else(|| io::Error::from(kind), io::Error::from_raw_os_error))
+        })
+    }
+
     /// The text in the language shown.
     #[must_use]
     pub fn text(&self) -> String {
@@ -63,12 +73,27 @@ impl LocalizedText {
         self.deferred
     }
 
+    /// Whether the text in the language shown is empty.
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.text().is_empty()
+    }
+
     /// Whether the text in the language shown holds `needle`.
     #[cfg(test)]
     pub(super) fn contains(&self, needle: &str) -> bool {
         self.text().contains(needle)
     }
 }
+
+/// Two texts are equal when they say the same in the language shown.
+impl PartialEq for LocalizedText {
+    fn eq(&self, other: &Self) -> bool {
+        self.text() == other.text()
+    }
+}
+
+impl Eq for LocalizedText {}
 
 impl fmt::Debug for LocalizedText {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

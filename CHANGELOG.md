@@ -42,8 +42,10 @@ meant for users is published separately.
   while a leading dash was already refused and now gets a clearer message.
 - Most tools: an error, notice or status left on screen follows a language change instead of
   staying in the previous language, as does the progress line of a running DNS security,
-  TLS or SecNumCloud audit. Banner, TCP ping, WHOIS, notes, SSH key and Base64 still keep the
-  previous language until their next run.
+  TLS or SecNumCloud audit. The same now holds for the gateway failure of Banner and TCP ping,
+  the save and load failures of notes and SSH key, and a file dialog that cannot be shown in
+  Base64, Diagram and the command library. WHOIS, a failed export and the "file loaded" line of
+  Base64 still keep the previous language until the next run.
 - Files tabs: Ctrl+V no longer pastes the server entries cut or copied earlier when files were
   copied in Explorer since: those are uploaded instead, and the cut or copied entries stay held.
   Windows only; the "Paste" button and menu entry still paste the entries.
