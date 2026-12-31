@@ -23,8 +23,11 @@
 //! file without a marker is honoured, and a file that cannot be used is left as it is until an
 //! explicit [`SshPolicyStore::reset`], which keeps a copy of it first.
 //!
-//! The caller of a change that also touches profiles orders the two writes: a change that
-//! tightens saves the policy first; a deletion or a loosening saves the profiles first.
+//! A change of the profiles that concerns the policy (create, import, duplicate, rename of an
+//! identifier, delete) goes through [`SshPolicyStore::change_profiles`], which also orders the
+//! two writes.
+//!
+//! The file is written from what was read: comments added by hand are lost at the next save.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -43,8 +46,12 @@ use crate::store::{ProfileStore, StoreError, write_atomic};
 /// Name of the policy file, in the folder of the profile file.
 pub const SSH_POLICY_FILE_NAME: &str = "ssh-policy.toml";
 
-/// Format version of the policy file, its own.
+/// Format version of the policy file, its own. Any new key bumps it: an older build refuses an
+/// unknown key as damage, and should say "newer" instead.
 const VERSION: i64 = 1;
+
+/// The largest policy file read or written.
+const MAX_FILE_BYTES: usize = 1_048_576;
 
 const STANDARD: &str = "standard";
 const STRICT_MODERN: &str = "strict-modern";
@@ -115,6 +122,9 @@ pub enum Unusable {
     /// Written by a newer format.
     #[error("the file has the newer format version {0}")]
     NewerVersion(i64),
+    /// Larger than a policy file can be.
+    #[error("the file is too large")]
+    TooLarge,
 }
 
 /// Why the connections of one owner are refused.
@@ -126,22 +136,58 @@ pub enum Refusal {
     Own,
     /// The global value is unreadable and the owner has none of its own.
     Global,
+    /// The owner's variables are not a list of texts.
+    Variables,
 }
 
-/// What a deletion took out of the policy, to give back when it is undone.
-#[derive(Clone, PartialEq, Default)]
-pub struct RemovedPolicy {
-    choice: Option<PolicyChoice>,
-    variables: Option<Vec<String>>,
+/// The variables of one profile as the file holds them.
+#[derive(Clone, PartialEq)]
+enum Variables {
+    List(Vec<String>),
+    /// Not a list of texts: kept, written back, and the profile refused.
+    Unreadable(Value),
 }
 
-impl fmt::Debug for RemovedPolicy {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RemovedPolicy")
-            .field("choice", &self.choice)
-            .field("variables", &self.variables.as_ref().map(Vec::len))
-            .finish()
+impl Variables {
+    fn read(value: Value) -> Self {
+        match value.clone().try_into::<Vec<String>>() {
+            Ok(list) => Self::List(list),
+            Err(_) => Self::Unreadable(value),
+        }
     }
+
+    fn written(&self) -> Value {
+        match self {
+            Self::List(list) => Value::Array(list.iter().cloned().map(Value::String).collect()),
+            Self::Unreadable(value) => value.clone(),
+        }
+    }
+}
+
+/// A change of the profiles that the policy follows, see [`SshPolicyStore::change_profiles`].
+#[must_use]
+#[derive(Clone, Copy)]
+pub enum ProfileChange<'a> {
+    /// Profiles or gateways created under these identifiers.
+    Create(&'a [ProfileId]),
+    /// Profiles or gateways a file brings, new or replacing.
+    Import(&'a [ProfileId]),
+    /// `to` is a new copy of `from`.
+    Duplicate {
+        /// The copied one.
+        from: &'a ProfileId,
+        /// The copy.
+        to: &'a ProfileId,
+    },
+    /// `from` now bears the identifier `to`.
+    Rename {
+        /// The old identifier.
+        from: &'a ProfileId,
+        /// The new one.
+        to: &'a ProfileId,
+    },
+    /// Profiles or gateways deleted.
+    Delete(&'a [ProfileId]),
 }
 
 /// The content of the policy file.
@@ -152,7 +198,7 @@ pub struct SshPolicy {
     /// `None` is off, which is never written; anything but `false` is on.
     confirm_agent_signing: Option<Value>,
     policies: BTreeMap<ProfileId, PolicyChoice>,
-    variables: BTreeMap<ProfileId, Vec<String>>,
+    variables: BTreeMap<ProfileId, Variables>,
 }
 
 impl fmt::Debug for SshPolicy {
@@ -194,10 +240,17 @@ impl SshPolicy {
         };
     }
 
-    /// The variables of profile `id`, as written, valid or not.
-    #[must_use]
-    pub fn variables(&self, id: &ProfileId) -> &[String] {
-        self.variables.get(id).map_or(&[], Vec::as_slice)
+    /// The variables of profile `id`, as written, each valid or not.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Variables`] when they are not a list of texts.
+    pub fn variables(&self, id: &ProfileId) -> Result<&[String], Refusal> {
+        match self.variables.get(id) {
+            None => Ok(&[]),
+            Some(Variables::List(list)) => Ok(list),
+            Some(Variables::Unreadable(_)) => Err(Refusal::Variables),
+        }
     }
 
     /// Sets the variables of profile `id`; an empty list removes them.
@@ -205,7 +258,8 @@ impl SshPolicy {
         if variables.is_empty() {
             self.variables.remove(id);
         } else {
-            self.variables.insert(id.clone(), variables);
+            self.variables
+                .insert(id.clone(), Variables::List(variables));
         }
     }
 
@@ -235,8 +289,9 @@ impl SshPolicy {
     ///
     /// # Errors
     ///
-    /// [`Refusal`] when the choice that applies is unreadable.
+    /// [`Refusal`] when the choice that applies, or the variables of `id`, are unreadable.
     pub fn resolve(&self, id: &ProfileId) -> Result<CryptoPolicy, Refusal> {
+        self.variables(id)?;
         match (self.policies.get(id), &self.global) {
             (Some(PolicyChoice::Known(policy)), _) | (None, Some(PolicyChoice::Known(policy))) => {
                 Ok(*policy)
@@ -247,25 +302,31 @@ impl SshPolicy {
         }
     }
 
-    /// Takes out everything held for `id`, for the deletion of its profile or gateway, and
-    /// only for that: nothing is ever pruned against a list of profiles.
-    pub fn remove(&mut self, id: &ProfileId) -> RemovedPolicy {
-        RemovedPolicy {
-            choice: self.policies.remove(id),
-            variables: self.variables.remove(id),
-        }
+    /// The identifiers the policy holds something for that no SSH profile or gateway of
+    /// `profiles` bears, a difference of case included: to report, never to prune.
+    #[must_use]
+    pub fn orphans(&self, profiles: &ProfileStore) -> Vec<ProfileId> {
+        let mut orphans: Vec<ProfileId> = self
+            .policies
+            .keys()
+            .chain(self.variables.keys())
+            .filter(|id| !profiles.holds_agent_key_owner(id))
+            .cloned()
+            .collect();
+        orphans.sort();
+        orphans.dedup();
+        orphans
     }
 
-    /// Gives back to `id` what [`Self::remove`] took, when its deletion is undone.
-    pub fn restore(&mut self, id: &ProfileId, removed: RemovedPolicy) {
-        self.set_own(id, removed.choice);
-        self.set_variables(id, removed.variables.unwrap_or_default());
+    /// Takes out everything held for `id`, for its deletion only.
+    fn remove(&mut self, id: &ProfileId) {
+        self.policies.remove(id);
+        self.variables.remove(id);
     }
 
-    /// Readies the newly created `id`, before anything its creation sets: whatever an earlier
-    /// owner of the identifier left that loosens or sends something is dropped; a strict or
-    /// an unreadable choice stays.
-    pub fn admit_new(&mut self, id: &ProfileId) {
+    /// Readies the newly created or imported `id`: whatever an earlier owner of the identifier
+    /// left that loosens or sends something is dropped; a strict or an unreadable choice stays.
+    fn admit(&mut self, id: &ProfileId) {
         if matches!(
             self.policies.get(id),
             Some(PolicyChoice::Known(
@@ -275,6 +336,17 @@ impl SshPolicy {
             self.policies.remove(id);
         }
         self.variables.remove(id);
+    }
+
+    /// Gives `to` what `from` holds.
+    fn copy(&mut self, from: &ProfileId, to: &ProfileId) {
+        self.admit(to);
+        if let Some(choice) = self.policies.get(from).cloned() {
+            self.policies.insert(to.clone(), choice);
+        }
+        if let Some(variables) = self.variables.get(from).cloned() {
+            self.variables.insert(to.clone(), variables);
+        }
     }
 }
 
@@ -290,10 +362,13 @@ struct Document {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     policy: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    variables: BTreeMap<String, Vec<String>>,
+    variables: BTreeMap<String, Value>,
 }
 
 fn parse(bytes: &[u8]) -> Result<SshPolicy, Unusable> {
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(Unusable::TooLarge);
+    }
     let text = std::str::from_utf8(bytes).map_err(|_| Unusable::Damaged)?;
     let table: toml::Table = text.parse().map_err(|_| Unusable::Damaged)?;
     match table.get("version").and_then(Value::as_integer) {
@@ -314,9 +389,12 @@ fn parse(bytes: &[u8]) -> Result<SshPolicy, Unusable> {
         ..SshPolicy::default()
     };
     policy.set_global(document.global.map(PolicyChoice::read));
-    for (id, variables) in document.variables {
-        policy.set_variables(&ProfileId::new(id), variables);
-    }
+    policy.variables = document
+        .variables
+        .into_iter()
+        .map(|(id, value)| (ProfileId::new(id), Variables::read(value)))
+        .filter(|(_, variables)| *variables != Variables::List(Vec::new()))
+        .collect();
     Ok(policy)
 }
 
@@ -333,7 +411,7 @@ fn serialise(policy: &SshPolicy) -> Result<String, StoreError> {
         variables: policy
             .variables
             .iter()
-            .map(|(id, variables)| (id.as_str().to_owned(), variables.clone()))
+            .map(|(id, variables)| (id.as_str().to_owned(), variables.written()))
             .collect(),
     })?)
 }
@@ -364,6 +442,15 @@ pub enum SshPolicyError {
     /// The policy file or the profile file could not be written.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The policy is in force, but the profile file could not record that there is one.
+    #[error("the SSH policy was applied, but the profile file does not record it: {0}")]
+    NotMarked(#[source] StoreError),
+    /// Nothing was reset: the profile file could not be written, and was read again.
+    #[error("the profile file could not be updated, so the SSH policy was not reset: {0}")]
+    NotReset(#[source] StoreError),
+    /// The profiles were saved, the policy was not brought up to date.
+    #[error("the profiles were saved, but not the SSH policy: {0}")]
+    ProfilesSaved(#[source] Box<SshPolicyError>),
     /// The policy file could not be read or removed.
     #[error("the SSH policy file could not be accessed: {0}")]
     Io(#[from] io::Error),
@@ -387,10 +474,19 @@ fn refuse_read_only(path: &Path) -> Result<(), SshPolicyError> {
     }
 }
 
-/// Writes the marker to the profile file when it does not say `marked` already.
+/// Makes the profile file say `marked`, comparing with the file, not with memory: a stale
+/// store is then refused by the change made outside rather than trusted.
 fn mark(profiles: &mut ProfileStore, marked: bool) -> Result<(), StoreError> {
-    if profiles.ssh_policy_file() == marked {
+    let on_disk = profiles.ssh_policy_file_on_disk();
+    if on_disk == Some(marked) || (on_disk.is_none() && !marked && !profiles.ssh_policy_file()) {
+        profiles.set_ssh_policy_file(marked);
         return Ok(());
+    }
+    if fs::metadata(profiles.path()).is_ok_and(|found| found.permissions().readonly()) {
+        return Err(StoreError::Io {
+            path: profiles.path().to_owned(),
+            source: io::ErrorKind::PermissionDenied.into(),
+        });
     }
     profiles.apply(|store| store.set_ssh_policy_file(marked))
 }
@@ -417,35 +513,80 @@ impl fmt::Debug for SshPolicyStore {
 
 impl SshPolicyStore {
     /// Reads the policy file beside the profile file of `profiles`. It never fails: what
-    /// cannot be used is a state, [`PolicyState::Unusable`].
+    /// cannot be used is a state, [`PolicyState::Unusable`]. Nothing is written: when there is
+    /// a file, the marker is set in memory, for the next save of the profiles to write.
     #[must_use]
-    pub fn open(profiles: &ProfileStore) -> Self {
-        let path = profiles.path().with_file_name(SSH_POLICY_FILE_NAME);
-        let (held, read) = match read(&path) {
+    pub fn open(profiles: &mut ProfileStore) -> Self {
+        let mut store = Self {
+            path: profiles.path().with_file_name(SSH_POLICY_FILE_NAME),
+            policy: SshPolicy::default(),
+            unusable: None,
+            held: None,
+        };
+        let now = read(&store.path);
+        store.load(now, profiles);
+        store
+    }
+
+    /// Reads the file again if it changed; to call before each connection.
+    pub fn refresh(&mut self, profiles: &mut ProfileStore) {
+        let now = read(&self.path);
+        if matches!(&now, Ok(Some(bytes)) if self.held.as_ref() == Some(bytes)) {
+            profiles.set_ssh_policy_file(true);
+            return;
+        }
+        self.load(now, profiles);
+    }
+
+    fn load(&mut self, now: io::Result<Option<Vec<u8>>>, profiles: &mut ProfileStore) {
+        let (held, read) = match now {
             Ok(Some(bytes)) => {
+                profiles.set_ssh_policy_file(true);
                 let read = parse(&bytes);
                 (Some(bytes), read)
             }
-            Ok(None) if profiles.ssh_policy_file() => (None, Err(Unusable::Missing)),
-            Ok(None) => (None, Ok(SshPolicy::default())),
-            Err(error) => (None, Err(Unusable::Unreadable(error.kind()))),
+            Ok(None) => {
+                let marked = profiles
+                    .ssh_policy_file_on_disk()
+                    .unwrap_or(profiles.ssh_policy_file());
+                profiles.set_ssh_policy_file(marked);
+                if marked {
+                    (None, Err(Unusable::Missing))
+                } else {
+                    (None, Ok(SshPolicy::default()))
+                }
+            }
+            Err(error) => {
+                profiles.set_ssh_policy_file(true);
+                (None, Err(Unusable::Unreadable(error.kind())))
+            }
         };
         let (policy, unusable) = match read {
             Ok(policy) => (policy, None),
             Err(reason) => {
-                log::error!("the SSH policy file cannot be used: {reason}");
+                if self.unusable != Some(reason) {
+                    log::error!("the SSH policy file cannot be used: {reason}");
+                }
                 (SshPolicy::default(), Some(reason))
             }
         };
         if policy.confirm_agent_signing_unreadable() {
             log::warn!("confirm_agent_signing is not a boolean; it is read as on");
         }
-        Self {
-            path,
-            policy,
-            unusable,
-            held,
+        let orphans = policy.orphans(profiles).len();
+        if orphans > 0 {
+            log::warn!("the SSH policy file names {orphans} unknown identifiers");
         }
+        self.policy = policy;
+        self.unusable = unusable;
+        self.held = held;
+    }
+
+    /// Whether there is a policy file that the profile file does not record, honoured all the
+    /// same: for the UI to say.
+    #[must_use]
+    pub fn unmarked(&self, profiles: &ProfileStore) -> bool {
+        self.held.is_some() && profiles.ssh_policy_file_on_disk() == Some(false)
     }
 
     /// The policy file.
@@ -491,7 +632,8 @@ impl SshPolicyStore {
     /// # Errors
     ///
     /// [`SshPolicyError`]; a file that cannot be used, is read-only or changed outside is left
-    /// as it is. When the second write fails, the first one holds, which reads as strict.
+    /// as it is. [`SshPolicyError::NotMarked`] says the policy is written and in force without
+    /// its marker. When the default cannot remove the file, the earlier policy stays in force.
     pub fn save(
         &mut self,
         policy: SshPolicy,
@@ -519,13 +661,82 @@ impl SshPolicyStore {
             self.policy = policy;
         } else {
             let text = serialise(&policy)?;
+            if text.len() > MAX_FILE_BYTES {
+                return Err(Unusable::TooLarge.into());
+            }
             write_atomic(&self.path, &text)?;
             self.held = Some(text.into_bytes());
             self.policy = policy;
             between()?;
-            mark(profiles, true)?;
+            mark(profiles, true).map_err(SshPolicyError::NotMarked)?;
         }
         Ok(())
+    }
+
+    /// Applies `apply` to the profiles and saves them, the policy following `change`. What
+    /// gives an identifier something is written before the profiles; what takes it away,
+    /// after them. A policy that cannot be used is left alone, and the profiles still saved.
+    ///
+    /// # Errors
+    ///
+    /// [`SshPolicyError`]. [`SshPolicyError::ProfilesSaved`] says the profiles are saved and
+    /// the policy is not up to date; any other error leaves the profiles as they were.
+    pub fn change_profiles<T>(
+        &mut self,
+        profiles: &mut ProfileStore,
+        change: ProfileChange<'_>,
+        apply: impl FnOnce(&mut ProfileStore) -> T,
+    ) -> Result<T, SshPolicyError> {
+        self.change_between(profiles, change, apply, || Ok(()))
+    }
+
+    /// [`Self::change_profiles`], with `between` run after the profiles are saved.
+    fn change_between<T>(
+        &mut self,
+        profiles: &mut ProfileStore,
+        change: ProfileChange<'_>,
+        apply: impl FnOnce(&mut ProfileStore) -> T,
+        between: impl FnOnce() -> io::Result<()>,
+    ) -> Result<T, SshPolicyError> {
+        self.refresh(profiles);
+        if self.unusable.is_some() {
+            return Ok(profiles.apply(apply)?);
+        }
+        let mut before = self.policy.clone();
+        match change {
+            ProfileChange::Create(ids) | ProfileChange::Import(ids) => {
+                for id in ids {
+                    before.admit(id);
+                }
+            }
+            ProfileChange::Duplicate { from, to } | ProfileChange::Rename { from, to } => {
+                before.copy(from, to);
+            }
+            ProfileChange::Delete(_) => {}
+        }
+        if before != self.policy {
+            self.save(before, profiles)?;
+        }
+        let out = profiles.apply(apply)?;
+        let mut after = self.policy.clone();
+        match change {
+            ProfileChange::Delete(ids) => {
+                for id in ids {
+                    after.remove(id);
+                }
+            }
+            ProfileChange::Rename { from, to } if from != to => after.remove(from),
+            _ => {}
+        }
+        let followed = between().map_err(SshPolicyError::from).and_then(|()| {
+            if after == self.policy {
+                Ok(())
+            } else {
+                self.save(after, profiles)
+            }
+        });
+        followed.map_err(|error| SshPolicyError::ProfilesSaved(Box::new(error)))?;
+        Ok(out)
     }
 
     /// The explicit way back to the default from any state: a copy of the file is kept beside
@@ -533,8 +744,10 @@ impl SshPolicyStore {
     ///
     /// # Errors
     ///
-    /// [`SshPolicyError`]; nothing is changed when the file is read-only, cannot be read or
-    /// cannot be copied.
+    /// [`SshPolicyError`]; nothing is reset when the file is read-only, cannot be read or
+    /// copied, or changed since it was read ([`SshPolicyError::ChangedOutside`]: it is read
+    /// again, to ask again), or when the profile file cannot be written
+    /// ([`SshPolicyError::NotReset`]: `profiles` is read again).
     pub fn reset(&mut self, profiles: &mut ProfileStore) -> Result<(), SshPolicyError> {
         self.reset_between(profiles, || Ok(()))
     }
@@ -547,12 +760,19 @@ impl SshPolicyStore {
     ) -> Result<(), SshPolicyError> {
         refuse_read_only(&self.path)?;
         let current = read(&self.path)?;
+        if current != self.held {
+            self.load(Ok(current), profiles);
+            return Err(SshPolicyError::ChangedOutside);
+        }
         if let Some(bytes) = &current {
             copy_aside(&self.path, bytes)?;
         }
-        // What is removed below is what was copied.
-        self.held = current;
-        mark(profiles, false)?;
+        if let Err(error) = mark(profiles, false) {
+            if let Err(again) = profiles.reload() {
+                log::warn!("the profile file was not read again: {}", again.loggable());
+            }
+            return Err(SshPolicyError::NotReset(error));
+        }
         between()?;
         self.check_unchanged()?;
         self.remove_file()?;

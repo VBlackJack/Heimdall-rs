@@ -684,7 +684,7 @@ impl ProfileStore {
     }
 
     /// Whether `id` is an SSH profile or an own gateway: what an agent key can limit.
-    fn holds_agent_key_owner(&self, id: &ProfileId) -> bool {
+    pub(crate) fn holds_agent_key_owner(&self, id: &ProfileId) -> bool {
         self.ssh.iter().any(|profile| profile.id == *id)
             || self.gateways.iter().any(|gateway| gateway.id == *id)
     }
@@ -716,7 +716,27 @@ impl ProfileStore {
         self.ssh_policy_file
     }
 
-    /// Sets the SSH policy marker; [`crate::ssh_policy`] alone writes it.
+    /// The marker the profile file holds now; `None` when it cannot be told.
+    pub(crate) fn ssh_policy_file_on_disk(&self) -> Option<bool> {
+        let table: toml::Table = fs::read_to_string(&self.path).ok()?.parse().ok()?;
+        table.get("version")?;
+        Some(
+            table
+                .get("ssh_policy_file")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false),
+        )
+    }
+
+    /// Reads the file again, the shared gateways, which it does not hold, kept.
+    pub(crate) fn reload(&mut self) -> Result<(), StoreError> {
+        let mut read = Self::open(self.path.clone())?;
+        read.shared_gateways = std::mem::take(&mut self.shared_gateways);
+        *self = read;
+        Ok(())
+    }
+
+    /// Sets the SSH policy marker in memory; [`crate::ssh_policy`] alone calls it.
     pub(crate) fn set_ssh_policy_file(&mut self, marked: bool) {
         self.ssh_policy_file = marked;
     }
