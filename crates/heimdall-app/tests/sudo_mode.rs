@@ -29,8 +29,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use heimdall_app::files::{EntryKind, FileOperation, FilesError, RemoteEntry, Side};
+use heimdall_app::root_log::RootAction;
 use heimdall_app::sudo_edit::SudoPassword;
-use heimdall_app::sudo_mode::{SudoAccess, chmod_or_sudo, sudo_list, sudo_remove};
+use heimdall_app::sudo_mode::{
+    SudoAccess, chmod_or_sudo, chmod_or_sudo_rooted, sudo_list, sudo_remove,
+};
 use heimdall_app::{
     App, AppConfig, AttemptId, ConnectionEvent, Dialog, Effect, FilesMessage, Message, SudoAction,
     TabId, UiError,
@@ -1486,4 +1489,125 @@ fn awaited_listing(
         ] => *request,
         other => panic!("no listing asked for: {other:?}"),
     }
+}
+
+// ---- what ran as root --------------------------------------------------------------------
+
+/// What `tab`'s pane lists as done as root, the newest first: what, where, and how it went.
+fn ran_as_root(app: &App, tab: TabId) -> Vec<(RootAction, String, bool)> {
+    pane(app, tab)
+        .root_log
+        .latest()
+        .map(|done| (done.action, done.path.clone(), done.succeeded))
+        .collect()
+}
+
+#[tokio::test]
+async fn each_kind_run_as_root_is_said_and_kept_after_sudo_is_off() {
+    let server = ssh::start(ssh::Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = shell(&server, dir.path()).await;
+    let (mut app, tab) = tab(dir.path(), Some(connection)).await;
+    assert!(pane(&app, tab).root_log.is_empty(), "no badge before");
+    files(&mut app, FilesMessage::ToggleSudo { tab });
+
+    // A password sudo wants ran nothing.
+    let request = remote_request(&mut app, tab);
+    files(
+        &mut app,
+        FilesMessage::SudoListed {
+            tab,
+            request,
+            path: RemotePath::from("/srv"),
+            result: Err(FilesError::SudoPasswordNeeded),
+        },
+    );
+    files(
+        &mut app,
+        FilesMessage::RanAsRoot {
+            tab,
+            action: RootAction::Delete,
+            path: RemotePath::from("/srv/a"),
+            result: Err(FilesError::SudoPasswordRejected),
+        },
+    );
+    files(
+        &mut app,
+        FilesMessage::SudoOpened {
+            tab,
+            remote: RemotePath::from("/etc/a"),
+            result: Err(FilesError::SudoPasswordNeeded),
+        },
+    );
+    app.update(Message::DismissDialog);
+    assert!(pane(&app, tab).root_log.is_empty(), "nothing ran");
+
+    listed_as_root(&mut app, tab, "/srv", Vec::new());
+    assert_eq!(pane(&app, tab).root_log.listings(), 1);
+    assert_eq!(pane(&app, tab).root_log.last_listing(), Some("/srv"));
+    for (action, path) in [
+        (RootAction::Permissions, "/srv/run.sh"),
+        (RootAction::Delete, "/srv/old"),
+    ] {
+        files(
+            &mut app,
+            FilesMessage::RanAsRoot {
+                tab,
+                action,
+                path: RemotePath::from(path),
+                result: Ok(()),
+            },
+        );
+    }
+    files(
+        &mut app,
+        FilesMessage::SudoOpened {
+            tab,
+            remote: RemotePath::from("/etc/hosts"),
+            result: Err(FilesError::SudoFailed),
+        },
+    );
+    assert_eq!(
+        ran_as_root(&app, tab),
+        [
+            (RootAction::Open, "/etc/hosts".to_owned(), false),
+            (RootAction::Delete, "/srv/old".to_owned(), true),
+            (RootAction::Permissions, "/srv/run.sh".to_owned(), true),
+        ]
+    );
+
+    assert!(!pane(&app, tab).root_log.shown);
+    files(&mut app, FilesMessage::ToggleRootLog { tab });
+    assert!(pane(&app, tab).root_log.shown);
+    files(&mut app, FilesMessage::ToggleSudo { tab });
+    assert!(!pane(&app, tab).sudo_mode);
+    assert_eq!(pane(&app, tab).root_log.operations(), 3, "kept");
+    assert_eq!(pane(&app, tab).root_log.failed(), 1);
+}
+
+#[tokio::test]
+async fn a_change_of_permissions_says_whether_it_used_root() {
+    let server = ssh::start(ssh::Spec::default()).await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = shell(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let sudo_path = fake_sudo(dir.path());
+    let sudo = Sudo::Unchecked(sudo_path.to_str().expect("utf-8"));
+    let access = SudoAccess {
+        shell: connection,
+        password: Some(SudoPassword::new(PASSWORD)),
+    };
+    let file = dir.path().join("script.sh");
+    std::fs::write(&file, b"#!/bin/sh\n").expect("file");
+    let denied = denied().await;
+
+    let (result, rooted) =
+        chmod_or_sudo_rooted(&denied, Some(&access), &remote(&file), 0o700, sudo).await;
+    assert_eq!((result, rooted), (Ok(()), true));
+    let (result, rooted) = chmod_or_sudo_rooted(&denied, None, &remote(&file), 0o700, sudo).await;
+    assert!(result.is_err() && !rooted, "the mode off: as the account");
+    let missing = answering(StatusCode::NoSuchFile).await;
+    let (_, rooted) =
+        chmod_or_sudo_rooted(&missing, Some(&access), &remote(&file), 0o700, sudo).await;
+    assert!(!rooted, "refused for another reason");
 }

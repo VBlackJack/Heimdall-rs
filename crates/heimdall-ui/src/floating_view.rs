@@ -312,6 +312,7 @@ fn pane_names(message: &FilesMessage, tab: TabId) -> bool {
         | FilesMessage::Bookmark { tab: named }
         | FilesMessage::ToggleFollow { tab: named }
         | FilesMessage::ToggleSudo { tab: named }
+        | FilesMessage::ToggleRootLog { tab: named }
         | FilesMessage::ToggleLocal { tab: named }
         | FilesMessage::Transfer { tab: named, .. }
         | FilesMessage::Cancel { tab: named, .. }

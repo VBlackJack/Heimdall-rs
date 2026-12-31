@@ -68,6 +68,7 @@ pub mod rdpmanager;
 pub mod reachability;
 pub mod recovered_edit;
 pub mod reduced_motion;
+pub mod root_log;
 pub mod route_test;
 pub mod scheduled_form;
 pub mod script_shell;

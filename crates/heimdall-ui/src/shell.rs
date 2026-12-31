@@ -28,7 +28,9 @@ use std::fmt;
 use std::path::PathBuf;
 
 use heimdall_app::CitrixConfirmation;
-use heimdall_app::files::{EntryKind, FilesError, FilesKey, Side, list_local, list_remote};
+use heimdall_app::files::{
+    EntryKind, FileOperation, FilesError, FilesKey, Side, list_local, list_remote,
+};
 use heimdall_app::ftp_driver::ftp_events;
 use heimdall_app::gateway_draft::{GATEWAY_FIELDS, GatewayDraft};
 use heimdall_app::local_driver::local_events;
@@ -38,8 +40,8 @@ use heimdall_app::profile_draft::{
 };
 use heimdall_app::rdp_driver::rdp_events;
 use heimdall_app::session_log::{
-    OperationJournal, copy_remote_recorded, file_operation_recorded, move_remote_recorded,
-    transfer_events_recorded,
+    OperationJournal, copy_remote_recorded, file_operation_recorded,
+    file_operation_recorded_rooted, move_remote_recorded, transfer_events_recorded,
 };
 use heimdall_app::telnet_driver::telnet_events;
 use heimdall_app::tools::{SidebarTab, ToolContext, ToolId};
@@ -15106,6 +15108,38 @@ fn edit_task(effect: Effect) -> Task<Message> {
     }
 }
 
+/// One entry of a run carried out: what ran as root said first, then the step done.
+fn batch_step_task(
+    tab: TabId,
+    operation: FileOperation,
+    journal: Option<OperationJournal>,
+) -> Task<Message> {
+    let target = operation
+        .root_target()
+        .map(|(action, path)| (action, path.clone()));
+    Task::perform(
+        file_operation_recorded_rooted(operation, journal),
+        std::convert::identity,
+    )
+    .then(move |(result, rooted)| {
+        let ran = target.clone().filter(|_| rooted).map(|(action, path)| {
+            Task::done(Message::App(AppMessage::Files(FilesMessage::RanAsRoot {
+                tab,
+                action,
+                path,
+                result: result.clone(),
+            })))
+        });
+        let done = Task::done(Message::App(AppMessage::Files(
+            FilesMessage::BatchStepDone { tab, result },
+        )));
+        match ran {
+            Some(ran) => ran.chain(done),
+            None => done,
+        }
+    })
+}
+
 /// The work of a Files tab: listing, transferring, changing entries; each change on the
 /// server recorded in `journal` when given.
 #[expect(clippy::too_many_lines, reason = "one arm per effect")]
@@ -15164,15 +15198,7 @@ fn files_task(effect: Effect, journal: Option<OperationJournal>) -> Task<Message
                 }))
             })
         }
-        Effect::FileBatchStep { tab, operation, .. } => Task::perform(
-            file_operation_recorded(*operation, journal),
-            move |result| {
-                Message::App(AppMessage::Files(FilesMessage::BatchStepDone {
-                    tab,
-                    result,
-                }))
-            },
-        ),
+        Effect::FileBatchStep { tab, operation, .. } => batch_step_task(tab, *operation, journal),
         Effect::FileOperation {
             tab,
             side,

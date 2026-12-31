@@ -15,6 +15,10 @@ meant for users is published separately.
 
 - Terminal search: **match case** (`Aa`) and **regular expression** (`.*`) options, as the C#
   search bar. An invalid expression, or a search too costly to make, is said in the bar.
+- Files tabs: once something ran as root in a server pane, a **root** badge counts the
+  operations and lists the latest ones (open, save, permissions, delete) and the folder
+  listings. Kept in memory only. A change of permissions made as root is now marked
+  privileged in the session log.
 
 ### Fixed
 

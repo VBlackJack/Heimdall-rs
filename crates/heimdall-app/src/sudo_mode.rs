@@ -196,8 +196,21 @@ pub async fn chmod_or_sudo(
     mode: u32,
     sudo: Sudo<'_>,
 ) -> Result<(), FilesError> {
+    chmod_or_sudo_rooted(client, sudo_access, path, mode, sudo)
+        .await
+        .0
+}
+
+/// [`chmod_or_sudo`], also saying whether root was used.
+pub async fn chmod_or_sudo_rooted(
+    client: &RemoteSession,
+    sudo_access: Option<&SudoAccess>,
+    path: &RemotePath,
+    mode: u32,
+    sudo: Sudo<'_>,
+) -> (Result<(), FilesError>, bool) {
     let refused = match client.set_permissions(path, mode).await {
-        Ok(()) => return Ok(()),
+        Ok(()) => return (Ok(()), false),
         Err(error) => error,
     };
     let denied = matches!(
@@ -210,9 +223,9 @@ pub async fn chmod_or_sudo(
     match sudo_access {
         Some(access) if denied => {
             log::info!("permissions refused to the account: given as root");
-            sudo_chmod(access, path, mode, sudo).await
+            (sudo_chmod(access, path, mode, sudo).await, true)
         }
-        _ => Err(FilesError::from(&refused)),
+        _ => (Err(FilesError::from(&refused)), false),
     }
 }
 

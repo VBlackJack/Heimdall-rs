@@ -679,6 +679,93 @@ async fn a_file_opened_with_sudo_is_watched_with_the_password_and_its_save_said(
     );
 }
 
+#[tokio::test]
+async fn a_privileged_edits_saves_are_listed_as_root_and_retries_are_not() {
+    use heimdall_app::external_edit::{EditCheck, EditSession};
+    use heimdall_app::root_log::RootAction;
+
+    let server = ssh::start(ssh::Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = shell(&server, dir.path()).await;
+    let (mut app, tab) = tab(dir.path(), idle_client().await, Some(connection));
+    app.set_edit_dir(dir.path().join("edits"));
+    let remote = RemotePath::from("/srv/a.txt");
+    let local = dir.path().join("edits").join("a.txt");
+    let fingerprint = || heimdall_files::Fingerprint {
+        size: None,
+        modified: None,
+        permissions: None,
+        uid_gid: None,
+    };
+    files(
+        &mut app,
+        FilesMessage::SudoOpened {
+            tab,
+            remote: remote.clone(),
+            result: Ok(Box::new(EditSession {
+                remote: remote.clone(),
+                name: "a.txt".to_owned(),
+                local: local.clone(),
+                sent: [0; 32],
+                fingerprint: fingerprint(),
+                seen: None,
+                candidate: None,
+                refused: None,
+                privileged: true,
+            })),
+        },
+    );
+    let now = std::time::SystemTime::now();
+    let checks = [
+        EditCheck::Sent {
+            modified: now,
+            sent: [1; 32],
+            fingerprint: fingerprint(),
+        },
+        EditCheck::Refused {
+            modified: now,
+            error: FilesError::SudoFailed,
+        },
+        EditCheck::Refused {
+            modified: now,
+            error: FilesError::FileTooLarge,
+        },
+        EditCheck::Refused {
+            modified: now,
+            error: FilesError::SudoPasswordRejected,
+        },
+        EditCheck::Failed(FilesError::SessionClosed),
+    ];
+    for check in checks {
+        files(
+            &mut app,
+            FilesMessage::EditsChecked {
+                tab,
+                results: vec![(local.clone(), check)],
+            },
+        );
+    }
+    let log = &app
+        .tab(tab)
+        .expect("tab")
+        .files
+        .as_deref()
+        .expect("files")
+        .root_log;
+    let listed: Vec<(RootAction, bool)> = log
+        .latest()
+        .map(|done| (done.action, done.succeeded))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (RootAction::Save, false),
+            (RootAction::Save, true),
+            (RootAction::Open, true),
+        ]
+    );
+}
+
 /// The listing the server pane of `tab` waits for; one asked for by a refresh when none is.
 fn remote_request(
     app: &mut heimdall_app::App,

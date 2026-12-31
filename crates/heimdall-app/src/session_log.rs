@@ -867,15 +867,25 @@ pub async fn file_operation_recorded(
     operation: FileOperation,
     journal: Option<OperationJournal>,
 ) -> Result<(), FilesError> {
+    file_operation_recorded_rooted(operation, journal).await.0
+}
+
+/// [`file_operation_recorded`], also saying whether it ran as root; one that did is
+/// recorded as privileged.
+pub async fn file_operation_recorded_rooted(
+    operation: FileOperation,
+    journal: Option<OperationJournal>,
+) -> (Result<(), FilesError>, bool) {
     let record = journal.and_then(|journal| Some((journal, pending_record(&operation)?)));
     let started = Instant::now();
-    let result = crate::files::file_operation(operation).await;
+    let (result, rooted) = crate::files::file_operation_rooted(operation).await;
     if let Some((journal, mut record)) = record {
         record.duration = started.elapsed();
         record.outcome = OperationOutcome::of(&result);
+        record.privileged |= rooted;
         journal.record(&record);
     }
-    result
+    (result, rooted)
 }
 
 /// [`crate::files::move_remote`], each rename recorded in `journal` when given.

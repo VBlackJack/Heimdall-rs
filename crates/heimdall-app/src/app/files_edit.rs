@@ -25,6 +25,7 @@ use super::{App, Dialog, Effect, Notice};
 use crate::external_edit::{EDIT_SIZE_LIMIT, EditCheck, EditSession, EditorRefused, editor};
 use crate::files::{EntryKind, FilesError, Side};
 use crate::ids::TabId;
+use crate::root_log::RootAction;
 use crate::sudo_edit::SudoPassword;
 
 impl App {
@@ -260,6 +261,25 @@ impl App {
                 continue;
             };
             session.apply(&check);
+            // A privileged edit's save ran as root; a file too large was never sent, and
+            // one that failed is tried again at every look.
+            if session.privileged {
+                match &check {
+                    EditCheck::Sent { .. } => {
+                        files
+                            .root_log
+                            .record(RootAction::Save, &session.remote, None);
+                    }
+                    EditCheck::Refused { error, .. }
+                        if !matches!(error, FilesError::FileTooLarge) =>
+                    {
+                        files
+                            .root_log
+                            .record(RootAction::Save, &session.remote, Some(error));
+                    }
+                    _ => {}
+                }
+            }
             match check {
                 EditCheck::Sent { .. } => {
                     sent_any = true;
@@ -355,6 +375,11 @@ impl App {
             .file_name()
             .map(|name| crate::text::server_text(&heimdall_files::display_bytes(name)))
             .unwrap_or_default();
+        if let Some(files) = self.files_mut(tab_id) {
+            files
+                .root_log
+                .record(RootAction::Open, &remote, result.as_ref().err());
+        }
         match result {
             Ok(session) => self.edit_started(tab_id, Ok(session)),
             Err(error) => {
@@ -393,6 +418,19 @@ impl App {
             return Vec::new();
         };
         let name = session.name.clone();
+        match &check {
+            EditCheck::Sent { .. } => {
+                files
+                    .root_log
+                    .record(RootAction::Save, &session.remote, None);
+            }
+            EditCheck::Refused { error, .. } | EditCheck::Failed(error) => {
+                files
+                    .root_log
+                    .record(RootAction::Save, &session.remote, Some(error));
+            }
+            _ => {}
+        }
         match check {
             EditCheck::Sent { .. } => {
                 session.privileged = true;
@@ -502,10 +540,7 @@ pub enum SudoAction {
 
 /// Whether sudo's refusal is about the password: one is wanted, or the one given refused.
 pub(super) fn is_password_error(error: &FilesError) -> bool {
-    matches!(
-        error,
-        FilesError::SudoPasswordNeeded | FilesError::SudoPasswordRejected
-    )
+    error.is_sudo_password()
 }
 
 /// What the pane says of an editor that is not run.

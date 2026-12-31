@@ -34,7 +34,8 @@ use heimdall_app::files::{
     symbolic_mode,
 };
 use heimdall_app::local_properties::LocalProperties;
-use heimdall_app::{FilesMessage, Message as AppMessage, TabId};
+use heimdall_app::root_log::{RootAction, RootLog};
+use heimdall_app::{FilesMessage, Message as AppMessage, TabId, local_date_time};
 use heimdall_core::utc::UtcTime;
 use heimdall_files::Refusal;
 use iced::keyboard::{self, Modifiers, key::Named};
@@ -54,6 +55,9 @@ use crate::texts;
 use crate::tokens::{BORDER_WIDTH, FOCUS_BORDER_WIDTH, OPACITY_DISABLED, font_size, spacing};
 use crate::tree_row::{Mark, RowChrome};
 use crate::tree_view::TreeMenu;
+
+/// The most the list of what ran as root takes of the pane's height.
+const ROOT_LIST_HEIGHT: f32 = 160.0;
 
 /// Width of the size column until resized, in logical pixels.
 const SIZE_WIDTH: f32 = 90.0;
@@ -946,7 +950,7 @@ fn pane_rule<'a>() -> Element<'a, Message> {
 fn pane_toolbar<'a>(
     (tab, side): (TabId, Side),
     (moves, pending): (Moves, bool),
-    toggles: PaneToggles,
+    (toggles, root): (PaneToggles, Option<&RootLog>),
     (filter, show_hidden): (&str, bool),
     plain: bool,
 ) -> Element<'a, Message> {
@@ -1010,6 +1014,9 @@ fn pane_toolbar<'a>(
     if let Some(on) = toggles.sudo {
         tools = tools.push(sudo_toggle(tab, on));
     }
+    if let Some(log) = root {
+        tools = tools.push(root_badge(tab, log));
+    }
     if let Some(on) = toggles.follow {
         tools = tools.push(follow_toggle(tab, side, on));
     }
@@ -1069,6 +1076,73 @@ fn sudo_toggle<'a>(tab: TabId, on: bool) -> Element<'a, Message> {
     .padding(styles::TOOLTIP_PADDING)
     .style(styles::tooltip)
     .into()
+}
+
+/// The "root" badge beside the "sudo" toggle, once something ran as root: how many
+/// operations, summed up in its tooltip; a click shows or hides their list.
+fn root_badge<'a>(tab: TabId, log: &RootLog) -> Element<'a, Message> {
+    styles::tip(
+        button(text(fl!("ui-files-root-badge", count = log.operations())))
+            .padding(crate::tokens::BUTTON_PADDING)
+            .style(styles::toggle(true))
+            .on_press(files(FilesMessage::ToggleRootLog { tab })),
+        text(fl!(
+            "ui-files-root-tip",
+            count = log.operations(),
+            failed = log.failed(),
+            listings = log.listings()
+        ))
+        .size(font_size::CAPTION),
+        tooltip::Position::Bottom,
+    )
+    .padding(styles::TOOLTIP_PADDING)
+    .style(styles::tooltip)
+    .into()
+}
+
+/// One line of the list of what ran as root: a long path wraps, never out of the pane.
+fn root_line<'a>(said: String) -> iced::widget::Text<'a> {
+    text(said)
+        .size(font_size::CAPTION)
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+}
+
+/// What ran as root, shown in the pane: the folder listings summed up, then the latest
+/// operations, the newest first.
+fn root_list<'a>(log: &RootLog) -> Element<'a, Message> {
+    let mut lines = Column::new()
+        .spacing(2.0)
+        .push(root_line(fl!("ui-files-root-title")).font(styles::SEMIBOLD));
+    if let Some(path) = log.last_listing() {
+        lines = lines.push(root_line(fl!(
+            "ui-files-root-listing",
+            count = log.listings(),
+            path = path
+        )));
+    }
+    for done in log.latest() {
+        let path = done.path.as_str();
+        let action = match done.action {
+            RootAction::Open => fl!("ui-files-root-open", path = path),
+            RootAction::Save => fl!("ui-files-root-save", path = path),
+            RootAction::Permissions => fl!("ui-files-root-chmod", path = path),
+            RootAction::Delete => fl!("ui-files-root-delete", path = path),
+        };
+        let outcome = if done.succeeded {
+            fl!("ui-files-root-ok")
+        } else {
+            fl!("ui-files-root-failed")
+        };
+        lines = lines.push(root_line(fl!(
+            "ui-files-root-line",
+            time = local_date_time(done.at),
+            action = action,
+            outcome = outcome
+        )));
+    }
+    container(styles::scroll(lines).height(Length::Shrink))
+        .max_height(ROOT_LIST_HEIGHT)
+        .into()
 }
 
 /// The question asked before deleting the server's entries as root, the sudo mode being on:
@@ -1239,6 +1313,8 @@ struct PaneParts<'p, E> {
     drop: Option<DropHere>,
     /// The pane's own toggles: the server's, and the local file browser's "cwd".
     toggles: PaneToggles,
+    /// What the server pane did as root; none while it did nothing, and on this computer's.
+    root: Option<&'p RootLog>,
     /// It is the local file browser docked beside a local shell, whose C# toolbar has no New
     /// folder button (its menu has the entry) and whose path box is a plain monospaced field
     /// with no breadcrumb and no Go button (`LocalFileBrowserView.xaml:42-135`).
@@ -1521,6 +1597,7 @@ fn pane<E: Listed>(parts: PaneParts<'_, E>) -> Element<'_, Message> {
         batch,
         drop,
         toggles,
+        root,
         plain,
     } = parts;
     let chosen = marked.len() + usize::from(selected.is_some());
@@ -1568,7 +1645,7 @@ fn pane<E: Listed>(parts: PaneParts<'_, E>) -> Element<'_, Message> {
         .push(pane_toolbar(
             (tab, side),
             (moves, folder_pending),
-            toggles,
+            (toggles, root),
             (filter, show_hidden),
             plain,
         ))
@@ -1581,7 +1658,7 @@ fn pane<E: Listed>(parts: PaneParts<'_, E>) -> Element<'_, Message> {
         (chosen, chosen_size(entries, selected, marked)),
     );
     pane_frame(
-        pane_notes(content, tab, (toggles.sudo, error, left_out, batch))
+        pane_notes(content, tab, (toggles.sudo, root, error, left_out, batch))
             .push(listing)
             .push(pane_rule())
             .push(footer),
@@ -1598,8 +1675,9 @@ fn pane<E: Listed>(parts: PaneParts<'_, E>) -> Element<'_, Message> {
 fn pane_notes<'a>(
     mut content: Column<'a, Message>,
     tab: TabId,
-    (sudo, error, (left_out, terminal), batch): (
+    (sudo, root, error, (left_out, terminal), batch): (
         Option<bool>,
+        Option<&RootLog>,
         Option<&FilesError>,
         (heimdall_files::LeftOut, bool),
         Option<&heimdall_app::files::Batch>,
@@ -1611,6 +1689,9 @@ fn pane_notes<'a>(
                 .size(font_size::CAPTION)
                 .style(styles::warning_text),
         );
+    }
+    if let Some(log) = root.filter(|log| log.shown) {
+        content = content.push(root_list(log));
     }
     if let Some(error) = error {
         content = content.push(text(texts::files_error(error)).size(font_size::CAPTION));
@@ -1989,6 +2070,7 @@ pub fn view(
             .filter(|batch| batch.side == Side::Local),
         drop: drop_in(Side::Local),
         toggles: PaneToggles::local(files_pane),
+        root: None,
         plain: files_pane.local_only,
     });
     let remote = pane(PaneParts {
@@ -2024,6 +2106,7 @@ pub fn view(
             .filter(|batch| batch.side == Side::Remote),
         drop: drop_in(Side::Remote),
         toggles: PaneToggles::server(files_pane),
+        root: Some(&files_pane.root_log).filter(|log| !log.is_empty()),
         plain: false,
     });
     let mut content = column![panes(tab, files_pane, local, remote)]
