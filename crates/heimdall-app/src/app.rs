@@ -161,6 +161,7 @@ pub mod tab_group_labels;
 mod tab_menu;
 mod telnet_tab;
 mod terminal_drop;
+mod terminal_find;
 mod tool_entry;
 mod tool_pack_gate;
 mod tools;
@@ -261,6 +262,7 @@ pub use tab_menu::{
     folder_label,
 };
 pub use terminal_drop::TerminalDrop;
+pub use terminal_find::FindProblem;
 pub use tool_entry::{ToolEntryEdit, ToolEntryForm};
 pub use tools::ToolsMessage;
 pub use tree::{GatewayBadge, ProfileCopy, ProfileKind, ProfileSummary, search_folded};
@@ -703,11 +705,17 @@ pub enum Message {
     FindInTerminal {
         /// Tab.
         tab: TabId,
-        /// What to look for, whatever its case.
+        /// What to look for.
         query: String,
+        /// Only in that case.
+        match_case: bool,
+        /// Written as a regular expression.
+        regex: bool,
         /// Which way.
         direction: FindDirection,
     },
+    /// Forget the last search of a tab's history, its selection with it.
+    ResetFind(TabId),
     /// Copy the selection.
     Copy(TabId),
     /// Paste the clipboard.
@@ -1238,6 +1246,7 @@ impl fmt::Debug for Message {
             Self::FindInTerminal { tab, direction, .. } => {
                 write!(f, "FindInTerminal({}, {direction:?})", tab.value())
             }
+            Self::ResetFind(tab) => write!(f, "ResetFind({})", tab.value()),
             Self::ScrollHistory { tab, lines } => write!(f, "Scroll({}, {lines})", tab.value()),
             Self::Copy(tab) => write!(f, "Copy({})", tab.value()),
             Self::PasteRequest(tab) => write!(f, "PasteRequest({})", tab.value()),
@@ -2509,6 +2518,8 @@ pub struct Tab {
     pub find_missed: bool,
     /// Where the last search's match is among all of them, as the C# bar counts them.
     pub find_found: Option<heimdall_term::Found>,
+    /// Why the last search was not made.
+    pub find_problem: Option<FindProblem>,
     /// The transcript it keeps, while it keeps one.
     pub transcript: Option<Transcript>,
     /// The `.cast` recording it makes, while it makes one.
@@ -2761,6 +2772,7 @@ impl Tab {
             winrm_password_given: None,
             find_missed: false,
             find_found: None,
+            find_problem: None,
             transcript: None,
             cast: None,
             health: crate::server_health::HealthPane::default(),
@@ -4638,6 +4650,7 @@ impl App {
             }
             message @ (Message::ScrollHistory { .. }
             | Message::FindInTerminal { .. }
+            | Message::ResetFind(_)
             | Message::Copy(_)
             | Message::PasteRequest(_)
             | Message::SendClipboard(_)
@@ -4838,13 +4851,11 @@ impl App {
             Message::FindInTerminal {
                 tab,
                 query,
+                match_case,
+                regex,
                 direction,
-            } => {
-                if let Some(found) = self.tab_mut(tab) {
-                    found.find_found = found.terminal.find(&query, direction);
-                    found.find_missed = found.find_found.is_none();
-                }
-            }
+            } => self.find_in_terminal(tab, &query, match_case, regex, direction),
+            Message::ResetFind(tab) => self.reset_find(tab),
             _ => {}
         }
         Vec::new()

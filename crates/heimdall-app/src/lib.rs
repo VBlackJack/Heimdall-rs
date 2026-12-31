@@ -68,6 +68,7 @@ pub mod rdpmanager;
 pub mod reachability;
 pub mod recovered_edit;
 pub mod reduced_motion;
+pub mod root_log;
 pub mod route_test;
 pub mod scheduled_form;
 pub mod script_shell;
@@ -104,6 +105,7 @@ pub mod winrm_preflight;
 pub mod x11_server;
 
 pub use app::ExternalToolMessage;
+pub use app::FindProblem;
 pub use app::STARTUP_SLOW_AFTER;
 pub use app::SavedCredentials;
 pub use app::SessionLoadNotice;

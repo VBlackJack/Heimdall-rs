@@ -3244,3 +3244,31 @@ async fn save_as_utf8_is_not_offered_for_a_file_that_holds_c1_controls() {
         assert_eq!(ui.find("Save as UTF-8").is_ok(), offered);
     }
 }
+
+#[tokio::test]
+async fn the_root_badge_of_listings_alone_carries_no_number() {
+    use heimdall_app::root_log::RootAction;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut core, tab) = files_tab(dir.path()).await;
+    let request = remote_request(&mut core, tab);
+    core.update(AppMessage::Files(FilesMessage::SudoListed {
+        tab,
+        request,
+        path: RemotePath::from("/etc"),
+        result: Err(heimdall_app::files::FilesError::SudoFailed),
+    }));
+    let mut shell = Shell::with_app(core);
+    {
+        let mut ui = simulator(&shell);
+        ui.find("root").expect("the badge");
+        assert!(ui.find("root 0").is_err());
+    }
+    let _ = shell.update(Message::App(AppMessage::Files(FilesMessage::RanAsRoot {
+        tab,
+        action: RootAction::Delete,
+        path: RemotePath::from("/srv/a"),
+        result: Ok(()),
+    })));
+    simulator(&shell).find("root 1").expect("counted");
+}

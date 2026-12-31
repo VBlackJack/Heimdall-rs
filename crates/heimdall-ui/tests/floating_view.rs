@@ -1685,3 +1685,31 @@ fn a_locked_workspace_names_no_session_in_a_window_title() {
         shell.window_title(window)
     );
 }
+
+#[test]
+fn an_option_of_the_windows_search_bar_searches_its_tab_again() {
+    use heimdall_ui::finder::FindOption;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut shell, a, b, window) =
+        searchable_pair(dir.path(), ["needle\r\n", "Needle needle\r\n"]);
+    let in_window = |message: Message| Message::InFloating(window, Box::new(message));
+    let toggle = |tab, option| Message::FinderToggle { tab, option };
+    let _ = shell.update(Message::Float(window, FloatEvent::TerminalFind));
+    let _ = shell.update(in_window(Message::FinderQuery {
+        tab: b,
+        query: "N.edle".to_owned(),
+    }));
+    let _ = shell.update(in_window(toggle(b, FindOption::Regex)));
+    assert_eq!(selected(&shell, b).as_deref(), Some("Needle"));
+    let _ = shell.update(in_window(toggle(b, FindOption::MatchCase)));
+    assert_eq!(selected(&shell, b).as_deref(), Some("Needle"));
+    let _ = shell.update(in_window(toggle(b, FindOption::Regex)));
+    assert_eq!(selected(&shell, b), None, "the dot taken literally");
+    // Naming the other tab, it does not pass the window.
+    assert!(!floating_message_allowed(
+        &toggle(a, FindOption::Regex),
+        shell.app().tab(b).expect("detached")
+    ));
+    assert_eq!(selected(&shell, a), None);
+}

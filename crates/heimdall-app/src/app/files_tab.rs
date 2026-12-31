@@ -680,6 +680,23 @@ pub enum FilesMessage {
         /// How it went.
         result: Result<(), FilesError>,
     },
+    /// A change of permissions or a delete of a run ran as root; sent before its
+    /// [`FilesMessage::BatchStepDone`].
+    RanAsRoot {
+        /// Tab.
+        tab: TabId,
+        /// What it was.
+        action: crate::root_log::RootAction,
+        /// On which path.
+        path: RemotePath,
+        /// How it went.
+        result: Result<(), FilesError>,
+    },
+    /// Show or hide the list of what the server pane did as root.
+    ToggleRootLog {
+        /// Tab.
+        tab: TabId,
+    },
     /// Stop the delete or the change of permissions running, after the entry being worked
     /// on.
     StopBatch {
@@ -951,6 +968,18 @@ impl std::fmt::Debug for FilesMessage {
             Self::BatchStepDone { tab, result } => {
                 write!(f, "BatchStepDone({}, {})", tab.value(), result.is_ok())
             }
+            Self::RanAsRoot {
+                tab,
+                action,
+                result,
+                ..
+            } => write!(
+                f,
+                "RanAsRoot({}, {action:?}, {})",
+                tab.value(),
+                result.is_ok()
+            ),
+            Self::ToggleRootLog { tab } => write!(f, "ToggleRootLog({})", tab.value()),
             Self::StopBatch { tab } => write!(f, "StopBatch({})", tab.value()),
             Self::OperationDone { tab, side, result } => write!(
                 f,
@@ -1265,6 +1294,13 @@ impl App {
                 Vec::new()
             }
             FilesMessage::BatchStepDone { tab, result } => self.batch_step_done(tab, result),
+            FilesMessage::RanAsRoot {
+                tab,
+                action,
+                path,
+                result,
+            } => self.ran_as_root(tab, action, &path, &result),
+            FilesMessage::ToggleRootLog { tab } => self.toggle_root_log(tab),
             FilesMessage::StopBatch { tab } => self.stop_batch(tab),
             FilesMessage::OperationDone { tab, side, result } => {
                 if let (Some(files), Err(error)) = (self.files_mut(tab), &result) {

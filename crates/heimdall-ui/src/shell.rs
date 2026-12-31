@@ -28,7 +28,9 @@ use std::fmt;
 use std::path::PathBuf;
 
 use heimdall_app::CitrixConfirmation;
-use heimdall_app::files::{EntryKind, FilesError, FilesKey, Side, list_local, list_remote};
+use heimdall_app::files::{
+    EntryKind, FileOperation, FilesError, FilesKey, Side, list_local, list_remote,
+};
 use heimdall_app::ftp_driver::ftp_events;
 use heimdall_app::gateway_draft::{GATEWAY_FIELDS, GatewayDraft};
 use heimdall_app::local_driver::local_events;
@@ -38,8 +40,8 @@ use heimdall_app::profile_draft::{
 };
 use heimdall_app::rdp_driver::rdp_events;
 use heimdall_app::session_log::{
-    OperationJournal, copy_remote_recorded, file_operation_recorded, move_remote_recorded,
-    transfer_events_recorded,
+    OperationJournal, copy_remote_recorded, file_operation_recorded,
+    file_operation_recorded_rooted, move_remote_recorded, transfer_events_recorded,
 };
 use heimdall_app::telnet_driver::telnet_events;
 use heimdall_app::tools::{SidebarTab, ToolContext, ToolId};
@@ -109,7 +111,7 @@ use crate::dialog_place::anchored;
 use crate::even_grid::EvenGrid;
 use crate::even_width::EvenWidth;
 use crate::files_view;
-use crate::finder::Finder;
+use crate::finder::{FindOption, Finder};
 use crate::floating_view::{FloatEvent, FloatingWindow};
 use crate::i18n::fl;
 use crate::icons::{self, Icon, Tint};
@@ -1237,6 +1239,13 @@ pub enum Message {
         /// Down or up.
         direction: FindDirection,
     },
+    /// Turn an option of the search bar over `tab`'s terminal on or off.
+    FinderToggle {
+        /// The tab searched.
+        tab: TabId,
+        /// The option.
+        option: FindOption,
+    },
     /// Close the search bar over this tab's terminal.
     FinderClose(TabId),
     /// Files are dragged over the window, or no longer.
@@ -1516,6 +1525,7 @@ impl fmt::Debug for Message {
             Self::PaletteClose => f.write_str("PaletteClose"),
             Self::FinderQuery { tab, .. } => write!(f, "FinderQuery({tab:?}, ..)"),
             Self::FinderFind { tab, direction } => write!(f, "FinderFind({tab:?}, {direction:?})"),
+            Self::FinderToggle { tab, option } => write!(f, "FinderToggle({tab:?}, {option:?})"),
             Self::FinderClose(tab) => write!(f, "FinderClose({tab:?})"),
             Self::LogDirectoryEdited(_) => f.write_str("LogDirectoryEdited(..)"),
             Self::EditorEdited(_) => f.write_str("EditorEdited(..)"),
@@ -3552,6 +3562,7 @@ impl Shell {
             | Message::PaletteClose) => self.palette_message(message),
             message @ (Message::FinderQuery { .. }
             | Message::FinderFind { .. }
+            | Message::FinderToggle { .. }
             | Message::FinderClose(_)) => self.finder_message(message),
             message @ (Message::LogDirectoryEdited(_)
             | Message::LogDirectoryApply
@@ -4611,6 +4622,7 @@ impl Shell {
         let tab = match &message {
             Message::FinderQuery { tab, .. }
             | Message::FinderFind { tab, .. }
+            | Message::FinderToggle { tab, .. }
             | Message::FinderClose(tab) => *tab,
             _ => return Vec::new(),
         };
@@ -4632,12 +4644,23 @@ impl Shell {
             Message::FinderQuery { query, .. } => finder.query = query,
             Message::FinderFind { direction, .. } => {
                 finder.searched = Some(finder.query.clone());
-                let query = finder.query.clone();
-                return self.app.update(AppMessage::FindInTerminal {
-                    tab,
-                    query,
-                    direction,
-                });
+                let find = find_message(finder, direction);
+                return self.app.update(find);
+            }
+            // The last search no longer holds: what is typed is looked for again.
+            Message::FinderToggle { option, .. } => {
+                match option {
+                    FindOption::MatchCase => finder.match_case = !finder.match_case,
+                    FindOption::Regex => finder.regex = !finder.regex,
+                }
+                let typed = !finder.query.is_empty();
+                finder.searched = typed.then(|| finder.query.clone());
+                let find = typed.then(|| find_message(finder, FindDirection::Down));
+                let mut effects = self.app.update(AppMessage::ResetFind(tab));
+                if let Some(find) = find {
+                    effects.extend(self.app.update(find));
+                }
+                return effects;
             }
             _ => *slot = None,
         }
@@ -4711,7 +4734,12 @@ impl Shell {
         match finder {
             Some(finder) => stack![
                 shown,
-                crate::finder::view(finder, tab.find_found, self.modifiers.shift())
+                crate::finder::view(
+                    finder,
+                    tab.find_found,
+                    tab.find_problem,
+                    self.modifiers.shift()
+                )
             ]
             .into(),
             None => shown,
@@ -11052,6 +11080,17 @@ fn pick_save_folder(tab: TabId, main: Option<window::Id>) -> Task<Message> {
     })
 }
 
+/// The search `finder` asks for, going `direction`.
+fn find_message(finder: &Finder, direction: FindDirection) -> AppMessage {
+    AppMessage::FindInTerminal {
+        tab: finder.tab,
+        query: finder.query.clone(),
+        match_case: finder.match_case,
+        regex: finder.regex,
+        direction,
+    }
+}
+
 /// This side's clipboard for the desktop of `tab`, read off the window's thread: the files
 /// copied in Explorer, or else its text.
 fn read_desktop_clipboard(tab: TabId) -> Task<Message> {
@@ -15138,6 +15177,38 @@ fn edit_task(effect: Effect) -> Task<Message> {
     }
 }
 
+/// One entry of a run carried out: what ran as root said first, then the step done.
+fn batch_step_task(
+    tab: TabId,
+    operation: FileOperation,
+    journal: Option<OperationJournal>,
+) -> Task<Message> {
+    let target = operation
+        .root_target()
+        .map(|(action, path)| (action, path.clone()));
+    Task::perform(
+        file_operation_recorded_rooted(operation, journal),
+        std::convert::identity,
+    )
+    .then(move |(result, rooted)| {
+        let ran = target.clone().filter(|_| rooted).map(|(action, path)| {
+            Task::done(Message::App(AppMessage::Files(FilesMessage::RanAsRoot {
+                tab,
+                action,
+                path,
+                result: result.clone(),
+            })))
+        });
+        let done = Task::done(Message::App(AppMessage::Files(
+            FilesMessage::BatchStepDone { tab, result },
+        )));
+        match ran {
+            Some(ran) => ran.chain(done),
+            None => done,
+        }
+    })
+}
+
 /// The work of a Files tab: listing, transferring, changing entries; each change on the
 /// server recorded in `journal` when given.
 #[expect(clippy::too_many_lines, reason = "one arm per effect")]
@@ -15196,15 +15267,7 @@ fn files_task(effect: Effect, journal: Option<OperationJournal>) -> Task<Message
                 }))
             })
         }
-        Effect::FileBatchStep { tab, operation, .. } => Task::perform(
-            file_operation_recorded(*operation, journal),
-            move |result| {
-                Message::App(AppMessage::Files(FilesMessage::BatchStepDone {
-                    tab,
-                    result,
-                }))
-            },
-        ),
+        Effect::FileBatchStep { tab, operation, .. } => batch_step_task(tab, *operation, journal),
         Effect::FileOperation {
             tab,
             side,

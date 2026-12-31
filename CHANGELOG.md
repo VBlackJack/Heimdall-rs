@@ -13,6 +13,12 @@ meant for users is published separately.
 
 ### Added
 
+- Terminal search: **match case** (`Aa`) and **regular expression** (`.*`) options, as the C#
+  search bar. An invalid expression, or a search too costly to make, is said in the bar.
+- Files tabs: once something ran as root in a server pane, a **root** badge counts the
+  operations and lists the latest ones (open, save, permissions, delete) and the folder
+  listings. Kept in memory only. A change of permissions made as root is now marked
+  privileged in the session log.
 - **Scrollback buffer** setting (Terminal settings): 1,000 to 100,000 lines of history per
   terminal, 10,000 by default as before. It applies to the tabs opened after the change, is
   carried over from the C# `TerminalScrollbackLines`, and is written to the settings file

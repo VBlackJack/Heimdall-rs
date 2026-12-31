@@ -24,6 +24,7 @@ use super::files_edit::{SudoAction, is_password_error};
 use super::{App, Effect, Notice};
 use crate::files::{FilesError, FilesPane, ListingRequest, RemoteListing, Side};
 use crate::ids::TabId;
+use crate::root_log::RootAction;
 
 /// The listing of the server's folder `path` in `tab`: as root while its sudo mode is on,
 /// with the password sudo took for the tab. It is the server pane's latest: any other one on
@@ -106,6 +107,8 @@ impl App {
         let Some(files) = self.files_mut(tab) else {
             return Vec::new();
         };
+        // It ran as root, shown or not.
+        files.root_log.listed(&path, result.as_ref().err());
         // Asked for before another one, or given up with Escape: nothing is shown or asked.
         if !files.sudo_mode || !files.remote.awaits(request) {
             return Vec::new();
@@ -121,6 +124,28 @@ impl App {
             }
             result => self.remote_listed(tab, request, result),
         }
+    }
+
+    /// A change of permissions or a delete of `tab`'s run ran as root.
+    pub(super) fn ran_as_root(
+        &mut self,
+        tab: TabId,
+        action: RootAction,
+        path: &RemotePath,
+        result: &Result<(), FilesError>,
+    ) -> Vec<Effect> {
+        if let Some(files) = self.files_mut(tab) {
+            files.root_log.record(action, path, result.as_ref().err());
+        }
+        Vec::new()
+    }
+
+    /// The "root" badge: the list of what ran as root shown in the pane, or hidden.
+    pub(super) fn toggle_root_log(&mut self, tab: TabId) -> Vec<Effect> {
+        if let Some(files) = self.files_mut(tab) {
+            files.root_log.shown = !files.root_log.shown;
+        }
+        Vec::new()
     }
 
     /// Lists `path` as root again, now the password is kept.
