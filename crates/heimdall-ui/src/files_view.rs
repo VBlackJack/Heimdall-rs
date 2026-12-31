@@ -2150,33 +2150,31 @@ pub fn view(
         .spacing(spacing::SM)
         .padding(spacing::SM);
     if !files_pane.edits.is_empty() {
-        let list = files_pane
-            .edits
-            .iter()
-            .fold(Column::new().spacing(spacing::XS), |list, edit| {
-                list.push(edit_row(tab, edit, files_pane.shell.is_some()))
-            });
-        content = content.push(text(fl!("ui-files-edits-title")).size(font_size::SUBTITLE));
-        // What a save would lose, above the edits; a save as root keeps it.
-        for edit in files_pane.edits.iter().filter(|edit| !edit.privileged) {
-            if let Some(losses) = files_pane.losses.get(&edit.remote) {
-                content = content.push(
-                    text(fl!(
-                        "ui-files-loss-save",
-                        name = edit.name.as_str(),
-                        what = texts::losses(*losses)
-                    ))
-                    .size(font_size::CAPTION)
-                    .style(styles::warning_text),
-                );
-            }
-        }
-        content = content.push(list);
+        content = content.push(edited(tab, files_pane));
     }
     if !files_pane.transfers.is_empty() {
         content = content.push(transfers(tab, files_pane, live));
     }
     content.into()
+}
+
+/// The files edited with the external editor, what a save would lose above them; a save as
+/// root keeps it.
+fn edited(tab: TabId, files_pane: &FilesPane) -> Element<'_, Message> {
+    let mut section =
+        column![text(fl!("ui-files-edits-title")).size(font_size::SUBTITLE)].spacing(spacing::SM);
+    for edit in files_pane.edits.iter().filter(|edit| !edit.privileged) {
+        if let Some(losses) = files_pane.losses.get(&edit.remote) {
+            section = section.push(crate::integrated_editor::loss_line(&edit.name, *losses));
+        }
+    }
+    let list = files_pane
+        .edits
+        .iter()
+        .fold(Column::new().spacing(spacing::XS), |list, edit| {
+            list.push(edit_row(tab, edit, files_pane.shell.is_some()))
+        });
+    section.push(list).into()
 }
 
 /// The two panes, Upload and Download between them with the toggle hiding this computer's;
