@@ -197,8 +197,9 @@ fn a_key_found_outside_the_server_s_setting_may_not_be_read() {
         said.contains(&fl!("ui-tool-authkeys-search-found-outside")),
         "{said}"
     );
+    // The files not read may hold it too.
     assert!(
-        !said.contains(&fl!("ui-tool-authkeys-search-found-more")),
+        said.contains(&fl!("ui-tool-authkeys-search-found-more")),
         "{said}"
     );
 }

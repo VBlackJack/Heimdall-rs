@@ -655,7 +655,7 @@ fn finding_text(found: &Finding) -> String {
                 Doubt::OutsideHome => fl!("ui-tool-authkeys-search-found-outside"),
                 other => doubt_text(other),
             }));
-            if doubts.iter().any(|doubt| *doubt != Doubt::OutsideHome) {
+            if !doubts.is_empty() {
                 said.push(fl!("ui-tool-authkeys-search-found-more"));
             }
         }
