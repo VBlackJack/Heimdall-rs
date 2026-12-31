@@ -128,6 +128,54 @@ fn batch_outcome(outcome: &heimdall_app::files::BatchOutcome) -> String {
     }
 }
 
+/// Why files were not sent: a drop on a shell, or the unsent saves of external edits as a
+/// lock closed their tabs. Nothing for another notice.
+fn not_sent_notice(notice: &Notice) -> String {
+    match notice {
+        Notice::RecoveredExternalStored(name) => {
+            fl!("ui-recovered-external-stored", name = name.as_str())
+        }
+        Notice::RecoveredExternalMaybeSent(name) => {
+            fl!("ui-recovered-external-maybe-sent", name = name.as_str())
+        }
+        Notice::RecoveredExternalFull(name) => {
+            fl!("ui-recovered-external-full", name = name.as_str())
+        }
+        Notice::RecoveredExternalSeveral {
+            kept,
+            maybe_sent,
+            not_kept,
+        } => {
+            let mut said = Vec::new();
+            if *kept > 0 {
+                said.push(fl!("ui-recovered-external-several-kept", count = (*kept)));
+            }
+            if *maybe_sent > 0 {
+                said.push(fl!(
+                    "ui-recovered-external-several-maybe-sent",
+                    count = (*maybe_sent)
+                ));
+            }
+            if *not_kept > 0 {
+                said.push(fl!(
+                    "ui-recovered-external-several-not-kept",
+                    count = (*not_kept)
+                ));
+            }
+            said.join(" ")
+        }
+        Notice::RecoveredEditKeptInEditorFolder => fl!("ui-recovered-external-in-folder"),
+        Notice::TerminalDropNoProfile => fl!("ui-terminal-drop-no-profile"),
+        Notice::TerminalDropNoUser => fl!("ui-terminal-drop-no-user"),
+        Notice::TerminalDropProfileChanged => fl!("ui-terminal-drop-profile-changed"),
+        Notice::TerminalDropTabClosed => fl!("ui-terminal-drop-tab-closed"),
+        Notice::TerminalDropConnectFailed => fl!("ui-terminal-drop-connect-failed"),
+        Notice::TerminalDropLost => fl!("ui-terminal-drop-lost"),
+        Notice::TerminalDropLocked => fl!("ui-terminal-drop-locked"),
+        _ => String::new(),
+    }
+}
+
 /// What a Files tab's notice says.
 fn files_notice(notice: &Notice) -> String {
     match notice {
@@ -211,13 +259,6 @@ fn files_notice(notice: &Notice) -> String {
             reason = crate::texts::error(error)
         ),
         Notice::SftpBrowserDisabled => fl!("ui-status-sftp-browser-disabled"),
-        Notice::TerminalDropNoProfile => fl!("ui-terminal-drop-no-profile"),
-        Notice::TerminalDropNoUser => fl!("ui-terminal-drop-no-user"),
-        Notice::TerminalDropProfileChanged => fl!("ui-terminal-drop-profile-changed"),
-        Notice::TerminalDropTabClosed => fl!("ui-terminal-drop-tab-closed"),
-        Notice::TerminalDropConnectFailed => fl!("ui-terminal-drop-connect-failed"),
-        Notice::TerminalDropLost => fl!("ui-terminal-drop-lost"),
-        Notice::TerminalDropLocked => fl!("ui-terminal-drop-locked"),
         Notice::UndoConflict => fl!("ui-status-undo-conflict"),
         Notice::NothingToUndo => fl!("ui-status-nothing-to-undo"),
         Notice::WakeOnLan(Ok(())) => fl!("ui-status-wake-on-lan-sent"),
@@ -226,7 +267,7 @@ fn files_notice(notice: &Notice) -> String {
         }
         Notice::FilesDuplicated => fl!("ui-status-files-duplicated"),
         Notice::FilesBatch(outcome) => batch_outcome(outcome),
-        _ => String::new(),
+        _ => not_sent_notice(notice),
     }
 }
 
@@ -495,6 +536,11 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::ListingInProgress
             | Notice::SftpAutoOpenFailed(_)
             | Notice::SftpBrowserDisabled
+            | Notice::RecoveredExternalStored(_)
+            | Notice::RecoveredExternalMaybeSent(_)
+            | Notice::RecoveredExternalFull(_)
+            | Notice::RecoveredEditKeptInEditorFolder
+            | Notice::RecoveredExternalSeveral { .. }
             | Notice::TerminalDropNoProfile
             | Notice::TerminalDropNoUser
             | Notice::TerminalDropProfileChanged

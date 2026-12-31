@@ -69,6 +69,16 @@ meant for users is published separately.
 
 ### Fixed
 
+- A save made in an external editor and not yet sent to the server is kept, encrypted, in the
+  recovered edits when a lock that disconnects closes its tab, and offered after the unlock.
+  Closing such a tab says that the save was not sent, and quitting asks about it on a tab no
+  longer connected. Nothing is sealed on close, on quit or after a crash. A file that is not
+  text, larger than 512 KB or of a profile not saved stays only in the editor folder, where it may be deleted when another
+  file is edited.
+
+- A lock that disconnects the sessions no longer closes a tool tab with unsaved text: the notes
+  are written first, and a tool whose text is still unsaved stays open behind the lock screen.
+
 - A file picker left open while the workspace locks no longer acts on its answer: nothing is
   uploaded, downloaded or saved from a remote desktop behind the lock, and neither are files
   read from the clipboard.

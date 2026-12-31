@@ -3324,6 +3324,8 @@ pub enum Dialog {
         tab: TabId,
         /// Its name, as the question says it.
         name: String,
+        /// A save of one of those files has not been sent to the server.
+        unsent: bool,
     },
     /// Start broadcast input to every tab.
     ConfirmBroadcast,
@@ -5987,7 +5989,7 @@ impl App {
     fn close_window(&mut self) -> Vec<Effect> {
         let live = self.live_tabs();
         let all: Vec<TabId> = self.tabs.iter().map(|tab| tab.id).collect();
-        let unsaved = self.unsaved_tabs(&all);
+        let unsaved = self.unsaved_tabs(&all) + self.disconnected_with_unsent_save();
         if live > 0 || unsaved > 0 {
             self.dialog = Some(Dialog::ConfirmExit { live, unsaved });
             return Vec::new();

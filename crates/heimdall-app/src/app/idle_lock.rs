@@ -81,7 +81,8 @@ impl App {
 
     /// Closes every session as the workspace locks, those in a split or a window of their
     /// own included, without a question: one asked would leave it open and connected behind
-    /// the lock screen, as the C# `DisconnectAllSessionsForLock` says.
+    /// the lock screen, as the C# `DisconnectAllSessionsForLock` says. A tool with unsaved
+    /// text stays open: it holds no connection, and closing it would lose the text.
     pub(super) fn close_all_for_lock(&mut self) {
         self.closing_pane = None;
         let tabs: Vec<TabId> = self.tabs.iter().map(|tab| tab.id).collect();
@@ -89,9 +90,12 @@ impl App {
             log::info!("Disconnecting every session on lock, as the settings ask.");
         }
         for tab in tabs {
-            // A pane already closed with its split.
-            if self.tab(tab).is_some() {
-                self.close_tab(tab);
+            // Each pane by itself, so that one kept does not keep its split's others open.
+            if self
+                .tab(tab)
+                .is_some_and(|tab| tab.tool_unsaved().is_none())
+            {
+                self.close_pane(tab);
             }
         }
     }
