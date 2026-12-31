@@ -1766,3 +1766,82 @@ fn a_deleted_profile_file_keeps_its_last_good_copy_through_an_import() {
     let copy = ProfileStore::open(copy).expect("the copy still reads");
     assert_eq!(copy.ssh_profiles().len(), 4);
 }
+
+// ---- scrollback -------------------------------------------------------------------------
+
+/// Lines of history tab `index` keeps, as many as it can be scrolled back over.
+fn history_of(app: &mut App, index: usize) -> usize {
+    let terminal = &mut app.tabs[index].terminal;
+    terminal.scroll(1_000_000);
+    terminal.display_offset()
+}
+
+#[test]
+fn a_new_scrollback_size_is_for_the_tabs_opened_after_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut app = App::new(config(dir.path()));
+    let (first, first_attempt, _sink) = connected(&mut app, "a");
+    app.update(Message::Settings(
+        heimdall_app::SettingsMessage::TerminalScrollbackLines(1_000),
+    ));
+    // Out of the range: refused, the value before it stays.
+    for refused in [999, 100_001] {
+        app.update(Message::Settings(
+            heimdall_app::SettingsMessage::TerminalScrollbackLines(refused),
+        ));
+    }
+    assert_eq!(app.settings().terminal_scrollback_lines, 1_000);
+    let (second, second_attempt, _sink) = connected(&mut app, "b");
+    let lines = "line\r\n".repeat(1_500);
+    output(&mut app, first, first_attempt, lines.as_bytes());
+    output(&mut app, second, second_attempt, lines.as_bytes());
+    assert_eq!(history_of(&mut app, 0), 1_500 - GRID.rows + 1, "unchanged");
+    assert_eq!(history_of(&mut app, 1), 1_000);
+}
+
+#[test]
+fn the_default_scrollback_is_the_emulators_own() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let app = App::new(config(dir.path()));
+    assert_eq!(
+        app.terminal_config().scrollback_lines,
+        heimdall_term::DEFAULT_SCROLLBACK_LINES
+    );
+}
+
+// ---- OSC 52 -----------------------------------------------------------------------------
+
+/// The text the programs' output asked to put on the clipboard.
+fn remote_copies(effects: &[Effect]) -> Vec<&str> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::WriteRemoteClipboard(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_program_writes_the_clipboard_only_once_allowed_and_never_reads_it() {
+    const STORE: &[u8] = b"\x1b]52;c;aGVsbG8=\x07";
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut app = App::new(config(dir.path()));
+    let (tab, attempt, sink) = connected(&mut app, "a");
+    assert!(remote_copies(&output(&mut app, tab, attempt, STORE)).is_empty());
+    let allow = |app: &mut App, on| {
+        app.update(Message::Settings(
+            heimdall_app::SettingsMessage::TerminalOsc52Write(on),
+        ));
+    };
+    // The tab already open is reached, on and then off.
+    allow(&mut app, true);
+    assert_eq!(
+        remote_copies(&output(&mut app, tab, attempt, STORE)),
+        ["hello"]
+    );
+    output(&mut app, tab, attempt, b"\x1b]52;c;?\x07");
+    assert!(sink.written().is_empty(), "no read is answered");
+    allow(&mut app, false);
+    assert!(remote_copies(&output(&mut app, tab, attempt, STORE)).is_empty());
+}

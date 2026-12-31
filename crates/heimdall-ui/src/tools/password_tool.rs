@@ -610,8 +610,8 @@ impl PasswordPane {
         self.copied.take()
     }
 
-    /// The clear of the secret the clipboard was just read to hold, which reads it again
-    /// under the hold it clears it in; nothing when there is none.
+    /// The clear of the secret the clipboard was just read to hold, or could not be read,
+    /// which reads it again under the hold it clears it in; nothing when there is none.
     pub fn clear_owed(&mut self) -> Task<Message> {
         self.owed
             .take()
@@ -708,9 +708,11 @@ impl PasswordPane {
             }
             PasswordMessage::ClipboardRead(timer, content) => {
                 if timer == self.timer {
+                    // Nothing read (held by another program, or no text) says nothing of
+                    // what is on it: the clear compares again under its own hold.
                     let ours = content
                         .map(Zeroizing::new)
-                        .is_some_and(|content| Some(&content) == self.copied.as_ref());
+                        .is_none_or(|content| Some(&content) == self.copied.as_ref());
                     let read_back = self.copied.take();
                     self.countdown = Countdown::Cleared;
                     if ours {
@@ -2240,6 +2242,18 @@ mod tests {
             )),
             Outcome::Tick(_)
         ));
+    }
+
+    #[test]
+    fn a_clipboard_that_could_not_be_read_still_gets_the_clear() {
+        let mut pane = pane();
+        pane.update(PasswordMessage::Set(Setting::ClipboardAutoClear(true)));
+        let (_, timer) = copy_armed(&mut pane, PasswordCopy::Main);
+        assert!(matches!(
+            pane.update(PasswordMessage::ClipboardRead(timer, None)),
+            Outcome::ClearClipboard(_)
+        ));
+        assert!(pane.owed.is_some());
     }
 
     #[test]

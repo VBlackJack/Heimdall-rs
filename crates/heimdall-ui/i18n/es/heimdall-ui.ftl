@@ -853,6 +853,8 @@ ui-openssh-diag-include-nomatch = Ningún archivo coincide con el Include: { $va
 ui-openssh-diag-file-line = { $file }, línea { $line }: { $said }
 ui-openssh-diag-wildcard = Alias con comodín ignorado: { $value }
 ui-openssh-diag-unknown = Directiva desconocida ignorada: { $value }
+ui-openssh-diag-remote-command = RemoteCommand omitido, no es una sola línea que se pueda escribir: { $value }
+ui-openssh-diag-remote-token = RemoteCommand importado tal cual, sus marcadores % no se sustituyen: { $value }
 ui-openssh-diag-port = Puerto { $value } no válido; se usará 22 en su lugar
 ui-openssh-diag-duplicate = Alias duplicado dentro del archivo ignorado: { $value }
 ui-openssh-diag-proxycommand = ProxyCommand no es compatible; Heimdall solo admite saltos TCP nativos mediante ProxyJump: { $value }
@@ -1650,6 +1652,12 @@ ui-settings-minimum-contrast-off = Desactivado
 ui-settings-minimum-contrast-low = 3:1 (texto grande)
 ui-settings-minimum-contrast-standard = 4,5:1
 ui-settings-minimum-contrast-high = 7:1 (estricto)
+ui-settings-lines-unit = líneas
+ui-settings-terminal-scrollback = Historial de desplazamiento
+ui-settings-terminal-scrollback-hint = Cada pestaña usa memoria a medida que se llena su historial: en un terminal de 200 columnas, hasta unos 48 MB con 10 000 líneas y 480 MB con 100 000.
+ui-settings-terminal-scrollback-refused = El historial de la terminal debe estar entre { $min } y { $max } líneas.
+ui-settings-terminal-osc52-write = Permitir que los programas del terminal escriban en el portapapeles (OSC 52)
+ui-settings-terminal-osc52-write-hint = Un programa de un terminal, incluso en un servidor, puede entonces reemplazar lo que está a punto de pegar. La lectura del portapapeles sigue bloqueada.
 
 ## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
 ui-settings-terminal-highlights = Resaltar palabras clave de registros en los terminales
@@ -2007,10 +2015,16 @@ ui-tunnels-all-closed = Todos los túneles cerrados.
 ui-tunnel-port-copied = Puerto { $port } copiado al portapapeles.
 ui-tunnel-closed-reason = { $closed } ({ $reason })
 ui-tunnel-auto-reconnect-label = Reconectar automáticamente
-ui-tunnel-auto-reconnect-hint = Si la conexión se cae, el túnel se vuelve a abrir solo: { $first } s antes del primer intento, hasta { $last } s entre los siguientes, { $attempts } intentos como máximo. No se guarda: solo vale para este túnel.
+ui-tunnel-auto-reconnect-hint = { $attempts ->
+    [one] Si la conexión se cae, el túnel se vuelve a abrir solo: { $first } s antes del primer intento, { $attempts } intento como máximo. No se guarda: solo vale para este túnel.
+   *[other] Si la conexión se cae, el túnel se vuelve a abrir solo: { $first } s antes del primer intento, hasta { $last } s entre los siguientes, { $attempts } intentos como máximo. No se guarda: solo vale para este túnel.
+}
 ui-tunnel-reconnected = El túnel del puerto { $port } vuelve a estar abierto.
 ui-tunnel-reconnect-stopped = El túnel del puerto { $port } no se reconectará solo: { $reason }
-ui-tunnel-reconnect-exhausted = No se pudo volver a abrir el túnel del puerto { $port } tras { $attempts } intentos.
+ui-tunnel-reconnect-exhausted = { $attempts ->
+    [one] No se pudo volver a abrir el túnel del puerto { $port } tras { $attempts } intento.
+   *[other] No se pudo volver a abrir el túnel del puerto { $port } tras { $attempts } intentos.
+}
 ui-tunnel-reconnect-host-key = Túnel del puerto { $port }: reconexión automática detenida, la clave de host de la pasarela no es de confianza. Vuelva a abrir el túnel a mano para revisarla.
 ui-tunnel-reconnect-needs-sign-in = Túnel del puerto { $port }: reconexión automática detenida, la pasarela pide un inicio de sesión que no está guardado. Vuelva a abrir el túnel a mano.
 ui-error-local-port-unavailable = El puerto local { $port } ya está en uso o reservado por el sistema.
@@ -6457,6 +6471,7 @@ ui-tool-cmdlib-value-path = { $label } debe ser una ruta de como máximo { $max 
 ui-tool-cmdlib-value-long = { $label } supera los { $max } caracteres.
 ui-tool-cmdlib-value-dangerous = { $label } contiene un carácter que el shell leería como sintaxis.
 ui-tool-cmdlib-value-control = { $label } contiene un salto de línea u otro carácter de control.
+ui-tool-cmdlib-value-option-or-traversal = { $label } no debe empezar por un guion ni contener dos puntos seguidos.
 ui-tool-cmdlib-import = Importar
 ui-tool-cmdlib-export = Exportar
 ui-tool-cmdlib-import-title = Importar comandos
@@ -6848,6 +6863,11 @@ ui-settings-ssh-auto-reconnect-first-delay = Espera antes del primer intento
 ui-settings-ssh-auto-reconnect-second-delay = Espera antes del segundo intento
 ui-settings-ssh-auto-reconnect-subsequent-delay = Espera antes de cada intento posterior
 ui-settings-ssh-auto-reconnect-delay-refused = La espera debe estar entre { $min } y { $max } segundos.
+ui-settings-tunnel-reconnect-attempts = Intentos máx. de reconexión de túnel
+ui-settings-tunnel-reconnect-attempts-refused = Los intentos máx. de reconexión de túnel deben estar entre { $min } y { $max }.
+ui-settings-health-interval = Intervalo del monitor de salud del servidor
+ui-settings-health-interval-hint = Con qué frecuencia un panel de salud abierto pide sus datos al servidor.
+ui-settings-health-interval-refused = El intervalo del monitor de salud del servidor debe estar entre { $min } y { $max } segundos.
 ui-settings-rdp-confirm-disconnect = Confirmar antes de desconectar una sesión RDP
 ui-settings-rdp-confirm-disconnect-hint = Pide confirmación al pulsar el botón Desconectar de una sesión RDP.
 ui-settings-rdp-redirection-indicators = Mostrar siempre todos los indicadores de redirección
@@ -7299,3 +7319,18 @@ ui-files-root-delete = Eliminación: { $path }
 ui-files-root-line = { $time } { $action } ({ $outcome })
 ui-files-root-ok = éxito
 ui-files-root-failed = fallo
+
+ui-import-dropped-strict-crypto = política criptográfica SSH moderna estricta
+ui-import-dropped-legacy-crypto = política criptográfica SSH compatible heredada
+ui-import-dropped-startup-command = comando de inicio
+ui-import-dropped-set-env = { $count ->
+    [one] { $count } variable de entorno (SetEnv)
+   *[other] { $count } variables de entorno (SetEnv)
+}
+
+ui-health-uptime = Tiempo activo
+ui-health-load = Carga prom.
+ui-health-uptime-value = { $days } d { $hours } h { $minutes } min
+ui-health-load-value = { $one } { $five } { $fifteen }
+
+ui-tool-portscan-open-browser = Abrir en el navegador ({ $url })

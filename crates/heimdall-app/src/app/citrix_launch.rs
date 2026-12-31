@@ -142,7 +142,7 @@ impl App {
         let tab_id = TabId::fresh();
         let name = profile.name.clone();
         let mut tab = Tab::new(
-            self.terminal_palette(),
+            self.terminal_config(),
             tab_id,
             TabProfile::Citrix(profile),
             Purpose::Citrix,

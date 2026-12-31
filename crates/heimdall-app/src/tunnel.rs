@@ -49,9 +49,9 @@ pub const SYSTEM_PICKED_PORT: u16 = 0;
 pub const RECONNECT_BASE_DELAY: Duration = Duration::from_secs(2);
 /// The longest wait between two attempts, as the C# `TunnelReconnectPolicy.MaxDelaySeconds`.
 pub const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(32);
-/// Attempts made for one drop before giving up, as the C# `TunnelAutoReconnectMaxAttempts`
-/// default. The C# setting (1 to 20) has no Rust counterpart: Rust tunnels are not saved.
-pub const RECONNECT_MAX_ATTEMPTS: u32 = 5;
+/// Attempts made for one drop before giving up unless the settings say otherwise, as the
+/// C# `TunnelAutoReconnectMaxAttempts` default.
+pub const RECONNECT_MAX_ATTEMPTS: u32 = heimdall_core::settings::TUNNEL_RECONNECT_ATTEMPTS_DEFAULT;
 /// The doubling stops after this many steps, as the C# `Math.Min(attempt - 1, 4)`: the wait
 /// is then already past [`RECONNECT_MAX_DELAY`] and is cut to it.
 const RECONNECT_MAX_DOUBLINGS: u32 = 4;
@@ -368,8 +368,10 @@ pub struct Reconnect {
 /// Why a tunnel stops opening again by itself, as the C# says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReconnectStop {
-    /// Every attempt failed.
+    /// Every attempt failed, there being [`RECONNECT_MAX_ATTEMPTS`] of them.
     Exhausted,
+    /// Every attempt failed, there being that many, as the settings set it.
+    ExhaustedAfter(u32),
     /// The gateway's key is not trusted, and nobody is there to ask.
     HostKey,
     /// A gateway asked a question nothing saved answers.

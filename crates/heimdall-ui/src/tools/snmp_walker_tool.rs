@@ -33,6 +33,7 @@ use heimdall_core::tools::snmp_walker::{
     WalkEnd, WalkError,
 };
 
+use super::LocalizedText;
 use super::file_export::FileExport;
 use super::network_run::{RunSlot, blocking_run};
 use super::{CopySlot, ToolPane};
@@ -98,9 +99,9 @@ pub struct SnmpWalkerPane {
     community: Zeroizing<String>,
     oid: String,
     run: RunSlot,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     /// How the last walk ended, when it says something: stopped, the agent gone silent.
-    notice: Option<String>,
+    notice: Option<LocalizedText>,
     entries: Vec<SnmpEntry>,
     /// The run going is a community test, not a walk.
     testing: bool,
@@ -254,11 +255,14 @@ impl SnmpWalkerPane {
             SnmpWalkerMessage::Stop => {
                 if self.run.running() {
                     self.run.stop();
-                    self.notice = Some(if self.testing {
-                        fl!("ui-tool-snmpwalk-test-stopped")
-                    } else {
-                        fl!("ui-tool-snmpwalk-stopped")
-                    });
+                    let testing = self.testing;
+                    self.notice = Some(LocalizedText::new(move || {
+                        if testing {
+                            fl!("ui-tool-snmpwalk-test-stopped")
+                        } else {
+                            fl!("ui-tool-snmpwalk-stopped")
+                        }
+                    }));
                     self.testing = false;
                 }
                 Step::None
@@ -318,12 +322,16 @@ impl SnmpWalkerPane {
     fn checked_target(&mut self) -> Option<String> {
         let host = self.host.trim().to_owned();
         if host.is_empty() {
-            self.error = Some(fl!("ui-tool-snmpwalk-error-host-required"));
+            self.error = Some(LocalizedText::new(|| {
+                fl!("ui-tool-snmpwalk-error-host-required")
+            }));
             return None;
         }
         let host = checked_host(&host);
         if host.is_none() {
-            self.error = Some(fl!("ui-tool-snmpwalk-error-invalid-host"));
+            self.error = Some(LocalizedText::new(|| {
+                fl!("ui-tool-snmpwalk-error-invalid-host")
+            }));
         }
         host
     }
@@ -359,10 +367,12 @@ impl SnmpWalkerPane {
             typed => typed,
         };
         if community.len() > MAX_COMMUNITY_LEN {
-            self.error = Some(fl!(
-                "ui-tool-snmpwalk-error-community-too-long",
-                max = MAX_COMMUNITY_LEN
-            ));
+            self.error = Some(LocalizedText::new(|| {
+                fl!(
+                    "ui-tool-snmpwalk-error-community-too-long",
+                    max = MAX_COMMUNITY_LEN
+                )
+            }));
             return Step::None;
         }
         let oid = match self.oid.trim() {
@@ -370,7 +380,9 @@ impl SnmpWalkerPane {
             typed => typed.to_owned(),
         };
         if snmp_walker::parse_oid_string(&oid).is_none() {
-            self.error = Some(fl!("ui-tool-snmpwalk-error-invalid-oid"));
+            self.error = Some(LocalizedText::new(|| {
+                fl!("ui-tool-snmpwalk-error-invalid-oid")
+            }));
             return Step::None;
         }
         let community = Zeroizing::new(community.to_owned());
@@ -393,18 +405,28 @@ impl SnmpWalkerPane {
         let error = match end {
             Some(Ok(WalkEnd::Complete | WalkEnd::Stopped)) => return,
             Some(Ok(WalkEnd::TimedOut)) => {
-                self.notice = Some(fl!("ui-tool-snmpwalk-agent-silent"));
+                self.notice = Some(LocalizedText::new(|| fl!("ui-tool-snmpwalk-agent-silent")));
                 return;
             }
-            Some(Err(WalkError::InvalidOid)) => fl!("ui-tool-snmpwalk-error-invalid-oid"),
-            Some(Err(WalkError::CommunityTooLong)) => fl!(
-                "ui-tool-snmpwalk-error-community-too-long",
-                max = MAX_COMMUNITY_LEN
-            ),
-            Some(Err(WalkError::Unresolved)) => fl!("ui-tool-snmpwalk-error-unresolved"),
-            Some(Err(WalkError::Socket)) => fl!("ui-tool-snmpwalk-error-socket"),
-            Some(Err(WalkError::NoResponse)) => fl!("ui-tool-snmpwalk-error-no-response"),
-            None => fl!("ui-tool-snmpwalk-error-failed"),
+            Some(Err(WalkError::InvalidOid)) => {
+                LocalizedText::new(|| fl!("ui-tool-snmpwalk-error-invalid-oid"))
+            }
+            Some(Err(WalkError::CommunityTooLong)) => LocalizedText::new(|| {
+                fl!(
+                    "ui-tool-snmpwalk-error-community-too-long",
+                    max = MAX_COMMUNITY_LEN
+                )
+            }),
+            Some(Err(WalkError::Unresolved)) => {
+                LocalizedText::new(|| fl!("ui-tool-snmpwalk-error-unresolved"))
+            }
+            Some(Err(WalkError::Socket)) => {
+                LocalizedText::new(|| fl!("ui-tool-snmpwalk-error-socket"))
+            }
+            Some(Err(WalkError::NoResponse)) => {
+                LocalizedText::new(|| fl!("ui-tool-snmpwalk-error-no-response"))
+            }
+            None => LocalizedText::new(|| fl!("ui-tool-snmpwalk-error-failed")),
         };
         self.error = Some(error);
     }
@@ -503,7 +525,7 @@ impl SnmpWalkerPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -514,7 +536,7 @@ impl SnmpWalkerPane {
         if let Some(notice) = &self.notice {
             body = body.push(
                 container(
-                    text(notice.as_str())
+                    text(notice.text())
                         .size(font_size::BODY)
                         .style(text::secondary),
                 )
@@ -827,5 +849,23 @@ mod tests {
         ));
         assert!(pane.error.is_none() && pane.notice.is_some());
         assert_eq!(pane.entries.len(), 1, "what the agent said is kept");
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = SnmpWalkerPane::default();
+        pane.apply(SnmpWalkerMessage::Start);
+        assert!(deferred(pane.error.as_ref()), "no host");
+        let walk = started(&mut pane);
+        pane.apply(SnmpWalkerMessage::Ended(
+            walk.run,
+            Some(Err(WalkError::NoResponse)),
+        ));
+        assert!(deferred(pane.error.as_ref()), "a failed walk");
+        started(&mut pane);
+        pane.apply(SnmpWalkerMessage::Stop);
+        assert!(deferred(pane.notice.as_ref()), "stopped");
     }
 }

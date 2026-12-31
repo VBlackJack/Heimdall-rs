@@ -400,7 +400,7 @@ impl App {
         } else {
             let id = TabId::fresh();
             let mut tab = Tab::new(
-                self.terminal_palette(),
+                self.terminal_config(),
                 id,
                 TabProfile::Tool(tool),
                 Purpose::Tool,

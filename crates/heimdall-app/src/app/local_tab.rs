@@ -131,7 +131,7 @@ impl App {
             cancel: cancel.clone(),
         };
         self.tabs.push(Tab::new(
-            self.terminal_palette(),
+            self.terminal_config(),
             tab_id,
             TabProfile::Local(shell),
             Purpose::Shell,
@@ -256,7 +256,7 @@ impl App {
             .map(|program| visible_text(&program));
         let tab_id = TabId::fresh();
         let mut tab = Tab::new(
-            self.terminal_palette(),
+            self.terminal_config(),
             tab_id,
             TabProfile::Local(shell),
             Purpose::Shell,

@@ -19,9 +19,39 @@ meant for users is published separately.
   operations and lists the latest ones (open, save, permissions, delete) and the folder
   listings. Kept in memory only. A change of permissions made as root is now marked
   privileged in the session log.
+- **Scrollback buffer** setting (Terminal settings): 1,000 to 100,000 lines of history per
+  terminal, 10,000 by default as before. It applies to the tabs opened after the change, is
+  carried over from the C# `TerminalScrollbackLines`, and is written to the settings file
+  only when it differs from the default.
+- **Let terminal programs write to the clipboard (OSC 52)** setting (Terminal settings),
+  off by default: a program such as tmux or vim, on a server included, can copy text to this
+  computer's clipboard, up to 128 KiB. Reading the clipboard is never answered, nothing is
+  written while the workspace is locked, and switching it off reaches the open terminals.
+  Carried over from the C# `TerminalAllowOsc52Clipboard`.
+- **Tunnel auto-reconnect max attempts** setting (SSH auto-reconnect settings): 1 to 20
+  attempts for a dropped tunnel, 5 by default as before. It is read when a tunnel drops, is
+  carried over from the C# `TunnelAutoReconnectMaxAttempts`, and is written to the settings
+  file only when it differs from the default.
+- **Server health poll interval** setting (SSH session settings): 5 to 300 seconds, 15 by
+  default as before. It applies at once, is carried over from the C#
+  `SshHealthMonitorIntervalSeconds`, and is written to the settings file only when it differs
+  from the default.
+- The server health panel shows the uptime and the load averages of a Linux server.
+- Port scanner: an open port 80, 443, 8080, 8443, 8006, 5000, 3000 or 9090 has an **Open in
+  Browser** button, over HTTPS for 443 and 8443. A scan through a gateway has none.
 
 ### Fixed
 
+- Command Library: a parameter can refuse a value that starts with a dash or holds two dots in
+  a row (`refuseOptionOrTraversal`), as in the C#. The four SSH key parameters of the shipped
+  catalogue, resynchronised with v2026.122302, now ask for it: for them `..` is newly refused,
+  while a leading dash was already refused and now gets a clearer message.
+- Most tools: an error, notice or status left on screen follows a language change instead of
+  staying in the previous language, as does the progress line of a running DNS security,
+  TLS or SecNumCloud audit. The same now holds for the gateway failure of Banner and TCP ping,
+  the save and load failures of notes and SSH key, and a file dialog that cannot be shown in
+  Base64, Diagram and the command library. WHOIS, a failed export and the "file loaded" line of
+  Base64 still keep the previous language until the next run.
 - Files tabs: Ctrl+V no longer pastes the server entries cut or copied earlier when files were
   copied in Explorer since: those are uploaded instead, and the cut or copied entries stay held.
   Windows only; the "Paste" button and menu entry still paste the entries.
@@ -34,6 +64,13 @@ meant for users is published separately.
   instead of **Acceptable**, as is an RSA or ECDSA key whose size cannot be read.
 - New tunnel: a remote host written with a port, such as `db:5432`, is refused instead of
   getting the remote port added after it. An IPv6 address in brackets is taken without them.
+- Import of the C# data and of OpenSSH: a session's startup command (`RemoteCommand`) is
+  imported as its first post-connect step, typed only after the usual approval. It was left out.
+- Import of the C# data: the summary says when a session had a strict or legacy SSH crypto
+  policy or `SetEnv` variables, or a startup command no step can carry, and when a gateway had
+  such a policy. These were left out without a word. The variables are never kept.
+- Credential provider: the KeePassXC and KPScript commands run when these programs are not on the
+  `PATH`: a bare `keepassxc-cli` or `KPScript` is taken from their usual Program Files folder.
 - FTP: deleting a folder no longer stops halfway over entries the listing did not show. Without
   `MLSD`, hidden files are found with `LIST -a`; with it, a folder that only holds links the
   listing left out is emptied of them. Links written as `symlink` or `OS.unix=slink` are read as

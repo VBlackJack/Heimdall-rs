@@ -800,6 +800,21 @@ pub struct Settings {
     /// The highlight rules, in priority order, as the C# `TerminalHighlightRules`: the
     /// built-in ones unless edited. An empty list is the user's choice of none.
     pub terminal_highlight_rules: Vec<TerminalHighlightRule>,
+    /// Lines of history the terminals of a new tab keep, as the C#
+    /// `TerminalScrollbackLines`: within [`TERMINAL_SCROLLBACK_LINES_MIN`] and
+    /// [`TERMINAL_SCROLLBACK_LINES_MAX`].
+    pub terminal_scrollback_lines: u32,
+    /// A terminal's program, on a server included, may write to this computer's clipboard
+    /// (OSC 52), as the C# `TerminalAllowOsc52Clipboard`: off unless chosen. It never reads.
+    pub terminal_osc52_write: bool,
+    /// Attempts made to open a dropped tunnel again, as the C#
+    /// `TunnelAutoReconnectMaxAttempts`: within [`TUNNEL_RECONNECT_ATTEMPTS_MIN`] and
+    /// [`TUNNEL_RECONNECT_ATTEMPTS_MAX`].
+    pub tunnel_reconnect_attempts: u32,
+    /// Seconds between two questions of a server health panel shown, as the C#
+    /// `SshHealthMonitorIntervalSeconds`: within [`SSH_HEALTH_INTERVAL_MIN`] and
+    /// [`SSH_HEALTH_INTERVAL_MAX`].
+    pub ssh_health_interval: u32,
     /// The tunnels panel starts collapsed, as the C# `CollapseTunnelsPanelByDefault`: on.
     pub collapse_tunnels_panel: bool,
     /// The computer kept from sleeping while a session is open, as the C#
@@ -1314,6 +1329,53 @@ pub const SSH_AUTO_RECONNECT_SECOND_DELAY_DEFAULT: u32 = 5;
 /// `DefaultSshAutoReconnectSubsequentDelaySeconds`.
 pub const SSH_AUTO_RECONNECT_SUBSEQUENT_DELAY_DEFAULT: u32 = 15;
 
+/// Lines of history a terminal keeps by default, as the C# `TerminalScrollbackLines`.
+pub const TERMINAL_SCROLLBACK_LINES_DEFAULT: u32 = 10_000;
+
+/// Fewest lines of history accepted, as the C# setting's range.
+pub const TERMINAL_SCROLLBACK_LINES_MIN: u32 = 1_000;
+
+/// Most lines of history accepted, as the C# setting's range.
+pub const TERMINAL_SCROLLBACK_LINES_MAX: u32 = 100_000;
+
+/// Whether `lines` is a terminal history size the settings accept.
+#[must_use]
+pub fn terminal_scrollback_lines_accepted(lines: u32) -> bool {
+    (TERMINAL_SCROLLBACK_LINES_MIN..=TERMINAL_SCROLLBACK_LINES_MAX).contains(&lines)
+}
+
+/// Attempts made for one dropped tunnel by default, as the C#
+/// `TunnelAutoReconnectMaxAttempts`.
+pub const TUNNEL_RECONNECT_ATTEMPTS_DEFAULT: u32 = 5;
+
+/// Fewest attempts of a tunnel reconnection accepted, as the C# setting's range.
+pub const TUNNEL_RECONNECT_ATTEMPTS_MIN: u32 = 1;
+
+/// Most attempts of a tunnel reconnection accepted, as the C# setting's range.
+pub const TUNNEL_RECONNECT_ATTEMPTS_MAX: u32 = 20;
+
+/// Whether `attempts` is a number of tunnel reconnect attempts the settings accept.
+#[must_use]
+pub fn tunnel_reconnect_attempts_accepted(attempts: u32) -> bool {
+    (TUNNEL_RECONNECT_ATTEMPTS_MIN..=TUNNEL_RECONNECT_ATTEMPTS_MAX).contains(&attempts)
+}
+
+/// Seconds between two server health questions by default, as the C#
+/// `SshHealthMonitorIntervalSeconds`.
+pub const SSH_HEALTH_INTERVAL_DEFAULT: u32 = 15;
+
+/// Shortest server health interval accepted, in seconds, as the C# setting's range.
+pub const SSH_HEALTH_INTERVAL_MIN: u32 = 5;
+
+/// Longest server health interval accepted, in seconds, as the C# setting's range.
+pub const SSH_HEALTH_INTERVAL_MAX: u32 = 300;
+
+/// Whether `seconds` is a server health interval the settings accept.
+#[must_use]
+pub fn ssh_health_interval_accepted(seconds: u32) -> bool {
+    (SSH_HEALTH_INTERVAL_MIN..=SSH_HEALTH_INTERVAL_MAX).contains(&seconds)
+}
+
 /// Fewest seconds a reconnect delay accepted, as the C# `SettingRange(1, 600)`.
 pub const RECONNECT_DELAY_SECONDS_MIN: u32 = 1;
 
@@ -1617,6 +1679,10 @@ impl Default for Settings {
             terminal_minimum_contrast: TerminalMinimumContrast::default(),
             terminal_highlights: false,
             terminal_highlight_rules: default_highlight_rules(),
+            terminal_scrollback_lines: TERMINAL_SCROLLBACK_LINES_DEFAULT,
+            terminal_osc52_write: false,
+            tunnel_reconnect_attempts: TUNNEL_RECONNECT_ATTEMPTS_DEFAULT,
+            ssh_health_interval: SSH_HEALTH_INTERVAL_DEFAULT,
             collapse_tunnels_panel: true,
             prevent_sleep: true,
             max_sessions: MAX_SESSIONS_DEFAULT,
@@ -2165,6 +2231,12 @@ struct SshSection {
     /// Absent is the C# default, off.
     #[serde(default)]
     sync_known_hosts_at_startup: Option<bool>,
+    /// Absent is the C# default; the saved file leaves it out at that default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tunnel_reconnect_attempts: Option<u32>,
+    /// Absent is the C# default; the saved file leaves it out at that default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    health_interval: Option<u32>,
 }
 
 impl SshSection {
@@ -2185,6 +2257,8 @@ impl SshSection {
             x11_server_path: settings.x11_server_path.clone(),
             x11_auto_start: Some(settings.x11_auto_start),
             sync_known_hosts_at_startup: Some(settings.sync_known_hosts_at_startup),
+            tunnel_reconnect_attempts: Some(settings.tunnel_reconnect_attempts),
+            health_interval: Some(settings.ssh_health_interval),
         }
     }
 }
@@ -2373,6 +2447,12 @@ struct TerminalSection {
     /// Absent, from a file written before it, is off.
     #[serde(default)]
     highlights: Option<bool>,
+    /// Absent is the C# default; the saved file leaves it out at that default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrollback_lines: Option<u32>,
+    /// Absent is off; the saved file leaves it out when off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    osc52_write: Option<bool>,
     /// Absent, from a file written before it, is the built-in rules; present and empty, none.
     /// Last: a list of tables is written after the plain values.
     #[serde(default)]
@@ -2394,6 +2474,8 @@ impl TerminalSection {
             ctrl_k: Some(settings.ctrl_k_terminal.name().to_owned()),
             minimum_contrast: Some(settings.terminal_minimum_contrast.name().to_owned()),
             highlights: Some(settings.terminal_highlights),
+            scrollback_lines: Some(settings.terminal_scrollback_lines),
+            osc52_write: Some(settings.terminal_osc52_write),
             highlight_rules: Some(settings.terminal_highlight_rules.clone()),
         }
     }
@@ -2758,6 +2840,22 @@ impl Settings {
                 .map(TerminalMinimumContrast::named)
                 .unwrap_or_default(),
             terminal_highlights: file.terminal.highlights.unwrap_or_default(),
+            terminal_scrollback_lines: within(
+                file.terminal.scrollback_lines,
+                terminal_scrollback_lines_accepted,
+                TERMINAL_SCROLLBACK_LINES_DEFAULT,
+            ),
+            terminal_osc52_write: file.terminal.osc52_write.unwrap_or_default(),
+            tunnel_reconnect_attempts: within(
+                file.ssh.tunnel_reconnect_attempts,
+                tunnel_reconnect_attempts_accepted,
+                TUNNEL_RECONNECT_ATTEMPTS_DEFAULT,
+            ),
+            ssh_health_interval: within(
+                file.ssh.health_interval,
+                ssh_health_interval_accepted,
+                SSH_HEALTH_INTERVAL_DEFAULT,
+            ),
             // Bounded as it is read: a file edited by hand cannot make every frame match
             // more rules than the page lets anyone add.
             terminal_highlight_rules: file.terminal.highlight_rules.map_or_else(
@@ -2948,8 +3046,28 @@ impl Settings {
     ///
     /// Returns [`StoreError`] when serialisation or any file operation fails.
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
-        let text = toml::to_string_pretty(&self.file())?;
+        let text = toml::to_string_pretty(&self.saved_file())?;
         crate::last_good_copy::write_keeping_copy(path, &text, Uncopied::SaveAnyway)
+    }
+
+    /// [`Settings::file`] as it is saved: a setting added after the first format is left
+    /// out at its default, so a file at the defaults is written as before the setting
+    /// existed. An export still carries it, for its import to put the default back.
+    fn saved_file(&self) -> SettingsFile {
+        let mut file = self.file();
+        if self.terminal_scrollback_lines == TERMINAL_SCROLLBACK_LINES_DEFAULT {
+            file.terminal.scrollback_lines = None;
+        }
+        if !self.terminal_osc52_write {
+            file.terminal.osc52_write = None;
+        }
+        if self.tunnel_reconnect_attempts == TUNNEL_RECONNECT_ATTEMPTS_DEFAULT {
+            file.ssh.tunnel_reconnect_attempts = None;
+        }
+        if self.ssh_health_interval == SSH_HEALTH_INTERVAL_DEFAULT {
+            file.ssh.health_interval = None;
+        }
+        file
     }
 
     /// The settings as their file holds them.

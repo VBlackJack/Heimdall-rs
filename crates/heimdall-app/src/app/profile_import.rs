@@ -734,6 +734,12 @@ impl App {
                     Some(dropped)
                 })
                 .collect(),
+            // As the gateways themselves: said only when they are imported.
+            gateway_dropped: if written_any {
+                report.gateway_dropped
+            } else {
+                Vec::new()
+            },
             host_keys: Vec::new(),
             skipped: report.skipped,
             favorites,

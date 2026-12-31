@@ -29,6 +29,7 @@ use heimdall_core::tools::tcp_traceroute::{
     self, DEFAULT_MAX_HOPS, HopStatus, TraceHopResult, TraceInputError,
 };
 
+use super::LocalizedText;
 use super::file_export::FileExport;
 use super::network_run::{RunSlot, blocking_run};
 use super::{CopySlot, ToolPane};
@@ -66,9 +67,9 @@ pub struct TcpTraceroutePane {
     host: String,
     max_hops: String,
     run: RunSlot,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     /// How the last run ended, when it says something: stopped, past its deadline.
-    notice: Option<String>,
+    notice: Option<LocalizedText>,
     hops: Vec<TraceHopResult>,
 }
 
@@ -145,11 +146,15 @@ impl TcpTraceroutePane {
                 let inputs = match tcp_traceroute::validate_inputs(&self.host, &self.max_hops) {
                     Ok(inputs) => inputs,
                     Err(TraceInputError::HostRequired) => {
-                        self.error = Some(fl!("ui-tool-tcptrace-error-host-required"));
+                        self.error = Some(LocalizedText::new(|| {
+                            fl!("ui-tool-tcptrace-error-host-required")
+                        }));
                         return Step::None;
                     }
                     Err(TraceInputError::InvalidHost) => {
-                        self.error = Some(fl!("ui-tool-tcptrace-error-invalid-host"));
+                        self.error = Some(LocalizedText::new(|| {
+                            fl!("ui-tool-tcptrace-error-invalid-host")
+                        }));
                         return Step::None;
                     }
                 };
@@ -164,7 +169,7 @@ impl TcpTraceroutePane {
             TcpTracerouteMessage::Stop => {
                 if self.run.running() {
                     self.run.stop();
-                    self.notice = Some(fl!("ui-tool-tcptrace-stopped"));
+                    self.notice = Some(LocalizedText::new(|| fl!("ui-tool-tcptrace-stopped")));
                 }
                 Step::None
             }
@@ -180,18 +185,22 @@ impl TcpTraceroutePane {
                 }
                 match end {
                     Some(Ok(RunEnd::Exited)) if self.hops.is_empty() => {
-                        self.notice = Some(fl!("ui-tool-tcptrace-no-hops"));
+                        self.notice = Some(LocalizedText::new(|| fl!("ui-tool-tcptrace-no-hops")));
                     }
                     Some(Ok(RunEnd::Exited | RunEnd::Stopped)) => {}
                     Some(Err(ProgramError::TimedOut)) => {
-                        self.notice = Some(fl!("ui-tool-tcptrace-timed-out"));
+                        self.notice =
+                            Some(LocalizedText::new(|| fl!("ui-tool-tcptrace-timed-out")));
                     }
                     Some(Err(ProgramError::NotAvailable | ProgramError::NotStarted(_))) => {
-                        self.error = Some(fl!("ui-tool-tcptrace-error-not-found"));
+                        self.error = Some(LocalizedText::new(|| {
+                            fl!("ui-tool-tcptrace-error-not-found")
+                        }));
                     }
                     // A traceroute is read whatever its exit code: it never fails otherwise.
                     Some(Err(ProgramError::Failed { .. } | ProgramError::Unreadable(_))) | None => {
-                        self.error = Some(fl!("ui-tool-tcptrace-error-failed"));
+                        self.error =
+                            Some(LocalizedText::new(|| fl!("ui-tool-tcptrace-error-failed")));
                     }
                 }
                 Step::None
@@ -287,7 +296,7 @@ impl TcpTraceroutePane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -298,7 +307,7 @@ impl TcpTraceroutePane {
         if let Some(notice) = &self.notice {
             body = body.push(
                 container(
-                    text(notice.as_str())
+                    text(notice.text())
                         .size(font_size::BODY)
                         .style(text::secondary),
                 )
@@ -504,5 +513,17 @@ mod tests {
             Some(Err(ProgramError::TimedOut)),
         ));
         assert!(pane.notice.is_some());
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = TcpTraceroutePane::default();
+        pane.apply(TcpTracerouteMessage::Start);
+        assert!(deferred(pane.error.as_ref()), "no host");
+        started(&mut pane);
+        pane.apply(TcpTracerouteMessage::Stop);
+        assert!(deferred(pane.notice.as_ref()), "stopped");
     }
 }

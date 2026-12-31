@@ -21,6 +21,7 @@
 //! them.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -42,6 +43,10 @@ use crate::working_directory::WorkingDirectoryScanner;
 
 /// Lines of history kept above the screen.
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+
+/// Most text the server may put on the clipboard at once, in bytes once decoded, as the C#
+/// terminal's OSC 52 limit.
+const MAX_CLIPBOARD_BYTES: usize = 128 * 1024;
 
 /// Smallest grid alacritty accepts: its last column is `columns - 1`.
 pub const MIN_COLUMNS: usize = 2;
@@ -148,6 +153,17 @@ mod tests {
     }
 }
 
+/// The emulator's own settings for a history of `scrollback_lines` and the OSC 52 `policy`.
+fn emulator_config(scrollback_lines: usize, policy: ClipboardPolicy) -> Config {
+    Config {
+        scrolling_history: scrollback_lines,
+        kitty_keyboard: false,
+        osc52: policy.osc52(),
+        default_cursor_style: DEFAULT_CURSOR,
+        ..Config::default()
+    }
+}
+
 /// Settings of a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalConfig {
@@ -179,7 +195,7 @@ pub enum TitleChange {
 }
 
 /// What processing output produced besides the screen.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct FeedOutput {
     /// Bytes to write back to the server: answers to its queries, in query order.
     pub replies: Vec<u8>,
@@ -196,6 +212,20 @@ pub struct FeedOutput {
     /// `working_directory` says: untrusted. Read as the output arrives, so only [`Terminal::feed`]
     /// gives one, a synchronized update or not.
     pub working_directory: Option<String>,
+}
+
+/// The clipboard's text is never printed.
+impl fmt::Debug for FeedOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FeedOutput")
+            .field("replies", &self.replies)
+            .field("title", &self.title)
+            .field("bell", &self.bell)
+            .field("clipboard", &self.clipboard.as_ref().map(|_| ".."))
+            .field("redraw", &self.redraw)
+            .field("working_directory", &self.working_directory)
+            .finish()
+    }
 }
 
 /// How a cell's text is underlined.
@@ -481,6 +511,10 @@ pub struct Terminal {
     term: Term<Listener>,
     parser: Processor<StdSyncHandler>,
     events: Listener,
+    /// Lines of history and OSC 52 policy the emulator is set to: both are given again
+    /// whenever either changes.
+    scrollback_lines: usize,
+    clipboard: ClipboardPolicy,
     palette: Palette,
     /// Contrast adjustments already worked out; behind a lock as drawing only borrows.
     contrast: Mutex<ContrastMemo>,
@@ -503,17 +537,13 @@ impl Terminal {
     #[must_use]
     pub fn new(size: GridSize, config: TerminalConfig) -> Self {
         let events = Listener::default();
-        let term_config = Config {
-            scrolling_history: config.scrollback_lines,
-            kitty_keyboard: false,
-            osc52: config.clipboard.osc52(),
-            default_cursor_style: DEFAULT_CURSOR,
-            ..Config::default()
-        };
+        let term_config = emulator_config(config.scrollback_lines, config.clipboard);
         Self {
             term: Term::new(term_config, &size.clamped(), events.clone()),
             parser: Processor::new(),
             events,
+            scrollback_lines: config.scrollback_lines,
+            clipboard: config.clipboard,
             palette: config.palette,
             contrast: Mutex::new(ContrastMemo::default()),
             cell_pixels: None,
@@ -570,6 +600,20 @@ impl Terminal {
     /// Draws with `palette` from now on; the colours the server set itself stay its own.
     pub fn set_palette(&mut self, palette: Palette) {
         self.palette = palette;
+    }
+
+    /// Changes whether the server may write to the clipboard, the history kept as it is.
+    pub fn set_clipboard_policy(&mut self, policy: ClipboardPolicy) {
+        if policy == self.clipboard {
+            return;
+        }
+        self.clipboard = policy;
+        self.term
+            .set_options(emulator_config(self.scrollback_lines, policy));
+        // The emulator says its title again as its options change: no program asked.
+        if let Ok(mut queue) = self.events.0.lock() {
+            queue.retain(|event| !matches!(event, Event::Title(_) | Event::ResetTitle));
+        }
     }
 
     /// Modes the input encoders need.
@@ -1168,12 +1212,19 @@ impl Terminal {
                         output.replies.extend_from_slice(format(size).as_bytes());
                     }
                 }
-                Event::ClipboardStore(_, text) => output.clipboard = Some(text),
+                // Empty would clear the clipboard. A store refused leaves an earlier one of
+                // the same output.
+                Event::ClipboardStore(_, text)
+                    if !text.is_empty() && text.len() <= MAX_CLIPBOARD_BYTES =>
+                {
+                    output.clipboard = Some(text);
+                }
                 Event::Title(title) => output.title = Some(TitleChange::Set(title)),
                 Event::ResetTitle => output.title = Some(TitleChange::Reset),
                 Event::Bell => output.bell = true,
                 // Load is refused by the Osc52 configuration; never answered here either.
                 Event::ClipboardLoad(..)
+                | Event::ClipboardStore(..)
                 | Event::MouseCursorDirty
                 | Event::CursorBlinkingChange
                 | Event::Wakeup

@@ -78,6 +78,26 @@ fn changed_by_another(
     matches!((then, now), (Some(then), Some(now)) if then != now && ours != Some(now))
 }
 
+/// A terminal program's text to be written.
+#[cfg(any(windows, test))]
+pub(crate) struct Remote {
+    /// When it was asked for, among the copies and the clipboard's changes.
+    asked: Asked,
+    /// Its number among the terminals' writes: a later one replaces it.
+    number: u64,
+    /// The text.
+    text: String,
+}
+
+/// The terminals' writes not yet done.
+#[cfg(any(windows, test))]
+struct Waiting {
+    /// The newest text not yet taken up.
+    next: Option<Remote>,
+    /// Whether a task is taking them up.
+    busy: bool,
+}
+
 /// The order of the copies asked for, and the lock the writes are made under.
 #[cfg(any(windows, test))]
 pub(crate) struct Board {
@@ -86,6 +106,10 @@ pub(crate) struct Board {
     /// Held while a write is under way: the clipboard's sequence number as our last one
     /// left it.
     ours: Mutex<Option<NonZeroU32>>,
+    /// The number of the latest write a terminal program asked for.
+    remote_latest: AtomicU64,
+    /// At most one terminal program's text waits, taken up by one task.
+    waiting: Mutex<Waiting>,
 }
 
 #[cfg(any(windows, test))]
@@ -94,6 +118,11 @@ impl Board {
         Self {
             latest: AtomicU64::new(0),
             ours: Mutex::new(None),
+            remote_latest: AtomicU64::new(0),
+            waiting: Mutex::new(Waiting {
+                next: None,
+                busy: false,
+            }),
         }
     }
 
@@ -101,6 +130,46 @@ impl Board {
     /// the clipboard is not written any more.
     pub(crate) fn ticket(&self) -> u64 {
         self.latest.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// A write that is no copy of the user's, a terminal program's: it takes no number, so a
+    /// text still waiting stays waiting, and a later copy replaces it. `sequence` is the
+    /// clipboard's sequence number now.
+    pub(crate) fn unnumbered(&self, sequence: Option<NonZeroU32>) -> Asked {
+        Asked {
+            number: self.latest.load(Ordering::SeqCst),
+            sequence,
+        }
+    }
+
+    /// Leaves a terminal program's `text` to be written, in the place of one still waiting.
+    /// Whether a task is to be started to take it up, none doing so.
+    pub(crate) fn queue_remote(&self, text: String, sequence: Option<NonZeroU32>) -> bool {
+        let mut waiting = self.waiting();
+        let number = self.remote_latest.fetch_add(1, Ordering::SeqCst) + 1;
+        waiting.next = Some(Remote {
+            asked: self.unnumbered(sequence),
+            number,
+            text,
+        });
+        !std::mem::replace(&mut waiting.busy, true)
+    }
+
+    /// The text waiting, for the task taking them up; `None` ends that task.
+    pub(crate) fn next_remote(&self) -> Option<Remote> {
+        let mut waiting = self.waiting();
+        let next = waiting.next.take();
+        waiting.busy = next.is_some();
+        next
+    }
+
+    /// The task taking them up ended on an error: the next write starts another.
+    pub(crate) fn abandon_remote(&self) {
+        self.waiting().busy = false;
+    }
+
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<NonZeroU32>> {
@@ -125,8 +194,9 @@ impl Board {
 
     /// Empties the clipboard of a secret, under one hold from the read to the clear: `open`
     /// takes the clipboard, `None` when it cannot be had, `holds` reads whether the secret
-    /// is still on it, and `empty` clears it. Left as it is when something else changed it
-    /// since just before the read. It is no copy: a text still waiting stays waiting.
+    /// is still on it, and `empty` clears it. The hold keeps every other program out, so the
+    /// comparison is enough: the same secret written again by one is still cleared. It is no
+    /// copy: a text still waiting stays waiting.
     pub(crate) fn clear<H, E>(
         &self,
         sequence: impl Fn() -> Option<NonZeroU32>,
@@ -135,12 +205,11 @@ impl Board {
         empty: impl FnOnce(H) -> Result<(), E>,
     ) -> Result<(), E> {
         let mut ours = self.lock();
-        let before = sequence();
         // Declared after the lock: given back before it.
         let Some(held) = open() else {
             return Ok(());
         };
-        if !holds(&held) || changed_by_another(before, sequence(), None) {
+        if !holds(&held) {
             return Ok(());
         }
         let emptied = empty(held);
@@ -158,6 +227,40 @@ impl Board {
         asked: Asked,
         attempts: usize,
         sequence: impl Fn() -> Option<NonZeroU32>,
+        open: impl FnMut() -> Option<H>,
+        set: impl FnOnce(H) -> Result<(), E>,
+        pause: impl FnMut(),
+    ) -> Option<bool> {
+        let superseded = || self.latest.load(Ordering::SeqCst) != asked.number;
+        let tries = (asked.sequence, attempts);
+        self.write_unless(superseded, tries, sequence, open, set, pause)
+    }
+
+    /// [`Self::write_text`], given up for a later terminal program's write too.
+    fn write_remote_text<H, E>(
+        &self,
+        remote: &Remote,
+        attempts: usize,
+        sequence: impl Fn() -> Option<NonZeroU32>,
+        open: impl FnMut() -> Option<H>,
+        set: impl FnOnce(H) -> Result<(), E>,
+        pause: impl FnMut(),
+    ) -> Option<bool> {
+        let superseded = || {
+            self.latest.load(Ordering::SeqCst) != remote.asked.number
+                || self.remote_latest.load(Ordering::SeqCst) != remote.number
+        };
+        let tries = (remote.asked.sequence, attempts);
+        self.write_unless(superseded, tries, sequence, open, set, pause)
+    }
+
+    /// The attempts of a write, given up once `superseded`. `then` is the clipboard's
+    /// sequence number as the write was asked for, `attempts` how many times it asks.
+    fn write_unless<H, E>(
+        &self,
+        superseded: impl Fn() -> bool,
+        (then, attempts): (Option<NonZeroU32>, usize),
+        sequence: impl Fn() -> Option<NonZeroU32>,
         mut open: impl FnMut() -> Option<H>,
         set: impl FnOnce(H) -> Result<(), E>,
         mut pause: impl FnMut(),
@@ -169,11 +272,11 @@ impl Board {
             let mut ours = self.lock();
             // Held from here: nothing changes the clipboard between the look and the write.
             let held = open();
-            if self.latest.load(Ordering::SeqCst) != asked.number {
+            if superseded() {
                 return None;
             }
             // A change our own last write made is not another's: it was asked for first.
-            if changed_by_another(asked.sequence, sequence(), *ours) {
+            if changed_by_another(then, sequence(), *ours) {
                 return Some(false);
             }
             if let Some(held) = held {
@@ -187,38 +290,86 @@ impl Board {
     }
 }
 
+/// Writes the text `asked` for on the system's clipboard, asked again while another program
+/// holds it. The text is never logged.
+#[cfg(windows)]
+fn write_asked(asked: Asked, text: &str) -> Option<bool> {
+    use clipboard_win::{Clipboard, raw};
+
+    BOARD.write_text(
+        asked,
+        CLIPBOARD_ATTEMPTS,
+        raw::seq_num,
+        || Clipboard::new().ok(),
+        |_held| {
+            raw::set_string(text)
+                .inspect_err(|error| log::warn!("the text was not copied: {error}"))
+        },
+        || std::thread::sleep(CLIPBOARD_RETRY),
+    )
+}
+
+/// Writes the terminals' texts waiting, one after the other, the newest each time.
+#[cfg(windows)]
+fn write_waiting() {
+    use clipboard_win::{Clipboard, raw};
+
+    while let Some(remote) = BOARD.next_remote() {
+        let written = BOARD.write_remote_text(
+            &remote,
+            CLIPBOARD_ATTEMPTS,
+            raw::seq_num,
+            || Clipboard::new().ok(),
+            |_held| raw::set_string(&remote.text),
+            || std::thread::sleep(CLIPBOARD_RETRY),
+        );
+        if written == Some(false) {
+            log::warn!("a terminal's text was not copied");
+        }
+    }
+}
+
+/// `text` a terminal's program asked to put on the clipboard (OSC 52). Nothing is said of it
+/// on screen; on Windows a write that failed is logged.
+pub fn write_remote(text: String) -> Task<Message> {
+    #[cfg(windows)]
+    {
+        // A task under way takes it up: a program writing on and on queues nothing more.
+        if !BOARD.queue_remote(text, clipboard_win::raw::seq_num()) {
+            return Task::none();
+        }
+        Task::future(async {
+            if let Err(error) = tokio::task::spawn_blocking(write_waiting).await {
+                BOARD.abandon_remote();
+                log::warn!("a terminal's text was not copied: {error}");
+            }
+        })
+        .discard()
+    }
+    #[cfg(not(windows))]
+    {
+        iced::clipboard::write(text)
+    }
+}
+
 /// `text` written to the clipboard. On Windows `done` is told whether it was written, unless
 /// a later copy of ours replaced it; elsewhere nothing is told. The text is never
 /// logged.
 pub fn write(text: String, done: impl Fn(bool) -> Message + Send + 'static) -> Task<Message> {
     #[cfg(windows)]
     {
-        use clipboard_win::{Clipboard, raw};
-
         // Both taken now, in the order asked; written only once the task runs.
         let asked = Asked {
             number: BOARD.ticket(),
-            sequence: raw::seq_num(),
+            sequence: clipboard_win::raw::seq_num(),
         };
         Task::future(async move {
-            tokio::task::spawn_blocking(move || {
-                BOARD.write_text(
-                    asked,
-                    CLIPBOARD_ATTEMPTS,
-                    raw::seq_num,
-                    || Clipboard::new().ok(),
-                    |_held| {
-                        raw::set_string(&text)
-                            .inspect_err(|error| log::warn!("the text was not copied: {error}"))
-                    },
-                    || std::thread::sleep(CLIPBOARD_RETRY),
-                )
-            })
-            .await
-            .unwrap_or_else(|error| {
-                log::warn!("the text was not copied: {error}");
-                Some(false)
-            })
+            tokio::task::spawn_blocking(move || write_asked(asked, &text))
+                .await
+                .unwrap_or_else(|error| {
+                    log::warn!("the text was not copied: {error}");
+                    Some(false)
+                })
         })
         .then(move |written| written.map_or_else(Task::none, |written| Task::done(done(written))))
     }
@@ -275,6 +426,59 @@ mod tests {
         assert_eq!(write(2, Ok(())), Some(true));
         assert_eq!(write(0, Err(())), Some(false));
         assert_eq!(write(3, Ok(())), Some(false), "held all along");
+    }
+
+    #[test]
+    fn a_terminals_write_replaces_no_waiting_copy_and_yields_to_a_later_one() {
+        let board = Board::new();
+        let copy = board.ticket();
+        let remote = board.unnumbered(numbered(1));
+        assert_eq!(text_at(&board, copy, 1), Some(true), "still waiting");
+        board.ticket();
+        let written = board.write_text(
+            remote,
+            1,
+            || numbered(1),
+            held_for(0),
+            |()| Ok::<(), ()>(()),
+            || {},
+        );
+        assert_eq!(written, None);
+    }
+
+    #[test]
+    fn a_later_terminal_write_replaces_an_earlier_one_still_trying() {
+        let board = Board::new();
+        let copy = board.ticket();
+        assert!(board.queue_remote("first".to_owned(), numbered(1)));
+        let first = board.next_remote().expect("waiting");
+        let written = board.write_remote_text(
+            &first,
+            2,
+            || numbered(1),
+            held_for(1),
+            |()| Ok::<(), ()>(()),
+            || {
+                board.queue_remote("second".to_owned(), numbered(1));
+            },
+        );
+        assert_eq!(written, None);
+        assert_eq!(text_at(&board, copy, 1), Some(true), "a copy is not one");
+    }
+
+    #[test]
+    fn one_terminal_text_waits_at_most_the_newest() {
+        let board = Board::new();
+        let queue = |text: &str| board.queue_remote(text.to_owned(), numbered(1));
+        assert!(queue("a"), "a task is to be started");
+        assert!(!queue("b"));
+        assert!(!queue("c"));
+        let taken = board.next_remote().expect("waiting");
+        assert_eq!(taken.text, "c");
+        assert!(!queue("d"), "the task is still at work");
+        assert_eq!(board.next_remote().expect("waiting").text, "d");
+        assert!(board.next_remote().is_none());
+        assert!(queue("e"), "another one");
     }
 
     #[test]
@@ -436,8 +640,8 @@ mod tests {
     }
 
     #[test]
-    fn a_clear_is_given_up_once_the_clipboard_changed_since_before_the_read() {
-        assert!(!cleared(&Board::new(), true, &Cell::new(1), 1));
+    fn the_same_secret_written_again_meanwhile_is_still_cleared() {
+        assert!(cleared(&Board::new(), true, &Cell::new(1), 1));
     }
 
     #[test]

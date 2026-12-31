@@ -31,6 +31,7 @@ use heimdall_core::tools::authorized_keys::{
 use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
+use super::LocalizedText;
 use super::ToolMessage;
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -147,7 +148,7 @@ pub struct AuthorizedKeysPane {
     /// The number of the run going: the end of another is let go.
     generation: u64,
     /// What was last said, and whether it is an error.
-    status: Option<(String, bool)>,
+    status: Option<(LocalizedText, bool)>,
     /// A removal asked about.
     pending: Option<PendingRemoval>,
     /// The listing under way follows a failure whose words must stay on screen: the outcome of
@@ -255,13 +256,15 @@ impl AuthorizedKeysPane {
                         self.list = Some(list);
                         self.pending = None;
                         if !keep {
-                            self.status =
-                                Some((fl!("ui-tool-authkeys-status-loaded", count = count), false));
+                            let said = LocalizedText::new(move || {
+                                fl!("ui-tool-authkeys-status-loaded", count = count)
+                            });
+                            self.status = Some((said, false));
                         }
                     }
                     Err(error) => {
                         self.list = None;
-                        self.status = Some((error_text(error), true));
+                        self.status = Some((LocalizedText::new(move || error_text(error)), true));
                     }
                 }
                 Task::none()
@@ -318,11 +321,13 @@ impl AuthorizedKeysPane {
         };
         // Checked here too, so a refusal costs no round trip and is said at once.
         if keys::validate_public_key_line(&self.key_input).is_none() {
-            self.status = Some((error_text(KeysError::InvalidPublicKey), true));
+            let said = LocalizedText::new(|| error_text(KeysError::InvalidPublicKey));
+            self.status = Some((said, true));
             return Task::none();
         }
         if keys::validate_options(&self.options_input).is_none() {
-            self.status = Some((error_text(KeysError::InvalidOptions), true));
+            let said = LocalizedText::new(|| error_text(KeysError::InvalidOptions));
+            self.status = Some((said, true));
             return Task::none();
         }
         self.busy = true;
@@ -393,7 +398,6 @@ impl AuthorizedKeysPane {
     /// Says how an add or a removal ended, and shows the list read again. The file is named, and
     /// when the server's own list of files could not be used, that is said too.
     fn mutated(&mut self, mutation: Mutation) {
-        let file = Self::file_text(mutation.file.as_deref());
         let default_files = matches!(
             mutation
                 .files_source
@@ -403,30 +407,35 @@ impl AuthorizedKeysPane {
         if let Some(list) = mutation.list {
             self.list = Some(list);
         }
-        let (mut said, error) = match mutation.result {
-            Ok(MutationKind::Added) => {
-                self.key_input.clear();
-                self.options_input.clear();
-                (fl!("ui-tool-authkeys-status-added", file = file), false)
-            }
-            Ok(MutationKind::AlreadyPresent) => {
-                self.key_input.clear();
-                self.options_input.clear();
-                (fl!("ui-tool-authkeys-status-already", file = file), false)
-            }
-            Ok(MutationKind::PresentWithOtherOptions) => (
-                fl!("ui-tool-authkeys-status-other-options", file = file),
-                true,
-            ),
-            Ok(MutationKind::Removed) => {
-                (fl!("ui-tool-authkeys-status-removed", file = file), false)
-            }
-            Err(error) => (error_text(error), true),
-        };
-        if default_files && !error {
-            said.push('\n');
-            said.push_str(&fl!("ui-tool-authkeys-status-default-files"));
+        let result = mutation.result;
+        if matches!(
+            result,
+            Ok(MutationKind::Added | MutationKind::AlreadyPresent)
+        ) {
+            self.key_input.clear();
+            self.options_input.clear();
         }
+        let error = matches!(result, Ok(MutationKind::PresentWithOtherOptions) | Err(_));
+        let file = mutation.file;
+        let said = LocalizedText::new(move || {
+            let file = Self::file_text(file.as_deref());
+            let mut said = match result {
+                Ok(MutationKind::Added) => fl!("ui-tool-authkeys-status-added", file = file),
+                Ok(MutationKind::AlreadyPresent) => {
+                    fl!("ui-tool-authkeys-status-already", file = file)
+                }
+                Ok(MutationKind::PresentWithOtherOptions) => {
+                    fl!("ui-tool-authkeys-status-other-options", file = file)
+                }
+                Ok(MutationKind::Removed) => fl!("ui-tool-authkeys-status-removed", file = file),
+                Err(failure) => error_text(failure),
+            };
+            if default_files && !error {
+                said.push('\n');
+                said.push_str(&fl!("ui-tool-authkeys-status-default-files"));
+            }
+            said
+        });
         self.status = Some((said, error));
     }
 
@@ -556,7 +565,11 @@ impl AuthorizedKeysPane {
                     .style(text::secondary),
             );
         }
-        body = body.push(super::status_line(self.status.clone()));
+        body = body.push(super::status_line(
+            self.status
+                .as_ref()
+                .map(|(said, error)| (said.text(), *error)),
+        ));
         if let Some(pending) = &self.pending
             && let Some(question) = self.confirm_text(pending)
         {
@@ -925,6 +938,7 @@ mod tests {
             FilesSource::Effective,
         ));
         let (said, error) = pane.status.clone().expect("status");
+        let said = said.text();
         assert!(!error);
         assert!(said.contains(".ssh/extra"), "{said}");
         assert!(
@@ -938,6 +952,7 @@ mod tests {
             FilesSource::Default,
         ));
         let (said, error) = pane.status.clone().expect("status");
+        let said = said.text();
         assert!(!error);
         assert!(said.contains(".ssh/authorized_keys"), "{said}");
         assert_eq!(said.lines().count(), 2, "{said}");
@@ -950,6 +965,7 @@ mod tests {
             FilesSource::Effective,
         ));
         let (said, _) = pane.status.clone().expect("status");
+        let said = said.text();
         assert!(!said.contains('\u{202E}'), "{said}");
     }
 
@@ -992,7 +1008,11 @@ mod tests {
             ".ssh/authorized_keys",
             FilesSource::Default,
         ));
-        let failure = pane.status.clone().expect("status");
+        let failure = pane
+            .status
+            .as_ref()
+            .map(|(said, error)| (said.text(), *error))
+            .expect("status");
         pane.keep_status = true;
         pane.busy = true;
         let list = KeyList {
@@ -1002,7 +1022,25 @@ mod tests {
             not_inspected: Vec::new(),
         };
         let _ = pane.update(a_tab(), AuthorizedKeysMessage::Listed(0, Ok(list)));
-        assert_eq!(pane.status, Some(failure));
+        assert_eq!(
+            pane.status
+                .as_ref()
+                .map(|(said, error)| (said.text(), *error)),
+            Some(failure)
+        );
         assert!(pane.list.is_some() && !pane.keep_status && !pane.busy);
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = AuthorizedKeysPane::default();
+        pane.mutated(done(
+            Err(KeysError::UnsafeFile),
+            ".ssh/authorized_keys",
+            FilesSource::Default,
+        ));
+        assert!(deferred(pane.status.as_ref().map(|(said, _)| said)));
     }
 }

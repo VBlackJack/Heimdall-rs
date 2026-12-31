@@ -993,6 +993,8 @@ ui-openssh-diag-include-nomatch = No file matches the Include: { $value }
 ui-openssh-diag-file-line = { $file }, line { $line }: { $said }
 ui-openssh-diag-wildcard = Wildcard alias ignored: { $value }
 ui-openssh-diag-unknown = Unknown directive ignored: { $value }
+ui-openssh-diag-remote-command = RemoteCommand left out, not a single line that can be typed: { $value }
+ui-openssh-diag-remote-token = RemoteCommand imported as written, its % tokens are not expanded: { $value }
 ui-openssh-diag-port = Invalid port { $value }; falling back to 22
 ui-openssh-diag-duplicate = Duplicate alias within file ignored: { $value }
 ui-openssh-diag-proxycommand = ProxyCommand is not supported; Heimdall only supports native TCP jumps via ProxyJump: { $value }
@@ -1788,6 +1790,12 @@ ui-settings-minimum-contrast-off = Off
 ui-settings-minimum-contrast-low = 3:1 (large text)
 ui-settings-minimum-contrast-standard = 4.5:1
 ui-settings-minimum-contrast-high = 7:1 (strict)
+ui-settings-lines-unit = lines
+ui-settings-terminal-scrollback = Scrollback buffer
+ui-settings-terminal-scrollback-hint = Memory is used by each tab as its history fills: for a terminal 200 columns wide, up to about 48 MB at 10,000 lines and 480 MB at 100,000.
+ui-settings-terminal-scrollback-refused = Terminal scrollback must be between { $min } and { $max } lines.
+ui-settings-terminal-osc52-write = Let terminal programs write to the clipboard (OSC 52)
+ui-settings-terminal-osc52-write-hint = A program in a terminal, on a server included, can then replace what you are about to paste. Reading the clipboard stays blocked.
 
 ## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
 ui-settings-terminal-highlights = Highlight log keywords in terminals
@@ -2178,10 +2186,16 @@ ui-tunnels-all-closed = All tunnels closed.
 ui-tunnel-port-copied = Port { $port } copied to clipboard.
 ui-tunnel-closed-reason = { $closed } ({ $reason })
 ui-tunnel-auto-reconnect-label = Reconnect automatically
-ui-tunnel-auto-reconnect-hint = If the connection drops, the tunnel opens again by itself: { $first } s before the first attempt, up to { $last } s between later ones, { $attempts } attempts at most. Not saved: it applies to this tunnel only.
+ui-tunnel-auto-reconnect-hint = { $attempts ->
+    [one] If the connection drops, the tunnel opens again by itself: { $first } s before the first attempt, { $attempts } attempt at most. Not saved: it applies to this tunnel only.
+   *[other] If the connection drops, the tunnel opens again by itself: { $first } s before the first attempt, up to { $last } s between later ones, { $attempts } attempts at most. Not saved: it applies to this tunnel only.
+}
 ui-tunnel-reconnected = Tunnel on port { $port } is open again.
 ui-tunnel-reconnect-stopped = Tunnel on port { $port } will not reconnect by itself: { $reason }
-ui-tunnel-reconnect-exhausted = Tunnel on port { $port } could not be opened again after { $attempts } attempts.
+ui-tunnel-reconnect-exhausted = { $attempts ->
+    [one] Tunnel on port { $port } could not be opened again after { $attempts } attempt.
+   *[other] Tunnel on port { $port } could not be opened again after { $attempts } attempts.
+}
 ui-tunnel-reconnect-host-key = Tunnel on port { $port }: auto-reconnect stopped, the gateway's host key is not trusted. Open the tunnel again by hand to review it.
 ui-tunnel-reconnect-needs-sign-in = Tunnel on port { $port }: auto-reconnect stopped, the gateway needs a sign-in that is not saved. Open the tunnel again by hand.
 ui-error-local-port-unavailable = Local port { $port } is already in use, or reserved by the system.
@@ -6397,6 +6411,7 @@ ui-tool-cmdlib-value-path = { $label } must be a path of at most { $max } charac
 ui-tool-cmdlib-value-long = { $label } is longer than { $max } characters.
 ui-tool-cmdlib-value-dangerous = { $label } holds a character the shell would read as syntax.
 ui-tool-cmdlib-value-control = { $label } holds a line break or another control character.
+ui-tool-cmdlib-value-option-or-traversal = { $label } must not start with a dash or contain two consecutive dots.
 ui-tool-cmdlib-import = Import
 ui-tool-cmdlib-export = Export
 ui-tool-cmdlib-import-title = Import commands
@@ -6788,6 +6803,11 @@ ui-settings-ssh-auto-reconnect-first-delay = Wait before the first attempt
 ui-settings-ssh-auto-reconnect-second-delay = Wait before the second attempt
 ui-settings-ssh-auto-reconnect-subsequent-delay = Wait before each later attempt
 ui-settings-ssh-auto-reconnect-delay-refused = The wait must be between { $min } and { $max } seconds.
+ui-settings-tunnel-reconnect-attempts = Tunnel auto-reconnect max attempts
+ui-settings-tunnel-reconnect-attempts-refused = Tunnel auto-reconnect max attempts must be between { $min } and { $max }.
+ui-settings-health-interval = Server health poll interval
+ui-settings-health-interval-hint = How often an open server health panel asks the server for its figures.
+ui-settings-health-interval-refused = Server health poll interval must be between { $min } and { $max } seconds.
 ui-settings-rdp-confirm-disconnect = Confirm before disconnecting an RDP session
 ui-settings-rdp-confirm-disconnect-hint = Ask for confirmation when the Disconnect button of an RDP session is pressed.
 ui-settings-rdp-redirection-indicators = Always show every redirection indicator
@@ -7239,3 +7259,18 @@ ui-files-root-delete = Delete: { $path }
 ui-files-root-line = { $time } { $action } ({ $outcome })
 ui-files-root-ok = succeeded
 ui-files-root-failed = failed
+
+ui-import-dropped-strict-crypto = strict modern SSH cryptographic policy
+ui-import-dropped-legacy-crypto = legacy compatible SSH cryptographic policy
+ui-import-dropped-startup-command = startup command
+ui-import-dropped-set-env = { $count ->
+    [one] { $count } environment variable (SetEnv)
+   *[other] { $count } environment variables (SetEnv)
+}
+
+ui-health-uptime = Uptime
+ui-health-load = Load Avg
+ui-health-uptime-value = { $days } d { $hours } h { $minutes } min
+ui-health-load-value = { $one } { $five } { $fifteen }
+
+ui-tool-portscan-open-browser = Open in Browser ({ $url })

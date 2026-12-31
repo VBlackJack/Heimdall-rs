@@ -34,7 +34,7 @@ use iced::widget::{Row, button, column, row, text};
 use iced::{Element, Length, Task, window};
 
 use super::{CopySlot, ToolMessage, ToolPane};
-use crate::file_dialog::{self, FileDialog};
+use crate::file_dialog::{self, FileDialog, Unavailable};
 use crate::i18n::fl;
 use crate::shell::{Message, main_window_task};
 use crate::styles;
@@ -74,6 +74,8 @@ pub enum FileError {
     TooLarge,
     /// What the system said.
     Failed(String),
+    /// No dialog could be shown.
+    NoDialog(Unavailable),
 }
 
 /// Which save a completion answers: the document saved, and its edits then.
@@ -373,6 +375,7 @@ impl DiagramPane {
         let file_error = |error: &FileError| match error {
             FileError::TooLarge => fl!("ui-tool-diagram-error-too-large"),
             FileError::Failed(reason) => reason.clone(),
+            FileError::NoDialog(unavailable) => unavailable.message(),
         };
         match &self.status {
             Status::None => None,
@@ -514,7 +517,7 @@ fn pick_file(tab: TabId, main: Option<window::Id>) -> Task<Message> {
                     match pick.await {
                         Ok(Some(path)) => Some(read_file(path).await),
                         Ok(None) => None,
-                        Err(unavailable) => Some(Err(FileError::Failed(unavailable.message()))),
+                        Err(unavailable) => Some(Err(FileError::NoDialog(unavailable))),
                     }
                 },
                 done,
@@ -797,5 +800,14 @@ mod tests {
             read_file(path.clone()).await,
             Ok((path, "graph TD".to_owned()))
         );
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        let mut pane = DiagramPane::default();
+        let no_dialog = FileError::NoDialog(Unavailable::Closed);
+        pane.update(DiagramMessage::Opened(Some(Err(no_dialog.clone()))));
+        // The reason is kept, not its sentence.
+        assert_eq!(pane.status, Status::OpenFailed(no_dialog));
     }
 }

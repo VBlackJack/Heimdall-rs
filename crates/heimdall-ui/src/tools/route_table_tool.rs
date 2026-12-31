@@ -24,6 +24,7 @@ use iced::{Alignment, Element, Length, Task, Theme};
 use heimdall_core::tools::route_table::{self, Gateway, RouteEntry};
 use heimdall_core::tools::system_program::ProgramError;
 
+use super::LocalizedText;
 use super::system_tables::{listing_error_text, read_time_now};
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
@@ -46,7 +47,7 @@ pub enum RouteTableMessage {
 #[derive(Debug, Default)]
 pub struct RouteTablePane {
     running: bool,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     routes: Vec<RouteEntry>,
     last_count: usize,
     last_time: Option<String>,
@@ -105,7 +106,7 @@ impl RouteTablePane {
             RouteTableMessage::Finished(Err(error)) => {
                 // A failure is said, never shown as an empty list.
                 self.running = false;
-                self.error = Some(listing_error_text(&error));
+                self.error = Some(LocalizedText::new(move || listing_error_text(&error)));
                 self.routes.clear();
                 self.last_time = None;
                 Outcome::None
@@ -168,7 +169,7 @@ impl RouteTablePane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -356,7 +357,7 @@ mod tests {
             })),
         );
         assert_eq!(
-            pane.error,
+            pane.error.as_ref().map(LocalizedText::text),
             Some(fl!(
                 "ui-tool-systable-error-failed-detail",
                 error = "Access denied"
@@ -364,5 +365,16 @@ mod tests {
         );
         assert!(pane.routes.is_empty());
         assert!(!pane.running);
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = RouteTablePane::default();
+        let failed = RouteTableMessage::Finished(Err(ProgramError::TimedOut));
+        let _ = pane.update(tab, failed);
+        assert!(deferred(pane.error.as_ref()));
     }
 }

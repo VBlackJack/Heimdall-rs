@@ -62,6 +62,7 @@ mod ip_converter_tool;
 mod json_tool;
 pub(crate) mod jwt_tool;
 mod key_parts;
+mod localized_text;
 mod log_viewer_tool;
 mod network_calculator_tool;
 mod network_cartography_tool;
@@ -146,6 +147,7 @@ pub use http_status_tool::HttpStatusMessage;
 pub use ip_converter_tool::{IpConverterMessage, IpField};
 pub use json_tool::JsonMessage;
 pub use jwt_tool::JwtMessage;
+pub use localized_text::LocalizedText;
 pub use log_viewer_tool::LogViewerMessage;
 pub use network_calculator_tool::{NetCalcField, NetCalcMessage, NetCalcMode};
 pub use network_cartography_tool::NetworkCartographyMessage;
@@ -1811,6 +1813,7 @@ impl ToolPanes {
                 return match pane.update(tab, message, via) {
                     port_scan_tool::Outcome::Task(task) => task,
                     port_scan_tool::Outcome::Save(export) => state.export(tab, export, main),
+                    port_scan_tool::Outcome::Open(url) => open_in_browser(url),
                     port_scan_tool::Outcome::None => Task::none(),
                 };
             }
@@ -2371,6 +2374,18 @@ fn export_button<'a>(label: String, saved: bool, on_press: Message) -> Element<'
         COPY_PADDING,
         fl!("ui-tool-export-tooltip"),
     )
+}
+
+/// `url` opened in the system's browser, off the UI thread; a failure is logged.
+fn open_in_browser(url: String) -> Task<Message> {
+    Task::future(async move {
+        let opened =
+            tokio::task::spawn_blocking(move || heimdall_app::external_url::open_url(&url)).await;
+        if let Ok(Err(error)) = opened {
+            log::warn!("the browser did not start: {error}");
+        }
+    })
+    .discard()
 }
 
 /// A button showing `label`, or the check mark while `done`, disabled then; `tip` its

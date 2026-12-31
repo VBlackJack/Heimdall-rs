@@ -43,7 +43,7 @@ use iced::widget::{button, column, container, row, scrollable, text, text_input}
 use iced::{Alignment, Element, Length, Task, Theme};
 
 use super::file_export::FileExport;
-use super::{CopySlot, ToolMessage, ToolPane};
+use super::{CopySlot, LocalizedText, ToolMessage, ToolPane};
 use crate::i18n::fl;
 use crate::shell::Message;
 use crate::styles;
@@ -85,7 +85,7 @@ pub enum BannerMessage {
     /// The host of run `.0` could not be looked up.
     Unresolved(u64, DownReason),
     /// The gateway run `.0` goes through could not be opened: why, said.
-    RouteFailed(u64, String),
+    RouteFailed(u64, LocalizedText),
     /// Run `.0` probed all its ports.
     Finished(u64),
     /// Copy tabulated text to clipboard.
@@ -106,7 +106,7 @@ enum Problem {
     /// The host's name could not be looked up.
     Unresolved(DownReason),
     /// The gateway could not be opened: why, said.
-    Route(String),
+    Route(LocalizedText),
 }
 
 /// The Banner Grabber tool pane state.
@@ -315,7 +315,7 @@ impl BannerPane {
             Problem::InvalidHost => fl!("ui-tool-net-error-invalid-host"),
             Problem::PortRangeRequired => fl!("ui-tool-net-error-port-range"),
             Problem::Unresolved(reason) => super::down_reason_text(reason),
-            Problem::Route(said) => said.clone(),
+            Problem::Route(said) => said.text(),
         }
     }
 
@@ -574,7 +574,7 @@ fn grabs(
             let gateway = match route.open().await {
                 Ok(gateway) => gateway,
                 Err(error) => {
-                    let said = super::route_bar::failure_text(error);
+                    let said = super::route_bar::localized_failure(error);
                     let _ = out.send(BannerMessage::RouteFailed(run, said)).await;
                     return;
                 }
@@ -695,5 +695,22 @@ mod tests {
         pane.apply(BannerMessage::HostChanged("example.com".to_owned()));
         pane.apply(BannerMessage::PortsChanged("0, x, 70000".to_owned()));
         refused(&mut pane, Problem::PortRangeRequired);
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+        let mut pane = BannerPane::default();
+        drop(started(&mut pane));
+        let refused = heimdall_ssh::ConnectError::JumpRefused {
+            host: "example.com".to_owned(),
+            port: 22,
+        };
+        let said = super::super::route_bar::localized_failure(refused);
+        pane.apply(BannerMessage::RouteFailed(pane.run, said));
+        let Some(Problem::Route(said)) = &pane.problem else {
+            panic!("the gateway's failure is said");
+        };
+        assert!(deferred(Some(said)));
     }
 }

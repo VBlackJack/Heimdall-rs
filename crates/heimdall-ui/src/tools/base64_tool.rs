@@ -28,7 +28,7 @@ use iced::widget::{checkbox, column, container, row, text};
 use iced::{Element, Length, Task, window};
 
 use super::{CopySlot, ToolMessage, ToolPane};
-use crate::file_dialog::{self, FileDialog};
+use crate::file_dialog::{self, FileDialog, Unavailable};
 use crate::i18n::fl;
 use crate::shell::{Message, main_window_task};
 use crate::styles;
@@ -53,6 +53,8 @@ enum Status64 {
     Saved(String),
     Invalid,
     Error(String),
+    /// No dialog could be shown to pick the file.
+    NoDialog(Unavailable),
     TooLarge,
 }
 
@@ -78,6 +80,10 @@ impl Status64 {
                 let error = reason.as_str();
                 (fl!("ui-tool-base64-status-error", error = error), true)
             }
+            Self::NoDialog(unavailable) => {
+                let error = unavailable.message();
+                (fl!("ui-tool-base64-status-error", error = error), true)
+            }
             Self::TooLarge => (fl!("ui-tool-base64-too-large"), true),
         };
         Some(said)
@@ -93,6 +99,8 @@ pub enum Loaded {
     TooLarge,
     /// Why it could not be read.
     Failed(String),
+    /// No dialog could be shown to pick a file.
+    NoDialog(Unavailable),
 }
 
 /// What the Base64 tool is asked.
@@ -296,6 +304,7 @@ impl Base64Pane {
             }
             Loaded::TooLarge => self.status = Status64::TooLarge,
             Loaded::Failed(error) => self.status = Status64::Error(error),
+            Loaded::NoDialog(unavailable) => self.status = Status64::NoDialog(unavailable),
         }
     }
 
@@ -426,7 +435,7 @@ async fn read_picked(pick: Pick) -> Option<Loaded> {
     match pick.await {
         Ok(Some(path)) => Some(read_file(path).await),
         Ok(None) => None,
-        Err(unavailable) => Some(Loaded::Failed(unavailable.message())),
+        Err(unavailable) => Some(Loaded::NoDialog(unavailable)),
     }
 }
 
@@ -586,5 +595,18 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(std::fs::read(saved).expect("read"), vec![9, 8, 7]);
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        let mut pane = Base64Pane::default();
+        let _ = pane.update(Base64Message::Loaded(Some(Loaded::NoDialog(
+            Unavailable::Closed,
+        ))));
+        // The reason is kept, not its sentence.
+        assert_eq!(pane.status, Status64::NoDialog(Unavailable::Closed));
+        let (said, is_error) = pane.status.said().expect("a status");
+        assert!(is_error);
+        assert!(said.contains(&Unavailable::Closed.message()), "{said}");
     }
 }

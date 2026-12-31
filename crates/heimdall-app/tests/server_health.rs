@@ -25,6 +25,7 @@ mod ssh;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use heimdall_app::server_health::collect;
 use heimdall_app::{
@@ -200,4 +201,22 @@ async fn the_panel_asks_while_shown_one_question_at_a_time_and_keeps_no_session_
 
     app.update(Message::TabMenu(TabMenuMessage::ToggleHealth(tab)));
     assert!(!app.polls_health(), "hidden");
+}
+
+#[tokio::test]
+async fn the_interval_is_the_settings_and_only_while_a_panel_is_shown() {
+    let server = ssh::start(ssh::Spec::default()).await;
+    let keys = tempfile::tempdir().expect("keys");
+    let connection = connection(&server, keys.path()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = connected(&mut app, &connection);
+    assert_eq!(app.health_interval(), None);
+
+    app.update(Message::TabMenu(TabMenuMessage::ToggleHealth(tab)));
+    assert_eq!(app.health_interval(), Some(Duration::from_secs(15)));
+    app.update(Message::Settings(
+        heimdall_app::SettingsMessage::SshHealthInterval(60),
+    ));
+    assert_eq!(app.health_interval(), Some(Duration::from_secs(60)));
 }

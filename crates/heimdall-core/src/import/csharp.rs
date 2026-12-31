@@ -186,6 +186,9 @@ pub struct ImportReport {
     pub gateways: Vec<SshGateway>,
     /// Profiles imported without some of their settings, which Heimdall-rs does not have.
     pub dropped: Vec<DroppedSettings>,
+    /// The same for the gateways, apart: a gateway keeps its name when a profile of the same
+    /// name is renamed.
+    pub gateway_dropped: Vec<DroppedSettings>,
     /// The SSH servers `settings.json` trusts, and its gateways' fingerprints: for the
     /// migration of this computer's own C# store only, never from a file picked.
     pub host_keys: Vec<TrustedHostKey>,
@@ -290,6 +293,16 @@ pub enum Dropped {
     ScheduledTime,
     /// A web console opened with a program of its own: the system's browser opens it.
     WebExternalProgram,
+    /// The strict modern SSH cryptographic policy of a session or a gateway.
+    StrictCrypto,
+    /// The legacy compatible SSH cryptographic policy of a session or a gateway.
+    LegacyCrypto,
+    /// The startup command of a session no post-connect step can carry; its text is never
+    /// said, it may be a secret.
+    StartupCommand,
+    /// The environment variables an SSH session set (`SetEnv`), this many; neither their names
+    /// nor their values are kept, they may be secrets.
+    SetEnv(usize),
 }
 
 /// The elevation a C# local shell asked for: each now runs as administrator in a window of
@@ -306,10 +319,10 @@ pub enum LegacyElevation {
     Unknown,
 }
 
-/// A profile imported without some of its settings.
+/// A profile or a gateway imported without some of its settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DroppedSettings {
-    /// The profile's display name.
+    /// The profile's display name, or the gateway's name.
     pub name: String,
     /// What was left out, in a fixed order.
     pub settings: Vec<Dropped>,
@@ -540,6 +553,12 @@ struct LegacyServer {
     ssh_mode: Option<String>,
     #[serde(default)]
     ssh_x11_forwarding: bool,
+    /// The C# `SshCryptoPolicy`, a name or a number; absent or null follows the global one.
+    /// Read only to say it is left out, as the two below: kept as written, so that a value of
+    /// another shape never refuses the file.
+    ssh_crypto_policy: Option<serde_json::Value>,
+    ssh_startup_command: Option<serde_json::Value>,
+    ssh_environment_variables: Option<serde_json::Value>,
     /// The C# `RemoteOs`: a name (`Auto`, `Windows`, `Linux`) or its number; absent is `Auto`.
     remote_os: Option<serde_json::Value>,
     /// `Embedded` (the C# default) or `External`.
@@ -1104,6 +1123,26 @@ fn dropped_settings(server: &LegacyServer, defaults: &LegacyRdpDefaults) -> Vec<
             0 => {}
             links => dropped.push(Dropped::CommandLibraryLinks(links)),
         }
+        dropped.extend(crypto_loss(server.ssh_crypto_policy.as_ref()));
+        // A command and variables are a shell's: on an SFTP session they are inert leftovers.
+        if shell {
+            // Said only when no step carries it.
+            if server.ssh_startup_command.as_ref().is_some_and(is_written)
+                && carried_startup_command(server).is_none()
+            {
+                dropped.push(Dropped::StartupCommand);
+            }
+            let variables = server
+                .ssh_environment_variables
+                .as_ref()
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, |entries| {
+                    entries.iter().filter(|entry| is_written(entry)).count()
+                });
+            if variables > 0 {
+                dropped.push(Dropped::SetEnv(variables));
+            }
+        }
         dropped
     }
 }
@@ -1242,6 +1281,35 @@ struct LegacyGateway {
     ssh_proxy_host: Option<String>,
     ssh_proxy_port: Option<i64>,
     ssh_proxy_username: Option<String>,
+    /// As on a server, read only to say it is left out.
+    ssh_crypto_policy: Option<serde_json::Value>,
+}
+
+/// The C# `SshCryptoPolicy.StrictModern`, by name in any case and by number.
+const STRICT_MODERN: (&str, u64) = ("StrictModern", 1);
+/// The C# `SshCryptoPolicy.LegacyCompatible`, by name in any case and by number.
+const LEGACY_COMPATIBLE: (&str, u64) = ("LegacyCompatible", 2);
+
+/// The loss to say for an SSH cryptographic policy: none for the standard one, an absent one
+/// or a value the C# does not define.
+fn crypto_loss(value: Option<&serde_json::Value>) -> Option<Dropped> {
+    let is = |(name, number): (&str, u64)| match value {
+        Some(serde_json::Value::String(text)) => text.eq_ignore_ascii_case(name),
+        Some(serde_json::Value::Number(written)) => written.as_u64() == Some(number),
+        _ => false,
+    };
+    if is(STRICT_MODERN) {
+        Some(Dropped::StrictCrypto)
+    } else if is(LEGACY_COMPATIBLE) {
+        Some(Dropped::LegacyCrypto)
+    } else {
+        None
+    }
+}
+
+/// Whether `value` is a text that is not blank.
+fn is_written(value: &serde_json::Value) -> bool {
+    value.as_str().is_some_and(|text| !text.trim().is_empty())
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1291,7 +1359,7 @@ pub fn import(
             legacy_gateways.push(gateway);
         }
     }
-    let (gateways, skipped_gateways) = convert_gateways(&legacy_gateways);
+    let (gateways, skipped_gateways, dropped_gateways) = convert_gateways(&legacy_gateways);
     for (index, mut server) in present_servers(servers.servers) {
         resolve_group_defaults(server.group.as_deref(), &settings.group_defaults)
             .apply_to(&mut server);
@@ -1367,6 +1435,7 @@ pub fn import(
         }
     }
     report.skipped.extend(skipped_gateways);
+    report.gateway_dropped = dropped_gateways;
     report.gateways = gateways;
     Ok(report)
 }
@@ -1441,8 +1510,12 @@ pub(super) fn host_and_port(name: &str) -> Option<(&str, u16)> {
 /// valid port. The others are listed with the reason. A parent is kept as the file names it,
 /// even one the file does not hold or one leading back to the gateway: as the C#
 /// `GatewayImportReconciler` (`GatewayImportReconciler.cs:98-121`), the import keeps the
-/// gateway, and [`super::gateways::reconcile`] clears that parent and counts it.
-fn convert_gateways(legacy: &[LegacyGateway]) -> (Vec<SshGateway>, Vec<Skipped>) {
+/// gateway, and [`super::gateways::reconcile`] clears that parent and counts it. The last
+/// list says what a gateway kept is imported without.
+fn convert_gateways(
+    legacy: &[LegacyGateway],
+) -> (Vec<SshGateway>, Vec<Skipped>, Vec<DroppedSettings>) {
+    let mut dropped = Vec::new();
     let mut skipped = Vec::new();
     let mut kept = Vec::new();
     for gateway in legacy {
@@ -1472,21 +1545,30 @@ fn convert_gateways(legacy: &[LegacyGateway]) -> (Vec<SshGateway>, Vec<Skipped>)
         );
         let checked = checked.and_then(|port| proxy.map(|proxy| (port, proxy)));
         match checked {
-            Ok((port, proxy)) => kept.push(SshGateway {
-                certificate_path: trimmed_path(gateway.ssh_certificate_path.as_ref()),
-                id: ProfileId::new(gateway.id.clone()),
-                name: if gateway.name.is_empty() {
-                    gateway.host.trim().to_owned()
-                } else {
-                    gateway.name.clone()
-                },
-                host: gateway.host.trim().to_owned(),
-                port,
-                username: non_empty(gateway.user.as_ref()),
-                key_path: non_empty(gateway.key_path.as_ref()).map(PathBuf::from),
-                parent: non_empty(gateway.parent_gateway_id.as_ref()).map(ProfileId::new),
-                proxy,
-            }),
+            Ok((port, proxy)) => {
+                let converted = SshGateway {
+                    certificate_path: trimmed_path(gateway.ssh_certificate_path.as_ref()),
+                    id: ProfileId::new(gateway.id.clone()),
+                    name: if gateway.name.is_empty() {
+                        gateway.host.trim().to_owned()
+                    } else {
+                        gateway.name.clone()
+                    },
+                    host: gateway.host.trim().to_owned(),
+                    port,
+                    username: non_empty(gateway.user.as_ref()),
+                    key_path: non_empty(gateway.key_path.as_ref()).map(PathBuf::from),
+                    parent: non_empty(gateway.parent_gateway_id.as_ref()).map(ProfileId::new),
+                    proxy,
+                };
+                if let Some(loss) = crypto_loss(gateway.ssh_crypto_policy.as_ref()) {
+                    dropped.push(DroppedSettings {
+                        name: converted.name.clone(),
+                        settings: vec![loss],
+                    });
+                }
+                kept.push(converted);
+            }
             Err(reason) => skipped.push(Skipped {
                 id: gateway.id.clone(),
                 name: gateway.name.clone(),
@@ -1495,7 +1577,7 @@ fn convert_gateways(legacy: &[LegacyGateway]) -> (Vec<SshGateway>, Vec<Skipped>)
             }),
         }
     }
-    (kept, skipped)
+    (kept, skipped, dropped)
 }
 
 /// The folders' colours of `all`, in path order; a colour out of the C# palette is left out,
@@ -1672,7 +1754,7 @@ fn convert(server: &LegacyServer, suggested_tunnel_port: u16) -> Result<SshProfi
             .cloned()
             .collect(),
         post_connect: PostConnect {
-            steps: post_connect_of(server),
+            steps: sequence_of(server),
             approved: None,
         },
         forward_agent: server.ssh_agent_forwarding,
@@ -1788,6 +1870,29 @@ fn post_connect_of(server: &LegacyServer) -> Vec<PostConnectStep> {
         .filter(|line| !line.is_empty())
         .map(|line| PostConnectStep::new(line).from_outside())
         .collect()
+}
+
+/// The steps of an imported profile: its startup command first, typed once as the C# sends it
+/// when the shell opens, then its own sequence. Never approved, as the rest of what arrives.
+fn sequence_of(server: &LegacyServer) -> Vec<PostConnectStep> {
+    carried_startup_command(server)
+        .map(|command| PostConnectStep::new(command).from_outside())
+        .into_iter()
+        .chain(post_connect_of(server))
+        .collect()
+}
+
+/// The startup command a profile is imported with: a shell's, in a tab. An SFTP session has
+/// no shell, and `PuTTY` types no step.
+fn carried_startup_command(server: &LegacyServer) -> Option<&str> {
+    if server.connection_type != SSH_CONNECTION_TYPE || is_external(server.ssh_mode.as_deref()) {
+        return None;
+    }
+    server
+        .ssh_startup_command
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        .and_then(super::startup_command)
 }
 
 /// The ports a profile opens through its gateway; a port out of range skips it, as the C#

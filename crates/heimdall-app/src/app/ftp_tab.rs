@@ -90,7 +90,7 @@ impl App {
         let cancel = CancellationToken::new();
         let request = self.ftp_request(&profile, (None, None), cancel.clone());
         let mut tab = Tab::new(
-            self.terminal_palette(),
+            self.terminal_config(),
             tab_id,
             TabProfile::Ftp(profile),
             Purpose::Files,
