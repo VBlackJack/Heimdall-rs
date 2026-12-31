@@ -169,6 +169,15 @@ pub enum RemoteError {
     /// The file an upload would replace was left as it is: it cannot be replaced in one
     /// step, or keeping its group was refused.
     ReplaceNotSafe,
+    /// An FTP replace stopped between setting the old file aside and putting the new one in
+    /// place: the old one may be found only under this hidden name.
+    LeftAside {
+        /// The backup's name, beside the file.
+        backup: Vec<u8>,
+        /// The server is known to have moved the file; false when its answer to the move
+        /// never came.
+        moved: bool,
+    },
     /// A folder holds more entries than a transfer or a delete walks.
     TooLarge,
     /// Stopped by the caller; a download can be resumed by starting it again.

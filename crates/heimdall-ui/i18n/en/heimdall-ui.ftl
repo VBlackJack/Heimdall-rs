@@ -819,6 +819,7 @@ ui-files-conflict-apply = Apply
 ui-files-conflict-folder-skip = This folder and all of its planned contents will be skipped.
 ui-files-error-destination-not-a-file = Upload refused: the destination already exists and is not a regular file.
 ui-files-error-replace-not-safe = Upload refused: the destination already exists and the server cannot replace it safely, so it was left as it is.
+ui-files-error-left-aside = The replacement was interrupted. If the file is missing, its previous version is on the server as the hidden file "{ $name }": show hidden files and rename it.
 ui-files-error-too-large = The folder holds too many entries to walk.
 ui-files-error-invalid-name = That name cannot be used.
 ui-files-error-exists = An entry of that name exists already.

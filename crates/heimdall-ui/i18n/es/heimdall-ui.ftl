@@ -4318,6 +4318,7 @@ ui-files-conflict-title = Conflictos de archivos
 ui-files-error-destination-not-a-file = Envío rechazado: el destino ya existe y no es un archivo normal.
 ui-files-error-is-link = No se pueden cambiar los permisos de un enlace simbólico: el servidor cambiaría los de su destino.
 ui-files-error-replace-not-safe = Envío rechazado: el destino ya existe y el servidor no puede reemplazarlo de forma segura, así que se ha dejado como estaba.
+ui-files-error-left-aside = El reemplazo se interrumpió. Si falta el archivo, su versión anterior está en el servidor como archivo oculto "{ $name }": muestre los archivos ocultos y cámbiele el nombre.
 ui-files-home-tooltip = Ir al directorio de inicio
 ui-profile-experience = Experiencia visual
 ui-profile-experience-composition = Activar la composición de escritorio

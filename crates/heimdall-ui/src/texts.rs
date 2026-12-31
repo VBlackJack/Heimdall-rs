@@ -927,6 +927,9 @@ pub fn files_error(error: &FilesError) -> String {
             fl!("ui-files-error-server", message = message)
         }
         FilesError::SessionClosed => fl!("ui-files-error-session"),
+        FilesError::LeftAside { name, .. } => {
+            fl!("ui-files-error-left-aside", name = name.as_str())
+        }
         FilesError::Interrupted => fl!("ui-files-error-interrupted"),
         FilesError::Local { detail } => fl!("ui-files-error-local", detail = detail.as_str()),
         FilesError::LocalDiskFull => fl!("ui-files-error-local-disk-full"),

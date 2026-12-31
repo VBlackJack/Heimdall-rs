@@ -581,7 +581,11 @@ pub async fn check_edit(
         },
         Err(error) => {
             let error = FilesError::from(&error);
-            if error == FilesError::SessionClosed {
+            // With no answer to the first move, the save is tried again, as a lost session.
+            if matches!(
+                error,
+                FilesError::SessionClosed | FilesError::LeftAside { moved: false, .. }
+            ) {
                 EditCheck::Failed(error)
             } else {
                 EditCheck::Refused { modified, error }

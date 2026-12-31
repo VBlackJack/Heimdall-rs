@@ -1090,6 +1090,13 @@ pub enum FilesError {
     },
     /// The session with the server is over.
     SessionClosed,
+    /// An FTP replace was interrupted: the old file may be only under this hidden name.
+    LeftAside {
+        /// The backup's name, made safe.
+        name: String,
+        /// The server is known to have moved the file there.
+        moved: bool,
+    },
     /// The transfer stopped short, for no reason it could tell.
     Interrupted,
     /// The file looks like a program, an image or an archive: not opened as text.
@@ -1271,6 +1278,10 @@ impl From<&RemoteError> for FilesError {
             RemoteError::LocalExists => Self::Exists,
             RemoteError::DestinationNotAFile => Self::DestinationNotAFile,
             RemoteError::ReplaceNotSafe => Self::ReplaceNotSafe,
+            RemoteError::LeftAside { backup, moved } => Self::LeftAside {
+                name: server_text(&heimdall_files::display_bytes(backup)),
+                moved: *moved,
+            },
             RemoteError::Changed => Self::ChangedOnServer,
             RemoteError::FileTooLarge => Self::FileTooLarge,
             RemoteError::TooLarge => Self::TooLarge,

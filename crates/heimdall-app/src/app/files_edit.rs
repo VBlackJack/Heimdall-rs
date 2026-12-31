@@ -304,6 +304,11 @@ impl App {
                     });
                     files.remote.error = Some(error);
                 }
+                // Tried again, but the next try may no longer find the file: its backup is
+                // named while it is known.
+                EditCheck::Failed(error @ FilesError::LeftAside { .. }) => {
+                    files.remote.error = Some(error);
+                }
                 _ => {}
             }
         }

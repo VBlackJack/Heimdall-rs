@@ -976,7 +976,8 @@ impl FtpClient {
 /// Puts the complete file `temporary` in place of the existing file `target`, recoverably:
 /// `target` moved aside to a hidden backup name, `temporary` renamed onto its name, the
 /// backup deleted only then. A failed rename puts `target` back; should that fail too, the
-/// old file stays under its backup name. `temporary` is left for the caller to remove.
+/// old file stays under its backup name, and the error names it, as it does when the answer
+/// to the first move is lost. `temporary` is left for the caller to remove.
 async fn commit_replace(
     control: &mut AsyncRustlsFtpStream,
     temporary: &RemotePath,
@@ -984,14 +985,26 @@ async fn commit_replace(
 ) -> Result<(), RemoteError> {
     let token = random_hex().ok_or(RemoteError::ReplaceNotSafe)?;
     let backup = beside(target, format!("{BACKUP_PREFIX}{token}-").as_bytes());
-    control
-        .rename(text(target), text(&backup))
-        .await
-        .map_err(|e| ftp_error(&e))?;
+    let left_aside = |moved| RemoteError::LeftAside {
+        backup: backup.file_name().unwrap_or_default().to_vec(),
+        moved,
+    };
+    if let Err(error) = control.rename(text(target), text(&backup)).await {
+        return Err(if connection_over(&error) {
+            left_aside(false)
+        } else {
+            ftp_error(&error)
+        });
+    }
     if let Err(error) = control.rename(text(temporary), text(target)).await {
         // The old file back under its name; failing that, kept under the backup name.
-        let _ = control.rename(text(&backup), text(target)).await;
-        return Err(ftp_error(&error));
+        return Err(
+            if control.rename(text(&backup), text(target)).await.is_err() {
+                left_aside(true)
+            } else {
+                ftp_error(&error)
+            },
+        );
     }
     // A backup left behind, the delete refused, is a stale copy, never the file.
     let _ = control.rm(text(&backup)).await;

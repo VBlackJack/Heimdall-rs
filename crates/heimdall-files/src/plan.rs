@@ -680,7 +680,11 @@ fn local_stamp(metadata: Option<&std::fs::Metadata>) -> Stamp {
 
 /// Whether a failure stops the whole transfer rather than one entry.
 fn stops(error: &RemoteError) -> bool {
-    matches!(error, RemoteError::SessionClosed | RemoteError::Cancelled)
+    // A file left aside stops the rest too: its name must be read, not lost in a count.
+    matches!(
+        error,
+        RemoteError::SessionClosed | RemoteError::Cancelled | RemoteError::LeftAside { .. }
+    )
 }
 
 fn folded(target: &[Vec<u8>], fold: fn(&[u8]) -> Vec<u8>) -> Target {

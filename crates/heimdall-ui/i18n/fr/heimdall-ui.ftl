@@ -4327,6 +4327,7 @@ ui-files-conflict-title = Conflits de fichiers
 ui-files-error-destination-not-a-file = Envoi refusé : la destination existe déjà et n'est pas un fichier ordinaire.
 ui-files-error-is-link = Les permissions d'un lien symbolique ne peuvent pas être changées : le serveur changerait celles de sa cible.
 ui-files-error-replace-not-safe = Envoi refusé : la destination existe déjà et le serveur ne peut pas la remplacer sans risque, elle a donc été laissée telle quelle.
+ui-files-error-left-aside = Le remplacement a été interrompu. Si le fichier manque, sa version précédente est sur le serveur, dans le fichier caché "{ $name }" : affichez les fichiers cachés et renommez-le.
 ui-files-home-tooltip = Aller au répertoire personnel
 ui-profile-experience = Expérience visuelle
 ui-profile-experience-composition = Activer la composition du bureau

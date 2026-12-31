@@ -58,6 +58,8 @@ meant for users is published separately.
 - A save window left open behind a lock no longer writes its file; it is said after the unlock.
 - A folder pasted from another server now says how many links, special files or unusable names
   it left out, instead of only "Paste complete".
+- An FTP replace interrupted after the old file was set aside now names the hidden backup, and
+  a folder upload stops there.
 
 ## [2026.123101] - 2026-12-31
 
