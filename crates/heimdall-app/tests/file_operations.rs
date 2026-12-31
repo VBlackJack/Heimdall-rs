@@ -4225,3 +4225,46 @@ async fn a_utf8_save_that_succeeded_is_kept_by_the_next_save() {
         "\u{e9}".as_bytes()
     );
 }
+
+thread_local! {
+    static SYSTEM_CLIPBOARD: std::cell::Cell<heimdall_app::SystemClipboard> =
+        std::cell::Cell::default();
+}
+
+fn put_on_system_clipboard(sequence: u32, holds_files: bool) {
+    SYSTEM_CLIPBOARD.set(heimdall_app::SystemClipboard {
+        sequence: std::num::NonZeroU32::new(sequence),
+        holds_files,
+    });
+}
+
+#[tokio::test]
+async fn ctrl_v_pastes_explorer_files_copied_after_the_entries_held() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab) = tab(dir.path()).await;
+    app.set_system_clipboard(|| SYSTEM_CLIPBOARD.get());
+    // A paste into the folder the cut entries are in ends the cut: cut again each time.
+    put_on_system_clipboard(1, true);
+    key(&mut app, tab, FilesKey::Focus(Side::Remote));
+    key(&mut app, tab, FilesKey::SelectAll);
+    key(&mut app, tab, FilesKey::Cut);
+    let reads_explorer = |effects: &[Effect]| matches!(effects, [Effect::ReadExplorerFiles { .. }]);
+    assert!(
+        !reads_explorer(&key(&mut app, tab, FilesKey::Paste)),
+        "files copied before the cut"
+    );
+    key(&mut app, tab, FilesKey::Cut);
+    put_on_system_clipboard(2, false);
+    assert!(
+        !reads_explorer(&key(&mut app, tab, FilesKey::Paste)),
+        "a text copied since"
+    );
+    key(&mut app, tab, FilesKey::Cut);
+    put_on_system_clipboard(3, true);
+    assert!(reads_explorer(&key(&mut app, tab, FilesKey::Paste)));
+    assert!(app.can_paste(tab), "the cut stays held");
+    assert!(
+        !reads_explorer(&files(&mut app, FilesMessage::Paste { tab })),
+        "the menu's Paste keeps to the entries"
+    );
+}

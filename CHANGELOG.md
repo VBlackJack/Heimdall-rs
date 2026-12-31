@@ -44,6 +44,9 @@ meant for users is published separately.
   staying in the previous language, as does the progress line of a running DNS security,
   TLS or SecNumCloud audit. Banner, TCP ping, WHOIS, notes, SSH key and Base64 still keep the
   previous language until their next run.
+- Files tabs: Ctrl+V no longer pastes the server entries cut or copied earlier when files were
+  copied in Explorer since: those are uploaded instead, and the cut or copied entries stay held.
+  Windows only; the "Paste" button and menu entry still paste the entries.
 - Files tabs on one server share their bookmarks: a bookmark added or removed in one tab shows
   in the others, and a tab no longer writes its own list over theirs. When writing the
   bookmarks file fails, nothing changes and the status bar says so. A file written by a newer

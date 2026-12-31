@@ -197,7 +197,7 @@ pub use csharp_settings_import::{CarriedCertificates, ImportedPreferences};
 pub use detail::SavedCredentials;
 pub use external_tools::ExternalToolMessage;
 pub use file_import::{FileKind, ImportFile, PendingImport};
-pub use files_clipboard::{ClipMode, FilesClipboard};
+pub use files_clipboard::{ClipMode, FilesClipboard, SystemClipboard};
 pub use files_edit::SudoAction;
 pub use files_tab::FilesMessage;
 use files_tab::{PendingOperation, PendingPlan};
@@ -3939,6 +3939,8 @@ pub struct App {
     certificate_chip: Box<certificate_chip::CertificateWatch>,
     /// The entries cut in a Files tab, waiting to be pasted.
     files_clipboard: Option<FilesClipboard>,
+    /// Reads what the system's clipboard tells, as the window set it.
+    system_clipboard: fn() -> SystemClipboard,
     /// The files of this computer copied in the local file browser, waiting to be pasted,
     /// where the system's clipboard holds no copied files: everywhere but Windows.
     local_copied: Vec<PathBuf>,
@@ -4222,6 +4224,7 @@ impl App {
             agent_survey_generation: 0,
             certificate_chip: Box::default(),
             files_clipboard: None,
+            system_clipboard: SystemClipboard::default,
             local_copied: Vec::new(),
             edit_dir: heimdall_core::paths::edit_dir(),
             address_test: None,
