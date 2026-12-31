@@ -4807,7 +4807,7 @@ ui-tool-sshserveraudit-batch-no-sessions = There is no saved SSH or SFTP session
 ui-tool-sshserveraudit-batch-typed = Other servers, one host or host:port per line
 ui-tool-sshserveraudit-batch-review = Review targets
 ui-tool-sshserveraudit-batch-targets = { $count ->
-    [one] 1 server
+    [one] { $count } server
    *[other] { $count } servers
  }
 ui-tool-sshserveraudit-batch-sign-in = Gateways to sign in to: { $names }. Your SSH agent may ask you.
@@ -6949,6 +6949,7 @@ ui-settings-rdp-redirection-indicators-hint = Show the redirections that are not
 # "Route via" of the network tools: their TCP connections made from an SSH gateway.
 ui-tool-route-label = Route via
 ui-tool-route-unknown = Unavailable gateway
+ui-tool-route-cannot-use = This gateway cannot be used by the tools. Choose another, or Direct.
 ui-tool-route-direct = Direct (from this computer)
 ui-tool-route-hint = Connections are made from the gateway, which resolves the host name. Nothing is run on the gateway.
 ui-tool-route-refused = This tool needs ICMP, ARP, raw sockets or UDP, which an SSH gateway cannot carry, so it does not run through a gateway. Choose Direct to run it from this computer.
