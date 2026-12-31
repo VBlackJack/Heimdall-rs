@@ -23,6 +23,7 @@
 //! with [`visible_text`] before it is shown: a hostile comment cannot hide, reorder or fake
 //! text. No error repeats the server's own words, only fixed sentences.
 
+mod replace;
 mod search;
 
 use std::path::PathBuf;
@@ -45,6 +46,7 @@ use crate::i18n::fl;
 use crate::shell::Message;
 use crate::styles;
 use crate::tokens::{font_size, spacing};
+pub use replace::ReplaceMessage;
 pub use search::SearchMessage;
 
 /// Width of the key type column: fixed, wide enough for the usual key types.
@@ -141,6 +143,8 @@ pub enum AuthorizedKeysMessage {
     CancelRemove,
     /// The search on several servers.
     Search(SearchMessage),
+    /// The replacement of one key on this server.
+    Replace(ReplaceMessage),
 }
 
 /// A public key line picked from a file or an agent.
@@ -336,6 +340,8 @@ pub struct AuthorizedKeysPane {
     agent_notes: Vec<LocalizedText>,
     /// One key searched on several servers.
     search: search::Search,
+    /// One key replaced on this server.
+    replace: replace::Replace,
 }
 
 impl AuthorizedKeysPane {
@@ -365,6 +371,7 @@ impl AuthorizedKeysPane {
         self.pending_add = None;
         self.drop_agent_keys();
         self.search.gate();
+        self.replace.gate();
     }
 
     /// Tells the pane the sessions open now. The first time, the session the tool was opened
@@ -472,6 +479,7 @@ impl AuthorizedKeysPane {
                 self.refresh(tab)
             }
             AuthorizedKeysMessage::Refresh => self.refresh(tab),
+            AuthorizedKeysMessage::Replace(message) => self.replace_update(tab, message),
             AuthorizedKeysMessage::Listed(generation, result) => {
                 if generation != self.generation {
                     return Task::none();
@@ -948,6 +956,9 @@ impl AuthorizedKeysPane {
         }
         if self.selected.is_some() {
             body = body.push(self.add_card(tab));
+        }
+        if let Some(card) = self.replace_card(tab) {
+            body = body.push(card);
         }
         body = body.push(self.search.view(tab, self.busy));
         super::table_column(body)

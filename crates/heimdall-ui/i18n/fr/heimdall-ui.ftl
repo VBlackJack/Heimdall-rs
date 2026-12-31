@@ -6376,6 +6376,61 @@ ui-tool-authkeys-refresh = Actualiser
 ui-tool-authkeys-refreshing = En cours...
 ui-tool-authkeys-remove = Retirer
 ui-tool-authkeys-cancel = Annuler
+ui-tool-authkeys-replace-title = Remplacer une clé sur ce serveur
+ui-tool-authkeys-replace-old = Clé à retirer
+ui-tool-authkeys-replace-path = Fichier de clé privée de la nouvelle clé
+ui-tool-authkeys-replace-passphrase = Phrase secrète de ce fichier, s'il en a une
+ui-tool-authkeys-replace-start = Remplacer
+ui-tool-authkeys-replace-browse = Parcourir un fichier de clé...
+ui-tool-authkeys-replace-add-question = { $server } : la partie publique de la nouvelle clé est ajoutée si elle n'y est pas encore, puis Heimdall se connecte avec cette seule clé. Rien n'est retiré sans une nouvelle question.
+ui-tool-authkeys-replace-add-confirm = Ajouter et essayer
+ui-tool-authkeys-replace-preparing = { $server } : ajout et essai de la nouvelle clé...
+ui-tool-authkeys-replace-removing = { $server } : retrait de l'ancienne clé et nouvel essai de la nouvelle...
+ui-tool-authkeys-replace-remove-confirm = Retirer l'ancienne clé
+ui-tool-authkeys-replace-old-not-accepted = Le serveur n'accepte pas l'ancienne clé actuellement.
+ui-tool-authkeys-replace-close = Fermer
+ui-tool-authkeys-replace-not-removed = Rien n'a été retiré. { $why }
+ui-tool-authkeys-replace-no-session = Le serveur, le compte ou la route de cette session ne peut pas être reconstitué.
+ui-tool-authkeys-replace-no-answer = Le serveur n'a pas répondu, ou son identité n'est pas celle de confiance.
+ui-tool-authkeys-replace-key-unavailable = La nouvelle clé est inutilisable : vérifiez le fichier et sa phrase secrète, ou l'agent.
+ui-tool-authkeys-replace-anyone = Le serveur laisse entrer ce compte sans clé, ou avec n'importe laquelle : rien ne peut être prouvé.
+ui-tool-authkeys-replace-refused = Le serveur a refusé la nouvelle clé.
+ui-tool-authkeys-replace-second-factor = Le serveur demande un second facteur après la nouvelle clé.
+ui-tool-authkeys-replace-files-not-read = Les fichiers de clés que lit le serveur ne sont pas tous connus.
+ui-tool-authkeys-replace-new-absent = La nouvelle clé n'est pas dans les fichiers que lit le serveur.
+ui-tool-authkeys-replace-new-options = Une ligne de la nouvelle clé porte des options qui peuvent la limiter.
+ui-tool-authkeys-replace-old-absent = L'ancienne clé n'est pas dans ces fichiers.
+ui-tool-authkeys-replace-same-key = C'est la même clé des deux côtés.
+ui-tool-authkeys-replace-authority = Une ligne de l'ancienne clé désigne une autorité de certification.
+ui-tool-authkeys-replace-changed = Un fichier a changé depuis sa lecture.
+ui-tool-authkeys-replace-symlink = Un fichier ou un dossier au-dessus est un lien symbolique.
+ui-tool-authkeys-replace-unsafe = Ce compte ne peut pas remplacer un fichier sans risque.
+ui-tool-authkeys-replace-no-tool = Le serveur n'a pas awk ou cksum.
+ui-tool-authkeys-replace-failed = Le serveur n'a pas pu modifier les fichiers.
+ui-tool-authkeys-replace-unreadable = Les fichiers n'ont pas pu être lus.
+ui-tool-authkeys-replace-revoked = Ancienne clé révoquée : le serveur l'acceptait et la refuse désormais. La nouvelle clé se connecte.
+ui-tool-authkeys-replace-removed = Ancienne clé retirée de ces fichiers. La nouvelle clé se connecte. Le serveur peut encore accepter l'ancienne par des fichiers système ou une commande de clés.
+ui-tool-authkeys-replace-put-back = La nouvelle clé ne s'est pas connectée après le retrait : les fichiers ont été remis comme avant.
+ui-tool-authkeys-replace-remove-question =
+    { $count ->
+        [one] { $server } : la nouvelle clé a ouvert une connexion. Retirer l'ancienne clé de { $count } fichier, { $files } ? L'original est gardé à côté jusqu'à ce que la nouvelle clé se soit connectée une fois de plus. Si ce dossier personnel est partagé avec d'autres machines, elles perdent aussi la clé.
+       *[other] { $server } : la nouvelle clé a ouvert une connexion. Retirer l'ancienne clé de { $files } ? Les originaux sont gardés à côté jusqu'à ce que la nouvelle clé se soit connectée une fois de plus. Si ce dossier personnel est partagé avec d'autres machines, elles perdent aussi la clé.
+    }
+ui-tool-authkeys-replace-originals-left =
+    { $count ->
+        [one] La nouvelle clé se connecte, mais { $count } copie d'un original n'a pas pu être supprimée : { $files }
+       *[other] La nouvelle clé se connecte, mais ces copies des originaux n'ont pas pu être supprimées : { $files }
+    }
+ui-tool-authkeys-replace-not-put-back =
+    { $count ->
+        [one] La nouvelle clé ne s'est pas connectée après le retrait et { $count } fichier n'a pas été remis. L'original est ici : { $files }
+       *[other] La nouvelle clé ne s'est pas connectée après le retrait et les fichiers n'ont pas été remis. Les originaux sont ici : { $files }
+    }
+ui-tool-authkeys-replace-unknown =
+    { $count ->
+        [one] On ne sait pas ce que contient maintenant le serveur. Rien d'autre n'a été fait. Si { $count } fichier a été modifié, l'original est ici : { $files }
+       *[other] On ne sait pas ce que contient maintenant le serveur. Rien d'autre n'a été fait. Si les fichiers ont été modifiés, les originaux sont ici : { $files }
+    }
 ui-tool-authkeys-add = Ajouter la clé
 ui-tool-authkeys-key-label = Clé publique
 ui-tool-authkeys-key-placeholder = ssh-ed25519 AAAA... commentaire

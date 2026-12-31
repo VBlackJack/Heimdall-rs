@@ -6362,6 +6362,61 @@ ui-tool-authkeys-refresh = Actualizar
 ui-tool-authkeys-refreshing = En curso...
 ui-tool-authkeys-remove = Eliminar
 ui-tool-authkeys-cancel = Cancelar
+ui-tool-authkeys-replace-title = Sustituir una clave en este servidor
+ui-tool-authkeys-replace-old = Clave que se quita
+ui-tool-authkeys-replace-path = Archivo de clave privada de la clave nueva
+ui-tool-authkeys-replace-passphrase = Frase de contraseña de ese archivo, si la tiene
+ui-tool-authkeys-replace-start = Sustituir
+ui-tool-authkeys-replace-browse = Buscar un archivo de clave...
+ui-tool-authkeys-replace-add-question = { $server }: se añade la parte pública de la clave nueva si aún no está y después Heimdall inicia sesión solo con ella. No se quita nada sin volver a preguntar.
+ui-tool-authkeys-replace-add-confirm = Añadir y probar
+ui-tool-authkeys-replace-preparing = { $server }: añadiendo y probando la clave nueva...
+ui-tool-authkeys-replace-removing = { $server }: quitando la clave antigua y probando de nuevo la nueva...
+ui-tool-authkeys-replace-remove-confirm = Quitar la clave antigua
+ui-tool-authkeys-replace-old-not-accepted = El servidor no acepta ahora la clave antigua.
+ui-tool-authkeys-replace-close = Cerrar
+ui-tool-authkeys-replace-not-removed = No se ha quitado nada. { $why }
+ui-tool-authkeys-replace-no-session = No se puede reconstruir el servidor, la cuenta o la ruta de esta sesión.
+ui-tool-authkeys-replace-no-answer = El servidor no ha respondido o su identidad no es la de confianza.
+ui-tool-authkeys-replace-key-unavailable = No se puede usar la clave nueva: compruebe el archivo y su frase de contraseña, o el agente.
+ui-tool-authkeys-replace-anyone = El servidor deja entrar en esta cuenta sin clave o con cualquiera: no se puede probar nada.
+ui-tool-authkeys-replace-refused = El servidor ha rechazado la clave nueva.
+ui-tool-authkeys-replace-second-factor = El servidor pide un segundo factor después de la clave nueva.
+ui-tool-authkeys-replace-files-not-read = No se conocen todos los archivos de claves que lee el servidor.
+ui-tool-authkeys-replace-new-absent = La clave nueva no está en los archivos que lee el servidor.
+ui-tool-authkeys-replace-new-options = Una línea de la clave nueva tiene opciones que pueden limitarla.
+ui-tool-authkeys-replace-old-absent = La clave antigua no está en estos archivos.
+ui-tool-authkeys-replace-same-key = Las dos son la misma clave.
+ui-tool-authkeys-replace-authority = Una línea de la clave antigua designa una autoridad de certificación.
+ui-tool-authkeys-replace-changed = Un archivo ha cambiado desde que se leyó.
+ui-tool-authkeys-replace-symlink = Un archivo o una carpeta superior es un enlace simbólico.
+ui-tool-authkeys-replace-unsafe = Esta cuenta no puede sustituir un archivo con seguridad.
+ui-tool-authkeys-replace-no-tool = El servidor no tiene awk o cksum.
+ui-tool-authkeys-replace-failed = El servidor no ha podido cambiar los archivos.
+ui-tool-authkeys-replace-unreadable = No se han podido leer los archivos.
+ui-tool-authkeys-replace-revoked = Clave antigua revocada: el servidor la aceptaba y ahora la rechaza. La clave nueva inicia sesión.
+ui-tool-authkeys-replace-removed = Clave antigua quitada de estos archivos. La clave nueva inicia sesión. El servidor puede seguir aceptando la antigua por archivos del sistema o un comando de claves.
+ui-tool-authkeys-replace-put-back = La clave nueva no ha iniciado sesión después de la retirada: los archivos se han dejado como estaban.
+ui-tool-authkeys-replace-remove-question =
+    { $count ->
+        [one] { $server }: la clave nueva ha iniciado sesión. ¿Quitar la clave antigua de { $count } archivo, { $files }? El original se conserva al lado hasta que la clave nueva vuelva a iniciar sesión. Si esta carpeta personal se comparte con otras máquinas, también pierden la clave.
+       *[other] { $server }: la clave nueva ha iniciado sesión. ¿Quitar la clave antigua de { $files }? Los originales se conservan al lado hasta que la clave nueva vuelva a iniciar sesión. Si esta carpeta personal se comparte con otras máquinas, también pierden la clave.
+    }
+ui-tool-authkeys-replace-originals-left =
+    { $count ->
+        [one] La clave nueva inicia sesión, pero no se ha podido borrar { $count } copia de un original: { $files }
+       *[other] La clave nueva inicia sesión, pero no se han podido borrar estas copias de los originales: { $files }
+    }
+ui-tool-authkeys-replace-not-put-back =
+    { $count ->
+        [one] La clave nueva no ha iniciado sesión después de la retirada y { $count } archivo no se ha restaurado. El original está aquí: { $files }
+       *[other] La clave nueva no ha iniciado sesión después de la retirada y los archivos no se han restaurado. Los originales están aquí: { $files }
+    }
+ui-tool-authkeys-replace-unknown =
+    { $count ->
+        [one] No se sabe qué contiene ahora el servidor. No se ha hecho nada más. Si se cambió { $count } archivo, el original está aquí: { $files }
+       *[other] No se sabe qué contiene ahora el servidor. No se ha hecho nada más. Si los archivos se cambiaron, los originales están aquí: { $files }
+    }
 ui-tool-authkeys-add = Añadir clave
 ui-tool-authkeys-key-label = Clave pública
 ui-tool-authkeys-key-placeholder = ssh-ed25519 AAAA... comentario
