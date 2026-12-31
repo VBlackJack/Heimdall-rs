@@ -1769,9 +1769,11 @@ fn a_deleted_profile_file_keeps_its_last_good_copy_through_an_import() {
 
 // ---- scrollback -------------------------------------------------------------------------
 
-/// Lines of history tab `index` keeps, as many as it can be scrolled back over.
-fn history_of(app: &mut App, index: usize) -> usize {
-    let terminal = &mut app.tabs[index].terminal;
+/// Lines of history `tab` keeps, as many as it can be scrolled back over.
+fn history_of(app: &mut App, tab: TabId) -> usize {
+    // By id: a connected shell docks its files beside it, as a tab of its own.
+    let tab = app.tabs.iter_mut().find(|found| found.id == tab);
+    let terminal = &mut tab.expect("tab").terminal;
     terminal.scroll(1_000_000);
     terminal.display_offset()
 }
@@ -1795,8 +1797,12 @@ fn a_new_scrollback_size_is_for_the_tabs_opened_after_it() {
     let lines = "line\r\n".repeat(1_500);
     output(&mut app, first, first_attempt, lines.as_bytes());
     output(&mut app, second, second_attempt, lines.as_bytes());
-    assert_eq!(history_of(&mut app, 0), 1_500 - GRID.rows + 1, "unchanged");
-    assert_eq!(history_of(&mut app, 1), 1_000);
+    assert_eq!(
+        history_of(&mut app, first),
+        1_500 - GRID.rows + 1,
+        "unchanged"
+    );
+    assert_eq!(history_of(&mut app, second), 1_000);
 }
 
 #[test]
