@@ -4776,6 +4776,7 @@ impl Shell {
             .highlighting(self.terminal_highlighting())
             .ctrl_v(self.app.settings().ctrl_v_paste)
             .ctrl_k(self.app.settings().ctrl_k_terminal)
+            .copy_on_select(self.app.settings().terminal_copy_on_select)
             .interactive(interactive)
             .reduced_motion(self.reduced_motion)
             .font(self.terminal_font())

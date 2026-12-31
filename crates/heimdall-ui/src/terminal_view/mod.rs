@@ -99,6 +99,8 @@ struct State {
     clicks: u8,
     last_motion: Option<(usize, usize)>,
     wheel: f32,
+    /// Ctrl+C copied the selection: the repeats of C are nobody's until it is released.
+    swallow_c: bool,
     modifiers: keyboard::Modifiers,
     preedit: Option<String>,
     screen: RefCell<Option<Screen>>,
@@ -124,6 +126,7 @@ pub struct TerminalView<'a, M> {
     on_capture_menu: Option<fn(TabId) -> M>,
     ctrl_v: heimdall_core::settings::CtrlVPaste,
     ctrl_k: heimdall_core::settings::CtrlKTerminal,
+    copy_on_select: bool,
     /// Windows asks for reduced motion: the cursor does not blink.
     reduced_motion: bool,
     /// The highlight rules matched against the rows drawn; none when off.
@@ -145,6 +148,7 @@ impl<'a, M> TerminalView<'a, M> {
             on_capture_menu: None,
             ctrl_v: heimdall_core::settings::CtrlVPaste::default(),
             ctrl_k: heimdall_core::settings::CtrlKTerminal::default(),
+            copy_on_select: true,
             reduced_motion: false,
             highlighting: None,
         }
@@ -168,6 +172,14 @@ impl<'a, M> TerminalView<'a, M> {
     #[must_use]
     pub fn ctrl_k(mut self, choice: heimdall_core::settings::CtrlKTerminal) -> Self {
         self.ctrl_k = choice;
+        self
+    }
+
+    /// Whether releasing a selection copies it; off, Ctrl+C copies the selection shown
+    /// rather than reach the session.
+    #[must_use]
+    pub fn copy_on_select(mut self, copy_on_select: bool) -> Self {
+        self.copy_on_select = copy_on_select;
         self
     }
 
@@ -338,6 +350,11 @@ impl<M> Widget<M, Theme, iced::Renderer> for TerminalView<'_, M> {
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 state.modifiers = *modifiers;
             }
+            Event::Keyboard(keyboard::Event::KeyReleased {
+                key, physical_key, ..
+            }) if keys::letter(key, *physical_key) == Some('c') => {
+                state.swallow_c = false;
+            }
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 // A click elsewhere (a tab button, the sidebar) leaves the focus here:
                 // nothing else in the window takes typing while the terminal is shown.
@@ -472,6 +489,24 @@ impl<M> Widget<M, Theme, iced::Renderer> for TerminalView<'_, M> {
                 }
                 if state.preedit.is_some() {
                     // The input method is composing: the key is its, not the shell's.
+                    return;
+                }
+                if state.swallow_c && keys::letter(key, *physical_key) == Some('c') {
+                    if *repeat {
+                        shell.capture_event();
+                        return;
+                    }
+                    // A new press: the release was not seen here.
+                    state.swallow_c = false;
+                }
+                if !self.copy_on_select
+                    && !*repeat
+                    && keys::is_ctrl_c(key, *physical_key, *modifiers)
+                    && self.terminal.copyable_selection().is_some()
+                {
+                    state.swallow_c = true;
+                    shell.publish((self.wrap)(AppMessage::CopySelection(self.tab)));
+                    shell.capture_event();
                     return;
                 }
                 // Ctrl+V pastes as chosen; otherwise it is ^V, the session's.
