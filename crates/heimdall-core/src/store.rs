@@ -36,6 +36,7 @@ use crate::profile::{
     RdpProfile, RemoteOs, SshGateway, SshMode, SshProfile, TelnetProfile, ToolProfile, VncProfile,
     WebProfile, WinRmProfile,
 };
+use crate::tunnel_preset::TunnelPreset;
 
 mod mobaxterm_merge;
 
@@ -111,6 +112,9 @@ struct ProfileFile {
     /// nothing.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     agent_key: BTreeMap<String, String>,
+    /// The tunnels kept to be opened in one click.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tunnel_preset: Vec<TunnelPreset>,
 }
 
 /// The remote forward approvals a file holds, as the store keeps them.
@@ -380,6 +384,8 @@ pub struct ProfileStore {
     /// gateway is limited to. Kept here, not on the profile, so that nothing a file brings,
     /// an import, an export or a shared session included, can carry one.
     agent_keys: BTreeMap<ProfileId, String>,
+    /// The tunnels kept to be opened in one click, in the order saved.
+    tunnel_presets: Vec<TunnelPreset>,
     /// What the file held when last read or written here, for a change made outside to be
     /// kept rather than overwritten.
     on_disk: OnDisk,
@@ -441,6 +447,7 @@ impl ProfileStore {
             citrix_ica_approved: BTreeMap::new(),
             remote_forward_approved: BTreeMap::new(),
             agent_keys: BTreeMap::new(),
+            tunnel_presets: Vec::new(),
             on_disk: OnDisk::Unknown,
             recovered: false,
         }
@@ -552,6 +559,7 @@ impl ProfileStore {
             citrix_ica_approved: BTreeMap::new(),
             remote_forward_approved: forward_approvals(file.remote_forward_approved),
             agent_keys: agent_keys_read(file.agent_key),
+            tunnel_presets: file.tunnel_preset,
         };
         store.forget_stale_agent_keys();
         // A file without the table approves nothing: the profiles ask once.
@@ -901,6 +909,50 @@ impl ProfileStore {
             gateways,
             folders,
         })
+    }
+
+    /// The tunnels kept to be opened in one click.
+    #[must_use]
+    pub fn tunnel_presets(&self) -> &[TunnelPreset] {
+        &self.tunnel_presets
+    }
+
+    /// Adds or replaces tunnel presets by identifier; the order of existing ones is kept.
+    pub fn merge_tunnel_presets(&mut self, incoming: impl IntoIterator<Item = TunnelPreset>) {
+        let _ = merge_into(&mut self.tunnel_presets, incoming, |preset| &preset.id);
+    }
+
+    /// Removes the tunnel preset `id`; whether it was there.
+    pub fn remove_tunnel_preset(&mut self, id: &ProfileId) -> bool {
+        let before = self.tunnel_presets.len();
+        self.tunnel_presets.retain(|preset| preset.id != *id);
+        self.tunnel_presets.len() != before
+    }
+
+    /// The saved gateway `id` names, its case ignored when none matches exactly.
+    #[must_use]
+    pub fn gateway_named(&self, id: &ProfileId) -> Option<&SshGateway> {
+        let folded = |id: &ProfileId| id.as_str().trim().to_lowercase();
+        self.gateways
+            .iter()
+            .find(|gateway| gateway.id == *id)
+            .or_else(|| {
+                self.gateways
+                    .iter()
+                    .find(|gateway| folded(&gateway.id) == folded(id))
+            })
+    }
+
+    /// How many tunnel presets go through the saved gateway `id`.
+    #[must_use]
+    pub fn presets_using_gateway(&self, id: &ProfileId) -> usize {
+        self.tunnel_presets
+            .iter()
+            .filter(|preset| {
+                self.gateway_named(&preset.gateway)
+                    .is_some_and(|gateway| gateway.id == *id)
+            })
+            .count()
     }
 
     /// Adds or replaces SSH gateways by identifier; the order of existing ones is kept.
@@ -2031,6 +2083,7 @@ impl ProfileStore {
                     )
                 })
                 .collect(),
+            tunnel_preset: self.tunnel_presets.clone(),
             agent_key: self.agent_keys_to_save(),
         })?;
         last_good_copy::write_keeping_copy(&self.path, &text, Uncopied::Refuse)?;

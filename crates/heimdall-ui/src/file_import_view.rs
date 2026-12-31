@@ -190,6 +190,10 @@ pub fn warning_lines(warnings: &[FileWarning]) -> Vec<String> {
                 let count: usize = *count;
                 fl!("ui-import-file-folders-created", count = count)
             }
+            FileWarning::TunnelPresetsLeftOut { count } => {
+                let count: usize = *count;
+                fl!("ui-import-tunnel-presets-left-out", count = count)
+            }
             FileWarning::UnresolvedVariable { session, name } => fl!(
                 "ui-import-mobaxterm-unresolved-variable",
                 session = session.as_str(),

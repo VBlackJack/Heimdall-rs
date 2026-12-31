@@ -152,6 +152,11 @@ pub enum FileWarning {
         /// How many folders are kept.
         limit: usize,
     },
+    /// Saved tunnel presets the file holds that are not imported.
+    TunnelPresetsLeftOut {
+        /// How many.
+        count: usize,
+    },
     /// Empty folders the import created: said in the summary, as the C#
     /// `ImportEmptyFoldersCreated`.
     EmptyFoldersCreated {

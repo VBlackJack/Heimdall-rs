@@ -7511,3 +7511,19 @@ ui-tool-authkeys-confirm-options = Se escribirá con las opciones: { $options }
 ui-tool-authkeys-confirm-no-options = Se escribirá sin opciones.
 ui-agent-manage-error-lost = Se perdió la conexión con el agente antes de su respuesta. Compruebe la lista.
 ui-tool-authkeys-confirm-comment = Comentario: { $comment }
+ui-tunnel-save-preset = Guardar como favorito
+ui-tunnel-presets-title = Túneles favoritos guardados
+ui-tunnel-preset-start = Iniciar
+ui-tunnel-preset-delete = Eliminar
+ui-tunnel-preset-gateway-missing = La pasarela de este favorito ya no existe.
+ui-tunnel-preset-local = Puerto { $local } de este equipo hacia { $host }:{ $port }
+ui-tunnel-preset-socks = Proxy SOCKS en el puerto { $local } de este equipo
+ui-tunnel-preset-remote = Inverso: puerto { $port } de la pasarela hacia el puerto { $local } de este equipo
+ui-dialog-delete-gateway-presets = { $count ->
+    [one] - Favoritos de túnel: { $count } (se conserva, pero no puede iniciarse sin su pasarela)
+   *[other] - Favoritos de túnel: { $count } (se conservan, pero no pueden iniciarse sin su pasarela)
+  }
+ui-import-tunnel-presets-left-out = { $count ->
+    [one] No se ha importado { $count } favorito de túnel: se dejan fuera los túneles inversos y las entradas incompletas.
+   *[other] No se han importado { $count } favoritos de túnel: se dejan fuera los túneles inversos y las entradas incompletas.
+  }

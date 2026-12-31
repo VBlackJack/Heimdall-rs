@@ -13,6 +13,10 @@ meant for users is published separately.
 
 ### Added
 
+- **Saved tunnel presets**, as in the C#: **Save as favorite preset** in the New tunnel dialog,
+  and the list on the Tunnels page, each started in one click and checked as a typed tunnel
+  is. Carried over from the C# `SavedTunnelPresets`, reverse ones left out and counted. They are
+  written to `profiles.toml`; **an older version of Heimdall-rs drops them at its first save**.
 - SSH Server Audit: **Several servers** audits ticked SSH and SFTP sessions and typed
   `host[:port]` lines at once (200 at most, four at a time on each route). Each server and its
   route are listed before Start, rows arrive as servers answer, and each result is compared with

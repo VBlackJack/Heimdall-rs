@@ -7451,3 +7451,19 @@ ui-tool-authkeys-confirm-options = Written with the options: { $options }
 ui-tool-authkeys-confirm-no-options = Written with no options.
 ui-agent-manage-error-lost = The connection to the agent was lost before it answered. Check the list.
 ui-tool-authkeys-confirm-comment = Comment: { $comment }
+ui-tunnel-save-preset = Save as favorite preset
+ui-tunnel-presets-title = Saved tunnel presets
+ui-tunnel-preset-start = Start
+ui-tunnel-preset-delete = Delete
+ui-tunnel-preset-gateway-missing = The gateway of this preset no longer exists.
+ui-tunnel-preset-local = Port { $local } here to { $host }:{ $port }
+ui-tunnel-preset-socks = SOCKS proxy on port { $local } here
+ui-tunnel-preset-remote = Reverse: port { $port } on the gateway to port { $local } here
+ui-dialog-delete-gateway-presets = { $count ->
+    [one] - Tunnel presets: { $count } (kept, but it cannot start without its gateway)
+   *[other] - Tunnel presets: { $count } (kept, but they cannot start without their gateway)
+  }
+ui-import-tunnel-presets-left-out = { $count ->
+    [one] { $count } saved tunnel preset was not imported: reverse tunnels and incomplete entries are left out.
+   *[other] { $count } saved tunnel presets were not imported: reverse tunnels and incomplete entries are left out.
+  }

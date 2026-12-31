@@ -716,6 +716,13 @@ impl App {
             web: written(List::Web, report.web, &by_slot),
             // The file picker's previews hold no tool entries: only a C# file has them.
             tools: report.tools,
+            // With their gateways, only when a profile is written.
+            tunnel_presets: if written_any {
+                report.tunnel_presets
+            } else {
+                Vec::new()
+            },
+            tunnel_presets_left_out: report.tunnel_presets_left_out,
             // As the C#, the file's gateways are reconciled only when a profile is written.
             gateways: if written_any {
                 report.gateways

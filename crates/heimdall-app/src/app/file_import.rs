@@ -464,6 +464,7 @@ impl App {
             let tools = store.merge_tools(report.tools);
             // Counted on their own line, as the C# summary counts them.
             store.merge_gateways(report.gateways);
+            store.merge_tunnel_presets(report.tunnel_presets);
             // C# #825: a folder of the file with no session is kept, once; one that is there
             // already (a session's, or an earlier import's) stays as it is.
             let created_folders = store.add_folders(folders);
@@ -499,16 +500,12 @@ impl App {
                     .into_iter()
                     .map(|skipped| (server_text(&skipped.name), skipped.reason))
                     .collect(),
-                warnings: {
-                    let mut warnings = reset_and_kept_warnings(resets, kept);
-                    warnings.extend(self.forget_moved_passwords(&moved));
-                    if created_folders > 0 {
-                        warnings.push(FileWarning::EmptyFoldersCreated {
-                            count: created_folders,
-                        });
-                    }
-                    warnings
-                },
+                warnings: summary_warnings(
+                    reset_and_kept_warnings(resets, kept),
+                    self.forget_moved_passwords(&moved),
+                    report.tunnel_presets_left_out,
+                    created_folders,
+                ),
                 stored_credentials: None,
                 recording: Box::default(),
                 dropped: report
@@ -535,6 +532,29 @@ impl App {
             }
         }
     }
+}
+
+/// The lines of the summary: what was `reset` or kept, the passwords `moved` sessions lost,
+/// the presets left out and the empty folders made.
+fn summary_warnings(
+    reset: Vec<FileWarning>,
+    moved: Vec<FileWarning>,
+    presets_left_out: usize,
+    created_folders: usize,
+) -> Vec<FileWarning> {
+    let mut warnings = reset;
+    warnings.extend(moved);
+    if presets_left_out > 0 {
+        warnings.push(FileWarning::TunnelPresetsLeftOut {
+            count: presets_left_out,
+        });
+    }
+    if created_folders > 0 {
+        warnings.push(FileWarning::EmptyFoldersCreated {
+            count: created_folders,
+        });
+    }
+    warnings
 }
 
 /// Makes the saved profiles of `replacing` ready for the file's profile written under their

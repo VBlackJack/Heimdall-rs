@@ -4157,6 +4157,10 @@ impl Shell {
             gateway_password: &self.gateway_password,
             gateway_passphrase: &self.gateway_passphrase,
             gateways: self.app.gateways(),
+            gateway_presets: match &self.app.dialog {
+                Some(Dialog::ConfirmDeleteGateway { id, .. }) => self.app.presets_using_gateway(id),
+                _ => 0,
+            },
             tunnel_problem: self.app.tunnel_problem(),
             tunnel_attempts: self.app.settings().tunnel_reconnect_attempts,
             share: self.app.share_info(),
@@ -6864,11 +6868,19 @@ impl Shell {
             ]
             .height(Length::Fill)
             .into(),
-            Page::Tunnels => crate::tunnels_view::page(
+            Page::Tunnels => crate::tunnels_view::page_with_presets(
                 &self.app.tunnels,
                 &self.app.session_routes(),
                 &self.app.session_forward_rows(),
                 self.app.selected_tunnel(),
+                self.app
+                    .tunnel_presets()
+                    .iter()
+                    .map(|preset| crate::tunnels_view::PresetRow {
+                        preset,
+                        gateway: self.app.preset_gateway(preset),
+                    })
+                    .collect(),
             ),
             Page::Tools => crate::tools::catalog::page(&self.app, &self.tools_search),
             Page::Scheduled => crate::scheduled_view::page(&self.app),
@@ -12048,6 +12060,8 @@ struct Forms<'a> {
     gateway_passphrase: &'a str,
     /// Saved SSH gateways, for the lists to choose from.
     gateways: &'a [SshGateway],
+    /// Tunnel presets going through the gateway the delete question is about.
+    gateway_presets: usize,
     /// What stops the "New tunnel" dialog's tunnel from opening, if anything.
     tunnel_problem: Option<heimdall_app::tunnel::TunnelProblem>,
     /// Attempts the "New tunnel" dialog says a dropped tunnel is given.
@@ -16346,6 +16360,23 @@ fn plain_question_view<'a>(dialog: &Dialog) -> Element<'a, Message> {
     )
 }
 
+/// The delete-gateway question, saying how many tunnel presets go through it: they stay,
+/// and cannot start any more.
+fn delete_gateway_view<'a>(dialog: &Dialog, presets: usize) -> Element<'a, Message> {
+    let (title, mut body, action) = plain_question(dialog);
+    if presets > 0 {
+        body.push('\n');
+        body.push_str(&fl!("ui-dialog-delete-gateway-presets", count = presets));
+    }
+    dialog_parts::question_defaulting(
+        plain_severity(dialog),
+        title,
+        body,
+        action,
+        dialog.declines_on_enter(),
+    )
+}
+
 /// How serious a plain question is: a deletion destroys; leaving with sessions live,
 /// broadcasting, resetting or rewriting settings warn; recording sessions informs.
 fn plain_severity(dialog: &Dialog) -> Severity {
@@ -16404,10 +16435,10 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::ConfirmApplySshMode { .. }
         | Dialog::ConfirmApplyRdpMode { .. }
         | Dialog::ConfirmDeleteMacro(_)
-        | Dialog::ConfirmDeleteGateway { .. }
         | Dialog::ConfirmDeleteProfile { .. }
         | Dialog::ConfirmCitrixTerminate { .. }
         | Dialog::ConfirmDelete { .. } => plain_question_view(dialog),
+        Dialog::ConfirmDeleteGateway { .. } => delete_gateway_view(dialog, forms.gateway_presets),
         Dialog::ConfirmSettingsExportPaths { count } => {
             crate::settings_file::export_question(*count)
         }

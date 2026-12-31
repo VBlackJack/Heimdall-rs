@@ -134,6 +134,8 @@ pub enum Notice {
     },
     /// A tunnel could not be opened, for this reason.
     TunnelFailed(UiError),
+    /// A saved tunnel preset could not be started.
+    TunnelPresetRefused(crate::tunnel::TunnelProblem),
     /// A `-D` tunnel opened: a SOCKS5 proxy on this local port.
     TunnelProxyOpened(u16),
     /// A `-R` tunnel opened.

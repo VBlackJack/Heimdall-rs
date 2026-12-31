@@ -645,6 +645,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::TunnelProxyOpened(_)
             | Notice::TunnelRemoteOpened { .. }
             | Notice::TunnelFailed(_)
+            | Notice::TunnelPresetRefused(_)
             | Notice::TunnelClosed { .. }
             | Notice::AllTunnelsClosed
             | Notice::TunnelReconnected(_)
