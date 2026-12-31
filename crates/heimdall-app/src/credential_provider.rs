@@ -81,8 +81,8 @@ const OUTPUT_CAPACITY: usize = MAX_OUTPUT_BYTES + 1 + 1024;
 const REAP_POLL: Duration = Duration::from_millis(10);
 const REAP_TRIES: u32 = 300;
 
-/// The password managers' own programs a command may name without a path: the name, then the
-/// folder under Program Files and the file its installer puts there.
+/// The password managers' own programs a command may name without a path: the name, then
+/// their usual folder under Program Files and their file there.
 const INSTALLED_PROGRAMS: [(&str, &str, &str); 2] = [
     ("keepassxc-cli", "KeePassXC", "keepassxc-cli.exe"),
     ("KPScript", "KeePass Password Safe 2", "KPScript.exe"),
@@ -417,9 +417,9 @@ fn program_folders() -> Vec<PathBuf> {
     }
 }
 
-/// `argv` with its program replaced by where it is [installed], when it is found: the
-/// installers of these programs do not put them on the `PATH`. The copy in Program Files then
-/// wins over one on the `PATH`.
+/// `argv` with its program replaced by where it is [installed], when it is found: these
+/// programs need not be on the `PATH`. The copy in Program Files then wins over one on the
+/// `PATH`.
 fn with_installed_program(
     mut argv: Vec<String>,
     folders: &[PathBuf],

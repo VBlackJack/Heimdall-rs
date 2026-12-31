@@ -173,7 +173,7 @@ comme ils étaient dans le C# : vérifiez-les avant de vous connecter.
 
 ## Pas encore porté
 
-- **Politique cryptographique SSH** (standard, moderne stricte ou compatible ancien, par session, par passerelle et dans les paramètres) : l'import indique quelles sessions et passerelles en avaient une stricte ou ancienne ; celle des paramètres est laissée de côté sans le dire. Pas encore d'issue.
+- **Politique cryptographique SSH** (standard, moderne stricte ou compatible ancien, par session, par passerelle et dans les paramètres) : l'import indique quelles sessions et passerelles en avaient une stricte ou ancienne ; l'import de sessions et la migration des données de ce poste laissent de côté celle des paramètres sans le dire, et la relecture d'un fichier produit par **Exporter les paramètres** du C# la nomme parmi les réglages non importés. Pas encore d'issue.
 - **Commande de démarrage SSH** et **variables SetEnv** d'une session : l'import indique quelles sessions en avaient, sans en garder le texte. Pas encore d'issue.
 - **Privilege Launcher** (`PRIVLAUNCH`) : le C# a 59 outils, cette version a les 58 autres. Avec le gestionnaire d'`authorized_keys`, une entrée de menu dans le C# et un outil ici, cette version en a 59 aussi. Une entrée d'outil C# pour lui est importée et conservée, et l'ouvrir indique que l'outil n'est pas dans cette version. Pas encore d'issue.
 - **Recipes** (outils de programmes définis par l'utilisateur, côté C#) : non portés, par décision. Le C# les restreint avec les permissions de fichiers Windows et des objets de travail, qui demandent des appels natifs que cette version ne fait pas, et il n'existe pas de règle équivalente sous Linux. Les lanceurs d'outils externes sont disponibles.
