@@ -125,8 +125,9 @@ impl Board {
 
     /// Empties the clipboard of a secret, under one hold from the read to the clear: `open`
     /// takes the clipboard, `None` when it cannot be had, `holds` reads whether the secret
-    /// is still on it, and `empty` clears it. Left as it is when something else changed it
-    /// since just before the read. It is no copy: a text still waiting stays waiting.
+    /// is still on it, and `empty` clears it. The hold keeps every other program out, so the
+    /// comparison is enough: the same secret written again by one is still cleared. It is no
+    /// copy: a text still waiting stays waiting.
     pub(crate) fn clear<H, E>(
         &self,
         sequence: impl Fn() -> Option<NonZeroU32>,
@@ -135,12 +136,11 @@ impl Board {
         empty: impl FnOnce(H) -> Result<(), E>,
     ) -> Result<(), E> {
         let mut ours = self.lock();
-        let before = sequence();
         // Declared after the lock: given back before it.
         let Some(held) = open() else {
             return Ok(());
         };
-        if !holds(&held) || changed_by_another(before, sequence(), None) {
+        if !holds(&held) {
             return Ok(());
         }
         let emptied = empty(held);
@@ -436,8 +436,8 @@ mod tests {
     }
 
     #[test]
-    fn a_clear_is_given_up_once_the_clipboard_changed_since_before_the_read() {
-        assert!(!cleared(&Board::new(), true, &Cell::new(1), 1));
+    fn the_same_secret_written_again_meanwhile_is_still_cleared() {
+        assert!(cleared(&Board::new(), true, &Cell::new(1), 1));
     }
 
     #[test]
