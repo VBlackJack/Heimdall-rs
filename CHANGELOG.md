@@ -49,6 +49,10 @@ meant for users is published separately.
 
 ### Fixed
 
+- SecNumCloud audit: the depth now chooses the ports probed (Standard adds the TLS ports of
+  mail, directory, FTP and web administration, Deep other enterprise ports), so those ports
+  can change the network and cryptography results; the help and the default-credential line
+  say what is and is not tested.
 - Command Library: a parameter with a fixed set of values is a list to choose from, its
   description is its tooltip, and a refused value is named with the values offered.
 - SSH Config Generator: a key path with a space, a quote or a network path is quoted so

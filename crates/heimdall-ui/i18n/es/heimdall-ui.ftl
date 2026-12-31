@@ -5174,18 +5174,18 @@ ui-tool-secnumcloud-help =
     Auditoría de seguridad automatizada según los requisitos de ANSSI SecNumCloud v3.2.
 
     Ámbito:
-    Introduce los hosts que se van a auditar, un nombre de host o dirección IP por línea. Los rangos CIDR no se expanden y se rechazan.
+    Introduce un nombre de host o dirección IP por línea, o una sola subred IPv4 de /16 a /32.
 
     Capítulos auditados:
     - Seguridad de red (cap. 9): Inventario de puertos, cabeceras HTTP, segmentación
     - Criptografía (cap. 10): Versiones TLS, suites de cifrado, certificados, claves SSH
-    - Control de acceso (cap. 11): Credenciales por defecto, firma SMB, comunidades SNMP
-    - Operaciones (cap. 12): SPF/DKIM/DMARC, CAA, búsqueda de CVE, inventario de servicios
+    - Control de acceso (cap. 11): Servicios SMB y SNMP encontrados. No se prueban las credenciales por defecto, la firma SMB ni las comunidades SNMP
+    - Operaciones (cap. 12): Búsqueda de CVE, inventario de servicios. No se prueban SPF/DKIM/DMARC ni CAA
 
-    Profundidad:
-    - Rápida: Solo comprobaciones esenciales (~2 min)
-    - Estándar: Auditoría completa (~5 min)
-    - Profunda: Enumeración extendida (~15 min)
+    Profundidad (puertos sondeados en cada host):
+    - Rápida: Los puertos más comunes
+    - Estándar: Rápida, más los puertos TLS de correo, directorio, FTP y administración web
+    - Profunda: Estándar, más otros puertos empresariales comunes (más lenta)
 
     Exportaciones:
     - HTML: Informe independiente para auditores
@@ -5314,7 +5314,7 @@ ui-tool-secnumcloud-cry03-evidence-signature = Puerto { $port }: certificado fir
 ui-tool-secnumcloud-cry03-evidence-expired = Puerto { $port }: certificado caducado el { $date }
 ui-tool-secnumcloud-cry03-evidence-soon = Puerto { $port }: el certificado caduca el { $date }
 ui-tool-secnumcloud-tls-unread = Puerto { $port }: no se leyó ninguna respuesta TLS.
-ui-tool-secnumcloud-acc01-skipped = Nunca se prueba por diseño: esta auditoría no inicia sesión con credenciales predeterminadas (lo hace el escáner de credenciales predeterminadas).
+ui-tool-secnumcloud-acc01-skipped = Nunca se prueba por diseño: ninguna herramienta de Heimdall inicia sesión con credenciales predeterminadas. El escáner de credenciales predeterminadas solo lista las conocidas.
 ui-tool-secnumcloud-acc02-not-tested = { $count ->
     [one] { $count } servicio SMB encontrado
    *[other] { $count } servicios SMB encontrados

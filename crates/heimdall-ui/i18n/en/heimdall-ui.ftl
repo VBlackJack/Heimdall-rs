@@ -5118,18 +5118,18 @@ ui-tool-secnumcloud-help =
     Automated security audit against ANSSI SecNumCloud v3.2 requirements.
 
     Scope:
-    Enter the hosts to audit, one host name or IP address per line. CIDR ranges are not expanded and are refused.
+    Enter one host name or IP address per line, or one single IPv4 subnet from /16 to /32.
 
     Chapters audited:
     - Network Security (Ch.9): Port inventory, HTTP headers, segmentation
     - Cryptography (Ch.10): TLS versions, cipher suites, certificates, SSH keys
-    - Access Control (Ch.11): Default credentials, SMB signing, SNMP communities
-    - Operations (Ch.12): SPF/DKIM/DMARC, CAA, CVE lookup, service inventory
+    - Access Control (Ch.11): SMB and SNMP services found. Default credentials, SMB signing and SNMP communities are not tested
+    - Operations (Ch.12): CVE lookup, service inventory. SPF/DKIM/DMARC and CAA are not tested
 
-    Depth:
-    - Quick: Essential checks only (~2 min)
-    - Standard: Full audit (~5 min)
-    - Deep: Extended enumeration (~15 min)
+    Depth (the ports probed on each host):
+    - Quick: The most common ports
+    - Standard: Quick, plus the TLS ports of mail, directory, FTP and web administration services
+    - Deep: Standard, plus other common enterprise ports (slower)
 
     Exports:
     - HTML: Standalone report for auditors
@@ -5255,7 +5255,7 @@ ui-tool-secnumcloud-cry03-evidence-signature = Port { $port }: certificate signe
 ui-tool-secnumcloud-cry03-evidence-expired = Port { $port }: certificate expired on { $date }
 ui-tool-secnumcloud-cry03-evidence-soon = Port { $port }: certificate expires on { $date }
 ui-tool-secnumcloud-tls-unread = Port { $port }: no TLS answer was read.
-ui-tool-secnumcloud-acc01-skipped = Never tried by design: this audit does not log in with default credentials (the Default Credential Scanner does).
+ui-tool-secnumcloud-acc01-skipped = Never tried by design: no Heimdall tool logs in with default credentials. The Default Credential Scanner only lists the known ones.
 ui-tool-secnumcloud-acc02-not-tested = { $count ->
     [one] { $count } SMB service found
    *[other] { $count } SMB services found

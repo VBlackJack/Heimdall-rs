@@ -34,21 +34,48 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Controls the breadth and duration of the audit scan.
+/// The ports every depth probes.
+const QUICK_PORTS: [u16; 16] = [
+    21, 22, 23, 25, 53, 80, 161, 443, 445, 1433, 3306, 3389, 5432, 6379, 8080, 8443,
+];
+
+/// What `Deep` adds: the other TCP ports of the C# `CartographyEngine.StandardPorts`, its
+/// UDP-only ones (67, 162, 623, 1900) left out.
+const DEEP_PORTS: [u16; 48] = [
+    88, 110, 111, 135, 139, 143, 389, 464, 514, 554, 587, 631, 902, 1434, 1521, 1883, 2049, 2375,
+    2376, 3000, 3128, 3260, 3268, 5000, 5038, 5060, 5665, 5900, 5901, 5985, 5986, 6443, 6514, 8006,
+    8008, 8123, 8291, 8899, 9090, 9100, 9200, 9300, 10050, 10051, 10250, 27017, 33060, 62078,
+];
+
+/// Which ports the audit probes on each host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum AuditDepth {
-    /// Essential checks only (~2 min).
+    /// The most common ports.
     Quick,
-    /// Full audit across all standard controls (~5 min).
+    /// Those, plus the TLS ports.
     #[default]
     Standard,
-    /// Extended enumeration and brute-force credential checks (~15 min).
+    /// Those, plus other common enterprise ports.
     Deep,
 }
 
 impl AuditDepth {
     /// All depth options for UI dropdowns.
     pub const ALL: [Self; 3] = [Self::Quick, Self::Standard, Self::Deep];
+
+    /// The ports probed on each host, in the order probed, none twice: each depth holds
+    /// the one before.
+    #[must_use]
+    pub fn ports(self) -> Vec<u16> {
+        let mut ports = QUICK_PORTS.to_vec();
+        if self != Self::Quick {
+            ports.extend(TLS_PORTS.iter().filter(|port| !QUICK_PORTS.contains(port)));
+        }
+        if self == Self::Deep {
+            ports.extend(DEEP_PORTS);
+        }
+        ports
+    }
 
     /// Returns the stable identifier for serialization.
     #[must_use]

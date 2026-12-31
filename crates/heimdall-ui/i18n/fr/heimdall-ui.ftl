@@ -5183,18 +5183,18 @@ ui-tool-secnumcloud-help =
     Audit de sécurité automatisé selon les exigences ANSSI SecNumCloud v3.2.
 
     Périmètre :
-    Saisissez les hôtes à auditer, un nom d'hôte ou une adresse IP par ligne. Les plages CIDR ne sont pas développées et sont refusées.
+    Saisissez un nom d'hôte ou une adresse IP par ligne, ou un seul sous-réseau IPv4 de /16 à /32.
 
     Chapitres audités :
     - Sécurité réseau (Ch.9) : Inventaire des ports, en-têtes HTTP, cloisonnement
     - Cryptographie (Ch.10) : Versions TLS, suites de chiffrement, certificats, clés SSH
-    - Contrôle d'accès (Ch.11) : Identifiants par défaut, signature SMB, communautés SNMP
-    - Exploitation (Ch.12) : SPF/DKIM/DMARC, CAA, recherche de CVE, inventaire des services
+    - Contrôle d'accès (Ch.11) : Services SMB et SNMP trouvés. Les identifiants par défaut, la signature SMB et les communautés SNMP ne sont pas testés
+    - Exploitation (Ch.12) : Recherche de CVE, inventaire des services. SPF/DKIM/DMARC et CAA ne sont pas testés
 
-    Profondeur :
-    - Rapide : Contrôles essentiels uniquement (~2 min)
-    - Standard : Audit complet (~5 min)
-    - Approfondi : Énumération étendue (~15 min)
+    Profondeur (ports sondés sur chaque hôte) :
+    - Rapide : Les ports les plus courants
+    - Standard : Rapide, plus les ports TLS de messagerie, d'annuaire, FTP et d'administration web
+    - Approfondi : Standard, plus d'autres ports d'entreprise courants (plus lent)
 
     Exports :
     - HTML : Rapport autonome pour les auditeurs
@@ -5323,7 +5323,7 @@ ui-tool-secnumcloud-cry03-evidence-signature = Port { $port } : certificat sign�
 ui-tool-secnumcloud-cry03-evidence-expired = Port { $port } : certificat expiré le { $date }
 ui-tool-secnumcloud-cry03-evidence-soon = Port { $port } : le certificat expire le { $date }
 ui-tool-secnumcloud-tls-unread = Port { $port } : aucune réponse TLS n'a été lue.
-ui-tool-secnumcloud-acc01-skipped = Volontairement non testé : cet audit ne se connecte pas avec des identifiants par défaut (le scanner d'identifiants par défaut le fait).
+ui-tool-secnumcloud-acc01-skipped = Volontairement non testé : aucun outil de Heimdall ne se connecte avec des identifiants par défaut. Le scanner d'identifiants par défaut liste seulement ceux qui sont connus.
 ui-tool-secnumcloud-acc02-not-tested = { $count ->
     [one] { $count } service SMB trouvé
    *[other] { $count } services SMB trouvés
