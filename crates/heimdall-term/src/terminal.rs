@@ -695,7 +695,7 @@ impl Terminal {
         mut matcher: impl FnMut(&str) -> Option<Vec<Range<usize>>>,
     ) -> Option<Found> {
         let (top, bottom) = (self.term.topmost_line(), self.term.bottommost_line());
-        let mut matches = Vec::new();
+        let mut hits = Vec::new();
         let mut line = top;
         while line <= bottom {
             let (text, columns) = self.row_text(line);
@@ -703,7 +703,7 @@ impl Terminal {
                 self.term.selection = None;
                 return None;
             };
-            matches.extend(
+            hits.extend(
                 ranges
                     .into_iter()
                     .filter(|range| !range.is_empty())
@@ -715,7 +715,7 @@ impl Terminal {
             );
             line += 1;
         }
-        self.land(&matches, direction)
+        self.land(&hits, direction)
     }
 
     /// The text of the row at `line`, and the column of each of its bytes.

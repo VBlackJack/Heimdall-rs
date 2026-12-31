@@ -80,9 +80,9 @@ fn search(
     let matcher = |row: &str| {
         stopped = overdue();
         let mut ranges = Vec::new();
-        let mut matches = pattern.find_iter(row);
+        let mut hits = pattern.find_iter(row);
         while !stopped {
-            let Some(found) = matches.next() else {
+            let Some(found) = hits.next() else {
                 return Some(ranges);
             };
             ranges.push(found.range());
