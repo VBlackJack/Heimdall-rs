@@ -11,6 +11,11 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Added
+
+- Terminal search: **match case** (`Aa`) and **regular expression** (`.*`) options, as the C#
+  search bar. An invalid expression, or a search too costly to make, is said in the bar.
+
 ### Fixed
 
 - Files tabs: Ctrl+V no longer pastes the server entries cut or copied earlier when files were

@@ -271,6 +271,7 @@ pub fn floating_message_allowed(message: &Message, tab: &Tab) -> bool {
         // The search bar over its terminal, drawn in its window.
         | Message::FinderQuery { tab: named, .. }
         | Message::FinderFind { tab: named, .. }
+        | Message::FinderToggle { tab: named, .. }
         | Message::FinderClose(named) => *named == tab.id,
         // What is typed into its question, which only it asks.
         Message::Field { question, .. } | Message::FocusField { question, .. } => tab

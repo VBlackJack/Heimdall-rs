@@ -141,3 +141,56 @@ fn a_match_after_wide_characters_is_selected_at_its_own_columns() {
     assert!(term.find("\u{130}s", FindDirection::Up).is_some());
     assert_eq!(term.selected_text().as_deref(), Some("\u{130}s"));
 }
+
+/// What `needle` matches in a row, as a matcher of `find_with`.
+fn literal(row: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
+    row.match_indices(needle)
+        .map(|(at, found)| at..at + found.len())
+        .collect()
+}
+
+#[test]
+fn a_matcher_reads_the_rows_as_written_and_its_bytes_land_on_their_columns() {
+    let mut term = Terminal::new(GridSize { cols: 30, rows: 3 }, TerminalConfig::default());
+    term.feed("\u{65e5}\u{672c} Error\r\nerror \u{e9}t\u{e9}\r\n".as_bytes());
+    let mut rows = Vec::new();
+    let nothing = term.find_with(FindDirection::Up, |row| {
+        rows.push(row.to_owned());
+        Some(Vec::new())
+    });
+    assert_eq!(nothing, None);
+    assert_eq!(
+        rows,
+        ["\u{65e5}\u{672c} Error", "error \u{e9}t\u{e9}", ""],
+        "the case kept, the trailing blanks trimmed"
+    );
+
+    let case = |row: &str| Some(literal(row, "Error"));
+    assert_eq!(term.find_with(FindDirection::Up, case), found(1, 1));
+    assert_eq!(term.selected_text().as_deref(), Some("Error"));
+    term.clear_selection();
+    let accented = |row: &str| Some(literal(row, "\u{e9}t\u{e9}"));
+    assert_eq!(term.find_with(FindDirection::Up, accented), found(1, 1));
+    assert_eq!(term.selected_text().as_deref(), Some("\u{e9}t\u{e9}"));
+}
+
+#[test]
+fn an_empty_range_is_no_match_and_a_matcher_that_stops_finds_nothing() {
+    let mut term = terminal();
+    assert_eq!(term.find("error", FindDirection::Up), found(3, 3));
+    assert_eq!(
+        term.find_with(FindDirection::Up, |_| Some(std::iter::once(0..0).collect())),
+        None
+    );
+    assert_eq!(term.selected_text(), None);
+
+    assert_eq!(term.find("error", FindDirection::Up), found(3, 3));
+    let mut asked = 0;
+    let stopped = term.find_with(FindDirection::Up, |row| {
+        asked += 1;
+        (asked < 5).then(|| literal(row, "line"))
+    });
+    assert_eq!(stopped, None, "matches before the stop are dropped");
+    assert_eq!(asked, 5, "no row after it");
+    assert_eq!(term.selected_text(), None);
+}

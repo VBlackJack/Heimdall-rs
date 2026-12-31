@@ -107,7 +107,7 @@ use crate::dialog_place::anchored;
 use crate::even_grid::EvenGrid;
 use crate::even_width::EvenWidth;
 use crate::files_view;
-use crate::finder::Finder;
+use crate::finder::{FindOption, Finder};
 use crate::floating_view::{FloatEvent, FloatingWindow};
 use crate::i18n::fl;
 use crate::icons::{self, Icon, Tint};
@@ -1235,6 +1235,13 @@ pub enum Message {
         /// Down or up.
         direction: FindDirection,
     },
+    /// Turn an option of the search bar over `tab`'s terminal on or off.
+    FinderToggle {
+        /// The tab searched.
+        tab: TabId,
+        /// The option.
+        option: FindOption,
+    },
     /// Close the search bar over this tab's terminal.
     FinderClose(TabId),
     /// Files are dragged over the window, or no longer.
@@ -1514,6 +1521,7 @@ impl fmt::Debug for Message {
             Self::PaletteClose => f.write_str("PaletteClose"),
             Self::FinderQuery { tab, .. } => write!(f, "FinderQuery({tab:?}, ..)"),
             Self::FinderFind { tab, direction } => write!(f, "FinderFind({tab:?}, {direction:?})"),
+            Self::FinderToggle { tab, option } => write!(f, "FinderToggle({tab:?}, {option:?})"),
             Self::FinderClose(tab) => write!(f, "FinderClose({tab:?})"),
             Self::LogDirectoryEdited(_) => f.write_str("LogDirectoryEdited(..)"),
             Self::EditorEdited(_) => f.write_str("EditorEdited(..)"),
@@ -3553,6 +3561,7 @@ impl Shell {
             | Message::PaletteClose) => self.palette_message(message),
             message @ (Message::FinderQuery { .. }
             | Message::FinderFind { .. }
+            | Message::FinderToggle { .. }
             | Message::FinderClose(_)) => self.finder_message(message),
             message @ (Message::LogDirectoryEdited(_)
             | Message::LogDirectoryApply
@@ -4599,6 +4608,7 @@ impl Shell {
         let tab = match &message {
             Message::FinderQuery { tab, .. }
             | Message::FinderFind { tab, .. }
+            | Message::FinderToggle { tab, .. }
             | Message::FinderClose(tab) => *tab,
             _ => return Vec::new(),
         };
@@ -4620,12 +4630,23 @@ impl Shell {
             Message::FinderQuery { query, .. } => finder.query = query,
             Message::FinderFind { direction, .. } => {
                 finder.searched = Some(finder.query.clone());
-                let query = finder.query.clone();
-                return self.app.update(AppMessage::FindInTerminal {
-                    tab,
-                    query,
-                    direction,
-                });
+                let find = find_message(finder, direction);
+                return self.app.update(find);
+            }
+            // The last search no longer holds: what is typed is looked for again.
+            Message::FinderToggle { option, .. } => {
+                match option {
+                    FindOption::MatchCase => finder.match_case = !finder.match_case,
+                    FindOption::Regex => finder.regex = !finder.regex,
+                }
+                let typed = !finder.query.is_empty();
+                finder.searched = typed.then(|| finder.query.clone());
+                let find = typed.then(|| find_message(finder, FindDirection::Down));
+                let mut effects = self.app.update(AppMessage::ResetFind(tab));
+                if let Some(find) = find {
+                    effects.extend(self.app.update(find));
+                }
+                return effects;
             }
             _ => *slot = None,
         }
@@ -4699,7 +4720,12 @@ impl Shell {
         match finder {
             Some(finder) => stack![
                 shown,
-                crate::finder::view(finder, tab.find_found, self.modifiers.shift())
+                crate::finder::view(
+                    finder,
+                    tab.find_found,
+                    tab.find_problem,
+                    self.modifiers.shift()
+                )
             ]
             .into(),
             None => shown,
@@ -11011,6 +11037,17 @@ fn pick_save_folder(tab: TabId, main: Option<window::Id>) -> Task<Message> {
             })
         })
     })
+}
+
+/// The search `finder` asks for, going `direction`.
+fn find_message(finder: &Finder, direction: FindDirection) -> AppMessage {
+    AppMessage::FindInTerminal {
+        tab: finder.tab,
+        query: finder.query.clone(),
+        match_case: finder.match_case,
+        regex: finder.regex,
+        direction,
+    }
 }
 
 /// This side's clipboard for the desktop of `tab`, read off the window's thread: the files
