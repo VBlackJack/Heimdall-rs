@@ -326,7 +326,7 @@ async fn a_shell_gone_meanwhile_a_missing_account_or_another_dialog_sends_nothin
     let (unnamed, _) = shell(&mut app_b);
     drop_on(&mut app_b, unnamed.0, &file(other.path()));
     assert!(app_b.dialog.is_none());
-    assert_eq!(app_b.notice(), Some(&Notice::TerminalDropNoProfile));
+    assert_eq!(app_b.notice(), Some(&Notice::TerminalDropNoUser));
 }
 
 async fn open_vault_job(effects: Vec<Effect>) -> (VaultTicket, Result<OpenedVault, VaultProblem>) {
@@ -469,4 +469,18 @@ async fn a_files_tab_closed_before_it_connects_says_so() {
     app.update(Message::RequestCloseTab(pane.0));
     assert!(app.tab(pane.0).is_none());
     assert_eq!(app.notice(), Some(&Notice::TerminalDropTabClosed));
+}
+
+#[tokio::test]
+async fn a_shell_whose_profile_is_not_saved_sends_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), Some("admin"), false);
+    let (shell, _) = shell(&mut app);
+    // Deleted while its shell stays open.
+    app.update(Message::RequestDeleteProfile(ProfileId::new("a")));
+    app.update(Message::ConfirmDialog);
+    assert!(app.profiles().is_empty());
+    drop_on(&mut app, shell.0, &file(dir.path()));
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert_eq!(app.notice(), Some(&Notice::TerminalDropNoProfile));
 }
