@@ -14350,10 +14350,14 @@ fn tab_dialog(dialog: &Dialog) -> Element<'_, Message> {
             fl!("ui-dialog-close-transfers-body", name = name.as_str()),
             fl!("ui-dialog-close-tab-confirm"),
         ),
-        Dialog::ConfirmCloseEdits { name, .. } => (
+        Dialog::ConfirmCloseEdits { name, unsent, .. } => (
             Severity::Warning,
             fl!("ui-dialog-close-tab-title"),
-            fl!("ui-dialog-close-edits-body", name = name.as_str()),
+            if *unsent {
+                fl!("ui-dialog-close-edits-unsent-body", name = name.as_str())
+            } else {
+                fl!("ui-dialog-close-edits-body", name = name.as_str())
+            },
             fl!("ui-dialog-close-tab-confirm"),
         ),
         Dialog::ConfirmCloseTabs {

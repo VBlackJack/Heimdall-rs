@@ -1498,6 +1498,12 @@ impl App {
         // The text not saved is sealed first: the vault holds the key, and the sessions hold
         // the editors.
         self.seal_dirty_editors();
+        // The saves of external edits are lost only where the tabs close with the lock.
+        let unsent = if self.settings.disconnect_on_lock {
+            self.seal_unsent_edits()
+        } else {
+            Vec::new()
+        };
         self.vault.open = None;
         self.release_held_texts();
         self.forget_vault_key();
@@ -1509,6 +1515,10 @@ impl App {
         // Files dropped on a shell are never sent once locked. After the sessions closed, so
         // that what is said of it is still shown after the unlock.
         self.cancel_terminal_drops();
+        // Said after the sessions closed, so that it is still shown after the unlock.
+        for notice in unsent {
+            self.tell(notice);
+        }
         // Whoever unlocks it finds nothing of what was closed before, as nothing of the
         // sessions shown is drawn behind the lock screen.
         self.recently_closed.clear();

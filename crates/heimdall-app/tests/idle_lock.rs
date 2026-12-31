@@ -683,22 +683,22 @@ async fn a_lock_that_disconnects_leaves_a_tool_with_unsaved_text_open() {
     let mut app = unlocked(dir.path()).await;
     set(&mut app, SettingsMessage::DisconnectOnLock(true));
     let (shell, _) = live(&mut app, "a");
-    let open_tool = |app: &mut App| {
+    let open_tool = |app: &mut App, tool: ToolId| {
         app.update(Message::Tools(ToolsMessage::Open {
-            tool: ToolId::Uuid,
-            title: "UUID".to_owned(),
+            tool,
+            title: "a tool".to_owned(),
             context: ToolContext::default(),
         }));
         app.active.expect("the tool's tab")
     };
-    let saved = open_tool(&mut app);
-    let unsaved = open_tool(&mut app);
-    assert_ne!(saved, unsaved);
-    app.set_tool_unsaved(unsaved, Some("document".to_owned()));
+    let clean = open_tool(&mut app, ToolId::Uuid);
+    let dirty = open_tool(&mut app, ToolId::Hash);
+    assert_ne!(clean, dirty);
+    app.set_tool_unsaved(dirty, Some("document".to_owned()));
 
     app.update(Message::LockVault);
     assert!(app.is_locked());
     assert!(app.tab(shell).is_none());
-    assert!(app.tab(saved).is_none(), "nothing to lose: closed");
-    assert!(app.tab(unsaved).is_some(), "its text would be lost");
+    assert!(app.tab(clean).is_none(), "nothing to lose: closed");
+    assert!(app.tab(dirty).is_some(), "its text would be lost");
 }

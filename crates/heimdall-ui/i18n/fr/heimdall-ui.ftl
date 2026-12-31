@@ -2301,6 +2301,7 @@ ui-citrix-cache-duplicates = { $count ->
 }
 ui-citrix-cache-setting-ignored = Le réglage enregistré { $setting } n'est pas valide et a été ignoré.
 ui-dialog-close-edits-body = "{ $name }" a un fichier ouvert dans un éditeur externe. Fermer le panneau quand même ? L'éditeur reste ouvert, mais plus rien n'enverra sa prochaine sauvegarde au serveur.
+ui-dialog-close-edits-unsent-body = "{ $name }" a un fichier ouvert dans un éditeur externe, et sa dernière sauvegarde n'a pas été envoyée au serveur. Fermer le panneau quand même ? La copie reste dans le dossier de l'éditeur pour environ un jour, mais plus rien ne l'enverra au serveur.
 ui-files-edits-title = Édités dans un éditeur externe
 ui-files-edit-watching = Chaque enregistrement dans l'éditeur est envoyé au serveur.
 ui-files-edit-send-anyway = Envoyer ma version
@@ -2716,6 +2717,10 @@ ui-restore-dont = Ne pas restaurer
 ui-restore-selected = Restaurer la sélection
 ui-recovered-title = Modifications récupérées
 ui-recovered-message = Ces modifications n'étaient pas enregistrées sur le serveur quand Heimdall s'est verrouillé ou arrêté. Elles sont conservées chiffrées sur cet ordinateur pendant 7 jours.
+ui-recovered-external-stored = La dernière sauvegarde de "{ $name }" n'a pas été envoyée au serveur. Elle a été conservée, chiffrée, dans les modifications récupérées pour environ une semaine.
+ui-recovered-external-maybe-sent = La dernière sauvegarde de "{ $name }" a peut-être déjà été envoyée au serveur. Elle a aussi été conservée, chiffrée, dans les modifications récupérées pour environ une semaine.
+ui-recovered-external-full = Les modifications récupérées sont pleines : la dernière sauvegarde de "{ $name }" n'y a pas été conservée. Une copie temporaire reste sur cet ordinateur pour environ un jour.
+ui-recovered-external-in-folder = Votre modification non enregistrée n'a pas pu être conservée chiffrée. Une copie temporaire a été enregistrée sur cet ordinateur pour environ un jour.
 ui-recovered-saved-at = Conservé { $time }
 ui-recovered-unreadable = { $count ->
     [one] { $count } copie conservée n'a pas pu être lue et a été supprimée.

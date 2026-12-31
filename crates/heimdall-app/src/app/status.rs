@@ -371,6 +371,15 @@ pub enum Notice {
     /// An SFTP Files tab was not opened: the SFTP browser is off in the settings, as the C#
     /// `ErrorSftpBrowserDisabled`.
     SftpBrowserDisabled,
+    /// The unsent save of this external edit was kept, sealed, as the lock closed its tab.
+    RecoveredExternalStored(String),
+    /// As [`Self::RecoveredExternalStored`], the save being sent at that moment: it may have
+    /// reached the server.
+    RecoveredExternalMaybeSent(String),
+    /// The unsent save of this external edit has no sealed copy: every place is taken.
+    RecoveredExternalFull(String),
+    /// An unsent save could not be sealed: the editor's own file holds it for about a day.
+    RecoveredEditKeptInEditorFolder,
     /// Files dropped on a shell whose profile is not saved.
     TerminalDropNoProfile,
     /// Files dropped on a shell whose saved profile has no user name.

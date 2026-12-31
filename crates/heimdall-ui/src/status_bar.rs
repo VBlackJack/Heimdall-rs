@@ -211,6 +211,16 @@ fn files_notice(notice: &Notice) -> String {
             reason = crate::texts::error(error)
         ),
         Notice::SftpBrowserDisabled => fl!("ui-status-sftp-browser-disabled"),
+        Notice::RecoveredExternalStored(name) => {
+            fl!("ui-recovered-external-stored", name = name.as_str())
+        }
+        Notice::RecoveredExternalMaybeSent(name) => {
+            fl!("ui-recovered-external-maybe-sent", name = name.as_str())
+        }
+        Notice::RecoveredExternalFull(name) => {
+            fl!("ui-recovered-external-full", name = name.as_str())
+        }
+        Notice::RecoveredEditKeptInEditorFolder => fl!("ui-recovered-external-in-folder"),
         Notice::TerminalDropNoProfile => fl!("ui-terminal-drop-no-profile"),
         Notice::TerminalDropNoUser => fl!("ui-terminal-drop-no-user"),
         Notice::TerminalDropProfileChanged => fl!("ui-terminal-drop-profile-changed"),
@@ -495,6 +505,10 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::ListingInProgress
             | Notice::SftpAutoOpenFailed(_)
             | Notice::SftpBrowserDisabled
+            | Notice::RecoveredExternalStored(_)
+            | Notice::RecoveredExternalMaybeSent(_)
+            | Notice::RecoveredExternalFull(_)
+            | Notice::RecoveredEditKeptInEditorFolder
             | Notice::TerminalDropNoProfile
             | Notice::TerminalDropNoUser
             | Notice::TerminalDropProfileChanged

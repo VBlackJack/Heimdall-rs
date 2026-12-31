@@ -42,6 +42,8 @@ use heimdall_files::{Fingerprint, RemotePath, RemoteSession};
 use tokio_util::sync::CancellationToken;
 
 use crate::files::{FilesError, download_name};
+use crate::integrated_edit::INTEGRATED_EDIT_LIMIT;
+use crate::text_codec::{Decoded, decode, looks_binary};
 
 /// How often edited files are looked at: a save is sent within two looks.
 pub const EDIT_LOOK: std::time::Duration = std::time::Duration::from_secs(2);
@@ -353,6 +355,49 @@ pub struct EditSession {
     /// Saved with sudo, as the user asked: every save goes through it, only over the content
     /// the server has from us (its SHA-256, [`EditSession::sent`]).
     pub privileged: bool,
+}
+
+/// The save of an edited file that the server does not have.
+pub(crate) enum Unsent {
+    /// The server has what the file holds, or the file is gone.
+    No,
+    /// Its text, which a recovered edit can keep.
+    Text(Decoded),
+    /// There is one, or may be, that cannot be kept as text: unreadable, changing as it was
+    /// read, not text, or larger than the editor a copy is restored into opens.
+    Unkeepable,
+}
+
+/// The save of `session`'s local copy not sent to the server.
+pub(crate) fn unsent(session: &EditSession) -> Unsent {
+    let before = match std::fs::metadata(&session.local) {
+        Ok(found) => found,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Unsent::No,
+        Err(_) => return Unsent::Unkeepable,
+    };
+    let modified = before.modified().ok();
+    if modified.is_some() && modified == session.seen && session.refused.is_none() {
+        return Unsent::No;
+    }
+    if before.len() > INTEGRATED_EDIT_LIMIT {
+        return Unsent::Unkeepable;
+    }
+    let Ok(data) = std::fs::read(&session.local) else {
+        return Unsent::Unkeepable;
+    };
+    // Written while it was read: what was read may be half a save.
+    let unchanged = std::fs::metadata(&session.local)
+        .is_ok_and(|after| after.len() == before.len() && after.modified().ok() == modified);
+    if !unchanged || data.len() as u64 != before.len() {
+        return Unsent::Unkeepable;
+    }
+    if hash(&data) == session.sent {
+        return Unsent::No;
+    }
+    if looks_binary(&data) {
+        return Unsent::Unkeepable;
+    }
+    decode(&data).map_or(Unsent::Unkeepable, Unsent::Text)
 }
 
 /// SHA-256 of `data`.

@@ -2295,6 +2295,7 @@ ui-citrix-cache-duplicates = { $count ->
 }
 ui-citrix-cache-setting-ignored = El ajuste guardado { $setting } no es válido y se ignoró.
 ui-dialog-close-edits-body = "{ $name }" tiene un archivo abierto en un editor externo. ¿Cerrar el panel de todos modos? El editor permanece abierto, pero nada enviará su próximo guardado al servidor.
+ui-dialog-close-edits-unsent-body = "{ $name }" tiene un archivo abierto en un editor externo y su último guardado no se ha enviado al servidor. ¿Cerrar el panel de todos modos? La copia permanece en la carpeta del editor durante aproximadamente un día, pero nada la enviará al servidor.
 ui-files-edits-title = Editados en un editor externo
 ui-files-edit-watching = Cada guardado en el editor se envía al servidor.
 ui-files-edit-send-anyway = Enviar mi versión
@@ -2710,6 +2711,10 @@ ui-restore-dont = No restaurar
 ui-restore-selected = Restaurar seleccionadas
 ui-recovered-title = Ediciones recuperadas
 ui-recovered-message = Estos cambios no estaban guardados en el servidor cuando Heimdall se bloqueó o terminó. Se conservan cifrados en este equipo durante 7 días.
+ui-recovered-external-stored = El último guardado de "{ $name }" no se envió al servidor. Se conservó, cifrado, en las modificaciones recuperadas durante aproximadamente una semana.
+ui-recovered-external-maybe-sent = Puede que el último guardado de "{ $name }" ya se haya enviado al servidor. También se conservó, cifrado, en las modificaciones recuperadas durante aproximadamente una semana.
+ui-recovered-external-full = Las modificaciones recuperadas están llenas: el último guardado de "{ $name }" no se conservó allí. Hay una copia temporal en este equipo durante aproximadamente un día.
+ui-recovered-external-in-folder = Su modificación sin guardar no se pudo conservar cifrada. Se guardó una copia temporal en este equipo durante aproximadamente un día.
 ui-recovered-saved-at = Conservado { $time }
 ui-recovered-unreadable = { $count ->
     [one] { $count } copia conservada no se pudo leer y se eliminó.

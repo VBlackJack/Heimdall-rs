@@ -2466,6 +2466,7 @@ ui-citrix-cache-duplicates = { $count ->
 }
 ui-citrix-cache-setting-ignored = The saved setting { $setting } is not valid and was ignored.
 ui-dialog-close-edits-body = "{ $name }" has a file open in an external editor. Close the pane anyway? The editor stays open, but nothing will send its next save to the server.
+ui-dialog-close-edits-unsent-body = "{ $name }" has a file open in an external editor, and its last save has not been sent to the server. Close the pane anyway? The copy stays in the editor folder for about a day, but nothing will send it to the server.
 ui-files-edits-title = Edited in an external editor
 ui-files-edit-watching = Each save in the editor is sent to the server.
 ui-files-edit-send-anyway = Send my version
@@ -2881,6 +2882,10 @@ ui-restore-dont = Don't restore
 ui-restore-selected = Restore selected
 ui-recovered-title = Recovered edits
 ui-recovered-message = These changes were not saved on the server when Heimdall locked or ended. They are kept sealed on this computer for 7 days.
+ui-recovered-external-stored = The last save of "{ $name }" was not sent to the server. It was kept, encrypted, in the recovered edits for about a week.
+ui-recovered-external-maybe-sent = The last save of "{ $name }" may already have been sent to the server. It was also kept, encrypted, in the recovered edits for about a week.
+ui-recovered-external-full = The recovered edits are full: the last save of "{ $name }" was not kept there. A temporary copy is on this computer for about a day.
+ui-recovered-external-in-folder = Your unsaved edit could not be kept encrypted. A temporary copy was saved on this computer for about a day.
 ui-recovered-saved-at = Kept { $time }
 ui-recovered-unreadable = { $count ->
     [one] { $count } kept copy could not be read and was deleted.

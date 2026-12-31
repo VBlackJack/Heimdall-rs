@@ -26,6 +26,7 @@ use heimdall_core::profile::ProfileId;
 use heimdall_core::split_layouts::{self, Orientation};
 
 use super::reconnect::Reopen;
+use super::recovered_edits::has_unsent_save;
 use super::{App, Dialog, Effect, Message, Notice, QuickResult, Tab};
 use crate::ids::TabId;
 
@@ -939,6 +940,7 @@ impl App {
             Dialog::ConfirmCloseEdits {
                 tab: closed,
                 name: tab.display_title().to_owned(),
+                unsent: tabs.iter().any(|tab| has_unsent_save(tab)),
             }
         } else if tabs.iter().any(|tab| tab.is_live()) {
             Dialog::ConfirmCloseTab(closed)
