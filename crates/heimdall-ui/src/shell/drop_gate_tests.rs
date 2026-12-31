@@ -260,7 +260,7 @@ async fn a_drop_on_a_locked_window_does_not_reach_the_hash_tool() {
     let _ = shell.update(Message::OpenTool(ToolId::Hash));
     // The tool needs neither a session nor a context: its tab is the one shown.
     assert_eq!(
-        shell.app().active_tab().and_then(|tab| tab.tool()),
+        shell.app().active_tab().and_then(heimdall_app::Tab::tool),
         Some(ToolId::Hash)
     );
     let hashing = |shell: &Shell| {

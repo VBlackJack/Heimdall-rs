@@ -1123,6 +1123,7 @@ fn separator<'a>() -> Element<'a, Message> {
 /// The entries of `menu`, as the C# Heimdall orders them, limited to what this version does;
 /// `splittable` while a tab is shown that a profile can open in a split of, `tools` while the
 /// user lists external tools.
+#[must_use]
 pub fn menu_entries<'a>(
     menu: &TreeMenu,
     profile: Option<&ProfileSummary>,
