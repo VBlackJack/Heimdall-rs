@@ -94,6 +94,8 @@ pub struct CrontabPane {
     selected: [String; FIELD_COUNT],
     expression: String,
     manual: String,
+    /// Whether the box was typed in since the lists or a preset last wrote it.
+    by_hand: bool,
     description: Description,
     next_runs: Vec<String>,
     problem: Option<CronProblem>,
@@ -107,6 +109,11 @@ fn local_now() -> WallClock {
 }
 
 impl CrontabPane {
+    /// Whether something typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        self.by_hand && !self.manual.trim().is_empty()
+    }
+
     /// A new tab's state, as the C# `Initialize` without an argument: every field `*`.
     pub fn new() -> Self {
         Self::with_clock(local_now)
@@ -118,6 +125,7 @@ impl CrontabPane {
             selected: std::array::from_fn(|_| ANY.to_owned()),
             expression: String::new(),
             manual: String::new(),
+            by_hand: false,
             description: Description::EveryMinute,
             next_runs: Vec::new(),
             problem: None,
@@ -138,6 +146,7 @@ impl CrontabPane {
                     // As the C# `OnPresetClick`: the lists, the expression and the box set.
                     self.problem = None;
                     self.manual = cron_builder::join(&fields);
+                    self.by_hand = false;
                     self.show(&fields);
                 }
             }
@@ -149,6 +158,7 @@ impl CrontabPane {
             }
             CrontabMessage::ManualEdited(typed) => {
                 self.manual = typed;
+                self.by_hand = true;
                 self.check_manual();
             }
             CrontabMessage::ManualSubmitted => {
@@ -170,6 +180,7 @@ impl CrontabPane {
     fn apply_selectors(&mut self) {
         self.expression = cron_builder::join(&self.selected);
         self.manual = self.expression.clone();
+        self.by_hand = false;
         self.description = cron_builder::describe(&self.selected);
         self.next_runs = self.runs(&self.selected.clone());
     }

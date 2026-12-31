@@ -807,6 +807,9 @@ pub struct Settings {
     /// A terminal's program, on a server included, may write to this computer's clipboard
     /// (OSC 52), as the C# `TerminalAllowOsc52Clipboard`: off unless chosen. It never reads.
     pub terminal_osc52_write: bool,
+    /// Releasing a selection in a terminal copies it, as `PuTTY`: on unless chosen. Off, a
+    /// right click or Ctrl+C copies the selection, then drops it.
+    pub terminal_copy_on_select: bool,
     /// Attempts made to open a dropped tunnel again, as the C#
     /// `TunnelAutoReconnectMaxAttempts`: within [`TUNNEL_RECONNECT_ATTEMPTS_MIN`] and
     /// [`TUNNEL_RECONNECT_ATTEMPTS_MAX`].
@@ -1681,6 +1684,7 @@ impl Default for Settings {
             terminal_highlight_rules: default_highlight_rules(),
             terminal_scrollback_lines: TERMINAL_SCROLLBACK_LINES_DEFAULT,
             terminal_osc52_write: false,
+            terminal_copy_on_select: true,
             tunnel_reconnect_attempts: TUNNEL_RECONNECT_ATTEMPTS_DEFAULT,
             ssh_health_interval: SSH_HEALTH_INTERVAL_DEFAULT,
             collapse_tunnels_panel: true,
@@ -2453,6 +2457,9 @@ struct TerminalSection {
     /// Absent is off; the saved file leaves it out when off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     osc52_write: Option<bool>,
+    /// Absent is on; the saved file leaves it out when on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copy_on_select: Option<bool>,
     /// Absent, from a file written before it, is the built-in rules; present and empty, none.
     /// Last: a list of tables is written after the plain values.
     #[serde(default)]
@@ -2476,6 +2483,7 @@ impl TerminalSection {
             highlights: Some(settings.terminal_highlights),
             scrollback_lines: Some(settings.terminal_scrollback_lines),
             osc52_write: Some(settings.terminal_osc52_write),
+            copy_on_select: Some(settings.terminal_copy_on_select),
             highlight_rules: Some(settings.terminal_highlight_rules.clone()),
         }
     }
@@ -2846,6 +2854,7 @@ impl Settings {
                 TERMINAL_SCROLLBACK_LINES_DEFAULT,
             ),
             terminal_osc52_write: file.terminal.osc52_write.unwrap_or_default(),
+            terminal_copy_on_select: file.terminal.copy_on_select.unwrap_or(true),
             tunnel_reconnect_attempts: within(
                 file.ssh.tunnel_reconnect_attempts,
                 tunnel_reconnect_attempts_accepted,
@@ -3060,6 +3069,9 @@ impl Settings {
         }
         if !self.terminal_osc52_write {
             file.terminal.osc52_write = None;
+        }
+        if self.terminal_copy_on_select {
+            file.terminal.copy_on_select = None;
         }
         if self.tunnel_reconnect_attempts == TUNNEL_RECONNECT_ATTEMPTS_DEFAULT {
             file.ssh.tunnel_reconnect_attempts = None;

@@ -123,11 +123,19 @@ fn folder_of(profile: &ProfileSummary) -> Option<String> {
 }
 
 impl App {
-    /// The change the Undo bar offers to undo: the last one, for 30 seconds.
+    /// The change the Undo bar offers to undo: the last one, for 30 seconds, and none made
+    /// before a deletion, as the C# bar goes then.
+    ///
+    /// Only the bar goes: the change itself is kept, so an undo asked for (Ctrl+Z) still
+    /// runs its own check: refused with a conflict when what the change left is no longer
+    /// as it was. Deleting the folder a move emptied is not such a case: the undo brings
+    /// back what was moved, and that folder with it, nothing lost.
     #[must_use]
     pub fn undo_offer(&self) -> Option<OrganizationChange> {
         let (last, at) = self.last_move.as_ref()?;
-        (at.elapsed() < UNDO_OFFER).then_some(match last {
+        let offered =
+            at.elapsed() < UNDO_OFFER && self.last_deletion.is_none_or(|deleted| *at > deleted);
+        offered.then_some(match last {
             UndoMove::Sessions { change, .. } => *change,
             UndoMove::Folder { .. } => OrganizationChange::FolderMove,
             UndoMove::FolderRename { .. } => OrganizationChange::FolderRename,

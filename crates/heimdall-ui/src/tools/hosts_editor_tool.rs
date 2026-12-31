@@ -159,6 +159,29 @@ pub enum Outcome {
 }
 
 impl HostsEditorPane {
+    /// Whether changes not written to the file would be lost with its tab: entries changed,
+    /// an entry being edited or one being added.
+    pub(super) fn typed(&self) -> bool {
+        let unsaved = self
+            .loaded
+            .as_ref()
+            .is_some_and(|loaded| loaded.document.to_bytes() != loaded.original);
+        let edited = self.editing.as_ref().is_some_and(|editing| {
+            self.loaded
+                .as_ref()
+                .and_then(|loaded| loaded.document.entries().nth(editing.index))
+                .is_some_and(|entry| {
+                    editing.ip != entry.ip
+                        || editing.names != entry.names()
+                        || editing.comment != entry.comment
+                })
+        });
+        let added = [&self.new_ip, &self.new_host, &self.new_comment]
+            .iter()
+            .any(|field| !field.trim().is_empty());
+        unsaved || edited || added
+    }
+
     /// The editor of the hosts file at `path`, nothing read yet.
     #[must_use]
     pub fn new(path: PathBuf) -> Self {

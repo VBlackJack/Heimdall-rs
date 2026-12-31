@@ -206,6 +206,11 @@ enum Applied {
 }
 
 impl SshServerAuditPane {
+    /// Whether something typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        self.batch.typed()
+    }
+
     /// Applies `message` and returns what the shell is to do.
     pub fn update(
         &mut self,

@@ -722,6 +722,14 @@ pub enum Message {
     ResetFind(TabId),
     /// Copy the selection.
     Copy(TabId),
+    /// Ctrl+C in a terminal showing a selection, where selecting copies nothing: copy it,
+    /// then drop it. With nothing left to copy, the key is the session's.
+    CopySelection {
+        /// Tab.
+        tab: TabId,
+        /// The key press.
+        input: KeyInput,
+    },
     /// Paste the clipboard.
     PasteRequest(TabId),
     /// The clipboard's text arrived for a paste into `tab`.
@@ -1262,6 +1270,7 @@ impl fmt::Debug for Message {
             Self::ResetFind(tab) => write!(f, "ResetFind({})", tab.value()),
             Self::ScrollHistory { tab, lines } => write!(f, "Scroll({}, {lines})", tab.value()),
             Self::Copy(tab) => write!(f, "Copy({})", tab.value()),
+            Self::CopySelection { tab, .. } => write!(f, "CopySelection({})", tab.value()),
             Self::PasteRequest(tab) => write!(f, "PasteRequest({})", tab.value()),
             Self::ClipboardText { tab, .. } => write!(f, "ClipboardText({}, ..)", tab.value()),
             Self::FileDialogFailed(_) => f.write_str("FileDialogFailed"),
@@ -2409,6 +2418,29 @@ impl fmt::Debug for Effect {
     }
 }
 
+/// Where selecting copies nothing, a right press on a selection copies it, even of a
+/// program that tracks the mouse, which then sees nothing of that press. None when `action`
+/// is not such a press's: it goes on as ever.
+fn right_button_copy(tab: &mut Tab, action: MouseAction) -> Option<Vec<Effect>> {
+    match action {
+        MouseAction::Press(MouseButton::Right) => {
+            tab.right_copied = false;
+            let text = tab.terminal.copyable_selection()?;
+            tab.terminal.clear_selection();
+            tab.right_copied = true;
+            Some(vec![Effect::WriteClipboard(text)])
+        }
+        MouseAction::Motion {
+            held: Some(MouseButton::Right),
+        } if tab.right_copied => Some(Vec::new()),
+        MouseAction::Release(MouseButton::Right) if tab.right_copied => {
+            tab.right_copied = false;
+            Some(Vec::new())
+        }
+        _ => None,
+    }
+}
+
 /// Reads this side's clipboard for `tab` when it is a desktop sharing the clipboard.
 fn clipboard_offer(tab: &Tab) -> Vec<Effect> {
     if tab
@@ -2578,6 +2610,8 @@ pub struct Tab {
     cell: Option<CellPixels>,
     motion: MotionFilter,
     selecting: bool,
+    /// The right button held copied the selection: the rest of its press is nobody's.
+    right_copied: bool,
     sync_generation: u64,
     /// The saved passwords given in an attempt, each once: the server's, and a gateway's on
     /// the way.
@@ -2590,6 +2624,9 @@ pub struct Tab {
     /// For a tool's tab, the name of the document it holds whose changes are not saved,
     /// or still being saved, as the window says; closing the tab asks first.
     tool_unsaved: Option<String>,
+    /// For a tool's tab, whether it holds something typed that a lock closing it would
+    /// lose, as the window says.
+    tool_typed: bool,
     /// For a tool's tab, what it opened on: the host or the argument it was given.
     tool_context: crate::tools::ToolContext,
     /// For a tool's tab opened from a saved tool entry, the entry: its folder is the tab's.
@@ -2797,6 +2834,7 @@ impl Tab {
             opened: std::time::SystemTime::now(),
             reopen: reconnect::Reopen::of(&profile),
             tool_unsaved: None,
+            tool_typed: false,
             tool_context: crate::tools::ToolContext::default(),
             tool_entry: None,
             post_connect: None,
@@ -2830,6 +2868,7 @@ impl Tab {
             cell: None,
             motion: MotionFilter::default(),
             selecting: false,
+            right_copied: false,
             sync_generation: 0,
             auto_answered: Vec::new(),
             shared_password: shared_passwords::TabPasswords::default(),
@@ -4017,6 +4056,8 @@ pub struct App {
     tunnels_panel: bool,
     /// The last move a drop in the tree made, to undo.
     last_move: Option<(tree_drag::UndoMove, Instant)>,
+    /// When the last deletion succeeded: the Undo bar offers nothing changed before it.
+    last_deletion: Option<Instant>,
     /// The short form open in the properties panel, if any.
     properties_edit: Option<Box<PropertiesEdit>>,
     /// The previous run's sessions, until they are offered.
@@ -4033,6 +4074,9 @@ pub struct App {
     recent_tools: crate::tools::RecentTools,
     /// What the organisation forbids of the tool packs, read once at the start.
     pack_policy: heimdall_core::tool_packs::PackPolicy,
+    /// What the organisation allows of the background check: unrestricted until the window
+    /// sets what it read at start.
+    probe_policy: crate::probe_policy::ProbePolicy,
     /// The credentials kept for the session selected, as last read.
     detail: detail::DetailCache,
     /// The terminal macros kept.
@@ -4285,6 +4329,7 @@ impl App {
             // As the settings say it starts, the C# `CollapseTunnelsPanelByDefault`.
             tunnels_panel,
             last_move: None,
+            last_deletion: None,
             properties_edit: None,
             replacing: false,
             session_load: session_load::SessionLoad::default(),
@@ -4296,6 +4341,7 @@ impl App {
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
             pack_policy: crate::tool_packs::machine_policy().clone(),
+            probe_policy: crate::probe_policy::ProbePolicy::default(),
             detail: detail::DetailCache::default(),
             macros,
             monitor: reachability_monitor::Monitor::default(),
@@ -4702,6 +4748,7 @@ impl App {
             | Message::FindInTerminal { .. }
             | Message::ResetFind(_)
             | Message::Copy(_)
+            | Message::CopySelection { .. }
             | Message::PasteRequest(_)
             | Message::SendClipboard(_)
             | Message::ClipboardText { .. }
@@ -5648,6 +5695,7 @@ impl App {
 
     /// Sends `input` to `tab_id`'s session, encoded for its modes.
     fn send_key(&mut self, tab_id: TabId, input: &KeyInput) {
+        let copy_on_select = self.settings.terminal_copy_on_select;
         let Some(tab) = self.tab_mut(tab_id) else {
             return;
         };
@@ -5664,6 +5712,10 @@ impl App {
                 recording.note_typed(&bytes, &tab.terminal);
             }
             tab.write(bytes);
+            // A selection waiting to be copied is given up by typing on.
+            if !copy_on_select {
+                tab.terminal.clear_selection();
+            }
         }
     }
 
@@ -5671,9 +5723,13 @@ impl App {
         if self.dialog.is_some() {
             return Vec::new();
         }
+        let copy_on_select = self.settings.terminal_copy_on_select;
         let Some(tab) = self.tab_mut(tab_id) else {
             return Vec::new();
         };
+        if !copy_on_select && let Some(effects) = right_button_copy(tab, input.action) {
+            return effects;
+        }
         let mode = tab.terminal.input_mode();
         if tab.phase == Phase::Connected && is_reported(&mode, input.modifiers) {
             let event = MouseEvent {
@@ -5734,7 +5790,10 @@ impl App {
             // Selecting copies, as in PuTTY and MobaXterm: no shortcut to learn.
             MouseAction::Release(MouseButton::Left) => {
                 let selected = std::mem::take(&mut tab.selecting);
-                if selected && let Some(text) = tab.terminal.selected_text() {
+                if selected
+                    && copy_on_select
+                    && let Some(text) = tab.terminal.selected_text()
+                {
                     return vec![Effect::WriteClipboard(text)];
                 }
             }
@@ -5824,6 +5883,7 @@ impl App {
                 .map(Effect::WriteClipboard)
                 .into_iter()
                 .collect(),
+            Message::CopySelection { tab, input } => self.copy_selection(tab, &input),
             Message::PasteRequest(tab) => vec![Effect::ReadClipboard { tab }],
             Message::SendClipboard(tab) => self
                 .tab(tab)
@@ -5861,6 +5921,24 @@ impl App {
             }
             message => self.history_message(message),
         }
+    }
+
+    /// Where selecting copies nothing, copies the selection `tab_id` shows and drops it,
+    /// whether its session is open or ended; nothing then reaches a session, broadcast or
+    /// not. With nothing to copy, output having erased the selection since it was drawn
+    /// included, `input` is typed as any key, so the interrupt is not lost.
+    fn copy_selection(&mut self, tab_id: TabId, input: &KeyInput) -> Vec<Effect> {
+        if self.dialog.is_some() {
+            return Vec::new();
+        }
+        if !self.settings.terminal_copy_on_select
+            && let Some(tab) = self.tab_mut(tab_id)
+            && let Some(text) = tab.terminal.copyable_selection()
+        {
+            tab.terminal.clear_selection();
+            return vec![Effect::WriteClipboard(text)];
+        }
+        self.key(tab_id, input)
     }
 
     fn clipboard_text(&mut self, tab_id: TabId, text: Option<String>) -> Vec<Effect> {
@@ -5913,6 +5991,7 @@ impl App {
 
     /// Pastes `text` into the sessions of `targets`, each as its modes ask.
     fn paste_to(&mut self, targets: &[TabId], text: &str) {
+        let copy_on_select = self.settings.terminal_copy_on_select;
         for target in targets {
             if let Some(tab) = self.tab_mut(*target) {
                 let bytes = encode_paste(text, &tab.terminal.input_mode());
@@ -5920,6 +5999,9 @@ impl App {
                     recording.note_typed(&bytes, &tab.terminal);
                 }
                 tab.write(bytes);
+                if !copy_on_select {
+                    tab.terminal.clear_selection();
+                }
             }
         }
     }
@@ -6030,7 +6112,15 @@ impl App {
     fn close_window(&mut self) -> Vec<Effect> {
         let live = self.live_tabs();
         let all: Vec<TabId> = self.tabs.iter().map(|tab| tab.id).collect();
-        let unsaved = self.unsaved_tabs(&all) + self.disconnected_with_unsent_save();
+        let mut unsaved = self.unsaved_tabs(&all) + self.disconnected_with_unsent_save();
+        // Behind the lock screen, what was typed in a tool cannot be seen: it is counted.
+        if self.is_locked() {
+            unsaved += self
+                .tabs
+                .iter()
+                .filter(|tab| tab.tool_typed && !tab.holds_unsaved_text())
+                .count();
+        }
         if live > 0 || unsaved > 0 {
             self.dialog = Some(Dialog::ConfirmExit { live, unsaved });
             return Vec::new();

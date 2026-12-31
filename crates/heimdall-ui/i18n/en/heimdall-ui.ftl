@@ -1796,6 +1796,8 @@ ui-settings-terminal-scrollback-hint = Memory is used by each tab as its history
 ui-settings-terminal-scrollback-refused = Terminal scrollback must be between { $min } and { $max } lines.
 ui-settings-terminal-osc52-write = Let terminal programs write to the clipboard (OSC 52)
 ui-settings-terminal-osc52-write-hint = A program in a terminal, on a server included, can then replace what you are about to paste. Reading the clipboard stays blocked.
+ui-settings-terminal-copy-on-select = Copy text as soon as it is selected
+ui-settings-terminal-copy-on-select-hint = When off, right-click or Ctrl+C copies your visible selection (not a search match), then drops it. Without one, right-click pastes and Ctrl+C reaches the shell.
 
 ## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
 ui-settings-terminal-highlights = Highlight log keywords in terminals
@@ -2075,6 +2077,7 @@ ui-terminal-drop-body = Upload { $items } ({ $names }) to remote directory { $fo
 ui-terminal-drop-no-profile = Cannot upload dropped files: no SSH profile found for this session.
 ui-terminal-drop-lost = Upload cancelled: the session is no longer connected.
 ui-terminal-drop-locked = Upload cancelled: the workspace was locked.
+ui-save-dropped-by-lock = The workspace was locked: nothing was saved. Save again.
 ui-terminal-drop-tab-closed = Upload cancelled: the Files tab was closed.
 ui-terminal-drop-no-user = Cannot upload dropped files: the SSH profile has no user name.
 ui-terminal-drop-profile-changed = Cannot upload dropped files: the SSH profile changed since this session was opened.
@@ -3115,6 +3118,8 @@ ui-status-gateways-unchanged = No sessions needed changes.
 ui-settings-reachability = Session Health Monitor
 ui-settings-reachability-enabled = Enable background reachability probes
 ui-settings-reachability-hint = Every server is dialled from this computer, a few at a time, and its dot in the list shows whether it answered. Servers behind a gateway are not dialled. Nothing is sent but the connection.
+ui-settings-reachability-policy = Set by your organisation: background probes are turned off and cannot be turned on here.
+ui-settings-reachability-policy-unreadable = The organisation's policy could not be read: background probes stay off. Restart Heimdall to try again.
 ui-settings-reachability-interval = Check interval
 ui-settings-reachability-timeout = Probe timeout
 ui-settings-reachability-probes = Max concurrent probes
@@ -7485,3 +7490,43 @@ ui-import-tunnel-presets-without-gateway = { $count ->
     [one] { $count } saved tunnel preset was not imported: its gateway is neither saved nor in the file.
    *[other] { $count } saved tunnel presets were not imported: their gateway is neither saved nor in the file.
   }
+ui-tool-authkeys-search-title = Search on several servers
+ui-tool-authkeys-search-choose = Choose servers
+ui-tool-authkeys-search-hide = Hide
+ui-tool-authkeys-search-limits = Only the account each session is signed in as is looked at. Other accounts, system key files, AuthorizedKeysCommand and certificates are not seen. Nothing is written to a server.
+ui-tool-authkeys-search-key-label = Key to find
+ui-tool-authkeys-search-key-placeholder = Public key line, or SHA256: fingerprint
+ui-tool-authkeys-search-sessions = Connected SSH sessions
+ui-tool-authkeys-search-start = Search
+ui-tool-authkeys-search-open = Open
+ui-tool-authkeys-search-error-key = Enter a public key line or a full SHA256: fingerprint.
+ui-tool-authkeys-search-error-none = Tick at least one session.
+ui-tool-authkeys-search-progress = { $done } of { $total ->
+    [one] { $total } server searched
+   *[other] { $total } servers searched
+}
+ui-tool-authkeys-search-searched = Key searched: { $fingerprint }
+ui-tool-authkeys-search-waiting = Waiting...
+ui-tool-authkeys-search-found = Found
+ui-tool-authkeys-search-place = { $file }: { $count ->
+    [one] { $count } line
+   *[other] { $count } lines
+}
+ui-tool-authkeys-search-options = Options: { $options }
+ui-tool-authkeys-search-not-found = Not found in the files this server reads.
+ui-tool-authkeys-search-not-certain = Not found, but the list is not certain.
+ui-tool-authkeys-search-doubt-default = The server's key file setting could not be read: only the default files were looked at.
+ui-tool-authkeys-search-doubt-outside = The server reads key files outside the home folder, which were not looked at.
+ui-tool-authkeys-search-failed = Failed: { $reason }
+ui-tool-authkeys-search-cancelled = Cancelled.
+ui-tool-authkeys-search-locked = Stopped by the lock.
+ui-tool-authkeys-search-closed = The session was closed.
+ui-tool-authkeys-search-no-key-file = The server reads no authorized_keys file (AuthorizedKeysFile none).
+ui-tool-authkeys-search-found-outside = The server's setting points outside the home folder: the file found may not be read by the server.
+ui-tool-authkeys-search-found-more = Other files or lines may hold it too.
+ui-tool-authkeys-search-doubt-unread = { $count ->
+    [one] { $count } line was not understood: the key may be on it.
+   *[other] { $count } lines were not understood: the key may be on one of them.
+}
+ui-tool-authkeys-search-timed-out = The server took too long to answer.
+ui-tool-authkeys-search-open-named = Open { $server }

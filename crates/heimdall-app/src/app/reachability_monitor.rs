@@ -23,9 +23,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use heimdall_core::profile::ProfileId;
-use heimdall_core::settings::Reachability;
+use heimdall_core::settings::{Reachability, Settings};
 
 use super::{App, Effect};
+use crate::probe_policy::ProbePolicy;
 use crate::reachability::{Probe, Unchecked, Verdict};
 
 /// What the background check knows of the servers.
@@ -48,19 +49,46 @@ impl App {
         self.monitor.verdicts.get(id)
     }
 
+    /// What the organisation allows of the background check.
+    #[must_use]
+    pub fn probe_policy(&self) -> ProbePolicy {
+        self.probe_policy
+    }
+
+    /// Sets the policy: the window gives the machine's at start, the application reading
+    /// none itself.
+    pub fn set_probe_policy(&mut self, policy: ProbePolicy) {
+        self.probe_policy = policy;
+        if !policy.allows() {
+            self.monitor = Monitor::default();
+        }
+    }
+
+    /// Whether the background check runs: the user asks for it and no policy says no.
+    fn reachability_on(&self) -> bool {
+        self.settings.reachability.enabled && self.probe_policy.allows()
+    }
+
+    /// Under a policy the box is nobody's to change: `taken`, settings about to replace
+    /// these, keeps the user's own choice for when the policy goes.
+    pub(super) fn keep_probe_choice(&self, taken: &mut Settings) {
+        if !self.probe_policy.allows() {
+            taken.reachability.enabled = self.settings.reachability.enabled;
+        }
+    }
+
     /// How often the background check runs; `None` while it is off.
     #[must_use]
     pub fn reachability_interval(&self) -> Option<Duration> {
         let settings = self.settings.reachability;
-        settings
-            .enabled
+        self.reachability_on()
             .then(|| Duration::from_secs(u64::from(settings.interval)))
     }
 
     /// The first round, once the window can show it: nothing when it ran already or the
     /// check is off.
     pub fn start_reachability(&mut self) -> Vec<Effect> {
-        if self.monitor.started || !self.settings.reachability.enabled {
+        if self.monitor.started || !self.reachability_on() {
             return Vec::new();
         }
         self.monitor.started = true;
@@ -72,7 +100,7 @@ impl App {
     /// forgotten.
     pub(super) fn reachability_round(&mut self) -> Vec<Effect> {
         let settings = self.settings.reachability;
-        if !settings.enabled || self.monitor.pending > 0 {
+        if !self.reachability_on() || self.monitor.pending > 0 {
             return Vec::new();
         }
         let mut probes = Vec::new();
@@ -129,7 +157,7 @@ impl App {
     pub(super) fn reachability_checked(&mut self, id: &ProfileId, verdict: Verdict) {
         self.monitor.pending = self.monitor.pending.saturating_sub(1);
         // Off, or deleted, since: nothing to say.
-        if self.settings.reachability.enabled
+        if self.reachability_on()
             && let Some(known) = self.monitor.verdicts.get_mut(id)
         {
             *known = verdict;
@@ -139,8 +167,8 @@ impl App {
     /// The background check as the settings now say, from `before`: turned off, it forgets
     /// what it knew; turned on, it looks at once.
     pub(super) fn reachability_changed(&mut self, before: Reachability) -> Vec<Effect> {
-        let now = self.settings.reachability;
-        match (before.enabled, now.enabled) {
+        let was_on = before.enabled && self.probe_policy.allows();
+        match (was_on, self.reachability_on()) {
             (true, false) => {
                 self.monitor = Monitor::default();
                 Vec::new()

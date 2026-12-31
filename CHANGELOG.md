@@ -11,6 +11,11 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Changed
+
+- The sidebar of a new installation opens 320 px wide (250 before). An existing installation
+  keeps its width, also one that never dragged the sidebar.
+
 ### Added
 
 - **Saved tunnel presets**, as in the C#: **Save as favorite preset** in the New tunnel dialog,
@@ -26,11 +31,50 @@ meant for users is published separately.
   re-import changes one of these values. Existing sessions are unchanged, and the automatic
   migration from RDPManager does not wait. An older version of Heimdall-rs, a copy made
   before, or a hand edit of `profiles.toml` leaves no session waiting.
+- The session tree, as the C# v2026.123001: after a session or a folder is deleted, the Undo
+  bar no longer offers the change made before (Ctrl+Z still undoes it, unless what it
+  left has changed; after the folder a move emptied is deleted, it brings back what was
+  moved and that folder); after a drag, the arrows go on from the folder moved,
+  or from the closed folder hiding the session; Escape reduces a selection of several to the
+  focused session, else clears the search. In the new session window the name takes the
+  focus once the protocol is chosen.
+- On Windows an administrator can turn off the background check of the servers with a
+  `REG_DWORD` value of 0 named `SessionHealthMonitor` under `HKLM\Software\Policies\Heimdall`,
+  as the C#; 1 or no value restricts nothing. Unlike the C#, any other value, or a key that
+  cannot be read, keeps the probes off too. It is read at start; the box then reads off and
+  cannot be ticked, the user's own choice is kept for when the policy goes, and "Test
+  reachability" still works. A convenience, not a security boundary.
+- Authorized Keys: **Search on several servers** looks for one key (a `.pub` file, a pasted
+  public key or a full SHA256 fingerprint) in the connected SSH sessions you tick, four at a
+  time, with the same read-only listing as the tool. Each server says where the key is (file,
+  lines, options), that it is not there, or why that is not certain. Nothing is written and no
+  new sign-in is made.
 - SSH Server Audit: **Several servers** audits ticked SSH and SFTP sessions and typed
   `host[:port]` lines at once (200 at most, four at a time on each route). Each server and its
   route are listed before Start, rows arrive as servers answer, and each result is compared with
   the first one of the tool tab (kept in memory only). Exported as CSV.
 - SSH Server Audit: **Route via** a gateway, and Cancel now stops the probe itself.
+- **Copy text as soon as it is selected** setting (Terminal settings), on by default: off,
+  selecting copies nothing, and a right click or Ctrl+C copies the selected text, then drops
+  the selection; without a selection, a right click pastes and Ctrl+C reaches the shell. It
+  is written to the settings file only when off; an older version drops it at its first save
+  and copies on selection again.
+
+### Fixed
+
+- A lock that disconnects keeps open the tool tabs holding typed text in: the Hosts File Editor,
+  the Command Library (a command or runbook being written), DNS Batch, Firewall Tester, the SSH
+  Server Audit list, the Network Calculator, Diff, JSON, Regex, Text Case, Base64, Hash, the HMAC
+  message, URL, Cron Job, Crontab, SSH Config and the Authorized Keys options. Text pasted in these
+  tools stays in memory, hidden, while locked. A typed HMAC key, parameter values and a run's
+  values are still wiped. Quitting while locked asks first.
+- A save window left open behind a lock no longer writes its file; it is said after the unlock.
+
+## [2026.123101] - 2026-12-31
+
+Unsigned pre-release, for testing only.
+
+### Added
 
 - SSH Key Auditor: **Scan Fleet** looks over the key and certificate files of the saved SSH
   profiles and gateways and the trusted host keys, offline, and exports the findings as CSV.
@@ -494,7 +538,8 @@ release is published.
 - A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
   master password asked at start: it is shown after the unlock.
 
-[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123001...master
+[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123101...master
+[2026.123101]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123001...v2026.123101
 [2026.123001]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122501...v2026.123001
 [2026.122501]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122401...v2026.122501
 [2026.122401]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...v2026.122401

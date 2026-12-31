@@ -57,6 +57,7 @@ pub mod net_tools;
 pub mod notes;
 mod paste_guard;
 mod post_connect;
+pub mod probe_policy;
 pub mod profile_draft;
 pub mod proxy_draft;
 pub mod putty;

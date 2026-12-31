@@ -100,9 +100,17 @@ mod files_input;
 mod floating_files;
 mod floating_find;
 #[cfg(test)]
+mod probe_policy_tests;
+#[cfg(test)]
 mod recovered_hand_over;
+#[cfg(test)]
+mod save_gate_tests;
 mod settings_page;
+#[cfg(test)]
+mod sidebar_width_tests;
 mod tab_strip;
+#[cfg(test)]
+mod tree_parity_tests;
 
 pub use settings_page::applies_glyph_id as settings_applies_glyph_id;
 pub use settings_page::search_field_id as settings_search_field_id;
@@ -215,6 +223,8 @@ const INITIAL_GRID: GridSize = GridSize { cols: 80, rows: 24 };
 /// Width of the profile list at a first start, in logical pixels: the width the C# window
 /// draws its session tree at; a width the user dragged to is kept from then on.
 const SIDEBAR_WIDTH: f32 = 250.0;
+/// The width a new installation's sidebar opens at; an earlier one keeps what it had.
+const NEW_INSTALL_SIDEBAR_WIDTH: f32 = 320.0;
 /// The width every earlier version saved without the sidebar ever being dragged: it is the
 /// old default, so it is read as "never dragged" and the current default takes its place.
 const LEGACY_SIDEBAR_WIDTH: f32 = 260.0;
@@ -2044,6 +2054,8 @@ pub struct Shell {
     search: String,
     /// What the tool tabs hold, by tab.
     tools: crate::tools::ToolPanes,
+    /// Told of the lock, so that a save dialog answered behind it writes nothing.
+    save_gate: std::sync::Arc<crate::file_dialog::SaveGate>,
     /// What the filter of the sidebar's Tools tab holds.
     tools_filter: String,
     /// What the Tools page's search holds.
@@ -2125,6 +2137,29 @@ pub fn kept_sidebar_width(saved: Option<f32>) -> Option<f32> {
         .map(|width| width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH))
 }
 
+/// How the window was left, as kept beside `profiles_file`. A new installation, where
+/// neither the profiles, the settings nor the window's state were ever written, gets its
+/// wider sidebar written at once: at the next start the folder is no longer empty. To be
+/// called before anything is written there.
+fn window_left(
+    profiles_file: &std::path::Path,
+) -> (PathBuf, heimdall_core::window_state::WindowState) {
+    let memory = heimdall_core::window_state::state_path(profiles_file);
+    let settings = profiles_file.with_file_name(heimdall_core::settings::SETTINGS_FILE_NAME);
+    // A file that cannot be looked at counts as there: the width then stays as it was.
+    let new_install = [profiles_file, &settings, &memory]
+        .iter()
+        .all(|file| matches!(file.try_exists(), Ok(false)));
+    let mut left = heimdall_core::window_state::load(&memory);
+    if new_install {
+        left.sidebar_width = Some(NEW_INSTALL_SIDEBAR_WIDTH);
+        if let Err(error) = heimdall_core::window_state::save(&memory, &left) {
+            log::warn!("the window's state could not be written: {error}");
+        }
+    }
+    (memory, left)
+}
+
 /// The application's name, at the head of the navigation: a name, not translated.
 const APP_NAME: &str = "Heimdall-rs";
 /// Between the folders listed in a question.
@@ -2195,10 +2230,15 @@ impl Shell {
     #[must_use]
     pub fn new() -> Self {
         let config = config();
-        let memory = heimdall_core::window_state::state_path(&config.profiles_file);
+        // Read first: what is on disk tells a new installation apart.
+        let (memory, left) = window_left(&config.profiles_file);
         let mut shell = Self::with_config(config);
+        // Read here and nowhere else, so that no test of the application reads the
+        // registry; before the first check of the servers.
+        shell
+            .app
+            .set_probe_policy(heimdall_app::probe_policy::machine_policy());
         // The sidebar as the window was left.
-        let left = heimdall_core::window_state::load(&memory);
         if let Some(width) = kept_sidebar_width(left.sidebar_width) {
             shell.sidebar_width = width;
             shell.sidebar_dragged = true;
@@ -2368,6 +2408,7 @@ impl Shell {
             letterbox_hints: HashMap::new(),
             search: String::new(),
             tools: crate::tools::ToolPanes::default(),
+            save_gate: crate::file_dialog::save_gate(),
             tools_filter: String::new(),
             tools_search: String::new(),
             tour: None,
@@ -3092,6 +3133,7 @@ impl Shell {
         let shown = self.shown_tab_id();
         let dialog_before = self.cmdlib_dialog_tab();
         let task = self.apply(message);
+        self.follow_save_gate();
         self.follow_shown_tab(shown);
         // The command library's dialog takes the keyboard when it opens (the C#
         // `TxtTitle.Focus()`), and gives it back to the library's search box when it closes.
@@ -3163,11 +3205,12 @@ impl Shell {
         if self.gated() && matches!(message, Message::Shortcut(_) | Message::FilesKey(_)) {
             return Task::none();
         }
-        // Escape, a tab dragged, gives the drag up first, taken by a widget or not.
+        // Escape, a tab or a row of the tree dragged, gives the drag up first, taken by a
+        // widget or not.
         if matches!(
             message,
             Message::EscapeUntaken | Message::DialogKey { confirm: false }
-        ) && self.cancel_tab_drag()
+        ) && (self.cancel_tab_drag() || self.cancel_tree_drag())
         {
             return Task::none();
         }
@@ -4061,6 +4104,16 @@ impl Shell {
         self.app.update(message)
     }
 
+    /// The save dialogs told of the lock; once unlocked, what one of them answered behind
+    /// it is said to have saved nothing.
+    fn follow_save_gate(&mut self) {
+        let locked = self.app.is_locked() || self.app.pin_asked();
+        self.save_gate.set_locked(locked);
+        if !locked && self.save_gate.take_dropped() {
+            self.app.report_dropped_save();
+        }
+    }
+
     /// Before a lock that closes the tabs: the tool tabs' notes written, and the core told
     /// what is still unsaved, which it keeps open.
     fn write_notes_before_lock(&mut self) {
@@ -4788,13 +4841,14 @@ impl Shell {
             .highlighting(self.terminal_highlighting())
             .ctrl_v(self.app.settings().ctrl_v_paste)
             .ctrl_k(self.app.settings().ctrl_k_terminal)
+            .copy_on_select(self.app.settings().terminal_copy_on_select)
             .interactive(interactive)
             .reduced_motion(self.reduced_motion)
             .font(self.terminal_font())
             .font_size(self.font_size(tab.id))
             .on_zoom(|zoom| Message::Shortcut(WindowShortcut::Zoom(zoom)));
         // Shift+right-click offers to save the selection to the command library, in a
-        // session of text drawn in the main window; a plain right-click still pastes.
+        // session of text drawn in the main window; a plain right-click keeps its own act.
         if self.app.can_capture_command(tab) && !self.app.is_floating(tab.id) {
             view.on_capture_menu(|tab| Message::OpenTreeMenu(TreeMenu::Capture(tab)))
         } else {
@@ -5359,6 +5413,12 @@ impl Shell {
             Some(Dialog::Pin(_)) => (Some(DialogFocus::Pin), vault_field_id(0)),
             Some(Dialog::BulkPassword { .. }) => {
                 (Some(DialogFocus::BulkPassword), bulk_password_field_id(0))
+            }
+            // The protocol is chosen first, on cards: no field yet, and the name takes the
+            // focus once the form shows, after a Back and a second choice too.
+            Some(Dialog::EditProfile { draft, .. }) if !draft.protocol_chosen => {
+                self.dialog_focus = None;
+                return Task::none();
             }
             Some(Dialog::EditProfile { error, .. }) => {
                 match self.form_focus(DialogForm::Profile, *error, profile_field_id) {
@@ -8366,6 +8426,16 @@ impl Shell {
         true
     }
 
+    /// Gives up the drag of a row of the tree, dropping nothing; `false` without one.
+    fn cancel_tree_drag(&mut self) -> bool {
+        if !self.tree_drag.as_ref().is_some_and(|drag| drag.active) {
+            return false;
+        }
+        self.tree_drag = None;
+        self.tree_press = None;
+        true
+    }
+
     /// The pointer moved, a press on a tab held: once it is a drag, where the content is
     /// drawn is asked, for a drop there to split the tab shown, and how large the window
     /// is, for a drop out of it to detach the tab. The content is not watched for the
@@ -8764,13 +8834,12 @@ impl Shell {
 
     /// The session shown; while the tree has the keyboard, a click in it takes it back.
     fn focusable_content(&self) -> Element<'_, Message> {
-        if self.tree_focused {
-            mouse_area(self.content())
-                .on_press(Message::ContentFocus)
-                .into()
-        } else {
-            self.content()
-        }
+        // A field takes the press that focuses it, so the content is watched from outside.
+        // Always wrapped: the widgets inside keep their state when the tree lets go.
+        crate::forwards_view::press_noted(
+            self.content(),
+            self.tree_focused.then_some(Message::ContentFocus),
+        )
     }
 
     /// A tree shortcut holding Ctrl: Ctrl+E edits the profile selected when the tree has
@@ -8845,9 +8914,11 @@ impl Shell {
             }
             FilesKey::Previous | FilesKey::Next => {
                 let rows = self.tree_cursors();
-                let at = cursor
-                    .as_ref()
-                    .and_then(|cursor| rows.iter().position(|row| row == cursor));
+                let at = cursor.as_ref().and_then(|cursor| {
+                    rows.iter()
+                        .position(|row| row == cursor)
+                        .or_else(|| self.closed_folder_holding(cursor))
+                });
                 let next = match (key, at) {
                     (FilesKey::Previous, Some(at)) => at.checked_sub(1),
                     (_, Some(at)) => Some(at + 1),
@@ -8888,6 +8959,10 @@ impl Shell {
                 effects
             }
             FilesKey::Focus(side) => self.tree_fold(cursor, side == Side::Remote),
+            // Escape, as the C# tree's: several sessions selected come down to the one the
+            // keyboard is on, else the search is cleared.
+            // Only with the tree in sight: another page keeps what is selected.
+            FilesKey::CancelLoad if self.page == Page::Tab => self.tree_escape(several),
             FilesKey::Open => match cursor {
                 Some(TreeCursor::Folder(path)) => {
                     let effects = self.app.update(AppMessage::ToggleFolder(path.clone()));
@@ -8931,6 +9006,49 @@ impl Shell {
             },
             _ => Vec::new(),
         })
+    }
+
+    /// Escape in the tree: the selection of several reduced to the focused session, else
+    /// the search cleared.
+    fn tree_escape(&mut self, several: bool) -> Vec<Effect> {
+        if several
+            && let Some(id) = self
+                .tree_focus
+                .take()
+                .or_else(|| self.app.selected_profile.clone())
+        {
+            return self.app.update(AppMessage::SelectProfile(id));
+        }
+        self.search.clear();
+        Vec::new()
+    }
+
+    /// The place among [`Self::tree_cursors`] of the outermost closed folder hiding the
+    /// row `cursor` names: where the keyboard goes on from when its row is not shown.
+    fn closed_folder_holding(&self, cursor: &TreeCursor) -> Option<usize> {
+        // The folder the row is in; a folder hidden is inside the closed one by its path.
+        let group = match cursor {
+            TreeCursor::Folder(path) => Some(path.clone()),
+            TreeCursor::Profile(id) => self
+                .app
+                .profile_summaries()
+                .into_iter()
+                .find(|profile| profile.id == *id)?
+                .group
+                .filter(|group| !group.is_empty()),
+        };
+        self.app
+            .tree_rows(&self.search)
+            .iter()
+            .position(|row| match row {
+                TreeRow::Folder {
+                    path, open: false, ..
+                } => match &group {
+                    Some(group) => heimdall_core::folder::is_within(group, path),
+                    None => path == heimdall_app::NO_FOLDER,
+                },
+                _ => false,
+            })
     }
 
     /// The session or the folder the keyboard is on, one place up or `down`, as the C#
