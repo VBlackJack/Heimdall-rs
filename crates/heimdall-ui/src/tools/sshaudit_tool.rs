@@ -245,6 +245,7 @@ impl SshAuditPane {
             SecurityRating::Acceptable => fl!("ui-tool-sshaudit-acceptable"),
             SecurityRating::Weak => fl!("ui-tool-sshaudit-weak"),
             SecurityRating::Deprecated => fl!("ui-tool-sshaudit-deprecated"),
+            SecurityRating::NotEvaluated => fl!("ui-tool-sshaudit-not-evaluated"),
         };
 
         let rating = res.rating;
@@ -262,6 +263,9 @@ impl SshAuditPane {
                     SecurityRating::Weak | SecurityRating::Deprecated => text::Style {
                         color: Some(styles::error_text_color(t)),
                     },
+                    SecurityRating::NotEvaluated => text::Style {
+                        color: Some(styles::neutral_badge(t).text),
+                    },
                 }),
         )
         .padding([4.0, 12.0])
@@ -274,6 +278,10 @@ impl SshAuditPane {
                 }
                 SecurityRating::Weak | SecurityRating::Deprecated => {
                     (palette.danger.weak.color, palette.danger.base.color)
+                }
+                SecurityRating::NotEvaluated => {
+                    let neutral = styles::neutral_badge(t);
+                    (neutral.fill, neutral.border)
                 }
             };
             container::Style {

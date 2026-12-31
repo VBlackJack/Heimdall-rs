@@ -13,6 +13,15 @@ meant for users is published separately.
 
 ### Fixed
 
+- Files tabs on one server share their bookmarks: a bookmark added or removed in one tab shows
+  in the others, and a tab no longer writes its own list over theirs. When writing the
+  bookmarks file fails, nothing changes and the status bar says so. A file written by a newer
+  version, or one that could not be read at start, is still left as it is: the change then
+  lasts for the run only.
+- SSH key audit: an encrypted key whose strength cannot be read is rated **Not evaluated**
+  instead of **Acceptable**, as is an RSA or ECDSA key whose size cannot be read.
+- New tunnel: a remote host written with a port, such as `db:5432`, is refused instead of
+  getting the remote port added after it. An IPv6 address in brackets is taken without them.
 - FTP: deleting a folder no longer stops halfway over entries the listing did not show. Without
   `MLSD`, hidden files are found with `LIST -a`; with it, a folder that only holds links the
   listing left out is emptied of them. Links written as `symlink` or `OS.unix=slink` are read as

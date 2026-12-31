@@ -20,7 +20,7 @@
 //! it is not saved. A web console reached through a gateway opens one too, on a port the
 //! system picks, and the browser is pointed at it once it listens.
 
-use std::net::SocketAddr;
+use std::net::{Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -159,6 +159,8 @@ pub enum TunnelProblem {
     Gateway,
     /// No remote host is given.
     RemoteHost,
+    /// The remote host is written with a port, or with brackets around no IPv6 address.
+    RemoteHostInvalid,
     /// The remote port is not a number from [`REMOTE_PORT_MIN`] to [`PORT_MAX`].
     RemotePort,
     /// The local port is not a number from [`LOCAL_PORT_MIN`] to [`PORT_MAX`].
@@ -259,6 +261,7 @@ impl TunnelForm {
         if remote_host.is_empty() {
             return Err(TunnelProblem::RemoteHost);
         }
+        let remote_host = bare_host(remote_host).ok_or(TunnelProblem::RemoteHostInvalid)?;
         let remote_port =
             port(&self.remote_port, REMOTE_PORT_MIN).ok_or(TunnelProblem::RemotePort)?;
         let local_port = port(&self.local_port, LOCAL_PORT_MIN).ok_or(TunnelProblem::LocalPort)?;
@@ -276,6 +279,27 @@ impl TunnelForm {
             auto_reconnect: self.auto_reconnect,
         })
     }
+}
+
+/// `text` as the host a tunnel's connections go to: an IPv6 address written in brackets
+/// loses them. `None` for a host with a port, which has its own field, and for brackets
+/// around anything else.
+fn bare_host(text: &str) -> Option<&str> {
+    if let Some(inner) = text.strip_prefix('[') {
+        return inner.strip_suffix(']').filter(|address| is_ipv6(address));
+    }
+    (!text.contains(':') || is_ipv6(text)).then_some(text)
+}
+
+/// Whether `text` is an IPv6 address, a link-local one maybe naming its interface after a
+/// `%`.
+fn is_ipv6(text: &str) -> bool {
+    let (address, zone) = match text.split_once('%') {
+        Some((address, zone)) => (address, Some(zone)),
+        None => (text, None),
+    };
+    address.parse::<Ipv6Addr>().is_ok()
+        && zone.is_none_or(|zone| !zone.is_empty() && !zone.contains([':', '[', ']']))
 }
 
 /// `text` as a port from `min` to [`PORT_MAX`].
@@ -537,6 +561,48 @@ mod tests {
         form.set(TunnelField::LocalPort, "1024".to_owned());
         assert_eq!(form.spec(&[1024]), Err(TunnelProblem::LocalPortInUse(1024)));
         assert!(form.spec(&[9090]).is_ok());
+    }
+
+    #[test]
+    fn a_remote_host_with_a_port_is_refused_before_the_remote_port() {
+        let mut form = filled();
+        form.set(TunnelField::RemotePort, "0".to_owned());
+        for host in [
+            "db:5432",
+            "10.0.0.1:22",
+            "[::1]:22",
+            "[::1",
+            "[db]",
+            "fe80::1%eth0:5432",
+            "fe80::1%",
+            "[fe80::1%]",
+        ] {
+            form.set(TunnelField::RemoteHost, host.to_owned());
+            assert_eq!(
+                form.spec(&[]),
+                Err(TunnelProblem::RemoteHostInvalid),
+                "{host}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_remote_host_name_or_address_is_taken_and_brackets_are_removed() {
+        let mut form = filled();
+        for (typed, host) in [
+            ("::1", "::1"),
+            ("[2001:db8::10]", "2001:db8::10"),
+            ("fe80::1%eth0", "fe80::1%eth0"),
+            ("[fe80::1%eth0]", "fe80::1%eth0"),
+            ("my_db", "my_db"),
+        ] {
+            form.set(TunnelField::RemoteHost, typed.to_owned());
+            assert_eq!(
+                form.spec(&[]).map(|spec| spec.remote_host),
+                Ok(host.to_owned()),
+                "{typed}"
+            );
+        }
     }
 
     #[test]
