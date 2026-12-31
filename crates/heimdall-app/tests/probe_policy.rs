@@ -21,7 +21,7 @@ use std::path::Path;
 
 use heimdall_app::probe_policy::{PolicyRead, ProbePolicy};
 use heimdall_app::{App, AppConfig, Message, SettingsMessage, SettingsTransferMessage};
-use heimdall_core::profile::SshProfile;
+use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::settings::Settings;
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::AgentSource;

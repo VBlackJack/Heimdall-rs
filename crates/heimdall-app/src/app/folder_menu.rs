@@ -381,8 +381,8 @@ impl App {
             && selected != NO_FOLDER
             && folder::is_within(selected, path)
         {
-            let moved = folder::relabel(selected, path, to);
-            self.refocus_folder(&moved);
+            // Not asked into view: the move is no command to scroll the tree.
+            self.selected_folder = Some(folder::relabel(selected, path, to));
         }
     }
 
