@@ -472,6 +472,8 @@ pub enum Notice {
     Bookmarked(String),
     /// This folder of the server was taken off the bookmarks.
     BookmarkRemoved(String),
+    /// The bookmarks file could not be written: the bookmarks are as they were.
+    BookmarkNotSaved,
     /// Broadcast input is on, reaching this scope.
     BroadcastOn(BroadcastScope),
     /// Broadcast input is off.

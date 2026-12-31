@@ -598,6 +598,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             Notice::BookmarkRemoved(path) => {
                 fl!("ui-files-bookmark-removed", path = path.as_str())
             }
+            Notice::BookmarkNotSaved => fl!("ui-files-bookmark-not-saved"),
             Notice::FavoriteSaveFailed => fl!("ui-status-favorite-save-failed"),
             Notice::ToolPackRefused { pack, by_policy } => {
                 crate::tools::packs::refusal_text(*pack, *by_policy)

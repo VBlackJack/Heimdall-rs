@@ -99,6 +99,7 @@ pub fn problem_text(problem: TunnelProblem) -> String {
     match problem {
         TunnelProblem::Gateway => fl!("ui-tunnel-problem-gateway"),
         TunnelProblem::RemoteHost => fl!("ui-tunnel-problem-remote-host"),
+        TunnelProblem::RemoteHostInvalid => fl!("ui-tunnel-problem-remote-host-invalid"),
         TunnelProblem::RemotePort => fl!(
             "ui-tunnel-problem-remote-port",
             min = REMOTE_PORT_MIN,

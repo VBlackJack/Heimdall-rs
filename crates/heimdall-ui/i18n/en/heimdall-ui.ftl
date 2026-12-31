@@ -2017,6 +2017,7 @@ ui-dialog-delete-many-body = Delete { $count } items? Folders are deleted with e
 ui-files-bookmark-button = Bookmark this path
 ui-files-bookmarks-empty = No bookmarks saved
 ui-files-bookmark-added = Bookmark added: { $path }
+ui-files-bookmark-not-saved = The bookmarks file could not be written, so the bookmark change was not saved.
 
 ## Narrowing a Files pane down, as the C# tab.
 ui-files-filter-placeholder = Filter files...
@@ -2166,6 +2167,7 @@ ui-tunnel-open-button = Open tunnel
 ui-tunnel-no-gateways = No SSH gateway configured. Add one in Settings before creating a tunnel.
 ui-tunnel-problem-gateway = Gateway is required.
 ui-tunnel-problem-remote-host = Remote host is required.
+ui-tunnel-problem-remote-host-invalid = Remote host must be a host name or an IP address, without a port.
 ui-tunnel-problem-remote-port = Remote port must be between { $min } and { $max }.
 ui-tunnel-problem-local-port = Local port must be between { $min } and { $max }.
 ui-tunnel-problem-local-port-in-use = Local port { $port } is already in use by an active tunnel.
@@ -4568,6 +4570,7 @@ ui-tool-sshaudit-strong = Strong
 ui-tool-sshaudit-acceptable = Acceptable
 ui-tool-sshaudit-weak = Weak
 ui-tool-sshaudit-deprecated = Deprecated
+ui-tool-sshaudit-not-evaluated = Not evaluated
 ui-tool-sshaudit-bits = { $bits } bits
 ui-tool-sshaudit-copy-fingerprint = Copy fingerprint
 ui-tool-sshaudit-empty-state = Paste an SSH key or browse for a key file to audit its security
