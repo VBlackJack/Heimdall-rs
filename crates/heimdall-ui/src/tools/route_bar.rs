@@ -169,7 +169,7 @@ impl RouteBar {
             .align_y(Alignment::Center)
         ]
         .spacing(spacing::XS);
-        if let Some(said) = self.notice(support) {
+        if let Some(said) = self.unusable(support).or_else(|| self.notice(support)) {
             bar = bar.push(super::error_line(said));
         } else if self.selected.is_some() {
             bar = bar.push(
@@ -186,15 +186,19 @@ impl RouteBar {
         )
     }
 
+    /// What is said of a gateway chosen that the tools cannot use, at once, before any run:
+    /// choosing it again would not help.
+    fn unusable(&self, support: RouteSupport) -> Option<String> {
+        let selected = self.selected.as_ref()?;
+        (support == RouteSupport::Tcp && self.gateways.iter().all(|g| g.id != *selected))
+            .then(|| fl!("ui-tool-route-cannot-use"))
+    }
+
     /// What is said under the picker, if anything is wrong with the choice.
     fn notice(&self, support: RouteSupport) -> Option<String> {
-        let selected = self.selected.as_ref()?;
+        self.selected.as_ref()?;
         match support {
             RouteSupport::Refused => Some(fl!("ui-tool-route-refused")),
-            // Said at once, before any run: choosing it again would not help.
-            RouteSupport::Tcp if self.gateways.iter().all(|g| g.id != *selected) => {
-                Some(fl!("ui-tool-route-cannot-use"))
-            }
             RouteSupport::Tcp if self.unavailable => Some(fl!("ui-tool-route-unavailable")),
             RouteSupport::Tcp | RouteSupport::NotOffered => None,
         }
@@ -603,7 +607,7 @@ mod tests {
         bar.update(RouteMessage::Chosen(Some(shared)));
         assert!(bar.shown(RouteSupport::Tcp), "with no gateway to offer");
         assert_eq!(
-            bar.notice(RouteSupport::Tcp),
+            bar.unusable(RouteSupport::Tcp),
             Some(fl!("ui-tool-route-cannot-use")),
             "before any run"
         );
