@@ -442,7 +442,7 @@ impl Outcome {
             Self::ReadClipboard(timer) => iced::clipboard::read()
                 .map(move |content| send(PasswordMessage::ClipboardRead(timer, content))),
             Self::ClearClipboard(timer) => Task::batch([
-                iced::clipboard::write(String::new()),
+                super::sensitive_clipboard::clear(),
                 tick(CLEARED_SHOWN, move || {
                     send(PasswordMessage::ClipboardHintDone(timer))
                 }),
@@ -478,7 +478,7 @@ impl Outcome {
 pub fn clear_if_still_held(secret: Zeroizing<String>) -> Task<Message> {
     iced::clipboard::read().then(move |content| {
         if content.map(Zeroizing::new).as_ref() == Some(&secret) {
-            iced::clipboard::write(String::new())
+            super::sensitive_clipboard::clear()
         } else {
             Task::none()
         }

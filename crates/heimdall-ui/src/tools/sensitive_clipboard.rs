@@ -76,12 +76,20 @@ fn marker_formats() -> [(&'static str, [u8; 4]); 3] {
 pub fn write(text: String, done: impl Fn(bool) -> Message + Send + 'static) -> Task<Message> {
     #[cfg(windows)]
     {
+        use crate::clipboard_text::BOARD;
+
         let secret = zeroize::Zeroizing::new(text);
+        // Numbered now: a text still waiting for the clipboard is not written over this.
+        let number = BOARD.ticket();
         Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || write_marked(&secret))
-                    .await
-                    .unwrap_or_else(|error| Err(error.to_string()))
+                tokio::task::spawn_blocking(move || {
+                    BOARD.make(number, clipboard_win::raw::seq_num, || {
+                        write_marked(&secret)
+                    })
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()))
             },
             move |written| {
                 if let Err(error) = &written {
@@ -94,6 +102,35 @@ pub fn write(text: String, done: impl Fn(bool) -> Message + Send + 'static) -> T
     #[cfg(not(windows))]
     {
         iced::clipboard::write(text).chain(Task::done(done(true)))
+    }
+}
+
+/// The clipboard emptied, a secret's time being over. On Windows in its turn among the
+/// writes, so that no text asked for before it lands after it.
+pub fn clear() -> Task<Message> {
+    #[cfg(windows)]
+    {
+        use crate::clipboard_text::BOARD;
+
+        let number = BOARD.ticket();
+        Task::future(async move {
+            let cleared = tokio::task::spawn_blocking(move || {
+                BOARD.clear(number, clipboard_win::raw::seq_num, || {
+                    clipboard_win::set_clipboard_string("")
+                })
+            })
+            .await;
+            match cleared {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => log::warn!("the clipboard was not cleared: {error}"),
+                Err(error) => log::warn!("the clipboard was not cleared: {error}"),
+            }
+        })
+        .discard()
+    }
+    #[cfg(not(windows))]
+    {
+        iced::clipboard::write(String::new())
     }
 }
 
