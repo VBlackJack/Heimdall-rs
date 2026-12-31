@@ -20,6 +20,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use heimdall_app::files::{EntryKind, RemoteEntry, Side};
 use heimdall_app::profile_draft::ProfileField;
 use heimdall_app::{
     App, AppConfig, AttemptId, ConnectionEvent, Dialog, Effect, FilesMessage, InputSink, Message,
@@ -29,9 +30,9 @@ use heimdall_app::{
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::settings::SftpBrowser;
 use heimdall_core::store::ProfileStore;
-use heimdall_files::RemoteSession;
+use heimdall_files::{LeftOut, RemoteSession};
 use heimdall_sftp::protocol::{Request, Response, SFTP_VERSION};
-use heimdall_sftp::{ClientConfig, SftpClient};
+use heimdall_sftp::{ClientConfig, RemotePath, SftpClient};
 use heimdall_ssh::{AgentSource, Secret, SessionClosed, TerminalSize};
 use heimdall_term::GridSize;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -379,4 +380,93 @@ async fn a_lock_drops_what_is_asked_and_what_waits_and_nothing_is_sent_after_it(
     files_ready(&mut app, pane).await;
     master(&mut app, false).await;
     assert_eq!(transfers(&app, pane.0), 0);
+}
+
+#[tokio::test]
+async fn a_picker_or_a_clipboard_read_answered_behind_the_lock_transfers_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), Some("admin"), false);
+    master(&mut app, true).await;
+    let pane = connects(&app.update(Message::OpenFiles(ProfileId::new("a")))).expect("opened");
+    let tab = pane.0;
+    let listing = app.update(Message::Connection {
+        tab,
+        attempt: pane.1,
+        event: ConnectionEvent::FilesReady {
+            client: idle_client().await,
+            shell: None,
+        },
+    });
+    let request = listing
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::ListRemote { request, .. } => Some(*request),
+            _ => None,
+        })
+        .expect("the server's folder asked");
+    let entry = RemoteEntry {
+        name: b"a.txt".to_vec(),
+        label: "a.txt".to_owned(),
+        kind: EntryKind::File,
+        size: Some(1),
+        modified: None,
+        permissions: None,
+        owner: None,
+        owner_name: None,
+        group: None,
+        inode: None,
+    };
+    app.update(Message::Files(FilesMessage::RemoteListed {
+        tab,
+        request,
+        result: Ok((RemotePath::from("/srv"), vec![entry], LeftOut::default())),
+    }));
+    app.update(Message::Files(FilesMessage::Select {
+        tab,
+        side: Side::Remote,
+        index: 0,
+    }));
+    let answers = [
+        FilesMessage::UploadPicked {
+            tab,
+            paths: file(dir.path()),
+        },
+        FilesMessage::ExplorerFilesRead {
+            tab,
+            paths: file(dir.path()),
+        },
+        FilesMessage::DownloadFolderPicked {
+            tab,
+            folder: dir.path().to_owned(),
+        },
+    ];
+    for answer in answers {
+        let before = transfers(&app, tab);
+        app.update(Message::Files(answer.clone()));
+        assert_eq!(transfers(&app, tab), before + 1, "unlocked: {answer:?}");
+
+        app.update(Message::LockVault);
+        app.update(Message::Files(answer.clone()));
+        assert_eq!(transfers(&app, tab), before + 1, "locked: {answer:?}");
+
+        master(&mut app, false).await;
+        app.update(Message::Files(answer.clone()));
+        assert_eq!(
+            transfers(&app, tab),
+            before + 2,
+            "unlocked again: {answer:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_files_tab_closed_before_it_connects_says_so() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), Some("admin"), false);
+    let (shell, _) = shell(&mut app);
+    drop_on(&mut app, shell.0, &file(dir.path()));
+    let pane = connects(&app.update(Message::ConfirmDialog)).expect("a Files tab");
+    app.update(Message::RequestCloseTab(pane.0));
+    assert!(app.tab(pane.0).is_none());
+    assert_eq!(app.notice(), Some(&Notice::TerminalDropTabClosed));
 }

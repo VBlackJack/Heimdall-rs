@@ -214,6 +214,7 @@ fn files_notice(notice: &Notice) -> String {
         Notice::TerminalDropNoProfile => fl!("ui-terminal-drop-no-profile"),
         Notice::TerminalDropNoUser => fl!("ui-terminal-drop-no-user"),
         Notice::TerminalDropProfileChanged => fl!("ui-terminal-drop-profile-changed"),
+        Notice::TerminalDropTabClosed => fl!("ui-terminal-drop-tab-closed"),
         Notice::TerminalDropConnectFailed => fl!("ui-terminal-drop-connect-failed"),
         Notice::TerminalDropLost => fl!("ui-terminal-drop-lost"),
         Notice::TerminalDropLocked => fl!("ui-terminal-drop-locked"),
@@ -498,6 +499,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::TerminalDropNoUser
             | Notice::TerminalDropProfileChanged
             | Notice::TerminalDropConnectFailed
+            | Notice::TerminalDropTabClosed
             | Notice::TerminalDropLost
             | Notice::TerminalDropLocked
             | Notice::UndoConflict
