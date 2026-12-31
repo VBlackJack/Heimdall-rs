@@ -33,7 +33,9 @@ use heimdall_core::tools::ssh_server_audit::{self as audit, Report};
 use heimdall_core::tools::ssh_server_batch::{
     BatchRow, Drift, ReferenceKey, References, format_batch_csv,
 };
+use heimdall_ssh::Connection;
 use heimdall_ssh::kex_probe;
+use heimdall_ssh::socks::Opener;
 use heimdall_ssh::tool_route::ToolGateway;
 use iced::futures::{SinkExt as _, Stream};
 use iced::widget::{button, checkbox, column, row, text, text_editor};
@@ -587,7 +589,11 @@ impl Batch {
                 for hop in chain {
                     if seen.insert(&hop.id) {
                         let endpoint = audit_endpoint(&hop.host, hop.port);
-                        gateways.push(format!("{} ({endpoint})", hop.name));
+                        let signed_in = match &hop.username {
+                            Some(user) => format!("{user}@{endpoint}"),
+                            None => endpoint,
+                        };
+                        gateways.push(format!("{} ({signed_in})", hop.name));
                     }
                 }
             }
@@ -751,9 +757,9 @@ const fn drift_tone(drift: Drift) -> Tone {
 }
 
 /// Reads one server once a slot is free, and tells what its rows get.
-async fn read(
+async fn read<O: Opener>(
     slots: Arc<Semaphore>,
-    gateway: Option<Arc<ToolGateway>>,
+    gateway: Option<Arc<ToolGateway<O>>>,
     probe: Probe,
     events: UnboundedSender<BatchEvent>,
 ) {
@@ -773,6 +779,25 @@ async fn read(
     let _ = events.send(BatchEvent::Read(probe.rows, result));
 }
 
+/// Reads `servers` through `gateway`, with slots of its own.
+fn read_behind<O: Opener>(
+    probes: &mut JoinSet<()>,
+    gateway: ToolGateway<O>,
+    servers: Vec<Probe>,
+    events: &UnboundedSender<BatchEvent>,
+) {
+    let gateway = Arc::new(gateway);
+    let slots = Arc::new(Semaphore::new(PROBES_AT_ONCE));
+    for probe in servers {
+        probes.spawn(read(
+            Arc::clone(&slots),
+            Some(Arc::clone(&gateway)),
+            probe,
+            events.clone(),
+        ));
+    }
+}
+
 /// Opens the gateways one at a time and reads what is behind each. Each gateway has slots of
 /// its own: a probe waiting for one of its channels holds none of another's. The sign-ins
 /// take no slot, so that a key that asks for a touch holds none.
@@ -780,18 +805,7 @@ async fn read_routed(routed: Vec<(ToolRoute, Vec<Probe>)>, events: UnboundedSend
     let mut probes = JoinSet::new();
     for (route, servers) in routed {
         match route.open().await {
-            Ok(gateway) => {
-                let gateway = Arc::new(gateway);
-                let slots = Arc::new(Semaphore::new(PROBES_AT_ONCE));
-                for probe in servers {
-                    probes.spawn(read(
-                        Arc::clone(&slots),
-                        Some(Arc::clone(&gateway)),
-                        probe,
-                        events.clone(),
-                    ));
-                }
-            }
+            Ok(gateway) => read_behind(&mut probes, gateway, servers, &events),
             Err(error) => {
                 let said = localized_failure(error);
                 let rows = servers.into_iter().flat_map(|probe| probe.rows).collect();
@@ -810,7 +824,12 @@ fn events(job: Job) -> impl Stream<Item = BatchEvent> {
         // Aborted with the stream, and each set inside with its task.
         let mut tasks = JoinSet::new();
         for probe in job.direct {
-            tasks.spawn(read(Arc::clone(&slots), None, probe, sender.clone()));
+            tasks.spawn(read::<Connection>(
+                Arc::clone(&slots),
+                None,
+                probe,
+                sender.clone(),
+            ));
         }
         tasks.spawn(read_routed(job.routed, sender));
         while let Some(event) = received.recv().await {

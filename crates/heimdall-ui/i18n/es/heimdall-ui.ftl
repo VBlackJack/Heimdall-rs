@@ -4860,7 +4860,7 @@ ui-tool-sshserveraudit-batch-no-sessions = No hay ninguna sesión SSH o SFTP gua
 ui-tool-sshserveraudit-batch-typed = Otros servidores, un host o host:puerto por línea
 ui-tool-sshserveraudit-batch-review = Revisar destinos
 ui-tool-sshserveraudit-batch-targets = { $count ->
-    [one] 1 servidor
+    [one] { $count } servidor
    *[other] { $count } servidores
  }
 ui-tool-sshserveraudit-batch-sign-in = Pasarelas en las que iniciar sesión: { $names }. Su agente SSH puede pedirle confirmación.
@@ -7009,6 +7009,7 @@ ui-settings-rdp-redirection-indicators-hint = Muestra también las redirecciones
 # "Route via" de las herramientas de red: sus conexiones TCP hechas desde una pasarela SSH.
 ui-tool-route-label = Pasar por
 ui-tool-route-unknown = Pasarela no disponible
+ui-tool-route-cannot-use = Las herramientas no pueden usar esta pasarela. Elija otra, o Directo.
 ui-tool-route-direct = Directo (desde este equipo)
 ui-tool-route-hint = Las conexiones se hacen desde la pasarela, que resuelve el nombre del host. No se ejecuta nada en la pasarela.
 ui-tool-route-refused = Esta herramienta necesita ICMP, ARP, sockets sin procesar o UDP, que una pasarela SSH no puede transportar, por lo que no se ejecuta a través de una pasarela. Elija Directo para ejecutarla desde este equipo.

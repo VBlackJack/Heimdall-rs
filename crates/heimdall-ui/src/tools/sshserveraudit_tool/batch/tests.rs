@@ -152,3 +152,187 @@ fn a_lock_stops_the_single_audit_and_says_so() {
     ));
     assert!(pane.report.is_none(), "a late answer is let go");
 }
+
+/// An application with a session behind a gateway signed in to as `account`.
+fn app_behind(dir: &std::path::Path, account: &str) -> App {
+    let profiles = format!(
+        "version = 1\n\n[[ssh]]\nid = \"own\"\nname = \"own\"\nhost = \"own.lab\"\nport = 22\ngateway = \"edge\"\n\n[[gateway]]\nid = \"edge\"\nname = \"edge\"\nhost = \"edge.lab\"\nport = 22\nusername = \"{account}\"\n"
+    );
+    std::fs::write(dir.join("profiles.toml"), profiles).expect("profiles");
+    App::new(heimdall_app::AppConfig {
+        profiles_file: dir.join("profiles.toml"),
+        known_hosts: dir.join("known_hosts"),
+        legacy_dir: None,
+        agent: heimdall_ssh::AgentSource::Disabled,
+        initial_grid: heimdall_term::GridSize { cols: 80, rows: 24 },
+        files_start: dir.to_owned(),
+        system_credentials: heimdall_app::SystemCredentials::memory(),
+    })
+}
+
+fn tab() -> TabId {
+    super::super::super::localized_text::support::tool_tab()
+}
+
+#[test]
+fn a_gateway_whose_account_changed_since_the_list_refuses_the_start() {
+    let (first, second) = (
+        tempfile::tempdir().expect("dir"),
+        tempfile::tempdir().expect("dir"),
+    );
+    let listed_on = app_behind(first.path(), "jump");
+    let edited = app_behind(second.path(), "other");
+    let mut batch = Batch::default();
+    batch.update(
+        BatchMessage::Tick(ProfileId::new("own"), true),
+        tab(),
+        &listed_on,
+        None,
+    );
+    batch.update(BatchMessage::Review, tab(), &listed_on, None);
+    assert!(batch.listed.is_some());
+    let outcome = batch.update(BatchMessage::Start, tab(), &edited, None);
+    assert!(matches!(outcome, Outcome::None));
+    assert!(!batch.run.running() && batch.rows.is_empty());
+    assert!(batch.problem.is_some(), "said");
+    assert!(batch.listed.is_some(), "listed again");
+}
+
+/// A gateway that never answers a channel asked of it.
+struct Stuck;
+
+impl Opener for Stuck {
+    type Stream = tokio::net::TcpStream;
+
+    async fn open(
+        &self,
+        _host: String,
+        _port: u16,
+    ) -> Result<tokio::net::TcpStream, heimdall_ssh::ConnectError> {
+        std::future::pending().await
+    }
+}
+
+fn servers(rows: std::ops::Range<usize>) -> Vec<Probe> {
+    rows.map(|row| Probe {
+        rows: vec![row],
+        host: "far.lab".to_owned(),
+        port: 22,
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn a_stuck_gateway_holds_no_slot_of_another() {
+    use super::super::super::route_bar::doubles::Loopback;
+    use tokio::io::AsyncWriteExt as _;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        socket.write_all(b"SSH-1.5-old\r\n").await.expect("banner");
+        std::future::pending::<()>().await;
+    });
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let mut probes = JoinSet::new();
+    read_behind(
+        &mut probes,
+        ToolGateway::over(Stuck, PROBES_AT_ONCE),
+        servers(0..PROBES_AT_ONCE),
+        &events,
+    );
+    read_behind(
+        &mut probes,
+        ToolGateway::over(Loopback(address), 1),
+        servers(PROBES_AT_ONCE..PROBES_AT_ONCE + 1),
+        &events,
+    );
+    // Well before the stuck probes give up.
+    let first = tokio::time::timeout(kex_probe::DEFAULT_TIMEOUT / 2, received.recv())
+        .await
+        .expect("the other gateway's server is read")
+        .expect("an event");
+    assert!(matches!(first, BatchEvent::Read(rows, Ok(_)) if rows == [PROBES_AT_ONCE]));
+}
+
+/// A server that accepts and says nothing: a probe of it waits for its whole deadline.
+async fn silent() -> tokio::net::TcpListener {
+    tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind")
+}
+
+/// Runs `task` as the window does, and returns once `server` has its connection, with the
+/// work running it and that connection.
+async fn probing(
+    task: Task<Message>,
+    server: &tokio::net::TcpListener,
+) -> (tokio::task::JoinHandle<()>, tokio::net::TcpStream) {
+    use iced::futures::StreamExt as _;
+
+    let mut stream = iced_test::runtime::task::into_stream(task).expect("work");
+    let running = tokio::spawn(async move { while stream.next().await.is_some() {} });
+    let (socket, _) = server.accept().await.expect("the probe");
+    (running, socket)
+}
+
+/// Whether the probe's work ends and its connection closes, long before its deadline.
+async fn aborted(running: tokio::task::JoinHandle<()>, mut socket: tokio::net::TcpStream) {
+    use tokio::io::AsyncReadExt as _;
+
+    let soon = kex_probe::DEFAULT_TIMEOUT / 4;
+    tokio::time::timeout(soon, running)
+        .await
+        .expect("the work ends")
+        .expect("without a panic");
+    let read = tokio::time::timeout(soon, socket.read(&mut [0; 1]))
+        .await
+        .expect("the connection is closed");
+    assert!(matches!(read, Ok(0) | Err(_)));
+}
+
+#[tokio::test]
+async fn a_lock_aborts_the_probes_of_the_batch() {
+    let dir = tempfile::tempdir().expect("dir");
+    let app = app_behind(dir.path(), "jump");
+    let server = silent().await;
+    let typed = server.local_addr().expect("address").to_string();
+    let mut batch = Batch::default();
+    batch.update(
+        BatchMessage::Typed(text_editor::Action::Edit(text_editor::Edit::Paste(
+            Arc::new(typed),
+        ))),
+        tab(),
+        &app,
+        None,
+    );
+    batch.update(BatchMessage::Review, tab(), &app, None);
+    let Outcome::Task(task) = batch.update(BatchMessage::Start, tab(), &app, None) else {
+        panic!("a run");
+    };
+    let (running, socket) = probing(task, &server).await;
+    batch.gate();
+    aborted(running, socket).await;
+}
+
+#[tokio::test]
+async fn a_lock_aborts_the_probe_of_the_single_audit() {
+    use super::super::SshServerAuditPane;
+
+    let server = silent().await;
+    let address = server.local_addr().expect("address");
+    let mut pane = SshServerAuditPane::default();
+    pane.apply(SshServerAuditMessage::HostChanged(address.ip().to_string()));
+    pane.apply(SshServerAuditMessage::PortChanged(
+        address.port().to_string(),
+    ));
+    let Outcome::Task(task) = pane.update(SshServerAuditMessage::Audit, tab(), None) else {
+        panic!("a probe");
+    };
+    let (running, socket) = probing(task, &server).await;
+    pane.gate();
+    aborted(running, socket).await;
+}

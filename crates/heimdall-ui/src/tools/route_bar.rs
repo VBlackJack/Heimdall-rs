@@ -188,9 +188,13 @@ impl RouteBar {
 
     /// What is said under the picker, if anything is wrong with the choice.
     fn notice(&self, support: RouteSupport) -> Option<String> {
-        self.selected.as_ref()?;
+        let selected = self.selected.as_ref()?;
         match support {
             RouteSupport::Refused => Some(fl!("ui-tool-route-refused")),
+            // Said at once, before any run: choosing it again would not help.
+            RouteSupport::Tcp if self.gateways.iter().all(|g| g.id != *selected) => {
+                Some(fl!("ui-tool-route-cannot-use"))
+            }
             RouteSupport::Tcp if self.unavailable => Some(fl!("ui-tool-route-unavailable")),
             RouteSupport::Tcp | RouteSupport::NotOffered => None,
         }
@@ -556,5 +560,53 @@ mod tests {
         window.choose(tab, Some("gone"));
         window.send(tab, ToolMessage::FwTest(FirewallTesterMessage::Start));
         assert!(window.route(tab).unavailable, "refused, not run directly");
+    }
+
+    #[test]
+    fn a_shared_gateway_is_shown_as_unusable_and_runs_nothing() {
+        use heimdall_core::settings::{Settings, settings_path};
+        use heimdall_core::shared_sessions::SharedSource;
+
+        let dir = tempfile::tempdir().expect("dir");
+        let dir = dir.path();
+        let file = dir.join("team.mxtsessions");
+        std::fs::write(
+            &file,
+            "[Bookmarks]\r\nSubRep=Lab\r\nweb= #109#0%web.lab%22%root%%%%%jump.lab%22%ops\r\n",
+        )
+        .expect("shared file");
+        Settings {
+            shared_sources: vec![SharedSource {
+                id: "team".to_owned(),
+                name: "Team".to_owned(),
+                path: file.to_string_lossy().into_owned(),
+                enabled: true,
+            }],
+            ..Settings::default()
+        }
+        .save(&settings_path(&dir.join("profiles.toml")))
+        .expect("settings");
+        let app = App::new(AppConfig {
+            profiles_file: dir.join("profiles.toml"),
+            known_hosts: dir.join("known_hosts"),
+            legacy_dir: None,
+            agent: AgentSource::Disabled,
+            initial_grid: GridSize { cols: 80, rows: 24 },
+            files_start: dir.to_owned(),
+            system_credentials: heimdall_app::SystemCredentials::memory(),
+        });
+        let shared = app.shared_sessions().gateways()[0].id.clone();
+        assert!(app.tool_route(&shared).is_some(), "a route could be made");
+
+        let mut bar = RouteBar::default();
+        bar.set_gateways(app.tool_gateways());
+        bar.update(RouteMessage::Chosen(Some(shared)));
+        assert!(bar.shown(RouteSupport::Tcp), "with no gateway to offer");
+        assert_eq!(
+            bar.notice(RouteSupport::Tcp),
+            Some(fl!("ui-tool-route-cannot-use")),
+            "before any run"
+        );
+        assert!(bar.route_for(ToolId::SshServerAudit, &app).is_err());
     }
 }

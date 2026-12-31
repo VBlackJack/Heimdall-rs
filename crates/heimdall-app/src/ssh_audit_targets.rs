@@ -64,6 +64,8 @@ pub struct AuditHop {
     pub host: String,
     /// Its port.
     pub port: u16,
+    /// The account signed in with, when one is named.
+    pub username: Option<String>,
 }
 
 impl fmt::Debug for AuditHop {
@@ -214,6 +216,7 @@ impl App {
                         name: label(&hop.name, &hop.host),
                         host: hop.host,
                         port: hop.port,
+                        username: hop.username.as_deref().map(visible_text),
                         id: hop.id,
                     })
                     .collect(),
