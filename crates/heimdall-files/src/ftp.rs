@@ -454,7 +454,7 @@ impl FtpClient {
         control
             .rename(text(from), text(to))
             .await
-            .map_err(|e| ftp_error(&e))
+            .map_err(|e| sent_error(from, &e))
     }
 
     /// Gives `path` the permission bits `mode`, with `SITE CHMOD` as most servers take it.
@@ -477,7 +477,7 @@ impl FtpClient {
             .site(format!("CHMOD {mode:o} {}", text(path)))
             .await
             .map(|_| ())
-            .map_err(|e| ftp_error(&e))
+            .map_err(|e| sent_error(path, &e))
     }
 
     /// Deletes `path`, a folder with everything in it, never following a link.
@@ -492,8 +492,13 @@ impl FtpClient {
             .await?
             .map_or(ItemKind::File, |entry| entry.kind);
         if !walks(kind) {
-            return control.rm(text(path)).await.map_err(|e| ftp_error(&e));
+            return control
+                .rm(text(path))
+                .await
+                .map_err(|e| sent_error(path, &e));
         }
+        // Looked for before anything goes: a folder half deleted cannot be put back.
+        self.names_readable(&mut control, path).await?;
         let mut walked = Walked::default();
         match self
             .empty_locked(&mut control, path, Show::Usual, &mut walked)
@@ -516,7 +521,9 @@ impl FtpClient {
                 {
                     Ok(()) => Ok(()),
                     Err(Stopped::Other(
-                        error @ (RemoteError::TooLarge | RemoteError::SessionClosed),
+                        error @ (RemoteError::TooLarge
+                        | RemoteError::SessionClosed
+                        | RemoteError::NameNotSendable { .. }),
                     )) => Err(error),
                     Err(_) => Err(refusal),
                 }
@@ -557,6 +564,41 @@ impl FtpClient {
         };
         walked.reads_path = Some(reads);
         Ok(reads)
+    }
+
+    /// Fails when a file under `top` was listed under a name the server does not take back:
+    /// one whose bytes do not read as UTF-8. Asked with `MDTM`, only of a name holding
+    /// U+FFFD, and only a 550 stops: a name may hold that character itself. A tree that
+    /// cannot be walked whole is left to the delete, which empties what it can.
+    async fn names_readable(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        top: &RemotePath,
+    ) -> Result<(), RemoteError> {
+        let mut visited = 0usize;
+        let mut pending = vec![top.clone()];
+        while let Some(folder) = pending.pop() {
+            let Ok(listing) = self.list_locked(control, &folder, log::Level::Debug).await else {
+                return Ok(());
+            };
+            for entry in listing.items {
+                visited += 1;
+                if visited > MAX_ENTRIES {
+                    return Ok(());
+                }
+                let child = folder.join(&entry.name);
+                if walks(entry.kind) {
+                    pending.push(child);
+                } else if entry.kind == ItemKind::File
+                    && text(&child).contains(char::REPLACEMENT_CHARACTER)
+                    && let Err(error) = control.mdtm(text(&child)).await
+                    && unreadable(&child, &error)
+                {
+                    return Err(RemoteError::NameNotSendable { started: false });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Removes folder `top` and everything in it, listed as `show` says. The pass showing
@@ -614,10 +656,13 @@ impl FtpClient {
                     pending.push((child, false));
                 } else {
                     // A link is deleted itself, never what it points to.
-                    control
-                        .rm(text(&child))
-                        .await
-                        .map_err(|e| Stopped::Other(ftp_error(&e)))?;
+                    control.rm(text(&child)).await.map_err(|e| {
+                        Stopped::Other(if unreadable(&child, &e) {
+                            RemoteError::NameNotSendable { started: true }
+                        } else {
+                            ftp_error(&e)
+                        })
+                    })?;
                 }
             }
         }
@@ -821,7 +866,7 @@ impl FtpClient {
         let mut stream = control
             .retr_as_stream(text(path))
             .await
-            .map_err(|e| ftp_error(&e))?;
+            .map_err(|e| sent_error(path, &e))?;
         let mut data = Vec::new();
         // One byte past the cap tells a file too large without reading it all.
         let mut limited = (&mut stream).take(cap.saturating_add(1));
@@ -875,7 +920,9 @@ impl FtpClient {
             finished.map_err(|e| ftp_error(&e))?;
             // Checked again once the data is there: the window left is the commit's.
             self.unchanged_locked(&mut control, path, expected).await?;
-            commit_replace(&mut control, &temporary, path).await
+            commit_replace(&mut control, &temporary, path)
+                .await
+                .map_err(|error| unreadable_commit(path, error))
         }
         .await;
         if let Err(error) = replaced {
@@ -1155,7 +1202,7 @@ async fn download_locked(
     let mut data = control
         .retr_as_stream(&path)
         .await
-        .map_err(|e| ftp_error(&e))?;
+        .map_err(|e| sent_error(remote, &e))?;
     let copied = copy(&mut data, &mut file, kept, cancel, &mut progress).await;
     let finished = data.finish().await;
     let total = copied?;
@@ -1266,6 +1313,36 @@ async fn copy(
             .map_err(|e| transfer_io(&e))?;
         total += read as u64;
         progress(total);
+    }
+}
+
+/// Whether `error` is the server saying it has nothing under a name it was sent altered:
+/// its listing's bytes did not read as UTF-8, and U+FFFD went back in their place.
+fn unreadable(path: &RemotePath, error: &FtpError) -> bool {
+    matches!(error, FtpError::UnexpectedResponse(response) if response.status.code() == 550)
+        && text(path).contains(char::REPLACEMENT_CHARACTER)
+}
+
+/// The failure of a command naming `path`.
+fn sent_error(path: &RemotePath, error: &FtpError) -> RemoteError {
+    if unreadable(path, error) {
+        RemoteError::NameNotSendable { started: false }
+    } else {
+        ftp_error(error)
+    }
+}
+
+/// [`sent_error`] for the replace's renames, which report the reply already read: the
+/// server's own words tell it from a file found gone.
+fn unreadable_commit(path: &RemotePath, error: RemoteError) -> RemoteError {
+    match error {
+        RemoteError::Refused {
+            refusal: Refusal::NoSuchFile,
+            ref message,
+        } if !message.is_empty() && text(path).contains(char::REPLACEMENT_CHARACTER) => {
+            RemoteError::NameNotSendable { started: false }
+        }
+        error => error,
     }
 }
 

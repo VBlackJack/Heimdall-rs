@@ -169,6 +169,12 @@ pub enum RemoteError {
     /// The file an upload would replace was left as it is: it cannot be replaced in one
     /// step, or keeping its group was refused.
     ReplaceNotSafe,
+    /// The server listed a name that does not read as UTF-8, and does not take back what
+    /// was read of it.
+    NameNotSendable {
+        /// Some entries of the folder being deleted may already be gone.
+        started: bool,
+    },
     /// An FTP replace stopped between setting the old file aside and putting the new one in
     /// place: the old one may be found only under this hidden name.
     LeftAside {

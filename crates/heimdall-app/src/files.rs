@@ -1100,6 +1100,11 @@ pub enum FilesError {
     },
     /// The session with the server is over.
     SessionClosed,
+    /// The server sent a name that cannot be read, so cannot be sent back.
+    NameNotSendable {
+        /// Some entries of the folder being deleted may already be gone.
+        started: bool,
+    },
     /// An FTP replace was interrupted: the old file may be only under this hidden name.
     LeftAside {
         /// The backup's name, made safe.
@@ -1288,6 +1293,7 @@ impl From<&RemoteError> for FilesError {
             RemoteError::LocalExists => Self::Exists,
             RemoteError::DestinationNotAFile => Self::DestinationNotAFile,
             RemoteError::ReplaceNotSafe => Self::ReplaceNotSafe,
+            RemoteError::NameNotSendable { started } => Self::NameNotSendable { started: *started },
             RemoteError::LeftAside { backup, moved } => Self::LeftAside {
                 name: server_text(&heimdall_files::display_bytes(backup)),
                 moved: *moved,

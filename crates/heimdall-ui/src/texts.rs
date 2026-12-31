@@ -927,6 +927,10 @@ pub fn files_error(error: &FilesError) -> String {
             fl!("ui-files-error-server", message = message)
         }
         FilesError::SessionClosed => fl!("ui-files-error-session"),
+        FilesError::NameNotSendable { started: false } => fl!("ui-files-error-name-unreadable"),
+        FilesError::NameNotSendable { started: true } => {
+            fl!("ui-files-error-name-unreadable-started")
+        }
         FilesError::LeftAside { name, .. } => {
             fl!("ui-files-error-left-aside", name = name.as_str())
         }
