@@ -843,14 +843,14 @@ mod tests {
         let mut pane = filled("web.lab", "22");
         started(&mut pane);
         for (port, url) in [
-            (80, "http://web.lab"),
-            (443, "https://web.lab"),
-            (8080, "http://web.lab:8080"),
-            (8443, "https://web.lab:8443"),
-            (8006, "http://web.lab:8006"),
-            (5000, "http://web.lab:5000"),
-            (3000, "http://web.lab:3000"),
-            (9090, "http://web.lab:9090"),
+            (80, "http://web.lab/"),
+            (443, "https://web.lab/"),
+            (8080, "http://web.lab:8080/"),
+            (8443, "https://web.lab:8443/"),
+            (8006, "http://web.lab:8006/"),
+            (5000, "http://web.lab:5000/"),
+            (3000, "http://web.lab:3000/"),
+            (9090, "http://web.lab:9090/"),
         ] {
             assert_eq!(pane.browser_url(&open(port)).as_deref(), Some(url));
         }
@@ -865,9 +865,9 @@ mod tests {
     fn an_ipv6_host_is_bracketed_and_a_zone_has_no_address() {
         assert_eq!(
             web_url("fe80::1", 8443).as_deref(),
-            Some("https://[fe80::1]:8443")
+            Some("https://[fe80::1]:8443/")
         );
-        assert_eq!(web_url("::1", 80).as_deref(), Some("http://[::1]"));
+        assert_eq!(web_url("::1", 80).as_deref(), Some("http://[::1]/"));
         assert_eq!(web_url("fe80::1%eth0", 80), None);
     }
 
@@ -879,11 +879,11 @@ mod tests {
         pane.apply(PortScanMessage::HostChanged("other.lab".into()));
         assert_eq!(
             pane.browser_url(&open(80)).as_deref(),
-            Some("http://first.lab")
+            Some("http://first.lab/")
         );
         assert!(matches!(
-            pane.apply(PortScanMessage::OpenInBrowser("http://first.lab".into())),
-            Outcome::Open(url) if url == "http://first.lab"
+            pane.apply(PortScanMessage::OpenInBrowser("http://first.lab/".into())),
+            Outcome::Open(url) if url == "http://first.lab/"
         ));
     }
 
@@ -931,7 +931,7 @@ mod tests {
         ));
         assert_eq!(
             pane.browser_url(&open(80)).as_deref(),
-            Some("http://web.lab")
+            Some("http://web.lab/")
         );
     }
 
