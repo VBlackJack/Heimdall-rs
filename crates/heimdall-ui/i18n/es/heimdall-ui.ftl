@@ -602,6 +602,7 @@ ui-dialog-config-recovered-separator = {", "}
 ui-dialog-detail = Detalle: { $detail }
 
 ui-import-skip-not-ssh = no es un perfil SSH ({ $kind })
+ui-import-skip-web-console = consola web ({ $kind }) no importada: crea una sesión Web a mano
 ui-import-skip-missing-host = no tiene host
 ui-import-skip-missing-id = no tiene identificador
 ui-import-skip-invalid-port = puerto no válido { $port }
