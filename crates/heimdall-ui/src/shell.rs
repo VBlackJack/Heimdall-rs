@@ -91,6 +91,8 @@ use iced::{
 use zeroize::Zeroizing;
 
 mod drag_out;
+#[cfg(test)]
+mod drop_gate_tests;
 mod files_input;
 mod floating_files;
 mod floating_find;
@@ -3569,6 +3571,12 @@ impl Shell {
             }
             Message::DropGathered(crate::drop_batch::DropPlace::Floating(window)) => {
                 return self.floating_drop_gathered(window);
+            }
+            // Behind a gate the drop goes nowhere. Its batch is still taken: one left open
+            // would keep every later drop from being gathered.
+            Message::DropGathered(place) if self.gated() => {
+                let _ = self.drops.take(place);
+                Vec::new()
             }
             Message::DropGathered(place) if self.hash_drop_target().is_some() => {
                 return self.hash_drop_gathered(place);
@@ -7856,7 +7864,7 @@ impl Shell {
     fn drop_target(&self) -> Option<TabId> {
         self.app
             .active_tab()
-            .filter(|tab| !self.settings_shown() && takes_drops(tab))
+            .filter(|tab| !self.page_over_tab() && takes_drops(tab))
             .map(|tab| tab.id)
     }
 
@@ -7866,7 +7874,7 @@ impl Shell {
         self.app
             .active_tab()
             .filter(|tab| {
-                !self.settings_shown() && tab.tool() == Some(heimdall_app::tools::ToolId::Hash)
+                !self.page_over_tab() && tab.tool() == Some(heimdall_app::tools::ToolId::Hash)
             })
             .map(|tab| tab.id)
     }
