@@ -44,9 +44,9 @@ use heimdall_ssh::{
 };
 use heimdall_term::{
     CellPixels, CellPoint, FeedOutput, FindDirection, GridSize, Key, KeyLocation, KeyPress,
-    Modifiers, MotionFilter, MouseAction, MouseButton, MouseEvent, Palette, SelectionKind,
-    Terminal, TerminalConfig, TitleChange, encode_focus, encode_key, encode_mouse, encode_paste,
-    is_reported, wheel_as_arrows,
+    Modifiers, MotionFilter, MouseAction, MouseButton, MouseEvent, SelectionKind, Terminal,
+    TerminalConfig, TitleChange, encode_focus, encode_key, encode_mouse, encode_paste, is_reported,
+    wheel_as_arrows,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -2720,7 +2720,7 @@ impl Tab {
     }
 
     fn new(
-        palette: Palette,
+        config: TerminalConfig,
         id: TabId,
         profile: TabProfile,
         purpose: Purpose,
@@ -2775,13 +2775,7 @@ impl Tab {
             lasted: None,
             profile,
             phase: Phase::Connecting,
-            terminal: Terminal::new(
-                grid,
-                TerminalConfig {
-                    palette,
-                    ..TerminalConfig::default()
-                },
-            ),
+            terminal: Terminal::new(grid, config),
             prompts: VecDeque::new(),
             bell: false,
             purpose,
@@ -5053,7 +5047,7 @@ impl App {
         self.keep_agent_key(&profile.id);
         let request = self.connect_request(&profile, grid, cancel.clone(), purpose);
         let mut tab = Tab::new(
-            self.terminal_palette(),
+            self.terminal_config(),
             tab_id,
             TabProfile::Ssh(profile),
             purpose,

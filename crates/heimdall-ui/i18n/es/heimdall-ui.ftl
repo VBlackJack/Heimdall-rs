@@ -1650,6 +1650,10 @@ ui-settings-minimum-contrast-off = Desactivado
 ui-settings-minimum-contrast-low = 3:1 (texto grande)
 ui-settings-minimum-contrast-standard = 4,5:1
 ui-settings-minimum-contrast-high = 7:1 (estricto)
+ui-settings-lines-unit = líneas
+ui-settings-terminal-scrollback = Historial de desplazamiento
+ui-settings-terminal-scrollback-hint = Cada pestaña usa memoria a medida que se llena su historial: en un terminal de 200 columnas, hasta unos 48 MB con 10 000 líneas y 480 MB con 100 000.
+ui-settings-terminal-scrollback-refused = El historial de la terminal debe estar entre { $min } y { $max } líneas.
 
 ## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
 ui-settings-terminal-highlights = Resaltar palabras clave de registros en los terminales

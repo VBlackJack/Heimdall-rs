@@ -1656,6 +1656,10 @@ ui-settings-minimum-contrast-off = Désactivé
 ui-settings-minimum-contrast-low = 3:1 (grand texte)
 ui-settings-minimum-contrast-standard = 4,5:1
 ui-settings-minimum-contrast-high = 7:1 (strict)
+ui-settings-lines-unit = lignes
+ui-settings-terminal-scrollback = Historique de défilement
+ui-settings-terminal-scrollback-hint = Chaque onglet consomme de la mémoire à mesure que son historique se remplit : pour un terminal large de 200 colonnes, jusqu'à environ 48 Mo à 10 000 lignes et 480 Mo à 100 000.
+ui-settings-terminal-scrollback-refused = L'historique du terminal doit être compris entre { $min } et { $max } lignes.
 
 ## Règles de surlignage du terminal dans la page Paramètres, comme les "Règles de surlignage" de la carte Terminal du C#.
 ui-settings-terminal-highlights = Surligner les mots-clés des journaux dans les terminaux

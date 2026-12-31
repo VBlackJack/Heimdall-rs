@@ -240,8 +240,9 @@ impl SettingRow {
     /// Whether it is read when a session or connection opens, checked in the code that reads
     /// it: the `PowerShell` policy when a local shell starts, the agent preference, the SSH
     /// keep-alive and the `PuTTY` path when a connection or launch is made, the RDP logon
-    /// timeout and keep-alive when an RDP session opens. Everything else, the auto-reconnect
-    /// attempts and delays, the terminal's font, size, keys and colours, applies at once.
+    /// timeout and keep-alive when an RDP session opens, the scrollback when a tab is made.
+    /// Everything else, the auto-reconnect attempts and delays, the terminal's font, size,
+    /// keys and colours, applies at once.
     #[must_use]
     pub fn applies(self) -> Option<Applies> {
         match self {
@@ -249,7 +250,8 @@ impl SettingRow {
             | Self::SessionLogging
             | Self::SftpAutoOpen
             | Self::SftpCompanionWidth
-            | Self::DockLocalBrowser => Some(Applies::NewSessions),
+            | Self::DockLocalBrowser
+            | Self::TerminalScrollback => Some(Applies::NewSessions),
             Self::SshAgentPreference
             | Self::KeepAlive
             | Self::PuttyPath
@@ -467,6 +469,8 @@ pub enum SettingRow {
     ColorScheme,
     /// How much contrast terminal text keeps against its background.
     TerminalMinimumContrast,
+    /// Lines of history a terminal keeps.
+    TerminalScrollback,
     /// Terminal text matching a highlight rule is drawn in its colour.
     TerminalHighlights,
     /// The highlight rules, listed and edited.
@@ -585,7 +589,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 90] = [
+    pub const ALL: [Self; 91] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -619,6 +623,7 @@ impl SettingRow {
         Self::FontFamily,
         Self::ColorScheme,
         Self::TerminalMinimumContrast,
+        Self::TerminalScrollback,
         Self::CtrlVPaste,
         Self::CtrlKTerminal,
         Self::PowerShellPolicy,
@@ -714,6 +719,7 @@ impl SettingRow {
             | Self::FontFamily
             | Self::ColorScheme
             | Self::TerminalMinimumContrast
+            | Self::TerminalScrollback
             | Self::CtrlVPaste
             | Self::CtrlKTerminal
             | Self::PowerShellPolicy => SettingsCard::Terminal,
@@ -791,6 +797,7 @@ impl SettingRow {
             Self::ReachabilityTimeout => SessionField::ReachabilityTimeout,
             Self::ReachabilityProbes => SessionField::ReachabilityProbes,
             Self::TranscriptRetention => SessionField::TranscriptRetention,
+            Self::TerminalScrollback => SessionField::TerminalScrollback,
             Self::SshAutoReconnectFirstDelay => SessionField::SshReconnectFirstDelay,
             Self::SshAutoReconnectSecondDelay => SessionField::SshReconnectSecondDelay,
             Self::SshAutoReconnectSubsequentDelay => SessionField::SshReconnectSubsequentDelay,
@@ -1592,6 +1599,7 @@ mod tests {
         assert_eq!(
             carrying,
             [
+                (SettingRow::TerminalScrollback, Applies::NewSessions),
                 (SettingRow::PowerShellPolicy, Applies::NewSessions),
                 (SettingRow::SessionLogging, Applies::NewSessions),
                 (SettingRow::SshAgentPreference, Applies::NewConnections),

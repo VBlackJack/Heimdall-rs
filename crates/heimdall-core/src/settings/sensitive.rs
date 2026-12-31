@@ -106,6 +106,7 @@ pub(super) const CLASSIFIED: &[(&str, Review)] = &[
     ("terminal.minimum_contrast", PLAIN),
     ("terminal.highlights", PLAIN),
     ("terminal.highlight_rules", PLAIN),
+    ("terminal.scrollback_lines", PLAIN),
     // Every session's transcript written to disk, what was typed and shown included.
     ("session_log.enabled", OFF_STRICT),
     ("session_log.directory", PLAIN),

@@ -11,6 +11,13 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Added
+
+- **Scrollback buffer** setting (Terminal settings): 1,000 to 100,000 lines of history per
+  terminal, 10,000 by default as before. It applies to the tabs opened after the change, is
+  carried over from the C# `TerminalScrollbackLines`, and is written to the settings file
+  only when it differs from the default.
+
 ### Fixed
 
 - Files tabs on one server share their bookmarks: a bookmark added or removed in one tab shows

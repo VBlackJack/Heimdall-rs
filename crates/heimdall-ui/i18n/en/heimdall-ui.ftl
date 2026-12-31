@@ -1788,6 +1788,10 @@ ui-settings-minimum-contrast-off = Off
 ui-settings-minimum-contrast-low = 3:1 (large text)
 ui-settings-minimum-contrast-standard = 4.5:1
 ui-settings-minimum-contrast-high = 7:1 (strict)
+ui-settings-lines-unit = lines
+ui-settings-terminal-scrollback = Scrollback buffer
+ui-settings-terminal-scrollback-hint = Memory is used by each tab as its history fills: for a terminal 200 columns wide, up to about 48 MB at 10,000 lines and 480 MB at 100,000.
+ui-settings-terminal-scrollback-refused = Terminal scrollback must be between { $min } and { $max } lines.
 
 ## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
 ui-settings-terminal-highlights = Highlight log keywords in terminals

@@ -800,6 +800,10 @@ pub struct Settings {
     /// The highlight rules, in priority order, as the C# `TerminalHighlightRules`: the
     /// built-in ones unless edited. An empty list is the user's choice of none.
     pub terminal_highlight_rules: Vec<TerminalHighlightRule>,
+    /// Lines of history the terminals of a new tab keep, as the C#
+    /// `TerminalScrollbackLines`: within [`TERMINAL_SCROLLBACK_LINES_MIN`] and
+    /// [`TERMINAL_SCROLLBACK_LINES_MAX`].
+    pub terminal_scrollback_lines: u32,
     /// The tunnels panel starts collapsed, as the C# `CollapseTunnelsPanelByDefault`: on.
     pub collapse_tunnels_panel: bool,
     /// The computer kept from sleeping while a session is open, as the C#
@@ -1314,6 +1318,21 @@ pub const SSH_AUTO_RECONNECT_SECOND_DELAY_DEFAULT: u32 = 5;
 /// `DefaultSshAutoReconnectSubsequentDelaySeconds`.
 pub const SSH_AUTO_RECONNECT_SUBSEQUENT_DELAY_DEFAULT: u32 = 15;
 
+/// Lines of history a terminal keeps by default, as the C# `TerminalScrollbackLines`.
+pub const TERMINAL_SCROLLBACK_LINES_DEFAULT: u32 = 10_000;
+
+/// Fewest lines of history accepted, as the C# setting's range.
+pub const TERMINAL_SCROLLBACK_LINES_MIN: u32 = 1_000;
+
+/// Most lines of history accepted, as the C# setting's range.
+pub const TERMINAL_SCROLLBACK_LINES_MAX: u32 = 100_000;
+
+/// Whether `lines` is a terminal history size the settings accept.
+#[must_use]
+pub fn terminal_scrollback_lines_accepted(lines: u32) -> bool {
+    (TERMINAL_SCROLLBACK_LINES_MIN..=TERMINAL_SCROLLBACK_LINES_MAX).contains(&lines)
+}
+
 /// Fewest seconds a reconnect delay accepted, as the C# `SettingRange(1, 600)`.
 pub const RECONNECT_DELAY_SECONDS_MIN: u32 = 1;
 
@@ -1617,6 +1636,7 @@ impl Default for Settings {
             terminal_minimum_contrast: TerminalMinimumContrast::default(),
             terminal_highlights: false,
             terminal_highlight_rules: default_highlight_rules(),
+            terminal_scrollback_lines: TERMINAL_SCROLLBACK_LINES_DEFAULT,
             collapse_tunnels_panel: true,
             prevent_sleep: true,
             max_sessions: MAX_SESSIONS_DEFAULT,
@@ -2373,6 +2393,9 @@ struct TerminalSection {
     /// Absent, from a file written before it, is off.
     #[serde(default)]
     highlights: Option<bool>,
+    /// Absent is the C# default; the saved file leaves it out at that default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrollback_lines: Option<u32>,
     /// Absent, from a file written before it, is the built-in rules; present and empty, none.
     /// Last: a list of tables is written after the plain values.
     #[serde(default)]
@@ -2394,6 +2417,7 @@ impl TerminalSection {
             ctrl_k: Some(settings.ctrl_k_terminal.name().to_owned()),
             minimum_contrast: Some(settings.terminal_minimum_contrast.name().to_owned()),
             highlights: Some(settings.terminal_highlights),
+            scrollback_lines: Some(settings.terminal_scrollback_lines),
             highlight_rules: Some(settings.terminal_highlight_rules.clone()),
         }
     }
@@ -2758,6 +2782,11 @@ impl Settings {
                 .map(TerminalMinimumContrast::named)
                 .unwrap_or_default(),
             terminal_highlights: file.terminal.highlights.unwrap_or_default(),
+            terminal_scrollback_lines: within(
+                file.terminal.scrollback_lines,
+                terminal_scrollback_lines_accepted,
+                TERMINAL_SCROLLBACK_LINES_DEFAULT,
+            ),
             // Bounded as it is read: a file edited by hand cannot make every frame match
             // more rules than the page lets anyone add.
             terminal_highlight_rules: file.terminal.highlight_rules.map_or_else(
@@ -2948,8 +2977,19 @@ impl Settings {
     ///
     /// Returns [`StoreError`] when serialisation or any file operation fails.
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
-        let text = toml::to_string_pretty(&self.file())?;
+        let text = toml::to_string_pretty(&self.saved_file())?;
         crate::last_good_copy::write_keeping_copy(path, &text, Uncopied::SaveAnyway)
+    }
+
+    /// [`Settings::file`] as it is saved: a setting added after the first format is left
+    /// out at its default, so a file at the defaults is written as before the setting
+    /// existed. An export still carries it, for its import to put the default back.
+    fn saved_file(&self) -> SettingsFile {
+        let mut file = self.file();
+        if self.terminal_scrollback_lines == TERMINAL_SCROLLBACK_LINES_DEFAULT {
+            file.terminal.scrollback_lines = None;
+        }
+        file
     }
 
     /// The settings as their file holds them.

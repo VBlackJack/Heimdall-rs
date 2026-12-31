@@ -46,7 +46,7 @@ impl App {
             cancel: cancel.clone(),
         };
         self.tabs.push(Tab::new(
-            self.terminal_palette(),
+            self.terminal_config(),
             tab_id,
             TabProfile::Telnet(profile),
             Purpose::Shell,

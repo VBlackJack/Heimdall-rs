@@ -449,6 +449,7 @@ const EVERY_PREFERENCE: &[(&str, &str)] = &[
     ("TerminalFontFamily", r#""Cascadia Mono""#),
     ("TerminalFontSize", "18"),
     ("TerminalColorScheme", r#""Nord""#),
+    ("TerminalScrollbackLines", "20000"),
     ("PowerShellExecutionPolicy", r#""RemoteSigned""#),
     ("SshDefaultMode", r#""External""#),
     ("SshAgentPreference", r#""AutoPageantFirst""#),

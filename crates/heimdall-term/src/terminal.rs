@@ -147,6 +147,17 @@ mod tests {
     }
 }
 
+/// The emulator's own settings for a history of `scrollback_lines` and the OSC 52 `policy`.
+fn emulator_config(scrollback_lines: usize, policy: ClipboardPolicy) -> Config {
+    Config {
+        scrolling_history: scrollback_lines,
+        kitty_keyboard: false,
+        osc52: policy.osc52(),
+        default_cursor_style: DEFAULT_CURSOR,
+        ..Config::default()
+    }
+}
+
 /// Settings of a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalConfig {
@@ -502,13 +513,7 @@ impl Terminal {
     #[must_use]
     pub fn new(size: GridSize, config: TerminalConfig) -> Self {
         let events = Listener::default();
-        let term_config = Config {
-            scrolling_history: config.scrollback_lines,
-            kitty_keyboard: false,
-            osc52: config.clipboard.osc52(),
-            default_cursor_style: DEFAULT_CURSOR,
-            ..Config::default()
-        };
+        let term_config = emulator_config(config.scrollback_lines, config.clipboard);
         Self {
             term: Term::new(term_config, &size.clamped(), events.clone()),
             parser: Processor::new(),
