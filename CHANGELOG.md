@@ -49,6 +49,7 @@ meant for users is published separately.
 
 ### Fixed
 
+- A tab's "Reveal in tree" resets the tree filter when it hides the session.
 - An mRemoteNG HTTP or HTTPS connection left out of an import now says to create a Web
   session.
 - Choosing a credential provider preset over a command you wrote yourself now asks before
