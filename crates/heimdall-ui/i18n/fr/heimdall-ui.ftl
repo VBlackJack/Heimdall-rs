@@ -853,6 +853,8 @@ ui-openssh-diag-include-nomatch = Aucun fichier ne correspond à l'Include : { $
 ui-openssh-diag-file-line = { $file }, ligne { $line } : { $said }
 ui-openssh-diag-wildcard = Alias avec wildcard ignoré : { $value }
 ui-openssh-diag-unknown = Directive inconnue ignorée : { $value }
+ui-openssh-diag-remote-command = RemoteCommand laissée de côté, ce n'est pas une ligne que l'on puisse saisir : { $value }
+ui-openssh-diag-remote-token = RemoteCommand importée telle quelle, ses substitutions % ne sont pas faites : { $value }
 ui-openssh-diag-port = Port invalide { $value } ; repli sur 22
 ui-openssh-diag-duplicate = Alias dupliqué dans le fichier ignoré : { $value }
 ui-openssh-diag-proxycommand = ProxyCommand n'est pas pris en charge ; Heimdall prend uniquement en charge les sauts TCP natifs via ProxyJump : { $value }
@@ -7309,3 +7311,18 @@ ui-agent-key-not-loaded = Non chargée actuellement
 ui-agent-key-refresh = Actualiser
 ui-agent-key-hint = C'est la seule clé d'agent proposée au serveur. Si elle n'est pas chargée dans l'agent, la connexion est refusée.
 ui-agent-key-forwarding-warning = Le transfert d'agent est activé : l'hôte distant peut quand même utiliser toutes les clés de l'agent, pas seulement celle choisie.
+
+ui-import-dropped-strict-crypto = politique cryptographique SSH moderne stricte
+ui-import-dropped-legacy-crypto = politique cryptographique SSH compatible ancien
+ui-import-dropped-startup-command = commande de démarrage
+ui-import-dropped-set-env = { $count ->
+    [one] { $count } variable d'environnement (SetEnv)
+   *[other] { $count } variables d'environnement (SetEnv)
+}
+
+ui-health-uptime = Disponibilité
+ui-health-load = Charge moy.
+ui-health-uptime-value = { $days } j { $hours } h { $minutes } min
+ui-health-load-value = { $one } { $five } { $fifteen }
+
+ui-tool-portscan-open-browser = Ouvrir dans le navigateur ({ $url })

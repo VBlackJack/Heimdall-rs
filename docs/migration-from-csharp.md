@@ -160,6 +160,9 @@ leaves them as they were in the C#: check them before you connect.
 
 ## Not ported yet
 
+- **SSH crypto policy** (Standard, strict modern or legacy compatible, per session, per gateway and in the settings): the import says which sessions and gateways had a strict or legacy one; the session import and the migration of this computer's store leave out the one of the settings without a line, and the review of a C# **Export settings** file names it among the settings it does not import. No issue yet.
+- **SetEnv variables** of a session: the import says which sessions had them, without keeping their text. No issue yet.
+- **SSH startup command** as a setting of its own: the import makes it the first post-connect step of the session, typed once you approve it. It is left out, and said, for a session opened in PuTTY and for a command that is not one line of at most 1024 characters without a tab. An SFTP session has no startup command.
 - **Privilege Launcher** (`PRIVLAUNCH`): the C# has 59 tools, this build has the other 58. With the `authorized_keys` manager, a menu entry in the C# and a tool here, this build has 59 as well. A C# tool entry for it is imported and kept, and opening it says the tool is not in this build. No issue yet.
 - **Recipes** (user-defined program tools of the C#): not ported, by decision. The C# restricts them with Windows file permissions and job objects, which need native calls this build does not make, and there is no equivalent rule on Linux. The external tool launchers are available.
 - **Asciinema (`.cast`) player**: not ported, by decision. Heimdall-rs does not play a recording back inside the application; open a `.cast` file in an external player.

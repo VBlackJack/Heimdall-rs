@@ -1811,6 +1811,7 @@ impl ToolPanes {
                 return match pane.update(tab, message, via) {
                     port_scan_tool::Outcome::Task(task) => task,
                     port_scan_tool::Outcome::Save(export) => state.export(tab, export, main),
+                    port_scan_tool::Outcome::Open(url) => open_in_browser(url),
                     port_scan_tool::Outcome::None => Task::none(),
                 };
             }
@@ -2371,6 +2372,18 @@ fn export_button<'a>(label: String, saved: bool, on_press: Message) -> Element<'
         COPY_PADDING,
         fl!("ui-tool-export-tooltip"),
     )
+}
+
+/// `url` opened in the system's browser, off the UI thread; a failure is logged.
+fn open_in_browser(url: String) -> Task<Message> {
+    Task::future(async move {
+        let opened =
+            tokio::task::spawn_blocking(move || heimdall_app::external_url::open_url(&url)).await;
+        if let Ok(Err(error)) = opened {
+            log::warn!("the browser did not start: {error}");
+        }
+    })
+    .discard()
 }
 
 /// A button showing `label`, or the check mark while `done`, disabled then; `tip` its

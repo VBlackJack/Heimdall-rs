@@ -26,6 +26,9 @@ meant for users is published separately.
   attempts for a dropped tunnel, 5 by default as before. It is read when a tunnel drops, is
   carried over from the C# `TunnelAutoReconnectMaxAttempts`, and is written to the settings
   file only when it differs from the default.
+- The server health panel shows the uptime and the load averages of a Linux server.
+- Port scanner: an open port 80, 443, 8080, 8443, 8006, 5000, 3000 or 9090 has an **Open in
+  Browser** button, over HTTPS for 443 and 8443. A scan through a gateway has none.
 
 ### Fixed
 
@@ -38,6 +41,13 @@ meant for users is published separately.
   instead of **Acceptable**, as is an RSA or ECDSA key whose size cannot be read.
 - New tunnel: a remote host written with a port, such as `db:5432`, is refused instead of
   getting the remote port added after it. An IPv6 address in brackets is taken without them.
+- Import of the C# data and of OpenSSH: a session's startup command (`RemoteCommand`) is
+  imported as its first post-connect step, typed only after the usual approval. It was left out.
+- Import of the C# data: the summary says when a session had a strict or legacy SSH crypto
+  policy or `SetEnv` variables, or a startup command no step can carry, and when a gateway had
+  such a policy. These were left out without a word. The variables are never kept.
+- Credential provider: the KeePassXC and KPScript commands run when these programs are not on the
+  `PATH`: a bare `keepassxc-cli` or `KPScript` is taken from their usual Program Files folder.
 - FTP: deleting a folder no longer stops halfway over entries the listing did not show. Without
   `MLSD`, hidden files are found with `LIST -a`; with it, a folder that only holds links the
   listing left out is emptied of them. Links written as `symlink` or `OS.unix=slink` are read as
