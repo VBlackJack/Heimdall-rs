@@ -13,6 +13,16 @@ meant for users is published separately.
 
 ### Added
 
+- SSH Key Auditor: **Scan Fleet** looks over the key and certificate files of the saved SSH
+  profiles and gateways and the trusted host keys, offline, and exports the findings as CSV.
+  No score; what cannot be looked at (network paths, hashed or wildcard hosts, pinned
+  fingerprints) is counted as not checked. Carried over from the C# fleet compliance panel.
+- Terminal search: **match case** (`Aa`) and **regular expression** (`.*`) options, as the C#
+  search bar. An invalid expression, or a search too costly to make, is said in the bar.
+- Files tabs: once something ran as root in a server pane, a **root** badge counts the
+  operations and lists the latest ones (open, save, permissions, delete) and the folder
+  listings. Kept in memory only. A change of permissions made as root is now marked
+  privileged in the session log.
 - **Scrollback buffer** setting (Terminal settings): 1,000 to 100,000 lines of history per
   terminal, 10,000 by default as before. It applies to the tabs opened after the change, is
   carried over from the C# `TerminalScrollbackLines`, and is written to the settings file
@@ -30,20 +40,63 @@ meant for users is published separately.
   default as before. It applies at once, is carried over from the C#
   `SshHealthMonitorIntervalSeconds`, and is written to the settings file only when it differs
   from the default.
+- **New tunnel** dialog: besides a local forward (`-L`), a SOCKS5 proxy (`-D`) and a remote
+  forward (`-R`), as in the C#. The proxy listens on this computer's loopback address and
+  asks no sign-in, so any local program can use it; a `-R` asks the gateway to listen on its
+  own loopback address, which `GatewayPorts yes` on the server widens to every interface. A
+  dropped `-R` whose old port the server still holds is refused at each automatic attempt,
+  then stays interrupted until opened again by hand.
+- Files and folders dropped on a connected SSH terminal are uploaded by SFTP after a
+  confirmation naming the account, the server and the folder, as in the C#: the folder the
+  shell reports (OSC 7), else the one of the SFTP pane beside it, else the account's own. The
+  SFTP pane or a Files tab already open on that server takes them, or a Files tab opened for them,
+  which stays. A profile edited since the shell opened is refused, though not an edit of its
+  gateway alone. Nothing is typed into the shell, and a lock before the upload
+  starts cancels it. Not on a tab detached to a window of its own.
 - The server health panel shows the uptime and the load averages of a Linux server.
 - Port scanner: an open port 80, 443, 8080, 8443, 8006, 5000, 3000 or 9090 has an **Open in
   Browser** button, over HTTPS for 443 and 8443. A scan through a gateway has none.
+- SSH terminals: an **Encryption** button under the terminal says what the session negotiated
+  (server identification, key exchange, host key, cipher, MAC, compression, active forwards)
+  and copies it on a click, as the C#. It is amber for a weak algorithm and green for a
+  post-quantum key exchange. A gateway's own connection is not shown.
+- SSH Key Audit: a **Loaded SSH Agents** card lists, on Refresh, the keys each running agent
+  holds, removes one, or empties an agent, each after a question naming the agent. Adding a key
+  to an agent is not offered.
+- "Deploy SSH public key..." on a connected shell's tab menu and on its server in the tree opens
+  the authorized keys tool on that session. A key is taken from a `.pub` file or an SSH agent, and
+  its addition is asked first, with the fingerprint, the session, the account and the options.
 
 ### Fixed
 
+- A save made in an external editor and not yet sent to the server is kept, encrypted, in the
+  recovered edits when a lock that disconnects closes its tab, and offered after the unlock.
+  Closing such a tab says that the save was not sent, and quitting asks about it on a tab no
+  longer connected. Nothing is sealed on close, on quit or after a crash. A file that is not
+  text, larger than 512 KB or of a profile not saved stays only in the editor folder, where it may be deleted when another
+  file is edited.
+
+- A lock that disconnects the sessions no longer closes a tool tab with unsaved text: the notes
+  are written first, and a tool whose text is still unsaved stays open behind the lock screen.
+
+- A file picker left open while the workspace locks no longer acts on its answer: nothing is
+  uploaded, downloaded or saved from a remote desktop behind the lock, and neither are files
+  read from the clipboard.
+
+- Files dropped on the window while the workspace is locked, or while the application PIN is
+  asked, are no longer taken: they reached the Files tab or the hash tool hidden behind the
+  lock. Nor do files dropped on the Tunnels, Scheduled, Tools or About page reach the tab behind
+  it, as was already the case on the Settings page.
 - Command Library: a parameter can refuse a value that starts with a dash or holds two dots in
   a row (`refuseOptionOrTraversal`), as in the C#. The four SSH key parameters of the shipped
   catalogue, resynchronised with v2026.122302, now ask for it: for them `..` is newly refused,
   while a leading dash was already refused and now gets a clearer message.
 - Most tools: an error, notice or status left on screen follows a language change instead of
   staying in the previous language, as does the progress line of a running DNS security,
-  TLS or SecNumCloud audit. Banner, TCP ping, WHOIS, notes, SSH key and Base64 still keep the
-  previous language until their next run.
+  TLS or SecNumCloud audit. The same now holds for the gateway failure of Banner and TCP ping,
+  the save and load failures of notes and SSH key, and a file dialog that cannot be shown in
+  Base64, Diagram and the command library. WHOIS, a failed export and the "file loaded" line of
+  Base64 still keep the previous language until the next run.
 - Files tabs: Ctrl+V no longer pastes the server entries cut or copied earlier when files were
   copied in Explorer since: those are uploaded instead, and the cut or copied entries stay held.
   Windows only; the "Paste" button and menu entry still paste the entries.

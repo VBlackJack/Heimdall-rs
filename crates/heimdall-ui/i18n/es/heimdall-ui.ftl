@@ -1899,6 +1899,17 @@ ui-files-drop-items = { $count ->
 ui-files-drop-overlay-target = Subir { $items } a { $folder }
 ui-files-drop-overlay-queued = Añadir { $items } a la cola hacia { $folder }
 
+## Files dropped on a SSH terminal, uploaded by SFTP.
+ui-terminal-drop-title = Subir archivos por SFTP
+ui-terminal-drop-body = ¿Subir { $items } ({ $names }) al directorio remoto { $folder }?
+ui-terminal-drop-no-profile = No se pueden subir los archivos: no se encontró un perfil SSH para esta sesión.
+ui-terminal-drop-lost = Subida cancelada: la sesión ya no está conectada.
+ui-terminal-drop-locked = Subida cancelada: el espacio de trabajo se ha bloqueado.
+ui-terminal-drop-tab-closed = Subida cancelada: se ha cerrado la pestaña de archivos.
+ui-terminal-drop-no-user = No se pueden subir los archivos: el perfil SSH no tiene nombre de usuario.
+ui-terminal-drop-profile-changed = No se pueden subir los archivos: el perfil SSH ha cambiado desde que se abrió la sesión.
+ui-terminal-drop-connect-failed = Subida cancelada: no se pudo conectar con el servidor.
+
 ui-trusted-host-keys-title = Claves de host de confianza
 ui-trusted-host-keys-hint = Revisa las claves de host SSH en las que Heimdall confía para futuras conexiones.
 ui-settings-sync-known-hosts = Importar el archivo known_hosts de OpenSSH al iniciar
@@ -2008,7 +2019,10 @@ ui-tunnel-problem-remote-host-invalid = El host remoto debe ser un nombre de hos
 ui-tunnel-problem-remote-port = El puerto remoto debe estar entre { $min } y { $max }.
 ui-tunnel-problem-local-port = El puerto local debe estar entre { $min } y { $max }.
 ui-tunnel-problem-local-port-in-use = El puerto local { $port } ya lo está usando un túnel activo.
+ui-tunnel-problem-remote-port-in-use = El puerto remoto { $port } ya lo está usando un túnel activo.
 ui-tunnel-opened = Túnel abierto en el puerto local { $port } → { $host }:{ $remote }.
+ui-tunnel-proxy-opened = Proxy SOCKS5 abierto en 127.0.0.1:{ $port }
+ui-tunnel-remote-opened = Túnel inverso abierto: remoto:{ $remote } → 127.0.0.1:{ $local }
 ui-tunnel-failed = Falló la creación del túnel: { $reason }
 ui-tunnel-closed = Túnel en el puerto { $port } cerrado.
 ui-tunnels-all-closed = Todos los túneles cerrados.
@@ -2281,6 +2295,7 @@ ui-citrix-cache-duplicates = { $count ->
 }
 ui-citrix-cache-setting-ignored = El ajuste guardado { $setting } no es válido y se ignoró.
 ui-dialog-close-edits-body = "{ $name }" tiene un archivo abierto en un editor externo. ¿Cerrar el panel de todos modos? El editor permanece abierto, pero nada enviará su próximo guardado al servidor.
+ui-dialog-close-edits-unsent-body = "{ $name }" tiene un archivo abierto en un editor externo y su último guardado no se ha enviado al servidor. ¿Cerrar el panel de todos modos? La copia permanece en la carpeta del editor y puede eliminarse cuando se edite otro archivo; nada la enviará al servidor.
 ui-files-edits-title = Editados en un editor externo
 ui-files-edit-watching = Cada guardado en el editor se envía al servidor.
 ui-files-edit-send-anyway = Enviar mi versión
@@ -2696,6 +2711,22 @@ ui-restore-dont = No restaurar
 ui-restore-selected = Restaurar seleccionadas
 ui-recovered-title = Ediciones recuperadas
 ui-recovered-message = Estos cambios no estaban guardados en el servidor cuando Heimdall se bloqueó o terminó. Se conservan cifrados en este equipo durante 7 días.
+ui-recovered-external-stored = El último guardado de "{ $name }" no se envió al servidor. Se conservó, cifrado, en las modificaciones recuperadas durante aproximadamente una semana.
+ui-recovered-external-maybe-sent = Puede que el último guardado de "{ $name }" ya se haya enviado al servidor. También se conservó, cifrado, en las modificaciones recuperadas durante aproximadamente una semana.
+ui-recovered-external-full = Las modificaciones recuperadas están llenas: el último guardado de "{ $name }" no se conservó allí. Hay una copia temporal en este equipo, que puede eliminarse cuando se edite otro archivo.
+ui-recovered-external-in-folder = Su modificación sin guardar no se pudo conservar cifrada. Se guardó una copia temporal en este equipo, que puede eliminarse cuando se edite otro archivo.
+ui-recovered-external-several-kept = { $count ->
+    [one] { $count } guardado sin enviar se conservó, cifrado, en las modificaciones recuperadas.
+   *[other] { $count } guardados sin enviar se conservaron, cifrados, en las modificaciones recuperadas.
+}
+ui-recovered-external-several-maybe-sent = { $count ->
+    [one] Puede que { $count } de ellos ya se haya enviado al servidor.
+   *[other] Puede que { $count } de ellos ya se hayan enviado al servidor.
+}
+ui-recovered-external-several-not-kept = { $count ->
+    [one] { $count } guardado sin enviar no se conservó allí: su copia temporal puede eliminarse cuando se edite otro archivo.
+   *[other] { $count } guardados sin enviar no se conservaron allí: sus copias temporales pueden eliminarse cuando se edite otro archivo.
+}
 ui-recovered-saved-at = Conservado { $time }
 ui-recovered-unreadable = { $count ->
     [one] { $count } copia conservada no se pudo leer y se eliminó.
@@ -4654,6 +4685,68 @@ ui-tool-sshaudit-finding-ecdsa-ok = ECDSA de 256 bits es aceptable; considera Ed
 ui-tool-sshaudit-finding-unencrypted = La clave privada no está cifrada; añade una frase de contraseña para protegerla
 ui-tool-sshaudit-finding-encrypted = La clave privada está cifrada con una frase de contraseña
 ui-tool-sshaudit-finding-old-format = El formato PEM antiguo usa cifrado débil basado en MD5; convierte al formato OpenSSH
+ui-tool-sshaudit-fleet-title = Cumplimiento de flota SSH (perfiles locales)
+ui-tool-sshaudit-fleet-scan = Analizar flota
+ui-tool-sshaudit-fleet-export = Exportar CSV
+ui-tool-sshaudit-fleet-empty = Haz clic en Analizar flota para auditar sin conexión perfiles SSH locales, pasarelas, certificados y claves de host.
+ui-tool-sshaudit-fleet-clean = No se encontraron problemas de cumplimiento en tu flota SSH local.
+ui-tool-sshaudit-fleet-incomplete = No se encontró nada anómalo en lo comprobado; el resto no se comprobó.
+ui-tool-sshaudit-fleet-error = Error al analizar la flota SSH: { $error }
+ui-tool-sshaudit-fleet-target-profile = Perfil
+ui-tool-sshaudit-fleet-target-gateway = Pasarela
+ui-tool-sshaudit-fleet-target-host-key = Clave de host
+ui-tool-sshaudit-fleet-finding-legacy = Permite algoritmos criptográficos heredados (SHA-1 / CBC / ssh-rsa).
+ui-tool-sshaudit-fleet-finding-key-missing = El archivo de clave SSH configurado no existe o no se puede leer.
+ui-tool-sshaudit-fleet-finding-key-unparseable = El archivo de clave SSH configurado está dañado o en un formato no reconocido.
+ui-tool-sshaudit-fleet-finding-unencrypted = La clave privada SSH se guarda sin frase de contraseña.
+ui-tool-sshaudit-fleet-finding-cert-missing = El certificado de usuario OpenSSH configurado no existe o no se puede leer.
+ui-tool-sshaudit-fleet-finding-cert-invalid = No se pudo analizar el certificado de usuario OpenSSH.
+ui-tool-sshaudit-fleet-finding-revoked = La clave de host fijada coincide con una regla local @revoked.
+ui-tool-sshaudit-fleet-finding-weak-key = La clave SSH configurada usa un algoritmo o un tamaño débil ({ $algorithm }, { $bits } bits).
+ui-tool-sshaudit-fleet-finding-weak-key-unsized = La clave SSH configurada usa un algoritmo o un tamaño débil ({ $algorithm }).
+ui-tool-sshaudit-fleet-more =
+    { $count ->
+        [one] { $count } hallazgo más no se muestra; la exportación CSV los contiene todos.
+       *[other] { $count } hallazgos más no se muestran; la exportación CSV los contiene todos.
+    }
+ui-tool-sshaudit-fleet-finding-cert-expired = El certificado de usuario OpenSSH caducó el { $date }.
+ui-tool-sshaudit-fleet-finding-hostkey-algorithm = La clave de host fijada usa el algoritmo antiguo { $algorithm } (prefiera ssh-ed25519 o rsa-sha2-*).
+ui-tool-sshaudit-fleet-finding-hostkey-short = La clave de host RSA fijada es demasiado corta ({ $bits } bits, mínimo { $minimum }).
+ui-tool-sshaudit-fleet-profiles =
+    { $count ->
+        [one] { $count } perfil
+       *[other] { $count } perfiles
+    }
+ui-tool-sshaudit-fleet-gateways =
+    { $count ->
+        [one] { $count } pasarela
+       *[other] { $count } pasarelas
+    }
+ui-tool-sshaudit-fleet-host-keys =
+    { $count ->
+        [one] { $count } clave de host
+       *[other] { $count } claves de host
+    }
+ui-tool-sshaudit-fleet-critical =
+    { $count ->
+        [one] { $count } crítico
+       *[other] { $count } críticos
+    }
+ui-tool-sshaudit-fleet-warnings =
+    { $count ->
+        [one] { $count } advertencia
+       *[other] { $count } advertencias
+    }
+ui-tool-sshaudit-fleet-not-checked =
+    { $count ->
+        [one] { $count } sin comprobar
+       *[other] { $count } sin comprobar
+    }
+ui-tool-sshaudit-fleet-finding-cert-expiring =
+    { $days ->
+        [one] El certificado de usuario OpenSSH caduca en { $days } día ({ $date }).
+       *[other] El certificado de usuario OpenSSH caduca en { $days } días ({ $date }).
+    }
 ui-tool-sshaudit-help =
     Auditor de claves SSH
 
@@ -4673,6 +4766,8 @@ ui-tool-sshaudit-help =
     - Adecuación del tamaño de clave (RSA: mín. 2048, recomendado 4096)
     - Estado de cifrado (se señalan las claves privadas sin cifrar)
     - Seguridad del formato (cifrado PEM antiguo vs OpenSSH moderno)
+
+    El análisis de cumplimiento de la flota lee los archivos de clave y de certificado que indican sus perfiles y pasarelas locales, y las claves de host en las que confía, sin conectarse. No se incluyen los perfiles ni las pasarelas de las fuentes compartidas.
 
 ui-tool-sshserveraudit-name = Auditoría de servidor SSH
 ui-tool-sshserveraudit-description = Auditoría criptográfica de los algoritmos de intercambio de claves, clave de host, cifrado y MAC de un servidor SSH
@@ -7301,6 +7396,24 @@ ui-agent-key-not-loaded = No cargada actualmente
 ui-agent-key-refresh = Actualizar
 ui-agent-key-hint = Es la única clave de agente que se ofrece al servidor. Si no está cargada en el agente, se rechaza la conexión.
 ui-agent-key-forwarding-warning = El reenvío de agente está activado: el host remoto aún puede usar todas las claves del agente, no solo la elegida.
+ui-find-case = Aa
+ui-find-regex = .*
+ui-find-case-tip = Coincidir mayúsculas y minúsculas (Aa)
+ui-find-regex-tip = Usar expresión regular (.*)
+ui-find-invalid = Regex no válida
+ui-find-too-costly = Patrón demasiado costoso
+ui-files-root-badge = root { $count }
+ui-files-root-badge-listings = root
+ui-files-root-tip = Se usó root (sudo) en este panel. Operaciones: { $count }, fallidas: { $failed }, listados de directorios: { $listings }.
+ui-files-root-title = Acciones recientes como root
+ui-files-root-listing = Listados de directorios como root: { $count }, el último: { $path }
+ui-files-root-open = Apertura para edición: { $path }
+ui-files-root-save = Guardado: { $path }
+ui-files-root-chmod = Cambio de permisos: { $path }
+ui-files-root-delete = Eliminación: { $path }
+ui-files-root-line = { $time } { $action } ({ $outcome })
+ui-files-root-ok = éxito
+ui-files-root-failed = fallo
 
 ui-import-dropped-strict-crypto = política criptográfica SSH moderna estricta
 ui-import-dropped-legacy-crypto = política criptográfica SSH compatible heredada
@@ -7316,3 +7429,44 @@ ui-health-uptime-value = { $days } d { $hours } h { $minutes } min
 ui-health-load-value = { $one } { $five } { $fifteen }
 
 ui-tool-portscan-open-browser = Abrir en el navegador ({ $url })
+ui-session-crypto-button = Cifrado
+ui-session-crypto-tooltip = Diagnóstico de transporte y criptografía SSH (clic para copiar)
+ui-session-crypto-summary =
+    Servidor: { $server }
+    KEX: { $kex }
+    Clave de host: { $hostkey }
+    Cifrado: { $cipher }
+    MAC: { $mac }
+    Compresión: { $compression }
+    Reenvíos activos: { $forwards }
+ui-session-crypto-mac-included = incluida en el cifrado
+ui-session-crypto-weak = Advertencia: se negoció un algoritmo SSH heredado o débil.
+ui-session-crypto-pq = Intercambio de claves híbrido poscuántico activo.
+ui-agent-manage-title = Agentes SSH activos
+ui-agent-manage-refresh = Actualizar
+ui-agent-manage-empty = No hay claves cargadas actualmente en los agentes SSH accesibles.
+ui-agent-manage-remove = Quitar
+ui-agent-manage-clear = Vaciar agente
+ui-agent-manage-cancel = Cancelar
+ui-agent-manage-confirm = ¿Quitar { $fingerprint } de { $agent }? La clave sale del agente.
+ui-agent-manage-clear-confirm = ¿Eliminar todas las claves de { $agent }? Salen del agente.
+ui-agent-manage-removed = Clave { $fingerprint } eliminada del agente SSH.
+ui-agent-manage-cleared = Se eliminaron todas las claves de { $agent }.
+ui-agent-manage-error-remove = El agente SSH rechazó eliminar la clave.
+ui-agent-manage-error-clear = No se pudo vaciar el agente SSH.
+ui-agent-manage-error-list = El agente SSH rechazó listar sus claves.
+ui-agent-manage-error-unreachable = No hay ningún agente SSH con permisos de escritura en ejecución.
+ui-agent-manage-error-protocol = No se pudo leer la respuesta del agente SSH.
+ui-agent-manage-unknown = El agente no respondió a tiempo. Compruebe la lista.
+ui-agent-manage-unreadable = Claves que no se pudieron leer: { $count }
+ui-agent-manage-certificate = certificado
+ui-tree-deploy-key = Desplegar clave pública SSH...
+ui-tool-authkeys-browse = Examinar un archivo .pub...
+ui-tool-authkeys-agent = Claves del agente SSH
+ui-tool-authkeys-agent-choose = Elegir una clave
+ui-tool-authkeys-agent-empty = No hay ninguna clave en el agente.
+ui-tool-authkeys-confirm-add = ¿Añadir { $fingerprint } a las claves autorizadas de { $session } ({ $account })?
+ui-tool-authkeys-confirm-options = Se escribirá con las opciones: { $options }
+ui-tool-authkeys-confirm-no-options = Se escribirá sin opciones.
+ui-agent-manage-error-lost = Se perdió la conexión con el agente antes de su respuesta. Compruebe la lista.
+ui-tool-authkeys-confirm-comment = Comentario: { $comment }

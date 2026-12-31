@@ -1220,6 +1220,13 @@ pub enum FilesError {
 }
 
 impl FilesError {
+    /// Whether sudo's refusal is about the password: one is wanted, or the one given
+    /// refused. Nothing ran as root.
+    #[must_use]
+    pub fn is_sudo_password(&self) -> bool {
+        matches!(self, Self::SudoPasswordNeeded | Self::SudoPasswordRejected)
+    }
+
     /// What the local file system said, `error`: a full disk told apart from the rest, as
     /// the C# `IsLocalDiskFull`.
     #[must_use]
@@ -1322,6 +1329,14 @@ pub struct FilesPane {
     /// listing, a delete or a change refused for permissions by itself, nothing here runs
     /// as root unless asked for. Off with the session.
     pub sudo_mode: bool,
+    /// What this pane did as root, behind its badge: kept when the sudo mode is turned off
+    /// and when the tab connects again.
+    pub root_log: crate::root_log::RootLog,
+    /// The edits of the look running, as it started: the local copy, the server's file and
+    /// whether it was privileged, so its save runs as root.
+    pub(crate) root_checks: Vec<(PathBuf, RemotePath, bool)>,
+    /// The saves sent with sudo and not answered yet, likewise.
+    pub(crate) root_saves: Vec<(PathBuf, RemotePath)>,
     /// The server's file open in the integrated editor, shown in place of the lists: one
     /// at a time, as the C#.
     pub editor: Option<crate::integrated_edit::IntegratedEdit>,
@@ -1560,6 +1575,9 @@ impl FilesPane {
             checking_edits: false,
             sudo_password: None,
             sudo_mode: false,
+            root_log: crate::root_log::RootLog::default(),
+            root_checks: Vec::new(),
+            root_saves: Vec::new(),
             editor: None,
             batch: None,
             follow: None,
@@ -2252,31 +2270,39 @@ fn local_operation(operation: &FileOperation) -> Result<(), FilesError> {
     }
 }
 
+impl FileOperation {
+    /// What this operation is and on which path, should it run as root: a change of
+    /// permissions or a delete of the server.
+    #[must_use]
+    pub fn root_target(&self) -> Option<(crate::root_log::RootAction, &RemotePath)> {
+        use crate::root_log::RootAction;
+        match self {
+            Self::RemoteSetPermissions { path, .. } => Some((RootAction::Permissions, path)),
+            Self::RemoteSudoRemove { path, .. } => Some((RootAction::Delete, path)),
+            _ => None,
+        }
+    }
+}
+
 /// Carries out a file operation.
 ///
 /// # Errors
 ///
 /// [`FilesError`] from the server or this computer.
 pub async fn file_operation(operation: FileOperation) -> Result<(), FilesError> {
+    file_operation_rooted(operation).await.0
+}
+
+/// [`file_operation`], also saying whether it ran as root.
+pub async fn file_operation_rooted(operation: FileOperation) -> (Result<(), FilesError>, bool) {
     match operation {
-        FileOperation::RemoteMakeFolder { client, path } => client
-            .make_folder(&path)
-            .await
-            .map_err(|e| FilesError::from(&e)),
-        FileOperation::RemoteRename { client, from, to } => client
-            .rename(&from, &to)
-            .await
-            .map_err(|e| FilesError::from(&e)),
-        FileOperation::RemoteRemove { client, path } => {
-            client.remove(&path).await.map_err(|e| FilesError::from(&e))
-        }
         FileOperation::RemoteSetPermissions {
             client,
             path,
             mode,
             sudo,
         } => {
-            crate::sudo_mode::chmod_or_sudo(
+            crate::sudo_mode::chmod_or_sudo_rooted(
                 &client,
                 sudo.as_ref(),
                 &path,
@@ -2293,7 +2319,7 @@ pub async fn file_operation(operation: FileOperation) -> Result<(), FilesError> 
             home,
             ..
         } => {
-            crate::sudo_mode::sudo_remove(
+            crate::sudo_mode::sudo_remove_rooted(
                 &access,
                 &path,
                 (kind, inode),
@@ -2301,6 +2327,24 @@ pub async fn file_operation(operation: FileOperation) -> Result<(), FilesError> 
                 heimdall_files::privileged::Sudo::System,
             )
             .await
+        }
+        operation => (carry_out(operation).await, false),
+    }
+}
+
+/// Every operation that never runs as root.
+async fn carry_out(operation: FileOperation) -> Result<(), FilesError> {
+    match operation {
+        FileOperation::RemoteMakeFolder { client, path } => client
+            .make_folder(&path)
+            .await
+            .map_err(|e| FilesError::from(&e)),
+        FileOperation::RemoteRename { client, from, to } => client
+            .rename(&from, &to)
+            .await
+            .map_err(|e| FilesError::from(&e)),
+        FileOperation::RemoteRemove { client, path } => {
+            client.remove(&path).await.map_err(|e| FilesError::from(&e))
         }
         local => tokio::task::spawn_blocking(move || local_operation(&local))
             .await

@@ -737,6 +737,8 @@ impl App {
             | super::Message::SaveFolderPicked { tab, .. } => *tab,
             _ => return Vec::new(),
         };
+        // A folder picked once the workspace locked saves nothing: the picker counts as closed.
+        let locked = self.is_locked();
         let Some(pane) = self
             .tab_mut(tab)
             .and_then(|found| found.desktop.as_deref_mut())
@@ -748,7 +750,7 @@ impl App {
                 vec![Effect::PickSaveFolder { tab }]
             }
             super::Message::SaveFolderPicked { folder, .. } => {
-                pane.save_into(folder);
+                pane.save_into(folder.filter(|_| !locked));
                 if pane.save_state().is_none() {
                     return self.offer_again(tab);
                 }

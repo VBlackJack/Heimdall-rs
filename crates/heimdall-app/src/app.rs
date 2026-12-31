@@ -64,6 +64,7 @@ use crate::profile_draft::{
 };
 use crate::rdp_driver::RdpRequest;
 use crate::sink::InputSink;
+use crate::ssh_fleet_audit::{FleetInput, FleetTarget};
 use crate::steps_draft::StepEdit;
 use crate::telnet_driver::TelnetRequest;
 use crate::text::{server_prompt_text, server_text};
@@ -160,6 +161,8 @@ mod tab_folders;
 pub mod tab_group_labels;
 mod tab_menu;
 mod telnet_tab;
+mod terminal_drop;
+mod terminal_find;
 mod tool_entry;
 mod tool_pack_gate;
 mod tools;
@@ -259,6 +262,8 @@ pub use tab_menu::{
     TabFolderLabel, TabGroup, TabGroupAttention, TabGroupHeader, TabGroupKey, TabMenuMessage,
     folder_label,
 };
+pub use terminal_drop::TerminalDrop;
+pub use terminal_find::FindProblem;
 pub use tool_entry::{ToolEntryEdit, ToolEntryForm};
 pub use tools::ToolsMessage;
 pub use tree::{GatewayBadge, ProfileCopy, ProfileKind, ProfileSummary, search_folded};
@@ -701,11 +706,17 @@ pub enum Message {
     FindInTerminal {
         /// Tab.
         tab: TabId,
-        /// What to look for, whatever its case.
+        /// What to look for.
         query: String,
+        /// Only in that case.
+        match_case: bool,
+        /// Written as a regular expression.
+        regex: bool,
         /// Which way.
         direction: FindDirection,
     },
+    /// Forget the last search of a tab's history, its selection with it.
+    ResetFind(TabId),
     /// Copy the selection.
     Copy(TabId),
     /// Paste the clipboard.
@@ -1236,6 +1247,7 @@ impl fmt::Debug for Message {
             Self::FindInTerminal { tab, direction, .. } => {
                 write!(f, "FindInTerminal({}, {direction:?})", tab.value())
             }
+            Self::ResetFind(tab) => write!(f, "ResetFind({})", tab.value()),
             Self::ScrollHistory { tab, lines } => write!(f, "Scroll({}, {lines})", tab.value()),
             Self::Copy(tab) => write!(f, "Copy({})", tab.value()),
             Self::PasteRequest(tab) => write!(f, "PasteRequest({})", tab.value()),
@@ -2507,6 +2519,8 @@ pub struct Tab {
     pub find_missed: bool,
     /// Where the last search's match is among all of them, as the C# bar counts them.
     pub find_found: Option<heimdall_term::Found>,
+    /// Why the last search was not made.
+    pub find_problem: Option<FindProblem>,
     /// The transcript it keeps, while it keeps one.
     pub transcript: Option<Transcript>,
     /// The `.cast` recording it makes, while it makes one.
@@ -2759,6 +2773,7 @@ impl Tab {
             winrm_password_given: None,
             find_missed: false,
             find_found: None,
+            find_problem: None,
             transcript: None,
             cast: None,
             health: crate::server_health::HealthPane::default(),
@@ -3309,6 +3324,8 @@ pub enum Dialog {
         tab: TabId,
         /// Its name, as the question says it.
         name: String,
+        /// A save of one of those files has not been sent to the server.
+        unsent: bool,
     },
     /// Start broadcast input to every tab.
     ConfirmBroadcast,
@@ -3483,6 +3500,8 @@ pub enum Dialog {
     /// Run a script from the local file browser by its interpreter, the command shown
     /// whole: asked each time, nothing recorded.
     ConfirmRunScript(Box<ScriptConfirmation>),
+    /// Upload the files dropped on an SSH shell by SFTP, as the C# terminal asks.
+    ConfirmTerminalDrop(Box<TerminalDrop>),
     /// Write a command of the command library into a terminal, shown whole with the terminal
     /// that receives it: asked each time, nothing written before it is agreed to.
     ConfirmSendCommand(Box<SendConfirmation>),
@@ -3818,6 +3837,8 @@ impl Dialog {
                 Self::ConfirmLocalCommand(_)
                     | Self::ConfirmCitrixIca(_)
                     | Self::ConfirmRunScript(_)
+                    // Files are sent by a click, never by an Enter meant for the shell.
+                    | Self::ConfirmTerminalDrop(_)
                     | Self::ConfirmSendCommand(_)
                     | Self::ConfirmBroadcastCommand(_)
                     | Self::ConfirmPostConnect(_)
@@ -3963,6 +3984,8 @@ pub struct App {
     /// The SFTP panes opened beside an SSH shell by themselves, until they connect: one
     /// that fails before is closed and said, as the C# auto-open.
     docking_sftp: Vec<TabId>,
+    /// Files dropped on a shell and confirmed, waiting for their Files tab to connect.
+    terminal_uploads: Vec<terminal_drop::PendingUpload>,
     /// Whether the tunnels panel is shown under the sessions while no session is: as the
     /// settings say at start, then as it is toggled.
     tunnels_panel: bool,
@@ -4239,6 +4262,7 @@ impl App {
             replacing: false,
             session_load: session_load::SessionLoad::default(),
             docking_sftp: Vec::new(),
+            terminal_uploads: Vec::new(),
             pending_restore,
             drafts: recovered_edits::Drafts::new(heimdall_core::paths::recovered_edits_dir()),
             utf8_unconfirmed: std::collections::HashSet::new(),
@@ -4309,6 +4333,26 @@ impl App {
     #[must_use]
     pub fn profiles(&self) -> &[SshProfile] {
         self.store.ssh_profiles()
+    }
+
+    /// What the offline SSH compliance scan reads: the saved SSH and SFTP profiles, the
+    /// gateways and where the trusted host keys are. Those of shared sources are left out,
+    /// and no secret is read.
+    #[must_use]
+    pub fn ssh_fleet_input(&self) -> FleetInput {
+        FleetInput {
+            profiles: self
+                .profiles()
+                .iter()
+                .map(FleetTarget::of_profile)
+                .collect(),
+            gateways: self
+                .gateways()
+                .iter()
+                .map(FleetTarget::of_gateway)
+                .collect(),
+            known_hosts: self.config.known_hosts.clone(),
+        }
     }
 
     /// Saved RDP profiles.
@@ -4410,6 +4454,7 @@ impl App {
         // question changed.
         effects.extend(self.watch_certificate());
         effects.extend(self.prune_floating());
+        self.prune_terminal_uploads();
         // The copies of editors closed, saved or discarded go; those of copies waiting for
         // their tab to connect start.
         self.sweep_drafts();
@@ -4628,6 +4673,7 @@ impl App {
             }
             message @ (Message::ScrollHistory { .. }
             | Message::FindInTerminal { .. }
+            | Message::ResetFind(_)
             | Message::Copy(_)
             | Message::PasteRequest(_)
             | Message::SendClipboard(_)
@@ -4828,13 +4874,11 @@ impl App {
             Message::FindInTerminal {
                 tab,
                 query,
+                match_case,
+                regex,
                 direction,
-            } => {
-                if let Some(found) = self.tab_mut(tab) {
-                    found.find_found = found.terminal.find(&query, direction);
-                    found.find_missed = found.find_found.is_none();
-                }
-            }
+            } => self.find_in_terminal(tab, &query, match_case, regex, direction),
+            Message::ResetFind(tab) => self.reset_find(tab),
             _ => {}
         }
         Vec::new()
@@ -5356,7 +5400,9 @@ impl App {
                     files.client = Some(client);
                     files.shell = shell;
                 }
-                self.files_ready(tab_id)
+                let mut effects = self.files_ready(tab_id);
+                effects.extend(self.take_terminal_uploads(tab_id));
+                effects
             }
             ConnectionEvent::Output(bytes) => {
                 if let Some(playing) = &tab.macro_playing {
@@ -5943,7 +5989,7 @@ impl App {
     fn close_window(&mut self) -> Vec<Effect> {
         let live = self.live_tabs();
         let all: Vec<TabId> = self.tabs.iter().map(|tab| tab.id).collect();
-        let unsaved = self.unsaved_tabs(&all);
+        let unsaved = self.unsaved_tabs(&all) + self.disconnected_with_unsent_save();
         if live > 0 || unsaved > 0 {
             self.dialog = Some(Dialog::ConfirmExit { live, unsaved });
             return Vec::new();
@@ -6167,6 +6213,9 @@ impl App {
             Some(Dialog::ConfirmLocalCommand(confirmation)) => self.confirm_local(*confirmation),
             Some(Dialog::ConfirmCitrixIca(confirmation)) => self.confirm_citrix_ica(*confirmation),
             Some(Dialog::ConfirmRunScript(confirmation)) => self.confirm_script(*confirmation),
+            Some(Dialog::ConfirmTerminalDrop(upload)) => {
+                self.update(terminal_drop::confirmed(upload))
+            }
             Some(Dialog::ConfirmSendCommand(confirmation)) => self.confirm_send(&confirmation),
             Some(Dialog::ConfirmBroadcastCommand(confirmation)) => {
                 self.confirm_command_broadcast(&confirmation)

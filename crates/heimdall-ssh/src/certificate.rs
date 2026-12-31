@@ -247,6 +247,16 @@ pub(crate) fn read(path: &Path) -> Result<Certificate, FileProblem> {
     Certificate::from_openssh(text.trim()).map_err(|_| FileProblem::NotACertificate)
 }
 
+/// The first second the certificate at `path` is no longer valid, seconds since the Unix
+/// epoch, `u64::MAX` for no end.
+///
+/// # Errors
+///
+/// Why the file is not a certificate, as a connection says it.
+pub fn expiry(path: &Path) -> Result<u64, FileProblem> {
+    read(path).map(|certificate| certificate.valid_before())
+}
+
 /// Reads the certificate at `path`, or `None` when there is none, it is larger than
 /// [`MAX_CERTIFICATE_BYTES`] or it is not a certificate: a file beside a key is a convenience
 /// and never stops a connection.

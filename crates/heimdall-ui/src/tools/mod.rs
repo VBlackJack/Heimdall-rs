@@ -28,6 +28,7 @@
 
 #![allow(clippy::all, clippy::pedantic)]
 
+mod agent_card;
 mod arp_monitor_tool;
 mod authorized_keys_tool;
 mod banner_tool;
@@ -116,6 +117,7 @@ use iced::widget::text_editor::{self, Action, Content};
 use iced::widget::{Column, button, column, container, row, scrollable, text, tooltip};
 use iced::{Color, Element, Length, Subscription, Task, Theme, window};
 
+pub use agent_card::{AgentCardMessage, Done as AgentDone};
 pub use arp_monitor_tool::ArpMonitorMessage;
 pub use authorized_keys_tool::AuthorizedKeysMessage;
 pub use banner_tool::BannerMessage;
@@ -614,6 +616,8 @@ pub enum CopySlot {
     SshConfigOutput,
     /// The SSH key auditor's fingerprint.
     SshAuditFingerprint,
+    /// The SSH key auditor's fleet report.
+    SshAuditFleetCsv,
     /// The SSH server audit's report text.
     SshServerAuditReport,
     /// The SSH server audit's `sshd_config` drop-in.
@@ -1319,11 +1323,27 @@ impl ToolPanes {
                 state.route.set_gateways(gateways.clone());
             }
         }
+        // The agents the SSH key auditor lists, as the settings say now. Behind the lock,
+        // nothing stays waiting for an answer.
+        let agents = app.agent_source();
+        let gated = app.is_locked() || app.pin_asked();
+        for state in self.panes.values_mut() {
+            if let Pane::SshAudit(pane) = &mut state.pane {
+                pane.agent.set_source(agents.clone());
+                if gated {
+                    pane.agent.gate();
+                }
+            }
+        }
         // The SSH sessions the authorized_keys manager can work on, as the core offers them
         // now; the first time, the session the tool was opened from is chosen and read.
         let shells = app.ssh_shells();
         for (tab, state) in &mut self.panes {
             if let Pane::AuthorizedKeys(pane) = &mut state.pane {
+                pane.set_agent_source(agents.clone());
+                if gated {
+                    pane.gate();
+                }
                 let preferred = app
                     .tab(*tab)
                     .and_then(|found| found.tool_context().session_tab);
@@ -1554,6 +1574,20 @@ impl ToolPanes {
             state.route.update(message);
             return Task::none();
         }
+        // What an agent or a file dialog answered, or a confirmation of theirs, is ignored
+        // behind the lock.
+        if matches!(
+            message,
+            ToolMessage::SshAudit(SshAuditMessage::Agent(_))
+                | ToolMessage::AuthorizedKeys(
+                    AuthorizedKeysMessage::Browsed(_)
+                        | AuthorizedKeysMessage::AgentKeys(..)
+                        | AuthorizedKeysMessage::ConfirmAdd
+                )
+        ) && (app.is_locked() || app.pin_asked())
+        {
+            return Task::none();
+        }
         // The gateway a run goes through, resolved when the run is asked. A run that cannot
         // go through the gateway chosen is not made at all, and never made directly.
         let via = if message.starts_run() {
@@ -1695,10 +1729,18 @@ impl ToolPanes {
                     outcome => outcome.task(tab),
                 };
             }
+            (ToolMessage::SshAudit(SshAuditMessage::ScanFleet), Pane::SshAudit(pane)) => {
+                // Behind the lock, the profiles are not read.
+                if app.is_locked() || app.pin_asked() {
+                    return Task::none();
+                }
+                return pane.scan_fleet(tab, app.ssh_fleet_input());
+            }
             (ToolMessage::SshAudit(message), Pane::SshAudit(pane)) => {
                 return match pane.update(message, tab, main) {
                     sshaudit_tool::Outcome::Copy(slot, content) => state.copy(tab, slot, content),
                     sshaudit_tool::Outcome::Task(task) => task,
+                    sshaudit_tool::Outcome::Save(export) => state.export(tab, export, main),
                     sshaudit_tool::Outcome::None => Task::none(),
                 };
             }
@@ -1918,6 +1960,10 @@ impl ToolPanes {
                     hosts_editor_tool::Outcome::None => Task::none(),
                 };
             }
+            (
+                ToolMessage::AuthorizedKeys(AuthorizedKeysMessage::Browse),
+                Pane::AuthorizedKeys(_),
+            ) => return authorized_keys_tool::AuthorizedKeysPane::browse(tab, main),
             (ToolMessage::AuthorizedKeys(message), Pane::AuthorizedKeys(pane)) => {
                 return pane.update(tab, message);
             }

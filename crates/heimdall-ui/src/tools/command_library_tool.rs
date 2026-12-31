@@ -46,7 +46,7 @@ use iced::{Element, Length, Task, window};
 use self::sync::{SyncJob, SyncMessage, SyncNotice, SyncPane};
 use super::command_library_runbooks::{Delivered, Ready, RunTarget, RunbookMessage, RunbooksPane};
 use super::{CopySlot, ToolMessage, ToolPane};
-use crate::file_dialog::{self, FileDialog};
+use crate::file_dialog::{self, FileDialog, Unavailable};
 use crate::i18n::fl;
 use crate::icons::{self, Icon, Tint};
 use crate::shell::{Message, main_window_task};
@@ -341,6 +341,8 @@ pub enum TransferError {
     NothingToExport,
     /// What the system said.
     Failed(String),
+    /// No dialog could be shown.
+    NoDialog(Unavailable),
 }
 
 /// A text field of the editor.
@@ -3258,6 +3260,10 @@ fn transfer_error_text(error: &TransferError) -> String {
         TransferError::Failed(detail) => {
             fl!("ui-tool-cmdlib-transfer-failed", detail = detail.as_str())
         }
+        TransferError::NoDialog(unavailable) => {
+            let detail = unavailable.message();
+            fl!("ui-tool-cmdlib-transfer-failed", detail = detail)
+        }
     }
 }
 
@@ -3336,7 +3342,7 @@ fn pick_import(tab: TabId, main: Option<window::Id>) -> Task<Message> {
                     match pick.await {
                         Ok(Some(path)) => Some(read_import(path).await),
                         Ok(None) => None,
-                        Err(unavailable) => Some(Err(TransferError::Failed(unavailable.message()))),
+                        Err(unavailable) => Some(Err(TransferError::NoDialog(unavailable))),
                     }
                 },
                 done,
@@ -3390,10 +3396,13 @@ fn pick_export(tab: TabId, main: Option<window::Id>, export: String) -> Task<Mes
                                     super::diagram_tool::FileError::Failed(detail) => {
                                         TransferError::Failed(detail)
                                     }
+                                    super::diagram_tool::FileError::NoDialog(unavailable) => {
+                                        TransferError::NoDialog(unavailable)
+                                    }
                                 }),
                         ),
                         Ok(None) => None,
-                        Err(unavailable) => Some(Err(TransferError::Failed(unavailable.message()))),
+                        Err(unavailable) => Some(Err(TransferError::NoDialog(unavailable))),
                     }
                 },
                 done,
@@ -6262,5 +6271,11 @@ mod tests {
         pane.update(CommandLibraryMessage::AskDelete(id.clone()));
         pane.update(CommandLibraryMessage::ConfirmDelete(id));
         assert_eq!(pane.opened, None);
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        let error = TransferError::NoDialog(Unavailable::Closed);
+        assert!(transfer_error_text(&error).contains(&Unavailable::Closed.message()));
     }
 }

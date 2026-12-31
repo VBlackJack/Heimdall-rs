@@ -1489,7 +1489,7 @@ impl App {
     /// Closes the vault: its saved passwords leave memory, and nothing is answered from it.
     /// Locks the workspace, as Ctrl+L does in the C# Heimdall: the vault closes, and the
     /// master password is asked for before anything else; every session closes too when the
-    /// settings ask. Without an open vault, nothing happens.
+    /// settings ask, a tool with unsaved text excepted. Without an open vault, nothing happens.
     pub(super) fn lock_vault(&mut self) {
         if self.vault_status() != VaultStatus::Open {
             self.release_held_texts();
@@ -1498,6 +1498,12 @@ impl App {
         // The text not saved is sealed first: the vault holds the key, and the sessions hold
         // the editors.
         self.seal_dirty_editors();
+        // The saves of external edits are lost only where the tabs close with the lock.
+        let unsent = if self.settings.disconnect_on_lock {
+            self.seal_unsent_edits()
+        } else {
+            None
+        };
         self.vault.open = None;
         self.release_held_texts();
         self.forget_vault_key();
@@ -1505,6 +1511,13 @@ impl App {
         if self.settings.disconnect_on_lock {
             self.close_all_for_lock();
             self.keep_closed_drafts();
+        }
+        // Files dropped on a shell are never sent once locked. After the sessions closed, so
+        // that what is said of it is still shown after the unlock.
+        self.cancel_terminal_drops();
+        // Said after the sessions closed, so that it is still shown after the unlock.
+        if let Some(notice) = unsent {
+            self.tell(notice);
         }
         // Whoever unlocks it finds nothing of what was closed before, as nothing of the
         // sessions shown is drawn behind the lock screen.

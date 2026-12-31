@@ -40,7 +40,7 @@ use iced::task::Handle;
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Task, Theme};
 
-use super::{CopySlot, ToolMessage, ToolPane};
+use super::{CopySlot, LocalizedText, ToolMessage, ToolPane};
 use crate::i18n::fl;
 use crate::shell::Message;
 use crate::styles;
@@ -79,7 +79,7 @@ pub enum TcpPingMessage {
     /// The host of run `.0` could not be looked up.
     Unresolved(u64, DownReason),
     /// The gateway run `.0` goes through could not be opened: why, said.
-    RouteFailed(u64, String),
+    RouteFailed(u64, LocalizedText),
     /// Run `.0` sent all its probes.
     Finished(u64),
     /// Copy summary and results log to clipboard.
@@ -100,7 +100,7 @@ enum Problem {
     /// The host's name could not be looked up.
     Unresolved(DownReason),
     /// The gateway could not be opened: why, said.
-    Route(String),
+    Route(LocalizedText),
 }
 
 /// The TCP Ping tool pane state.
@@ -345,7 +345,7 @@ impl TcpPingPane {
             Problem::InvalidPort => fl!("ui-tool-net-error-port"),
             Problem::InvalidCount => fl!("ui-tool-tcpping-error-count"),
             Problem::Unresolved(reason) => super::down_reason_text(reason),
-            Problem::Route(said) => said.clone(),
+            Problem::Route(said) => said.text(),
         }
     }
 
@@ -532,7 +532,7 @@ fn probes(
             match route.open().await {
                 Ok(opened) => gateway = Some(opened),
                 Err(error) => {
-                    let said = super::route_bar::failure_text(error);
+                    let said = super::route_bar::localized_failure(error);
                     let _ = out.send(TcpPingMessage::RouteFailed(run, said)).await;
                     return;
                 }
@@ -640,5 +640,22 @@ mod tests {
         pane.apply(TcpPingMessage::PortChanged("22".to_owned()));
         pane.apply(TcpPingMessage::CountChanged("0".to_owned()));
         refused(&mut pane, Problem::InvalidCount);
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+        let mut pane = TcpPingPane::default();
+        drop(started(&mut pane));
+        let refused = heimdall_ssh::ConnectError::JumpRefused {
+            host: "example.com".to_owned(),
+            port: 22,
+        };
+        let said = super::super::route_bar::localized_failure(refused);
+        pane.apply(TcpPingMessage::RouteFailed(pane.run, said));
+        let Some(Problem::Route(said)) = &pane.problem else {
+            panic!("the gateway's failure is said");
+        };
+        assert!(deferred(Some(said)));
     }
 }
