@@ -49,6 +49,25 @@ meant for users is published separately.
 
 ### Fixed
 
+- SecNumCloud audit: the depth now chooses the ports probed (Standard adds the TLS ports of
+  mail, directory, FTP and web administration, Deep other enterprise ports), so those ports
+  can change the network and cryptography results; the help and the default-credential line
+  say what is and is not tested.
+- Command Library: a parameter with a fixed set of values is a list to choose from, its
+  description is its tooltip, and a refused value is named with the values offered.
+- SSH Config Generator: a key path with a space, a quote or a network path is quoted so
+  OpenSSH reads it as typed; a `ProxyJump` loses quotes and joins its jumps with commas, and a port out of range
+  is left out.
+- A tab's "Reveal in tree" resets the tree filter when it hides the session.
+- An mRemoteNG HTTP or HTTPS connection left out of an import now says to create a Web
+  session.
+- Choosing a credential provider preset over a command you wrote yourself now asks before
+  replacing it.
+- The background check no longer dials a desktop reached through an RD Gateway: it says
+  it is behind one.
+- An SSH session lost within 15 seconds of coming back, with nothing typed into it, goes on
+  with the same reconnect attempts instead of starting over: a server that accepts and drops at
+  once is no longer dialled for ever.
 - A lock that disconnects keeps open the tool tabs holding typed text in: the Hosts File Editor,
   the Command Library (a command or runbook being written), DNS Batch, Firewall Tester, the SSH
   Server Audit list, the Network Calculator, Diff, JSON, Regex, Text Case, Base64, Hash, the HMAC

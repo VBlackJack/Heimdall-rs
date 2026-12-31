@@ -16338,6 +16338,11 @@ fn settings_question(dialog: &Dialog) -> Option<(String, String, String)> {
             fl!("ui-dialog-reset-all-body"),
             fl!("ui-settings-reset-all"),
         ),
+        Dialog::ConfirmProviderPreset(_) => (
+            fl!("ui-dialog-provider-preset-title"),
+            fl!("ui-dialog-provider-preset-body"),
+            fl!("ui-dialog-provider-preset-replace"),
+        ),
         Dialog::ConfirmApplySshMode {
             mode,
             changes,
@@ -16518,6 +16523,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::ConfirmSessionLogging
         | Dialog::ConfirmResetRdpDefaults
         | Dialog::ConfirmResetAllSettings
+        | Dialog::ConfirmProviderPreset(_)
         | Dialog::ConfirmVaultHelloEnrolAgain
         | Dialog::ConfirmApplySshMode { .. }
         | Dialog::ConfirmApplyRdpMode { .. }
