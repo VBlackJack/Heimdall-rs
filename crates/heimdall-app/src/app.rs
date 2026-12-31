@@ -2578,6 +2578,9 @@ pub struct Tab {
     /// For a tool's tab, the name of the document it holds whose changes are not saved,
     /// or still being saved, as the window says; closing the tab asks first.
     tool_unsaved: Option<String>,
+    /// For a tool's tab, whether it holds something typed that a lock closing it would
+    /// lose, as the window says.
+    tool_typed: bool,
     /// For a tool's tab, what it opened on: the host or the argument it was given.
     tool_context: crate::tools::ToolContext,
     /// For a tool's tab opened from a saved tool entry, the entry: its folder is the tab's.
@@ -2785,6 +2788,7 @@ impl Tab {
             opened: std::time::SystemTime::now(),
             reopen: reconnect::Reopen::of(&profile),
             tool_unsaved: None,
+            tool_typed: false,
             tool_context: crate::tools::ToolContext::default(),
             tool_entry: None,
             post_connect: None,

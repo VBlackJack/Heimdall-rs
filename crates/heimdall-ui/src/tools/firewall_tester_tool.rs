@@ -181,6 +181,19 @@ enum Step {
 }
 
 impl FirewallTesterPane {
+    /// Whether hosts typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        super::has_text(&self.hosts)
+    }
+
+    /// Behind a lock that disconnects: a test under way stops.
+    pub(super) fn gate(&mut self) {
+        if self.run.running() {
+            self.run.stop();
+            self.notice = Some(LocalizedText::new(|| fl!("ui-tool-fwtest-stopped")));
+        }
+    }
+
     /// What its first box holds, for the tests of what a tool opens on.
     #[cfg(test)]
     pub(super) fn first_box(&self) -> String {

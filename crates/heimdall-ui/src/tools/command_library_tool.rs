@@ -619,6 +619,11 @@ pub struct CommandLibraryPane {
 }
 
 impl CommandLibraryPane {
+    /// Whether a command or a runbook being written would be lost with its tab.
+    pub(super) fn holds_typed(&self) -> bool {
+        self.editor.as_ref().is_some_and(Editor::is_changed) || self.runbooks.typed()
+    }
+
     /// A pane whose user commands are kept beside `profiles_file`.
     #[must_use]
     pub fn new(profiles_file: Option<&Path>) -> Self {

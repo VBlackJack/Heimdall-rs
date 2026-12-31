@@ -80,6 +80,10 @@ meant for users is published separately.
 
 ### Fixed
 
+- A lock that disconnects no longer loses what was typed in a tool: the Hosts File Editor, the
+  Command Library drafts and the tools with a text box keep their tab open behind the lock. A
+  typed key is still wiped.
+- A save window left open behind a lock no longer writes its file; it is said after the unlock.
 - A save made in an external editor and not yet sent to the server is kept, encrypted, in the
   recovered edits when a lock that disconnects closes its tab, and offered after the unlock.
   Closing such a tab says that the save was not sent, and quitting asks about it on a tab no

@@ -175,6 +175,12 @@ pub struct Base64Pane {
 }
 
 impl Base64Pane {
+    /// Whether something typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        // In file mode the box only describes the file.
+        !self.file_mode && super::has_text(&self.input)
+    }
+
     /// What its first box holds, for the tests of what a tool opens on.
     #[cfg(test)]
     pub(super) fn first_box(&self) -> String {

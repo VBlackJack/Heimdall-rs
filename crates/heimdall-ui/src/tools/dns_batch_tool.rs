@@ -80,12 +80,13 @@ pub struct DnsBatchPane {
     summary: DnsBatchSummary,
 }
 
+/// The hostnames the box holds when the tool opens.
+const DEFAULT_HOSTS: &str = "google.com\ncloudflare.com\ngithub.com\nwikipedia.org";
+
 impl Default for DnsBatchPane {
     fn default() -> Self {
         Self {
-            editor: text_editor::Content::with_text(
-                "google.com\ncloudflare.com\ngithub.com\nwikipedia.org",
-            ),
+            editor: text_editor::Content::with_text(DEFAULT_HOSTS),
             running: false,
             run: 0,
             stop: None,
@@ -139,6 +140,18 @@ fn batch_run(tab: TabId, run: u64, hostnames: Vec<String>) -> (Task<Message>, Ha
 }
 
 impl DnsBatchPane {
+    /// Whether hostnames typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        super::has_text(&self.editor) && super::box_text(&self.editor) != DEFAULT_HOSTS
+    }
+
+    /// Behind a lock that disconnects: a batch under way stops.
+    pub(super) fn gate(&mut self) {
+        if self.running {
+            self.finish();
+        }
+    }
+
     /// What its first box holds, for the tests of what a tool opens on.
     #[cfg(test)]
     pub(super) fn first_box(&self) -> String {

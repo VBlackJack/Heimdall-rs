@@ -1120,6 +1120,30 @@ impl ToolPane {
         }
     }
 
+    /// Whether it holds something typed that a lock closing its tab would lose. A tab
+    /// holding some stays open behind the lock; closing it oneself asks nothing more. A
+    /// secret typed never counts.
+    fn typed(&self) -> bool {
+        match &self.pane {
+            Pane::Hosts(pane) => pane.typed(),
+            Pane::CmdLib(pane) => pane.holds_typed(),
+            Pane::DnsBatch(pane) => pane.typed(),
+            Pane::FwTest(pane) => pane.typed(),
+            Pane::SshServerAudit(pane) => pane.typed(),
+            Pane::NetCalc(pane) => pane.typed(),
+            Pane::Diff(pane) => pane.typed(),
+            Pane::Json(pane) => pane.typed(),
+            Pane::Regex(pane) => pane.typed(),
+            Pane::TextCase(pane) => pane.typed(),
+            Pane::Base64(pane) => pane.typed(),
+            Pane::Hash(pane) => pane.typed(),
+            Pane::Hmac(pane) => pane.typed(),
+            Pane::Url(pane) => pane.typed(),
+            Pane::CronJob(pane) => pane.typed(),
+            _ => false,
+        }
+    }
+
     /// The copy button of `slot` shows its check mark.
     pub(crate) fn copied(&self, slot: CopySlot) -> bool {
         self.copied.is_some_and(|(shown, _)| shown == slot)
@@ -1354,6 +1378,18 @@ impl ToolPanes {
                 _ => {}
             }
         }
+        // A tab kept open behind a lock that disconnects: its secret is wiped and what it
+        // runs stops, as closing it would have done.
+        if app.is_locked() && app.settings().disconnect_on_lock {
+            for state in self.panes.values_mut() {
+                match &mut state.pane {
+                    Pane::Hmac(pane) => pane.forget_key(),
+                    Pane::DnsBatch(pane) => pane.gate(),
+                    Pane::FwTest(pane) => pane.gate(),
+                    _ => {}
+                }
+            }
+        }
         // The SSH sessions the authorized_keys manager can work on, as the core offers them
         // now; the first time, the session the tool was opened from is chosen and read.
         let shells = app.ssh_shells();
@@ -1392,6 +1428,7 @@ impl ToolPanes {
     pub fn report_unsaved(&self, app: &mut App) {
         for (tab, state) in &self.panes {
             app.set_tool_unsaved(*tab, state.unsaved());
+            app.set_tool_typed(*tab, state.typed());
         }
     }
 
@@ -2548,6 +2585,11 @@ fn read_only(content: &mut Content, action: Action) {
     }
 }
 
+/// Whether a tool's box holds anything but blank.
+fn has_text(content: &Content) -> bool {
+    !content.text().trim().is_empty()
+}
+
 /// The text of a tool's box, without the line break iced's box may end it with, which the
 /// C# box does not have.
 fn box_text(content: &Content) -> String {
@@ -2718,6 +2760,9 @@ fn results_card<'a>(rows: impl IntoIterator<Item = Element<'a, Message>>) -> Ele
         .style(styles::card)
         .into()
 }
+
+#[cfg(test)]
+mod typed_tests;
 
 #[cfg(test)]
 mod tests {

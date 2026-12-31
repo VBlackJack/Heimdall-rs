@@ -160,6 +160,11 @@ pub struct JsonPane {
 }
 
 impl JsonPane {
+    /// Whether something typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        super::has_text(&self.input)
+    }
+
     /// What its first box holds, for the tests of what a tool opens on.
     #[cfg(test)]
     pub(super) fn first_box(&self) -> String {

@@ -1905,6 +1905,7 @@ ui-terminal-drop-body = ¿Subir { $items } ({ $names }) al directorio remoto { $
 ui-terminal-drop-no-profile = No se pueden subir los archivos: no se encontró un perfil SSH para esta sesión.
 ui-terminal-drop-lost = Subida cancelada: la sesión ya no está conectada.
 ui-terminal-drop-locked = Subida cancelada: el espacio de trabajo se ha bloqueado.
+ui-save-dropped-by-lock = El espacio de trabajo se ha bloqueado: no se ha guardado nada. Vuelva a guardar.
 ui-terminal-drop-tab-closed = Subida cancelada: se ha cerrado la pestaña de archivos.
 ui-terminal-drop-no-user = No se pueden subir los archivos: el perfil SSH no tiene nombre de usuario.
 ui-terminal-drop-profile-changed = No se pueden subir los archivos: el perfil SSH ha cambiado desde que se abrió la sesión.

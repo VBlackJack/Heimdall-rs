@@ -1911,6 +1911,7 @@ ui-terminal-drop-body = Envoyer { $items } ({ $names }) dans le répertoire dist
 ui-terminal-drop-no-profile = Impossible d'envoyer les fichiers déposés : profil SSH introuvable.
 ui-terminal-drop-lost = Envoi annulé : la session n'est plus connectée.
 ui-terminal-drop-locked = Envoi annulé : l'espace de travail a été verrouillé.
+ui-save-dropped-by-lock = L'espace de travail a été verrouillé : rien n'a été enregistré. Enregistrez à nouveau.
 ui-terminal-drop-tab-closed = Envoi annulé : l'onglet de fichiers a été fermé.
 ui-terminal-drop-no-user = Impossible d'envoyer les fichiers déposés : le profil SSH n'a pas de nom d'utilisateur.
 ui-terminal-drop-profile-changed = Impossible d'envoyer les fichiers déposés : le profil SSH a changé depuis l'ouverture de cette session.

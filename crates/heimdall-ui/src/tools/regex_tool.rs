@@ -196,6 +196,11 @@ impl Default for RegexPane {
 }
 
 impl RegexPane {
+    /// Whether something typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        super::has_text(&self.test)
+    }
+
     /// Applies `message`; what is then to be done.
     pub fn update(&mut self, message: RegexMessage) -> Outcome {
         match message {
