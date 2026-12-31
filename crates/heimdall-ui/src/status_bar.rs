@@ -172,6 +172,7 @@ fn not_sent_notice(notice: &Notice) -> String {
         Notice::TerminalDropConnectFailed => fl!("ui-terminal-drop-connect-failed"),
         Notice::TerminalDropLost => fl!("ui-terminal-drop-lost"),
         Notice::TerminalDropLocked => fl!("ui-terminal-drop-locked"),
+        Notice::SaveDroppedByLock => fl!("ui-save-dropped-by-lock"),
         _ => String::new(),
     }
 }
@@ -548,6 +549,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::TerminalDropTabClosed
             | Notice::TerminalDropLost
             | Notice::TerminalDropLocked
+            | Notice::SaveDroppedByLock
             | Notice::UndoConflict
             | Notice::NothingToUndo
             | Notice::WakeOnLan(_)

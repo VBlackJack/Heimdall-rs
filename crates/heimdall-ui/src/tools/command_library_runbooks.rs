@@ -324,6 +324,18 @@ fn fields_of(command: Option<&UserCommand>, stored: &BTreeMap<String, String>) -
 }
 
 impl Editor {
+    /// Whether the user wrote something: a change, or anything in a new runbook that is not
+    /// complete enough to be compared.
+    fn typed(&self) -> bool {
+        self.is_changed()
+            || (self.baseline.is_none()
+                && (!self.name.is_empty()
+                    || !self.description.is_empty()
+                    || !self.variables.is_empty()
+                    || !self.steps.is_empty()
+                    || !self.tags.is_empty()))
+    }
+
     fn blank() -> Self {
         let fresh = Runbook::new("");
         Self {
@@ -488,6 +500,16 @@ impl Editor {
 }
 
 impl RunbooksPane {
+    /// The run in progress left, with the values typed for it.
+    pub(super) fn forget_run(&mut self) {
+        self.run = None;
+    }
+
+    /// Whether a runbook being written would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        self.editor.as_ref().is_some_and(Editor::typed)
+    }
+
     /// The panel over the runbooks kept beside `profiles_file`, read now. `library` is where
     /// the actions of the user are found.
     #[must_use]

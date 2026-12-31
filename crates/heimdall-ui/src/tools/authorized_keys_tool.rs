@@ -23,6 +23,8 @@
 //! with [`visible_text`] before it is shown: a hostile comment cannot hide, reorder or fake
 //! text. No error repeats the server's own words, only fixed sentences.
 
+mod search;
+
 use std::path::PathBuf;
 
 use heimdall_app::tools::SshShell;
@@ -43,6 +45,7 @@ use crate::i18n::fl;
 use crate::shell::Message;
 use crate::styles;
 use crate::tokens::{font_size, spacing};
+pub use search::SearchMessage;
 
 /// Width of the key type column: fixed, wide enough for the usual key types.
 const TYPE_WIDTH: f32 = 110.0;
@@ -136,6 +139,8 @@ pub enum AuthorizedKeysMessage {
     ConfirmRemove,
     /// The removal asked about is dropped.
     CancelRemove,
+    /// The search on several servers.
+    Search(SearchMessage),
 }
 
 /// A public key line picked from a file or an agent.
@@ -259,10 +264,13 @@ async fn read_picked_key(pick: Pick<PathBuf>) -> Option<Result<PickedKey, Locali
     Some(read.ok().flatten().ok_or_else(refused))
 }
 
+/// What is made of the key read from a chosen file.
+type Read = fn(Option<Result<PickedKey, LocalizedText>>) -> AuthorizedKeysMessage;
+
 /// Asks for a `.pub` file and reads its key.
-fn pick_public_key(tab: TabId, main: Option<window::Id>) -> Task<Message> {
+fn pick_public_key(tab: TabId, main: Option<window::Id>, answer: Read) -> Task<Message> {
     let title = fl!("ui-tool-authkeys-browse");
-    let done = move |read| AuthorizedKeysPane::send(tab, AuthorizedKeysMessage::Browsed(read));
+    let done = move |read| AuthorizedKeysPane::send(tab, answer(read));
     crate::shell::main_window_task(main).then(move |id| {
         let title = title.clone();
         let dialog = move || {
@@ -326,9 +334,16 @@ pub struct AuthorizedKeysPane {
     agent_keys: Option<Vec<AgentChoice>>,
     /// What an agent could not give of that listing.
     agent_notes: Vec<LocalizedText>,
+    /// One key searched on several servers.
+    search: search::Search,
 }
 
 impl AuthorizedKeysPane {
+    /// Whether options typed for a key would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        !self.options_input.trim().is_empty()
+    }
+
     /// The agents whose keys can be picked: a listing of others is dropped.
     pub(super) fn set_agent_source(&mut self, source: AgentSource) {
         if self.agent_source.as_ref() != Some(&source) {
@@ -349,6 +364,7 @@ impl AuthorizedKeysPane {
     pub(super) fn gate(&mut self) {
         self.pending_add = None;
         self.drop_agent_keys();
+        self.search.gate();
     }
 
     /// Tells the pane the sessions open now. The first time, the session the tool was opened
@@ -360,6 +376,22 @@ impl AuthorizedKeysPane {
         preferred: Option<TabId>,
     ) -> Option<Task<Message>> {
         self.shells = shells;
+        self.search.set_sessions(
+            self.shells
+                .iter()
+                .map(|shell| {
+                    let account = visible_text(shell.connection.account().unwrap_or_default());
+                    search::Choice {
+                        tab: shell.tab,
+                        label: if account.is_empty() {
+                            shell.name.clone()
+                        } else {
+                            format!("{} ({account})", shell.name)
+                        },
+                    }
+                })
+                .collect(),
+        );
         if let Some(selected) = self.selected
             && !self.shells.iter().any(|shell| shell.tab == selected)
         {
@@ -508,6 +540,13 @@ impl AuthorizedKeysPane {
                 Task::none()
             }
             AuthorizedKeysMessage::ConfirmRemove => self.remove(tab),
+            // The server's keys, where one removal is made.
+            AuthorizedKeysMessage::Search(SearchMessage::Open(session)) => {
+                self.update(tab, AuthorizedKeysMessage::SessionChosen(session))
+            }
+            AuthorizedKeysMessage::Search(message) => {
+                self.search.update(tab, message, &self.shells)
+            }
             message => self.pick_or_add(tab, message),
         }
     }
@@ -568,7 +607,14 @@ impl AuthorizedKeysPane {
 
     /// Asks for a `.pub` file, over the main window.
     pub(super) fn browse(tab: TabId, main: Option<window::Id>) -> Task<Message> {
-        pick_public_key(tab, main)
+        pick_public_key(tab, main, AuthorizedKeysMessage::Browsed)
+    }
+
+    /// Asks for the `.pub` file of the key to search, over the main window.
+    pub(super) fn browse_wanted(tab: TabId, main: Option<window::Id>) -> Task<Message> {
+        pick_public_key(tab, main, |read| {
+            AuthorizedKeysMessage::Search(SearchMessage::Browsed(read))
+        })
     }
 
     fn list_agent_keys(&mut self, tab: TabId) -> Task<Message> {
@@ -852,7 +898,8 @@ impl AuthorizedKeysPane {
 
         if self.shells.is_empty() {
             return super::table_column(
-                body.push(super::empty_state(fl!("ui-tool-authkeys-no-session"))),
+                body.push(super::empty_state(fl!("ui-tool-authkeys-no-session")))
+                    .push(self.search.view(tab, self.busy)),
             );
         }
         if let Some(list) = &self.list {
@@ -902,6 +949,7 @@ impl AuthorizedKeysPane {
         if self.selected.is_some() {
             body = body.push(self.add_card(tab));
         }
+        body = body.push(self.search.view(tab, self.busy));
         super::table_column(body)
     }
 

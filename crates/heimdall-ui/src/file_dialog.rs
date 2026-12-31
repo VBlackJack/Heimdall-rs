@@ -28,6 +28,8 @@ pub mod portal;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use heimdall_app::Message as AppMessage;
 
@@ -40,6 +42,54 @@ pub type Picked<T> = Result<Option<T>, Unavailable>;
 
 /// A dialog opened, its answer once it closes.
 pub type Pick<T> = Pin<Box<dyn Future<Output = Picked<T>> + Send>>;
+
+/// Whether the workspace is locked, as the save dialogs find it when they answer: a dialog
+/// left open behind the lock names no file, so nothing is written.
+#[derive(Debug, Default)]
+pub struct SaveGate {
+    locked: AtomicBool,
+    dropped: AtomicBool,
+}
+
+impl SaveGate {
+    /// The workspace is locked, or no longer is.
+    pub fn set_locked(&self, locked: bool) {
+        self.locked.store(locked, Ordering::SeqCst);
+    }
+
+    /// Whether an answer was dropped since this was last asked.
+    pub fn take_dropped(&self) -> bool {
+        self.dropped.swap(false, Ordering::SeqCst)
+    }
+
+    /// `pick`, its place dropped when it is answered while locked: as if cancelled.
+    #[must_use]
+    pub fn pass(self: Arc<Self>, pick: Pick<PathBuf>) -> Pick<PathBuf> {
+        Box::pin(async move {
+            let picked = pick.await;
+            if matches!(picked, Ok(Some(_))) && self.locked.load(Ordering::SeqCst) {
+                self.dropped.store(true, Ordering::SeqCst);
+                return Ok(None);
+            }
+            picked
+        })
+    }
+}
+
+/// The gate of every save dialog of the process, which the window tells of the lock.
+#[must_use]
+pub fn save_gate() -> Arc<SaveGate> {
+    static GATE: LazyLock<Arc<SaveGate>> = LazyLock::new(Arc::default);
+    thread_local! {
+        static OF_A_TEST: Arc<SaveGate> = Arc::default();
+    }
+    // Each test has its own, so that one locking does not drop another's answer.
+    if cfg!(test) {
+        OF_A_TEST.with(Arc::clone)
+    } else {
+        Arc::clone(&GATE)
+    }
+}
 
 /// Why no dialog was shown, or why its answer cannot be used. Only the Linux portal fails
 /// this way: the dialogs of Windows and macOS always open.
@@ -240,9 +290,18 @@ impl FileDialog {
         }
     }
 
-    /// The save dialog.
+    /// The save dialog; answered while the workspace is locked, it names no file.
     #[must_use]
     pub fn save_file(self) -> Pick<PathBuf> {
+        save_gate().pass(self.save_answer())
+    }
+
+    /// The save dialog's own answer.
+    fn save_answer(self) -> Pick<PathBuf> {
+        // No test opens a dialog of the system: one that asks is given this place.
+        if cfg!(test) {
+            return Box::pin(async { Ok(Some(PathBuf::from("picked-in-a-test"))) });
+        }
         #[cfg(not(target_os = "linux"))]
         {
             let pick = self.inner.save_file();

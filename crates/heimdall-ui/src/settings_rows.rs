@@ -483,6 +483,8 @@ pub enum SettingRow {
     PowerShellPolicy,
     /// A terminal's program may write to the clipboard.
     TerminalOsc52Write,
+    /// Releasing a selection in a terminal copies it.
+    TerminalCopyOnSelect,
     /// Every session keeps a transcript.
     SessionLogging,
     /// Where the transcripts go.
@@ -595,7 +597,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 94] = [
+    pub const ALL: [Self; 95] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -634,6 +636,7 @@ impl SettingRow {
         Self::CtrlKTerminal,
         Self::PowerShellPolicy,
         Self::TerminalOsc52Write,
+        Self::TerminalCopyOnSelect,
         Self::SessionLogging,
         Self::SessionLogDirectory,
         Self::TranscriptRetention,
@@ -732,7 +735,8 @@ impl SettingRow {
             | Self::CtrlVPaste
             | Self::CtrlKTerminal
             | Self::PowerShellPolicy
-            | Self::TerminalOsc52Write => SettingsCard::Terminal,
+            | Self::TerminalOsc52Write
+            | Self::TerminalCopyOnSelect => SettingsCard::Terminal,
             Self::SessionLogging | Self::SessionLogDirectory | Self::TranscriptRetention => {
                 SettingsCard::SessionLogging
             }
@@ -1023,6 +1027,7 @@ impl SettingRow {
             Self::SessionLogging => settings.session_logging,
             Self::TerminalHighlights => settings.terminal_highlights,
             Self::TerminalOsc52Write => settings.terminal_osc52_write,
+            Self::TerminalCopyOnSelect => settings.terminal_copy_on_select,
             Self::SshAutoReconnect => settings.ssh_auto_reconnect,
             Self::DisconnectOnLock => settings.disconnect_on_lock,
             Self::SftpBrowser => sftp.enabled,
@@ -1093,6 +1098,7 @@ impl SettingRow {
             Self::SessionLogging => SettingsMessage::SessionLogging(on),
             Self::TerminalHighlights => SettingsMessage::TerminalHighlights(on),
             Self::TerminalOsc52Write => SettingsMessage::TerminalOsc52Write(on),
+            Self::TerminalCopyOnSelect => SettingsMessage::TerminalCopyOnSelect(on),
             Self::SshAutoReconnect => SettingsMessage::SshAutoReconnect(on),
             Self::DisconnectOnLock => SettingsMessage::DisconnectOnLock(on),
             Self::X11AutoStart => SettingsMessage::X11AutoStart(on),

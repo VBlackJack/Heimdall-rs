@@ -167,6 +167,11 @@ fn local_now() -> WallClock {
 }
 
 impl CronJobPane {
+    /// Whether something typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        super::has_text(&self.input)
+    }
+
     /// Its state, its runs counted from what `now` says.
     #[must_use]
     pub fn with_clock(now: fn() -> WallClock) -> Self {

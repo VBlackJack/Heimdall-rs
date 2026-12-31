@@ -15,11 +15,31 @@ meant for users is published separately.
 
 - Vault: while it is open, each saved secret stays sealed in memory under a random key of
   the run, opened only when it is used or the vault saved; the file format is unchanged.
+- Authorized Keys: **Search on several servers** looks for one key (a `.pub` file, a pasted
+  public key or a full SHA256 fingerprint) in the connected SSH sessions you tick, four at a
+  time, with the same read-only listing as the tool. Each server says where the key is (file,
+  lines, options), that it is not there, or why that is not certain. Nothing is written and no
+  new sign-in is made.
 - SSH Server Audit: **Several servers** audits ticked SSH and SFTP sessions and typed
   `host[:port]` lines at once (200 at most, four at a time on each route). Each server and its
   route are listed before Start, rows arrive as servers answer, and each result is compared with
   the first one of the tool tab (kept in memory only). Exported as CSV.
 - SSH Server Audit: **Route via** a gateway, and Cancel now stops the probe itself.
+- **Copy text as soon as it is selected** setting (Terminal settings), on by default: off,
+  selecting copies nothing, and a right click or Ctrl+C copies the selected text, then drops
+  the selection; without a selection, a right click pastes and Ctrl+C reaches the shell. It
+  is written to the settings file only when off; an older version drops it at its first save
+  and copies on selection again.
+
+### Fixed
+
+- A lock that disconnects keeps open the tool tabs holding typed text in: the Hosts File Editor,
+  the Command Library (a command or runbook being written), DNS Batch, Firewall Tester, the SSH
+  Server Audit list, the Network Calculator, Diff, JSON, Regex, Text Case, Base64, Hash, the HMAC
+  message, URL, Cron Job, Crontab, SSH Config and the Authorized Keys options. Text pasted in these
+  tools stays in memory, hidden, while locked. A typed HMAC key, parameter values and a run's
+  values are still wiped. Quitting while locked asks first.
+- A save window left open behind a lock no longer writes its file; it is said after the unlock.
 
 ## [2026.123101] - 2026-12-31
 
