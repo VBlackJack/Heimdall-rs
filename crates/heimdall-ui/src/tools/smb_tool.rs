@@ -49,6 +49,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::time::timeout;
 
+use super::LocalizedText;
 use super::{CopySlot, ToolMessage, ToolPane, key_parts};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -75,7 +76,7 @@ pub enum SmbMessage {
     /// Cancel ongoing enumeration.
     Cancel,
     /// Enumeration completed: (id, result, elapsed_ms).
-    Finished(u64, Result<SmbEnumerationResult, String>, u128),
+    Finished(u64, Result<SmbEnumerationResult, LocalizedText>, u128),
     /// Copy formatted report to clipboard.
     CopyReport,
 }
@@ -99,7 +100,7 @@ pub struct SmbPane {
     /// The last run went through a gateway, which carries no UDP: its NetBIOS name query was
     /// not sent.
     netbios_skipped: bool,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     result: Option<SmbEnumerationResult>,
     report_text: String,
     enum_id: u64,
@@ -117,7 +118,9 @@ impl SmbPane {
             SmbMessage::Enumerate => {
                 let trimmed = self.host.trim();
                 if trimmed.is_empty() {
-                    self.error = Some(fl!("ui-tool-smb-error-host-required"));
+                    self.error = Some(LocalizedText::new(|| {
+                        fl!("ui-tool-smb-error-host-required")
+                    }));
                     return Outcome::None;
                 }
 
@@ -241,7 +244,7 @@ impl SmbPane {
 
         // 3. Error line
         if let Some(err) = &self.error {
-            body_col = body_col.push(super::error_line(err.clone()));
+            body_col = body_col.push(super::error_line(err.text()));
         }
         if self.netbios_skipped {
             body_col = body_col.push(super::status_line(Some((
@@ -434,11 +437,17 @@ impl SmbPane {
 /// The enumeration of `host`: through `via`, the gateway is opened first and the SMB exchange
 /// is the channel it opens onward; a gateway that cannot be opened is an `Err` with why, said,
 /// and nothing is then connected from here.
-async fn enumerate_by(host: &str, via: Option<ToolRoute>) -> Result<SmbEnumerationResult, String> {
+async fn enumerate_by(
+    host: &str,
+    via: Option<ToolRoute>,
+) -> Result<SmbEnumerationResult, LocalizedText> {
     let Some(route) = via else {
         return execute_enumeration::<heimdall_ssh::Connection>(host, None).await;
     };
-    let gateway = route.open().await.map_err(super::route_bar::failure_text)?;
+    let gateway = route
+        .open()
+        .await
+        .map_err(super::route_bar::localized_failure)?;
     execute_enumeration(host, Some(&gateway)).await
 }
 
@@ -448,7 +457,7 @@ async fn enumerate_by(host: &str, via: Option<ToolRoute>) -> Result<SmbEnumerati
 async fn execute_enumeration<O: Opener>(
     host: &str,
     gateway: Option<&ToolGateway<O>>,
-) -> Result<SmbEnumerationResult, String> {
+) -> Result<SmbEnumerationResult, LocalizedText> {
     let netbios = async {
         if gateway.is_some() {
             (None, None, None, false)
@@ -468,10 +477,12 @@ async fn execute_enumeration<O: Opener>(
         && nb_domain.is_none()
         && nb_mac.is_none()
     {
-        return Err(fl!(
-            "ui-tool-smb-error-connection",
-            error = "port 445 closed or filtered"
-        ));
+        return Err(LocalizedText::new(|| {
+            fl!(
+                "ui-tool-smb-error-connection",
+                error = "port 445 closed or filtered"
+            )
+        }));
     }
 
     Ok(build_result(
@@ -520,7 +531,7 @@ async fn probe_smb_and_ntlm<O: Opener>(
     gateway: Option<&ToolGateway<O>>,
     host: &str,
     dur: Duration,
-) -> Result<(Option<NtlmInfo>, Option<SmbNegotiateInfo>), String> {
+) -> Result<(Option<NtlmInfo>, Option<SmbNegotiateInfo>), LocalizedText> {
     // What the Negotiate reply told stays here, outside the future: a Session Setup that
     // fails, is cut off or runs past the deadline must not discard it (C# `NtlmProbe`).
     let learned: Mutex<Option<SmbNegotiateInfo>> = Mutex::new(None);
@@ -583,8 +594,12 @@ async fn probe_smb_and_ntlm<O: Opener>(
         Ok(Ok(ntlm)) => Ok((ntlm, smb_info)),
         // Past the Negotiate, a failure costs only the NTLM part.
         Ok(Err(_)) | Err(_) if smb_info.is_some() => Ok((None, smb_info)),
-        Ok(Err(e)) => Err(fl!("ui-tool-smb-error-ntlm", error = e)),
-        Err(_) => Err(fl!("ui-tool-smb-error-connection", error = "timed out")),
+        Ok(Err(e)) => Err(LocalizedText::new(move || {
+            fl!("ui-tool-smb-error-ntlm", error = e.as_str())
+        })),
+        Err(_) => Err(LocalizedText::new(|| {
+            fl!("ui-tool-smb-error-connection", error = "timed out")
+        })),
     }
 }
 
@@ -835,5 +850,16 @@ mod tests {
             .expect("the negotiate information is kept");
         assert_eq!(result.dialect_raw, Some(0x0311));
         assert_eq!(result.os_build, None);
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+        use super::{SmbMessage, SmbPane};
+
+        let tab = tool_tab();
+        let mut pane = SmbPane::default();
+        let _ = pane.update(SmbMessage::Enumerate, tab, None);
+        assert!(deferred(pane.error.as_ref()), "no host");
     }
 }

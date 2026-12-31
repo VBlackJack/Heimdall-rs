@@ -43,6 +43,7 @@ use iced::futures::SinkExt as _;
 use iced::widget::{column, container, progress_bar, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Task, Theme};
 
+use super::LocalizedText;
 use super::tls_probe::{
     self, chosen_suite, probe_handshake_flight, probe_hello, probe_weak_suites,
 };
@@ -72,7 +73,7 @@ pub enum TlsAuditMessage {
     /// Progress update during audit: (audit_id, percent 0.0..=1.0, step description).
     Progress(u64, f32, String),
     /// The audit finished with success or failure: (audit_id, result).
-    Finished(u64, Result<TlsAuditResult, String>),
+    Finished(u64, Result<TlsAuditResult, LocalizedText>),
     /// Copy the full text report to clipboard.
     CopyReport,
 }
@@ -83,7 +84,7 @@ pub struct TlsAuditPane {
     port: String,
     is_auditing: bool,
     progress: Option<(f32, String)>,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     result: Option<TlsAuditResult>,
     report_text: String,
     audit_id: u64,
@@ -154,7 +155,9 @@ impl TlsAuditPane {
 
                 let trimmed_host = self.host.trim();
                 if trimmed_host.is_empty() {
-                    self.error = Some(fl!("ui-tool-tlsaudit-error-host-required"));
+                    self.error = Some(LocalizedText::new(|| {
+                        fl!("ui-tool-tlsaudit-error-host-required")
+                    }));
                     self.result = None;
                     self.report_text.clear();
                     return Outcome::None;
@@ -163,7 +166,9 @@ impl TlsAuditPane {
                 let parsed_port = match self.port.trim().parse::<u16>() {
                     Ok(p) if p > 0 => p,
                     _ => {
-                        self.error = Some(fl!("ui-tool-tlsaudit-error-invalid-port"));
+                        self.error = Some(LocalizedText::new(|| {
+                            fl!("ui-tool-tlsaudit-error-invalid-port")
+                        }));
                         self.result = None;
                         self.report_text.clear();
                         return Outcome::None;
@@ -282,7 +287,7 @@ impl TlsAuditPane {
         if let Some(err) = &self.error {
             body_col = body_col.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -763,7 +768,7 @@ fn audit_stream(
             Some(route) => match route.open().await {
                 Ok(gateway) => Some(gateway),
                 Err(error) => {
-                    let said = super::route_bar::failure_text(error);
+                    let said = super::route_bar::localized_failure(error);
                     let _ = out
                         .send(TlsAuditMessage::Finished(audit_id, Err(said)))
                         .await;
@@ -809,10 +814,12 @@ fn audit_stream(
         }
 
         if !any_connected {
-            let err_msg = fl!(
-                "ui-tool-tlsaudit-error-connection",
-                error = last_error.as_str()
-            );
+            let err_msg = LocalizedText::new(move || {
+                fl!(
+                    "ui-tool-tlsaudit-error-connection",
+                    error = last_error.as_str()
+                )
+            });
             let _ = out
                 .send(TlsAuditMessage::Finished(audit_id, Err(err_msg)))
                 .await;
@@ -946,4 +953,23 @@ fn audit_stream(
             .send(TlsAuditMessage::Finished(audit_id, Ok(final_result)))
             .await;
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = TlsAuditPane::default();
+        let _ = pane.update(TlsAuditMessage::Audit, tab, None);
+        assert!(deferred(pane.error.as_ref()), "no host");
+        pane.host = "tls.lab".to_owned();
+        pane.port = "0".to_owned();
+        let _ = pane.update(TlsAuditMessage::Audit, tab, None);
+        assert!(deferred(pane.error.as_ref()), "a refused port");
+    }
 }

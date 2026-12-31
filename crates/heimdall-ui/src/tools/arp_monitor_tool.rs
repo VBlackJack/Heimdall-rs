@@ -29,6 +29,7 @@ use heimdall_core::tools::arp_monitor::{
     self, ArpAlert, ArpEntry, ArpStatus, DEFAULT_INTERVAL_SECS, MONITOR_INTERVALS_SECS,
 };
 
+use super::LocalizedText;
 use super::network_run::{RunSlot, blocking_once};
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
@@ -99,7 +100,7 @@ pub struct ArpMonitorPane {
     /// The table is read again every `interval_secs`, as the C# polling loop.
     monitoring: bool,
     interval_secs: u64,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     entries: Vec<ArpEntry>,
     /// What reads found, with the moment, oldest first, until dismissed.
     alerts: Vec<(String, ArpAlert)>,
@@ -228,7 +229,9 @@ impl ArpMonitorPane {
                         self.last_refresh = Some(now);
                         self.error = None;
                     }
-                    None => self.error = Some(fl!("ui-tool-arpmon-error-read")),
+                    None => {
+                        self.error = Some(LocalizedText::new(|| fl!("ui-tool-arpmon-error-read")));
+                    }
                 }
                 Step::None
             }
@@ -340,7 +343,7 @@ impl ArpMonitorPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -720,5 +723,15 @@ mod tests {
         );
         assert!(said.contains(" 2 "), "how many more: {said}");
         assert_eq!(listed(&ips[..2]), "10.0.0.1, 10.0.0.2");
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = ArpMonitorPane::default();
+        let run = read(&mut pane, ArpMonitorMessage::Scan);
+        pane.apply(ArpMonitorMessage::Finished(run, Some(None)));
+        assert!(deferred(pane.error.as_ref()));
     }
 }
