@@ -3389,6 +3389,8 @@ pub enum Dialog {
     ConfirmResetRdpDefaults,
     /// Every setting back to its default, as the C# "Reset defaults" asks.
     ConfirmResetAllSettings,
+    /// The password command the user wrote replaced by the preset at this index.
+    ConfirmProviderPreset(usize),
     /// Enrol Windows Hello again once the master password opened the vault, its credential
     /// having been found gone, as the C# "Re-enable Windows Hello unlock?".
     ConfirmVaultHelloEnrolAgain,
@@ -3929,6 +3931,7 @@ impl Dialog {
                 | Self::ForgetTrustedServer { .. }
                 | Self::RemoveTrustRule { .. }
                 | Self::ConfirmResetAllSettings
+                | Self::ConfirmProviderPreset(_)
                 | Self::ConfirmResetRdpDefaults
                 | Self::ConfirmSendCommand(_)
                 | Self::ConfirmBroadcastCommand(_)
@@ -6245,6 +6248,7 @@ impl App {
             Some(Dialog::ConfirmSessionLogging) => self.confirm_session_logging(),
             Some(Dialog::ConfirmResetRdpDefaults) => self.confirm_reset_rdp_defaults(),
             Some(Dialog::ConfirmResetAllSettings) => self.confirm_reset_all_settings(),
+            Some(Dialog::ConfirmProviderPreset(index)) => self.apply_preset(index),
             Some(Dialog::ConfirmVaultHelloEnrolAgain) => self.enrol_vault_hello_again(),
             Some(Dialog::LegacyMigrationOffer(offer)) => {
                 self.migrate_legacy(*offer);

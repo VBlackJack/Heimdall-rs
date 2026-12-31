@@ -49,6 +49,8 @@ meant for users is published separately.
 
 ### Fixed
 
+- Choosing a credential provider preset over a command you wrote yourself now asks before
+  replacing it.
 - The background check no longer dials a desktop reached through an RD Gateway: it says
   it is behind one.
 - An SSH session lost within 15 seconds of coming back, with nothing typed into it, goes on

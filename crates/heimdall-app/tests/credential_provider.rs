@@ -128,6 +128,39 @@ fn a_preset_writes_its_command() {
 }
 
 #[test]
+fn a_preset_replaces_a_command_the_user_wrote_only_once_asked() {
+    let dir = tempfile::tempdir().expect("dir");
+    let system = SystemCredentials::memory();
+    let mut app = app(dir.path(), &system);
+    send(&mut app, ProviderMessage::Command("mine {Title}".to_owned()));
+    send(&mut app, ProviderMessage::FirstLineOnly(true));
+    let command = |dir: &Path| {
+        let provider = saved(dir).credential_provider;
+        (provider.command, provider.first_line_only)
+    };
+    let written = ("mine {Title}".to_owned(), true);
+
+    send(&mut app, ProviderMessage::Preset(0));
+    assert_eq!(command(dir.path()), written, "nothing written yet");
+    assert!(app.dialog.is_some(), "asked");
+    app.update(Message::DismissDialog);
+    assert_eq!(command(dir.path()), written, "kept on Cancel");
+
+    send(&mut app, ProviderMessage::Preset(0));
+    app.update(Message::ConfirmDialog);
+    let preset = (PRESETS[0].command.to_owned(), PRESETS[0].first_line_only);
+    assert_eq!(command(dir.path()), preset);
+
+    // A blank command and another preset's lose nothing: no question.
+    send(&mut app, ProviderMessage::Preset(1));
+    assert!(app.dialog.is_none());
+    send(&mut app, ProviderMessage::Command("  ".to_owned()));
+    send(&mut app, ProviderMessage::Preset(0));
+    assert!(app.dialog.is_none());
+    assert_eq!(command(dir.path()), preset);
+}
+
+#[test]
 fn the_unlock_secret_is_kept_with_the_passwords_never_in_the_settings() {
     let dir = tempfile::tempdir().expect("dir");
     let system = SystemCredentials::memory();
