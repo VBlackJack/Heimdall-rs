@@ -26,6 +26,7 @@ use heimdall_core::tools::network_interfaces::{
 };
 use heimdall_core::tools::system_program::ProgramError;
 
+use super::LocalizedText;
 use super::system_tables::{listing_error_text, read_time_now};
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
@@ -48,7 +49,7 @@ pub enum NetIfMessage {
 #[derive(Debug, Default)]
 pub struct NetIfPane {
     running: bool,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     interfaces: Vec<NicSnapshot>,
     last_count: usize,
     last_time: Option<String>,
@@ -104,7 +105,7 @@ impl NetIfPane {
             NetIfMessage::Finished(Err(error)) => {
                 // A failure is said, never shown as an empty list.
                 self.running = false;
-                self.error = Some(listing_error_text(&error));
+                self.error = Some(LocalizedText::new(move || listing_error_text(&error)));
                 self.interfaces.clear();
                 self.last_time = None;
                 Outcome::None
@@ -174,7 +175,7 @@ impl NetIfPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -465,7 +466,7 @@ mod tests {
 
         let _ = pane.update(tab, NetIfMessage::Finished(Err(ProgramError::NotAvailable)));
         assert_eq!(
-            pane.error,
+            pane.error.as_ref().map(LocalizedText::text),
             Some(fl!("ui-tool-systable-error-not-available"))
         );
         assert!(pane.interfaces.is_empty());

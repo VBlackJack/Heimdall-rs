@@ -24,6 +24,7 @@ use iced::{Alignment, Element, Length, Task, Theme};
 use heimdall_core::tools::system_program::ProgramError;
 use heimdall_core::tools::wifi_scanner::{self, WifiEntry};
 
+use super::LocalizedText;
 use super::system_tables::{listing_error_text, read_time_now};
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
@@ -46,7 +47,7 @@ pub enum WifiMessage {
 #[derive(Debug, Default)]
 pub struct WifiNetworksPane {
     running: bool,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     networks: Vec<WifiEntry>,
     last_count: usize,
     last_time: Option<String>,
@@ -94,7 +95,7 @@ impl WifiNetworksPane {
                 // The WLAN service stopped or the location permission refused is said,
                 // never shown as "0 networks", as the C# `ErrorText`.
                 self.running = false;
-                self.error = Some(listing_error_text(&error));
+                self.error = Some(LocalizedText::new(move || listing_error_text(&error)));
                 self.networks.clear();
                 self.last_time = None;
                 Outcome::None
@@ -153,7 +154,7 @@ impl WifiNetworksPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )

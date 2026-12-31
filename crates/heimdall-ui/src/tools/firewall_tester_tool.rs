@@ -34,6 +34,7 @@ use heimdall_core::tools::firewall_tester::{
     MAX_CONCURRENT, MAX_HOSTS, MAX_PORTS,
 };
 
+use super::LocalizedText;
 use super::file_export::FileExport;
 use super::network_run::{RunSlot, blocking_run};
 use super::{CopySlot, ToolPane};
@@ -67,7 +68,7 @@ pub enum FirewallTesterMessage {
     /// Test `.0` is over; `false` when its work failed.
     Ended(u64, bool),
     /// The gateway test `.0` goes through could not be opened: why, said.
-    RouteFailed(u64, String),
+    RouteFailed(u64, LocalizedText),
     /// Save the CSV export to a file, as the C# `OnExportCsvClick`.
     ExportCsv,
 }
@@ -79,9 +80,9 @@ pub struct FirewallTesterPane {
     hosts: text_editor::Content,
     ports: String,
     run: RunSlot,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     /// What the last test says beside its results: the inputs cut to the C# limits, a stop.
-    notice: Option<String>,
+    notice: Option<LocalizedText>,
     results: Vec<FwProbeResult>,
     summary: FwProbeSummary,
     /// The hosts and ports the results are for, as the C# `GetLastHosts` and
@@ -135,7 +136,7 @@ fn routed_run(
         let gateway = match route.open().await {
             Ok(gateway) => gateway,
             Err(error) => {
-                let said = super::route_bar::failure_text(error);
+                let said = super::route_bar::localized_failure(error);
                 let _ = out
                     .send(FirewallTesterMessage::RouteFailed(run, said))
                     .await;
@@ -247,7 +248,7 @@ impl FirewallTesterPane {
             FirewallTesterMessage::Stop => {
                 if self.run.running() {
                     self.run.stop();
-                    self.notice = Some(fl!("ui-tool-fwtest-stopped"));
+                    self.notice = Some(LocalizedText::new(|| fl!("ui-tool-fwtest-stopped")));
                 }
                 Step::None
             }
@@ -264,7 +265,7 @@ impl FirewallTesterPane {
             }
             FirewallTesterMessage::Ended(run, completed) => {
                 if self.run.finish(run) && !completed {
-                    self.error = Some(fl!("ui-tool-fwtest-error-failed"));
+                    self.error = Some(LocalizedText::new(|| fl!("ui-tool-fwtest-error-failed")));
                 }
                 Step::None
             }
@@ -314,21 +315,23 @@ impl FirewallTesterPane {
             match firewall_tester::validate_inputs(&super::box_text(&self.hosts), &self.ports) {
                 Ok(inputs) => inputs,
                 Err(error) => {
-                    self.error = Some(match error {
+                    self.error = Some(LocalizedText::new(move || match error {
                         FwInputError::NoHosts => fl!("ui-tool-fwtest-error-hosts-required"),
                         FwInputError::InvalidHost => fl!("ui-tool-fwtest-error-invalid-host"),
                         FwInputError::NoPorts => fl!("ui-tool-fwtest-error-no-ports"),
-                    });
+                    }));
                     return Step::None;
                 }
             };
         self.error = None;
         self.notice = (inputs.hosts_left_out > 0 || inputs.ports_left_out > 0).then(|| {
-            fl!(
-                "ui-tool-fwtest-limited",
-                max_hosts = MAX_HOSTS,
-                max_ports = MAX_PORTS
-            )
+            LocalizedText::new(|| {
+                fl!(
+                    "ui-tool-fwtest-limited",
+                    max_hosts = MAX_HOSTS,
+                    max_ports = MAX_PORTS
+                )
+            })
         });
         self.results.clear();
         self.summary = FwProbeSummary::default();
@@ -417,7 +420,7 @@ impl FirewallTesterPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -427,7 +430,7 @@ impl FirewallTesterPane {
         }
         if let Some(notice) = &self.notice {
             body = body.push(
-                text(notice.as_str())
+                text(notice.text())
                     .size(font_size::BODY)
                     .style(text::secondary),
             );
@@ -773,9 +776,12 @@ mod tests {
         let (run, _stop) = started(&mut pane, "a.lab", "80");
         pane.apply(FirewallTesterMessage::RouteFailed(
             run,
-            "no gateway".to_owned(),
+            LocalizedText::fixed("no gateway"),
         ));
-        assert_eq!(pane.error.as_deref(), Some("no gateway"));
+        assert_eq!(
+            pane.error.as_ref().map(LocalizedText::text).as_deref(),
+            Some("no gateway")
+        );
         assert!(!pane.run.running());
     }
 }

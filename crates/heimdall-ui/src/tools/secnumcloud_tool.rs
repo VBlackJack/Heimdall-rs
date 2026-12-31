@@ -160,7 +160,7 @@ pub enum SecNumCloudMessage {
     /// Cancel the ongoing audit.
     Cancel,
     /// Progress notification from background task: (scan_id, fraction, description).
-    Progress(u64, f32, String),
+    Progress(u64, f32, LocalizedText),
     /// The audit finished: (scan_id, outcome).
     Finished(u64, Result<AuditReport, LocalizedText>),
     /// Save the CSV evidence to a file.
@@ -189,7 +189,7 @@ pub struct SecNumCloudPane {
     check_access: bool,
     check_operations: bool,
     is_auditing: bool,
-    progress: Option<(f32, String)>,
+    progress: Option<(f32, LocalizedText)>,
     error: Option<LocalizedText>,
     /// Said when Stop ended an audit (as the sibling tools' "stopped" line).
     notice: Option<LocalizedText>,
@@ -503,7 +503,7 @@ impl SecNumCloudPane {
             if let Some((fraction, desc)) = &self.progress {
                 let progress_col = column![
                     row![
-                        text(desc)
+                        text(desc.text())
                             .size(font_size::BODY)
                             .style(text::secondary)
                             .width(Length::Fill),
@@ -865,7 +865,7 @@ fn audit_stream(
             .send(SecNumCloudMessage::Progress(
                 scan_id,
                 0.10,
-                fl!("ui-tool-secnumcloud-phase-discovery"),
+                LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-discovery")),
             ))
             .await;
 
@@ -892,7 +892,7 @@ fn audit_stream(
                 .send(SecNumCloudMessage::Progress(
                     scan_id,
                     0.30,
-                    fl!("ui-tool-secnumcloud-phase-network"),
+                    LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-network")),
                 ))
                 .await;
 
@@ -914,7 +914,7 @@ fn audit_stream(
                 .send(SecNumCloudMessage::Progress(
                     scan_id,
                     0.50,
-                    fl!("ui-tool-secnumcloud-phase-crypto"),
+                    LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-crypto")),
                 ))
                 .await;
 
@@ -938,7 +938,7 @@ fn audit_stream(
                 .send(SecNumCloudMessage::Progress(
                     scan_id,
                     0.70,
-                    fl!("ui-tool-secnumcloud-phase-access"),
+                    LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-access")),
                 ))
                 .await;
 
@@ -959,7 +959,7 @@ fn audit_stream(
                 .send(SecNumCloudMessage::Progress(
                     scan_id,
                     0.90,
-                    fl!("ui-tool-secnumcloud-phase-operations"),
+                    LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-operations")),
                 ))
                 .await;
 
@@ -1007,7 +1007,7 @@ fn audit_stream(
             .send(SecNumCloudMessage::Progress(
                 scan_id,
                 1.0,
-                fl!("ui-tool-secnumcloud-phase-complete"),
+                LocalizedText::new(|| fl!("ui-tool-secnumcloud-phase-complete")),
             ))
             .await;
 
@@ -1072,11 +1072,13 @@ async fn discover_subnet<O: Opener>(
                 .send(SecNumCloudMessage::Progress(
                     scan_id,
                     fraction,
-                    fl!(
-                        "ui-tool-secnumcloud-phase-sweep",
-                        done = done,
-                        total = swept
-                    ),
+                    LocalizedText::new(move || {
+                        fl!(
+                            "ui-tool-secnumcloud-phase-sweep",
+                            done = done,
+                            total = swept
+                        )
+                    }),
                 ))
                 .await;
         }

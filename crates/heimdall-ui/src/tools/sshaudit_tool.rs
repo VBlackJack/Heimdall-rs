@@ -145,10 +145,7 @@ impl SshAuditPane {
             }
             SshAuditMessage::Loaded(Some(LoadedFile::ReadError(error))) => {
                 self.file_error = Some(LocalizedText::new(move || {
-                    fl!(
-                        "ui-tool-sshaudit-file-read-error",
-                        error = error.text().as_str()
-                    )
+                    fl!("ui-tool-sshaudit-file-read-error", error = error.text())
                 }));
                 Outcome::None
             }

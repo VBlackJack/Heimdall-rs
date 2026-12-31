@@ -62,7 +62,7 @@ pub enum DnsSecMessage {
     /// Cancel the ongoing audit.
     Cancel,
     /// Progress update during query execution.
-    Progress(u64, f32, String),
+    Progress(u64, f32, LocalizedText),
     /// DNS security check completed.
     Finished(u64, Result<DnsSecurityReport, LocalizedText>),
     /// Copy the complete report to the clipboard.
@@ -85,7 +85,7 @@ pub struct DnsSecPane {
     domain: String,
     is_checking: bool,
     check_id: u64,
-    progress: Option<(f32, String)>,
+    progress: Option<(f32, LocalizedText)>,
     error: Option<LocalizedText>,
     report: Option<DnsSecurityReport>,
     report_text: String,
@@ -145,14 +145,7 @@ impl DnsSecPane {
                 self.check_id += 1;
                 let id = self.check_id;
                 self.error = None;
-                self.progress = Some((
-                    0.0,
-                    fl!(
-                        "ui-tool-dnssec-progress",
-                        record = "SPF",
-                        domain = normalized.as_str()
-                    ),
-                ));
+                self.progress = Some((0.0, progress_text("SPF", normalized.clone())));
 
                 let stream = check_stream(normalized, id);
                 Outcome::Task(Task::run(stream, move |m| {
@@ -258,7 +251,7 @@ impl DnsSecPane {
             if let Some((fraction, desc)) = &self.progress {
                 let progress_col = column![
                     row![
-                        text(desc)
+                        text(desc.text())
                             .size(font_size::BODY)
                             .style(text::secondary)
                             .width(Length::Fill),
@@ -606,6 +599,17 @@ async fn run_query(record_type: &'static str, target: String) -> Result<String, 
         .unwrap_or(Err(DnsQueryError::Other))
 }
 
+/// The step said while the `record` records of `domain` are asked for.
+fn progress_text(record: &'static str, domain: String) -> LocalizedText {
+    LocalizedText::new(move || {
+        fl!(
+            "ui-tool-dnssec-progress",
+            record = record,
+            domain = domain.as_str()
+        )
+    })
+}
+
 /// Asynchronous streaming DNS security checks.
 fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Item = DnsSecMessage> {
     iced::stream::channel(16, async move |mut out| {
@@ -617,11 +621,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 1.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "SPF",
-                    domain = domain.as_str()
-                ),
+                progress_text("SPF", domain.clone()),
             ))
             .await;
 
@@ -649,11 +649,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 2.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "DKIM",
-                    domain = domain.as_str()
-                ),
+                progress_text("DKIM", domain.clone()),
             ))
             .await;
 
@@ -685,11 +681,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 3.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "DMARC",
-                    domain = domain.as_str()
-                ),
+                progress_text("DMARC", domain.clone()),
             ))
             .await;
 
@@ -702,11 +694,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 4.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "CAA",
-                    domain = domain.as_str()
-                ),
+                progress_text("CAA", domain.clone()),
             ))
             .await;
 
@@ -718,11 +706,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 5.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "DNSSEC",
-                    domain = domain.as_str()
-                ),
+                progress_text("DNSSEC", domain.clone()),
             ))
             .await;
 
@@ -743,11 +727,7 @@ fn check_stream(domain: String, check_id: u64) -> impl iced::futures::Stream<Ite
             .send(DnsSecMessage::Progress(
                 check_id,
                 6.0 / total_steps,
-                fl!(
-                    "ui-tool-dnssec-progress",
-                    record = "MX",
-                    domain = domain.as_str()
-                ),
+                progress_text("MX", domain.clone()),
             ))
             .await;
 

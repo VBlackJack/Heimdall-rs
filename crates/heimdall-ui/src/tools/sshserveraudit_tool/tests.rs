@@ -188,7 +188,10 @@ fn a_failure_is_said_by_its_kind_and_never_by_the_error_text() {
         run,
         Err(ProbeFailure::Timeout),
     ));
-    assert_eq!(pane.error, Some(ProbeFailure::Timeout.text()));
+    assert_eq!(
+        pane.error.as_ref().map(LocalizedText::text),
+        Some(ProbeFailure::Timeout.text())
+    );
     assert!(pane.report.is_none());
     assert!(!pane.auditing);
 }

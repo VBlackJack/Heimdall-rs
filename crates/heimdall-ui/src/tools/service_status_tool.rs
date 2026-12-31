@@ -23,6 +23,7 @@ use iced::{Alignment, Element, Length, Task, Theme};
 
 use heimdall_core::tools::service_status::{self, ServiceAction, ServiceEntry, ServiceError};
 
+use super::LocalizedText;
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -56,8 +57,8 @@ pub enum ServiceStatusMessage {
 pub struct ServiceStatusPane {
     running: bool,
     action_running: bool,
-    error: Option<String>,
-    status: Option<String>,
+    error: Option<LocalizedText>,
+    status: Option<LocalizedText>,
     services: Vec<ServiceEntry>,
     filter: String,
     running_only: bool,
@@ -113,7 +114,7 @@ impl ServiceStatusPane {
             }
             ServiceStatusMessage::Finished(Err(err)) => {
                 self.running = false;
-                self.error = Some(service_error_text(&err));
+                self.error = Some(LocalizedText::new(move || service_error_text(&err)));
                 Outcome::None
             }
             ServiceStatusMessage::FilterChanged(f) => {
@@ -155,13 +156,15 @@ impl ServiceStatusPane {
             }
             ServiceStatusMessage::ActionResult(Ok(())) => {
                 self.action_running = false;
-                self.status = Some(fl!("ui-tool-services-action-success"));
+                self.status = Some(LocalizedText::new(|| {
+                    fl!("ui-tool-services-action-success")
+                }));
                 // Trigger an auto-refresh after an action
                 self.update(tab, ServiceStatusMessage::Refresh)
             }
             ServiceStatusMessage::ActionResult(Err(err)) => {
                 self.action_running = false;
-                self.error = Some(service_error_text(&err));
+                self.error = Some(LocalizedText::new(move || service_error_text(&err)));
                 Outcome::None
             }
             ServiceStatusMessage::CopyCsv => {
@@ -288,7 +291,7 @@ impl ServiceStatusPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -299,7 +302,7 @@ impl ServiceStatusPane {
 
         if let Some(status) = &self.status {
             body = body.push(
-                text(status.as_str())
+                text(status.text())
                     .size(font_size::CAPTION)
                     .style(text::secondary),
             );
@@ -511,7 +514,10 @@ mod tests {
             ServiceStatusMessage::ActionResult(Err(ServiceError::TimedOut)),
         );
         assert!(!pane.action_running);
-        assert_eq!(pane.error, Some(fl!("ui-tool-services-error-timeout")));
+        assert_eq!(
+            pane.error.as_ref().map(LocalizedText::text),
+            Some(fl!("ui-tool-services-error-timeout"))
+        );
 
         // A refused name is said in words of the user's language, not the command's.
         assert!(matches!(pane.update(tab, action()), Outcome::Task(_)));
@@ -520,7 +526,10 @@ mod tests {
             ServiceStatusMessage::ActionResult(Err(ServiceError::UnknownName)),
         );
         assert!(!pane.action_running);
-        assert_eq!(pane.error, Some(fl!("ui-tool-services-error-unknown-name")));
+        assert_eq!(
+            pane.error.as_ref().map(LocalizedText::text),
+            Some(fl!("ui-tool-services-error-unknown-name"))
+        );
     }
 
     #[test]

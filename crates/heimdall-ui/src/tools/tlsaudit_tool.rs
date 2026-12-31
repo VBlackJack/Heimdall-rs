@@ -71,7 +71,7 @@ pub enum TlsAuditMessage {
     /// Cancel the ongoing audit.
     Cancel,
     /// Progress update during audit: (audit_id, percent 0.0..=1.0, step description).
-    Progress(u64, f32, String),
+    Progress(u64, f32, LocalizedText),
     /// The audit finished with success or failure: (audit_id, result).
     Finished(u64, Result<TlsAuditResult, LocalizedText>),
     /// Copy the full text report to clipboard.
@@ -83,7 +83,7 @@ pub struct TlsAuditPane {
     host: String,
     port: String,
     is_auditing: bool,
-    progress: Option<(f32, String)>,
+    progress: Option<(f32, LocalizedText)>,
     error: Option<LocalizedText>,
     result: Option<TlsAuditResult>,
     report_text: String,
@@ -184,10 +184,12 @@ impl TlsAuditPane {
 
                 self.progress = Some((
                     0.0,
-                    fl!(
-                        "ui-tool-tlsaudit-progress",
-                        step = PROTOCOL_DEFINITIONS[0].name()
-                    ),
+                    LocalizedText::new(|| {
+                        fl!(
+                            "ui-tool-tlsaudit-progress",
+                            step = PROTOCOL_DEFINITIONS[0].name()
+                        )
+                    }),
                 ));
 
                 let host_str = trimmed_host.to_owned();
@@ -300,7 +302,7 @@ impl TlsAuditPane {
             if let Some((fraction, desc)) = &self.progress {
                 let progress_col = column![
                     row![
-                        text(desc)
+                        text(desc.text())
                             .size(font_size::BODY)
                             .style(text::secondary)
                             .width(Length::Fill),
@@ -791,7 +793,8 @@ fn audit_stream(
         for proto in PROTOCOL_DEFINITIONS {
             current_step += 1.0;
             let percent = current_step / total_steps;
-            let desc = fl!("ui-tool-tlsaudit-progress", step = proto.name());
+            let step = proto.name();
+            let desc = LocalizedText::new(move || fl!("ui-tool-tlsaudit-progress", step = step));
             let _ = out
                 .send(TlsAuditMessage::Progress(audit_id, percent, desc))
                 .await;
@@ -851,7 +854,7 @@ fn audit_stream(
             for suite in KNOWN_TLS12_CIPHER_SUITES {
                 current_step += 1.0;
                 let percent = current_step / total_steps;
-                let desc = fl!("ui-tool-tlsaudit-progress-ciphers");
+                let desc = LocalizedText::new(|| fl!("ui-tool-tlsaudit-progress-ciphers"));
                 let _ = out
                     .send(TlsAuditMessage::Progress(audit_id, percent, desc))
                     .await;
@@ -892,7 +895,7 @@ fn audit_stream(
         current_step += 1.0;
         let mut weak_completed = None;
         if let Some(weak_protocol) = tls_audit::highest_weak_probe_protocol(&protocol_results) {
-            let desc = fl!("ui-tool-tlsaudit-progress-ciphers");
+            let desc = LocalizedText::new(|| fl!("ui-tool-tlsaudit-progress-ciphers"));
             let _ = out
                 .send(TlsAuditMessage::Progress(
                     audit_id,
