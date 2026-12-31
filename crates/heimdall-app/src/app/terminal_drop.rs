@@ -31,7 +31,7 @@ use std::path::PathBuf;
 use heimdall_core::profile::{SshProfile, display_address};
 use heimdall_files::RemotePath;
 
-use super::{App, Dialog, Effect, FilesMessage, Message, Notice, Phase, TabProfile};
+use super::{App, Dialog, Effect, FilesMessage, Message, Notice, Phase, Tab, TabProfile};
 use crate::driver::Purpose;
 use crate::ids::TabId;
 use crate::text::visible_text;
@@ -108,11 +108,31 @@ fn names_shown(paths: &[PathBuf]) -> String {
 }
 
 /// Whether `profile` still names the server, the account and the way there of `opened`.
+///
+/// The way there is compared by the gateway's identifier: a tab does not keep the route it
+/// was opened through, so a gateway edited since, its host, port or account, is not seen.
 fn same_server(profile: &SshProfile, opened: &SshProfile) -> bool {
     profile.host == opened.host
         && profile.port == opened.port
         && profile.username == opened.username
         && profile.gateway == opened.gateway
+}
+
+/// Why the saved profile of a shell cannot send dropped files.
+enum Refusal {
+    NotSaved,
+    NoUser,
+    Changed,
+}
+
+impl Refusal {
+    fn notice(self) -> Notice {
+        match self {
+            Self::NotSaved => Notice::TerminalDropNoProfile,
+            Self::NoUser => Notice::TerminalDropNoUser,
+            Self::Changed => Notice::TerminalDropProfileChanged,
+        }
+    }
 }
 
 /// Where the files of a drop go from: the Files tab of the split, or none yet.
@@ -188,10 +208,18 @@ impl App {
                             .as_ref()
                             .is_some_and(|files| files.client.is_some())
                 });
+                // A Files tab outside the shell's split is shown, as a new one would be.
+                let shown = if self.host_of(pane) == self.host_of(upload.shell) {
+                    Vec::new()
+                } else {
+                    self.select_tab(pane)
+                };
                 if connected {
-                    return self.upload_paths_into(pane, &upload.paths, &upload.folder);
+                    let mut effects = shown;
+                    effects.extend(self.upload_paths_into(pane, &upload.paths, &upload.folder));
+                    return effects;
                 }
-                (pane, Vec::new())
+                (pane, shown)
             }
             None => self.open_ssh_tab(route.profile, Purpose::Files),
         };
@@ -219,38 +247,69 @@ impl App {
         }
     }
 
-    /// The SFTP pane of the shell's own profile in its split, connected or on its way.
+    /// The Files tab of the shell's own profile a drop goes by, connected or on its way: the
+    /// SFTP pane of its split, else any one opened on the same server.
     fn drop_pane(&self, shell: TabId) -> Option<TabId> {
-        let id = &self.connected_shell(shell)?.id;
+        let opened = self.connected_shell(shell)?;
+        // The profile `tab` was opened from, when it is a Files tab of the shell's one.
+        let serving = |tab: &Tab| match &tab.profile {
+            TabProfile::Ssh(profile)
+                if profile.id == opened.id
+                    && tab.purpose == Purpose::Files
+                    && !matches!(tab.phase, Phase::Closed { .. } | Phase::Failed(_))
+                    && tab.files.as_ref().is_some_and(|files| !files.local_only) =>
+            {
+                Some(same_server(profile, opened))
+            }
+            _ => None,
+        };
         self.panes_of(self.host_of(shell)?)
             .into_iter()
-            .find(|pane| {
-                *pane != shell
-                    && self.tab(*pane).is_some_and(|tab| {
-                        tab.purpose == Purpose::Files
-                            && !matches!(tab.phase, Phase::Closed { .. } | Phase::Failed(_))
-                            && tab.files.as_ref().is_some_and(|files| !files.local_only)
-                            && matches!(&tab.profile, TabProfile::Ssh(opened) if &opened.id == id)
-                    })
+            .find(|pane| self.tab(*pane).and_then(serving).is_some())
+            .or_else(|| {
+                let same = self.tabs.iter().find(|tab| serving(tab) == Some(true))?;
+                Some(same.id)
             })
     }
 
-    /// How the files of a drop on `shell` get to its server, or why they cannot, said: the
-    /// saved profile gone or naming another server, or the SFTP browser off.
+    /// The saved profile the files of a drop on `shell` are sent with, or why there is none:
+    /// not saved, without an account, or naming another server than the shell, or the pane
+    /// beside it, is on.
+    fn drop_profile(&self, shell: TabId, pane: Option<TabId>) -> Result<SshProfile, Refusal> {
+        let opened = self.connected_shell(shell);
+        let saved = opened.and_then(|opened| {
+            self.profiles()
+                .iter()
+                .find(|profile| profile.id == opened.id)
+        });
+        let (Some(opened), Some(saved)) = (opened, saved) else {
+            return Err(Refusal::NotSaved);
+        };
+        if saved
+            .username
+            .as_deref()
+            .is_none_or(|user| user.trim().is_empty())
+        {
+            return Err(Refusal::NoUser);
+        }
+        let other_pane = pane.and_then(|pane| self.tab(pane)).is_some_and(
+            |tab| matches!(&tab.profile, TabProfile::Ssh(used) if !same_server(saved, used)),
+        );
+        if other_pane || !same_server(saved, opened) {
+            return Err(Refusal::Changed);
+        }
+        Ok(saved.clone())
+    }
+
+    /// How the files of a drop on `shell` get to its server, or why they cannot, said.
     fn drop_route(&mut self, shell: TabId) -> Option<Route> {
         let pane = self.drop_pane(shell);
-        let profile = self.sftp_companion(shell).filter(|profile| {
-            let same_as = |id: TabId| {
-                matches!(
-                    self.tab(id).map(|tab| &tab.profile),
-                    Some(TabProfile::Ssh(opened)) if same_server(profile, opened)
-                )
-            };
-            same_as(shell) && pane.is_none_or(same_as)
-        });
-        let Some(profile) = profile else {
-            self.tell(Notice::TerminalDropNoProfile);
-            return None;
+        let profile = match self.drop_profile(shell, pane) {
+            Ok(profile) => profile,
+            Err(refusal) => {
+                self.tell(refusal.notice());
+                return None;
+            }
         };
         if !self.settings.sftp_browser.enabled {
             self.tell(Notice::SftpBrowserDisabled);
@@ -275,21 +334,33 @@ impl App {
     }
 
     /// Gives up the uploads whose Files tab failed, ended or was closed before it connected.
+    /// A docked pane that failed has said why already: that is left said.
     pub(super) fn prune_terminal_uploads(&mut self) {
         if self.terminal_uploads.is_empty() {
             return;
         }
-        let before = self.terminal_uploads.len();
+        let (mut failed, mut lost) = (false, false);
         let tabs = &self.tabs;
         self.terminal_uploads.retain(|upload| {
-            tabs.iter().any(|tab| {
-                tab.id == upload.pane
-                    && !matches!(tab.phase, Phase::Closed { .. } | Phase::Failed(_))
-            })
+            match tabs
+                .iter()
+                .find(|tab| tab.id == upload.pane)
+                .map(|tab| &tab.phase)
+            {
+                Some(Phase::Failed(_)) => failed = true,
+                None | Some(Phase::Closed { .. }) => lost = true,
+                Some(_) => return true,
+            }
+            false
         });
-        if self.terminal_uploads.len() < before {
-            self.tell(Notice::TerminalDropLost);
+        if !(failed || lost) || matches!(self.notice(), Some(Notice::SftpAutoOpenFailed(_))) {
+            return;
         }
+        self.tell(if failed {
+            Notice::TerminalDropConnectFailed
+        } else {
+            Notice::TerminalDropLost
+        });
     }
 
     /// The workspace locks: what a drop asks or waits for is given up, never sent, and said.

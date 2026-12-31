@@ -39,9 +39,10 @@ meant for users is published separately.
 - Files and folders dropped on a connected SSH terminal are uploaded by SFTP after a
   confirmation naming the account, the server and the folder, as in the C#: the folder the
   shell reports (OSC 7), else the one of the SFTP pane beside it, else the account's own. The
-  SFTP pane of that server takes them, or a Files tab opened for them, which stays. Nothing is
-  typed into the shell, and a lock before the upload starts cancels it. Not on a tab detached
-  to a window of its own.
+  SFTP pane or a Files tab already open on that server takes them, or a Files tab opened for them,
+  which stays. A profile edited since the shell opened is refused, though not an edit of its
+  gateway alone. Nothing is typed into the shell, and a lock before the upload
+  starts cancels it. Not on a tab detached to a window of its own.
 - The server health panel shows the uptime and the load averages of a Linux server.
 - Port scanner: an open port 80, 443, 8080, 8443, 8006, 5000, 3000 or 9090 has an **Open in
   Browser** button, over HTTPS for 443 and 8443. A scan through a gateway has none.

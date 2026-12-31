@@ -7877,10 +7877,9 @@ impl Shell {
     /// The connected SSH shell shown that `paths` dropped on the window are uploaded to;
     /// none when one of them is a `.rdp` file, which is imported instead.
     fn terminal_drop_target(&self, paths: &[std::path::PathBuf]) -> Option<TabId> {
-        let rdp = paths.iter().any(|path| {
-            path.extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("rdp"))
-        });
+        let rdp = paths
+            .iter()
+            .any(|path| crate::file_import_view::is_rdp(path));
         self.app
             .active_tab()
             .filter(|tab| {

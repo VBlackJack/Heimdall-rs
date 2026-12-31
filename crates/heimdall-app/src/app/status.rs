@@ -371,8 +371,14 @@ pub enum Notice {
     /// An SFTP Files tab was not opened: the SFTP browser is off in the settings, as the C#
     /// `ErrorSftpBrowserDisabled`.
     SftpBrowserDisabled,
-    /// Files dropped on a shell whose profile is not saved, or names another server now.
+    /// Files dropped on a shell whose profile is not saved.
     TerminalDropNoProfile,
+    /// Files dropped on a shell whose saved profile has no user name.
+    TerminalDropNoUser,
+    /// Files dropped on a shell whose saved profile names another server or account now.
+    TerminalDropProfileChanged,
+    /// Files dropped on a shell, not sent: the Files tab for them could not connect.
+    TerminalDropConnectFailed,
     /// Files dropped on a shell, not sent: the session they were for is not connected.
     TerminalDropLost,
     /// Files dropped on a shell, not sent: the workspace was locked.

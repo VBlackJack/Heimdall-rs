@@ -212,6 +212,9 @@ fn files_notice(notice: &Notice) -> String {
         ),
         Notice::SftpBrowserDisabled => fl!("ui-status-sftp-browser-disabled"),
         Notice::TerminalDropNoProfile => fl!("ui-terminal-drop-no-profile"),
+        Notice::TerminalDropNoUser => fl!("ui-terminal-drop-no-user"),
+        Notice::TerminalDropProfileChanged => fl!("ui-terminal-drop-profile-changed"),
+        Notice::TerminalDropConnectFailed => fl!("ui-terminal-drop-connect-failed"),
         Notice::TerminalDropLost => fl!("ui-terminal-drop-lost"),
         Notice::TerminalDropLocked => fl!("ui-terminal-drop-locked"),
         Notice::UndoConflict => fl!("ui-status-undo-conflict"),
@@ -492,6 +495,9 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::SftpAutoOpenFailed(_)
             | Notice::SftpBrowserDisabled
             | Notice::TerminalDropNoProfile
+            | Notice::TerminalDropNoUser
+            | Notice::TerminalDropProfileChanged
+            | Notice::TerminalDropConnectFailed
             | Notice::TerminalDropLost
             | Notice::TerminalDropLocked
             | Notice::UndoConflict

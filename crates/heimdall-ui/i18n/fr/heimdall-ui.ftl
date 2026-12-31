@@ -1911,6 +1911,9 @@ ui-terminal-drop-body = Envoyer { $items } ({ $names }) dans le répertoire dist
 ui-terminal-drop-no-profile = Impossible d'envoyer les fichiers déposés : profil SSH introuvable.
 ui-terminal-drop-lost = Envoi annulé : la session n'est plus connectée.
 ui-terminal-drop-locked = Envoi annulé : l'espace de travail a été verrouillé.
+ui-terminal-drop-no-user = Impossible d'envoyer les fichiers déposés : le profil SSH n'a pas de nom d'utilisateur.
+ui-terminal-drop-profile-changed = Impossible d'envoyer les fichiers déposés : le profil SSH a changé depuis l'ouverture de cette session.
+ui-terminal-drop-connect-failed = Envoi annulé : connexion au serveur impossible.
 
 ui-trusted-host-keys-title = Clés d'hôtes approuvées
 ui-trusted-host-keys-hint = Contrôler les clés d'hôtes SSH que Heimdall approuve pour les prochaines connexions.

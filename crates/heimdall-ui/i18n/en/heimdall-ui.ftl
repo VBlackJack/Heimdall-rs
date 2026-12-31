@@ -2075,6 +2075,9 @@ ui-terminal-drop-body = Upload { $items } ({ $names }) to remote directory { $fo
 ui-terminal-drop-no-profile = Cannot upload dropped files: no SSH profile found for this session.
 ui-terminal-drop-lost = Upload cancelled: the session is no longer connected.
 ui-terminal-drop-locked = Upload cancelled: the workspace was locked.
+ui-terminal-drop-no-user = Cannot upload dropped files: the SSH profile has no user name.
+ui-terminal-drop-profile-changed = Cannot upload dropped files: the SSH profile changed since this session was opened.
+ui-terminal-drop-connect-failed = Upload cancelled: could not connect to the server.
 
 ## The keys trusted for servers, on the Settings page, as the C# Host keys and Certificates pages.
 ui-trusted-host-keys-title = Trusted host keys

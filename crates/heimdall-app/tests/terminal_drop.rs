@@ -20,6 +20,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use heimdall_app::profile_draft::ProfileField;
 use heimdall_app::{
     App, AppConfig, AttemptId, ConnectionEvent, Dialog, Effect, FilesMessage, InputSink, Message,
     Notice, OpenedVault, SettingsMessage, TabId, TerminalDrop, UiError, VaultProblem, VaultTicket,
@@ -224,6 +225,66 @@ async fn without_a_pane_a_files_tab_opens_and_the_reported_folder_is_frozen() {
     let pane = connects(&app.update(Message::ConfirmDialog)).expect("a Files tab");
     files_ready(&mut app, pane).await;
     assert_eq!(transfers(&app, pane.0), 1);
+
+    // The next drop goes by the Files tab opened for this one.
+    app.update(Message::SelectTab(shell.0));
+    drop_on(&mut app, shell.0, &file(dir.path()));
+    assert!(connects(&app.update(Message::ConfirmDialog)).is_none());
+    assert_eq!(transfers(&app, pane.0), 2);
+    assert_eq!(app.active, Some(pane.0));
+}
+
+#[tokio::test]
+async fn a_profile_changed_since_the_shell_opened_sends_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), Some("admin"), false);
+    let (shell, _) = shell(&mut app);
+    app.update(Message::EditProfile(ProfileId::new("a")));
+    app.update(Message::ProfileField {
+        field: ProfileField::Host,
+        value: "b.lab".to_owned(),
+    });
+    app.update(Message::SaveProfile {
+        password: None,
+        passphrase: None,
+    });
+    app.update(Message::SelectTab(shell.0));
+    drop_on(&mut app, shell.0, &file(dir.path()));
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert_eq!(app.notice(), Some(&Notice::TerminalDropProfileChanged));
+}
+
+#[tokio::test]
+async fn an_upload_held_for_windows_hello_is_dropped_by_the_lock() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), Some("admin"), false);
+    master(&mut app, true).await;
+    let (shell, _) = shell(&mut app);
+    app.update(Message::Settings(SettingsMessage::RequireWindowsHello(
+        true,
+    )));
+    drop_on(&mut app, shell.0, &file(dir.path()));
+    assert!(matches!(
+        app.update(Message::ConfirmDialog).as_slice(),
+        [Effect::VerifyWindowsHello]
+    ));
+    app.update(Message::LockVault);
+    assert!(connects(&app.update(Message::WindowsHello(Ok(())))).is_none());
+    master(&mut app, false).await;
+    assert!(connects(&app.update(Message::WindowsHello(Ok(())))).is_none());
+}
+
+#[tokio::test]
+async fn a_lock_that_closes_the_sessions_still_says_the_upload_was_cancelled() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path(), Some("admin"), false);
+    master(&mut app, true).await;
+    app.update(Message::Settings(SettingsMessage::DisconnectOnLock(true)));
+    let (shell, _) = shell(&mut app);
+    drop_on(&mut app, shell.0, &file(dir.path()));
+    app.update(Message::LockVault);
+    master(&mut app, false).await;
+    assert_eq!(app.notice(), Some(&Notice::TerminalDropLocked));
 }
 
 #[tokio::test]
@@ -238,7 +299,7 @@ async fn a_pane_that_fails_gives_the_upload_up_and_says_so() {
         attempt: pane.1,
         event: ConnectionEvent::Failed(UiError::ConnectionLost),
     });
-    assert_eq!(app.notice(), Some(&Notice::TerminalDropLost));
+    assert_eq!(app.notice(), Some(&Notice::TerminalDropConnectFailed));
     assert_eq!(transfers(&app, pane.0), 0);
 }
 

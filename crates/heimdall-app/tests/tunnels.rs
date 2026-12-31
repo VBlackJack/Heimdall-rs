@@ -1285,7 +1285,7 @@ fn a_remote_tunnel_is_named_by_its_gateway_s_port_and_ends_interrupted_when_refu
     let target = SocketAddr::from((Ipv4Addr::LOCALHOST, 3000));
     event(&mut app, id, TunnelEvent::Opened(target));
 
-    let mut effects = event(&mut app, id, TunnelEvent::Closed);
+    event(&mut app, id, TunnelEvent::Closed);
     assert_eq!(
         app.notice(),
         Some(&Notice::TunnelClosed {
@@ -1298,7 +1298,7 @@ fn a_remote_tunnel_is_named_by_its_gateway_s_port_and_ends_interrupted_when_refu
     assert_eq!(app.notice(), Some(&Notice::TunnelReconnected(8022)));
 
     // Dropped again, the server still holding the old port: every attempt is refused.
-    effects = event(&mut app, id, TunnelEvent::Closed);
+    let mut effects = event(&mut app, id, TunnelEvent::Closed);
     while let Some(Effect::TunnelRetryAt { attempt, .. }) = effects.first() {
         let attempt = *attempt;
         tunnel(&mut app, TunnelMessage::RetryDue { id, attempt });

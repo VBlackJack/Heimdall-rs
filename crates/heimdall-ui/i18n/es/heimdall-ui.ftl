@@ -1905,6 +1905,9 @@ ui-terminal-drop-body = ¿Subir { $items } ({ $names }) al directorio remoto { $
 ui-terminal-drop-no-profile = No se pueden subir los archivos: no se encontró un perfil SSH para esta sesión.
 ui-terminal-drop-lost = Subida cancelada: la sesión ya no está conectada.
 ui-terminal-drop-locked = Subida cancelada: el espacio de trabajo se ha bloqueado.
+ui-terminal-drop-no-user = No se pueden subir los archivos: el perfil SSH no tiene nombre de usuario.
+ui-terminal-drop-profile-changed = No se pueden subir los archivos: el perfil SSH ha cambiado desde que se abrió la sesión.
+ui-terminal-drop-connect-failed = Subida cancelada: no se pudo conectar con el servidor.
 
 ui-trusted-host-keys-title = Claves de host de confianza
 ui-trusted-host-keys-hint = Revisa las claves de host SSH en las que Heimdall confía para futuras conexiones.
