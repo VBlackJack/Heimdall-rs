@@ -41,6 +41,19 @@ pub enum AuthMethod {
     Password,
 }
 
+/// What a crypto policy found no acceptable algorithm for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyAlgorithm {
+    /// Key exchange.
+    KeyExchange,
+    /// The server's host key.
+    HostKey,
+    /// Cipher.
+    Cipher,
+    /// Message authentication.
+    Mac,
+}
+
 /// Why [`crate::connect`] failed.
 #[derive(Debug, Error)]
 pub enum ConnectError {
@@ -106,6 +119,27 @@ pub enum ConnectError {
         port: u16,
         /// SHA-256 fingerprint of the revoked key.
         fingerprint: String,
+    },
+    /// The crypto policy of this hop accepts nothing the server offers. Not a host key
+    /// mismatch.
+    #[error("{host}:{port}: the crypto policy accepts no {kind:?} the server offers: {offered:?}")]
+    CryptoPolicyRefused {
+        /// Host.
+        host: String,
+        /// Port.
+        port: u16,
+        /// What could not be agreed on.
+        kind: PolicyAlgorithm,
+        /// The server's names for it, cleaned for display.
+        offered: Vec<String>,
+    },
+    /// Crypto policies were given and none for this hop: nothing is dialled for it.
+    #[error("{host}:{port}: no crypto policy was resolved for this connection")]
+    CryptoPolicyMissing {
+        /// Host.
+        host: String,
+        /// Port.
+        port: u16,
     },
     /// The `known_hosts` file could not be used.
     #[error(transparent)]

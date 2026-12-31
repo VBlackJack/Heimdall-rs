@@ -147,6 +147,8 @@ pub struct Spec {
     /// Speaks only what an old appliance does: SHA-1 Diffie-Hellman, a CBC cipher,
     /// HMAC-SHA1.
     pub legacy_only: bool,
+    /// The only key exchanges it offers, when set.
+    pub kex: Option<Vec<russh::kex::Name>>,
     /// X11 channels it opens to the client once the shell starts, one after the other.
     pub x11_opens: Vec<X11Open>,
     /// Opens them once the client closed the shell instead.
@@ -191,6 +193,7 @@ impl Default for Spec {
             forwarding: false,
             unasked: Unasked::Nothing,
             legacy_only: false,
+            kex: None,
             x11_opens: Vec::new(),
             x11_on_close: false,
             trusted_user_ca: None,
@@ -446,6 +449,14 @@ pub async fn start(spec: Spec) -> TestServer {
     let port = listener.local_addr().expect("address").port();
     let observed = Arc::new(Mutex::new(Observed::default()));
     let mut preferred = Preferred::default();
+    if let Some(kex) = &spec.kex {
+        let mut offered = kex.clone();
+        offered.extend([
+            russh::kex::EXTENSION_SUPPORT_AS_SERVER,
+            russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
+        ]);
+        preferred.kex = Cow::Owned(offered);
+    }
     if let Some(algorithms) = &spec.key_algorithms {
         preferred.key = Cow::Owned(algorithms.clone());
     }

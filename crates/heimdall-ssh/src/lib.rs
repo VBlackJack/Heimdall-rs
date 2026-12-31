@@ -76,7 +76,9 @@ pub use connection::{
     SubsystemStream, Tunnel, WeakConnection,
 };
 pub use diagnose::{HopSecrets, Outcome, Step, StepOf, diagnose_route, has_trusted_key};
-pub use error::{AuthMethod, ConnectError, ProxyFailure, is_too_many_auth_message};
+pub use error::{
+    AuthMethod, ConnectError, PolicyAlgorithm, ProxyFailure, is_too_many_auth_message,
+};
 pub use forward::RemoteForward;
 pub use host_certificate::CertificateProblem as HostCertificateProblem;
 pub use host_key_details::{HostKeyDetails, HostKeySource, LAST_SEEN_RESOLUTION};

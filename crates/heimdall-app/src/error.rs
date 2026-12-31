@@ -596,8 +596,11 @@ impl From<ConnectError> for UiError {
             ConnectError::InvalidHost => Self::InvalidHost,
             ConnectError::Network(source) => Self::network(&source),
             ConnectError::Timeout => Self::Timeout,
-            // Handled before conversion, as a question to the user; kept total here.
-            ConnectError::UnknownHostKey { .. } => Self::Protocol {
+            // An unknown key is handled before conversion, as a question to the user, and no
+            // crypto policy is given yet: kept total here.
+            ConnectError::UnknownHostKey { .. }
+            | ConnectError::CryptoPolicyRefused { .. }
+            | ConnectError::CryptoPolicyMissing { .. } => Self::Protocol {
                 detail: error_text(&error),
             },
             ConnectError::HostKeyChanged {

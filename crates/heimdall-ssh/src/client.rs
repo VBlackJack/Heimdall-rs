@@ -28,9 +28,10 @@ use heimdall_net::proxy::{ProxyCredentials, ProxyKind};
 use russh::Channel;
 use russh::client::{self, ChannelOpenHandle, DisconnectReason, Msg};
 use russh::keys::{Algorithm, PublicKey, PublicKeyOrCertificate};
-use russh::{Preferred, cipher, compression, kex, mac};
+use russh::{AlgorithmKind, Preferred, cipher, compression, kex, mac};
 use tokio_util::sync::CancellationToken;
 
+use crate::PolicyAlgorithm;
 use crate::agent;
 use crate::auth::{self, AuthContext};
 use crate::certificate::Explicit;
@@ -52,6 +53,8 @@ use crate::secret::Secret;
 use crate::session::ShellSession;
 use crate::trust_files;
 use crate::x11;
+use heimdall_core::invisible::is_invisible;
+use heimdall_core::ssh_policy::CryptoPolicy;
 
 /// Message the server sent with its disconnect, shared between the russh session task and
 /// the code waiting on authentication.
@@ -515,6 +518,117 @@ pub(crate) fn preferred(recorded: &[PublicKey], compression: bool, legacy: bool)
     preferred
 }
 
+/// Key exchanges of the strict policy, with the markers that are not algorithms: extension
+/// negotiation and strict key exchange.
+const STRICT_KEX: [kex::Name; 9] = [
+    kex::MLKEM768X25519_SHA256,
+    kex::CURVE25519,
+    kex::CURVE25519_PRE_RFC_8731,
+    kex::DH_G18_SHA512,
+    kex::DH_G16_SHA512,
+    kex::EXTENSION_SUPPORT_AS_CLIENT,
+    kex::EXTENSION_SUPPORT_AS_SERVER,
+    kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+    kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
+];
+
+/// Longest server algorithm name kept in an error, and most names kept.
+const OFFERED_NAME_MAX_CHARS: usize = 64;
+const OFFERED_NAMES_MAX: usize = 32;
+
+/// What [`preferred`] offers under `policy`: without one, or under Standard, as the profile's
+/// `legacy_algorithms` says; Legacy adds the older algorithms; Strict ignores the profile's
+/// flag and narrows the key exchanges. Ciphers, MACs and host keys of Strict are Standard's.
+fn preferred_for(
+    recorded: &[PublicKey],
+    compression: bool,
+    legacy_algorithms: bool,
+    policy: Option<CryptoPolicy>,
+) -> Preferred {
+    match policy {
+        None | Some(CryptoPolicy::Standard) => preferred(recorded, compression, legacy_algorithms),
+        Some(CryptoPolicy::Legacy) => preferred(recorded, compression, true),
+        Some(CryptoPolicy::StrictModern) => Preferred {
+            kex: Cow::Borrowed(&STRICT_KEX),
+            ..preferred(recorded, compression, false)
+        },
+    }
+}
+
+/// The policy of the hop to `profile`; `None` when no policies are given.
+fn hop_policy(
+    profile: &SshProfile,
+    options: &ConnectOptions,
+) -> Result<Option<CryptoPolicy>, ConnectError> {
+    let Some(policies) = &options.crypto else {
+        return Ok(None);
+    };
+    match policies.get(&profile.id) {
+        Some(policy) => Ok(Some(*policy)),
+        None => Err(ConnectError::CryptoPolicyMissing {
+            host: validate_host(&profile.host)?,
+            port: profile.port,
+        }),
+    }
+}
+
+/// The server's algorithm names without anything that could disguise them on screen.
+fn cleaned(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .take(OFFERED_NAMES_MAX)
+        .map(|name| {
+            name.chars()
+                .filter(|c| !c.is_control() && !is_invisible(*c))
+                .take(OFFERED_NAME_MAX_CHARS)
+                .collect()
+        })
+        .collect()
+}
+
+/// `error` as a refusal of the strict policy, when it is one. A host key that no longer has
+/// any recorded algorithm stays a mismatch, unless the only one left is the SHA-1 RSA that the
+/// policy refuses.
+fn policy_refusal(
+    error: &HandlerError,
+    policy: Option<CryptoPolicy>,
+    host: &str,
+    port: u16,
+    recorded: &[PublicKey],
+) -> Option<ConnectError> {
+    if policy != Some(CryptoPolicy::StrictModern) {
+        return None;
+    }
+    let HandlerError::Russh(russh::Error::NoCommonAlgo { kind, theirs, .. }) = error else {
+        return None;
+    };
+    let kind = match kind {
+        AlgorithmKind::Kex => PolicyAlgorithm::KeyExchange,
+        AlgorithmKind::Cipher => PolicyAlgorithm::Cipher,
+        AlgorithmKind::Mac => PolicyAlgorithm::Mac,
+        AlgorithmKind::Key => {
+            let recorded_rsa = recorded
+                .iter()
+                .any(|known| matches!(known.algorithm(), Algorithm::Rsa { .. }));
+            let sha1_offered = theirs.iter().any(|name| name == SHA1_RSA);
+            if !(recorded.is_empty() || recorded_rsa && sha1_offered) {
+                return None;
+            }
+            PolicyAlgorithm::HostKey
+        }
+        AlgorithmKind::Compression => return None,
+    };
+    Some(ConnectError::CryptoPolicyRefused {
+        host: host.to_owned(),
+        port,
+        kind,
+        offered: cleaned(theirs),
+    })
+}
+
+/// The name of the SHA-1 RSA host key algorithm.
+const SHA1_RSA: &str = "ssh-rsa";
+
 /// The algorithms to offer for host certificates: none, unless a certification authority is
 /// named for the server; then the modern families, those of the keys recorded for it when it has
 /// any, never `ssh-rsa`. The handler accepts a certificate of these families only.
@@ -766,6 +880,7 @@ async fn walk<P: Prompter>(
     // here and handed to the sign-in.
     let mut certificates = Vec::new();
     for hop in route.iter().chain(std::iter::once(profile)) {
+        hop_policy(hop, options)?;
         if let Some(path) = &hop.key_path
             && !path.is_absolute()
         {
@@ -943,6 +1058,8 @@ struct Dial {
     rules: HostRules,
     pinned: PinnedKey,
     presented: PinnedKey,
+    /// The crypto policy of this hop, if policies are given.
+    policy: Option<CryptoPolicy>,
     /// Set by the handler once a certificate from an authority named for the server was
     /// trusted.
     through_authority: Arc<AtomicBool>,
@@ -956,6 +1073,7 @@ impl Dial {
     fn new(profile: &SshProfile, options: &ConnectOptions) -> Result<Self, ConnectError> {
         let host = validate_host(&profile.host)?;
         let port = profile.port;
+        let policy = hop_policy(profile, options)?;
         let known_hosts = KnownHosts::new(&options.known_hosts);
         let mut recorded = known_hosts.recorded(&host, port)?;
         recorded.extend(options.run_trust.keys(&host, port));
@@ -971,6 +1089,7 @@ impl Dial {
             rules,
             pinned: PinnedKey::default(),
             presented: PinnedKey::default(),
+            policy,
             through_authority: Arc::default(),
             server_message: ServerMessage::default(),
             routes: Routes::default(),
@@ -1007,7 +1126,12 @@ impl Dial {
             server_message: self.server_message.clone(),
             routes: self.routes.clone(),
         };
-        let mut preferred = preferred(recorded, options.compression, profile.legacy_algorithms);
+        let mut preferred = preferred_for(
+            recorded,
+            options.compression,
+            profile.legacy_algorithms,
+            self.policy,
+        );
         preferred.host_key_certificates = Cow::Owned(certificate_algorithms);
         let config = Arc::new(client::Config {
             inactivity_timeout: None,
@@ -1050,7 +1174,8 @@ impl Dial {
             () = cancel.cancelled() => Err(ConnectError::Cancelled),
             result = tokio::time::timeout(options.connect_timeout, connecting) => match result {
                 Err(_) => Err(ConnectError::Timeout),
-                Ok(Err(error)) => Err(map_handler_error(error, host, port, recorded)),
+                Ok(Err(error)) => Err(policy_refusal(&error, self.policy, host, port, recorded)
+                    .unwrap_or_else(|| map_handler_error(error, host, port, recorded))),
                 Ok(Ok(handle)) => Ok(handle),
             },
         }
@@ -1243,6 +1368,7 @@ pub(crate) async fn hop<P: Prompter>(
         options,
         cancel,
         server_message: &dial.server_message,
+        strict: dial.policy == Some(CryptoPolicy::StrictModern),
     })
     .await?;
 
@@ -1296,9 +1422,10 @@ mod tests {
     use russh::compression;
 
     use super::{
-        CertificateProblem, ConnectError, HandlerError, HostKeyRejection, HostPolicy, HostRules,
-        LEGACY_CIPHERS, LEGACY_KEX, LEGACY_MACS, certificate_algorithms, map_handler_error,
-        preferred, preferred_compression, preferred_host_key_algorithms,
+        CertificateProblem, ConnectError, CryptoPolicy, HandlerError, HostKeyRejection, HostPolicy,
+        HostRules, LEGACY_CIPHERS, LEGACY_KEX, LEGACY_MACS, certificate_algorithms, cleaned,
+        map_handler_error, preferred, preferred_compression, preferred_for,
+        preferred_host_key_algorithms,
     };
 
     #[test]
@@ -1340,6 +1467,60 @@ mod tests {
             preferred_host_key_algorithms(&[key(ED25519)]),
             vec![Algorithm::Ed25519]
         );
+    }
+
+    #[test]
+    fn without_a_policy_the_offer_is_what_the_profile_says() {
+        for legacy in [false, true] {
+            let before = format!("{:?}", preferred(&[], false, legacy));
+            for policy in [None, Some(CryptoPolicy::Standard)] {
+                let after = preferred_for(&[], false, legacy, policy);
+                assert_eq!(format!("{after:?}"), before);
+            }
+        }
+        let modern = preferred_for(&[], false, false, None);
+        assert_eq!(modern.kex, russh::Preferred::DEFAULT.kex);
+        assert_eq!(modern.cipher, russh::Preferred::DEFAULT.cipher);
+        assert_eq!(modern.mac, russh::Preferred::DEFAULT.mac);
+    }
+
+    #[test]
+    fn each_policy_offers_its_exact_lists() {
+        let names = |list: &[russh::kex::Name]| -> Vec<String> {
+            list.iter().map(|name| name.as_ref().to_owned()).collect()
+        };
+        let standard = preferred_for(&[], false, false, Some(CryptoPolicy::Standard));
+        for legacy_flag in [false, true] {
+            let strict = preferred_for(&[], false, legacy_flag, Some(CryptoPolicy::StrictModern));
+            assert_eq!(
+                names(&strict.kex),
+                [
+                    "mlkem768x25519-sha256",
+                    "curve25519-sha256",
+                    "curve25519-sha256@libssh.org",
+                    "diffie-hellman-group18-sha512",
+                    "diffie-hellman-group16-sha512",
+                    "ext-info-c",
+                    "ext-info-s",
+                    "kex-strict-c-v00@openssh.com",
+                    "kex-strict-s-v00@openssh.com",
+                ]
+            );
+            assert_eq!(strict.key, standard.key);
+            assert_eq!(strict.cipher, standard.cipher);
+            assert_eq!(strict.mac, standard.mac);
+        }
+        let legacy = preferred_for(&[], false, false, Some(CryptoPolicy::Legacy));
+        assert_eq!(
+            format!("{legacy:?}"),
+            format!("{:?}", preferred(&[], false, true))
+        );
+    }
+
+    #[test]
+    fn server_names_in_a_refusal_are_cleaned() {
+        let names = vec!["a\u{202e}b\n".to_owned(), "x".repeat(200)];
+        assert_eq!(cleaned(&names), ["ab".to_owned(), "x".repeat(64)]);
     }
 
     #[test]
