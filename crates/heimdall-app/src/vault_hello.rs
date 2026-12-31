@@ -551,46 +551,16 @@ fn derive(signature: &[u8], salt: &[u8; SALT_LEN]) -> Result<aead::Key, HelloFai
 
 /// What `tpmtool getdeviceinformation` printed says of a TPM 2.0, as the C#
 /// `WindowsTpmPresenceService` reads it: a success, "2.0" somewhere, and "true" (or the
-/// French "vrai") somewhere, whatever the case.
+/// French "vrai", or the Spanish "verdadero", which the C# does not read) somewhere,
+/// whatever the case. A Windows in another language is a no.
 #[must_use]
 pub fn reports_tpm2(succeeded: bool, output: &str) -> bool {
     let output = output.to_lowercase();
-    succeeded && output.contains("2.0") && (output.contains("true") || output.contains("vrai"))
-}
-
-/// Whether a TPM 2.0 is present. `tpmtool` is the proof that the TPM answers, but it prints
-/// its booleans in the language of Windows: where [`reports_tpm2`] reads none, and none says
-/// no, `device_enabled` (the registry, which is not translated) replaces the word. A wrong
-/// yes is worse than a wrong no.
-#[cfg(any(windows, test))]
-fn tpm2_answers(succeeded: bool, output: &str, device_enabled: impl FnOnce() -> bool) -> bool {
-    if reports_tpm2(succeeded, output) {
-        return true;
-    }
-    let output = output.to_lowercase();
     succeeded
         && output.contains("2.0")
-        && !output.contains("false")
-        && !output.contains("faux")
-        && device_enabled()
-}
-
-/// The ID that ends the hardware or compatible ID of a TPM 2.0 device.
-#[cfg(any(windows, test))]
-const TPM2_DEVICE_ID: &str = "MSFT0101";
-
-/// The bit of a device's `ConfigFlags` that says it is disabled, `CONFIGFLAG_DISABLED`.
-#[cfg(any(windows, test))]
-const CONFIG_FLAG_DISABLED: u32 = 0x1;
-
-/// Whether a device with these hardware and compatible `ids` and these `config_flags` is a
-/// TPM 2.0 that is not disabled.
-#[cfg(any(windows, test))]
-fn enabled_tpm2_device(ids: &[String], config_flags: u32) -> bool {
-    config_flags & CONFIG_FLAG_DISABLED == 0
-        && ids
+        && ["true", "vrai", "verdadero"]
             .iter()
-            .any(|id| id.to_ascii_uppercase().ends_with(TPM2_DEVICE_ID))
+            .any(|yes| output.contains(yes))
 }
 
 /// How often a tool is looked at while it is let finish.
@@ -598,7 +568,8 @@ const TOOL_POLL: Duration = Duration::from_millis(50);
 
 /// Runs `command`, its output read, within `limit` in all: whether it succeeded, and what it
 /// printed; `None` when it could not run, or was stopped past the limit, its output closed
-/// or not.
+/// or not. What is not UTF-8 is replaced, not refused: a tool writes in the code page of
+/// Windows, whose accented letters are not UTF-8.
 #[must_use]
 pub fn run_within(command: &mut std::process::Command, limit: Duration) -> Option<(bool, String)> {
     use std::io::Read as _;
@@ -622,8 +593,10 @@ pub fn run_within(command: &mut std::process::Command, limit: Duration) -> Optio
     };
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut text = String::new();
-        let read = output.read_to_string(&mut text).map(|_| text);
+        let mut bytes = Vec::new();
+        let read = output
+            .read_to_end(&mut bytes)
+            .map(|_| String::from_utf8_lossy(&bytes).into_owned());
         // The receiver gone means the wait is over: nothing to tell.
         sender.send(read).ok();
     });
@@ -668,12 +641,11 @@ mod system {
     use windows::Security::Cryptography::CryptographicBuffer;
     use windows::Storage::Streams::IBuffer;
     use windows::core::{Array, HRESULT, HSTRING};
-    use windows_registry::LOCAL_MACHINE;
     use zeroize::{Zeroize as _, Zeroizing};
 
     use super::{
         AVAILABILITY_TIME_LIMIT, CredentialStatus, HelloFailure, KeyCredentials, PROMPT_TIME_LIMIT,
-        SystemKeyCredentials, enabled_tpm2_device, run_within, status_failure, tpm2_answers,
+        SystemKeyCredentials, reports_tpm2, run_within, status_failure,
     };
 
     /// The TPM tool, in the system folder, as the C# `TpmToolExecutableName`.
@@ -681,16 +653,6 @@ mod system {
 
     /// The one verb the TPM check needs, as the C# `TpmToolDeviceInformationArguments`.
     const TPM_TOOL_ARGUMENT: &str = "getdeviceinformation";
-
-    /// Where the TPM driver lists the devices it runs: `Count`, then one value per device,
-    /// named by its number, holding its instance path.
-    const TPM_DEVICES_KEY: &str = r"SYSTEM\CurrentControlSet\Services\TPM\Enum";
-
-    /// Where each device instance is described.
-    const DEVICES_KEY: &str = r"SYSTEM\CurrentControlSet\Enum";
-
-    /// The most TPM devices looked at, whatever `Count` says: a computer has one.
-    const TPM_DEVICES_LIMIT: u32 = 8;
 
     /// What `DeleteAsync` answers for a credential already gone, as the C# catches it:
     /// `NTE_NO_KEY`.
@@ -793,33 +755,6 @@ mod system {
         result.Credential().map_err(|_| HelloFailure::NotFound)
     }
 
-    /// Whether the TPM driver runs a TPM 2.0 device that is not disabled, read from the
-    /// registry without writing to it.
-    fn tpm2_device_read() -> windows_registry::Result<bool> {
-        let devices = LOCAL_MACHINE.open(TPM_DEVICES_KEY)?;
-        let count = devices.get_u32("Count")?.min(TPM_DEVICES_LIMIT);
-        let mut found = false;
-        for index in 0..count {
-            let instance = devices.get_string(index.to_string())?;
-            let device = LOCAL_MACHINE.open(format!("{DEVICES_KEY}\\{instance}"))?;
-            // A device may have no compatible ID: a list that is not there names nothing.
-            let ids: Vec<String> = ["HardwareID", "CompatibleIDs"]
-                .into_iter()
-                .flat_map(|name| device.get_multi_string(name).unwrap_or_default())
-                .collect();
-            found |= enabled_tpm2_device(&ids, device.get_u32("ConfigFlags")?);
-        }
-        Ok(found)
-    }
-
-    /// [`tpm2_device_read`], a registry that cannot be read saying no.
-    fn tpm2_device_enabled() -> bool {
-        tpm2_device_read().unwrap_or_else(|error| {
-            log::warn!("the TPM device could not be read from the registry: {error}");
-            false
-        })
-    }
-
     /// Whether a TPM 2.0 is present, as the C# `IsTpm2PresentAsync` asks `tpmtool`, which
     /// needs no administrator: run from the system folder Windows names, never one the
     /// environment names, and in it, as the C# `SystemExecutablePath.InSystemDirectory`;
@@ -835,7 +770,7 @@ mod system {
             .current_dir(&system)
             .creation_flags(crate::citrix::CREATE_NO_WINDOW);
         let present = run_within(&mut command, AVAILABILITY_TIME_LIMIT)
-            .is_some_and(|(succeeded, text)| tpm2_answers(succeeded, &text, tpm2_device_enabled));
+            .is_some_and(|(succeeded, text)| reports_tpm2(succeeded, &text));
         log::info!("TPM 2.0 presence check returned {present}.");
         present
     }
@@ -1061,55 +996,5 @@ mod tests {
             envelope.credential_name(),
             format!("Heimdall.VaultHello.{}", hex_upper(&sha256(id.as_bytes())))
         );
-    }
-
-    /// `tpmtool`'s lines on a German Windows, its boolean translated.
-    const GERMAN: &str = "-TPM vorhanden: Wahr\n-TPM-Version: 2.0\n";
-
-    #[test]
-    fn a_translated_yes_is_taken_from_the_registry() {
-        assert!(tpm2_answers(true, GERMAN, || true));
-        assert!(!tpm2_answers(true, GERMAN, || false));
-    }
-
-    #[test]
-    fn a_yes_read_in_the_output_stays_a_yes_without_the_registry() {
-        assert!(tpm2_answers(true, "Present: True\nVersion: 2.0", || false));
-        assert!(tpm2_answers(true, "Present : Vrai\nVersion : 2.0", || {
-            false
-        }));
-    }
-
-    #[test]
-    fn a_no_in_the_output_an_old_version_or_a_failed_tool_stays_a_no() {
-        assert!(!tpm2_answers(true, "Present: False\nVersion: 2.0", || true));
-        assert!(!tpm2_answers(true, "Present : FAUX\nVersion : 2.0", || {
-            true
-        }));
-        assert!(!tpm2_answers(
-            true,
-            "TPM vorhanden: Wahr\nVersion: 1.2",
-            || true
-        ));
-        assert!(!tpm2_answers(false, GERMAN, || true));
-    }
-
-    fn ids(ids: &[&str]) -> Vec<String> {
-        ids.iter().map(|id| (*id).to_owned()).collect()
-    }
-
-    #[test]
-    fn a_tpm2_device_is_one_with_the_msft0101_id_that_is_not_disabled() {
-        assert!(enabled_tpm2_device(&ids(&[r"ACPI\MSFT0101"]), 0));
-        assert!(enabled_tpm2_device(
-            &ids(&[r"ACPI\VEN_IFX&DEV_1234", "*msft0101"]),
-            0
-        ));
-        assert!(!enabled_tpm2_device(
-            &ids(&[r"ACPI\PNP0C31", "*PNP0C31"]),
-            0
-        ));
-        assert!(!enabled_tpm2_device(&ids(&[r"ACPI\MSFT0101"]), 1));
-        assert!(!enabled_tpm2_device(&[], 0));
     }
 }
