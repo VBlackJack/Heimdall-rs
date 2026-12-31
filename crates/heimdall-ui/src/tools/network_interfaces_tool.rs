@@ -472,4 +472,15 @@ mod tests {
         assert!(pane.interfaces.is_empty());
         assert_eq!(pane.last_time, None);
     }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = NetIfPane::default();
+        let failed = NetIfMessage::Finished(Err(ProgramError::TimedOut));
+        let _ = pane.update(tab, failed);
+        assert!(deferred(pane.error.as_ref()));
+    }
 }

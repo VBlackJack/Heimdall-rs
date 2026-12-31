@@ -453,4 +453,20 @@ mod tests {
                 .contains("9.9.9.9")
         );
     }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = DnsPane::default();
+        assert!(pane.start().is_none());
+        assert!(deferred(pane.error.as_ref()), "no host");
+        pane.host = "example.com".to_owned();
+        assert!(pane.start().is_some());
+        pane.apply(DnsMessage::Finished(
+            pane.run,
+            Err(DnsLookupError::TimedOut),
+        ));
+        assert!(deferred(pane.error.as_ref()), "a failed lookup");
+    }
 }

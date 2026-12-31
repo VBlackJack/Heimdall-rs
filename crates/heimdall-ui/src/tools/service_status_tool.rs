@@ -560,4 +560,17 @@ mod tests {
         assert_eq!(texts.len(), errors.len());
         assert!(texts.iter().all(|text| !text.contains("ui-tool-")));
     }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = ServiceStatusPane::default();
+        let failed = ServiceStatusMessage::Finished(Err(ServiceError::TimedOut));
+        let _ = pane.update(tab, failed);
+        assert!(deferred(pane.error.as_ref()), "a failed listing");
+        let _ = pane.update(tab, ServiceStatusMessage::ActionResult(Ok(())));
+        assert!(deferred(pane.status.as_ref()), "an action done");
+    }
 }

@@ -487,4 +487,13 @@ mod tests {
         let mut pane = listing("2001:db8::1");
         assert_eq!(pane.start(), Some(vec!["2001:db8::1".to_owned()]));
     }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = listing("");
+        assert_eq!(pane.start(), None);
+        assert!(deferred(pane.error.as_ref()));
+    }
 }

@@ -796,4 +796,14 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].port, 443);
     }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = PortScanPane::default();
+        pane.host.clear();
+        assert!(pane.start(false).is_none());
+        assert!(deferred(pane.error.as_ref()));
+    }
 }

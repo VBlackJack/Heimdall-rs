@@ -267,3 +267,12 @@ fn every_finding_note_category_and_rating_has_its_sentence() {
             .any(|f| matches!(f.kind, FindingKind::UnknownAlgorithms(1)))
     );
 }
+
+#[test]
+fn what_is_said_is_written_when_shown() {
+    use super::super::localized_text::support::deferred;
+
+    let mut pane = SshServerAuditPane::default();
+    pane.start();
+    assert!(deferred(pane.error.as_ref()), "no host");
+}

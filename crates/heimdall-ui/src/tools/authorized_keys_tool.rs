@@ -1030,4 +1030,17 @@ mod tests {
         );
         assert!(pane.list.is_some() && !pane.keep_status && !pane.busy);
     }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = AuthorizedKeysPane::default();
+        pane.mutated(done(
+            Err(KeysError::UnsafeFile),
+            ".ssh/authorized_keys",
+            FilesSource::Default,
+        ));
+        assert!(deferred(pane.status.as_ref().map(|(said, _)| said)));
+    }
 }

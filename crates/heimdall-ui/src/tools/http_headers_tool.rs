@@ -756,4 +756,13 @@ mod tests {
             Some(fl!("ui-tool-headers-error-invalid-url"))
         );
     }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = HttpHeadersPane::default();
+        assert!(pane.start().is_none());
+        assert!(deferred(pane.error.as_ref()));
+    }
 }

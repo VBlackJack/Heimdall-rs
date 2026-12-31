@@ -683,4 +683,14 @@ mod tests {
         );
         assert_eq!(detail_text(&failed), fl!("ui-tool-ping-detail-unreachable"));
     }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = PingPane::default();
+        pane.host.clear();
+        assert!(pane.start().is_none());
+        assert!(deferred(pane.error.as_ref()));
+    }
 }

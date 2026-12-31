@@ -343,4 +343,15 @@ mod tests {
             )
         );
     }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = WifiNetworksPane::default();
+        let failed = WifiMessage::Finished(Err(ProgramError::TimedOut));
+        let _ = pane.update(tab, failed);
+        assert!(deferred(pane.error.as_ref()));
+    }
 }

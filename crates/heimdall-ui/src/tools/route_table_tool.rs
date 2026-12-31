@@ -366,4 +366,15 @@ mod tests {
         assert!(pane.routes.is_empty());
         assert!(!pane.running);
     }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::{deferred, tool_tab};
+
+        let tab = tool_tab();
+        let mut pane = RouteTablePane::default();
+        let failed = RouteTableMessage::Finished(Err(ProgramError::TimedOut));
+        let _ = pane.update(tab, failed);
+        assert!(deferred(pane.error.as_ref()));
+    }
 }

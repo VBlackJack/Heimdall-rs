@@ -784,4 +784,13 @@ mod tests {
         );
         assert!(!pane.run.running());
     }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = FirewallTesterPane::default();
+        pane.start();
+        assert!(deferred(pane.error.as_ref()), "no host");
+    }
 }
