@@ -1695,60 +1695,19 @@ impl ProfileStore {
     /// it is not asked about.
     #[must_use]
     pub fn lookup_target(&self, id: &ProfileId) -> Option<LookupTarget> {
-        let title = |entry: Option<&String>, name: &String| {
-            entry
-                .map(|entry| entry.trim())
-                .filter(|entry| !entry.is_empty())
-                .map_or_else(|| name.clone(), str::to_owned)
-        };
-        if let Some(p) = self.ssh.iter().find(|p| p.id == *id) {
-            return Some(LookupTarget {
-                title: title(p.vault_entry.as_ref(), &p.name),
-                host: p.host.clone(),
-                port: p.port,
-                user: p.username.clone(),
-                gateway: p.gateway.clone(),
-            });
-        }
-        if let Some(p) = self.rdp.iter().find(|p| p.id == *id) {
-            let user = match (&p.domain, &p.username) {
-                (Some(domain), Some(user)) => Some(format!("{domain}\\{user}")),
-                _ => p.username.clone(),
+        macro_rules! find {
+            ($list:expr) => {
+                if let Some(profile) = $list.iter().find(|profile| profile.id == *id) {
+                    return Some(LookupTarget::from(profile));
+                }
             };
-            return Some(LookupTarget {
-                title: title(p.vault_entry.as_ref(), &p.name),
-                host: p.host.clone(),
-                port: p.port,
-                user,
-                gateway: p.gateway.clone(),
-            });
         }
-        if let Some(p) = self.vnc.iter().find(|p| p.id == *id) {
-            return Some(LookupTarget {
-                title: title(p.vault_entry.as_ref(), &p.name),
-                host: p.host.clone(),
-                port: p.port,
-                user: p.username.clone(),
-                gateway: None,
-            });
-        }
-        if let Some(p) = self.ftp.iter().find(|p| p.id == *id) {
-            return Some(LookupTarget {
-                title: title(p.vault_entry.as_ref(), &p.name),
-                host: p.host.clone(),
-                port: p.port,
-                user: p.username.clone(),
-                gateway: None,
-            });
-        }
-        let p = self.winrm.iter().find(|p| p.id == *id)?;
-        Some(LookupTarget {
-            title: p.name.clone(),
-            host: p.host.clone(),
-            port: p.port,
-            user: p.username.clone(),
-            gateway: p.gateway.clone(),
-        })
+        find!(self.ssh);
+        find!(self.rdp);
+        find!(self.vnc);
+        find!(self.ftp);
+        find!(self.winrm);
+        None
     }
 
     /// Whether the password manager waits to be allowed for profile `id`.

@@ -13781,20 +13781,29 @@ fn lookup_values(target: &LookupTarget, gateway: Option<&str>) -> String {
 
 /// Under the editor's title, for a saved profile the password manager waits to be allowed
 /// for: what it would send, and Allow.
+/// The gateway on the way of `target`, named with its account and address as the tunnel
+/// presets name it; its identifier when it is not saved.
+fn lookup_gateway(target: &LookupTarget, gateways: &[SshGateway]) -> Option<String> {
+    target.gateway.as_ref().map(|gateway| {
+        gateways
+            .iter()
+            .find(|known| known.id == *gateway)
+            .map_or_else(
+                || server_text(gateway.as_str()),
+                |known| crate::tunnels_view::choice(known).label,
+            )
+    })
+}
+
 fn lookup_notice<'a>(
     id: &ProfileId,
     target: &LookupTarget,
     gateways: &[SshGateway],
 ) -> Element<'a, Message> {
-    let gateway = target.gateway.as_ref().map(|gateway| {
-        gateways
-            .iter()
-            .find(|known| known.id == *gateway)
-            .map_or(gateway.as_str(), |known| known.name.as_str())
-    });
+    let gateway = lookup_gateway(target, gateways);
     column![
         text(fl!("ui-lookup-notice")).style(styles::warning_text),
-        text(lookup_values(target, gateway)).size(font_size::CAPTION),
+        text(lookup_values(target, gateway.as_deref())).size(font_size::CAPTION),
         button(text(fl!("ui-lookup-allow")).size(font_size::CAPTION))
             .style(styles::secondary)
             .on_press(Message::App(AppMessage::AllowCredentialLookup {
@@ -16384,15 +16393,10 @@ fn plain_question(dialog: &Dialog) -> (String, String, String) {
             fl!("ui-dialog-delete-macro-body", name = server_text(name)),
             fl!("ui-macros-delete"),
         ),
-        Dialog::ConfirmCredentialLookup {
-            target, gateway, ..
-        } => (
+        // The values it sends are added by `lookup_question_view`.
+        Dialog::ConfirmCredentialLookup { .. } => (
             fl!("ui-lookup-confirm-title"),
-            format!(
-                "{}\n\n{}",
-                fl!("ui-lookup-confirm-body"),
-                lookup_values(target, gateway.as_deref())
-            ),
+            fl!("ui-lookup-confirm-body"),
             fl!("ui-lookup-allow"),
         ),
         Dialog::ConfirmDeleteGateway {
@@ -16445,6 +16449,24 @@ fn delete_gateway_view<'a>(dialog: &Dialog, presets: usize) -> Element<'a, Messa
     if presets > 0 {
         body.push('\n');
         body.push_str(&fl!("ui-dialog-delete-gateway-presets", count = presets));
+    }
+    dialog_parts::question_defaulting(
+        plain_severity(dialog),
+        title,
+        body,
+        action,
+        dialog.declines_on_enter(),
+    )
+}
+
+/// The question allowing the password manager, with what it sends and the gateway on the
+/// way, one of `gateways`.
+fn lookup_question_view<'a>(dialog: &Dialog, gateways: &[SshGateway]) -> Element<'a, Message> {
+    let (title, mut body, action) = plain_question(dialog);
+    if let Dialog::ConfirmCredentialLookup { target, .. } = dialog {
+        let gateway = lookup_gateway(target, gateways);
+        body.push_str("\n\n");
+        body.push_str(&lookup_values(target, gateway.as_deref()));
     }
     dialog_parts::question_defaulting(
         plain_severity(dialog),
@@ -16515,8 +16537,8 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::ConfirmDeleteMacro(_)
         | Dialog::ConfirmDeleteProfile { .. }
         | Dialog::ConfirmCitrixTerminate { .. }
-        | Dialog::ConfirmCredentialLookup { .. }
         | Dialog::ConfirmDelete { .. } => plain_question_view(dialog),
+        Dialog::ConfirmCredentialLookup { .. } => lookup_question_view(dialog, forms.gateways),
         Dialog::ConfirmDeleteGateway { .. } => delete_gateway_view(dialog, forms.gateway_presets),
         Dialog::ConfirmSettingsExportPaths { count } => {
             crate::settings_file::export_question(*count)

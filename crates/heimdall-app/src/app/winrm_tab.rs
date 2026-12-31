@@ -79,6 +79,7 @@ impl App {
         let tab_id = TabId::fresh();
         let attempt = AttemptId::fresh();
         let cancel = CancellationToken::new();
+        self.hold_lookup(&TabProfile::WinRm(profile.clone()));
         let request = self.winrm_request(&profile, cancel.clone());
         let given = stored_password_given(request.as_ref(), attempt);
         let mut tab = Tab::new(
@@ -181,7 +182,7 @@ impl App {
     fn tell_winrm_lookup_waiting(&mut self, profile: &WinRmProfile) {
         if profile.username.is_some()
             && self.provider_on()
-            && self.store.awaits_credential_lookup(&profile.id)
+            && self.lookup_waits(&TabProfile::WinRm(profile.clone()))
             && self.winrm_stored_password(profile).is_none()
         {
             self.tell(Notice::CredentialLookupWaiting);
@@ -193,7 +194,7 @@ impl App {
     /// `ServerListViewModel` asks it for a `WinRM` profile in credential mode.
     fn winrm_provider(&self, profile: &WinRmProfile) -> Option<WinRmProvider> {
         profile.username.as_ref()?;
-        if !self.provider_on() || self.store.awaits_credential_lookup(&profile.id) {
+        if !self.provider_on() || self.lookup_waits(&TabProfile::WinRm(profile.clone())) {
             return None;
         }
         let settings = &self.settings.credential_provider;

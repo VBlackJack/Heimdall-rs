@@ -35,6 +35,7 @@ use super::{App, Effect, Notice, TabProfile};
 use crate::credential_provider::{Provided, ProviderFailure, ask, from_credential_manager};
 use crate::event::{Answer, ConnectionEvent, QuestionKind};
 use crate::ids::{AttemptId, QuestionId, TabId};
+use crate::profile_draft::DraftError;
 use heimdall_core::credential_lookup::LookupTarget;
 
 /// A tab's question the provider is asked to answer.
@@ -117,6 +118,21 @@ fn provider_title(profile: &TabProfile, shared: bool, host: &str) -> String {
         .to_owned()
 }
 
+/// The saved profile a lookup of `profile` is for, and what it would send.
+pub(super) fn lookup_of(profile: &TabProfile) -> Option<(&ProfileId, LookupTarget)> {
+    Some(match profile {
+        TabProfile::Ssh(profile) => (&profile.id, LookupTarget::from(profile)),
+        TabProfile::Rdp(profile) => (&profile.id, LookupTarget::from(profile)),
+        TabProfile::Vnc(profile) => (&profile.id, LookupTarget::from(profile)),
+        TabProfile::Ftp(profile) => (&profile.id, LookupTarget::from(profile)),
+        TabProfile::WinRm(profile) => (&profile.id, LookupTarget::from(profile)),
+        TabProfile::Telnet(_)
+        | TabProfile::Local(_)
+        | TabProfile::Citrix(_)
+        | TabProfile::Tool(_) => return None,
+    })
+}
+
 impl App {
     /// The attempt tab `id` is in, for a question to the provider to be dropped when the
     /// attempt is given up while the tab stays open.
@@ -150,28 +166,63 @@ impl App {
         let Some(target) = self.waiting_lookup(id) else {
             return;
         };
-        let gateway = target.gateway.as_ref().map(|gateway| {
-            self.store
-                .gateway_named(gateway)
-                .map_or_else(|| gateway.as_str().to_owned(), |found| found.name.clone())
-        });
         self.dialog = Some(Dialog::ConfirmCredentialLookup {
             id: id.clone(),
             target,
-            gateway,
         });
     }
 
-    /// The password manager allowed for profile `id`, as the user saw it in `shown`; when
-    /// the profile changed since, asked again with what it now says.
-    pub(super) fn allow_credential_lookup(&mut self, id: &ProfileId, shown: &LookupTarget) {
-        match self
-            .store
-            .apply(|store| store.allow_credential_lookup(id, shown))
+    /// Remembers, as a tab opens on a session still waiting, what it would send: that stays
+    /// held back though the saved profile is deleted or changed before it is asked.
+    pub(super) fn hold_lookup(&mut self, profile: &TabProfile) {
+        if let Some((id, target)) = lookup_of(profile)
+            && self.store.awaits_credential_lookup(id)
         {
-            Ok(true) => {}
+            self.hold_values(id.clone(), target);
+        }
+    }
+
+    /// Holds back the lookup of `target` for profile `id` until it is allowed.
+    pub(super) fn hold_values(&mut self, id: ProfileId, target: LookupTarget) {
+        let held = (id, target);
+        if !self.held_lookups.contains(&held) {
+            self.held_lookups.push(held);
+        }
+    }
+
+    /// Whether a lookup of `profile`, as a tab holds it, waits to be allowed.
+    pub(super) fn lookup_waits(&self, profile: &TabProfile) -> bool {
+        lookup_of(profile).is_some_and(|(id, target)| {
+            self.store.awaits_credential_lookup(id)
+                || self
+                    .held_lookups
+                    .iter()
+                    .any(|(held, values)| held == id && *values == target)
+        })
+    }
+
+    /// The password manager allowed for profile `id`, as the user saw it in `shown`; when
+    /// the profile changed since, asked again with what it now says. The editor, when open,
+    /// is kept with what is typed in it, and says a choice that could not be saved.
+    pub(super) fn allow_credential_lookup(&mut self, id: &ProfileId, shown: &LookupTarget) {
+        let allowed = self
+            .store
+            .apply(|store| store.allow_credential_lookup(id, shown));
+        match allowed {
+            Ok(true) => self
+                .held_lookups
+                .retain(|(held, values)| held != id || values != shown),
+            // The editor's notice already shows what the profile says now.
+            Ok(false) if matches!(self.dialog, Some(Dialog::EditProfile { .. })) => {}
             Ok(false) => self.ask_credential_lookup(id),
-            Err(error) => self.dialog = Some(Dialog::save_failed(&error)),
+            Err(error) => {
+                if let Some(Dialog::EditProfile { error: said, .. }) = &mut self.dialog {
+                    log::warn!("the password manager choice could not be saved: {error}");
+                    *said = Some(DraftError::LookupNotSaved);
+                } else {
+                    self.dialog = Some(Dialog::save_failed(&error));
+                }
+            }
         }
     }
 
@@ -180,9 +231,7 @@ impl App {
     pub(super) fn lookup_held_back(&self, tab_id: TabId, kind: &QuestionKind) -> bool {
         self.provider_on()
             && self.tab(tab_id).is_some_and(|tab| {
-                usable_endpoint(tab, kind).is_some()
-                    && shared_profile_id(&tab.profile)
-                        .is_some_and(|id| self.store.awaits_credential_lookup(id))
+                usable_endpoint(tab, kind).is_some() && self.lookup_waits(&tab.profile)
             })
     }
 
@@ -234,12 +283,11 @@ impl App {
             return None;
         }
         let tab = self.tab(tab_id)?;
+        let (profile, endpoint) = usable_endpoint(tab, kind)?;
         // An imported session not yet allowed: the user is asked for the password.
-        if shared_profile_id(&tab.profile).is_some_and(|id| self.store.awaits_credential_lookup(id))
-        {
+        if self.lookup_waits(&tab.profile) {
             return None;
         }
-        let (profile, endpoint) = usable_endpoint(tab, kind)?;
         let first_try = match kind {
             QuestionKind::Password(asked) => asked.attempt <= 1,
             _ => true,

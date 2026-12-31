@@ -27,6 +27,7 @@ use heimdall_core::profile::{
     RdpProfile, SshProfile, TelnetProfile, VncProfile,
 };
 
+use super::provider_connect::lookup_of;
 use super::reconnect::Reopen;
 use super::tree::{ProfileKind, ProfileSummary};
 use super::{App, Effect, Message, TabProfile};
@@ -132,6 +133,12 @@ impl App {
             && let Some(key) = self.store.agent_key(id).map(str::to_owned)
         {
             self.kept_agent_keys.insert(session.id.clone(), key);
+        }
+        // Derived from a session still waiting: it waits too.
+        if self.store.awaits_credential_lookup(id)
+            && let Some((derived, target)) = lookup_of(&transient)
+        {
+            self.hold_values(derived.clone(), target);
         }
         let effects = self.open_transient(transient.clone(), purpose);
         self.reopened_by(Reopen::Transient(Box::new(transient), purpose, None));

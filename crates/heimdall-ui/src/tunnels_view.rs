@@ -72,9 +72,9 @@ const CLOSE_WIDTH: f32 = 28.0;
 
 /// A gateway in the dialog's list: "Name  user@host:port", as the C# combo shows one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct GatewayChoice {
+pub(crate) struct GatewayChoice {
     id: ProfileId,
-    label: String,
+    pub(crate) label: String,
 }
 
 impl std::fmt::Display for GatewayChoice {
@@ -83,7 +83,7 @@ impl std::fmt::Display for GatewayChoice {
     }
 }
 
-fn choice(gateway: &SshGateway) -> GatewayChoice {
+pub(crate) fn choice(gateway: &SshGateway) -> GatewayChoice {
     let address = display_address(&server_text(&gateway.host), gateway.port);
     let account = gateway.username.as_deref().map_or(address.clone(), |user| {
         format!("{}@{address}", server_text(user))

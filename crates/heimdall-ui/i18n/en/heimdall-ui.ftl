@@ -7480,3 +7480,4 @@ ui-lookup-allow = Allow
 ui-lookup-confirm-title = Allow the credential lookup?
 ui-lookup-confirm-body = The password manager will be asked with these values, and the password it gives is sent to this host.
 ui-status-lookup-waiting = The password manager was not asked: this session was imported. Right-click it, then Confirm credential lookup.
+ui-profile-error-lookup-not-saved = The password manager choice could not be saved. Your changes are still here.

@@ -3419,8 +3419,6 @@ pub enum Dialog {
         id: ProfileId,
         /// What the lookup sends.
         target: LookupTarget,
-        /// The name of the gateway on the way.
-        gateway: Option<String>,
     },
     /// Delete an SSH gateway, its references cleared, as the C# asks with what it clears.
     ConfirmDeleteGateway {
@@ -3979,6 +3977,9 @@ pub struct App {
     /// opened under: what its tabs connect again with once its profile is saved no more,
     /// and what a session "Connect as..." opens is given.
     kept_agent_keys: std::collections::HashMap<ProfileId, String>,
+    /// What tabs opened on sessions still waiting would send to the password manager: held
+    /// back until those very values are allowed, whatever became of the saved profile.
+    held_lookups: Vec<(ProfileId, LookupTarget)>,
     /// The survey of the agents now awaited: an answer carrying another number is dropped.
     agent_survey_generation: u64,
     /// What the certificate chip of the profile form and the gateway dialog knows.
@@ -4269,6 +4270,7 @@ impl App {
             agent_chip: AgentChip::Unknown,
             agent_keys: Vec::new(),
             kept_agent_keys: std::collections::HashMap::new(),
+            held_lookups: Vec::new(),
             agent_survey_generation: 0,
             certificate_chip: Box::default(),
             files_clipboard: None,
@@ -5142,6 +5144,7 @@ impl App {
         let attempt = AttemptId::fresh();
         let cancel = CancellationToken::new();
         self.keep_agent_key(&profile.id);
+        self.hold_lookup(&TabProfile::Ssh(profile.clone()));
         let request = self.connect_request(&profile, grid, cancel.clone(), purpose);
         let mut tab = Tab::new(
             self.terminal_config(),

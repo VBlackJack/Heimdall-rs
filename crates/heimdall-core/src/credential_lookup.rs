@@ -19,7 +19,7 @@
 
 use std::fmt;
 
-use crate::profile::ProfileId;
+use crate::profile::{FtpProfile, ProfileId, RdpProfile, SshProfile, VncProfile, WinRmProfile};
 
 /// The values of a session's lookup, as the user allows them.
 #[derive(Clone, PartialEq, Eq)]
@@ -42,6 +42,79 @@ impl fmt::Debug for LookupTarget {
         f.debug_struct("LookupTarget")
             .field("port", &self.port)
             .finish_non_exhaustive()
+    }
+}
+
+/// The entry asked for: the profile's own when it names one, else its name.
+fn title(entry: Option<&String>, name: &str) -> String {
+    entry
+        .map(|entry| entry.trim())
+        .filter(|entry| !entry.is_empty())
+        .unwrap_or(name)
+        .to_owned()
+}
+
+impl From<&SshProfile> for LookupTarget {
+    fn from(p: &SshProfile) -> Self {
+        Self {
+            title: title(p.vault_entry.as_ref(), &p.name),
+            host: p.host.clone(),
+            port: p.port,
+            user: p.username.clone(),
+            gateway: p.gateway.clone(),
+        }
+    }
+}
+
+impl From<&RdpProfile> for LookupTarget {
+    fn from(p: &RdpProfile) -> Self {
+        let user = match (&p.domain, &p.username) {
+            (Some(domain), Some(user)) => Some(format!("{domain}\\{user}")),
+            _ => p.username.clone(),
+        };
+        Self {
+            title: title(p.vault_entry.as_ref(), &p.name),
+            host: p.host.clone(),
+            port: p.port,
+            user,
+            gateway: p.gateway.clone(),
+        }
+    }
+}
+
+impl From<&VncProfile> for LookupTarget {
+    fn from(p: &VncProfile) -> Self {
+        Self {
+            title: title(p.vault_entry.as_ref(), &p.name),
+            host: p.host.clone(),
+            port: p.port,
+            user: p.username.clone(),
+            gateway: None,
+        }
+    }
+}
+
+impl From<&FtpProfile> for LookupTarget {
+    fn from(p: &FtpProfile) -> Self {
+        Self {
+            title: title(p.vault_entry.as_ref(), &p.name),
+            host: p.host.clone(),
+            port: p.port,
+            user: p.username.clone(),
+            gateway: None,
+        }
+    }
+}
+
+impl From<&WinRmProfile> for LookupTarget {
+    fn from(p: &WinRmProfile) -> Self {
+        Self {
+            title: p.name.clone(),
+            host: p.host.clone(),
+            port: p.port,
+            user: p.username.clone(),
+            gateway: p.gateway.clone(),
+        }
     }
 }
 

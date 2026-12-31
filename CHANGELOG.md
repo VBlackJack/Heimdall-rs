@@ -20,7 +20,8 @@ meant for users is published separately.
 - **Agreement before a password manager lookup** of an imported session: until you allow it,
   the external credential provider is not asked, and the password is typed as usual. The
   editor and the session's menu (**Confirm credential lookup...**) show the entry, host, port,
-  account and gateway. Applies to sessions imported from now on, and asks again when a
+  account and gateway. A tab already open, and a session opened from a waiting one with
+  **Connect as...**, wait too. Applies to sessions imported from now on, and asks again when a
   re-import changes one of these values. Existing sessions are unchanged, and the automatic
   migration from RDPManager does not wait. An older version of Heimdall-rs, a copy made
   before, or a hand edit of `profiles.toml` leaves no session waiting.
