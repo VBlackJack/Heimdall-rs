@@ -211,6 +211,12 @@ fn files_notice(notice: &Notice) -> String {
             reason = crate::texts::error(error)
         ),
         Notice::SftpBrowserDisabled => fl!("ui-status-sftp-browser-disabled"),
+        Notice::TerminalDropNoProfile => fl!("ui-terminal-drop-no-profile"),
+        Notice::TerminalDropNoUser => fl!("ui-terminal-drop-no-user"),
+        Notice::TerminalDropProfileChanged => fl!("ui-terminal-drop-profile-changed"),
+        Notice::TerminalDropConnectFailed => fl!("ui-terminal-drop-connect-failed"),
+        Notice::TerminalDropLost => fl!("ui-terminal-drop-lost"),
+        Notice::TerminalDropLocked => fl!("ui-terminal-drop-locked"),
         Notice::UndoConflict => fl!("ui-status-undo-conflict"),
         Notice::NothingToUndo => fl!("ui-status-nothing-to-undo"),
         Notice::WakeOnLan(Ok(())) => fl!("ui-status-wake-on-lan-sent"),
@@ -488,6 +494,12 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::ListingInProgress
             | Notice::SftpAutoOpenFailed(_)
             | Notice::SftpBrowserDisabled
+            | Notice::TerminalDropNoProfile
+            | Notice::TerminalDropNoUser
+            | Notice::TerminalDropProfileChanged
+            | Notice::TerminalDropConnectFailed
+            | Notice::TerminalDropLost
+            | Notice::TerminalDropLocked
             | Notice::UndoConflict
             | Notice::NothingToUndo
             | Notice::WakeOnLan(_)
@@ -582,6 +594,8 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
                 reason = crate::address_test_view::reason(failure)
             ),
             notice @ (Notice::TunnelOpened { .. }
+            | Notice::TunnelProxyOpened(_)
+            | Notice::TunnelRemoteOpened { .. }
             | Notice::TunnelFailed(_)
             | Notice::TunnelClosed { .. }
             | Notice::AllTunnelsClosed

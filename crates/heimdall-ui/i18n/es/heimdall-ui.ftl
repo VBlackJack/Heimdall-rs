@@ -1899,6 +1899,16 @@ ui-files-drop-items = { $count ->
 ui-files-drop-overlay-target = Subir { $items } a { $folder }
 ui-files-drop-overlay-queued = Añadir { $items } a la cola hacia { $folder }
 
+## Files dropped on a SSH terminal, uploaded by SFTP.
+ui-terminal-drop-title = Subir archivos por SFTP
+ui-terminal-drop-body = ¿Subir { $items } ({ $names }) al directorio remoto { $folder }?
+ui-terminal-drop-no-profile = No se pueden subir los archivos: no se encontró un perfil SSH para esta sesión.
+ui-terminal-drop-lost = Subida cancelada: la sesión ya no está conectada.
+ui-terminal-drop-locked = Subida cancelada: el espacio de trabajo se ha bloqueado.
+ui-terminal-drop-no-user = No se pueden subir los archivos: el perfil SSH no tiene nombre de usuario.
+ui-terminal-drop-profile-changed = No se pueden subir los archivos: el perfil SSH ha cambiado desde que se abrió la sesión.
+ui-terminal-drop-connect-failed = Subida cancelada: no se pudo conectar con el servidor.
+
 ui-trusted-host-keys-title = Claves de host de confianza
 ui-trusted-host-keys-hint = Revisa las claves de host SSH en las que Heimdall confía para futuras conexiones.
 ui-settings-sync-known-hosts = Importar el archivo known_hosts de OpenSSH al iniciar
@@ -2008,7 +2018,10 @@ ui-tunnel-problem-remote-host-invalid = El host remoto debe ser un nombre de hos
 ui-tunnel-problem-remote-port = El puerto remoto debe estar entre { $min } y { $max }.
 ui-tunnel-problem-local-port = El puerto local debe estar entre { $min } y { $max }.
 ui-tunnel-problem-local-port-in-use = El puerto local { $port } ya lo está usando un túnel activo.
+ui-tunnel-problem-remote-port-in-use = El puerto remoto { $port } ya lo está usando un túnel activo.
 ui-tunnel-opened = Túnel abierto en el puerto local { $port } → { $host }:{ $remote }.
+ui-tunnel-proxy-opened = Proxy SOCKS5 abierto en 127.0.0.1:{ $port }
+ui-tunnel-remote-opened = Túnel inverso abierto: remoto:{ $remote } → 127.0.0.1:{ $local }
 ui-tunnel-failed = Falló la creación del túnel: { $reason }
 ui-tunnel-closed = Túnel en el puerto { $port } cerrado.
 ui-tunnels-all-closed = Todos los túneles cerrados.

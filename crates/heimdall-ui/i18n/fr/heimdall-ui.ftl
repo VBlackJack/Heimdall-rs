@@ -1905,6 +1905,16 @@ ui-files-drop-items = { $count ->
 ui-files-drop-overlay-target = Envoyer { $items } vers { $folder }
 ui-files-drop-overlay-queued = Ajouter { $items } à la file d'attente vers { $folder }
 
+## Files dropped on a SSH terminal, uploaded by SFTP.
+ui-terminal-drop-title = Envoyer des fichiers via SFTP
+ui-terminal-drop-body = Envoyer { $items } ({ $names }) dans le répertoire distant { $folder } ?
+ui-terminal-drop-no-profile = Impossible d'envoyer les fichiers déposés : profil SSH introuvable.
+ui-terminal-drop-lost = Envoi annulé : la session n'est plus connectée.
+ui-terminal-drop-locked = Envoi annulé : l'espace de travail a été verrouillé.
+ui-terminal-drop-no-user = Impossible d'envoyer les fichiers déposés : le profil SSH n'a pas de nom d'utilisateur.
+ui-terminal-drop-profile-changed = Impossible d'envoyer les fichiers déposés : le profil SSH a changé depuis l'ouverture de cette session.
+ui-terminal-drop-connect-failed = Envoi annulé : connexion au serveur impossible.
+
 ui-trusted-host-keys-title = Clés d'hôtes approuvées
 ui-trusted-host-keys-hint = Contrôler les clés d'hôtes SSH que Heimdall approuve pour les prochaines connexions.
 ui-settings-sync-known-hosts = Importer le fichier known_hosts d'OpenSSH au démarrage
@@ -2014,7 +2024,10 @@ ui-tunnel-problem-remote-host-invalid = L'hôte distant doit être un nom d'hôt
 ui-tunnel-problem-remote-port = Le port distant doit être compris entre { $min } et { $max }.
 ui-tunnel-problem-local-port = Le port local doit être compris entre { $min } et { $max }.
 ui-tunnel-problem-local-port-in-use = Le port local { $port } est déjà utilisé par un tunnel actif.
+ui-tunnel-problem-remote-port-in-use = Le port distant { $port } est déjà utilisé par un tunnel actif.
 ui-tunnel-opened = Tunnel ouvert sur le port local { $port } → { $host }:{ $remote }.
+ui-tunnel-proxy-opened = Proxy SOCKS5 ouvert sur 127.0.0.1:{ $port }
+ui-tunnel-remote-opened = Tunnel inverse ouvert : distant:{ $remote } → 127.0.0.1:{ $local }
 ui-tunnel-failed = Échec de la création du tunnel : { $reason }
 ui-tunnel-closed = Tunnel sur le port { $port } fermé.
 ui-tunnels-all-closed = Tous les tunnels fermés.

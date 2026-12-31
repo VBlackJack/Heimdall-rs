@@ -36,6 +36,19 @@ meant for users is published separately.
   default as before. It applies at once, is carried over from the C#
   `SshHealthMonitorIntervalSeconds`, and is written to the settings file only when it differs
   from the default.
+- **New tunnel** dialog: besides a local forward (`-L`), a SOCKS5 proxy (`-D`) and a remote
+  forward (`-R`), as in the C#. The proxy listens on this computer's loopback address and
+  asks no sign-in, so any local program can use it; a `-R` asks the gateway to listen on its
+  own loopback address, which `GatewayPorts yes` on the server widens to every interface. A
+  dropped `-R` whose old port the server still holds is refused at each automatic attempt,
+  then stays interrupted until opened again by hand.
+- Files and folders dropped on a connected SSH terminal are uploaded by SFTP after a
+  confirmation naming the account, the server and the folder, as in the C#: the folder the
+  shell reports (OSC 7), else the one of the SFTP pane beside it, else the account's own. The
+  SFTP pane or a Files tab already open on that server takes them, or a Files tab opened for them,
+  which stays. A profile edited since the shell opened is refused, though not an edit of its
+  gateway alone. Nothing is typed into the shell, and a lock before the upload
+  starts cancels it. Not on a tab detached to a window of its own.
 - The server health panel shows the uptime and the load averages of a Linux server.
 - Port scanner: an open port 80, 443, 8080, 8443, 8006, 5000, 3000 or 9090 has an **Open in
   Browser** button, over HTTPS for 443 and 8443. A scan through a gateway has none.
@@ -52,6 +65,14 @@ meant for users is published separately.
 
 ### Fixed
 
+- A file picker left open while the workspace locks no longer acts on its answer: nothing is
+  uploaded, downloaded or saved from a remote desktop behind the lock, and neither are files
+  read from the clipboard.
+
+- Files dropped on the window while the workspace is locked, or while the application PIN is
+  asked, are no longer taken: they reached the Files tab or the hash tool hidden behind the
+  lock. Nor do files dropped on the Tunnels, Scheduled, Tools or About page reach the tab behind
+  it, as was already the case on the Settings page.
 - Command Library: a parameter can refuse a value that starts with a dash or holds two dots in
   a row (`refuseOptionOrTraversal`), as in the C#. The four SSH key parameters of the shipped
   catalogue, resynchronised with v2026.122302, now ask for it: for them `..` is newly refused,

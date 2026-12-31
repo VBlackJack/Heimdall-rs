@@ -160,6 +160,7 @@ mod tab_folders;
 pub mod tab_group_labels;
 mod tab_menu;
 mod telnet_tab;
+mod terminal_drop;
 mod terminal_find;
 mod tool_entry;
 mod tool_pack_gate;
@@ -260,6 +261,7 @@ pub use tab_menu::{
     TabFolderLabel, TabGroup, TabGroupAttention, TabGroupHeader, TabGroupKey, TabMenuMessage,
     folder_label,
 };
+pub use terminal_drop::TerminalDrop;
 pub use terminal_find::FindProblem;
 pub use tool_entry::{ToolEntryEdit, ToolEntryForm};
 pub use tools::ToolsMessage;
@@ -3495,6 +3497,8 @@ pub enum Dialog {
     /// Run a script from the local file browser by its interpreter, the command shown
     /// whole: asked each time, nothing recorded.
     ConfirmRunScript(Box<ScriptConfirmation>),
+    /// Upload the files dropped on an SSH shell by SFTP, as the C# terminal asks.
+    ConfirmTerminalDrop(Box<TerminalDrop>),
     /// Write a command of the command library into a terminal, shown whole with the terminal
     /// that receives it: asked each time, nothing written before it is agreed to.
     ConfirmSendCommand(Box<SendConfirmation>),
@@ -3830,6 +3834,8 @@ impl Dialog {
                 Self::ConfirmLocalCommand(_)
                     | Self::ConfirmCitrixIca(_)
                     | Self::ConfirmRunScript(_)
+                    // Files are sent by a click, never by an Enter meant for the shell.
+                    | Self::ConfirmTerminalDrop(_)
                     | Self::ConfirmSendCommand(_)
                     | Self::ConfirmBroadcastCommand(_)
                     | Self::ConfirmPostConnect(_)
@@ -3975,6 +3981,8 @@ pub struct App {
     /// The SFTP panes opened beside an SSH shell by themselves, until they connect: one
     /// that fails before is closed and said, as the C# auto-open.
     docking_sftp: Vec<TabId>,
+    /// Files dropped on a shell and confirmed, waiting for their Files tab to connect.
+    terminal_uploads: Vec<terminal_drop::PendingUpload>,
     /// Whether the tunnels panel is shown under the sessions while no session is: as the
     /// settings say at start, then as it is toggled.
     tunnels_panel: bool,
@@ -4251,6 +4259,7 @@ impl App {
             replacing: false,
             session_load: session_load::SessionLoad::default(),
             docking_sftp: Vec::new(),
+            terminal_uploads: Vec::new(),
             pending_restore,
             drafts: recovered_edits::Drafts::new(heimdall_core::paths::recovered_edits_dir()),
             utf8_unconfirmed: std::collections::HashSet::new(),
@@ -4422,6 +4431,7 @@ impl App {
         // question changed.
         effects.extend(self.watch_certificate());
         effects.extend(self.prune_floating());
+        self.prune_terminal_uploads();
         // The copies of editors closed, saved or discarded go; those of copies waiting for
         // their tab to connect start.
         self.sweep_drafts();
@@ -5367,7 +5377,9 @@ impl App {
                     files.client = Some(client);
                     files.shell = shell;
                 }
-                self.files_ready(tab_id)
+                let mut effects = self.files_ready(tab_id);
+                effects.extend(self.take_terminal_uploads(tab_id));
+                effects
             }
             ConnectionEvent::Output(bytes) => {
                 if let Some(playing) = &tab.macro_playing {
@@ -6178,6 +6190,9 @@ impl App {
             Some(Dialog::ConfirmLocalCommand(confirmation)) => self.confirm_local(*confirmation),
             Some(Dialog::ConfirmCitrixIca(confirmation)) => self.confirm_citrix_ica(*confirmation),
             Some(Dialog::ConfirmRunScript(confirmation)) => self.confirm_script(*confirmation),
+            Some(Dialog::ConfirmTerminalDrop(upload)) => {
+                self.update(terminal_drop::confirmed(upload))
+            }
             Some(Dialog::ConfirmSendCommand(confirmation)) => self.confirm_send(&confirmation),
             Some(Dialog::ConfirmBroadcastCommand(confirmation)) => {
                 self.confirm_command_broadcast(&confirmation)

@@ -134,6 +134,15 @@ pub enum Notice {
     },
     /// A tunnel could not be opened, for this reason.
     TunnelFailed(UiError),
+    /// A `-D` tunnel opened: a SOCKS5 proxy on this local port.
+    TunnelProxyOpened(u16),
+    /// A `-R` tunnel opened.
+    TunnelRemoteOpened {
+        /// The port the gateway listens on.
+        remote: u16,
+        /// The port of this computer its connections come to.
+        local: u16,
+    },
     /// The tunnel on this local port closed; by itself when there is an error.
     TunnelClosed {
         /// Local port.
@@ -362,6 +371,18 @@ pub enum Notice {
     /// An SFTP Files tab was not opened: the SFTP browser is off in the settings, as the C#
     /// `ErrorSftpBrowserDisabled`.
     SftpBrowserDisabled,
+    /// Files dropped on a shell whose profile is not saved.
+    TerminalDropNoProfile,
+    /// Files dropped on a shell whose saved profile has no user name.
+    TerminalDropNoUser,
+    /// Files dropped on a shell whose saved profile names another server or account now.
+    TerminalDropProfileChanged,
+    /// Files dropped on a shell, not sent: the Files tab for them could not connect.
+    TerminalDropConnectFailed,
+    /// Files dropped on a shell, not sent: the session they were for is not connected.
+    TerminalDropLost,
+    /// Files dropped on a shell, not sent: the workspace was locked.
+    TerminalDropLocked,
     /// Sessions were put before or after another, in this folder, none for no folder, as
     /// the C# "Moved ... within ..."; the session's name when it is one.
     Reordered {

@@ -2069,6 +2069,16 @@ ui-files-drop-items = { $count ->
 ui-files-drop-overlay-target = Upload { $items } to { $folder }
 ui-files-drop-overlay-queued = Add { $items } to the queue for { $folder }
 
+## Files dropped on a SSH terminal, uploaded by SFTP.
+ui-terminal-drop-title = Upload files via SFTP
+ui-terminal-drop-body = Upload { $items } ({ $names }) to remote directory { $folder }?
+ui-terminal-drop-no-profile = Cannot upload dropped files: no SSH profile found for this session.
+ui-terminal-drop-lost = Upload cancelled: the session is no longer connected.
+ui-terminal-drop-locked = Upload cancelled: the workspace was locked.
+ui-terminal-drop-no-user = Cannot upload dropped files: the SSH profile has no user name.
+ui-terminal-drop-profile-changed = Cannot upload dropped files: the SSH profile changed since this session was opened.
+ui-terminal-drop-connect-failed = Upload cancelled: could not connect to the server.
+
 ## The keys trusted for servers, on the Settings page, as the C# Host keys and Certificates pages.
 ui-trusted-host-keys-title = Trusted host keys
 ui-trusted-host-keys-hint = Review the SSH host keys Heimdall trusts for future connections.
@@ -2179,7 +2189,10 @@ ui-tunnel-problem-remote-host-invalid = Remote host must be a host name or an IP
 ui-tunnel-problem-remote-port = Remote port must be between { $min } and { $max }.
 ui-tunnel-problem-local-port = Local port must be between { $min } and { $max }.
 ui-tunnel-problem-local-port-in-use = Local port { $port } is already in use by an active tunnel.
+ui-tunnel-problem-remote-port-in-use = Remote port { $port } is already in use by an active tunnel.
 ui-tunnel-opened = Tunnel opened on local port { $port } → { $host }:{ $remote }.
+ui-tunnel-proxy-opened = SOCKS5 proxy opened on 127.0.0.1:{ $port }
+ui-tunnel-remote-opened = Reverse tunnel opened: remote:{ $remote } → 127.0.0.1:{ $local }
 ui-tunnel-failed = Tunnel creation failed: { $reason }
 ui-tunnel-closed = Tunnel on port { $port } closed.
 ui-tunnels-all-closed = All tunnels closed.

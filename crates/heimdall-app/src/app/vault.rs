@@ -1506,6 +1506,9 @@ impl App {
             self.close_all_for_lock();
             self.keep_closed_drafts();
         }
+        // Files dropped on a shell are never sent once locked. After the sessions closed, so
+        // that what is said of it is still shown after the unlock.
+        self.cancel_terminal_drops();
         // Whoever unlocks it finds nothing of what was closed before, as nothing of the
         // sessions shown is drawn behind the lock screen.
         self.recently_closed.clear();

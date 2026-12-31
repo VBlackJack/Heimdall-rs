@@ -93,6 +93,8 @@ use iced::{
 use zeroize::Zeroizing;
 
 mod drag_out;
+#[cfg(test)]
+mod drop_gate_tests;
 mod files_input;
 mod floating_files;
 mod floating_find;
@@ -3590,6 +3592,12 @@ impl Shell {
             Message::DropGathered(crate::drop_batch::DropPlace::Floating(window)) => {
                 return self.floating_drop_gathered(window);
             }
+            // Behind a gate the drop goes nowhere. Its batch is still taken: one left open
+            // would keep every later drop from being gathered.
+            Message::DropGathered(place) if self.gated() => {
+                let _ = self.drops.take(place);
+                Vec::new()
+            }
             Message::DropGathered(place) if self.hash_drop_target().is_some() => {
                 return self.hash_drop_gathered(place);
             }
@@ -4275,6 +4283,12 @@ impl Shell {
     /// tunnels, the scheduled connections or About. The tab's keys are not its then.
     fn page_over_tab(&self) -> bool {
         self.settings_shown() || matches!(self.page, Page::Tunnels | Page::Scheduled | Page::About)
+    }
+
+    /// Whether the tab is not drawn: a page over it, or the Tools page, whose cards have
+    /// the keys but which hides the tab all the same. A drop then reaches no tab.
+    fn tab_covered(&self) -> bool {
+        self.page_over_tab() || self.page == Page::Tools
     }
 
     /// Whether a dialog, a menu, Quick Connect or the tour is drawn over the window now.
@@ -7897,7 +7911,24 @@ impl Shell {
     fn drop_target(&self) -> Option<TabId> {
         self.app
             .active_tab()
-            .filter(|tab| !self.settings_shown() && takes_drops(tab))
+            .filter(|tab| !self.tab_covered() && takes_drops(tab))
+            .map(|tab| tab.id)
+    }
+
+    /// The connected SSH shell shown that `paths` dropped on the window are uploaded to;
+    /// none when one of them is a `.rdp` file, which is imported instead.
+    fn terminal_drop_target(&self, paths: &[std::path::PathBuf]) -> Option<TabId> {
+        let rdp = paths
+            .iter()
+            .any(|path| crate::file_import_view::is_rdp(path));
+        self.app
+            .active_tab()
+            .filter(|tab| {
+                !rdp && !self.tab_covered()
+                    && tab.phase == Phase::Connected
+                    && tab.purpose == Purpose::Shell
+                    && matches!(tab.profile, TabProfile::Ssh(_))
+            })
             .map(|tab| tab.id)
     }
 
@@ -7907,7 +7938,7 @@ impl Shell {
         self.app
             .active_tab()
             .filter(|tab| {
-                !self.settings_shown() && tab.tool() == Some(heimdall_app::tools::ToolId::Hash)
+                !self.tab_covered() && tab.tool() == Some(heimdall_app::tools::ToolId::Hash)
             })
             .map(|tab| tab.id)
     }
@@ -7945,11 +7976,20 @@ impl Shell {
                     Some(tab) => self
                         .app
                         .update(AppMessage::Files(FilesMessage::Dropped { tab, paths })),
-                    // Where no Files tab takes them, .rdp files are imported, as the C# window
-                    // takes them dropped anywhere.
-                    None => self
-                        .app
-                        .update(AppMessage::Rdp(heimdall_app::RdpMessage::Dropped(paths))),
+                    None => match self.terminal_drop_target(&paths) {
+                        Some(tab) => {
+                            self.app
+                                .update(AppMessage::Files(FilesMessage::TerminalDropped {
+                                    tab,
+                                    paths,
+                                }))
+                        }
+                        // Where no tab takes them, .rdp files are imported, as the C# window
+                        // takes them dropped anywhere.
+                        None => self
+                            .app
+                            .update(AppMessage::Rdp(heimdall_app::RdpMessage::Dropped(paths))),
+                    },
                 }
             }
             _ => Vec::new(),
@@ -14679,6 +14719,34 @@ fn citrix_ica_dialog(confirmation: &CitrixConfirmation) -> Element<'_, Message> 
     )
 }
 
+/// The question before files dropped on an SSH shell are uploaded, as the C# one: how many,
+/// the first names and the folder, and here the account and server they go to.
+fn terminal_drop_dialog(upload: &heimdall_app::TerminalDrop) -> Element<'_, Message> {
+    let items = fl!("ui-files-drop-items", count = upload.paths.len());
+    let body = column![
+        dialog_parts::body(fl!(
+            "ui-terminal-drop-body",
+            items = items,
+            names = upload.names.as_str(),
+            folder = upload.folder_shown.as_str()
+        )),
+        text(upload.account.as_str()).font(iced::Font::MONOSPACE),
+    ]
+    .spacing(spacing::SM);
+    dialog_parts::message(
+        Severity::Info,
+        fl!("ui-terminal-drop-title"),
+        body,
+        dialog_parts::buttons([
+            dialog_parts::cancel(),
+            dialog_parts::confirm(
+                fl!("ui-files-menu-upload"),
+                Some(Message::App(AppMessage::ConfirmDialog)),
+            ),
+        ]),
+    )
+}
+
 /// The command a script of the local file browser would run, its interpreter's, shown whole
 /// as a local profile's is before it runs; asked each time.
 fn run_script_dialog(confirmation: &ScriptConfirmation) -> Element<'_, Message> {
@@ -16367,6 +16435,7 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         Dialog::ConfirmLocalCommand(confirmation) => local_command_dialog(confirmation),
         Dialog::ConfirmCitrixIca(confirmation) => citrix_ica_dialog(confirmation),
         Dialog::ConfirmRunScript(confirmation) => run_script_dialog(confirmation),
+        Dialog::ConfirmTerminalDrop(upload) => terminal_drop_dialog(upload),
         Dialog::ConfirmSendCommand(confirmation) => send_command_dialog(confirmation),
         Dialog::ConfirmBroadcastCommand(confirmation) => broadcast_command_dialog(confirmation),
         Dialog::ConfirmPostConnect(confirmation) => post_connect_dialog(confirmation),

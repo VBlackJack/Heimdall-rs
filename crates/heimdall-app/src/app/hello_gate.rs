@@ -38,7 +38,7 @@
 use std::time::{Duration, Instant};
 
 use super::split::SplitMessage;
-use super::{App, Effect, Message, Notice, QuickResult};
+use super::{App, Effect, FilesMessage, Message, Notice, QuickResult};
 use crate::windows_hello::HelloRefusal;
 
 /// Seconds in a minute, for the grace counted in minutes.
@@ -100,12 +100,25 @@ impl App {
                     ..
                 },
             ) => true,
+            // Files dropped on a shell, when no pane of its split takes them.
+            Message::Files(FilesMessage::TerminalUpload(upload)) => {
+                self.terminal_drop_connects(upload.shell)
+            }
             // Held whole, so the session opens again in its tab's place.
             Message::ReconnectTab(tab) => self
                 .tab(*tab)
                 .is_some_and(|tab| self.can_restart(tab) && tab.saved_profile().is_some()),
             _ => false,
         }
+    }
+
+    /// Gives up the uploads held for Windows Hello; whether there were any.
+    pub(super) fn drop_held_uploads(&mut self) -> bool {
+        let before = self.hello.waiting.len();
+        self.hello
+            .waiting
+            .retain(|message| !matches!(message, Message::Files(FilesMessage::TerminalUpload(_))));
+        self.hello.waiting.len() < before
     }
 
     /// Holds `message` until Windows Hello answers; asks it unless it is asked already.
