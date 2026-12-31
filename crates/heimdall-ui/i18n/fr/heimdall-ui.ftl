@@ -2002,6 +2002,7 @@ ui-tunnel-open-button = Ouvrir le tunnel
 ui-tunnel-no-gateways = Aucune passerelle SSH configurée. Ajoutez-en une dans les Paramètres avant de créer un tunnel.
 ui-tunnel-problem-gateway = La passerelle est requise.
 ui-tunnel-problem-remote-host = L'hôte distant est requis.
+ui-tunnel-problem-remote-host-invalid = L'hôte distant doit être un nom d'hôte ou une adresse IP, sans port.
 ui-tunnel-problem-remote-port = Le port distant doit être compris entre { $min } et { $max }.
 ui-tunnel-problem-local-port = Le port local doit être compris entre { $min } et { $max }.
 ui-tunnel-problem-local-port-in-use = Le port local { $port } est déjà utilisé par un tunnel actif.

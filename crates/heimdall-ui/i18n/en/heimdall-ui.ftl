@@ -2167,6 +2167,7 @@ ui-tunnel-open-button = Open tunnel
 ui-tunnel-no-gateways = No SSH gateway configured. Add one in Settings before creating a tunnel.
 ui-tunnel-problem-gateway = Gateway is required.
 ui-tunnel-problem-remote-host = Remote host is required.
+ui-tunnel-problem-remote-host-invalid = Remote host must be a host name or an IP address, without a port.
 ui-tunnel-problem-remote-port = Remote port must be between { $min } and { $max }.
 ui-tunnel-problem-local-port = Local port must be between { $min } and { $max }.
 ui-tunnel-problem-local-port-in-use = Local port { $port } is already in use by an active tunnel.

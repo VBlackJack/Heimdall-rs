@@ -1996,6 +1996,7 @@ ui-tunnel-open-button = Abrir túnel
 ui-tunnel-no-gateways = No hay ninguna pasarela SSH configurada. Añade una en Ajustes antes de crear un túnel.
 ui-tunnel-problem-gateway = La pasarela es obligatoria.
 ui-tunnel-problem-remote-host = El host remoto es obligatorio.
+ui-tunnel-problem-remote-host-invalid = El host remoto debe ser un nombre de host o una dirección IP, sin puerto.
 ui-tunnel-problem-remote-port = El puerto remoto debe estar entre { $min } y { $max }.
 ui-tunnel-problem-local-port = El puerto local debe estar entre { $min } y { $max }.
 ui-tunnel-problem-local-port-in-use = El puerto local { $port } ya lo está usando un túnel activo.

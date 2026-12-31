@@ -18,6 +18,8 @@ meant for users is published separately.
   cannot be written, nothing changes and the status bar says so.
 - SSH key audit: an encrypted key whose strength cannot be read is rated **Not evaluated**
   instead of **Acceptable**, as is an RSA or ECDSA key whose size cannot be read.
+- New tunnel: a remote host written with a port, such as `db:5432`, is refused instead of
+  getting the remote port added after it. An IPv6 address in brackets is taken without them.
 
 ## [2026.123001] - 2026-12-30
 
