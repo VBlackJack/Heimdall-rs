@@ -11,10 +11,6 @@ meant for users is published separately.
 
 ## [Unreleased]
 
-## [2026.123101] - 2026-12-31
-
-Unsigned pre-release, for testing only.
-
 ### Added
 
 - SSH Server Audit: **Several servers** audits ticked SSH and SFTP sessions and typed
@@ -22,6 +18,12 @@ Unsigned pre-release, for testing only.
   route are listed before Start, rows arrive as servers answer, and each result is compared with
   the first one of the tool tab (kept in memory only). Exported as CSV.
 - SSH Server Audit: **Route via** a gateway, and Cancel now stops the probe itself.
+
+## [2026.123101] - 2026-12-31
+
+Unsigned pre-release, for testing only.
+
+### Added
 
 - SSH Key Auditor: **Scan Fleet** looks over the key and certificate files of the saved SSH
   profiles and gateways and the trusted host keys, offline, and exports the findings as CSV.
