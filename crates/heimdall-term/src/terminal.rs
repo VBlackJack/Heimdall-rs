@@ -21,6 +21,7 @@
 //! them.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -193,7 +194,7 @@ pub enum TitleChange {
 }
 
 /// What processing output produced besides the screen.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct FeedOutput {
     /// Bytes to write back to the server: answers to its queries, in query order.
     pub replies: Vec<u8>,
@@ -210,6 +211,20 @@ pub struct FeedOutput {
     /// `working_directory` says: untrusted. Read as the output arrives, so only [`Terminal::feed`]
     /// gives one, a synchronized update or not.
     pub working_directory: Option<String>,
+}
+
+/// The clipboard's text is never printed.
+impl fmt::Debug for FeedOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FeedOutput")
+            .field("replies", &self.replies)
+            .field("title", &self.title)
+            .field("bell", &self.bell)
+            .field("clipboard", &self.clipboard.as_ref().map(|_| ".."))
+            .field("redraw", &self.redraw)
+            .field("working_directory", &self.working_directory)
+            .finish()
+    }
 }
 
 /// How a cell's text is underlined.

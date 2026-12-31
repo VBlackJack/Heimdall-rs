@@ -40,6 +40,13 @@ fn store(length: usize) -> Vec<u8> {
 }
 
 #[test]
+fn the_text_is_never_printed() {
+    let output = allowed().feed(&store(3));
+    assert_eq!(output.clipboard.as_deref(), Some("aaa"));
+    assert!(!format!("{output:?}").contains("aaa"));
+}
+
+#[test]
 fn an_empty_or_oversized_text_is_refused_and_leaves_an_earlier_one() {
     let mut term = allowed();
     assert_eq!(term.feed(&store(0)).clipboard, None);
@@ -57,17 +64,25 @@ fn an_empty_or_oversized_text_is_refused_and_leaves_an_earlier_one() {
 
 #[test]
 fn switched_off_on_an_open_terminal_the_history_stays_and_no_title_is_said() {
-    let mut term = allowed();
+    // More history than the default keeps: passing it by mistake would cut it.
+    let mut term = Terminal::new(
+        GridSize { cols: 20, rows: 5 },
+        TerminalConfig {
+            scrollback_lines: 20_000,
+            clipboard: ClipboardPolicy::AllowWrite,
+            ..TerminalConfig::default()
+        },
+    );
     term.feed(b"\x1b]2;title\x07");
-    term.feed("line\r\n".repeat(100).as_bytes());
-    term.scroll(1_000);
+    term.feed("line\r\n".repeat(15_000).as_bytes());
+    term.scroll(30_000);
     let history = term.display_offset();
-    assert!(history > 0);
+    assert!(history > 10_000);
     term.scroll_to_bottom();
     term.set_clipboard_policy(ClipboardPolicy::Disabled);
     let output = term.feed(&store(3));
     assert_eq!((output.clipboard, output.title), (None, None));
-    term.scroll(1_000);
+    term.scroll(30_000);
     assert_eq!(term.display_offset(), history);
     term.set_clipboard_policy(ClipboardPolicy::AllowWrite);
     let output = term.feed(&store(3));

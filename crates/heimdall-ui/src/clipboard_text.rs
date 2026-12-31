@@ -78,6 +78,26 @@ fn changed_by_another(
     matches!((then, now), (Some(then), Some(now)) if then != now && ours != Some(now))
 }
 
+/// A terminal program's text to be written.
+#[cfg(any(windows, test))]
+pub(crate) struct Remote {
+    /// When it was asked for, among the copies and the clipboard's changes.
+    asked: Asked,
+    /// Its number among the terminals' writes: a later one replaces it.
+    number: u64,
+    /// The text.
+    text: String,
+}
+
+/// The terminals' writes not yet done.
+#[cfg(any(windows, test))]
+struct Waiting {
+    /// The newest text not yet taken up.
+    next: Option<Remote>,
+    /// Whether a task is taking them up.
+    busy: bool,
+}
+
 /// The order of the copies asked for, and the lock the writes are made under.
 #[cfg(any(windows, test))]
 pub(crate) struct Board {
@@ -86,6 +106,10 @@ pub(crate) struct Board {
     /// Held while a write is under way: the clipboard's sequence number as our last one
     /// left it.
     ours: Mutex<Option<NonZeroU32>>,
+    /// The number of the latest write a terminal program asked for.
+    remote_latest: AtomicU64,
+    /// At most one terminal program's text waits, taken up by one task.
+    waiting: Mutex<Waiting>,
 }
 
 #[cfg(any(windows, test))]
@@ -94,6 +118,11 @@ impl Board {
         Self {
             latest: AtomicU64::new(0),
             ours: Mutex::new(None),
+            remote_latest: AtomicU64::new(0),
+            waiting: Mutex::new(Waiting {
+                next: None,
+                busy: false,
+            }),
         }
     }
 
@@ -111,6 +140,36 @@ impl Board {
             number: self.latest.load(Ordering::SeqCst),
             sequence,
         }
+    }
+
+    /// Leaves a terminal program's `text` to be written, in the place of one still waiting.
+    /// Whether a task is to be started to take it up, none doing so.
+    pub(crate) fn queue_remote(&self, text: String, sequence: Option<NonZeroU32>) -> bool {
+        let mut waiting = self.waiting();
+        let number = self.remote_latest.fetch_add(1, Ordering::SeqCst) + 1;
+        waiting.next = Some(Remote {
+            asked: self.unnumbered(sequence),
+            number,
+            text,
+        });
+        !std::mem::replace(&mut waiting.busy, true)
+    }
+
+    /// The text waiting, for the task taking them up; `None` ends that task.
+    pub(crate) fn next_remote(&self) -> Option<Remote> {
+        let mut waiting = self.waiting();
+        let next = waiting.next.take();
+        waiting.busy = next.is_some();
+        next
+    }
+
+    /// The task taking them up ended on an error: the next write starts another.
+    pub(crate) fn abandon_remote(&self) {
+        self.waiting().busy = false;
+    }
+
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<NonZeroU32>> {
@@ -168,6 +227,40 @@ impl Board {
         asked: Asked,
         attempts: usize,
         sequence: impl Fn() -> Option<NonZeroU32>,
+        open: impl FnMut() -> Option<H>,
+        set: impl FnOnce(H) -> Result<(), E>,
+        pause: impl FnMut(),
+    ) -> Option<bool> {
+        let superseded = || self.latest.load(Ordering::SeqCst) != asked.number;
+        let tries = (asked.sequence, attempts);
+        self.write_unless(superseded, tries, sequence, open, set, pause)
+    }
+
+    /// [`Self::write_text`], given up for a later terminal program's write too.
+    fn write_remote_text<H, E>(
+        &self,
+        remote: &Remote,
+        attempts: usize,
+        sequence: impl Fn() -> Option<NonZeroU32>,
+        open: impl FnMut() -> Option<H>,
+        set: impl FnOnce(H) -> Result<(), E>,
+        pause: impl FnMut(),
+    ) -> Option<bool> {
+        let superseded = || {
+            self.latest.load(Ordering::SeqCst) != remote.asked.number
+                || self.remote_latest.load(Ordering::SeqCst) != remote.number
+        };
+        let tries = (remote.asked.sequence, attempts);
+        self.write_unless(superseded, tries, sequence, open, set, pause)
+    }
+
+    /// The attempts of a write, given up once `superseded`. `then` is the clipboard's
+    /// sequence number as the write was asked for, `attempts` how many times it asks.
+    fn write_unless<H, E>(
+        &self,
+        superseded: impl Fn() -> bool,
+        (then, attempts): (Option<NonZeroU32>, usize),
+        sequence: impl Fn() -> Option<NonZeroU32>,
         mut open: impl FnMut() -> Option<H>,
         set: impl FnOnce(H) -> Result<(), E>,
         mut pause: impl FnMut(),
@@ -179,11 +272,11 @@ impl Board {
             let mut ours = self.lock();
             // Held from here: nothing changes the clipboard between the look and the write.
             let held = open();
-            if self.latest.load(Ordering::SeqCst) != asked.number {
+            if superseded() {
                 return None;
             }
             // A change our own last write made is not another's: it was asked for first.
-            if changed_by_another(asked.sequence, sequence(), *ours) {
+            if changed_by_another(then, sequence(), *ours) {
                 return Some(false);
             }
             if let Some(held) = held {
@@ -216,17 +309,39 @@ fn write_asked(asked: Asked, text: &str) -> Option<bool> {
     )
 }
 
+/// Writes the terminals' texts waiting, one after the other, the newest each time.
+#[cfg(windows)]
+fn write_waiting() {
+    use clipboard_win::{Clipboard, raw};
+
+    while let Some(remote) = BOARD.next_remote() {
+        let written = BOARD.write_remote_text(
+            &remote,
+            CLIPBOARD_ATTEMPTS,
+            raw::seq_num,
+            || Clipboard::new().ok(),
+            |_held| raw::set_string(&remote.text),
+            || std::thread::sleep(CLIPBOARD_RETRY),
+        );
+        if written == Some(false) {
+            log::warn!("a terminal's text was not copied");
+        }
+    }
+}
+
 /// `text` a terminal's program asked to put on the clipboard (OSC 52). Nothing is said of it
 /// on screen; on Windows a write that failed is logged.
 pub fn write_remote(text: String) -> Task<Message> {
     #[cfg(windows)]
     {
-        let asked = BOARD.unnumbered(clipboard_win::raw::seq_num());
-        Task::future(async move {
-            match tokio::task::spawn_blocking(move || write_asked(asked, &text)).await {
-                Ok(Some(false)) => log::warn!("a terminal's text was not copied"),
-                Ok(_) => {}
-                Err(error) => log::warn!("a terminal's text was not copied: {error}"),
+        // A task under way takes it up: a program writing on and on queues nothing more.
+        if !BOARD.queue_remote(text, clipboard_win::raw::seq_num()) {
+            return Task::none();
+        }
+        Task::future(async {
+            if let Err(error) = tokio::task::spawn_blocking(write_waiting).await {
+                BOARD.abandon_remote();
+                log::warn!("a terminal's text was not copied: {error}");
             }
         })
         .discard()
@@ -329,6 +444,41 @@ mod tests {
             || {},
         );
         assert_eq!(written, None);
+    }
+
+    #[test]
+    fn a_later_terminal_write_replaces_an_earlier_one_still_trying() {
+        let board = Board::new();
+        let copy = board.ticket();
+        assert!(board.queue_remote("first".to_owned(), numbered(1)));
+        let first = board.next_remote().expect("waiting");
+        let written = board.write_remote_text(
+            &first,
+            2,
+            || numbered(1),
+            held_for(1),
+            |()| Ok::<(), ()>(()),
+            || {
+                board.queue_remote("second".to_owned(), numbered(1));
+            },
+        );
+        assert_eq!(written, None);
+        assert_eq!(text_at(&board, copy, 1), Some(true), "a copy is not one");
+    }
+
+    #[test]
+    fn one_terminal_text_waits_at_most_the_newest() {
+        let board = Board::new();
+        let queue = |text: &str| board.queue_remote(text.to_owned(), numbered(1));
+        assert!(queue("a"), "a task is to be started");
+        assert!(!queue("b"));
+        assert!(!queue("c"));
+        let taken = board.next_remote().expect("waiting");
+        assert_eq!(taken.text, "c");
+        assert!(!queue("d"), "the task is still at work");
+        assert_eq!(board.next_remote().expect("waiting").text, "d");
+        assert!(board.next_remote().is_none());
+        assert!(queue("e"), "another one");
     }
 
     #[test]
