@@ -170,6 +170,13 @@ pub struct Spec {
     /// The methods listed once a key reached the signature check and was refused, when
     /// they are not the ones listed before.
     pub after_refused_key: Option<Vec<MethodKind>>,
+    /// Takes a key that is authorized as a first factor only, these methods listed after it.
+    pub after_accepted_key: Option<Vec<MethodKind>>,
+    /// What it lets in that it should not.
+    pub lax: Lax,
+    /// The home its commands run in; `None`, a temporary one of its own, never this
+    /// computer's.
+    pub home: Option<PathBuf>,
 }
 
 impl Default for Spec {
@@ -200,8 +207,22 @@ impl Default for Spec {
             after_keyboard: None,
             after_refused_keyboard: None,
             after_refused_key: None,
+            after_accepted_key: None,
+            lax: Lax::Nothing,
+            home: None,
         }
     }
+}
+
+/// What the test server lets in that no server should.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lax {
+    /// Nothing.
+    Nothing,
+    /// Every key, offered or signed with.
+    AnyKey,
+    /// The account, without asking for anything.
+    NoAuthentication,
 }
 
 /// What a valid user certificate from the trusted authority is worth to the test server.
@@ -473,6 +494,18 @@ pub async fn start(spec: Spec) -> TestServer {
         preferred,
         ..server::Config::default()
     });
+    let temporary = match spec.home {
+        Some(_) => None,
+        None => Some(tempfile::tempdir().expect("a home")),
+    };
+    let home = Arc::new(ServerHome {
+        path: spec
+            .home
+            .clone()
+            .or_else(|| temporary.as_ref().map(|dir| dir.path().to_owned()))
+            .expect("a home"),
+        _temporary: temporary,
+    });
     let spec = Arc::new(spec);
     let shared = observed.clone();
     tokio::spawn(async move {
@@ -489,6 +522,7 @@ pub async fn start(spec: Spec) -> TestServer {
                 commands: std::collections::HashMap::new(),
                 x11_cookie: Vec::new(),
                 shell: None,
+                home: home.clone(),
             };
             let config = config.clone();
             tokio::spawn(async move {
@@ -506,7 +540,15 @@ pub async fn start(spec: Spec) -> TestServer {
     TestServer { port, observed }
 }
 
+/// The home of the account the server runs commands for.
+struct ServerHome {
+    path: PathBuf,
+    /// Removed once the server is.
+    _temporary: Option<tempfile::TempDir>,
+}
+
 struct Connection {
+    home: Arc<ServerHome>,
     spec: Arc<Spec>,
     observed: Arc<Mutex<Observed>>,
     kbd_round: usize,
@@ -560,7 +602,8 @@ impl Connection {
 
     /// Whether the key may reach the signature check.
     fn may_sign(&self, user: &str, key: &PublicKey) -> bool {
-        self.is_authorized(user, key)
+        self.spec.lax == Lax::AnyKey
+            || self.is_authorized(user, key)
             || (user == USER
                 && self
                     .spec
@@ -600,7 +643,13 @@ impl Connection {
 
     fn check_key(&self, user: &str, key: &PublicKey) -> Auth {
         self.observe(|o| o.publickey_checks.push(key.clone()));
-        if self.is_authorized(user, key) {
+        let authorized = self.spec.lax == Lax::AnyKey || self.is_authorized(user, key);
+        if let Some(methods) = self.spec.after_accepted_key.as_ref().filter(|_| authorized) {
+            Auth::Reject {
+                proceed_with_methods: Some(MethodSet::from(methods.as_slice())),
+                partial_success: true,
+            }
+        } else if authorized {
             Auth::Accept
         } else if let Some(methods) = &self.spec.after_refused_key {
             Auth::Reject {
@@ -732,6 +781,9 @@ impl server::Handler for Connection {
     type Error = russh::Error;
 
     async fn auth_none(&mut self, _user: &str) -> Result<Auth, Self::Error> {
+        if self.spec.lax == Lax::NoAuthentication {
+            return Ok(Auth::Accept);
+        }
         Ok(reject())
     }
 
@@ -1049,7 +1101,7 @@ impl server::Handler for Connection {
             }
             COMMAND_FLOOD => session.data(channel, vec![b'x'; FLOOD_BYTES])?,
             COMMAND_SHELL => {
-                let ran = run_shell(&input);
+                let ran = run_shell(&input, &self.home.path);
                 session.data(channel, ran.stdout)?;
                 session.extended_data(channel, 1, ran.stderr)?;
                 if let Some(code) = ran.status.code().and_then(|code| u32::try_from(code).ok()) {
@@ -1130,12 +1182,13 @@ impl server::Handler for Connection {
 }
 
 /// Runs `script` with this computer's `sh`, as [`COMMAND_SHELL`] does on the server.
-fn run_shell(script: &[u8]) -> std::process::Output {
+fn run_shell(script: &[u8], home: &Path) -> std::process::Output {
     use std::io::Write as _;
     use std::process::{Command, Stdio};
 
     let mut child = Command::new("sh")
         .arg("-s")
+        .env("HOME", home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
