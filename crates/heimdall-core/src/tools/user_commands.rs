@@ -403,6 +403,19 @@ impl UserParameter {
         self.kind.eq_ignore_ascii_case(CHOICE_TYPE)
             && self.allowed_values.as_ref().is_some_and(|v| !v.is_empty())
     }
+
+    /// The values a choice offers, trimmed, without the blank ones and the repeats, case
+    /// ignored: an imported list is checked only for not being empty.
+    #[must_use]
+    pub fn choices(&self) -> Vec<String> {
+        let mut choices: Vec<String> = Vec::new();
+        for value in self.allowed_values.iter().flatten().map(|value| value.trim()) {
+            if !value.is_empty() && !choices.iter().any(|c| c.eq_ignore_ascii_case(value)) {
+                choices.push(value.to_owned());
+            }
+        }
+        choices
+    }
 }
 
 /// The command of one platform, as the C# `CommandTemplate`.
@@ -527,7 +540,12 @@ pub enum ValueError {
     /// A required value is missing.
     Required(String),
     /// The value is not among those offered.
-    NotOffered(String),
+    NotOffered {
+        /// The parameter's label.
+        label: String,
+        /// The values offered.
+        offered: Vec<String>,
+    },
     /// Not a whole number.
     NotInteger(String),
     /// Not a number.
@@ -773,7 +791,10 @@ fn check_value(
             .iter()
             .any(|each| each.trim().eq_ignore_ascii_case(value.trim()))
         {
-            return Err(ValueError::NotOffered(label()));
+            return Err(ValueError::NotOffered {
+                label: label(),
+                offered: parameter.choices(),
+            });
         }
     }
     if parameter.refuse_option_or_traversal

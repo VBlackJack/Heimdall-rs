@@ -49,6 +49,8 @@ meant for users is published separately.
 
 ### Fixed
 
+- Command Library: a parameter with a fixed set of values is a list to choose from, its
+  description is its tooltip, and a refused value is named with the values offered.
 - SSH Config Generator: a key path with a space, a quote or a network path is quoted so
   OpenSSH reads it as typed; a `ProxyJump` loses blanks and quotes, and a port out of range
   is left out.
