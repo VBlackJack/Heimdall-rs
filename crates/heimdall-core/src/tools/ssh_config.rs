@@ -19,6 +19,7 @@
 //! `HostName`, then only the options that are not OpenSSH's defaults.
 
 use super::number_text;
+use crate::import::openssh::read_arguments;
 
 /// SSH's port, which the block leaves out, as the C# `DefaultPorts.Ssh`.
 pub const DEFAULT_PORT: i64 = 22;
@@ -55,24 +56,30 @@ pub struct HostBlock {
 }
 
 /// The block of `host`, as the C# `GenerateConfigBlock`: one option a line, the options
-/// indented, no line break after the last.
+/// indented, no line break after the last. Unlike the C#, a value OpenSSH would not read
+/// back as typed is quoted: an open quote or a word too many makes it refuse the whole file.
 #[must_use]
 pub fn generate(host: &HostBlock, new_line: &str) -> String {
+    let host_name = argument(&host.host_name);
     let mut lines = vec![
-        format!("Host {}", host.alias),
-        format!("{INDENT}HostName {}", host.host_name),
+        format!("Host {}", patterns(&host.alias, &host.host_name)),
+        format!("{INDENT}HostName {host_name}"),
     ];
     if !host.user.trim().is_empty() {
-        lines.push(format!("{INDENT}User {}", host.user));
+        lines.push(format!("{INDENT}User {}", argument(&host.user)));
     }
-    if host.port != DEFAULT_PORT {
+    if host.port != DEFAULT_PORT && (1..=i64::from(u16::MAX)).contains(&host.port) {
         lines.push(format!("{INDENT}Port {}", host.port));
     }
     if !host.identity_file.trim().is_empty() {
-        lines.push(format!("{INDENT}IdentityFile {}", host.identity_file));
+        lines.push(format!(
+            "{INDENT}IdentityFile {}",
+            argument(&host.identity_file)
+        ));
     }
-    if !host.proxy_jump.trim().is_empty() {
-        lines.push(format!("{INDENT}ProxyJump {}", host.proxy_jump));
+    let jump = jump(&host.proxy_jump);
+    if !jump.is_empty() {
+        lines.push(format!("{INDENT}ProxyJump {jump}"));
     }
     if host.forward_agent {
         lines.push(format!("{INDENT}ForwardAgent yes"));
@@ -86,9 +93,165 @@ pub fn generate(host: &HostBlock, new_line: &str) -> String {
     lines.join(new_line).trim_end().to_owned()
 }
 
+/// `value` up to its first line break: what follows would be another line of the file.
+fn first_line(value: &str) -> &str {
+    value.split(['\r', '\n']).next().unwrap_or_default()
+}
+
+/// `value` as the one argument of a `HostName`, `User` or `IdentityFile` line. Written as
+/// typed when OpenSSH reads it back whole, which also keeps one the user quoted or escaped;
+/// quoted otherwise. A backslash escapes only a backslash, a quote and, outside quotes, a
+/// space (`argv_split`, OpenSSH 8.7 and later; an older client reads an escaped backslash
+/// as two).
+fn argument(value: &str) -> String {
+    let value = first_line(value);
+    if value.trim().is_empty() {
+        return value.to_owned();
+    }
+    let quote = |c: char| matches!(c, '"' | '\'');
+    // A network path typed bare would lose one of its two leading backslashes.
+    if value.starts_with(r"\\")
+        && !value.starts_with(r"\\\")
+        && !value.contains(|c: char| c.is_whitespace() || quote(c))
+    {
+        return format!(r"\\{value}");
+    }
+    let quotes = |text: &str| text.chars().filter(|c| quote(*c)).count();
+    if let Some([read]) = read_arguments(value).as_deref()
+        && (value.trim_start().starts_with(quote) || quotes(read) == quotes(value))
+    {
+        return value.to_owned();
+    }
+    let mut written = String::from('"');
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        let escaped = match c {
+            '"' => true,
+            '\\' => chars.peek().is_none_or(|next| *next == '\\' || quote(*next)),
+            _ => false,
+        };
+        if escaped {
+            written.push('\\');
+        }
+        written.push(c);
+    }
+    written.push('"');
+    written
+}
+
+/// `value` as a `ProxyJump`: OpenSSH takes the raw text there, its quotes included, so it
+/// holds no quote and no blank.
+fn jump(value: &str) -> String {
+    first_line(value)
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '"' | '\''))
+        .collect()
+}
+
+/// The patterns of the `Host` line: `alias` as typed when OpenSSH reads words in it, so
+/// several patterns stay several; else its words without their quotes, or the host name.
+fn patterns(alias: &str, host_name: &str) -> String {
+    let alias = first_line(alias);
+    if read_arguments(alias).is_some_and(|words| !words.is_empty()) {
+        return alias.to_owned();
+    }
+    let words: Vec<String> = alias
+        .replace(['"', '\''], "")
+        .split_whitespace()
+        .map(|word| {
+            if word.starts_with('#') {
+                format!("\"{word}\"")
+            } else {
+                word.to_owned()
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        argument(host_name)
+    } else {
+        words.join(" ")
+    }
+}
+
 /// `text` as the C# `ParseInt` reads it (`SshConfigGeneratorView.xaml.cs:217-220`): .NET's
 /// `int.TryParse` of it, `fallback` when it does not read.
 #[must_use]
 pub fn parse_int(text: &str, fallback: i64) -> i64 {
     number_text::parse_int32(text).map_or(fallback, i64::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(value: &str) -> HostBlock {
+        HostBlock {
+            alias: "web".to_owned(),
+            host_name: "web.lab".to_owned(),
+            port: DEFAULT_PORT,
+            identity_file: value.to_owned(),
+            ..HostBlock::default()
+        }
+    }
+
+    /// What OpenSSH reads of the `IdentityFile` line written for `value`.
+    fn read(value: &str) -> Option<Vec<String>> {
+        let written = generate(&block(value), "\n");
+        let line = written.lines().last().expect("a line");
+        read_arguments(line.trim().strip_prefix("IdentityFile ").expect("key"))
+    }
+
+    #[test]
+    fn a_key_path_with_a_space_is_one_argument() {
+        let path = r"C:\Users\First Last\.ssh\id";
+        assert_eq!(read(path), Some(vec![path.to_owned()]));
+    }
+
+    #[test]
+    fn what_is_typed_is_what_is_read_back() {
+        for value in [
+            "O'Brien",
+            "it's John's",
+            r"C:\my keys\",
+            r"\\srv\share\id",
+            r"\\srv\My Share\id",
+            "#key",
+            "a \"b\"",
+        ] {
+            assert_eq!(read(value), Some(vec![value.to_owned()]), "{value}");
+        }
+    }
+
+    #[test]
+    fn what_already_reads_whole_is_written_as_typed() {
+        for value in ["\"C:\\First Last\\id\"", r"my\ key", r"\\\\srv\\k", r"C:\Users\me\id"] {
+            assert_eq!(argument(value), value);
+        }
+        assert_eq!(patterns("web *.lab", "h"), "web *.lab");
+        assert_eq!(patterns("\"my host\"", "h"), "\"my host\"");
+    }
+
+    #[test]
+    fn the_alias_and_the_jump_never_break_the_file() {
+        assert_eq!(patterns("o'brien", "h"), "obrien");
+        assert_eq!(patterns("#1", "h"), "\"#1\"");
+        assert_eq!(patterns("", "h.lab"), "h.lab");
+        assert_eq!(jump("a, \"b\""), "a,b");
+        assert_eq!(jump(r"DOM\u@jump"), r"DOM\u@jump");
+        let mut host = block("id\nHost *");
+        host.proxy_jump = " \"\" ".to_owned();
+        assert_eq!(
+            generate(&host, "\n"),
+            "Host web\n    HostName web.lab\n    IdentityFile id"
+        );
+    }
+
+    #[test]
+    fn a_port_out_of_range_is_left_out() {
+        for port in [0, -1, 70_000] {
+            let mut host = block("");
+            host.port = port;
+            assert!(!generate(&host, "\n").contains("Port"), "{port}");
+        }
+    }
 }
