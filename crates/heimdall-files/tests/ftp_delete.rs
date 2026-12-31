@@ -61,6 +61,8 @@ struct Server {
     link_type: &'static str,
     /// How many times `DELE` of an upload file is still refused.
     upload_refusals: usize,
+    /// A file another client puts there when the server is first sent this command.
+    arriving: Option<(&'static str, &'static str)>,
     commands: Vec<String>,
 }
 
@@ -125,6 +127,13 @@ impl Server {
         Some(lines)
     }
 
+    /// Puts the arriving file there, once, when `verb` is its command.
+    fn arrive(&mut self, verb: &str) {
+        if let Some((_, path)) = self.arriving.take_if(|(command, _)| *command == verb) {
+            self.nodes.insert(path.to_owned(), Node::File);
+        }
+    }
+
     /// The reply to `DELE` or `RMD` of `path`.
     fn remove(&mut self, verb: &str, path: &str) -> &'static str {
         if path.contains(UPLOAD_MARK) && self.upload_refusals > 0 {
@@ -151,7 +160,11 @@ async fn serve(stream: TcpStream, server: Shared) -> std::io::Result<()> {
     say(&mut control, "220 ready").await?;
     while let Some(line) = lines.next_line().await? {
         let (verb, argument) = line.split_once(' ').unwrap_or((&line, ""));
-        server.lock().expect("server").commands.push(line.clone());
+        {
+            let mut server = server.lock().expect("server");
+            server.commands.push(line.clone());
+            server.arrive(verb);
+        }
         match verb {
             "USER" => say(&mut control, "331 password").await?,
             "PASS" => say(&mut control, "230 in").await?,
@@ -268,10 +281,24 @@ async fn hidden_files_a_list_does_not_show_are_removed_with_their_folder() {
         ("/tree/sub", Node::Folder),
         ("/tree/sub/.htaccess", Node::File),
         ("/tree/sub/link", Node::Link),
+        // Listed after `sub`, so walked first: `sub` is not listed yet at the refusal.
+        ("/tree/zed", Node::Folder),
+        ("/tree/zed/.git", Node::Folder),
+        ("/tree/zed/.git/config", Node::File),
     ]))
     .await;
     remove_tree(&client).await.expect("removed");
     assert_eq!(left(&server), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_file_that_arrives_during_a_delete_stays_and_the_refusal_stands() {
+    let mut scripted = Server::with(&[("/tree", Node::Folder), ("/tree/old", Node::File)]);
+    scripted.arriving = Some(("RMD", "/tree/new.csv"));
+    let (client, server) = connect(scripted).await;
+    let outcome = remove_tree(&client).await;
+    assert!(not_empty(&outcome), "{outcome:?}");
+    assert_eq!(left(&server), ["/tree", "/tree/new.csv"]);
 }
 
 #[tokio::test]

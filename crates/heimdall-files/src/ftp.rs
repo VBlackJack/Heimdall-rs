@@ -31,6 +31,9 @@
 //!   again with `LIST -a`: without `MLSD`, the whole tree; with it, a folder said not to be
 //!   empty, only when what `LIST -a` shows there is links alone. Only for an absolute path,
 //!   and the first refusal stands when this does not get further.
+//! - that second pass deletes nothing in a folder listed before that now shows a new entry
+//!   that is neither a link nor hidden: it arrived meanwhile. A hidden file arriving
+//!   meanwhile cannot be told apart from one the first listing did not show, and is deleted.
 //! - a download reads only a regular file, into `<name>.heimdall-part`, renamed once
 //!   complete. A later attempt resumes with `REST` when the remote file has the same size
 //!   and date as when it started, recorded beside the part file; otherwise it starts over.
@@ -122,6 +125,28 @@ enum Show {
     Usual,
     /// `LIST -a`: the hidden entries too.
     All,
+}
+
+/// What the first pass of a folder delete saw, each folder by the bytes of its path.
+#[derive(Default)]
+struct Walked {
+    /// The folders it listed.
+    listed: HashSet<Vec<u8>>,
+    /// The folders it knew of: the one deleted, and those its listings showed.
+    folders: HashSet<Vec<u8>>,
+}
+
+impl Walked {
+    /// Whether `entry`, shown by `LIST -a` in the listed `folder`, is one the first pass may
+    /// have left there: a link, a hidden entry, or a folder it knew of.
+    fn may_have_left(&self, folder: &RemotePath, entry: &RemoteItem) -> bool {
+        match entry.kind {
+            ItemKind::Link => true,
+            _ if entry.name.starts_with(b".") => true,
+            ItemKind::Directory => self.folders.contains(folder.join(&entry.name).as_bytes()),
+            _ => false,
+        }
+    }
 }
 
 /// Why emptying a folder stopped.
@@ -460,11 +485,18 @@ impl FtpClient {
         if !walks(kind) {
             return control.rm(text(path)).await.map_err(|e| ftp_error(&e));
         }
-        match self.empty_locked(&mut control, path, Show::Usual).await {
+        let mut walked = Walked::default();
+        match self
+            .empty_locked(&mut control, path, Show::Usual, &mut walked)
+            .await
+        {
             Ok(()) => Ok(()),
             // Without `MLSD`, a hidden entry may be what was left: once more, seeing them.
             Err(Stopped::Folder(refusal)) if !self.machine_listing && path.is_absolute() => {
-                match self.empty_locked(&mut control, path, Show::All).await {
+                match self
+                    .empty_locked(&mut control, path, Show::All, &mut walked)
+                    .await
+                {
                     Ok(()) => Ok(()),
                     Err(Stopped::Other(
                         error @ (RemoteError::TooLarge | RemoteError::SessionClosed),
@@ -476,13 +508,17 @@ impl FtpClient {
         }
     }
 
-    /// Removes folder `top` and everything in it, listed as `show` says.
+    /// Removes folder `top` and everything in it, listed as `show` says. The pass showing
+    /// the usual entries records them in `walked`; the one showing all stops, before any
+    /// delete in it, at a folder listed then that shows an entry new since.
     async fn empty_locked(
         &self,
         control: &mut AsyncRustlsFtpStream,
         top: &RemotePath,
         show: Show,
+        walked: &mut Walked,
     ) -> Result<(), Stopped> {
+        walked.folders.insert(top.as_bytes().to_vec());
         // Depth first: a folder is removed once everything in it is.
         let mut visited = 0usize;
         let mut pending = vec![(top.clone(), false)];
@@ -492,12 +528,32 @@ impl FtpClient {
                 continue;
             }
             pending.push((folder.clone(), true));
-            for entry in self
+            let items = self
                 .listing_locked(control, &folder, log::Level::Debug, show)
                 .await
                 .map_err(Stopped::Other)?
-                .items
-            {
+                .items;
+            match show {
+                Show::Usual => {
+                    walked.listed.insert(folder.as_bytes().to_vec());
+                    walked.folders.extend(
+                        items
+                            .iter()
+                            .filter(|entry| walks(entry.kind))
+                            .map(|entry| folder.join(&entry.name).as_bytes().to_vec()),
+                    );
+                }
+                Show::All
+                    if walked.listed.contains(folder.as_bytes())
+                        && !items
+                            .iter()
+                            .all(|entry| walked.may_have_left(&folder, entry)) =>
+                {
+                    return Err(Stopped::Other(refused(Refusal::Failure)));
+                }
+                Show::All => {}
+            }
+            for entry in items {
                 visited += 1;
                 if visited > MAX_ENTRIES {
                     return Err(Stopped::Other(RemoteError::TooLarge));
