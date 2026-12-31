@@ -24,7 +24,7 @@ use heimdall_app::tunnel::{
     TunnelId, TunnelProblem, TunnelStatus,
 };
 use heimdall_app::tunnel::{
-    RECONNECT_BASE_DELAY, RECONNECT_MAX_ATTEMPTS, RECONNECT_MAX_DELAY, ReconnectStop,
+    RECONNECT_BASE_DELAY, RECONNECT_MAX_ATTEMPTS, ReconnectStop, reconnect_delay,
 };
 use heimdall_app::{ForwardMessage, Message as AppMessage, Notice, TunnelMessage, server_text};
 use heimdall_core::profile::{ProfileId, SshGateway, display_address};
@@ -133,6 +133,17 @@ fn field(label: String, value: &str, which: TunnelField) -> Element<'_, Message>
     .into()
 }
 
+/// What the "New tunnel" dialog says of a tunnel that opens again by itself, given
+/// `attempts` of them.
+fn reconnect_hint(attempts: u32) -> String {
+    fl!(
+        "ui-tunnel-auto-reconnect-hint",
+        first = RECONNECT_BASE_DELAY.as_secs(),
+        last = reconnect_delay(attempts).as_secs(),
+        attempts = attempts
+    )
+}
+
 /// The "New tunnel" dialog, filled as `form`, its gateways chosen among `gateways`; what
 /// stops the tunnel from opening, `problem`, said under the fields as the C# says it, one at
 /// a time, and "Open tunnel" offered only once there is none.
@@ -141,6 +152,7 @@ pub fn new_tunnel<'a>(
     form: &'a TunnelForm,
     gateways: &'a [SshGateway],
     problem: Option<TunnelProblem>,
+    attempts: u32,
 ) -> Element<'a, Message> {
     let title = crate::dialog_parts::title(fl!("ui-tunnel-new-title"));
     let mut content =
@@ -195,12 +207,7 @@ pub fn new_tunnel<'a>(
                 .label(fl!("ui-tunnel-auto-reconnect-label"))
                 .on_toggle(|on| tunnel(TunnelMessage::AutoReconnect(on))),
         )
-        .push(crate::dialog_parts::note(fl!(
-            "ui-tunnel-auto-reconnect-hint",
-            first = RECONNECT_BASE_DELAY.as_secs(),
-            last = RECONNECT_MAX_DELAY.as_secs(),
-            attempts = RECONNECT_MAX_ATTEMPTS
-        )));
+        .push(crate::dialog_parts::note(reconnect_hint(attempts)));
     if let Some(problem) = problem {
         content = content.push(crate::dialog_parts::error(problem_text(problem)));
     }
@@ -833,6 +840,11 @@ pub fn notice_text(notice: &Notice) -> Option<String> {
                 port = (*port),
                 attempts = RECONNECT_MAX_ATTEMPTS
             ),
+            ReconnectStop::ExhaustedAfter(attempts) => fl!(
+                "ui-tunnel-reconnect-exhausted",
+                port = (*port),
+                attempts = (*attempts)
+            ),
             ReconnectStop::HostKey => fl!("ui-tunnel-reconnect-host-key", port = (*port)),
             ReconnectStop::NeedsSignIn => fl!("ui-tunnel-reconnect-needs-sign-in", port = (*port)),
         },
@@ -850,6 +862,40 @@ pub fn notice_text(notice: &Notice) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hint_words_the_attempts_and_their_longest_wait() {
+        let hint = |last: &str| {
+            format!(
+                "If the connection drops, the tunnel opens again by itself: 2 s before the first \
+                 attempt, {last}. Not saved: it applies to this tunnel only."
+            )
+        };
+        assert_eq!(reconnect_hint(1), hint("1 attempt at most"));
+        assert_eq!(
+            reconnect_hint(5),
+            hint("up to 32 s between later ones, 5 attempts at most")
+        );
+        assert_eq!(
+            reconnect_hint(20),
+            hint("up to 32 s between later ones, 20 attempts at most")
+        );
+    }
+
+    #[test]
+    fn the_exhausted_notice_words_one_attempt_and_five() {
+        let said = |reason| {
+            notice_text(&Notice::TunnelReconnectStopped { port: 9443, reason }).expect("said")
+        };
+        assert_eq!(
+            said(ReconnectStop::ExhaustedAfter(1)),
+            "Tunnel on port 9443 could not be opened again after 1 attempt."
+        );
+        assert_eq!(
+            said(ReconnectStop::Exhausted),
+            "Tunnel on port 9443 could not be opened again after 5 attempts."
+        );
+    }
 
     fn gateway(username: Option<&str>) -> SshGateway {
         SshGateway {

@@ -35,6 +35,7 @@ use heimdall_core::tools::http_headers::{
     self, HeaderCheckStatus, HeaderEvaluation, HttpGrade, HttpTarget, ReportText,
 };
 
+use super::LocalizedText;
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -54,7 +55,7 @@ pub enum HttpHeadersMessage {
     /// Fetch `.0` completed.
     Finished(u64, Result<HttpFetch, HttpFetchError>),
     /// The gateway fetch `.0` goes through could not be opened: why, said.
-    RouteFailed(u64, String),
+    RouteFailed(u64, LocalizedText),
     /// Copy report text to clipboard.
     CopyReport,
 }
@@ -70,7 +71,7 @@ pub struct HttpHeadersPane {
     stop: Option<Handle>,
     /// The target of the latest fetch.
     target: Option<HttpTarget>,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     fetched: Option<HttpFetch>,
     evaluation: Option<HeaderEvaluation>,
     report_text: String,
@@ -149,11 +150,14 @@ fn fetch_error(error: &HttpFetchError, host: &str) -> String {
 async fn fetch(
     target: HttpTarget,
     via: Option<ToolRoute>,
-) -> Result<Result<HttpFetch, HttpFetchError>, String> {
+) -> Result<Result<HttpFetch, HttpFetchError>, LocalizedText> {
     let Some(route) = via else {
         return Ok(http::fetch(&target).await);
     };
-    let gateway = route.open().await.map_err(super::route_bar::failure_text)?;
+    let gateway = route
+        .open()
+        .await
+        .map_err(super::route_bar::localized_failure)?;
     Ok(http::fetch_via(&target, &gateway).await)
 }
 
@@ -233,12 +237,12 @@ impl HttpHeadersPane {
                 Some(target)
             }
             Err(key) => {
-                self.error = Some(match key {
+                self.error = Some(LocalizedText::new(move || match key {
                     "ui-tool-headers-error-url-required" => {
                         fl!("ui-tool-headers-error-url-required")
                     }
                     _ => fl!("ui-tool-headers-error-invalid-url"),
-                });
+                }));
                 None
             }
         }
@@ -273,7 +277,9 @@ impl HttpHeadersPane {
                 self.fetched = Some(fetched);
                 self.evaluation = Some(evaluation);
             }
-            Err(error) => self.error = Some(fetch_error(&error, &host)),
+            Err(error) => {
+                self.error = Some(LocalizedText::new(move || fetch_error(&error, &host)));
+            }
         }
     }
 
@@ -337,7 +343,7 @@ impl HttpHeadersPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -745,6 +751,18 @@ mod tests {
     fn a_url_that_could_bend_the_request_is_refused() {
         let mut pane = typed("https://example.com/a b");
         assert_eq!(pane.start(), None);
-        assert_eq!(pane.error, Some(fl!("ui-tool-headers-error-invalid-url")));
+        assert_eq!(
+            pane.error.as_ref().map(LocalizedText::text),
+            Some(fl!("ui-tool-headers-error-invalid-url"))
+        );
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = HttpHeadersPane::default();
+        assert!(pane.start().is_none());
+        assert!(deferred(pane.error.as_ref()));
     }
 }

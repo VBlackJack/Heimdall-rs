@@ -30,12 +30,16 @@ use heimdall_core::settings::{
     rdp_resize_enable_delay_accepted, reachability_interval_accepted, reachability_probes_accepted,
     reachability_timeout_accepted, reconnect_delay_accepted, session_log_retention_days_accepted,
     settings_path, sftp_companion_width_accepted, ssh_auto_reconnect_attempts_accepted,
-    ssh_keep_alive_interval_accepted, ssh_tmout_reset_interval_accepted, terminal_font_family,
-    terminal_font_size_accepted, update_interval_accepted, windows_hello_grace_minutes_accepted,
+    ssh_health_interval_accepted, ssh_keep_alive_interval_accepted,
+    ssh_tmout_reset_interval_accepted, terminal_font_family, terminal_font_size_accepted,
+    terminal_scrollback_lines_accepted, tunnel_reconnect_attempts_accepted,
+    update_interval_accepted, windows_hello_grace_minutes_accepted,
     windows_hello_vault_max_days_accepted,
 };
 use heimdall_core::store::ProfileStore;
-use heimdall_term::{MinimumContrast, Palette};
+use heimdall_term::{
+    ClipboardPolicy, DEFAULT_SCROLLBACK_LINES, MinimumContrast, Palette, TerminalConfig,
+};
 
 use super::{App, AppConfig, Dialog, Effect, SettingsSource, TrustedKeysMessage, UnusableFile};
 
@@ -101,6 +105,17 @@ pub enum SettingsMessage {
     Accent(Accent),
     /// SSH auto-reconnect on or off.
     SshAutoReconnect(bool),
+    /// Lines of history a terminal opened afterwards keeps; one out of the accepted range is
+    /// ignored.
+    TerminalScrollbackLines(u32),
+    /// Whether a terminal's program may write to the clipboard (OSC 52), open ones included.
+    TerminalOsc52Write(bool),
+    /// Attempts to open a dropped tunnel again, from the next drop; one out of the
+    /// accepted range is ignored.
+    TunnelReconnectAttempts(u32),
+    /// Seconds between two questions of a server health panel shown, open ones included; one
+    /// out of the accepted range is ignored.
+    SshHealthInterval(u32),
     /// Attempts of an SSH auto-reconnect; one out of the accepted range is ignored.
     SshAutoReconnectAttempts(u32),
     /// Seconds before the first SSH auto-reconnect attempt; one out of the accepted range is
@@ -333,6 +348,37 @@ impl App {
         )
     }
 
+    /// What a new tab's terminal is made with: the history it keeps and its colours.
+    #[must_use]
+    pub fn terminal_config(&self) -> TerminalConfig {
+        TerminalConfig {
+            scrollback_lines: usize::try_from(self.settings.terminal_scrollback_lines)
+                .unwrap_or(DEFAULT_SCROLLBACK_LINES),
+            clipboard: self.clipboard_policy(),
+            palette: self.terminal_palette(),
+        }
+    }
+
+    /// Whether the terminals' programs may write to the clipboard.
+    fn clipboard_policy(&self) -> ClipboardPolicy {
+        if self.settings.terminal_osc52_write {
+            ClipboardPolicy::AllowWrite
+        } else {
+            ClipboardPolicy::Disabled
+        }
+    }
+
+    /// What a settings change does to the terminals already open: their colours, and whether
+    /// their programs may write to the clipboard.
+    pub(super) fn apply_to_open_terminals(&mut self) {
+        let palette = self.terminal_palette();
+        let clipboard = self.clipboard_policy();
+        for tab in &mut self.tabs {
+            tab.terminal.set_palette(palette);
+            tab.terminal.set_clipboard_policy(clipboard);
+        }
+    }
+
     /// A settings change: applied as [`App::apply_settings`] says, once agreed to when it
     /// needs to be.
     pub(super) fn settings_message(&mut self, message: &SettingsMessage) -> Vec<Effect> {
@@ -541,6 +587,30 @@ impl App {
             {
                 self.settings.windows_hello.vault_max_days = days;
             }
+            _ => return self.set_history_or_tunnel_limit(message),
+        }
+        true
+    }
+
+    /// As [`Self::set_limit`], for the terminals' history, the tunnels' attempts and the
+    /// server health interval.
+    fn set_history_or_tunnel_limit(&mut self, message: &SettingsMessage) -> bool {
+        match *message {
+            SettingsMessage::TerminalScrollbackLines(lines)
+                if terminal_scrollback_lines_accepted(lines) =>
+            {
+                self.settings.terminal_scrollback_lines = lines;
+            }
+            SettingsMessage::TunnelReconnectAttempts(attempts)
+                if tunnel_reconnect_attempts_accepted(attempts) =>
+            {
+                self.settings.tunnel_reconnect_attempts = attempts;
+            }
+            SettingsMessage::SshHealthInterval(seconds)
+                if ssh_health_interval_accepted(seconds) =>
+            {
+                self.settings.ssh_health_interval = seconds;
+            }
             _ => return false,
         }
         true
@@ -705,6 +775,9 @@ impl App {
             | SettingsMessage::SftpCompanionWidth(_)
             | SettingsMessage::SessionLogRetentionDays(_)
             | SettingsMessage::AutoLockIdleMinutes(_)
+            | SettingsMessage::TerminalScrollbackLines(_)
+            | SettingsMessage::TunnelReconnectAttempts(_)
+            | SettingsMessage::SshHealthInterval(_)
             | SettingsMessage::SshAutoReconnectAttempts(_)
             | SettingsMessage::SshAutoReconnectFirstDelay(_)
             | SettingsMessage::SshAutoReconnectSecondDelay(_)
@@ -722,7 +795,8 @@ impl App {
             message @ (SettingsMessage::DisconnectOnLock(_)
             | SettingsMessage::RequireCredentialGuard(_)
             | SettingsMessage::RequireWindowsHello(_)
-            | SettingsMessage::SyncKnownHostsAtStartup(_)) => self.set_security_flag(message),
+            | SettingsMessage::SyncKnownHostsAtStartup(_)
+            | SettingsMessage::TerminalOsc52Write(_)) => self.set_security_flag(message),
             SettingsMessage::CitrixSelfServicePath(path) => {
                 match checked_citrix(path, citrix_cache::self_service_path_valid) {
                     Some(path) => {
@@ -815,10 +889,7 @@ impl App {
             self.dialog = Some(Dialog::save_failed(&error));
             return Vec::new();
         }
-        let palette = self.terminal_palette();
-        for tab in &mut self.tabs {
-            tab.terminal.set_palette(palette);
-        }
+        self.apply_to_open_terminals();
         self.settings_changed(&before)
     }
 
@@ -836,6 +907,7 @@ impl App {
             SettingsMessage::SyncKnownHostsAtStartup(on) => {
                 self.settings.sync_known_hosts_at_startup = *on;
             }
+            SettingsMessage::TerminalOsc52Write(on) => self.settings.terminal_osc52_write = *on,
             _ => {}
         }
     }

@@ -2495,3 +2495,185 @@ fn every_other_protocol_keeps_its_far_end_os() {
     assert_eq!(report.citrix[0].remote_os, RemoteOs::Linux);
     assert_eq!(report.web[0].remote_os, RemoteOs::Linux);
 }
+
+/// What the report of `servers_json` and `settings_json` says is left out, by name.
+fn left_out(
+    servers_json: &str,
+    settings_json: Option<&str>,
+) -> Vec<(String, Vec<heimdall_core::import::csharp::Dropped>)> {
+    let report = import(servers_json, settings_json).expect("valid JSON");
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    report
+        .dropped
+        .into_iter()
+        .chain(report.gateway_dropped)
+        .map(|dropped| (dropped.name, dropped.settings))
+        .collect()
+}
+
+#[test]
+fn the_crypto_policy_and_variables_of_a_shell_are_said_to_be_left_out() {
+    use heimdall_core::import::csharp::Dropped;
+
+    let json = servers(
+        r#"{"id": "s", "displayName": "strict", "remoteServer": "a.lab", "connectionType": "SSH",
+            "sshCryptoPolicy": "StrictModern"},
+           {"id": "l", "displayName": "legacy", "remoteServer": "b.lab", "connectionType": "SSH",
+            "sshCryptoPolicy": "legacycompatible"},
+           {"id": "one", "displayName": "one", "remoteServer": "c.lab", "connectionType": "SSH",
+            "sshCryptoPolicy": 1},
+           {"id": "two", "displayName": "two", "remoteServer": "d.lab", "connectionType": "SSH",
+            "sshCryptoPolicy": 2},
+           {"id": "c", "displayName": "command", "remoteServer": "e.lab", "connectionType": "SSH",
+            "sshStartupCommand": "tmux attach"},
+           {"id": "v", "displayName": "variables", "remoteServer": "f.lab",
+            "connectionType": "SSH",
+            "sshEnvironmentVariables": ["A=1", "  ", null, 3, "B=2"]}"#,
+    );
+    assert_eq!(
+        left_out(&json, None),
+        [
+            ("strict".to_owned(), vec![Dropped::StrictCrypto]),
+            ("legacy".to_owned(), vec![Dropped::LegacyCrypto]),
+            ("one".to_owned(), vec![Dropped::StrictCrypto]),
+            ("two".to_owned(), vec![Dropped::LegacyCrypto]),
+            ("variables".to_owned(), vec![Dropped::SetEnv(2)]),
+        ]
+    );
+}
+
+#[test]
+fn an_sftp_session_loses_its_crypto_policy_but_has_no_command_or_variables() {
+    use heimdall_core::import::csharp::Dropped;
+
+    let json = servers(
+        r#"{"id": "f", "displayName": "files", "remoteServer": "a.lab", "connectionType": "SFTP",
+            "sshCryptoPolicy": "StrictModern", "sshStartupCommand": "ls",
+            "sshEnvironmentVariables": ["A=1"]}"#,
+    );
+    assert_eq!(
+        left_out(&json, None),
+        [("files".to_owned(), vec![Dropped::StrictCrypto])]
+    );
+}
+
+#[test]
+fn a_standard_unknown_blank_or_malformed_value_says_nothing_and_refuses_nothing() {
+    let json = servers(
+        r#"{"id": "a", "remoteServer": "a.lab", "connectionType": "SSH",
+            "sshCryptoPolicy": "Standard", "sshStartupCommand": "   ",
+            "sshEnvironmentVariables": []},
+           {"id": "b", "remoteServer": "b.lab", "connectionType": "SSH",
+            "sshCryptoPolicy": 0, "sshStartupCommand": null, "sshEnvironmentVariables": null},
+           {"id": "c", "remoteServer": "c.lab", "connectionType": "SSH",
+            "sshCryptoPolicy": "Quantum", "sshStartupCommand": 5,
+            "sshEnvironmentVariables": "A=1"},
+           {"id": "d", "remoteServer": "d.lab", "connectionType": "SSH",
+            "sshCryptoPolicy": {"a": 1}, "sshStartupCommand": ["x"],
+            "sshEnvironmentVariables": {"A": "1"}}"#,
+    );
+    let report = import(&json, None).expect("valid JSON");
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    assert_eq!(report.profiles.len(), 4);
+    assert!(report.dropped.is_empty(), "{:?}", report.dropped);
+}
+
+#[test]
+fn no_variable_name_or_value_and_no_command_is_kept_in_what_is_left_out() {
+    let json = servers(
+        r#"{"id": "s", "displayName": "s", "remoteServer": "a.lab", "connectionType": "SSH",
+            "sshStartupCommand": "export TOKEN=hidden-command",
+            "sshEnvironmentVariables": ["HIDDEN_NAME=hidden-value"]}"#,
+    );
+    let report = import(&json, None).expect("valid JSON");
+    assert_eq!(report.dropped.len(), 1);
+    let shown = format!("{:?}", report.dropped);
+    for secret in ["hidden-command", "HIDDEN_NAME", "hidden-value", "TOKEN"] {
+        assert!(!shown.contains(secret), "{secret} is said");
+    }
+    let shown = format!("{report:?}");
+    for secret in ["HIDDEN_NAME", "hidden-value"] {
+        assert!(!shown.contains(secret), "{secret} is in the report");
+    }
+}
+
+#[test]
+fn the_crypto_policy_of_a_gateway_is_said_to_be_left_out_under_its_name() {
+    use heimdall_core::import::csharp::Dropped;
+
+    let settings_json = r#"{"sshGateways": [
+        {"id": "g1", "name": "bastion", "host": "b.lab", "user": "u",
+         "sshCryptoPolicy": "StrictModern"},
+        {"id": "g2", "host": "c.lab", "user": "u", "sshCryptoPolicy": 2},
+        {"id": "g3", "name": "plain", "host": "d.lab", "user": "u",
+         "sshCryptoPolicy": "Standard"},
+        {"id": "g4", "name": "odd", "host": "e.lab", "user": "u", "sshCryptoPolicy": [1]}
+    ]}"#;
+    assert_eq!(
+        left_out(&servers(""), Some(settings_json)),
+        [
+            ("bastion".to_owned(), vec![Dropped::StrictCrypto]),
+            ("c.lab".to_owned(), vec![Dropped::LegacyCrypto]),
+        ]
+    );
+}
+
+#[test]
+fn a_startup_command_is_the_first_step_never_approved() {
+    let json = servers(
+        r#"{"id": "s", "remoteServer": "a.lab", "connectionType": "SSH",
+            "sshStartupCommand": "  tmux attach  ",
+            "postConnectSteps": [{"input": "ls", "delayMs": 10}]},
+           {"id": "o", "remoteServer": "b.lab", "connectionType": "SSH",
+            "sshStartupCommand": "htop", "postConnectCommand": "pwd"}"#,
+    );
+    let report = import(&json, None).expect("valid JSON");
+    assert!(report.dropped.is_empty(), "{:?}", report.dropped);
+    let inputs: Vec<Vec<&str>> = report
+        .profiles
+        .iter()
+        .map(|profile| {
+            profile
+                .post_connect
+                .steps
+                .iter()
+                .map(|step| step.input.as_str())
+                .collect()
+        })
+        .collect();
+    assert_eq!(inputs, [["tmux attach", "ls"], ["htop", "pwd"]]);
+    for profile in &report.profiles {
+        assert!(profile.post_connect.needs_approval());
+        assert!(profile.post_connect.to_run().is_empty());
+        assert!(profile.post_connect.steps[0].untrusted);
+    }
+}
+
+#[test]
+fn a_startup_command_that_cannot_be_a_step_is_said_to_be_left_out() {
+    use heimdall_core::import::csharp::Dropped;
+
+    let long = "x".repeat(1025);
+    let json = servers(&format!(
+        r#"{{"id": "l", "displayName": "long", "remoteServer": "a.lab", "connectionType": "SSH",
+            "sshStartupCommand": "{long}"}},
+           {{"id": "n", "displayName": "lines", "remoteServer": "b.lab", "connectionType": "SSH",
+            "sshStartupCommand": "a\nb"}},
+           {{"id": "t", "displayName": "tab", "remoteServer": "d.lab", "connectionType": "SSH",
+            "sshStartupCommand": "a\tb"}},
+           {{"id": "p", "displayName": "putty", "remoteServer": "c.lab", "connectionType": "SSH",
+            "sshMode": "External", "sshStartupCommand": "ls"}}"#
+    ));
+    assert_eq!(
+        left_out(&json, None),
+        ["long", "lines", "tab", "putty"]
+            .map(|name| (name.to_owned(), vec![Dropped::StartupCommand]))
+    );
+    let report = import(&json, None).expect("valid JSON");
+    assert!(
+        report
+            .profiles
+            .iter()
+            .all(|profile| profile.post_connect.is_empty())
+    );
+}

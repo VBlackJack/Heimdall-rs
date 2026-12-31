@@ -32,7 +32,7 @@ use heimdall_ssh::ConnectError;
 use iced::widget::{column, container, pick_list, row, text};
 use iced::{Alignment, Element, Length};
 
-use super::ToolMessage;
+use super::{LocalizedText, ToolMessage};
 use crate::i18n::fl;
 use crate::shell::Message;
 use crate::styles;
@@ -196,23 +196,38 @@ pub struct Refused;
 /// says what to do, the rest is the sessions' own wording of the failure.
 #[must_use]
 pub fn failure_text(error: ConnectError) -> String {
-    let detail = match error {
+    localized_failure(error).text()
+}
+
+/// [`failure_text`], written in the language shown each time it is read.
+#[must_use]
+pub fn localized_failure(error: ConnectError) -> LocalizedText {
+    match error {
         ConnectError::UnknownHostKey {
             host,
             port,
             certificate,
             ..
-        } => {
-            let said = fl!("ui-tool-route-error-untrusted", host = host, port = port);
+        } => LocalizedText::new(move || {
+            let said = fl!(
+                "ui-tool-route-error-untrusted",
+                host = host.as_str(),
+                port = port
+            );
             // Why no host certificate was trusted, when an authority is named for the server.
-            return match certificate {
+            match certificate {
                 Some(problem) => format!("{said} {}", crate::texts::host_certificate_note(problem)),
                 None => said,
-            };
+            }
+        }),
+        other => {
+            let error = heimdall_app::UiError::from(other);
+            LocalizedText::new(move || {
+                let detail = crate::texts::error(&error);
+                fl!("ui-tool-route-error-gateway", detail = detail)
+            })
         }
-        other => crate::texts::error(&heimdall_app::UiError::from(other)),
-    };
-    fl!("ui-tool-route-error-gateway", detail = detail)
+    }
 }
 
 /// Stand-ins for a gateway, for the tests of the tools that run through one: a gateway that

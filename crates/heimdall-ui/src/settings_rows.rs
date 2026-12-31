@@ -240,8 +240,9 @@ impl SettingRow {
     /// Whether it is read when a session or connection opens, checked in the code that reads
     /// it: the `PowerShell` policy when a local shell starts, the agent preference, the SSH
     /// keep-alive and the `PuTTY` path when a connection or launch is made, the RDP logon
-    /// timeout and keep-alive when an RDP session opens. Everything else, the auto-reconnect
-    /// attempts and delays, the terminal's font, size, keys and colours, applies at once.
+    /// timeout and keep-alive when an RDP session opens, the scrollback when a tab is made.
+    /// Everything else, the auto-reconnect attempts and delays, the terminal's font, size,
+    /// keys and colours, applies at once.
     #[must_use]
     pub fn applies(self) -> Option<Applies> {
         match self {
@@ -249,7 +250,8 @@ impl SettingRow {
             | Self::SessionLogging
             | Self::SftpAutoOpen
             | Self::SftpCompanionWidth
-            | Self::DockLocalBrowser => Some(Applies::NewSessions),
+            | Self::DockLocalBrowser
+            | Self::TerminalScrollback => Some(Applies::NewSessions),
             Self::SshAgentPreference
             | Self::KeepAlive
             | Self::PuttyPath
@@ -467,6 +469,8 @@ pub enum SettingRow {
     ColorScheme,
     /// How much contrast terminal text keeps against its background.
     TerminalMinimumContrast,
+    /// Lines of history a terminal keeps.
+    TerminalScrollback,
     /// Terminal text matching a highlight rule is drawn in its colour.
     TerminalHighlights,
     /// The highlight rules, listed and edited.
@@ -477,6 +481,8 @@ pub enum SettingRow {
     CtrlKTerminal,
     /// The execution policy a local `PowerShell` is started with.
     PowerShellPolicy,
+    /// A terminal's program may write to the clipboard.
+    TerminalOsc52Write,
     /// Every session keeps a transcript.
     SessionLogging,
     /// Where the transcripts go.
@@ -495,10 +501,14 @@ pub enum SettingRow {
     SshAutoReconnectSecondDelay,
     /// Seconds before every SSH auto-reconnect attempt after the second.
     SshAutoReconnectSubsequentDelay,
+    /// Attempts to open a dropped tunnel again.
+    TunnelReconnectAttempts,
     /// Which SSH agent's keys are offered first.
     SshAgentPreference,
     /// Seconds between two SSH keep-alives.
     KeepAlive,
+    /// Seconds between two server health questions.
+    HealthInterval,
     /// Seconds of no input before an SSH shell's `TMOUT` reset.
     TmoutReset,
     /// Seconds between two anti-idle keys of an RDP session.
@@ -585,7 +595,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 90] = [
+    pub const ALL: [Self; 94] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -619,9 +629,11 @@ impl SettingRow {
         Self::FontFamily,
         Self::ColorScheme,
         Self::TerminalMinimumContrast,
+        Self::TerminalScrollback,
         Self::CtrlVPaste,
         Self::CtrlKTerminal,
         Self::PowerShellPolicy,
+        Self::TerminalOsc52Write,
         Self::SessionLogging,
         Self::SessionLogDirectory,
         Self::TranscriptRetention,
@@ -633,8 +645,10 @@ impl SettingRow {
         Self::SshAutoReconnectFirstDelay,
         Self::SshAutoReconnectSecondDelay,
         Self::SshAutoReconnectSubsequentDelay,
+        Self::TunnelReconnectAttempts,
         Self::SshAgentPreference,
         Self::KeepAlive,
+        Self::HealthInterval,
         Self::TmoutReset,
         Self::AntiIdle,
         Self::PuttyPath,
@@ -714,9 +728,11 @@ impl SettingRow {
             | Self::FontFamily
             | Self::ColorScheme
             | Self::TerminalMinimumContrast
+            | Self::TerminalScrollback
             | Self::CtrlVPaste
             | Self::CtrlKTerminal
-            | Self::PowerShellPolicy => SettingsCard::Terminal,
+            | Self::PowerShellPolicy
+            | Self::TerminalOsc52Write => SettingsCard::Terminal,
             Self::SessionLogging | Self::SessionLogDirectory | Self::TranscriptRetention => {
                 SettingsCard::SessionLogging
             }
@@ -729,8 +745,11 @@ impl SettingRow {
             | Self::SshAutoReconnectFirstDelay
             | Self::SshAutoReconnectSecondDelay
             | Self::SshAutoReconnectSubsequentDelay
+            | Self::TunnelReconnectAttempts
             | Self::SshAgentPreference => SettingsCard::SshReconnect,
-            Self::KeepAlive | Self::TmoutReset | Self::AntiIdle => SettingsCard::SshSession,
+            Self::KeepAlive | Self::HealthInterval | Self::TmoutReset | Self::AntiIdle => {
+                SettingsCard::SshSession
+            }
             Self::PuttyPath | Self::SshDefaultMode => SettingsCard::Putty,
             Self::SftpBrowser
             | Self::SftpAutoOpen
@@ -791,10 +810,13 @@ impl SettingRow {
             Self::ReachabilityTimeout => SessionField::ReachabilityTimeout,
             Self::ReachabilityProbes => SessionField::ReachabilityProbes,
             Self::TranscriptRetention => SessionField::TranscriptRetention,
+            Self::TerminalScrollback => SessionField::TerminalScrollback,
+            Self::TunnelReconnectAttempts => SessionField::TunnelReconnectAttempts,
             Self::SshAutoReconnectFirstDelay => SessionField::SshReconnectFirstDelay,
             Self::SshAutoReconnectSecondDelay => SessionField::SshReconnectSecondDelay,
             Self::SshAutoReconnectSubsequentDelay => SessionField::SshReconnectSubsequentDelay,
             Self::KeepAlive => SessionField::KeepAlive,
+            Self::HealthInterval => SessionField::HealthInterval,
             Self::TmoutReset => SessionField::TmoutReset,
             Self::AntiIdle => SessionField::AntiIdle,
             Self::AutoLock => SessionField::AutoLock,
@@ -1000,6 +1022,7 @@ impl SettingRow {
             Self::Reachability => settings.reachability.enabled,
             Self::SessionLogging => settings.session_logging,
             Self::TerminalHighlights => settings.terminal_highlights,
+            Self::TerminalOsc52Write => settings.terminal_osc52_write,
             Self::SshAutoReconnect => settings.ssh_auto_reconnect,
             Self::DisconnectOnLock => settings.disconnect_on_lock,
             Self::SftpBrowser => sftp.enabled,
@@ -1069,6 +1092,7 @@ impl SettingRow {
             Self::Reachability => SettingsMessage::Reachability(on),
             Self::SessionLogging => SettingsMessage::SessionLogging(on),
             Self::TerminalHighlights => SettingsMessage::TerminalHighlights(on),
+            Self::TerminalOsc52Write => SettingsMessage::TerminalOsc52Write(on),
             Self::SshAutoReconnect => SettingsMessage::SshAutoReconnect(on),
             Self::DisconnectOnLock => SettingsMessage::DisconnectOnLock(on),
             Self::X11AutoStart => SettingsMessage::X11AutoStart(on),
@@ -1592,6 +1616,7 @@ mod tests {
         assert_eq!(
             carrying,
             [
+                (SettingRow::TerminalScrollback, Applies::NewSessions),
                 (SettingRow::PowerShellPolicy, Applies::NewSessions),
                 (SettingRow::SessionLogging, Applies::NewSessions),
                 (SettingRow::SshAgentPreference, Applies::NewConnections),

@@ -38,6 +38,7 @@ use heimdall_core::tools::network_history::{
     self, KnowledgeBase, ScanDiff, ScanSnapshot, ScanStore, SnapshotInfo,
 };
 
+use super::LocalizedText;
 use super::file_export::FileExport;
 use super::network_run::{RunSlot, blocking_run};
 use super::{CopySlot, ToolPane};
@@ -183,9 +184,9 @@ pub struct NetworkCartographyPane {
     /// Where the history and the knowledge base are kept; `None` without a data folder.
     store: Option<ScanStore>,
     run: RunSlot,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     /// What the last scan says beside its results: a stop, its snapshot saved.
-    notice: Option<String>,
+    notice: Option<LocalizedText>,
     /// The hosts of a subnet larger than [`LARGE_SUBNET_THRESHOLD`], waiting for the user's
     /// yes, as the C# asks before scanning one.
     pending: Option<Vec<Ipv4Addr>>,
@@ -446,7 +447,7 @@ impl NetworkCartographyPane {
                 if self.run.running() {
                     self.run.stop();
                     self.naming = None;
-                    self.notice = Some(fl!("ui-tool-netmap-stopped"));
+                    self.notice = Some(LocalizedText::new(|| fl!("ui-tool-netmap-stopped")));
                 }
                 Step::None
             }
@@ -490,7 +491,9 @@ impl NetworkCartographyPane {
                         self.diff = Some(network_history::compare(&older, newer));
                     }
                     (None, _) if chosen => {
-                        self.error = Some(fl!("ui-tool-netmap-error-history-read"));
+                        self.error = Some(LocalizedText::new(|| {
+                            fl!("ui-tool-netmap-error-history-read")
+                        }));
                     }
                     _ => {}
                 }
@@ -513,11 +516,13 @@ impl NetworkCartographyPane {
                 match cleared {
                     Ok(stored) => {
                         self.stored(stored);
-                        self.notice = Some(fl!("ui-tool-netmap-kb-cleared"));
+                        self.notice = Some(LocalizedText::new(|| fl!("ui-tool-netmap-kb-cleared")));
                     }
                     Err(why) if why.is_empty() => {}
                     Err(why) => {
-                        self.error = Some(fl!("ui-tool-netmap-error-kb-clear", reason = why));
+                        self.error = Some(LocalizedText::new(move || {
+                            fl!("ui-tool-netmap-error-kb-clear", reason = why.as_str())
+                        }));
                     }
                 }
                 Step::None
@@ -603,14 +608,18 @@ impl NetworkCartographyPane {
     /// The discovery that ran ended as `end` says.
     fn ended(&mut self, end: Option<ScanEnd>) {
         match end {
-            None => self.error = Some(fl!("ui-tool-netmap-error-failed")),
+            None => {
+                self.error = Some(LocalizedText::new(|| fl!("ui-tool-netmap-error-failed")));
+            }
             Some(ScanEnd::Stopped) => {}
             Some(ScanEnd::Completed {
                 snapshot,
                 saved,
                 stored,
             }) => {
-                self.notice = saved.is_some().then(|| fl!("ui-tool-netmap-saved"));
+                self.notice = saved
+                    .is_some()
+                    .then(|| LocalizedText::new(|| fl!("ui-tool-netmap-saved")));
                 self.saved_name = saved;
                 self.last_snapshot = Some(snapshot);
                 if let Some(stored) = stored {
@@ -648,22 +657,28 @@ impl NetworkCartographyPane {
         }
         let cidr = network_cartography::normalize_subnet(&self.cidr);
         if cidr.is_empty() {
-            self.error = Some(fl!("ui-tool-netmap-error-cidr-required"));
+            self.error = Some(LocalizedText::new(|| {
+                fl!("ui-tool-netmap-error-cidr-required")
+            }));
             return Step::None;
         }
         self.cidr.clone_from(&cidr);
         let ips = match network_cartography::expand_subnet_ips(&cidr) {
             Ok(ips) => ips,
             Err(CidrError::Invalid) => {
-                self.error = Some(fl!("ui-tool-netmap-error-cidr-required"));
+                self.error = Some(LocalizedText::new(|| {
+                    fl!("ui-tool-netmap-error-cidr-required")
+                }));
                 return Step::None;
             }
             Err(CidrError::PrefixOutOfRange) => {
-                self.error = Some(fl!(
-                    "ui-tool-netmap-error-prefix",
-                    min = MIN_PREFIX,
-                    max = MAX_PREFIX
-                ));
+                self.error = Some(LocalizedText::new(|| {
+                    fl!(
+                        "ui-tool-netmap-error-prefix",
+                        min = MIN_PREFIX,
+                        max = MAX_PREFIX
+                    )
+                }));
                 return Step::None;
             }
         };
@@ -831,7 +846,7 @@ impl NetworkCartographyPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -841,7 +856,7 @@ impl NetworkCartographyPane {
         }
         if let Some(notice) = &self.notice {
             body = body.push(
-                text(notice.as_str())
+                text(notice.text())
                     .size(font_size::BODY)
                     .style(text::secondary),
             );
@@ -1509,5 +1524,19 @@ mod tests {
             changed_hosts: 1,
         });
         assert_eq!(both.matches(" | ").count(), 1, "{both}");
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = NetworkCartographyPane::new(None);
+        pane.apply(NetworkCartographyMessage::Start);
+        assert!(deferred(pane.error.as_ref()), "no subnet");
+        pane.apply(NetworkCartographyMessage::Cleared(Err("denied".to_owned())));
+        assert!(deferred(pane.error.as_ref()), "a failed clear");
+        started(&mut pane, "10.0.0.0/30");
+        pane.apply(NetworkCartographyMessage::Stop);
+        assert!(deferred(pane.notice.as_ref()), "stopped");
     }
 }

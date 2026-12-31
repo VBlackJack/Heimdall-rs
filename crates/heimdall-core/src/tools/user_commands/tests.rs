@@ -718,3 +718,22 @@ fn a_command_of_the_csharp_is_opened_and_saved_unchanged() {
     assert_eq!(after.tags, before.tags);
     assert_eq!(after.public_id, before.public_id);
 }
+
+#[test]
+fn the_option_or_traversal_rule_is_kept_by_a_draft_and_written_only_when_set() {
+    let mut parameter = UserParameter::new("key");
+    let written = serde_json::to_string(&parameter).expect("written");
+    assert!(!written.contains("refuseOptionOrTraversal"), "{written}");
+    assert!(!row("key").to_parameter().refuse_option_or_traversal);
+
+    parameter.refuse_option_or_traversal = true;
+    let edited = ParameterDraft::of(&parameter).to_parameter();
+    assert!(edited.refuse_option_or_traversal);
+    let written = serde_json::to_string(&edited).expect("written");
+    assert!(
+        written.contains(r#""refuseOptionOrTraversal":true"#),
+        "{written}"
+    );
+    let read: UserParameter = serde_json::from_str(&written).expect("read");
+    assert!(read.refuse_option_or_traversal);
+}

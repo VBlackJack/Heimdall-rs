@@ -441,12 +441,10 @@ impl Outcome {
             Self::Tick(timer) => tick(TICK, move || send(PasswordMessage::ClipboardTick(timer))),
             Self::ReadClipboard(timer) => iced::clipboard::read()
                 .map(move |content| send(PasswordMessage::ClipboardRead(timer, content))),
-            Self::ClearClipboard(timer) => Task::batch([
-                iced::clipboard::write(String::new()),
-                tick(CLEARED_SHOWN, move || {
-                    send(PasswordMessage::ClipboardHintDone(timer))
-                }),
-            ]),
+            // The clear itself is the pane's: it holds the secret ([`PasswordPane::clear_owed`]).
+            Self::ClearClipboard(timer) => tick(CLEARED_SHOWN, move || {
+                send(PasswordMessage::ClipboardHintDone(timer))
+            }),
             Self::AskExport => key_parts::ask_save(
                 main,
                 fl!("ui-tool-password-title"),
@@ -476,13 +474,7 @@ impl Outcome {
 /// cloud clipboard (`sensitive_clipboard`); this clear is the protection that remains.
 #[must_use]
 pub fn clear_if_still_held(secret: Zeroizing<String>) -> Task<Message> {
-    iced::clipboard::read().then(move |content| {
-        if content.map(Zeroizing::new).as_ref() == Some(&secret) {
-            iced::clipboard::write(String::new())
-        } else {
-            Task::none()
-        }
-    })
+    super::sensitive_clipboard::clear_if_held(secret)
 }
 
 /// `message` after `duration`, its timer made in the runtime that runs it.
@@ -537,6 +529,8 @@ pub struct PasswordPane {
     timer: u64,
     countdown: Countdown,
     copied: Option<Zeroizing<String>>,
+    /// The secret read back as still on the clipboard, until its clear is started.
+    owed: Option<Zeroizing<String>>,
 }
 
 impl fmt::Debug for PasswordPane {
@@ -588,6 +582,7 @@ impl PasswordPane {
             timer: 0,
             countdown: Countdown::Idle,
             copied: None,
+            owed: None,
         }
     }
 
@@ -613,6 +608,14 @@ impl PasswordPane {
         // The secret is kept only while its countdown runs: read back, it is let go.
         self.countdown = Countdown::Idle;
         self.copied.take()
+    }
+
+    /// The clear of the secret the clipboard was just read to hold, or could not be read,
+    /// which reads it again under the hold it clears it in; nothing when there is none.
+    pub fn clear_owed(&mut self) -> Task<Message> {
+        self.owed
+            .take()
+            .map_or_else(Task::none, clear_if_still_held)
     }
 
     /// Applies `message`; what is then to be done.
@@ -705,12 +708,15 @@ impl PasswordPane {
             }
             PasswordMessage::ClipboardRead(timer, content) => {
                 if timer == self.timer {
+                    // Nothing read (held by another program, or no text) says nothing of
+                    // what is on it: the clear compares again under its own hold.
                     let ours = content
                         .map(Zeroizing::new)
-                        .is_some_and(|content| Some(&content) == self.copied.as_ref());
-                    self.copied = None;
+                        .is_none_or(|content| Some(&content) == self.copied.as_ref());
+                    let read_back = self.copied.take();
                     self.countdown = Countdown::Cleared;
                     if ours {
+                        self.owed = read_back;
                         return Outcome::ClearClipboard(timer);
                     }
                     return Outcome::Tick(timer);
@@ -2236,6 +2242,18 @@ mod tests {
             )),
             Outcome::Tick(_)
         ));
+    }
+
+    #[test]
+    fn a_clipboard_that_could_not_be_read_still_gets_the_clear() {
+        let mut pane = pane();
+        pane.update(PasswordMessage::Set(Setting::ClipboardAutoClear(true)));
+        let (_, timer) = copy_armed(&mut pane, PasswordCopy::Main);
+        assert!(matches!(
+            pane.update(PasswordMessage::ClipboardRead(timer, None)),
+            Outcome::ClearClipboard(_)
+        ));
+        assert!(pane.owed.is_some());
     }
 
     #[test]

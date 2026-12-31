@@ -974,6 +974,21 @@ fn a_tpm_2_is_read_from_tpmtool_as_the_csharp_reads_it() {
 }
 
 #[test]
+fn a_yes_said_of_another_property_is_not_the_tpm_being_present() {
+    for absent in [
+        "-TPM Present: False\r\n-TPM Version: 2.0\r\n-Initialized: True\r\n",
+        "-TPM pr\u{fffd}sent\u{fffd}: Faux\r\n-Version du TPM : 2.0\r\n-Initialis\u{fffd} : Vrai",
+        "-TPM presente: Falso\n-TPM Version: 2.0\n-Inicializado: Verdadero",
+    ] {
+        assert!(!reports_tpm2(true, absent), "{absent}");
+    }
+    assert!(reports_tpm2(
+        true,
+        "\n-TPM Present: True\n-TPM Version: 2.0\n-Initialized: False\n"
+    ));
+}
+
+#[test]
 fn elsewhere_nothing_is_enrolled_and_nothing_unlocks() {
     if cfg!(windows) {
         return;
@@ -1133,6 +1148,52 @@ fn a_tool_is_read_within_its_time_and_stopped_past_it() {
         vault_hello::run_within(&mut silent, Duration::from_millis(300)),
         None
     );
+}
+
+/// What `run_within` reads of a real process that prints `printed`, byte for byte.
+fn read_of(printed: &[u8]) -> (bool, String) {
+    let dir = tempfile::tempdir().expect("dir");
+    let file = dir.path().join("printed.txt");
+    std::fs::write(&file, printed).expect("written");
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/d", "/c", "type"]);
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = std::process::Command::new("cat");
+    command.arg(&file);
+    vault_hello::run_within(&mut command, Duration::from_secs(30)).expect("answered")
+}
+
+#[test]
+fn a_tool_printing_the_code_page_of_windows_is_still_read() {
+    // Code page 1252, as `tpmtool` writes it into a pipe on a French or Spanish Windows:
+    // 0xE9 and 0xF3 are accented letters, 0xA0 the space before a French colon.
+    let cases: [(&[u8], bool); 4] = [
+        (
+            b"- TPM pr\xE9sent\xA0: Vrai\r\n- Version du TPM\xA0: 2.0\r\n",
+            true,
+        ),
+        (
+            b"- TPM pr\xE9sent\xA0: Faux\r\n- Version du TPM\xA0: 2.0\r\n",
+            false,
+        ),
+        (
+            b"- TPM presente: Verdadero\r\n- Versi\xF3n del TPM: 2.0\r\n",
+            true,
+        ),
+        (
+            b"- TPM presente: Falso\r\n- Versi\xF3n del TPM: 2.0\r\n",
+            false,
+        ),
+    ];
+    for (printed, present) in cases {
+        let (succeeded, text) = read_of(printed);
+        assert!(succeeded);
+        assert_eq!(reports_tpm2(succeeded, &text), present, "{text}");
+    }
 }
 
 #[tokio::test]

@@ -323,7 +323,7 @@ impl App {
             cancel.clone(),
         );
         let mut tab = Tab::new(
-            self.terminal_palette(),
+            self.terminal_config(),
             tab_id,
             TabProfile::Rdp(profile),
             Purpose::Rdp,

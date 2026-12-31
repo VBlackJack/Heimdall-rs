@@ -44,9 +44,9 @@ use heimdall_ssh::{
 };
 use heimdall_term::{
     CellPixels, CellPoint, FeedOutput, FindDirection, GridSize, Key, KeyLocation, KeyPress,
-    Modifiers, MotionFilter, MouseAction, MouseButton, MouseEvent, Palette, SelectionKind,
-    Terminal, TerminalConfig, TitleChange, encode_focus, encode_key, encode_mouse, encode_paste,
-    is_reported, wheel_as_arrows,
+    Modifiers, MotionFilter, MouseAction, MouseButton, MouseEvent, SelectionKind, Terminal,
+    TerminalConfig, TitleChange, encode_focus, encode_key, encode_mouse, encode_paste, is_reported,
+    wheel_as_arrows,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -197,7 +197,7 @@ pub use csharp_settings_import::{CarriedCertificates, ImportedPreferences};
 pub use detail::SavedCredentials;
 pub use external_tools::ExternalToolMessage;
 pub use file_import::{FileKind, ImportFile, PendingImport};
-pub use files_clipboard::{ClipMode, FilesClipboard};
+pub use files_clipboard::{ClipMode, FilesClipboard, SystemClipboard};
 pub use files_edit::SudoAction;
 pub use files_tab::FilesMessage;
 use files_tab::{PendingOperation, PendingPlan};
@@ -736,6 +736,9 @@ pub enum Message {
         /// What is said when it is.
         copied: Notice,
     },
+    /// Text was written to the clipboard through [`Effect::WriteClipboard`], or could not be:
+    /// another program held it. Not sent where the system gives no answer.
+    ClipboardWritten(bool),
     /// The clipboard's image arrived for the desktop of `tab`, a device-independent bitmap:
     /// it held no files and no text.
     ClipboardImage {
@@ -1240,6 +1243,7 @@ impl fmt::Debug for Message {
             Self::FileDialogFailed(_) => f.write_str("FileDialogFailed"),
             Self::ScreenshotTaken { copied } => write!(f, "ScreenshotTaken({copied})"),
             Self::SensitiveCopied { written, .. } => write!(f, "SensitiveCopied({written})"),
+            Self::ClipboardWritten(written) => write!(f, "ClipboardWritten({written})"),
             Self::DragOutFailed(failure) => write!(f, "DragOutFailed({failure:?})"),
             Self::ClipboardFiles { tab, paths } => {
                 write!(f, "ClipboardFiles({}, {})", tab.value(), paths.len())
@@ -1595,6 +1599,10 @@ pub enum Effect {
     Cast(CastEffect),
     /// Put text on the clipboard.
     WriteClipboard(String),
+    /// Put on the clipboard the text a terminal's program asked for (OSC 52). Unlike
+    /// [`Effect::WriteClipboard`] it is no copy of the user's: it replaces none still waiting
+    /// and nothing is said of it.
+    WriteRemoteClipboard(String),
     /// Put a secret on the clipboard, kept out of the clipboard history, the cloud clipboard
     /// and the monitors where the system allows it: a share's access token. The shell
     /// answers with [`Message::SensitiveCopied`] once the write is over; `copied` is what is
@@ -2222,6 +2230,7 @@ impl fmt::Debug for Effect {
             }
             Self::Cast(effect) => write!(f, "{effect:?}"),
             Self::WriteClipboard(_) => f.write_str("WriteClipboard(..)"),
+            Self::WriteRemoteClipboard(_) => f.write_str("WriteRemoteClipboard(..)"),
             Self::WriteSensitiveClipboard { .. } => f.write_str("WriteSensitiveClipboard(..)"),
             Self::Redact { run, text, .. } => write!(f, "Redact({run}, {} bytes)", text.len()),
             Self::WriteFileList(paths) => write!(f, "WriteFileList({})", paths.len()),
@@ -2720,7 +2729,7 @@ impl Tab {
     }
 
     fn new(
-        palette: Palette,
+        config: TerminalConfig,
         id: TabId,
         profile: TabProfile,
         purpose: Purpose,
@@ -2775,13 +2784,7 @@ impl Tab {
             lasted: None,
             profile,
             phase: Phase::Connecting,
-            terminal: Terminal::new(
-                grid,
-                TerminalConfig {
-                    palette,
-                    ..TerminalConfig::default()
-                },
-            ),
+            terminal: Terminal::new(grid, config),
             prompts: VecDeque::new(),
             bell: false,
             purpose,
@@ -3936,6 +3939,8 @@ pub struct App {
     certificate_chip: Box<certificate_chip::CertificateWatch>,
     /// The entries cut in a Files tab, waiting to be pasted.
     files_clipboard: Option<FilesClipboard>,
+    /// Reads what the system's clipboard tells, as the window set it.
+    system_clipboard: fn() -> SystemClipboard,
     /// The files of this computer copied in the local file browser, waiting to be pasted,
     /// where the system's clipboard holds no copied files: everywhere but Windows.
     local_copied: Vec<PathBuf>,
@@ -3969,6 +3974,9 @@ pub struct App {
     pending_restore: Option<heimdall_core::session_snapshot::SessionSnapshot>,
     /// The sealed copies of the integrated editors' unsaved text.
     drafts: recovered_edits::Drafts,
+    /// The integrated editors changed to UTF-8 for a save that has not succeeded yet: a
+    /// plain Save tries Latin-1 again first. Never stored.
+    utf8_unconfirmed: std::collections::HashSet<crate::ids::EditorId>,
     /// The hosts connected to, newest first, with the protocol, as the C#
     /// `RecentConnectionTracker` keeps them: for this run only.
     recent_hosts: Vec<(String, ProfileKind)>,
@@ -4216,6 +4224,7 @@ impl App {
             agent_survey_generation: 0,
             certificate_chip: Box::default(),
             files_clipboard: None,
+            system_clipboard: SystemClipboard::default,
             local_copied: Vec::new(),
             edit_dir: heimdall_core::paths::edit_dir(),
             address_test: None,
@@ -4232,6 +4241,7 @@ impl App {
             docking_sftp: Vec::new(),
             pending_restore,
             drafts: recovered_edits::Drafts::new(heimdall_core::paths::recovered_edits_dir()),
+            utf8_unconfirmed: std::collections::HashSet::new(),
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
             pack_policy: crate::tool_packs::machine_policy().clone(),
@@ -4602,6 +4612,10 @@ impl App {
                 } else {
                     Notice::SecretCopyFailed
                 });
+                Vec::new()
+            }
+            Message::ClipboardWritten(written) => {
+                self.clipboard_written(written);
                 Vec::new()
             }
             Message::ScreenshotTaken { copied } => {
@@ -5053,7 +5067,7 @@ impl App {
         self.keep_agent_key(&profile.id);
         let request = self.connect_request(&profile, grid, cancel.clone(), purpose);
         let mut tab = Tab::new(
-            self.terminal_palette(),
+            self.terminal_config(),
             tab_id,
             TabProfile::Ssh(profile),
             purpose,
@@ -5223,6 +5237,7 @@ impl App {
     #[expect(clippy::too_many_lines, reason = "one arm per connection event")]
     fn apply_session_event(&mut self, tab_id: TabId, event: ConnectionEvent) -> Vec<Effect> {
         let active = self.in_sight(tab_id);
+        let locked = self.is_locked();
         let remember = matches!(&event, ConnectionEvent::Question { kind, .. }
             if self.offers_remember(tab_id, kind))
         .then_some(false);
@@ -5349,7 +5364,7 @@ impl App {
                 }
                 let mut output = tab.terminal.feed(&bytes);
                 let directory = output.working_directory.take();
-                let mut effects = handle_feed(tab, output, active);
+                let mut effects = handle_feed(tab, output, active, locked);
                 if let Some(directory) = directory {
                     effects.extend(self.working_directory_reported(tab_id, directory));
                 }
@@ -5824,6 +5839,7 @@ impl App {
 
     fn sync_deadline(&mut self, tab_id: TabId, generation: u64) -> Vec<Effect> {
         let active = self.in_sight(tab_id);
+        let locked = self.is_locked();
         let Some(tab) = self.tab_mut(tab_id) else {
             return Vec::new();
         };
@@ -5841,7 +5857,7 @@ impl App {
             }
             Some(_) => {
                 let output = tab.terminal.flush_sync();
-                handle_feed(tab, output, active)
+                handle_feed(tab, output, active, locked)
             }
             None => Vec::new(),
         }
@@ -6417,7 +6433,7 @@ fn terminal_size(grid: GridSize, cell: Option<CellPixels>) -> TerminalSize {
     }
 }
 
-fn handle_feed(tab: &mut Tab, output: FeedOutput, active: bool) -> Vec<Effect> {
+fn handle_feed(tab: &mut Tab, output: FeedOutput, active: bool, locked: bool) -> Vec<Effect> {
     let mut effects = Vec::new();
     tab.write(output.replies);
     match output.title {
@@ -6433,8 +6449,9 @@ fn handle_feed(tab: &mut Tab, output: FeedOutput, active: bool) -> Vec<Effect> {
     if output.bell && !active {
         tab.bell = true;
     }
-    if let Some(text) = output.clipboard {
-        effects.push(Effect::WriteClipboard(text));
+    // Behind the lock screen nothing is written: the text is dropped, not kept for later.
+    if let Some(text) = output.clipboard.filter(|_| !locked) {
+        effects.push(Effect::WriteRemoteClipboard(text));
     }
     if let Some(deadline) = tab.terminal.sync_deadline() {
         tab.sync_generation += 1;

@@ -237,6 +237,8 @@ pub fn parse(sessions: &[RawSession]) -> Parsed {
             dynamic_forward: None,
             remote_forward: None,
             local_forwards: Vec::new(),
+            // Said as `RemoteCommandNotMapped`.
+            remote_command: None,
         });
     }
     parsed

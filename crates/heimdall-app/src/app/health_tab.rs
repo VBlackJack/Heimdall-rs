@@ -15,7 +15,9 @@
  */
 
 //! A shell tab's server health panel, as the C# SSH view's: shown on the user's word, the
-//! server asked every 15 seconds while it is.
+//! server asked while it is, at the interval of the settings.
+
+use std::time::Duration;
 
 use super::{App, Effect};
 use crate::ids::TabId;
@@ -26,6 +28,14 @@ impl App {
     #[must_use]
     pub fn polls_health(&self) -> bool {
         self.tabs.iter().any(|tab| tab.health.shown)
+    }
+
+    /// How often the servers whose health panel is shown are asked; none while no panel is,
+    /// and never a zero interval.
+    #[must_use]
+    pub fn health_interval(&self) -> Option<Duration> {
+        let interval = Duration::from_secs(u64::from(self.settings.ssh_health_interval));
+        (self.polls_health() && !interval.is_zero()).then_some(interval)
     }
 
     /// Shows or hides `tab`'s server health panel; shown, the server is asked at once.

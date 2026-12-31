@@ -188,7 +188,10 @@ fn a_failure_is_said_by_its_kind_and_never_by_the_error_text() {
         run,
         Err(ProbeFailure::Timeout),
     ));
-    assert_eq!(pane.error, Some(ProbeFailure::Timeout.text()));
+    assert_eq!(
+        pane.error.as_ref().map(LocalizedText::text),
+        Some(ProbeFailure::Timeout.text())
+    );
     assert!(pane.report.is_none());
     assert!(!pane.auditing);
 }
@@ -263,4 +266,13 @@ fn every_finding_note_category_and_rating_has_its_sentence() {
             .iter()
             .any(|f| matches!(f.kind, FindingKind::UnknownAlgorithms(1)))
     );
+}
+
+#[test]
+fn what_is_said_is_written_when_shown() {
+    use super::super::localized_text::support::deferred;
+
+    let mut pane = SshServerAuditPane::default();
+    pane.start();
+    assert!(deferred(pane.error.as_ref()), "no host");
 }

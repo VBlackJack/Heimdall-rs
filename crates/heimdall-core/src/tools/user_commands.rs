@@ -368,6 +368,11 @@ pub struct UserParameter {
     /// `fdisk -l {device}` the token before the placeholder is a switch of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flag: Option<String>,
+    /// Refuses a value that starts with `-` (read as an option) or holds `..` (walks out of a
+    /// folder), as the C# `TemplateParameter.RefuseOptionOrTraversal`. A choice is exempt: its
+    /// offered set is its check.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refuse_option_or_traversal: bool,
 }
 
 fn default_type() -> String {
@@ -388,6 +393,7 @@ impl UserParameter {
             allowed_values: None,
             quoting: None,
             flag: None,
+            refuse_option_or_traversal: false,
         }
     }
 
@@ -540,6 +546,8 @@ pub enum ValueError {
     Dangerous(String),
     /// Holds a line break or another control character: it would run more than the command.
     Control(String),
+    /// Starts with `-` or holds `..`, for a parameter that refuses them.
+    OptionOrTraversal(String),
 }
 
 /// Why a command cannot be made.
@@ -767,6 +775,12 @@ fn check_value(
         {
             return Err(ValueError::NotOffered(label()));
         }
+    }
+    if parameter.refuse_option_or_traversal
+        && !parameter.is_choice()
+        && (value.trim_start().starts_with('-') || value.contains(".."))
+    {
+        return Err(ValueError::OptionOrTraversal(label()));
     }
     let kind = parameter.kind.to_lowercase();
     match kind.as_str() {
@@ -1315,6 +1329,8 @@ pub struct ParameterDraft {
     /// The flag that introduces the value ([`UserParameter::flag`]); not edited, but kept as
     /// `quoting` is, as the C# `ParameterEntryVm.Flag`.
     pub flag: Option<String>,
+    /// [`UserParameter::refuse_option_or_traversal`]; not edited, but kept as `quoting` is.
+    pub refuse_option_or_traversal: bool,
 }
 
 impl Default for ParameterDraft {
@@ -1329,6 +1345,7 @@ impl Default for ParameterDraft {
             allowed_values: String::new(),
             quoting: None,
             flag: None,
+            refuse_option_or_traversal: false,
         }
     }
 }
@@ -1355,6 +1372,7 @@ impl ParameterDraft {
                 .unwrap_or_default(),
             quoting: parameter.quoting,
             flag: parameter.flag.clone(),
+            refuse_option_or_traversal: parameter.refuse_option_or_traversal,
         }
     }
 
@@ -1396,6 +1414,7 @@ impl ParameterDraft {
             allowed_values: (!allowed.is_empty()).then_some(allowed),
             quoting: self.quoting,
             flag: self.flag.clone(),
+            refuse_option_or_traversal: self.refuse_option_or_traversal,
         }
     }
 

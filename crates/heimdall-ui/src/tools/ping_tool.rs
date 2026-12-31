@@ -38,6 +38,7 @@ use heimdall_core::tools::ping::{
     self, PingDetail, PingInputs, PingProbeResult, PingStatsSnapshot, PingStatus,
 };
 
+use super::LocalizedText;
 use super::file_export::FileExport;
 use super::{CopySlot, ToolPane};
 use crate::i18n::fl;
@@ -89,7 +90,7 @@ pub struct PingPane {
     run: u64,
     /// Aborts the run under way, also when the pane is dropped.
     stop: Option<Handle>,
-    error: Option<String>,
+    error: Option<LocalizedText>,
     results: VecDeque<PingProbeResult>,
     stats: PingStatsSnapshot,
 }
@@ -250,7 +251,7 @@ impl PingPane {
         let inputs = match ping::validate_inputs(&self.host, &self.timeout, &self.count) {
             Ok(inputs) => inputs,
             Err(key) => {
-                self.error = Some(input_error(key));
+                self.error = Some(LocalizedText::new(move || input_error(key)));
                 return None;
             }
         };
@@ -403,7 +404,7 @@ impl PingPane {
         if let Some(err) = &self.error {
             body = body.push(
                 container(
-                    text(err.as_str())
+                    text(err.text())
                         .size(font_size::BODY)
                         .style(styles::error_text),
                 )
@@ -616,13 +617,13 @@ mod tests {
         assert_eq!(pane.start(), None);
         assert!(!pane.running);
         assert_eq!(
-            pane.error.as_deref(),
+            pane.error.as_ref().map(LocalizedText::text).as_deref(),
             Some(fl!("ui-tool-ping-error-host-invalid").as_str())
         );
         let mut pane = filled("192.0.2.1", "100001");
         assert_eq!(pane.start(), None);
         assert_eq!(
-            pane.error.as_deref(),
+            pane.error.as_ref().map(LocalizedText::text).as_deref(),
             Some(fl!("ui-tool-ping-error-count-invalid").as_str()),
             "refused, not cut to 100"
         );
@@ -681,5 +682,15 @@ mod tests {
             PingDetail::Unreachable,
         );
         assert_eq!(detail_text(&failed), fl!("ui-tool-ping-detail-unreachable"));
+    }
+
+    #[test]
+    fn what_is_said_is_written_when_shown() {
+        use super::super::localized_text::support::deferred;
+
+        let mut pane = PingPane::default();
+        pane.host.clear();
+        assert!(pane.start().is_none());
+        assert!(deferred(pane.error.as_ref()));
     }
 }

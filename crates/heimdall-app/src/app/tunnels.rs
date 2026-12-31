@@ -498,9 +498,15 @@ impl App {
             return Vec::new();
         };
         let deadline = Instant::now() + reconnect_delay(attempt);
+        // The setting is read at the first attempt of a drop: a change made while the
+        // series runs is for the next one.
+        let max = match tunnel.reconnect {
+            Some(reconnect) if attempt > 1 => reconnect.max,
+            _ => self.settings.tunnel_reconnect_attempts,
+        };
         tunnel.reconnect = Some(Reconnect {
             attempt,
-            max: RECONNECT_MAX_ATTEMPTS,
+            max,
             due: Some(deadline),
         });
         vec![Effect::TunnelRetryAt {
@@ -550,7 +556,12 @@ impl App {
             return self.stop_reconnect(id, ReconnectStop::Failed(error));
         }
         if reconnect.attempt >= reconnect.max {
-            return self.stop_reconnect(id, ReconnectStop::Exhausted);
+            let reason = if reconnect.max == RECONNECT_MAX_ATTEMPTS {
+                ReconnectStop::Exhausted
+            } else {
+                ReconnectStop::ExhaustedAfter(reconnect.max)
+            };
+            return self.stop_reconnect(id, reason);
         }
         self.schedule_reconnect(id, reconnect.attempt + 1)
     }

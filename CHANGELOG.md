@@ -11,8 +11,42 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Added
+
+- **Scrollback buffer** setting (Terminal settings): 1,000 to 100,000 lines of history per
+  terminal, 10,000 by default as before. It applies to the tabs opened after the change, is
+  carried over from the C# `TerminalScrollbackLines`, and is written to the settings file
+  only when it differs from the default.
+- **Let terminal programs write to the clipboard (OSC 52)** setting (Terminal settings),
+  off by default: a program such as tmux or vim, on a server included, can copy text to this
+  computer's clipboard, up to 128 KiB. Reading the clipboard is never answered, nothing is
+  written while the workspace is locked, and switching it off reaches the open terminals.
+  Carried over from the C# `TerminalAllowOsc52Clipboard`.
+- **Tunnel auto-reconnect max attempts** setting (SSH auto-reconnect settings): 1 to 20
+  attempts for a dropped tunnel, 5 by default as before. It is read when a tunnel drops, is
+  carried over from the C# `TunnelAutoReconnectMaxAttempts`, and is written to the settings
+  file only when it differs from the default.
+- **Server health poll interval** setting (SSH session settings): 5 to 300 seconds, 15 by
+  default as before. It applies at once, is carried over from the C#
+  `SshHealthMonitorIntervalSeconds`, and is written to the settings file only when it differs
+  from the default.
+- The server health panel shows the uptime and the load averages of a Linux server.
+- Port scanner: an open port 80, 443, 8080, 8443, 8006, 5000, 3000 or 9090 has an **Open in
+  Browser** button, over HTTPS for 443 and 8443. A scan through a gateway has none.
+
 ### Fixed
 
+- Command Library: a parameter can refuse a value that starts with a dash or holds two dots in
+  a row (`refuseOptionOrTraversal`), as in the C#. The four SSH key parameters of the shipped
+  catalogue, resynchronised with v2026.122302, now ask for it: for them `..` is newly refused,
+  while a leading dash was already refused and now gets a clearer message.
+- Most tools: an error, notice or status left on screen follows a language change instead of
+  staying in the previous language, as does the progress line of a running DNS security,
+  TLS or SecNumCloud audit. Banner, TCP ping, WHOIS, notes, SSH key and Base64 still keep the
+  previous language until their next run.
+- Files tabs: Ctrl+V no longer pastes the server entries cut or copied earlier when files were
+  copied in Explorer since: those are uploaded instead, and the cut or copied entries stay held.
+  Windows only; the "Paste" button and menu entry still paste the entries.
 - Files tabs on one server share their bookmarks: a bookmark added or removed in one tab shows
   in the others, and a tab no longer writes its own list over theirs. When writing the
   bookmarks file fails, nothing changes and the status bar says so. A file written by a newer
@@ -22,6 +56,13 @@ meant for users is published separately.
   instead of **Acceptable**, as is an RSA or ECDSA key whose size cannot be read.
 - New tunnel: a remote host written with a port, such as `db:5432`, is refused instead of
   getting the remote port added after it. An IPv6 address in brackets is taken without them.
+- Import of the C# data and of OpenSSH: a session's startup command (`RemoteCommand`) is
+  imported as its first post-connect step, typed only after the usual approval. It was left out.
+- Import of the C# data: the summary says when a session had a strict or legacy SSH crypto
+  policy or `SetEnv` variables, or a startup command no step can carry, and when a gateway had
+  such a policy. These were left out without a word. The variables are never kept.
+- Credential provider: the KeePassXC and KPScript commands run when these programs are not on the
+  `PATH`: a bare `keepassxc-cli` or `KPScript` is taken from their usual Program Files folder.
 - FTP: deleting a folder no longer stops halfway over entries the listing did not show. Without
   `MLSD`, hidden files are found with `LIST -a`; with it, a folder that only holds links the
   listing left out is emptied of them. Links written as `symlink` or `OS.unix=slink` are read as
@@ -31,6 +72,16 @@ meant for users is published separately.
   log, also on servers without `MLSD`.
 - Saving a file as root works on servers with coreutils older than 8.24, whose `sync` has no
   `-f`: the new content is flushed with `dd`. The folder is not flushed on those servers.
+- Windows: copying text (from a terminal, or "Copy path") while another program holds the
+  clipboard no longer fails in silence: the write is tried again, and the status bar says when
+  the text could not be copied.
+- Integrated editor: a file read as Latin-1 whose text holds a character Latin-1 cannot store
+  can now be saved, with a "Save as UTF-8" button beside the notice that says so.
+  Not offered for a file that also holds characters of another code page, such as Windows-1252,
+  which the conversion would damage.
+- Windows Hello: enrolment was refused on a Windows whose `tpmtool` output has accented
+  characters, French included. A Spanish Windows is now read too, and the yes is read on the line
+  that says whether the TPM is present.
 
 ## [2026.123001] - 2026-12-30
 
