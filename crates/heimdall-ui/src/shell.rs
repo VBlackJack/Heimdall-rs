@@ -100,6 +100,8 @@ mod floating_files;
 mod floating_find;
 #[cfg(test)]
 mod recovered_hand_over;
+#[cfg(test)]
+mod save_gate_tests;
 mod settings_page;
 mod tab_strip;
 
@@ -2043,6 +2045,8 @@ pub struct Shell {
     search: String,
     /// What the tool tabs hold, by tab.
     tools: crate::tools::ToolPanes,
+    /// Told of the lock, so that a save dialog answered behind it writes nothing.
+    save_gate: std::sync::Arc<crate::file_dialog::SaveGate>,
     /// What the filter of the sidebar's Tools tab holds.
     tools_filter: String,
     /// What the Tools page's search holds.
@@ -2367,6 +2371,7 @@ impl Shell {
             letterbox_hints: HashMap::new(),
             search: String::new(),
             tools: crate::tools::ToolPanes::default(),
+            save_gate: crate::file_dialog::save_gate(),
             tools_filter: String::new(),
             tools_search: String::new(),
             tour: None,
@@ -3091,6 +3096,7 @@ impl Shell {
         let shown = self.shown_tab_id();
         let dialog_before = self.cmdlib_dialog_tab();
         let task = self.apply(message);
+        self.follow_save_gate();
         self.follow_shown_tab(shown);
         // The command library's dialog takes the keyboard when it opens (the C#
         // `TxtTitle.Focus()`), and gives it back to the library's search box when it closes.
@@ -4060,6 +4066,16 @@ impl Shell {
         self.app.update(message)
     }
 
+    /// The save dialogs told of the lock; once unlocked, what one of them answered behind
+    /// it is said to have saved nothing.
+    fn follow_save_gate(&mut self) {
+        let locked = self.app.is_locked() || self.app.pin_asked();
+        self.save_gate.set_locked(locked);
+        if !locked && self.save_gate.take_dropped() {
+            self.app.report_dropped_save();
+        }
+    }
+
     /// Before a lock that closes the tabs: the tool tabs' notes written, and the core told
     /// what is still unsaved, which it keeps open.
     fn write_notes_before_lock(&mut self) {
@@ -4776,13 +4792,14 @@ impl Shell {
             .highlighting(self.terminal_highlighting())
             .ctrl_v(self.app.settings().ctrl_v_paste)
             .ctrl_k(self.app.settings().ctrl_k_terminal)
+            .copy_on_select(self.app.settings().terminal_copy_on_select)
             .interactive(interactive)
             .reduced_motion(self.reduced_motion)
             .font(self.terminal_font())
             .font_size(self.font_size(tab.id))
             .on_zoom(|zoom| Message::Shortcut(WindowShortcut::Zoom(zoom)));
         // Shift+right-click offers to save the selection to the command library, in a
-        // session of text drawn in the main window; a plain right-click still pastes.
+        // session of text drawn in the main window; a plain right-click keeps its own act.
         if self.app.can_capture_command(tab) && !self.app.is_floating(tab.id) {
             view.on_capture_menu(|tab| Message::OpenTreeMenu(TreeMenu::Capture(tab)))
         } else {

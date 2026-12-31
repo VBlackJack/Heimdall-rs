@@ -110,6 +110,8 @@ pub enum SettingsMessage {
     TerminalScrollbackLines(u32),
     /// Whether a terminal's program may write to the clipboard (OSC 52), open ones included.
     TerminalOsc52Write(bool),
+    /// Whether releasing a selection in a terminal copies it, open terminals included.
+    TerminalCopyOnSelect(bool),
     /// Attempts to open a dropped tunnel again, from the next drop; one out of the
     /// accepted range is ignored.
     TunnelReconnectAttempts(u32),
@@ -831,6 +833,9 @@ impl App {
                     .retain(|s| *s != citrix_cache::CitrixSetting::StorePrefix);
             }
             SettingsMessage::PreventSleep(on) => self.settings.prevent_sleep = *on,
+            SettingsMessage::TerminalCopyOnSelect(on) => {
+                self.settings.terminal_copy_on_select = *on;
+            }
             SettingsMessage::RdpBuiltinCompression(on) => {
                 self.settings.builtin_rdp_compression = *on;
             }

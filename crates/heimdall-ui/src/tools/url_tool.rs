@@ -64,6 +64,11 @@ pub struct UrlPane {
 }
 
 impl UrlPane {
+    /// Whether something typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        super::has_text(&self.decoded) || super::has_text(&self.encoded)
+    }
+
     /// What its first box holds, for the tests of what a tool opens on.
     #[cfg(test)]
     pub(super) fn first_box(&self) -> String {

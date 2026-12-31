@@ -518,6 +518,8 @@ pub struct Terminal {
     palette: Palette,
     /// Contrast adjustments already worked out; behind a lock as drawing only borrows.
     contrast: Mutex<ContrastMemo>,
+    /// The selection is a match the search selected, not one the user made.
+    selection_from_search: bool,
     cell_pixels: Option<CellPixels>,
     /// The working folder reports, which the emulator ignores, read beside it.
     directory: WorkingDirectoryScanner,
@@ -546,6 +548,7 @@ impl Terminal {
             clipboard: config.clipboard,
             palette: config.palette,
             contrast: Mutex::new(ContrastMemo::default()),
+            selection_from_search: false,
             cell_pixels: None,
             directory: WorkingDirectoryScanner::new(),
         }
@@ -778,6 +781,7 @@ impl Terminal {
             Selection::new(SelectionType::Simple, Point::new(line, start), Side::Left);
         selection.update(Point::new(line, end), Side::Right);
         self.term.selection = Some(selection);
+        self.selection_from_search = true;
         // Scrolling stops at either end of the history by itself.
         let offset = FIND_CONTEXT_LINES - line.0;
         self.term
@@ -830,6 +834,7 @@ impl Terminal {
             SelectionKind::Block => SelectionType::Block,
         };
         self.term.selection = Some(Selection::new(kind, point, side));
+        self.selection_from_search = false;
     }
 
     /// Moves the free end of the selection to `to`.
@@ -837,12 +842,15 @@ impl Terminal {
         let (point, side) = self.grid_point(to);
         if let Some(selection) = self.term.selection.as_mut() {
             selection.update(point, side);
+            // Extended by the user, a match becomes their own selection.
+            self.selection_from_search = false;
         }
     }
 
     /// Removes the selection.
     pub fn clear_selection(&mut self) {
         self.term.selection = None;
+        self.selection_from_search = false;
     }
 
     /// Whether a selection was started, even one still empty (a click not dragged): a
@@ -861,6 +869,23 @@ impl Terminal {
             SelectionType::Block => self.block_text(),
             _ => self.term.selection_to_string(),
         }
+    }
+
+    /// The text a copy gesture takes where selecting copies nothing: the user's own
+    /// selection, holding text and at least partly in view. None for a match the search
+    /// selected, or for a selection scrolled away.
+    #[must_use]
+    pub fn copyable_selection(&self) -> Option<String> {
+        if self.selection_from_search {
+            return None;
+        }
+        let range = self.term.selection.as_ref()?.to_range(&self.term)?;
+        let top = -to_i32(self.display_offset());
+        let bottom = top + to_i32(self.term.screen_lines()) - 1;
+        if range.end.line.0 < top || range.start.line.0 > bottom {
+            return None;
+        }
+        self.selected_text().filter(|text| !text.is_empty())
     }
 
     /// The text of the whole session, history and screen: the rows the terminal wrapped are
