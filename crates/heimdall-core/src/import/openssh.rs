@@ -1785,6 +1785,18 @@ fn split_arguments(raw: &str) -> Option<Vec<Argument<'_>>> {
     Some(arguments)
 }
 
+/// What each argument of `raw` says, as OpenSSH reads them; `None` when a quote is left
+/// open.
+pub(crate) fn read_arguments(raw: &str) -> Option<Vec<String>> {
+    let arguments = split_arguments(raw)?;
+    Some(
+        arguments
+            .into_iter()
+            .map(|argument| argument.text)
+            .collect(),
+    )
+}
+
 /// The first argument of a line, its quotes and escapes read; `None` when there is none or
 /// a quote is left open.
 fn first_argument(line: &str) -> Option<String> {

@@ -120,6 +120,7 @@ fois.
 
 ### Ce qui n'est pas importé
 
+- **Les connexions HTTP et HTTPS de mRemoteNG.** Créez une session Web pour chacune.
 - **Mots de passe, phrases secrètes, code PIN et autres secrets.** Le C# les protège avec
   Windows DPAPI, que seul ce compte Windows peut défaire. Saisissez chaque mot de passe de
   nouveau à la première connexion et enregistrez-le dans le coffre.

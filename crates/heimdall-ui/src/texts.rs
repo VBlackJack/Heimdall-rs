@@ -811,6 +811,12 @@ pub fn validation_issue(issue: ValidationIssue) -> String {
 #[must_use]
 pub fn skip_reason(reason: &SkipReason) -> String {
     match reason {
+        // Heimdall opens web consoles itself: the way to have this one is said.
+        SkipReason::NotSsh(kind)
+            if kind.eq_ignore_ascii_case("http") || kind.eq_ignore_ascii_case("https") =>
+        {
+            fl!("ui-import-skip-web-console", kind = server_text(kind))
+        }
         SkipReason::NotSsh(kind) => fl!("ui-import-skip-not-ssh", kind = server_text(kind)),
         SkipReason::MissingHost => fl!("ui-import-skip-missing-host"),
         SkipReason::InvalidHost(host) => {
@@ -1750,6 +1756,19 @@ mod tests {
         assert!(skip_reason(&SkipReason::InvalidLocalTunnelPort(70000)).contains("70000"));
         assert!(skip_reason(&SkipReason::NotSsh("RDP".to_owned())).contains("RDP"));
         assert!(skip_reason(&SkipReason::InvalidHost("bad host".to_owned())).contains("bad host"));
+    }
+
+    #[test]
+    fn a_web_console_left_out_says_to_create_a_web_session() {
+        let said = skip_reason(&SkipReason::NotSsh("https".to_owned()));
+        assert!(said.contains("Web session"), "{said}");
+        assert!(skip_reason(&SkipReason::NotSsh("HTTP".to_owned())).contains("Web session"));
+        assert!(!skip_reason(&SkipReason::NotSsh("Gopher".to_owned())).contains("Web"));
+        for language in ["en", "es", "fr"] {
+            let loader = loader_in(language);
+            let said = i18n_embed_fl::fl!(loader, "ui-import-skip-web-console", kind = "HTTPS");
+            assert!(said.contains("Web"), "{language}: {said}");
+        }
     }
 
     #[test]

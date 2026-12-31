@@ -2826,7 +2826,33 @@ impl CommandLibraryPane {
                     let name = parameter.name.clone();
                     let value = self.value(reference, parameter).unwrap_or_default();
                     let catalog = matches!(reference, CommandRef::Catalog(_));
-                    row![
+                    let on_value = move |typed: String| {
+                        send(if catalog {
+                            CommandLibraryMessage::Param(id.clone(), name.clone(), typed)
+                        } else {
+                            CommandLibraryMessage::UserParam(id.clone(), name.clone(), typed)
+                        })
+                    };
+                    let field: Element<'a, Message> = if parameter.is_choice() {
+                        let (options, chosen, shown) = choice_options(parameter, &value);
+                        pick_list(options, chosen, move |choice: Choice<String>| {
+                            on_value(choice.value.unwrap_or_default())
+                        })
+                        .placeholder(shown)
+                        .width(iced::Length::Fill)
+                        .text_size(font_size::BODY)
+                        .style(styles::pick_list)
+                        .menu_style(styles::menu)
+                        .into()
+                    } else {
+                        text_input(parameter.default_value.as_deref().unwrap_or(""), &value)
+                            .size(font_size::BODY)
+                            .padding(super::INPUT_PADDING)
+                            .style(styles::text_input)
+                            .on_input(on_value)
+                            .into()
+                    };
+                    let line = row![
                         text(if parameter.label.is_empty() {
                             parameter.name.clone()
                         } else {
@@ -2834,25 +2860,25 @@ impl CommandLibraryPane {
                         })
                         .size(font_size::BODY)
                         .width(PARAM_LABEL_WIDTH),
-                        text_input(parameter.default_value.as_deref().unwrap_or(""), &value)
-                            .size(font_size::BODY)
-                            .padding(super::INPUT_PADDING)
-                            .style(styles::text_input)
-                            .on_input(move |typed| {
-                                send(if catalog {
-                                    CommandLibraryMessage::Param(id.clone(), name.clone(), typed)
-                                } else {
-                                    CommandLibraryMessage::UserParam(
-                                        id.clone(),
-                                        name.clone(),
-                                        typed,
-                                    )
-                                })
-                            }),
+                        field,
                     ]
                     .spacing(spacing::SM)
-                    .align_y(iced::Alignment::Center)
-                    .into()
+                    .align_y(iced::Alignment::Center);
+                    match parameter
+                        .description
+                        .as_deref()
+                        .filter(|description| !description.trim().is_empty())
+                    {
+                        Some(description) => styles::tip(
+                            line,
+                            text(description.to_owned()).size(font_size::CAPTION),
+                            iced::widget::tooltip::Position::Bottom,
+                        )
+                        .padding(styles::TOOLTIP_PADDING)
+                        .style(styles::tooltip)
+                        .into(),
+                        None => line.into(),
+                    }
                 }))
                 .spacing(spacing::XS),
             );
@@ -3032,6 +3058,44 @@ impl<T> std::fmt::Display for Choice<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.label)
     }
+}
+
+/// The entries of a choice's list, the one chosen and what the closed list says when none
+/// is, `held` being the parameter's value. Chosen is the value held, else the default, case
+/// ignored; a value not offered shows itself, so that what is refused is seen. An optional
+/// choice without a default can be left out again.
+fn choice_options(
+    parameter: &UserParameter,
+    held: &str,
+) -> (Vec<Choice<String>>, Option<Choice<String>>, String) {
+    let default = parameter.default_value.as_deref().unwrap_or("");
+    let mut options = Vec::new();
+    if !parameter.required && default.trim().is_empty() {
+        options.push(Choice::new(None, fl!("ui-tool-cmdlib-choice-leave-out")));
+    }
+    options.extend(
+        parameter
+            .choices()
+            .into_iter()
+            .map(|value| Choice::new(Some(value.clone()), value)),
+    );
+    let wanted = if held.trim().is_empty() {
+        default.trim()
+    } else {
+        held.trim()
+    };
+    let exact = options
+        .iter()
+        .find(|option| option.value.as_deref() == Some(wanted));
+    let chosen = exact
+        .or_else(|| {
+            options.iter().find(|option| match &option.value {
+                Some(value) => value.eq_ignore_ascii_case(wanted),
+                None => wanted.is_empty(),
+            })
+        })
+        .cloned();
+    (options, chosen, wanted.to_owned())
 }
 
 /// A filter drop-down of `width`, `current` chosen in `options`.
@@ -3651,9 +3715,11 @@ pub(super) fn generate_error(error: &GenerateError) -> String {
 pub(super) fn value_error(error: &ValueError) -> String {
     match error {
         ValueError::Required(label) => fl!("ui-tool-cmdlib-value-required", label = label.as_str()),
-        ValueError::NotOffered(label) => {
-            fl!("ui-tool-cmdlib-value-not-offered", label = label.as_str())
-        }
+        ValueError::NotOffered { label, offered } => fl!(
+            "ui-tool-cmdlib-value-not-offered",
+            label = label.as_str(),
+            values = offered.join(", ")
+        ),
         ValueError::NotInteger(label) => {
             fl!("ui-tool-cmdlib-value-not-integer", label = label.as_str())
         }
@@ -6278,6 +6344,62 @@ mod tests {
             pane.update(CommandLibraryMessage::Copy(trace)),
             Outcome::None
         );
+    }
+
+    #[test]
+    fn a_refused_choice_names_the_values_offered() {
+        let mut pane = CommandLibraryPane::default();
+        let id = "ausearch-find-key".to_owned();
+        for (name, value) in [("key", "sudoers"), ("start", "x")] {
+            pane.update(CommandLibraryMessage::Param(
+                id.clone(),
+                name.to_owned(),
+                value.to_owned(),
+            ));
+        }
+        let entry = catalogue_entry(&id).expect("shipped");
+        let error = pane
+            .render(&CommandRef::Catalog(id), &entry.localized("en"))
+            .expect_err("not offered");
+        let said = generate_error(&error);
+        assert!(
+            said.contains("today") && said.contains("this-month"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_choice_shows_what_its_command_would_take() {
+        let parameter = |required, default: Option<&str>| UserParameter {
+            kind: "choice".to_owned(),
+            required,
+            default_value: default.map(str::to_owned),
+            allowed_values: Some(["a", " ", "B", "B "].map(str::to_owned).to_vec()),
+            ..UserParameter::new("p")
+        };
+        let shown = |parameter: &UserParameter, held: &str| {
+            let (options, chosen, otherwise) = choice_options(parameter, held);
+            let values: Vec<Option<String>> = options.into_iter().map(|o| o.value).collect();
+            (values, chosen.map(|o| o.value), otherwise)
+        };
+        let offered = vec![Some("a".to_owned()), Some("B".to_owned())];
+        let with_leave_out: Vec<_> = std::iter::once(None).chain(offered.clone()).collect();
+        assert_eq!(
+            shown(&parameter(false, None), ""),
+            (with_leave_out, Some(None), String::new())
+        );
+        assert_eq!(shown(&parameter(true, None), "").0, offered);
+        assert_eq!(shown(&parameter(true, None), "").1, None);
+        let chosen_b = Some(Some("B".to_owned()));
+        assert_eq!(shown(&parameter(true, Some("b")), "").1, chosen_b);
+        assert_eq!(shown(&parameter(true, Some("a")), "b").1, chosen_b);
+        let pair = UserParameter {
+            allowed_values: Some(["-v", "-V"].map(str::to_owned).to_vec()),
+            ..parameter(true, None)
+        };
+        assert_eq!(shown(&pair, "-V").1, Some(Some("-V".to_owned())));
+        let refused = shown(&parameter(true, Some("a")), "x");
+        assert_eq!((refused.1, refused.2.as_str()), (None, "x"));
     }
 
     #[test]

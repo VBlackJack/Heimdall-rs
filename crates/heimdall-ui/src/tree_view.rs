@@ -427,6 +427,7 @@ fn reach_text(reach: &Verdict) -> String {
             "ui-tree-reachability-unchecked",
             reason = match why {
                 Unchecked::BehindGateway => fl!("ui-reachability-reason-behind-gateway"),
+                Unchecked::BehindRdGateway => fl!("ui-reachability-reason-behind-rd-gateway"),
                 Unchecked::ThroughProxy => fl!("ui-reachability-reason-through-proxy"),
                 Unchecked::NoPort => fl!("ui-reachability-reason-no-port"),
                 Unchecked::NoHost => fl!("ui-reachability-reason-no-host"),

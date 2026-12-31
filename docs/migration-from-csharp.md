@@ -108,6 +108,7 @@ as the C# does, so importing the same file twice adds its sessions twice.
 
 ### What is not imported
 
+- **HTTP and HTTPS connections of mRemoteNG.** Create a Web session for each.
 - **Passwords, passphrases, the PIN and other secrets.** The C# protects them with
   Windows DPAPI, which only that Windows account can reverse. Enter each password again
   at the first connection and save it in the vault.
