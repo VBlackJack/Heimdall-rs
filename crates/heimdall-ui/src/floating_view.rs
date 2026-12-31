@@ -229,7 +229,7 @@ pub fn floating_message_allowed(message: &Message, tab: &Tab) -> bool {
             | AppMessage::Pointer { tab: named, .. }
             | AppMessage::Resize { tab: named, .. }
             | AppMessage::Copy(named)
-            | AppMessage::CopySelection(named)
+            | AppMessage::CopySelection { tab: named, .. }
             | AppMessage::ClipboardText { tab: named, .. }
             | AppMessage::ScrollHistory { tab: named, .. }
             | AppMessage::DesktopInput { tab: named, .. }

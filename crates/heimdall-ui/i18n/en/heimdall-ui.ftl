@@ -1797,7 +1797,7 @@ ui-settings-terminal-scrollback-refused = Terminal scrollback must be between { 
 ui-settings-terminal-osc52-write = Let terminal programs write to the clipboard (OSC 52)
 ui-settings-terminal-osc52-write-hint = A program in a terminal, on a server included, can then replace what you are about to paste. Reading the clipboard stays blocked.
 ui-settings-terminal-copy-on-select = Copy text as soon as it is selected
-ui-settings-terminal-copy-on-select-hint = When off, right-click or Ctrl+C copies the selected text, then drops the selection. Without a selection, right-click pastes and Ctrl+C reaches the shell.
+ui-settings-terminal-copy-on-select-hint = When off, right-click or Ctrl+C copies your visible selection (not a search match), then drops it. Without one, right-click pastes and Ctrl+C reaches the shell.
 
 ## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
 ui-settings-terminal-highlights = Highlight log keywords in terminals

@@ -100,6 +100,8 @@ struct State {
     last_motion: Option<(usize, usize)>,
     wheel: f32,
     /// Ctrl+C copied the selection: the repeats of C are nobody's until it is released.
+    /// Reset with the rest of the state when another tab takes this place: repeats of a C
+    /// still held then reach that tab's session.
     swallow_c: bool,
     modifiers: keyboard::Modifiers,
     preedit: Option<String>,
@@ -227,8 +229,9 @@ impl<'a, M> TerminalView<'a, M> {
     }
 
     /// Shift with the right button asks for the menu that saves the selection to the command
-    /// library with `on_capture_menu`, as the C# terminal page does, instead of pasting; a
-    /// right click without Shift still pastes. Left unset, Shift+right-click does nothing.
+    /// library with `on_capture_menu`, as the C# terminal page does; a right click without
+    /// Shift pastes, or copies a waiting selection where selecting copies nothing. Left
+    /// unset, Shift+right-click does nothing.
     #[must_use]
     pub fn on_capture_menu(mut self, on_capture_menu: fn(TabId) -> M) -> Self {
         self.on_capture_menu = Some(on_capture_menu);
@@ -503,9 +506,14 @@ impl<M> Widget<M, Theme, iced::Renderer> for TerminalView<'_, M> {
                     && !*repeat
                     && keys::is_ctrl_c(key, *physical_key, *modifiers)
                     && self.terminal.copyable_selection().is_some()
+                    && let Some(input) =
+                        key_input(key, *physical_key, *location, *modifiers, text.as_deref())
                 {
                     state.swallow_c = true;
-                    shell.publish((self.wrap)(AppMessage::CopySelection(self.tab)));
+                    shell.publish((self.wrap)(AppMessage::CopySelection {
+                        tab: self.tab,
+                        input,
+                    }));
                     shell.capture_event();
                     return;
                 }

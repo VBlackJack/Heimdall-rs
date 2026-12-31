@@ -721,9 +721,14 @@ pub enum Message {
     ResetFind(TabId),
     /// Copy the selection.
     Copy(TabId),
-    /// Copy the selection a gesture took where selecting copies nothing, then drop it:
-    /// Ctrl+C in a terminal showing one.
-    CopySelection(TabId),
+    /// Ctrl+C in a terminal showing a selection, where selecting copies nothing: copy it,
+    /// then drop it. With nothing left to copy, the key is the session's.
+    CopySelection {
+        /// Tab.
+        tab: TabId,
+        /// The key press.
+        input: KeyInput,
+    },
     /// Paste the clipboard.
     PasteRequest(TabId),
     /// The clipboard's text arrived for a paste into `tab`.
@@ -1255,7 +1260,7 @@ impl fmt::Debug for Message {
             Self::ResetFind(tab) => write!(f, "ResetFind({})", tab.value()),
             Self::ScrollHistory { tab, lines } => write!(f, "Scroll({}, {lines})", tab.value()),
             Self::Copy(tab) => write!(f, "Copy({})", tab.value()),
-            Self::CopySelection(tab) => write!(f, "CopySelection({})", tab.value()),
+            Self::CopySelection { tab, .. } => write!(f, "CopySelection({})", tab.value()),
             Self::PasteRequest(tab) => write!(f, "PasteRequest({})", tab.value()),
             Self::ClipboardText { tab, .. } => write!(f, "ClipboardText({}, ..)", tab.value()),
             Self::FileDialogFailed(_) => f.write_str("FileDialogFailed"),
@@ -4707,7 +4712,7 @@ impl App {
             | Message::FindInTerminal { .. }
             | Message::ResetFind(_)
             | Message::Copy(_)
-            | Message::CopySelection(_)
+            | Message::CopySelection { .. }
             | Message::PasteRequest(_)
             | Message::SendClipboard(_)
             | Message::ClipboardText { .. }
@@ -5828,7 +5833,7 @@ impl App {
                 .map(Effect::WriteClipboard)
                 .into_iter()
                 .collect(),
-            Message::CopySelection(tab) => self.copy_selection(tab),
+            Message::CopySelection { tab, input } => self.copy_selection(tab, &input),
             Message::PasteRequest(tab) => vec![Effect::ReadClipboard { tab }],
             Message::SendClipboard(tab) => self
                 .tab(tab)
@@ -5869,19 +5874,21 @@ impl App {
     }
 
     /// Where selecting copies nothing, copies the selection `tab_id` shows and drops it,
-    /// whether its session is open or ended. Nothing reaches a session, broadcast or not.
-    fn copy_selection(&mut self, tab_id: TabId) -> Vec<Effect> {
-        if self.settings.terminal_copy_on_select || self.dialog.is_some() {
+    /// whether its session is open or ended; nothing then reaches a session, broadcast or
+    /// not. With nothing to copy, output having erased the selection since it was drawn
+    /// included, `input` is typed as any key, so the interrupt is not lost.
+    fn copy_selection(&mut self, tab_id: TabId, input: &KeyInput) -> Vec<Effect> {
+        if self.dialog.is_some() {
             return Vec::new();
         }
-        let Some(tab) = self.tab_mut(tab_id) else {
-            return Vec::new();
-        };
-        let Some(text) = tab.terminal.copyable_selection() else {
-            return Vec::new();
-        };
-        tab.terminal.clear_selection();
-        vec![Effect::WriteClipboard(text)]
+        if !self.settings.terminal_copy_on_select
+            && let Some(tab) = self.tab_mut(tab_id)
+            && let Some(text) = tab.terminal.copyable_selection()
+        {
+            tab.terminal.clear_selection();
+            return vec![Effect::WriteClipboard(text)];
+        }
+        self.key(tab_id, input)
     }
 
     fn clipboard_text(&mut self, tab_id: TabId, text: Option<String>) -> Vec<Effect> {

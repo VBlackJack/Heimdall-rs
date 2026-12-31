@@ -186,7 +186,19 @@ impl Session {
     }
 
     fn ctrl_c(&mut self) -> Vec<Effect> {
-        self.app.update(Message::CopySelection(self.tab))
+        self.app.update(Message::CopySelection {
+            tab: self.tab,
+            input: KeyInput {
+                key: Key::Character('c'),
+                text: Some("\u{3}".to_owned()),
+                physical_digit: None,
+                location: KeyLocation::Standard,
+                modifiers: Modifiers {
+                    ctrl: true,
+                    ..Modifiers::default()
+                },
+            },
+        })
     }
 
     fn typed(&mut self, c: char) {
@@ -338,4 +350,15 @@ fn off_typing_or_pasting_drops_the_selection() {
         text: Some("x".to_owned()),
     });
     assert_eq!(session.selected(), None);
+}
+
+#[test]
+fn off_ctrl_c_whose_selection_output_erased_interrupts() {
+    let mut session = Session::new(false);
+    session.select(false);
+    // Erases the screen, and the selection with it, after the view saw it.
+    session.output(b"\x1b[2J");
+    session.sink.taken();
+    assert!(session.ctrl_c().is_empty());
+    assert_eq!(session.sink.taken(), b"\x03");
 }

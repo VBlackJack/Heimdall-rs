@@ -1659,7 +1659,7 @@ ui-settings-terminal-scrollback-refused = El historial de la terminal debe estar
 ui-settings-terminal-osc52-write = Permitir que los programas del terminal escriban en el portapapeles (OSC 52)
 ui-settings-terminal-osc52-write-hint = Un programa de un terminal, incluso en un servidor, puede entonces reemplazar lo que está a punto de pegar. La lectura del portapapeles sigue bloqueada.
 ui-settings-terminal-copy-on-select = Copiar el texto en cuanto se selecciona
-ui-settings-terminal-copy-on-select-hint = Si se desactiva, el clic derecho o Ctrl+C copian el texto seleccionado y después quitan la selección. Sin selección, el clic derecho pega y Ctrl+C llega al shell.
+ui-settings-terminal-copy-on-select-hint = Si se desactiva, el clic derecho o Ctrl+C copian su selección visible (no un resultado de búsqueda) y después la quitan. Sin ella, el clic derecho pega y Ctrl+C llega al shell.
 
 ## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
 ui-settings-terminal-highlights = Resaltar palabras clave de registros en los terminales

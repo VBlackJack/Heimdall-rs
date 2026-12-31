@@ -199,7 +199,7 @@ fn sent(shell: &Shell, events: Vec<iced::Event>) -> (usize, usize) {
     let mut counts = (0, 0);
     for message in ui.into_messages() {
         match message {
-            Message::App(AppMessage::CopySelection(_)) => counts.0 += 1,
+            Message::App(AppMessage::CopySelection { .. }) => counts.0 += 1,
             Message::App(AppMessage::Key { .. }) => counts.1 += 1,
             _ => {}
         }
