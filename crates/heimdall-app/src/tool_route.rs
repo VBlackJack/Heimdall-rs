@@ -61,7 +61,9 @@ impl ToolId {
             | Self::TlsAudit
             | Self::Smb
             | Self::FwTest
-            | Self::SecNumCloud => RouteSupport::Tcp,
+            | Self::SecNumCloud
+            // The SSH audit's reading of the banner and the algorithm lists.
+            | Self::SshServerAudit => RouteSupport::Tcp,
             // ICMP (PING, TCPTRACE's TTL probes), ARP (ARPMON), a broadcast datagram (WOL),
             // UDP (SNMP, DNS) and the ping sweep of NETMAP.
             Self::Ping
@@ -187,6 +189,11 @@ mod tests {
         ] {
             assert_eq!(tool.route_support(), RouteSupport::Tcp, "{tool:?}");
         }
+    }
+
+    #[test]
+    fn the_ssh_server_audit_is_routed() {
+        assert_eq!(ToolId::SshServerAudit.route_support(), RouteSupport::Tcp);
     }
 
     #[test]

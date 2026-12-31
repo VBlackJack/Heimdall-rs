@@ -11,6 +11,14 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Added
+
+- SSH Server Audit: **Several servers** audits ticked SSH and SFTP sessions and typed
+  `host[:port]` lines at once (200 at most, four at a time on each route). Each server and its
+  route are listed before Start, rows arrive as servers answer, and each result is compared with
+  the first one of the tool tab (kept in memory only). Exported as CSV.
+- SSH Server Audit: **Route via** a gateway, and Cancel now stops the probe itself.
+
 ## [2026.123101] - 2026-12-31
 
 Unsigned pre-release, for testing only.

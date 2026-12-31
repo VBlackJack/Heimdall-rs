@@ -4704,6 +4704,7 @@ ui-tool-sshaudit-fleet-error = Échec de l'analyse de conformité du parc : { $e
 ui-tool-sshaudit-fleet-target-profile = Profil
 ui-tool-sshaudit-fleet-target-gateway = Passerelle
 ui-tool-sshaudit-fleet-target-host-key = Clé d'hôte
+ui-tool-sshaudit-fleet-line = [{ $kind }] { $name } : { $what }
 ui-tool-sshaudit-fleet-finding-legacy = Autorise des algorithmes cryptographiques anciens (SHA-1 / CBC / ssh-rsa).
 ui-tool-sshaudit-fleet-finding-key-missing = Le fichier de clé SSH configuré est introuvable ou illisible.
 ui-tool-sshaudit-fleet-finding-key-unparseable = Le fichier de clé SSH configuré est corrompu ou dans un format non reconnu.
@@ -4860,6 +4861,42 @@ ui-tool-sshserveraudit-column-category = Catégorie
 ui-tool-sshserveraudit-column-algorithm = Algorithme
 ui-tool-sshserveraudit-column-rating = Note
 ui-tool-sshserveraudit-column-notes = Remarques
+ui-tool-sshserveraudit-batch-title = Plusieurs serveurs
+ui-tool-sshserveraudit-batch-choose = Choisir les sessions
+ui-tool-sshserveraudit-batch-close = Masquer le choix
+ui-tool-sshserveraudit-batch-sessions = Sessions SSH et SFTP enregistrées
+ui-tool-sshserveraudit-batch-no-sessions = Aucune session SSH ou SFTP enregistrée
+ui-tool-sshserveraudit-batch-typed = Autres serveurs, un hôte ou hôte:port par ligne
+ui-tool-sshserveraudit-batch-review = Vérifier les cibles
+ui-tool-sshserveraudit-batch-targets = { $count ->
+    [one] { $count } serveur
+   *[other] { $count } serveurs
+ }
+ui-tool-sshserveraudit-batch-sign-in = Passerelles à ouvrir : { $names }. Votre agent SSH peut vous solliciter.
+ui-tool-sshserveraudit-batch-start = Démarrer
+ui-tool-sshserveraudit-batch-progress = { $total ->
+    [one] { $done } sur { $total } serveur terminé
+   *[other] { $done } sur { $total } serveurs terminés
+ }
+ui-tool-sshserveraudit-batch-error-none = Cochez une session ou saisissez un serveur
+ui-tool-sshserveraudit-batch-error-too-many = { $count } serveurs : au plus { $max } peuvent être audités à la fois
+ui-tool-sshserveraudit-batch-error-line = La ligne { $line } n'est ni un hôte ni un hôte:port
+ui-tool-sshserveraudit-batch-error-changed = Les sessions ou les routes ont changé depuis leur affichage : vérifiez la liste, puis démarrez
+ui-tool-sshserveraudit-batch-waiting = En attente
+ui-tool-sshserveraudit-batch-cancelled = Annulé
+ui-tool-sshserveraudit-batch-locked = Arrêté par le verrouillage
+ui-tool-sshserveraudit-batch-proxy = Non pris en charge : la session passe par un proxy
+ui-tool-sshserveraudit-batch-missing = La passerelle de ce serveur est introuvable
+ui-tool-sshserveraudit-batch-via = via { $gateway }
+ui-tool-sshserveraudit-batch-verdict = Note { $grade } - ANSSI { $anssi } - Post-quantique { $pq } - KEX strict { $strict }
+ui-tool-sshserveraudit-batch-drift-regressed = Dégradé
+ui-tool-sshserveraudit-batch-drift-improved = Amélioré
+ui-tool-sshserveraudit-batch-drift-changed = Modifié
+ui-tool-sshserveraudit-batch-drift-same = Identique
+ui-tool-sshserveraudit-batch-drift-new = Nouveau
+ui-tool-sshserveraudit-batch-drift-not-compared = Non comparé
+ui-tool-sshserveraudit-batch-use-reference = Prendre comme référence
+ui-tool-sshserveraudit-batch-reference-note = Les références ne sont gardées que dans cet onglet : le fermer les perd
 ui-tool-sshserveraudit-help =
     Audit de serveur SSH
 
@@ -4875,6 +4912,8 @@ ui-tool-sshserveraudit-help =
     - Échange de clés post-quantique et KEX strict (Terrapin, CVE-2023-48795)
     - Socle ANSSI / SecNumCloud et note globale (de A+ à F)
     - Un fichier sshd_config.d durci, limité aux algorithmes recommandés que le serveur propose déjà
+
+    "Passer par" atteint le serveur par une passerelle. "Plusieurs serveurs" audite à la fois les sessions cochées et les serveurs saisis : la liste et chaque route sont affichées avant de démarrer, et chaque résultat est comparé au premier de l'onglet.
 
 ui-tool-tlsaudit-name = Auditeur TLS
 ui-tool-tlsaudit-description = Auditeur de configuration TLS/SSL avec analyse des suites de chiffrement
@@ -6983,6 +7022,8 @@ ui-settings-rdp-redirection-indicators = Toujours afficher tous les indicateurs 
 ui-settings-rdp-redirection-indicators-hint = Affiche aussi les redirections non partagées sur la barre d'une session RDP, au lieu de les ranger derrière le badge "+N".
 # "Route via" des outils réseau : leurs connexions TCP faites depuis une passerelle SSH.
 ui-tool-route-label = Passer par
+ui-tool-route-unknown = Passerelle indisponible
+ui-tool-route-cannot-use = Les outils ne peuvent pas utiliser cette passerelle. Choisissez-en une autre, ou Direct.
 ui-tool-route-direct = Direct (depuis cet ordinateur)
 ui-tool-route-hint = Les connexions sont faites depuis la passerelle, qui résout le nom d'hôte. Rien n'est exécuté sur la passerelle.
 ui-tool-route-refused = Cet outil a besoin d'ICMP, d'ARP, de sockets bruts ou d'UDP, qu'une passerelle SSH ne peut pas transporter : il ne s'exécute donc pas à travers une passerelle. Choisissez Direct pour l'exécuter depuis cet ordinateur.
