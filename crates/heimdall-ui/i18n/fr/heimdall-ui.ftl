@@ -4333,6 +4333,7 @@ ui-files-set-aside-present = Heimdall a trouvé "{ $name }" sur le serveur : une
 ui-files-set-aside-unread = Heimdall a trouvé "{ $name }" sur le serveur : une copie mise de côté pendant un remplacement. Des lignes de ce dossier n'ont pas pu être lues : vérifiez si l'original est là.
 ui-files-error-name-unreadable = Ce serveur a envoyé un nom que Heimdall ne peut pas lire. Rien n'a été fait dessus.
 ui-files-error-name-unreadable-started = Ce serveur a envoyé un nom que Heimdall ne peut pas lire. Des éléments ont peut-être déjà été supprimés.
+ui-files-error-session-refused = Le serveur a refusé une autre session sur cette connexion. La copie sur le serveur et sudo en ont besoin.
 ui-files-home-tooltip = Aller au répertoire personnel
 ui-profile-experience = Expérience visuelle
 ui-profile-experience-composition = Activer la composition du bureau

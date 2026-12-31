@@ -825,6 +825,7 @@ ui-files-set-aside-present = Heimdall found "{ $name }" on the server: a copy se
 ui-files-set-aside-unread = Heimdall found "{ $name }" on the server: a copy set aside while replacing a file. Some lines of this folder could not be read, so check whether the original is there.
 ui-files-error-name-unreadable = This server sent a name Heimdall cannot read. Nothing was done to it.
 ui-files-error-name-unreadable-started = This server sent a name Heimdall cannot read. Some entries may already be deleted.
+ui-files-error-session-refused = The server refused another session on this connection. Copying on the server and sudo need one.
 ui-files-error-too-large = The folder holds too many entries to walk.
 ui-files-error-invalid-name = That name cannot be used.
 ui-files-error-exists = An entry of that name exists already.

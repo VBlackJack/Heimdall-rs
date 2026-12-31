@@ -306,7 +306,10 @@ impl App {
                 }
                 // Tried again, but the next try may no longer find the file: its backup is
                 // named while it is known.
-                EditCheck::Failed(error @ FilesError::LeftAside { .. }) => {
+                // A session refused is said too: the save waits for one to be free.
+                EditCheck::Failed(
+                    error @ (FilesError::LeftAside { .. } | FilesError::SessionRefused),
+                ) => {
                     files.remote.error = Some(error);
                 }
                 _ => {}

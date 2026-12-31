@@ -170,6 +170,8 @@ pub struct Spec {
     /// The methods listed once a key reached the signature check and was refused, when
     /// they are not the ones listed before.
     pub after_refused_key: Option<Vec<MethodKind>>,
+    /// The session channel refused, the first being 1: the server allows no more just then.
+    pub refused_session: Option<usize>,
 }
 
 impl Default for Spec {
@@ -200,6 +202,7 @@ impl Default for Spec {
             after_keyboard: None,
             after_refused_keyboard: None,
             after_refused_key: None,
+            refused_session: None,
         }
     }
 }
@@ -489,6 +492,7 @@ pub async fn start(spec: Spec) -> TestServer {
                 commands: std::collections::HashMap::new(),
                 x11_cookie: Vec::new(),
                 shell: None,
+                sessions: 0,
             };
             let config = config.clone();
             tokio::spawn(async move {
@@ -518,6 +522,8 @@ struct Connection {
     x11_cookie: Vec<u8>,
     /// The channel of the shell, once started.
     shell: Option<ChannelId>,
+    /// Session channels asked for so far.
+    sessions: usize,
 }
 
 fn reject() -> Auth {
@@ -829,7 +835,14 @@ impl server::Handler for Connection {
         reply: server::ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        reply.accept().await;
+        self.sessions += 1;
+        if self.spec.refused_session == Some(self.sessions) {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+        } else {
+            reply.accept().await;
+        }
         Ok(())
     }
 

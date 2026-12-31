@@ -113,7 +113,10 @@ fn shown_path(path: &RemotePath) -> String {
 impl RootLog {
     /// `action` on `path` ran as root, ending with `error` when it failed.
     pub fn record(&mut self, action: RootAction, path: &RemotePath, error: Option<&FilesError>) {
-        if error.is_some_and(FilesError::is_sudo_password) {
+        // Nothing ran.
+        if error
+            .is_some_and(|error| error.is_sudo_password() || *error == FilesError::SessionRefused)
+        {
             return;
         }
         self.operations += 1;
@@ -155,7 +158,9 @@ impl RootLog {
 
     /// The folder `path` was listed as root, ending with `error` when it failed.
     pub fn listed(&mut self, path: &RemotePath, error: Option<&FilesError>) {
-        if error.is_some_and(FilesError::is_sudo_password) {
+        if error
+            .is_some_and(|error| error.is_sudo_password() || *error == FilesError::SessionRefused)
+        {
             return;
         }
         self.listings += 1;

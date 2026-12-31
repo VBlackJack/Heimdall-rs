@@ -66,6 +66,8 @@ meant for users is published separately.
   hidden files not shown. Copies left by the C# application are not recognised.
 - An FTP server sending a name that is not UTF-8 is now said so when it refuses the name back,
   and deleting a folder that holds such a file stops before anything is deleted.
+- A server refusing another session now says so for a copy on the server and for sudo, instead
+  of "The SFTP session ended"; nothing is counted as run as root, and a save is tried again.
 
 ## [2026.123101] - 2026-12-31
 

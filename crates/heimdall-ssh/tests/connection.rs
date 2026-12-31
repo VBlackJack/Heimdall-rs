@@ -615,3 +615,25 @@ async fn a_command_that_never_ends_is_stopped_on_timeout_or_cancel() {
     );
     assert!(!connection.is_closed(), "the connection stays");
 }
+
+#[tokio::test]
+async fn a_command_refused_its_channel_is_told_apart() {
+    let server = start(Spec {
+        refused_session: Some(2),
+        ..Spec::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = connected(&server, dir.path()).await;
+    run(&connection, COMMAND_ECHO, b"")
+        .await
+        .expect("the first");
+    let refused = run(&connection, COMMAND_ECHO, b"").await;
+    assert!(
+        matches!(refused, Err(ConnectError::ChannelRefused(_))),
+        "{refused:?}"
+    );
+    run(&connection, COMMAND_ECHO, b"")
+        .await
+        .expect("the connection lives on");
+}

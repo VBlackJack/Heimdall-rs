@@ -1105,6 +1105,8 @@ pub enum FilesError {
         /// Some entries of the folder being deleted may already be gone.
         started: bool,
     },
+    /// The server refused another session on the connection: the command did not run.
+    SessionRefused,
     /// An FTP replace was interrupted: the old file may be only under this hidden name.
     LeftAside {
         /// The backup's name, made safe.
@@ -1273,6 +1275,7 @@ impl FilesError {
                 | Self::SudoNotPermitted
                 | Self::SudoMissing
                 | Self::SudoLockedOut
+                | Self::SessionRefused
         )
     }
 }
@@ -2474,6 +2477,7 @@ pub(crate) async fn copy_one(
             heimdall_ssh::ConnectError::CommandRefused | heimdall_ssh::ConnectError::Timeout => {
                 FilesError::CopyRefused
             }
+            heimdall_ssh::ConnectError::ChannelRefused(_) => FilesError::SessionRefused,
             _ => FilesError::SessionClosed,
         })?;
     if ended.status != Some(0) || ended.stdout != script.done {
