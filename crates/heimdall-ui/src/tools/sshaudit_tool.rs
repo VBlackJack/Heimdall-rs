@@ -647,7 +647,7 @@ fn finding_line(finding: &Finding) -> String {
         Issue::WeakKey { algorithm, bits } => fl!(
             "ui-tool-sshaudit-fleet-finding-weak-key",
             algorithm = algorithm.as_str(),
-            bits = *bits
+            bits = (*bits)
         ),
         Issue::CertificateMissing => fl!("ui-tool-sshaudit-fleet-finding-cert-missing"),
         Issue::CertificateInvalid => fl!("ui-tool-sshaudit-fleet-finding-cert-invalid"),
@@ -657,7 +657,7 @@ fn finding_line(finding: &Finding) -> String {
         ),
         Issue::CertificateExpiring { days, date } => fl!(
             "ui-tool-sshaudit-fleet-finding-cert-expiring",
-            days = *days,
+            days = (*days),
             date = date.as_str()
         ),
         Issue::HostKeyRevoked => fl!("ui-tool-sshaudit-fleet-finding-revoked"),
@@ -667,7 +667,7 @@ fn finding_line(finding: &Finding) -> String {
         ),
         Issue::HostKeyShortRsa { bits } => fl!(
             "ui-tool-sshaudit-fleet-finding-hostkey-short",
-            bits = *bits,
+            bits = (*bits),
             minimum = fleet::MIN_RSA_HOST_KEY_BITS
         ),
     };
