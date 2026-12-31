@@ -343,6 +343,7 @@ fn delete_gateway(profiles: &mut ProfileStore, store: &mut SshPolicyStore) {
             profiles.remove_gateway(&gone[0])
         })
         .expect("deleted")
+        .value
         .expect("was there");
 }
 
@@ -357,7 +358,15 @@ fn a_deletion_saves_the_profiles_before_it_removes_the_entries() {
         |profiles| profiles.remove_gateway(&gone[0]),
         crash,
     );
-    assert!(matches!(failed, Err(SshPolicyError::ProfilesSaved(_))));
+    let followed = failed.expect("the profiles are saved");
+    assert!(
+        followed.value.is_some(),
+        "the caller keeps what was removed"
+    );
+    assert!(matches!(
+        followed.warning,
+        Some(SshPolicyError::ProfilesSaved(_))
+    ));
     let (mut profiles, mut store) = reopen(&profiles);
     assert!(profiles.gateways().is_empty());
     assert_eq!(store.state(), PolicyState::Loaded(&before));
@@ -595,9 +604,10 @@ fn a_change_under_an_unusable_policy_saves_the_profiles_and_says_so() {
         ProfileChange::Duplicate { from: &g, to: &h },
         |profiles| profiles.remove_gateway(&g),
     );
+    let followed = outcome.expect("the profiles are saved");
     assert!(matches!(
-        outcome,
-        Err(SshPolicyError::ProfilesSavedPolicyUnusable(
+        followed.warning,
+        Some(SshPolicyError::ProfilesSavedPolicyUnusable(
             Unusable::NewerVersion(9)
         ))
     ));
@@ -618,4 +628,24 @@ fn a_rename_to_the_same_identifier_changes_nothing() {
         .change_profiles(&mut profiles, rename, |_| ())
         .expect("renamed");
     assert_eq!(reopen(&profiles).1.state(), PolicyState::Loaded(&before));
+}
+
+#[test]
+fn a_profile_file_that_cannot_tell_leaves_the_policy_unmarked() {
+    for damaged in [false, true] {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("profiles.toml");
+        fs::write(
+            dir.path().join(SSH_POLICY_FILE_NAME),
+            "version = 1\nglobal = \"strict-modern\"\n",
+        )
+        .expect("policy");
+        let mut profiles = ProfileStore::open(&path).expect("open");
+        if damaged {
+            fs::write(&path, "version = ").expect("damaged");
+        }
+        let store = SshPolicyStore::open(&mut profiles);
+        assert!(store.unmarked(), "damaged: {damaged}");
+        assert_eq!(store.resolve(&id("g")), Ok(CryptoPolicy::StrictModern));
+    }
 }

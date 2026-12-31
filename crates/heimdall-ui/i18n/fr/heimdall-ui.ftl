@@ -2168,6 +2168,7 @@ ui-route-test-forwarding = Accès à la cible non confirmé. Vérifiez l'adresse
 ui-route-test-cancelled = Annulé.
 ui-route-test-interactive = Une authentification interactive est nécessaire. Utilisez une connexion SSH interactive pour examiner la méthode requise.
 ui-route-test-auth = Échec d'authentification. Vérifiez le compte, la clé, la phrase de passe et l'agent SSH.
+ui-route-test-crypto-policy = La politique cryptographique SSH refuse cette passerelle. Connectez-vous-y pour voir la raison.
 ui-route-test-unavailable = Diagnostic indisponible ou échec non classé. Vérifiez la configuration et les prérequis d'authentification.
 ui-route-test-invalid-route = Parcours invalide : vérifiez les parents manquants, les cycles et la profondeur maximale.
 ui-route-test-invalid-target = Saisissez un nom d'hôte ou une adresse IP valide et un port TCP entre 1 et 65535.

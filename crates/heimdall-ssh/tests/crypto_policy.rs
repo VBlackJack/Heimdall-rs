@@ -30,8 +30,8 @@ use common::{
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::ssh_policy::CryptoPolicy;
 use heimdall_ssh::{
-    Algorithm, ConnectError, ConnectOptions, Connection, KeyFile, KnownHosts, PolicyAlgorithm,
-    establish_via,
+    Algorithm, ConnectError, ConnectOptions, Connection, HopSecrets, KeyFile, KnownHosts, Outcome,
+    PolicyAlgorithm, Secret, StepOf, diagnose_route, establish_via,
 };
 use russh::MethodKind;
 use russh::keys::HashAlg;
@@ -266,4 +266,99 @@ async fn strict_never_asks_an_agent_to_sign_with_sha1() {
             .collect();
         assert_eq!(asked, [flags]);
     }
+}
+
+/// A strict connection to `server`, for which the RSA key is the one recorded.
+async fn strict_against_rsa_record(server: &TestServer) -> Result<Connection, ConnectError> {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut options = options_empty(dir.path());
+    KnownHosts::new(&options.known_hosts)
+        .learn(LOOPBACK, server.port, &host_public_key("host-rsa-2048"))
+        .expect("learn");
+    options.crypto = Some(policies(&[(TARGET_ID, CryptoPolicy::StrictModern)]));
+    login(&[], &profile(server.port, None), &options).await
+}
+
+#[tokio::test]
+async fn strict_keeps_the_mismatch_of_a_changed_key_when_a_modern_one_is_offered() {
+    let server = start(Spec {
+        host_keys: vec!["host-ed25519", "host-rsa-2048"],
+        key_algorithms: Some(vec![Algorithm::Ed25519, Algorithm::Rsa { hash: None }]),
+        ..Spec::default()
+    })
+    .await;
+    let result = strict_against_rsa_record(&server).await;
+    assert!(
+        matches!(result, Err(ConnectError::HostKeyAlgorithmMismatch { .. })),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn strict_refuses_by_policy_a_server_offering_no_modern_host_key() {
+    let server = start(Spec {
+        host_keys: vec!["host-rsa-2048"],
+        key_algorithms: Some(vec![Algorithm::Rsa { hash: None }]),
+        ..Spec::default()
+    })
+    .await;
+    let result = strict_against_rsa_record(&server).await;
+    assert!(
+        matches!(
+            result,
+            Err(ConnectError::CryptoPolicyRefused {
+                kind: PolicyAlgorithm::HostKey,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_route_test_has_every_policy_before_it_dials_and_names_a_refusal() {
+    let near = modern().await;
+    let far = weak_kex().await;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut options = trusting(dir.path(), &[&near, &far]);
+    let hops = [gateway_profile(near.port), profile(far.port, None)];
+    let secrets = [HopSecrets {
+        password: Some(Secret::new(PASSWORD.to_owned())),
+        ..HopSecrets::default()
+    }];
+    let run = async |options: &ConnectOptions| {
+        let mut steps = Vec::new();
+        diagnose_route(
+            &hops,
+            &[secrets[0].clone(), secrets[0].clone()],
+            None,
+            options,
+            CancellationToken::new(),
+            |step| steps.push((step.of, step.outcome)),
+        )
+        .await;
+        steps
+    };
+
+    options.crypto = Some(policies(&[(GATEWAY_ID, CryptoPolicy::Standard)]));
+    assert_eq!(
+        run(&options).await,
+        vec![(StepOf::Gateway(1), Outcome::CryptoPolicy)]
+    );
+    assert_eq!(
+        near.observed.lock().expect("observed").connections_opened,
+        0
+    );
+
+    options.crypto = Some(policies(&[
+        (GATEWAY_ID, CryptoPolicy::Standard),
+        (TARGET_ID, CryptoPolicy::StrictModern),
+    ]));
+    assert_eq!(
+        run(&options).await,
+        vec![
+            (StepOf::Gateway(0), Outcome::Passed),
+            (StepOf::Gateway(1), Outcome::CryptoPolicy),
+        ]
+    );
 }

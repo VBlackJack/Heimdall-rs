@@ -63,6 +63,10 @@ pub enum CryptoPolicy {
     /// The default algorithms.
     Standard,
     /// Modern algorithms only.
+    ///
+    /// One limit: the key exchange of the SSH library does not compare the algorithm of the
+    /// server's signature with the negotiated one, so a server with an RSA key could still
+    /// sign the exchange with SHA-1.
     StrictModern,
     /// Old algorithms allowed too.
     Legacy,
@@ -430,6 +434,16 @@ pub enum PolicyState<'a> {
     Unusable(Unusable),
 }
 
+/// What a change of the profiles gave, the profiles saved.
+#[derive(Debug)]
+pub struct Followed<T> {
+    /// What the change returned.
+    pub value: T,
+    /// Why the policy did not follow the profiles: [`SshPolicyError::ProfilesSaved`] when it is
+    /// not up to date, [`SshPolicyError::ProfilesSavedPolicyUnusable`] when it cannot be used.
+    pub warning: Option<SshPolicyError>,
+}
+
 /// Why the policy was not written or reset.
 #[derive(Debug, Error)]
 pub enum SshPolicyError {
@@ -533,10 +547,13 @@ impl SshPolicyStore {
             unmarked: false,
         };
         let now = read(&store.path);
-        // Asked before anything is set in memory: a later save writes the marker.
-        let marked = profiles.ssh_policy_file_on_disk();
+        // Asked before anything is set in memory: a later save writes the marker. A profile
+        // file that cannot tell, missing or damaged, records it only if the profiles said so.
+        let marked = profiles
+            .ssh_policy_file_on_disk()
+            .unwrap_or(profiles.ssh_policy_file());
         store.load(now, profiles);
-        store.unmarked = store.held.is_some() && marked == Some(false);
+        store.unmarked = store.held.is_some() && !marked;
         store
     }
 
@@ -690,18 +707,18 @@ impl SshPolicyStore {
     /// gives an identifier something is written before the profiles; what takes it away,
     /// after them. A policy that cannot be used is left alone, and the profiles still saved.
     ///
+    /// Once the profiles are saved, the change is a success: what the policy could not do
+    /// comes back as [`Followed::warning`].
+    ///
     /// # Errors
     ///
-    /// [`SshPolicyError`]. [`SshPolicyError::ProfilesSaved`] says the profiles are saved and
-    /// the policy is not up to date, [`SshPolicyError::ProfilesSavedPolicyUnusable`] that they
-    /// are saved and the policy cannot be used; any other error leaves the profiles as they
-    /// were.
+    /// [`SshPolicyError`]; the profiles are then left as they were.
     pub fn change_profiles<T>(
         &mut self,
         profiles: &mut ProfileStore,
         change: ProfileChange<'_>,
         apply: impl FnOnce(&mut ProfileStore) -> T,
-    ) -> Result<T, SshPolicyError> {
+    ) -> Result<Followed<T>, SshPolicyError> {
         self.change_between(profiles, change, apply, || Ok(()))
     }
 
@@ -712,11 +729,12 @@ impl SshPolicyStore {
         change: ProfileChange<'_>,
         apply: impl FnOnce(&mut ProfileStore) -> T,
         between: impl FnOnce() -> io::Result<()>,
-    ) -> Result<T, SshPolicyError> {
+    ) -> Result<Followed<T>, SshPolicyError> {
         self.refresh(profiles);
         if let Some(reason) = self.unusable {
-            profiles.apply(apply)?;
-            return Err(SshPolicyError::ProfilesSavedPolicyUnusable(reason));
+            let value = profiles.apply(apply)?;
+            let warning = Some(SshPolicyError::ProfilesSavedPolicyUnusable(reason));
+            return Ok(Followed { value, warning });
         }
         let mut before = self.policy.clone();
         match change {
@@ -751,8 +769,13 @@ impl SshPolicyStore {
                 self.save(after, profiles)
             }
         });
-        followed.map_err(|error| SshPolicyError::ProfilesSaved(Box::new(error)))?;
-        Ok(out)
+        let warning = followed
+            .err()
+            .map(|error| SshPolicyError::ProfilesSaved(Box::new(error)));
+        Ok(Followed {
+            value: out,
+            warning,
+        })
     }
 
     /// The explicit way back to the default from any state: a copy of the file is kept beside

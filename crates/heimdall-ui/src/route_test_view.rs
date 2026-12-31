@@ -104,6 +104,7 @@ fn outcome(outcome: Outcome) -> String {
         Outcome::Cancelled => fl!("ui-route-test-cancelled"),
         Outcome::Interactive => fl!("ui-route-test-interactive"),
         Outcome::Auth => fl!("ui-route-test-auth"),
+        Outcome::CryptoPolicy => fl!("ui-route-test-crypto-policy"),
         Outcome::Unavailable => fl!("ui-route-test-unavailable"),
     }
 }

@@ -556,7 +556,7 @@ fn preferred_for(
 }
 
 /// The policy of the hop to `profile`; `None` when no policies are given.
-fn hop_policy(
+pub(crate) fn hop_policy(
     profile: &SshProfile,
     options: &ConnectOptions,
 ) -> Result<Option<CryptoPolicy>, ConnectError> {
@@ -586,9 +586,10 @@ fn cleaned(names: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// `error` as a refusal of the strict policy, when it is one. A host key that no longer has
-/// any recorded algorithm stays a mismatch, unless the only one left is the SHA-1 RSA that the
-/// policy refuses.
+/// `error` as a refusal of the strict policy, when it is one. A host key refusal is one only
+/// when the server offers no host key algorithm of the policy, so that a changed key is never
+/// hidden; and, for a known host, only when the key recorded is RSA and the server still offers
+/// it with SHA-1 alone.
 fn policy_refusal(
     error: &HandlerError,
     policy: Option<CryptoPolicy>,
@@ -611,7 +612,10 @@ fn policy_refusal(
                 .iter()
                 .any(|known| matches!(known.algorithm(), Algorithm::Rsa { .. }));
             let sha1_offered = theirs.iter().any(|name| name == SHA1_RSA);
-            if !(recorded.is_empty() || recorded_rsa && sha1_offered) {
+            let modern_offered = preferred_host_key_algorithms(&[])
+                .iter()
+                .any(|modern| theirs.contains(&modern.to_string()));
+            if modern_offered || !(recorded.is_empty() || recorded_rsa && sha1_offered) {
                 return None;
             }
             PolicyAlgorithm::HostKey
