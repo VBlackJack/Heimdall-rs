@@ -20,8 +20,7 @@
 //! `SecNumCloud`, post-quantum, strict KEX), and offers the report as text, HTML and CSV and an
 //! `sshd_config` hardening drop-in.
 //!
-//! Not ported: the fleet audit of the saved profiles and the "Route via" gateway choice; the
-//! probe connects from this computer only.
+//! The probe connects from this computer, or through the gateway picked in "Route via".
 //!
 //! The server is hostile: its banner and every algorithm name go through `visible_text` before
 //! they are graded, shown or exported.
@@ -32,6 +31,7 @@
     clippy::too_many_lines
 )]
 
+use heimdall_app::tool_route::ToolRoute;
 use heimdall_app::{TabId, visible_text};
 use heimdall_core::tools::net_host::checked_host;
 use heimdall_core::tools::net_input::parse_port;
@@ -45,6 +45,7 @@ use iced::{Alignment, Background, Border, Element, Length, Task, Theme};
 
 use super::LocalizedText;
 use super::file_export::FileExport;
+use super::route_bar::localized_failure;
 use super::{CopySlot, ToolMessage, ToolPane, key_parts};
 use crate::i18n::fl;
 use crate::shell::Message;
@@ -84,6 +85,8 @@ pub enum SshServerAuditMessage {
     Cancel,
     /// The audit of run `id` ended.
     Finished(u64, Result<Box<Report>, ProbeFailure>),
+    /// The gateway of run `id` could not be opened.
+    RouteFailed(u64, LocalizedText),
     /// Copy the text report.
     CopyReport,
     /// Copy the `sshd_config` drop-in.
@@ -148,6 +151,8 @@ pub struct SshServerAuditPane {
     error: Option<LocalizedText>,
     report: Option<Report>,
     run: u64,
+    /// The audit's task: dropped, it is aborted.
+    handle: Option<iced::task::Handle>,
 }
 
 impl Default for SshServerAuditPane {
@@ -159,6 +164,7 @@ impl Default for SshServerAuditPane {
             error: None,
             report: None,
             run: 0,
+            handle: None,
         }
     }
 }
@@ -191,18 +197,30 @@ enum Applied {
 
 impl SshServerAuditPane {
     /// Applies `message` and returns what the shell is to do.
-    pub fn update(&mut self, message: SshServerAuditMessage, tab: TabId) -> Outcome {
+    pub fn update(
+        &mut self,
+        message: SshServerAuditMessage,
+        tab: TabId,
+        via: Option<ToolRoute>,
+    ) -> Outcome {
         match self.apply(message) {
             Applied::None => Outcome::None,
             Applied::Copy(slot, content) => Outcome::Copy(slot, content),
             Applied::Save(export) => Outcome::Save(export),
             Applied::Probe { host, port, run } => {
-                Outcome::Task(Task::perform(probe_and_grade(host, port), move |result| {
-                    Message::Tool(
-                        tab,
-                        ToolMessage::SshServerAudit(SshServerAuditMessage::Finished(run, result)),
-                    )
-                }))
+                let task = Task::perform(probe_and_grade(host, port, via), move |result| {
+                    let message = match result {
+                        Ok(report) => SshServerAuditMessage::Finished(run, Ok(report)),
+                        Err(Unread::Probe(failure)) => {
+                            SshServerAuditMessage::Finished(run, Err(failure))
+                        }
+                        Err(Unread::Route(said)) => SshServerAuditMessage::RouteFailed(run, said),
+                    };
+                    Message::Tool(tab, ToolMessage::SshServerAudit(message))
+                });
+                let (task, handle) = task.abortable();
+                self.handle = Some(handle.abort_on_drop());
+                Outcome::Task(task)
             }
         }
     }
@@ -220,6 +238,7 @@ impl SshServerAuditPane {
             SshServerAuditMessage::Cancel => {
                 self.run = self.run.wrapping_add(1);
                 self.auditing = false;
+                self.handle = None;
                 Applied::None
             }
             SshServerAuditMessage::Audit => self.start(),
@@ -236,6 +255,14 @@ impl SshServerAuditPane {
                             self.error = Some(LocalizedText::new(move || failure.text()));
                         }
                     }
+                }
+                Applied::None
+            }
+            SshServerAuditMessage::RouteFailed(run, said) => {
+                if run == self.run && self.auditing {
+                    self.auditing = false;
+                    self.report = None;
+                    self.error = Some(said);
                 }
                 Applied::None
             }
@@ -421,11 +448,33 @@ impl SshServerAuditPane {
     }
 }
 
-/// Reads the server and grades what it said. The probe's own deadline bounds it.
-async fn probe_and_grade(host: String, port: u16) -> Result<Box<Report>, ProbeFailure> {
-    let snapshot = kex_probe::probe(&host, port, None, None, None)
-        .await
-        .map_err(ProbeFailure::from)?;
+/// Why the single audit has no report.
+#[derive(Debug)]
+enum Unread {
+    /// The probe failed.
+    Probe(ProbeFailure),
+    /// The gateway could not be opened.
+    Route(LocalizedText),
+}
+
+/// Reads the server, directly or through `via`, and grades what it said. The probe's own
+/// deadline bounds it.
+async fn probe_and_grade(
+    host: String,
+    port: u16,
+    via: Option<ToolRoute>,
+) -> Result<Box<Report>, Unread> {
+    let read = match via {
+        None => kex_probe::probe(&host, port, None, None, None).await,
+        Some(route) => {
+            let gateway = route
+                .open()
+                .await
+                .map_err(|e| Unread::Route(localized_failure(e)))?;
+            kex_probe::probe_through(&gateway, &host, port, kex_probe::DEFAULT_TIMEOUT).await
+        }
+    };
+    let snapshot = read.map_err(|e| Unread::Probe(e.into()))?;
     Ok(Box::new(audit::evaluate(&to_audit_snapshot(snapshot))))
 }
 

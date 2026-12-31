@@ -899,6 +899,7 @@ impl ToolMessage {
                 | Self::Smb(SmbMessage::Enumerate)
                 | Self::FwTest(FirewallTesterMessage::Start)
                 | Self::SecNumCloud(SecNumCloudMessage::StartAudit)
+                | Self::SshServerAudit(SshServerAuditMessage::Audit)
                 | Self::Ping(PingMessage::Start)
                 | Self::TcpTrace(TcpTracerouteMessage::Start)
                 | Self::SnmpWalk(SnmpWalkerMessage::Start | SnmpWalkerMessage::TestCommunities)
@@ -1303,6 +1304,15 @@ impl ToolPanes {
             // as typed, so it is checked as typed.
             for message in context::messages(tool, tab.tool_context()) {
                 let task = self.update(tab.id, message, None, app);
+                self.prefilled.push(task);
+            }
+            // A server audited from a session behind a gateway is reached as the session
+            // is, unless another route is picked.
+            if tool == ToolId::SshServerAudit
+                && let Some(gateway) = app.context_gateway(tab.tool_context())
+            {
+                let chosen = ToolMessage::Route(route_bar::RouteMessage::Chosen(Some(gateway)));
+                let task = self.update(tab.id, chosen, None, app);
                 self.prefilled.push(task);
             }
         }
@@ -1745,7 +1755,7 @@ impl ToolPanes {
                 };
             }
             (ToolMessage::SshServerAudit(message), Pane::SshServerAudit(pane)) => {
-                return match pane.update(message, tab) {
+                return match pane.update(message, tab, via) {
                     sshserveraudit_tool::Outcome::Copy(slot, content) => {
                         state.copy(tab, slot, content)
                     }

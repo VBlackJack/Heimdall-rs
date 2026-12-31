@@ -290,6 +290,27 @@ impl App {
         self.gateways().iter().map(GatewayChoice::of).collect()
     }
 
+    /// The gateway of the session a tool opened from, among those a tool can be routed
+    /// through: that of the session shown, else of the server selected in the tree when the
+    /// tool opened on its host.
+    #[must_use]
+    pub fn context_gateway(&self, context: &ToolContext) -> Option<ProfileId> {
+        let gateway = if let Some(tab) = context.session_tab.and_then(|id| self.tab(id)) {
+            tab.profile.gateway()
+        } else {
+            let selected = self.selected_profile.as_ref()?;
+            let host = context.host.as_deref()?;
+            self.profiles()
+                .iter()
+                .find(|profile| profile.id == *selected && profile.host == host)
+                .and_then(|profile| profile.gateway.as_ref())
+        }?;
+        self.gateways()
+            .iter()
+            .any(|own| own.id == *gateway)
+            .then(|| gateway.clone())
+    }
+
     /// The route to gateway `id` as it is now, each hop with the secrets saved for it and for
     /// its endpoint only; `None` when the gateway is gone or its route is not one (a loop, too
     /// deep), so that a tool whose gateway cannot be found fails rather than runs direct.
