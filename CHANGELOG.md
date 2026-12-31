@@ -25,6 +25,8 @@ meant for users is published separately.
 - Windows: copying text (from a terminal, or "Copy path") while another program holds the
   clipboard no longer fails in silence: the write is tried again, and the status bar says when
   the text could not be copied.
+- Integrated editor: a file read as Latin-1 whose text holds a character Latin-1 cannot store
+  can now be saved, with a "Save as UTF-8" button beside the notice that says so.
 
 ## [2026.123001] - 2026-12-30
 

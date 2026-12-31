@@ -3963,3 +3963,139 @@ fn awaited_listing(
         other => panic!("no listing asked for: {other:?}"),
     }
 }
+
+/// The integrated editor's "Save as UTF-8" of `text`.
+fn save_utf8(app: &mut App, tab: TabId, id: heimdall_app::EditorId, text: &str) -> Vec<Effect> {
+    files(
+        app,
+        FilesMessage::EditorSaveUtf8 {
+            tab,
+            id,
+            text: text.to_owned(),
+        },
+    )
+}
+
+/// The integrated editor's Save of `text`.
+fn save_text(app: &mut App, tab: TabId, id: heimdall_app::EditorId, text: &str) -> Vec<Effect> {
+    files(
+        app,
+        FilesMessage::EditorSave {
+            tab,
+            id,
+            text: text.to_owned(),
+            overwrite: false,
+        },
+    )
+}
+
+#[tokio::test]
+async fn save_as_utf8_is_taken_only_once_a_character_could_not_be_stored() {
+    use heimdall_app::integrated_edit::EditorNotice;
+    use heimdall_app::text_codec::TextEncoding;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab, id) = editing_inside(dir.path(), TextEncoding::Latin1).await;
+    let text = "caf\u{e9} \u{20ac}";
+    assert!(
+        save_utf8(&mut app, tab, id, text).is_empty(),
+        "nothing was refused yet"
+    );
+    let edit = open_editor(&app, tab).expect("kept");
+    assert_eq!(edit.opened, Some((TextEncoding::Latin1, fingerprint(4))));
+
+    assert!(
+        save_text(&mut app, tab, id, text).is_empty(),
+        "a plain Save never converts"
+    );
+    assert!(
+        save_text(&mut app, tab, id, text).is_empty(),
+        "nor a second one"
+    );
+    let edit = open_editor(&app, tab).expect("kept");
+    assert!(matches!(edit.notice, Some(EditorNotice::Unencodable(_))));
+    assert_eq!(edit.opened, Some((TextEncoding::Latin1, fingerprint(4))));
+
+    let sent = save_utf8(&mut app, tab, id, text);
+    let [
+        Effect::SaveEditor {
+            bytes, expected, ..
+        },
+    ] = sent.as_slice()
+    else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(bytes, text.as_bytes(), "UTF-8, without a BOM");
+    assert_eq!(*expected, Some(fingerprint(4)), "only over the file opened");
+    assert!(
+        save_utf8(&mut app, tab, id, text).is_empty(),
+        "one save at a time"
+    );
+}
+
+#[tokio::test]
+async fn an_overwrite_after_save_as_utf8_sends_utf8_and_reload_returns_to_latin1() {
+    use heimdall_app::integrated_edit::EditorNotice;
+    use heimdall_app::text_codec::TextEncoding;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut app, tab, id) = editing_inside(dir.path(), TextEncoding::Latin1).await;
+    let text = "\u{20ac}";
+    assert!(save_text(&mut app, tab, id, text).is_empty());
+    assert_eq!(save_utf8(&mut app, tab, id, text).len(), 1);
+    files(
+        &mut app,
+        FilesMessage::EditorSaved {
+            tab,
+            id,
+            result: Err(FilesError::ChangedOnServer),
+            dirty: true,
+        },
+    );
+    let overwrite = files(
+        &mut app,
+        FilesMessage::EditorSave {
+            tab,
+            id,
+            text: text.to_owned(),
+            overwrite: true,
+        },
+    );
+    let [
+        Effect::SaveEditor {
+            bytes, expected, ..
+        },
+    ] = overwrite.as_slice()
+    else {
+        panic!("{overwrite:?}");
+    };
+    assert_eq!((bytes.as_slice(), *expected), (text.as_bytes(), None));
+
+    // Changed again: the server's file is taken, and its encoding with it.
+    files(
+        &mut app,
+        FilesMessage::EditorSaved {
+            tab,
+            id,
+            result: Err(FilesError::ChangedOnServer),
+            dirty: true,
+        },
+    );
+    let read = files(&mut app, FilesMessage::EditorReload { tab, id });
+    assert!(matches!(read.as_slice(), [Effect::OpenEditor { .. }]));
+    files(
+        &mut app,
+        FilesMessage::EditorOpened {
+            tab,
+            id,
+            result: Ok((TextEncoding::Latin1, fingerprint(5))),
+        },
+    );
+    let edit = open_editor(&app, tab).expect("kept");
+    assert_eq!(edit.notice, Some(EditorNotice::Reloaded));
+    assert_eq!(edit.opened, Some((TextEncoding::Latin1, fingerprint(5))));
+    assert!(
+        save_text(&mut app, tab, id, text).is_empty(),
+        "Latin-1 again"
+    );
+}

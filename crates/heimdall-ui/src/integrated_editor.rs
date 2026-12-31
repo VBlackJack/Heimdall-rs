@@ -50,6 +50,8 @@ pub enum EditorKey {
     Save,
     /// Save over the server's file, which changed since it was opened.
     Overwrite,
+    /// Save as UTF-8 a text the file's Latin-1 cannot hold.
+    SaveUtf8,
     /// Drop the text and read the server's file again, which changed since it was opened.
     Reload,
     /// Close.
@@ -357,24 +359,26 @@ impl Editors {
             };
         };
         match key {
-            EditorKey::Save | EditorKey::Overwrite => {
+            EditorKey::Save | EditorKey::Overwrite | EditorKey::SaveUtf8 => {
+                let message = |text| {
+                    files(if key == EditorKey::SaveUtf8 {
+                        FilesMessage::EditorSaveUtf8 { tab, id, text }
+                    } else {
+                        FilesMessage::EditorSave {
+                            tab,
+                            id,
+                            text,
+                            overwrite: key == EditorKey::Overwrite,
+                        }
+                    })
+                };
                 // A save under way keeps the version it started from; the core says it
                 // runs. The text is the real one all the same: never an empty file.
                 if buffer.saving.is_some() {
-                    return app.update(files(FilesMessage::EditorSave {
-                        tab,
-                        id,
-                        text: buffer.content.text(),
-                        overwrite: key == EditorKey::Overwrite,
-                    }));
+                    return app.update(message(buffer.content.text()));
                 }
                 buffer.saving = Some(buffer.history.version());
-                let effects = app.update(files(FilesMessage::EditorSave {
-                    tab,
-                    id,
-                    text: buffer.content.text(),
-                    overwrite: key == EditorKey::Overwrite,
-                }));
+                let effects = app.update(message(buffer.content.text()));
                 if !effects
                     .iter()
                     .any(|effect| matches!(effect, Effect::SaveEditor { .. }))
@@ -571,6 +575,14 @@ pub fn view<'a>(
                     .padding(crate::tokens::BUTTON_COMPACT_PADDING)
                     .style(styles::danger)
                     .on_press(key(EditorKey::Reload)),
+            );
+        }
+        if matches!(edit.notice, Some(EditorNotice::Unencodable(_))) && can_save {
+            line = line.push(
+                button(text(fl!("ui-editor-save-utf8")).size(font_size::CAPTION))
+                    .padding(crate::tokens::BUTTON_COMPACT_PADDING)
+                    .style(styles::danger)
+                    .on_press(key(EditorKey::SaveUtf8)),
             );
         }
         page = page.push(line);

@@ -69,6 +69,7 @@ impl App {
                 text,
                 overwrite,
             } => self.editor_save(tab, id, &text, overwrite),
+            FilesMessage::EditorSaveUtf8 { tab, id, text } => self.editor_save_utf8(tab, id, &text),
             FilesMessage::EditorSaved {
                 tab,
                 id,
@@ -113,6 +114,7 @@ impl App {
         | FilesMessage::EditorSealDue { tab, id, .. }
         | FilesMessage::EditorRecovered { tab, id }
         | FilesMessage::EditorSave { tab, id, .. }
+        | FilesMessage::EditorSaveUtf8 { tab, id, .. }
         | FilesMessage::EditorSaved { tab, id, .. }
         | FilesMessage::EditorReload { tab, id }
         | FilesMessage::EditorClose { tab, id } = &mut message
@@ -350,6 +352,33 @@ impl App {
             bytes,
             expected: (!overwrite).then_some(fingerprint),
         }]
+    }
+
+    /// Saves `text` as UTF-8 without a BOM, only once a save found a character the file's
+    /// Latin-1 cannot hold. The encoding changes now, on the user's word, not once the save
+    /// succeeded: an Overwrite after a conflict must send UTF-8 too. The file opened is
+    /// still the only one written over.
+    fn editor_save_utf8(&mut self, tab: TabId, id: EditorId, text: &str) -> Vec<Effect> {
+        let reloading = self.drafts.reloading.contains(&id);
+        let Some(files) = self.files_mut(tab) else {
+            return Vec::new();
+        };
+        let connected = files.client.is_some();
+        let Some(edit) = files.editor.as_mut().filter(|edit| edit.id == id) else {
+            return Vec::new();
+        };
+        if !matches!(edit.notice, Some(EditorNotice::Unencodable(_)))
+            || edit.saving
+            || reloading
+            || !connected
+        {
+            return Vec::new();
+        }
+        let Some((encoding @ TextEncoding::Latin1, _)) = edit.opened.as_mut() else {
+            return Vec::new();
+        };
+        *encoding = TextEncoding::Utf8 { bom: false };
+        self.editor_save(tab, id, text, false)
     }
 
     /// Reload, as the C# conflict question's: the server's file is read again, and once it

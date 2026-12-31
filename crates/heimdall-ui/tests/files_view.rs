@@ -3096,3 +3096,87 @@ fn shell_remote_request(shell: &mut Shell, tab: TabId) -> heimdall_app::files::L
     assert!(files.remote.loading, "a listing asked for");
     files.remote.listing_request()
 }
+
+#[tokio::test]
+async fn save_as_utf8_is_offered_only_for_a_character_latin1_cannot_hold() {
+    use heimdall_app::integrated_edit::{EditorNotice, Opened};
+    use heimdall_app::text_codec::TextEncoding;
+    use heimdall_ui::floating_view::{EditorKey, EditorMessage};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (mut core, tab) = files_tab(dir.path()).await;
+    let request = remote_request(&mut core, tab);
+    core.update(AppMessage::Files(FilesMessage::RemoteListed {
+        tab,
+        request,
+        result: Ok((
+            RemotePath::from("/home/admin"),
+            vec![remote("notes.txt", EntryKind::File, 16)],
+            LeftOut::default(),
+        )),
+    }));
+    core.update(AppMessage::Files(FilesMessage::Select {
+        tab,
+        side: Side::Remote,
+        index: 0,
+    }));
+    core.update(AppMessage::Files(FilesMessage::EditIntegrated { tab }));
+    let id = core
+        .tab(tab)
+        .and_then(|found| found.files.as_deref())
+        .and_then(|files| files.editor.as_ref())
+        .map(|edit| edit.id)
+        .expect("an editor");
+    let mut shell = Shell::with_app(core);
+    let _ = shell.update(Message::Editor(EditorMessage::Loaded {
+        tab,
+        id,
+        result: Ok(std::sync::Arc::new(Opened {
+            text: "price: 3 \u{20ac}".to_owned(),
+            encoding: TextEncoding::Latin1,
+            fingerprint: heimdall_files::Fingerprint {
+                size: Some(16),
+                modified: Some(1),
+                permissions: Some(0o100_644),
+                uid_gid: Some((1000, 1000)),
+            },
+        })),
+    }));
+    let offered = |shell: &Shell| simulator(shell).find("Save as UTF-8").is_ok();
+    assert!(!offered(&shell), "not for the Latin-1 notice");
+
+    let _ = shell.update(Message::Editor(EditorMessage::Key {
+        tab,
+        id,
+        key: EditorKey::Save,
+    }));
+    snapshot(&shell, "files-editor-unencodable.png");
+    let mut ui = simulator(&shell);
+    ui.click("Save as UTF-8").expect("offered");
+    let asked: Vec<Message> = ui.into_messages().collect();
+    assert!(asked.iter().any(|message| matches!(
+        message,
+        Message::Editor(EditorMessage::Key {
+            key: EditorKey::SaveUtf8,
+            ..
+        })
+    )));
+    for message in asked {
+        let _ = shell.update(message);
+    }
+    assert!(!offered(&shell), "saving: nothing more to ask");
+
+    let _ = shell.update(Message::Editor(EditorMessage::Saved {
+        tab,
+        id,
+        result: Err(heimdall_app::files::FilesError::ChangedOnServer),
+    }));
+    let edit = shell
+        .app()
+        .tab(tab)
+        .and_then(|found| found.files.as_deref())
+        .and_then(|files| files.editor.as_ref())
+        .expect("kept");
+    assert_eq!(edit.notice, Some(EditorNotice::ChangedOnServer));
+    assert!(!offered(&shell), "nor for a conflict");
+}
