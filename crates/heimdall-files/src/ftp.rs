@@ -25,7 +25,12 @@
 //!   FTP has no atomic form of this; the window between the look and the rename is the
 //!   same as the C# client's.
 //! - a delete never follows a link: a link, which a listing shows as such, is deleted with
-//!   `DELE`, never walked.
+//!   `DELE`, never walked. A server that lists a link as a plain folder cannot be told
+//!   apart: such a link is walked.
+//! - a folder delete the server refuses over entries its listing did not show is taken up
+//!   again with `LIST -a`: without `MLSD`, the whole tree; with it, a folder said not to be
+//!   empty, only when what `LIST -a` shows there is links alone. Only for an absolute path,
+//!   and the first refusal stands when this does not get further.
 //! - a download reads only a regular file, into `<name>.heimdall-part`, renamed once
 //!   complete. A later attempt resumes with `REST` when the remote file has the same size
 //!   and date as when it started, recorded beside the part file; otherwise it starts over.
@@ -39,6 +44,8 @@
 //!   milliseconds, the name is free. The new file takes the server's permissions for a new
 //!   file: a listing does not always say the old one's, and guessing them could open it up.
 
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -89,6 +96,41 @@ const MAX_ENTRIES: usize = heimdall_sftp::tree::MAX_ENTRIES;
 
 /// The feature a server lists when it has the machine listing (`MLSD`).
 const MLSD_FEATURE: &str = "MLST";
+
+/// What asks `LIST` for the hidden entries too, ahead of the folder.
+const LIST_ALL: &str = "-a ";
+
+/// What the reply to `RMD` says of a folder that still holds something, in lower case.
+const NOT_EMPTY: &str = "not empty";
+
+/// What an `MLSD` line writes between its facts and the name.
+const FACTS_END: &str = "; ";
+
+/// The `type` fact of a link as the parser reads it.
+const LINK_FACT: &str = "type=link";
+
+/// How the `type` values of a link that names its target start, in lower case.
+const TARGETED_LINK_TYPES: [&str; 2] = ["os.unix=slink", "os.unix=symlink"];
+
+/// The `type` value of a link some servers write in place of `link`.
+const SYMLINK_TYPE: &str = "symlink";
+
+/// Which entries a listing is asked for.
+#[derive(Debug, Clone, Copy)]
+enum Show {
+    /// What the server lists by itself: `MLSD` when it has it, `LIST` otherwise.
+    Usual,
+    /// `LIST -a`: the hidden entries too.
+    All,
+}
+
+/// Why emptying a folder stopped.
+enum Stopped {
+    /// The server refused, in a reply, to remove a folder.
+    Folder(RemoteError),
+    /// Anything else.
+    Other(RemoteError),
+}
 
 /// How a connection is secured.
 #[derive(Clone)]
@@ -287,14 +329,26 @@ impl FtpClient {
         path: &RemotePath,
         level: log::Level,
     ) -> Result<Listing, RemoteError> {
+        self.listing_locked(control, path, level, Show::Usual).await
+    }
+
+    /// As [`Self::list_locked`], asking for the entries `show` says.
+    async fn listing_locked(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        path: &RemotePath,
+        level: log::Level,
+        show: Show,
+    ) -> Result<Listing, RemoteError> {
         let folder = text(path);
-        let lines = if self.machine_listing {
-            control.mlsd(Some(&folder)).await
-        } else {
-            control.list(Some(&folder)).await
+        let machine = self.machine_listing && matches!(show, Show::Usual);
+        let lines = match show {
+            Show::Usual if machine => control.mlsd(Some(&folder)).await,
+            Show::Usual => control.list(Some(&folder)).await,
+            Show::All => control.list(Some(&format!("{LIST_ALL}{folder}"))).await,
         }
         .map_err(|e| ftp_error(&e))?;
-        let listing = read_lines(&lines, self.machine_listing);
+        let listing = read_lines(&lines, machine);
         // An entry a listing hides may be what an administrator looks for. Server data: the
         // counts only, never the lines, the names or the folder.
         let LeftOut {
@@ -401,37 +455,113 @@ impl FtpClient {
         if !walks(kind) {
             return control.rm(text(path)).await.map_err(|e| ftp_error(&e));
         }
+        match self.empty_locked(&mut control, path, Show::Usual).await {
+            Ok(()) => Ok(()),
+            // Without `MLSD`, a hidden entry may be what was left: once more, seeing them.
+            Err(Stopped::Folder(refusal)) if !self.machine_listing && path.is_absolute() => {
+                match self.empty_locked(&mut control, path, Show::All).await {
+                    Ok(()) => Ok(()),
+                    Err(Stopped::Other(
+                        error @ (RemoteError::TooLarge | RemoteError::SessionClosed),
+                    )) => Err(error),
+                    Err(_) => Err(refusal),
+                }
+            }
+            Err(Stopped::Folder(error) | Stopped::Other(error)) => Err(error),
+        }
+    }
+
+    /// Removes folder `top` and everything in it, listed as `show` says.
+    async fn empty_locked(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        top: &RemotePath,
+        show: Show,
+    ) -> Result<(), Stopped> {
         // Depth first: a folder is removed once everything in it is.
         let mut visited = 0usize;
-        let mut pending = vec![(path.clone(), false)];
+        let mut pending = vec![(top.clone(), false)];
         while let Some((folder, emptied)) = pending.pop() {
             if emptied {
-                control
-                    .rmdir(text(&folder))
-                    .await
-                    .map_err(|e| ftp_error(&e))?;
+                self.remove_folder_locked(control, &folder).await?;
                 continue;
             }
             pending.push((folder.clone(), true));
             for entry in self
-                .list_locked(&mut control, &folder, log::Level::Debug)
-                .await?
+                .listing_locked(control, &folder, log::Level::Debug, show)
+                .await
+                .map_err(Stopped::Other)?
                 .items
             {
                 visited += 1;
                 if visited > MAX_ENTRIES {
-                    return Err(RemoteError::TooLarge);
+                    return Err(Stopped::Other(RemoteError::TooLarge));
                 }
                 let child = folder.join(&entry.name);
                 if walks(entry.kind) {
                     pending.push((child, false));
                 } else {
                     // A link is deleted itself, never what it points to.
-                    control.rm(text(&child)).await.map_err(|e| ftp_error(&e))?;
+                    control
+                        .rm(text(&child))
+                        .await
+                        .map_err(|e| Stopped::Other(ftp_error(&e)))?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// Removes the emptied `folder`; one `MLSD` showed empty that the server says is not has
+    /// the links it did not list removed first.
+    async fn remove_folder_locked(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        folder: &RemotePath,
+    ) -> Result<(), Stopped> {
+        let Err(error) = control.rmdir(text(folder)).await else {
+            return Ok(());
+        };
+        let refusal = ftp_error(&error);
+        if !matches!(error, FtpError::UnexpectedResponse(_)) {
+            return Err(Stopped::Other(refusal));
+        }
+        if self.machine_listing && folder.is_absolute() && says_not_empty(&refusal) {
+            match self.remove_unlisted_links(control, folder).await {
+                Ok(true) => return Ok(()),
+                Err(RemoteError::SessionClosed) => {
+                    return Err(Stopped::Other(RemoteError::SessionClosed));
+                }
+                Ok(false) | Err(_) => {}
+            }
+        }
+        Err(Stopped::Folder(refusal))
+    }
+
+    /// Removes `folder` when all `LIST -a` shows in it is links, those links first; false,
+    /// with nothing deleted, when it shows anything else.
+    async fn remove_unlisted_links(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        folder: &RemotePath,
+    ) -> Result<bool, RemoteError> {
+        let listing = self
+            .listing_locked(control, folder, log::Level::Debug, Show::All)
+            .await?;
+        if !only_links(&listing) {
+            return Ok(false);
+        }
+        for entry in &listing.items {
+            control
+                .rm(text(&folder.join(&entry.name)))
+                .await
+                .map_err(|e| ftp_error(&e))?;
+        }
+        control
+            .rmdir(text(folder))
+            .await
+            .map_err(|e| ftp_error(&e))?;
+        Ok(true)
     }
 
     /// Downloads regular file `remote` to `local`, resuming an earlier attempt when the
@@ -939,10 +1069,65 @@ fn read_lines(lines: &[String], machine: bool) -> Listing {
     }
 }
 
+/// Whether the server's words in `refusal` say a folder still holds something.
+fn says_not_empty(refusal: &RemoteError) -> bool {
+    matches!(refusal, RemoteError::Refused { message, .. }
+        if String::from_utf8_lossy(message).to_ascii_lowercase().contains(NOT_EMPTY))
+}
+
+/// Whether a listing shows links and nothing else: at least one, each name once, and no
+/// line or name left out.
+fn only_links(listing: &Listing) -> bool {
+    let mut names = HashSet::new();
+    !listing.items.is_empty()
+        && !listing.left_out.any()
+        && listing
+            .items
+            .iter()
+            .all(|entry| entry.kind == ItemKind::Link && names.insert(&entry.name))
+}
+
+/// The value of `fact` when it is the `type` one, in lower case.
+fn type_value(fact: &str) -> Option<String> {
+    let (key, value) = fact.split_once('=')?;
+    key.eq_ignore_ascii_case("type")
+        .then(|| value.to_ascii_lowercase())
+}
+
+/// An `MLSD` line with the link types the parser refuses (`symlink`, `OS.unix=slink`,
+/// `OS.unix=symlink`) written as `type=link`, in its facts only. None for a link that names
+/// its target on a line with a second `"; "`: the target may hold it, so where the name
+/// starts cannot be told.
+fn machine_line(line: &str) -> Option<Cow<'_, str>> {
+    let Some((facts, name)) = line.split_once(FACTS_END) else {
+        return Some(Cow::Borrowed(line));
+    };
+    let targeted = |value: &str| {
+        TARGETED_LINK_TYPES
+            .iter()
+            .any(|start| value.starts_with(start))
+    };
+    let types: Vec<String> = facts.split(';').filter_map(type_value).collect();
+    let names_target = types.iter().any(|value| targeted(value));
+    // A line starting with a space has no facts, only a name.
+    if line.starts_with(' ') || !(names_target || types.iter().any(|v| v == SYMLINK_TYPE)) {
+        return Some(Cow::Borrowed(line));
+    }
+    if names_target && name.contains(FACTS_END) {
+        return None;
+    }
+    // Every `type` fact: a target holding ";" must not leave another one to be read.
+    let facts: Vec<&str> = facts
+        .split(';')
+        .map(|fact| type_value(fact).map_or(fact, |_| LINK_FACT))
+        .collect();
+    Some(Cow::Owned(format!("{}{FACTS_END}{name}", facts.join(";"))))
+}
+
 /// The entry one listing line describes, if it reads.
 fn entry(line: &str, machine: bool) -> Option<RemoteItem> {
     let (listed, owner, tolerated) = if machine {
-        let listed = ListParser::parse_mlsd(line).ok()?;
+        let listed = ListParser::parse_mlsd(&machine_line(line)?).ok()?;
         (listed, machine_owner(line), None)
     } else if let Ok(listed) = ListParser::parse_posix(line) {
         let owner = Owner {
@@ -1377,7 +1562,8 @@ mod tests {
     use suppaftp::{FtpError, Status};
 
     use super::{
-        Owner, ftp_error, machine_owner, read_lines, tolerated, unix_owner, utc_unix_seconds, walks,
+        Owner, ftp_error, machine_line, machine_owner, read_lines, tolerated, unix_owner,
+        utc_unix_seconds, walks,
     };
     use crate::{ItemKind, LeftOut, Refusal, RemoteError, RemoteItem};
 
@@ -1915,6 +2101,48 @@ mod tests {
         }
         // The lines a piece left readable did read: the loop did reach the parsers.
         assert!(read_lines > 0);
+    }
+
+    #[test]
+    fn a_link_type_the_parser_refuses_is_read_as_a_link() {
+        let lines = [
+            "type=symlink;size=4; a",
+            "Type=OS.unix=slink:/srv/data;size=4; b",
+            "type=OS.UNIX=symlink;size=4; c",
+            "type=OS.unix=slink:/x;type=dir;size=4; d",
+            // The name is no fact, and one holding "; " stays whole without a target.
+            "type=file;size=1; e;type=symlink",
+            "type=symlink; f; g",
+        ];
+        let link = |name: &str| (name.to_owned(), ItemKind::Link);
+        assert_eq!(
+            kinds(&lines, true),
+            [
+                link("a"),
+                link("b"),
+                link("c"),
+                link("d"),
+                ("e;type=symlink".to_owned(), ItemKind::File),
+                link("f; g"),
+            ]
+        );
+        assert_eq!(
+            machine_line(" type=symlink; h").as_deref(),
+            Some(" type=symlink; h")
+        );
+    }
+
+    #[test]
+    fn a_link_whose_target_may_hold_the_end_of_the_facts_stays_left_out() {
+        for line in [
+            "type=OS.unix=slink:/a; b;size=4; name",
+            "type=OS.unix=symlink;size=4; a; b",
+        ] {
+            assert_eq!(machine_line(line), None, "{line}");
+            let read = read_lines(&[line.to_owned()], true);
+            assert_eq!(read.items, []);
+            assert_eq!(read.left_out.unread_lines, 1);
+        }
     }
 
     #[test]

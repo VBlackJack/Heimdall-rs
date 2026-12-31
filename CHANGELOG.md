@@ -11,6 +11,13 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Fixed
+
+- FTP: deleting a folder no longer stops halfway over entries the listing did not show. Without
+  `MLSD`, hidden files are found with `LIST -a`; with it, a folder that only holds links the
+  listing left out is emptied of them. Links written as `symlink` or `OS.unix=slink` are read as
+  links: they are deleted, never entered, and now show in the panes.
+
 ## [2026.123001] - 2026-12-30
 
 Unsigned pre-release, for testing only.
