@@ -4032,6 +4032,8 @@ pub struct App {
     tunnels_panel: bool,
     /// The last move a drop in the tree made, to undo.
     last_move: Option<(tree_drag::UndoMove, Instant)>,
+    /// When the last deletion succeeded: the Undo bar offers nothing changed before it.
+    last_deletion: Option<Instant>,
     /// The short form open in the properties panel, if any.
     properties_edit: Option<Box<PropertiesEdit>>,
     /// The previous run's sessions, until they are offered.
@@ -4301,6 +4303,7 @@ impl App {
             // As the settings say it starts, the C# `CollapseTunnelsPanelByDefault`.
             tunnels_panel,
             last_move: None,
+            last_deletion: None,
             properties_edit: None,
             replacing: false,
             session_load: session_load::SessionLoad::default(),

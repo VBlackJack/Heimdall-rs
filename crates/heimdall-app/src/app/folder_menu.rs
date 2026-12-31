@@ -395,8 +395,8 @@ impl App {
         let order = order_without(&self.settings.folder_order, path);
         self.keep_folder_order(order);
         self.forget_folder_reveal();
-        // No undo offered of what was done before a deletion.
-        self.last_move = None;
+        // The Undo bar goes, see `undo_offer`.
+        self.last_deletion = Some(std::time::Instant::now());
     }
 
     /// Opens every session folder `path` holds, as asked.

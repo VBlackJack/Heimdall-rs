@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-//! The tree after a change, as the C# Heimdall's: no undo offered past a deletion, and the
-//! cursor of a folder moved going with it.
+//! The tree after a change, as the C# Heimdall's: the Undo bar goes with a deletion, and
+//! the cursor of a folder moved goes with it.
 
 use std::path::Path;
 
-use heimdall_app::{App, AppConfig, DropTarget, FolderMessage, Message};
+use heimdall_app::{App, AppConfig, DropTarget, FolderMessage, Message, Notice, SelectionMessage};
 use heimdall_core::profile::{ProfileId, SshProfile};
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::AgentSource;
@@ -53,14 +53,16 @@ fn profile(id: &str) -> SshProfile {
     }
 }
 
-/// Two sessions, "a" in folder Alpha and "b" in folder Beta.
+/// "a" and "c" in folder Alpha, "b" and "d" in folder Beta.
 fn app(dir: &Path) -> App {
     let profiles_file = dir.join("profiles.toml");
     let mut store = ProfileStore::open(&profiles_file).expect("store");
     store.merge(
-        [("a", "Alpha"), ("b", "Beta")].map(|(id, group)| SshProfile {
-            group: Some(group.to_owned()),
-            ..profile(id)
+        [("a", "Alpha"), ("b", "Beta"), ("c", "Alpha"), ("d", "Beta")].map(|(id, group)| {
+            SshProfile {
+                group: Some(group.to_owned()),
+                ..profile(id)
+            }
         }),
     );
     store.save().expect("save");
@@ -83,19 +85,46 @@ fn moved(app: &mut App) {
     assert!(app.undo_offer().is_some(), "the move can be undone");
 }
 
+fn delete(app: &mut App, id: &str) {
+    app.update(Message::RequestDeleteProfile(ProfileId::new(id)));
+    app.update(Message::ConfirmDialog);
+}
+
+fn group_of(app: &App, id: &str) -> Option<String> {
+    app.profile_summary(&ProfileId::new(id))
+        .expect("session")
+        .group
+}
+
 #[test]
-fn a_session_deleted_leaves_no_undo_of_the_move_before_it() {
+fn a_session_deleted_takes_the_bar_but_not_the_undo() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
     moved(&mut app);
-    app.update(Message::RequestDeleteProfile(ProfileId::new("b")));
+    delete(&mut app, "b");
+    assert_eq!(app.profile_summaries().len(), 3, "deleted");
+    assert_eq!(app.undo_offer(), None);
+    app.update(Message::UndoMove);
+    assert_eq!(group_of(&app, "a").as_deref(), Some("Alpha"));
+}
+
+#[test]
+fn several_sessions_deleted_take_the_bar() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    moved(&mut app);
+    app.update(Message::SelectProfile(ProfileId::new("c")));
+    app.update(Message::Selection(SelectionMessage::Toggle(
+        ProfileId::new("d"),
+    )));
+    app.update(Message::Selection(SelectionMessage::RequestDelete));
     app.update(Message::ConfirmDialog);
-    assert_eq!(app.profile_summaries().len(), 1, "deleted");
+    assert_eq!(app.profile_summaries().len(), 2, "deleted");
     assert_eq!(app.undo_offer(), None);
 }
 
 #[test]
-fn a_folder_deleted_leaves_no_undo_of_the_move_before_it() {
+fn a_folder_deleted_takes_the_bar_and_its_move_is_not_undone_over_it() {
     let dir = tempfile::tempdir().expect("dir");
     let mut app = app(dir.path());
     moved(&mut app);
@@ -104,6 +133,35 @@ fn a_folder_deleted_leaves_no_undo_of_the_move_before_it() {
     )));
     app.update(Message::ConfirmDialog);
     assert_eq!(app.undo_offer(), None);
+    app.update(Message::UndoMove);
+    assert_eq!(app.notice(), Some(&Notice::UndoConflict));
+}
+
+#[test]
+fn the_bar_is_back_after_the_next_change() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    moved(&mut app);
+    delete(&mut app, "b");
+    app.update(Message::DropProfiles {
+        ids: vec![ProfileId::new("c")],
+        onto: DropTarget::Folder("Beta".to_owned()),
+    });
+    assert!(app.undo_offer().is_some());
+}
+
+#[test]
+fn a_deletion_that_cannot_be_saved_keeps_the_bar() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    moved(&mut app);
+    // A folder where the file goes: nothing can be written there.
+    let file = dir.path().join("profiles.toml");
+    std::fs::remove_file(&file).expect("remove");
+    std::fs::create_dir(&file).expect("in the way");
+    delete(&mut app, "b");
+    assert!(app.dialog.is_some(), "the failure is said");
+    assert!(app.undo_offer().is_some());
 }
 
 #[test]
