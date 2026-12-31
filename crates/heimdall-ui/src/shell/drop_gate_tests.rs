@@ -206,7 +206,7 @@ async fn a_drop_on_a_page_over_the_tab_does_not_reach_it() {
     let dropped = dir.path().join("dropped.txt");
     std::fs::write(&dropped, b"x").expect("written");
     let (mut shell, tab) = files_shell(dir.path()).await;
-    for page in [Page::Tunnels, Page::Scheduled, Page::About] {
+    for page in [Page::Tunnels, Page::Scheduled, Page::About, Page::Tools] {
         shell.page = page;
         drop_on_main(&mut shell, &dropped);
         assert_eq!(transfers(&shell, tab), 0);

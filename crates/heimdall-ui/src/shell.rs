@@ -4265,6 +4265,12 @@ impl Shell {
         self.settings_shown() || matches!(self.page, Page::Tunnels | Page::Scheduled | Page::About)
     }
 
+    /// Whether the tab is not drawn: a page over it, or the Tools page, whose cards have
+    /// the keys but which hides the tab all the same. A drop then reaches no tab.
+    fn tab_covered(&self) -> bool {
+        self.page_over_tab() || self.page == Page::Tools
+    }
+
     /// Whether a dialog, a menu, Quick Connect or the tour is drawn over the window now.
     /// What is drawn, not what is held: a menu whose entries are gone (its tab closed, its
     /// desktop no longer shown) stays in `self.menu` until something closes it, and holding
@@ -7864,7 +7870,7 @@ impl Shell {
     fn drop_target(&self) -> Option<TabId> {
         self.app
             .active_tab()
-            .filter(|tab| !self.page_over_tab() && takes_drops(tab))
+            .filter(|tab| !self.tab_covered() && takes_drops(tab))
             .map(|tab| tab.id)
     }
 
@@ -7874,7 +7880,7 @@ impl Shell {
         self.app
             .active_tab()
             .filter(|tab| {
-                !self.page_over_tab() && tab.tool() == Some(heimdall_app::tools::ToolId::Hash)
+                !self.tab_covered() && tab.tool() == Some(heimdall_app::tools::ToolId::Hash)
             })
             .map(|tab| tab.id)
     }

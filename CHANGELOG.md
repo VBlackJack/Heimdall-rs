@@ -44,8 +44,8 @@ meant for users is published separately.
 
 - Files dropped on the window while the workspace is locked, or while the application PIN is
   asked, are no longer taken: they reached the Files tab or the hash tool hidden behind the
-  lock. Nor do files dropped on the Tunnels, Scheduled or About page reach the tab behind it,
-  as was already the case on the Settings page.
+  lock. Nor do files dropped on the Tunnels, Scheduled, Tools or About page reach the tab behind
+  it, as was already the case on the Settings page.
 - Command Library: a parameter can refuse a value that starts with a dash or holds two dots in
   a row (`refuseOptionOrTraversal`), as in the C#. The four SSH key parameters of the shipped
   catalogue, resynchronised with v2026.122302, now ask for it: for them `..` is newly refused,
