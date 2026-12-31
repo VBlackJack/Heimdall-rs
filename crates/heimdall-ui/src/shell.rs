@@ -2209,6 +2209,8 @@ impl Shell {
         shell
             .app
             .set_connection_history(heimdall_core::paths::log_dir());
+        // What Ctrl+V in a Files tab tells a newer Explorer copy by.
+        shell.app.set_system_clipboard(system_clipboard);
         shell.offer_tour_on_first_run();
         shell
     }
@@ -11154,6 +11156,23 @@ const CLIPBOARD_ATTEMPTS: usize = 10;
 /// How long before the clipboard is asked for again.
 #[cfg(windows)]
 const CLIPBOARD_RETRY: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// The clipboard's sequence number and whether it holds copied files, neither of which
+/// opens it; nothing known elsewhere than on Windows.
+fn system_clipboard() -> heimdall_app::SystemClipboard {
+    #[cfg(windows)]
+    {
+        use clipboard_win::{formats, raw};
+        heimdall_app::SystemClipboard {
+            sequence: raw::seq_num(),
+            holds_files: raw::is_format_avail(formats::CF_HDROP),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        heimdall_app::SystemClipboard::default()
+    }
+}
 
 /// The files copied in Explorer, as the clipboard lists them; none elsewhere than on
 /// Windows, or when it holds none.

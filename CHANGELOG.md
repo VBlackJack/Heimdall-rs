@@ -13,6 +13,9 @@ meant for users is published separately.
 
 ### Fixed
 
+- Files tabs: Ctrl+V no longer pastes the server entries cut or copied earlier when files were
+  copied in Explorer since: those are uploaded instead, and the cut or copied entries stay held.
+  Windows only; the "Paste" button and menu entry still paste the entries.
 - Files tabs on one server share their bookmarks: a bookmark added or removed in one tab shows
   in the others, and a tab no longer writes its own list over theirs. When writing the
   bookmarks file fails, nothing changes and the status bar says so. A file written by a newer

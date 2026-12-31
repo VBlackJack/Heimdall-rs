@@ -108,6 +108,7 @@ pub use app::STARTUP_SLOW_AFTER;
 pub use app::SavedCredentials;
 pub use app::SessionLoadNotice;
 pub use app::SettingsTransferMessage;
+pub use app::SystemClipboard;
 pub use app::split;
 pub use app::tab_group_labels;
 pub use app::{ANNOUNCEMENTS_KEPT, Announced, Announcement};
