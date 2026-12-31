@@ -3084,11 +3084,15 @@ fn choice_options(
     } else {
         held.trim()
     };
-    let chosen = options
+    let exact = options
         .iter()
-        .find(|option| match &option.value {
-            Some(value) => value.eq_ignore_ascii_case(wanted),
-            None => wanted.is_empty(),
+        .find(|option| option.value.as_deref() == Some(wanted));
+    let chosen = exact
+        .or_else(|| {
+            options.iter().find(|option| match &option.value {
+                Some(value) => value.eq_ignore_ascii_case(wanted),
+                None => wanted.is_empty(),
+            })
         })
         .cloned();
     (options, chosen, wanted.to_owned())
@@ -6370,7 +6374,7 @@ mod tests {
             kind: "choice".to_owned(),
             required,
             default_value: default.map(str::to_owned),
-            allowed_values: Some(["a", " ", "B", "b "].map(str::to_owned).to_vec()),
+            allowed_values: Some(["a", " ", "B", "B "].map(str::to_owned).to_vec()),
             ..UserParameter::new("p")
         };
         let shown = |parameter: &UserParameter, held: &str| {
@@ -6389,6 +6393,11 @@ mod tests {
         let chosen_b = Some(Some("B".to_owned()));
         assert_eq!(shown(&parameter(true, Some("b")), "").1, chosen_b);
         assert_eq!(shown(&parameter(true, Some("a")), "b").1, chosen_b);
+        let pair = UserParameter {
+            allowed_values: Some(["-v", "-V"].map(str::to_owned).to_vec()),
+            ..parameter(true, None)
+        };
+        assert_eq!(shown(&pair, "-V").1, Some(Some("-V".to_owned())));
         let refused = shown(&parameter(true, Some("a")), "x");
         assert_eq!((refused.1, refused.2.as_str()), (None, "x"));
     }
