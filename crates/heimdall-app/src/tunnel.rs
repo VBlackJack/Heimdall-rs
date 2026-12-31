@@ -286,15 +286,20 @@ impl TunnelForm {
 /// around anything else.
 fn bare_host(text: &str) -> Option<&str> {
     if let Some(inner) = text.strip_prefix('[') {
-        let address = inner.strip_suffix(']')?;
-        return address.parse::<Ipv6Addr>().is_ok().then_some(address);
+        return inner.strip_suffix(']').filter(|address| is_ipv6(address));
     }
-    if text.contains(':') {
-        // A link-local address may name its interface after a `%`.
-        let address = text.split_once('%').map_or(text, |(address, _)| address);
-        address.parse::<Ipv6Addr>().ok()?;
-    }
-    Some(text)
+    (!text.contains(':') || is_ipv6(text)).then_some(text)
+}
+
+/// Whether `text` is an IPv6 address, a link-local one maybe naming its interface after a
+/// `%`.
+fn is_ipv6(text: &str) -> bool {
+    let (address, zone) = match text.split_once('%') {
+        Some((address, zone)) => (address, Some(zone)),
+        None => (text, None),
+    };
+    address.parse::<Ipv6Addr>().is_ok()
+        && zone.is_none_or(|zone| !zone.is_empty() && !zone.contains([':', '[', ']']))
 }
 
 /// `text` as a port from `min` to [`PORT_MAX`].
@@ -562,7 +567,16 @@ mod tests {
     fn a_remote_host_with_a_port_is_refused_before_the_remote_port() {
         let mut form = filled();
         form.set(TunnelField::RemotePort, "0".to_owned());
-        for host in ["db:5432", "10.0.0.1:22", "[::1]:22", "[::1", "[db]"] {
+        for host in [
+            "db:5432",
+            "10.0.0.1:22",
+            "[::1]:22",
+            "[::1",
+            "[db]",
+            "fe80::1%eth0:5432",
+            "fe80::1%",
+            "[fe80::1%]",
+        ] {
             form.set(TunnelField::RemoteHost, host.to_owned());
             assert_eq!(
                 form.spec(&[]),
@@ -579,6 +593,7 @@ mod tests {
             ("::1", "::1"),
             ("[2001:db8::10]", "2001:db8::10"),
             ("fe80::1%eth0", "fe80::1%eth0"),
+            ("[fe80::1%eth0]", "fe80::1%eth0"),
             ("my_db", "my_db"),
         ] {
             form.set(TunnelField::RemoteHost, typed.to_owned());
