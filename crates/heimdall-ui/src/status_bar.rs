@@ -582,6 +582,8 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
                 reason = crate::address_test_view::reason(failure)
             ),
             notice @ (Notice::TunnelOpened { .. }
+            | Notice::TunnelProxyOpened(_)
+            | Notice::TunnelRemoteOpened { .. }
             | Notice::TunnelFailed(_)
             | Notice::TunnelClosed { .. }
             | Notice::AllTunnelsClosed

@@ -18,7 +18,7 @@
 //! question about a gateway's unknown key on the way, the panel listing them under the
 //! sessions, and what the status bar says of them.
 
-use heimdall_app::session_forward::{ForwardSpec, SessionForwardRow};
+use heimdall_app::session_forward::{ForwardMode, ForwardSpec, SessionForwardRow};
 use heimdall_app::tunnel::{
     LOCAL_PORT_MIN, PORT_MAX, REMOTE_PORT_MIN, SessionRoute, Tunnel, TunnelField, TunnelForm,
     TunnelId, TunnelProblem, TunnelStatus,
@@ -29,8 +29,8 @@ use heimdall_app::tunnel::{
 use heimdall_app::{ForwardMessage, Message as AppMessage, Notice, TunnelMessage, server_text};
 use heimdall_core::profile::{ProfileId, SshGateway, display_address};
 use iced::widget::{
-    Column, button, checkbox, column, container, mouse_area, pick_list, row, rule, space, text,
-    tooltip,
+    Column, button, checkbox, column, container, mouse_area, pick_list, radio, row, rule, space,
+    text, tooltip,
 };
 use iced::{Alignment, Border, Element, Font, Length, Theme};
 
@@ -113,6 +113,14 @@ pub fn problem_text(problem: TunnelProblem) -> String {
         TunnelProblem::LocalPortInUse(port) => {
             fl!("ui-tunnel-problem-local-port-in-use", port = port)
         }
+        TunnelProblem::TargetPort => fl!(
+            "ui-tunnel-problem-local-port",
+            min = REMOTE_PORT_MIN,
+            max = PORT_MAX
+        ),
+        TunnelProblem::RemotePortInUse(port) => {
+            fl!("ui-tunnel-problem-remote-port-in-use", port = port)
+        }
     }
 }
 
@@ -131,6 +139,66 @@ fn field(label: String, value: &str, which: TunnelField) -> Element<'_, Message>
     ]
     .spacing(spacing::XS)
     .into()
+}
+
+/// The three kinds of tunnel, `mode` chosen, then the fields that kind asks for, as the
+/// session's forwards name them.
+fn mode_fields(form: &TunnelForm) -> Column<'_, Message> {
+    let mode = form.mode;
+    let choose = |which: ForwardMode, label: String| {
+        radio(label, which, Some(mode), |mode| {
+            tunnel(TunnelMessage::Mode(mode))
+        })
+        .style(styles::radio)
+        .size(font_size::BODY)
+    };
+    let fields = column![
+        column![
+            choose(ForwardMode::Local, fl!("ui-forward-mode-local")),
+            choose(ForwardMode::Socks, fl!("ui-forward-mode-socks")),
+            choose(ForwardMode::Remote, fl!("ui-forward-mode-remote")),
+        ]
+        .spacing(spacing::XS)
+    ]
+    .spacing(spacing::SM);
+    match mode {
+        ForwardMode::Socks => fields.push(field(
+            fl!("ui-forward-socks-port-label"),
+            &form.local_port,
+            TunnelField::LocalPort,
+        )),
+        // The server's port is typed after the one here, as the C# dialog.
+        ForwardMode::Remote => fields
+            .push(field(
+                fl!("ui-forward-remote-target-port-label"),
+                &form.local_port,
+                TunnelField::LocalPort,
+            ))
+            .push(field(
+                fl!("ui-forward-remote-bind-port-label"),
+                &form.remote_port,
+                TunnelField::RemotePort,
+            ))
+            .push(crate::dialog_parts::hint(fl!(
+                "ui-forward-gateway-ports-hint"
+            ))),
+        _ => fields
+            .push(field(
+                fl!("ui-tunnel-remote-host-label"),
+                &form.remote_host,
+                TunnelField::RemoteHost,
+            ))
+            .push(field(
+                fl!("ui-tunnel-remote-port-label"),
+                &form.remote_port,
+                TunnelField::RemotePort,
+            ))
+            .push(field(
+                fl!("ui-tunnel-local-port-label"),
+                &form.local_port,
+                TunnelField::LocalPort,
+            )),
+    }
 }
 
 /// What the "New tunnel" dialog says of a tunnel that opens again by itself, given
@@ -181,21 +249,7 @@ pub fn new_tunnel<'a>(
             ]
             .spacing(spacing::XS),
         )
-        .push(field(
-            fl!("ui-tunnel-remote-host-label"),
-            &form.remote_host,
-            TunnelField::RemoteHost,
-        ))
-        .push(field(
-            fl!("ui-tunnel-remote-port-label"),
-            &form.remote_port,
-            TunnelField::RemotePort,
-        ))
-        .push(field(
-            fl!("ui-tunnel-local-port-label"),
-            &form.local_port,
-            TunnelField::LocalPort,
-        ))
+        .push(mode_fields(form))
         .push(field(
             fl!("ui-tunnel-label-label"),
             &form.label,
@@ -677,29 +731,56 @@ fn columns<'a>(started: bool) -> Element<'a, Message> {
     .into()
 }
 
+/// A tunnel's label after its `kind`, the kind alone when it has none.
+fn kind_label(kind: String, label: &str) -> String {
+    if label.is_empty() {
+        kind
+    } else {
+        format!("{kind} {label}")
+    }
+}
+
 /// A tunnel's row: its health dot, gateway, label, local port, remote host and port, and the
 /// button closing it; a right click opens its menu. On the page a click selects it, as a row
 /// of the C# grid, the row selected marked as a session selected in the tree.
 fn tunnel_row(open: &Tunnel, place: Place) -> Element<'_, Message> {
     let started = place.started();
     let status = open.status(std::time::Instant::now());
+    let mode = open.spec.mode();
+    let label = open
+        .spec
+        .label
+        .as_deref()
+        .map(server_text)
+        .unwrap_or_default();
+    let (label, remote_port, connections) = match mode {
+        ForwardMode::Socks => (
+            kind_label(fl!("ui-forward-kind-socks"), &label),
+            String::new(),
+            String::new(),
+        ),
+        // Nothing here counts what the server takes: a 0 would be false.
+        ForwardMode::Remote => (
+            kind_label(fl!("ui-forward-kind-remote"), &label),
+            open.spec.remote_port.to_string(),
+            String::new(),
+        ),
+        _ => (
+            label,
+            open.spec.remote_port.to_string(),
+            open.connections.total().to_string(),
+        ),
+    };
     let line = row![
         status_dot(status),
         text_cell(server_text(&open.gateway_name), Length::Fill),
-        text_cell(
-            open.spec
-                .label
-                .as_deref()
-                .map(server_text)
-                .unwrap_or_default(),
-            LABEL_WIDTH
-        ),
+        text_cell(label, LABEL_WIDTH),
         cell(open.local.port().to_string()).width(LOCAL_WIDTH),
         text_cell(server_text(&open.spec.remote_host), Length::Fill),
-        cell(open.spec.remote_port.to_string()).width(PORT_WIDTH),
+        cell(remote_port).width(PORT_WIDTH),
     ]
     .push(started.then(|| text_cell(status_text(status), STATE_WIDTH)))
-    .push(cell(open.connections.total().to_string()).width(CONNECTIONS_WIDTH))
+    .push(cell(connections).width(CONNECTIONS_WIDTH))
     .push(started.then(|| cell(open.started_clock()).width(STARTED_WIDTH)))
     .push(
         styles::tip(
@@ -814,6 +895,12 @@ pub fn notice_text(notice: &Notice) -> Option<String> {
             port = (*port),
             host = server_text(host),
             remote = (*remote_port)
+        ),
+        Notice::TunnelProxyOpened(port) => fl!("ui-tunnel-proxy-opened", port = (*port)),
+        Notice::TunnelRemoteOpened { remote, local } => fl!(
+            "ui-tunnel-remote-opened",
+            remote = (*remote),
+            local = (*local)
         ),
         Notice::TunnelFailed(error) => fl!("ui-tunnel-failed", reason = texts::error(error)),
         Notice::TunnelClosed { port, error } => {

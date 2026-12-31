@@ -134,6 +134,15 @@ pub enum Notice {
     },
     /// A tunnel could not be opened, for this reason.
     TunnelFailed(UiError),
+    /// A `-D` tunnel opened: a SOCKS5 proxy on this local port.
+    TunnelProxyOpened(u16),
+    /// A `-R` tunnel opened.
+    TunnelRemoteOpened {
+        /// The port the gateway listens on.
+        remote: u16,
+        /// The port of this computer its connections come to.
+        local: u16,
+    },
     /// The tunnel on this local port closed; by itself when there is an error.
     TunnelClosed {
         /// Local port.

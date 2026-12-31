@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use heimdall_app::profile_draft::ProfileField;
+use heimdall_app::session_forward::ForwardMode;
 use heimdall_app::tunnel::{
     RECONNECT_MAX_ATTEMPTS, ReconnectStop, TunnelBadge, TunnelEvent, TunnelField, TunnelId,
     TunnelProblem, TunnelStatus,
@@ -1202,4 +1203,117 @@ fn a_change_of_the_attempts_during_a_series_is_for_the_next_drop() {
     tunnel(&mut app, TunnelMessage::Reopen(id));
     event(&mut app, id, TunnelEvent::Opened(local()));
     assert_eq!(attempts_of_a_drop(&mut app, id, |_| {}), 7);
+}
+
+/// Opens a `-R` through the gateway the dialog starts on: the gateway's port `bind`, led
+/// to `local` here.
+fn open_remote(app: &mut App, bind: &str, local: &str) -> TunnelId {
+    tunnel(app, TunnelMessage::New);
+    tunnel(app, TunnelMessage::Mode(ForwardMode::Remote));
+    type_in(app, TunnelField::RemotePort, bind);
+    type_in(app, TunnelField::LocalPort, local);
+    tunnel(app, TunnelMessage::AutoReconnect(true));
+    match app.update(Message::ConfirmDialog).as_slice() {
+        [Effect::OpenTunnel { id, request }] => {
+            assert_eq!(request.mode, ForwardMode::Remote);
+            *id
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_remote_tunnel_holds_its_gateway_s_port_and_none_of_this_computer_s() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    save_gateway(&mut app);
+    let id = open_remote(&mut app, "8022", "9443");
+    assert!(app.tunnel_ports().is_empty());
+
+    // The same port through the same gateway is refused.
+    tunnel(&mut app, TunnelMessage::New);
+    tunnel(&mut app, TunnelMessage::Mode(ForwardMode::Remote));
+    type_in(&mut app, TunnelField::RemotePort, "8022");
+    assert_eq!(
+        app.tunnel_problem(),
+        Some(TunnelProblem::RemotePortInUse(8022))
+    );
+    // Through another gateway, even one at the same address, it is not.
+    app.update(Message::DismissDialog);
+    app.update(Message::NewGateway);
+    for (field, value) in [
+        (ProfileField::Name, "other"),
+        (ProfileField::Host, "bastion.lab"),
+        (ProfileField::Username, "jump"),
+    ] {
+        app.update(Message::GatewayField {
+            field,
+            value: value.to_owned(),
+        });
+    }
+    app.update(Message::SaveGateway {
+        password: None,
+        passphrase: None,
+    });
+    let other = app.gateways()[1].id.clone();
+    tunnel(&mut app, TunnelMessage::New);
+    tunnel(&mut app, TunnelMessage::Mode(ForwardMode::Remote));
+    tunnel(&mut app, TunnelMessage::Gateway(other));
+    type_in(&mut app, TunnelField::RemotePort, "8022");
+    assert_eq!(app.tunnel_problem(), None);
+    app.update(Message::DismissDialog);
+
+    // A -L may listen on the port the -R leads to.
+    event(&mut app, id, TunnelEvent::Opened(local()));
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::TunnelRemoteOpened {
+            remote: 8022,
+            local: LOCAL_PORT
+        })
+    );
+    open_tunnel(&mut app);
+}
+
+#[test]
+fn a_remote_tunnel_is_named_by_its_gateway_s_port_and_ends_interrupted_when_refused() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    save_gateway(&mut app);
+    set_attempts(&mut app, 2);
+    let id = open_remote(&mut app, "8022", "3000");
+    let target = SocketAddr::from((Ipv4Addr::LOCALHOST, 3000));
+    event(&mut app, id, TunnelEvent::Opened(target));
+
+    let mut effects = event(&mut app, id, TunnelEvent::Closed);
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::TunnelClosed {
+            port: 8022,
+            error: Some(UiError::ConnectionLost)
+        })
+    );
+    tunnel(&mut app, TunnelMessage::RetryDue { id, attempt: 1 });
+    event(&mut app, id, TunnelEvent::Opened(target));
+    assert_eq!(app.notice(), Some(&Notice::TunnelReconnected(8022)));
+
+    // Dropped again, the server still holding the old port: every attempt is refused.
+    effects = event(&mut app, id, TunnelEvent::Closed);
+    while let Some(Effect::TunnelRetryAt { attempt, .. }) = effects.first() {
+        let attempt = *attempt;
+        tunnel(&mut app, TunnelMessage::RetryDue { id, attempt });
+        effects = event(
+            &mut app,
+            id,
+            failed(UiError::RemoteForwardRefused { port: 8022 }),
+        );
+    }
+    assert_eq!(status(&app, id), TunnelStatus::Interrupted);
+    assert_eq!(
+        app.notice(),
+        Some(&Notice::TunnelReconnectStopped {
+            port: 8022,
+            reason: ReconnectStop::ExhaustedAfter(2),
+        })
+    );
 }

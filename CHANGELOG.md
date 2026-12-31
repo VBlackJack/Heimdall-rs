@@ -30,6 +30,12 @@ meant for users is published separately.
   default as before. It applies at once, is carried over from the C#
   `SshHealthMonitorIntervalSeconds`, and is written to the settings file only when it differs
   from the default.
+- **New tunnel** dialog: besides a local forward (`-L`), a SOCKS5 proxy (`-D`) and a remote
+  forward (`-R`), as in the C#. The proxy listens on this computer's loopback address and
+  asks no sign-in, so any local program can use it; a `-R` asks the gateway to listen on its
+  own loopback address, which `GatewayPorts yes` on the server widens to every interface. A
+  dropped `-R` whose old port the server still holds is refused at each automatic attempt,
+  then stays interrupted until opened again by hand.
 - The server health panel shows the uptime and the load averages of a Linux server.
 - Port scanner: an open port 80, 443, 8080, 8443, 8006, 5000, 3000 or 9090 has an **Open in
   Browser** button, over HTTPS for 443 and 8443. A scan through a gateway has none.
