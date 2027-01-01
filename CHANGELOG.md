@@ -63,6 +63,8 @@ meant for users is published separately.
 
 ### Fixed
 
+- Command Library: a value prefilled from the session in another case than the choice
+  offered is put into the command as the list spells it.
 - An import where every session is skipped no longer refreshes folder colours and defaults,
   unless it brings a tool entry: then they come, with the gateways they use.
 - Allowing the password manager no longer frees a tab opened with **Connect as...** when the
