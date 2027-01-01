@@ -2658,6 +2658,11 @@ pub struct Tab {
     /// The saved passwords given in an attempt, each once: the server's, and a gateway's on
     /// the way.
     auto_answered: Vec<(AttemptId, ProfileId)>,
+    /// The password the provider gave with the user name of this attempt, until asked.
+    vault_kept: Option<provider_connect::KeptPassword>,
+    /// The attempt the provider's user name was given in, until it signs in: failed
+    /// before, the name is taken as refused.
+    name_given: Option<AttemptId>,
     /// The password of a shared session this tab was asked to remember, and the remembered
     /// one it used.
     shared_password: shared_passwords::TabPasswords,
@@ -2915,6 +2920,8 @@ impl Tab {
             right_copied: false,
             sync_generation: 0,
             auto_answered: Vec::new(),
+            vault_kept: None,
+            name_given: None,
             shared_password: shared_passwords::TabPasswords::default(),
         }
     }
@@ -2924,6 +2931,7 @@ impl Tab {
     /// Reconnect before the failure arrived) is never kept for the next one.
     fn begin_attempt(&mut self, attempt: AttemptId) {
         self.attempt = attempt;
+        self.vault_kept = None;
         self.shared_password.clear();
     }
 
@@ -5328,9 +5336,9 @@ impl App {
         }
         // No password saved: the external credential provider, when it is to be asked.
         if let ConnectionEvent::Question { question, kind } = &event
-            && let Some(request) = self.provider_request(tab_id, *question, kind)
+            && let Some(effect) = self.provider_effect(tab_id, *question, kind)
         {
-            return vec![request];
+            return vec![effect];
         }
         if let ConnectionEvent::Question { kind, .. } = &event
             && self.lookup_held_back(tab_id, kind)
@@ -5410,6 +5418,29 @@ impl App {
                 | ConnectionEvent::Ended { .. }
                 | ConnectionEvent::Failed(_)
         );
+        let signed_in = matches!(
+            event,
+            ConnectionEvent::Connected { .. }
+                | ConnectionEvent::FilesReady { .. }
+                | ConnectionEvent::RdpReady { .. }
+                | ConnectionEvent::VncReady { .. }
+        );
+        if (signed_in || ends)
+            && let Some(tab) = self.tab_mut(tab_id)
+        {
+            tab.vault_kept = None;
+            // The name signed in: a later loss says nothing against it, nor against the
+            // password given with it.
+            if signed_in && tab.name_given.take() == Some(tab.attempt) {
+                let attempt = tab.attempt;
+                tab.auto_answered.retain(|(earlier, _)| *earlier != attempt);
+            }
+            // A failure has already taken the name as refused: closing the tab later must
+            // not refuse again what was saved since.
+            if ends {
+                tab.name_given = None;
+            }
+        }
         let effects = self.apply_session_event(tab_id, event);
         if ends && let Some(tab) = self.tab_mut(tab_id) {
             tab.forwards.clear();

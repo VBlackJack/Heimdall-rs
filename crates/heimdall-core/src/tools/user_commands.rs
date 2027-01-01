@@ -592,7 +592,8 @@ pub enum GenerateError {
 
 /// The default of a choice as the list spells it, the exact one first, then ignoring case:
 /// what is shown chosen is what the command takes. Anything else as it is.
-fn offered_spelling<'a>(parameter: &'a UserParameter, value: &'a str) -> &'a str {
+#[must_use]
+pub fn offered_spelling<'a>(parameter: &'a UserParameter, value: &'a str) -> &'a str {
     if !parameter.is_choice() {
         return value;
     }

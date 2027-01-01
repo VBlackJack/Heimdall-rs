@@ -7645,6 +7645,7 @@ ui-lookup-none = aucun
 ui-lookup-allow = Autoriser
 ui-lookup-confirm-title = Autoriser la recherche d'identifiants ?
 ui-lookup-confirm-body = Le gestionnaire de mots de passe sera interrogé avec ces valeurs, et le mot de passe qu'il donne est envoyé à cet hôte.
+ui-lookup-confirm-body-user = Cette session n'a pas de nom d'utilisateur : si le gestionnaire de mots de passe en donne un, il pourra aussi être envoyé à cet hôte.
 ui-status-lookup-waiting = Le gestionnaire de mots de passe n'a pas été interrogé : cette session vient d'un fichier importé. Clic droit sur la session importée dans la liste, puis Confirmer la recherche d'identifiants.
 ui-profile-error-lookup-not-saved = Le choix du gestionnaire de mots de passe n'a pas pu être enregistré. Vos modifications sont conservées.
 ui-import-tunnel-presets-without-gateway = { $count ->

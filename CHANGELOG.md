@@ -72,6 +72,22 @@ meant for users is published separately.
 
 ### Fixed
 
+- SSH Config Generator: a host name typed as `""` is asked for like a missing one, instead
+  of writing a `HostName` line OpenSSH refuses.
+- Command Library: a value prefilled from the session in another case than the choice
+  offered is put into the command as the list spells it.
+- An import where every session is skipped no longer refreshes folder colours and defaults,
+  unless it brings a new tool entry: then those of its folders and the folders above come,
+  with the gateways they use.
+- Allowing the password manager no longer frees a tab opened with **Connect as...** when the
+  account of the saved session changed since: it would look up an account you were not
+  shown.
+- A session with no user name now takes the one the external password manager gives (SSH,
+  and RDP with Network Level Authentication), and the password given with it. Not for the
+  gateway's own question, with a saved password, a locked vault, a gateway on the server's
+  own host and port, an RDP domain and a name that has its own, with no user name command,
+  or when the password command uses `{User}`. A name the server did not accept is asked of
+  you next time. The question allowing an imported session says the name may be sent.
 - SecNumCloud audit: the depth now chooses the ports probed (Standard adds the TLS ports of
   mail, directory, FTP and web administration, Deep other enterprise ports), so those ports
   can change the network and cryptography results; the help and the default-credential line

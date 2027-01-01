@@ -99,7 +99,8 @@ fn first_line(value: &str) -> &str {
 }
 
 /// Whether `value` is one argument that says nothing, as a typed `""`: OpenSSH refuses it.
-fn reads_empty(value: &str) -> bool {
+#[must_use]
+pub fn reads_empty(value: &str) -> bool {
     matches!(read_arguments(first_line(value)).as_deref(), Some([read]) if read.is_empty())
 }
 

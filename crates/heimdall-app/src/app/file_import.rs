@@ -49,7 +49,7 @@ use heimdall_core::import::trust::{
 use heimdall_core::import::{mobaxterm, mremoteng, rdcman};
 use heimdall_core::metadata::{ProfileMetadata, ProfileOrigin};
 use heimdall_core::profile::{
-    ProfileId, RdpDefaults, RdpProfile, SshGateway, SshMode, SshProfile, TelnetProfile, VncProfile,
+    ProfileId, RdpDefaults, RdpProfile, SshMode, SshProfile, TelnetProfile, VncProfile,
 };
 use heimdall_core::store::{MergeReport, ProfileStore};
 
@@ -311,7 +311,7 @@ impl App {
     /// A file with no session to preview: its saved tunnel presets alone are imported,
     /// with what they go through, else there is nothing to import.
     fn import_without_sessions(&mut self, mut report: ImportReport) {
-        let without_gateway = keep_presets_only(&mut report, self.store.gateways());
+        let without_gateway = keep_presets_only(&mut report, &self.store);
         let mut warnings = without_gateway_warning(without_gateway);
         if report.tunnel_presets.is_empty() {
             if report.tunnel_presets_left_out > 0 {
@@ -716,11 +716,13 @@ pub(super) fn recording_names(report: &ImportReport) -> Vec<String> {
 
 /// For an import that writes no session: keeps the tunnel presets whose gateway is saved
 /// or in the file, and of the file's gateways only those they go through. What the file
-/// says of folders and sessions is dropped: it would change those saved already. How many
-/// presets are left out.
-pub(super) fn keep_presets_only(report: &mut ImportReport, saved: &[SshGateway]) -> usize {
+/// says of sessions is dropped, and of folders too but for those new tool entries come
+/// into, and those above, with the gateways they go through: it would change what is
+/// saved already. How many presets are left out.
+pub(super) fn keep_presets_only(report: &mut ImportReport, store: &ProfileStore) -> usize {
     let folded = |id: &ProfileId| id.as_str().trim().to_lowercase();
-    let known: HashSet<String> = saved
+    let known: HashSet<String> = store
+        .gateways()
         .iter()
         .chain(&report.gateways)
         .map(|gateway| folded(&gateway.id))
@@ -734,6 +736,33 @@ pub(super) fn keep_presets_only(report: &mut ImportReport, saved: &[SshGateway])
         .iter()
         .map(|preset| folded(&preset.gateway))
         .collect();
+    // Only the folders the new tool entries come into are described, with those above.
+    let folders: Vec<&str> = report
+        .tools
+        .iter()
+        .filter(|tool| {
+            !store
+                .tool_profiles()
+                .iter()
+                .any(|known| known.id == tool.id)
+        })
+        .filter_map(|tool| tool.group.as_deref())
+        .collect();
+    let holds_a_tool = |path: &str| {
+        folders
+            .iter()
+            .any(|tool_folder| folder::is_within(tool_folder, path))
+    };
+    report.folder_colors.retain(|(path, _)| holds_a_tool(path));
+    report
+        .folder_defaults
+        .retain(|(path, _)| holds_a_tool(path));
+    needed.extend(
+        report
+            .folder_defaults
+            .iter()
+            .filter_map(|(_, defaults)| defaults.gateway.as_ref().map(folded)),
+    );
     // A gateway needed needs those it goes through.
     loop {
         let parents: Vec<String> = report
@@ -754,8 +783,6 @@ pub(super) fn keep_presets_only(report: &mut ImportReport, saved: &[SshGateway])
     if report.gateways.is_empty() {
         report.gateway_dropped.clear();
     }
-    report.folder_colors.clear();
-    report.folder_defaults.clear();
     report.favorites.clear();
     report.metadata.clear();
     before - report.tunnel_presets.len()
