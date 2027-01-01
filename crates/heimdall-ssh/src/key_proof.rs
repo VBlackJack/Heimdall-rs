@@ -41,7 +41,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::{self, Agent, AgentSigner, Held, SignWait, fingerprint_of};
 use crate::auth::rsa_hash;
-use crate::client::{ClientHandler, Dial, Pinning, ask, establish_via, startup_merge_finished};
+use crate::client::{
+    ClientHandler, Dial, Pinning, ask, establish_via, hop_policy, startup_merge_finished,
+};
 use crate::connection::Connection;
 use crate::error::ConnectError;
 use crate::key_file::{KeyFile, KeyFileError};
@@ -190,6 +192,8 @@ pub async fn prove_key<P: Prompter>(
     cancel: CancellationToken,
 ) -> Result<Proof, ProofError> {
     let mut signing = signing_apart(staying, old, options, &cancel).await?;
+    // A server without a usable policy is refused before anything is dialled for it.
+    hop_policy(profile, options)?;
     let gateway = gateway_of(route, options, &prompter, &cancel).await?;
     let mut server = reach(
         profile,
@@ -233,6 +237,8 @@ pub async fn prove_again<P: Prompter>(
     cancel: CancellationToken,
 ) -> Result<Proof, ProofError> {
     let mut signing = signing_apart(staying, old, options, &cancel).await?;
+    // A server without a usable policy is refused before anything is dialled for it.
+    hop_policy(profile, options)?;
     let gateway = gateway_of(route, options, &prompter, &cancel).await?;
     let mut server = reach(
         profile,
@@ -351,7 +357,11 @@ impl Reached {
     ) -> Result<(), ProofError> {
         let limit = options.connect_timeout;
         let public = signing.public().clone();
-        let hash = hash_for(&self.handle, &public, limit, cancel).await?;
+        let mut hash = hash_for(&self.handle, &public, limit, cancel).await?;
+        // A server that lists only `ssh-rsa` gets SHA-256 all the same under Strict.
+        if self.dial.strict() && matches!(public.algorithm(), Algorithm::Rsa { .. }) {
+            hash = hash.or(Some(HashAlg::Sha256));
+        }
         let result = match signing {
             Signing::Local(key) => {
                 let key = PrivateKeyWithHashAlg::new(key.clone(), hash);

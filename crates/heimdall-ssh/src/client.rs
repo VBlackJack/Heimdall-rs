@@ -1195,6 +1195,11 @@ impl Dial {
         }
     }
 
+    /// Whether the strict crypto policy applies to this hop.
+    pub(crate) fn strict(&self) -> bool {
+        self.policy == Some(CryptoPolicy::StrictModern)
+    }
+
     /// The host, as the trust files name it.
     pub(crate) fn host(&self) -> &str {
         &self.host
@@ -1396,7 +1401,7 @@ pub(crate) async fn hop<P: Prompter>(
         options,
         cancel,
         server_message: &dial.server_message,
-        strict: dial.policy == Some(CryptoPolicy::StrictModern),
+        strict: dial.strict(),
     })
     .await?;
 
