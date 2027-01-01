@@ -57,6 +57,7 @@ use heimdall_ssh::Secret;
 use sealvault::{Vault, VaultError};
 use zeroize::Zeroizing;
 
+use super::provider_connect::lookup_of;
 use super::vault_hello::{VaultHelloMessage, VaultHelloState};
 use super::{App, Dialog, Effect, Message, Tab, TabProfile, UNLOCK_SECRET_ENTRY};
 use crate::citrix::CitrixRefusal;
@@ -2041,11 +2042,17 @@ impl App {
         // Which one was wrong is not known: every saved password given in the attempt is
         // taken as refused, the user asked for each next time.
         let attempt = tab.attempt;
+        // A user name the provider gave counts too: with a key, its password is never
+        // asked, and the same name would be sent again at every attempt.
+        let named = (tab.name_given == Some(attempt))
+            .then(|| lookup_of(&tab.profile).map(|(id, _)| id.clone()))
+            .flatten();
         let given: Vec<ProfileId> = tab
             .auto_answered
             .iter()
             .filter(|(answered, _)| *answered == attempt)
             .map(|(_, profile)| profile.clone())
+            .chain(named)
             .collect();
         self.vault.refused.extend(given);
     }

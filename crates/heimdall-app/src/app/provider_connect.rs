@@ -20,23 +20,72 @@
 //! name, or its name when it has none, as the C# fallback; a shared session's is its host,
 //! never a name a file other people edit chose.
 //!
+//! A server's user name is asked of it too, when the session has none, under the same rules
+//! and only when the password can follow: the one given with the name is kept for the
+//! password question of the same attempt and account.
+//!
 //! When it gives nothing, the question is asked of the user as it would have been, and the
 //! status bar says why, where the C# one shows a warning and connects without a password.
 
-use heimdall_core::credential_provider::{Lookup, ProviderKind, ProviderSettings, TemplateProblem};
+use heimdall_core::credential_provider::{
+    Lookup, ProviderKind, ProviderSettings, TemplateProblem, contains_placeholder,
+};
+use heimdall_core::credentials::Endpoint;
 use heimdall_core::profile::ProfileId;
-use heimdall_ssh::Secret;
+use heimdall_ssh::{PasswordQuestion, Secret, UsernameQuestion};
 
 use super::Dialog;
 use super::shared::shared_profile_id;
 use super::tree::ProfileKind;
-use super::vault::usable_endpoint;
-use super::{App, Effect, Notice, TabProfile};
+use super::vault::{try_number, usable_endpoint};
+use super::{App, Effect, Notice, Tab, TabProfile};
 use crate::credential_provider::{Provided, ProviderFailure, ask, from_credential_manager};
 use crate::event::{Answer, ConnectionEvent, QuestionKind};
 use crate::ids::{AttemptId, QuestionId, TabId};
 use crate::profile_draft::DraftError;
 use heimdall_core::credential_lookup::LookupTarget;
+
+/// The longest user name taken from the provider.
+const MAX_USERNAME_CHARS: usize = 256;
+
+/// The placeholder of the user name, empty while the name is the provider's to give.
+const USER_PLACEHOLDER: &str = "{User}";
+
+/// The password the provider gave with a user name, until the server asks for it.
+pub(super) struct KeptPassword {
+    /// The attempt the name was given in.
+    attempt: AttemptId,
+    /// The server and account it may be given to.
+    endpoint: Endpoint,
+    password: Secret,
+}
+
+// Nothing of it in a log.
+impl std::fmt::Debug for KeptPassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeptPassword").finish_non_exhaustive()
+    }
+}
+
+/// The password question `username` would be asked at the server `asked` is about.
+fn password_question(asked: &UsernameQuestion, username: String) -> QuestionKind {
+    QuestionKind::Password(PasswordQuestion {
+        host: asked.host.clone(),
+        port: asked.port,
+        username,
+        attempt: 1,
+    })
+}
+
+/// Whether `name` can be sent as a user name: something, not too long, and nothing in it
+/// that would not show.
+fn usable_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.chars().count() <= MAX_USERNAME_CHARS
+        && !name
+            .chars()
+            .any(|c| c.is_control() || crate::text::is_invisible(c))
+}
 
 /// A tab's question the provider is asked to answer.
 #[derive(Debug, Clone)]
@@ -317,9 +366,29 @@ impl App {
         }
     }
 
+    /// The server a user name question in `tab` is about, when the provider may be asked
+    /// for the name: it would be asked for that server's password, none is saved, and its
+    /// commands can give the name and then the password without it.
+    fn username_endpoint(
+        &self,
+        tab: &Tab,
+        asked: &UsernameQuestion,
+    ) -> Option<(ProfileId, Endpoint)> {
+        let settings = &self.settings.credential_provider;
+        if settings.kind == ProviderKind::Command
+            && (settings.username_command.trim().is_empty()
+                || contains_placeholder(&settings.command, USER_PLACEHOLDER))
+        {
+            return None;
+        }
+        let (profile, endpoint) = usable_endpoint(tab, &password_question(asked, String::new()))?;
+        (!self.password_saved(&profile)).then_some((profile, endpoint))
+    }
+
     /// The provider's request for `question` in `tab_id`, when the provider is to be asked:
-    /// it is on and runs a command, the question is the tab's own server's password, first
-    /// asked in this attempt, and no password of the server was refused in this run.
+    /// it is on and runs a command, the question is the tab's own server's password or user
+    /// name, first asked in this attempt, and no password of the server was refused in this
+    /// run.
     pub(super) fn provider_request(
         &self,
         tab_id: TabId,
@@ -331,7 +400,10 @@ impl App {
             return None;
         }
         let tab = self.tab(tab_id)?;
-        let (profile, endpoint) = usable_endpoint(tab, kind)?;
+        let (profile, endpoint) = match kind {
+            QuestionKind::Username(asked) => self.username_endpoint(tab, asked)?,
+            _ => usable_endpoint(tab, kind)?,
+        };
         // An imported session not yet allowed: the user is asked for the password.
         if self.lookup_waits(&tab.profile) {
             return None;
@@ -367,6 +439,87 @@ impl App {
         })))
     }
 
+    /// What answers `question` without the user once no saved password does: the password
+    /// kept with the name the provider gave, else the provider itself.
+    pub(super) fn provider_effect(
+        &mut self,
+        tab_id: TabId,
+        question: QuestionId,
+        kind: &QuestionKind,
+    ) -> Option<Effect> {
+        match self.kept_answer(tab_id, kind) {
+            Some(answer) => Some(Effect::Answer {
+                question,
+                answer: Some(answer),
+            }),
+            None => self.provider_request(tab_id, question, kind),
+        }
+    }
+
+    /// The password kept with the name the provider gave, for the question `kind` of
+    /// `tab_id`: the same attempt, server and account, once.
+    fn kept_answer(&mut self, tab_id: TabId, kind: &QuestionKind) -> Option<Answer> {
+        let tab = self.tab(tab_id)?;
+        let (profile, endpoint) = usable_endpoint(tab, kind)?;
+        let kept = tab.vault_kept.as_ref()?;
+        if try_number(kind) > 1
+            || kept.attempt != tab.attempt
+            || !kept.endpoint.is(&endpoint)
+            || self.lookup_waits(&tab.profile)
+            || self.vault.is_refused(&profile)
+        {
+            return None;
+        }
+        let tab = self.tab_mut(tab_id)?;
+        let kept = tab.vault_kept.take()?;
+        tab.auto_answered
+            .retain(|(earlier, _)| *earlier == kept.attempt);
+        tab.auto_answered.push((kept.attempt, profile));
+        Some(Answer::Secret(kept.password))
+    }
+
+    /// The provider answered a tab's user name question: a name that can be sent is, its
+    /// password kept; without one, the user is asked. Why is said with the password
+    /// question, which asks the provider again.
+    fn username_answered(
+        &mut self,
+        tab_id: TabId,
+        question: QuestionId,
+        kind: QuestionKind,
+        result: Result<Provided, ProviderFailure>,
+    ) -> Vec<Effect> {
+        let given = match result {
+            Ok(Provided {
+                password,
+                username: Some(name),
+            }) if usable_name(&name) => Some((name, password)),
+            Ok(_) => None,
+            Err(failure) => {
+                log::warn!("the credential provider gave no user name: {failure:?}");
+                None
+            }
+        };
+        if let Some((name, password)) = given
+            && let QuestionKind::Username(asked) = &kind
+            && let Some(tab) = self.tab(tab_id)
+            && let Some((_, endpoint)) =
+                usable_endpoint(tab, &password_question(asked, name.clone()))
+            && let Some(tab) = self.tab_mut(tab_id)
+        {
+            tab.vault_kept = Some(KeptPassword {
+                attempt: tab.attempt,
+                endpoint,
+                password,
+            });
+            tab.name_given = Some(tab.attempt);
+            return vec![Effect::Answer {
+                question,
+                answer: Some(Answer::Text(name)),
+            }];
+        }
+        self.apply_connection_event(tab_id, ConnectionEvent::Question { question, kind })
+    }
+
     /// The provider answered a tab's question: its password is given, counted as given so
     /// a refusal asks the user; without one, the user is asked, and told why.
     pub(super) fn provider_answered(&mut self, answer: ProviderAnswer) -> Vec<Effect> {
@@ -384,6 +537,9 @@ impl App {
                 question,
                 answer: None,
             }];
+        }
+        if matches!(kind, QuestionKind::Username(_)) {
+            return self.username_answered(tab_id, question, kind, result);
         }
         match result {
             Ok(provided) => {
