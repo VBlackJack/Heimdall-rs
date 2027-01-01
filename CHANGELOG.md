@@ -63,6 +63,9 @@ meant for users is published separately.
 
 ### Fixed
 
+- Allowing the password manager no longer frees a tab opened with **Connect as...** when the
+  account of the saved session changed since: it would look up an account you were not
+  shown.
 - A session with no user name now takes the one the external password manager gives (SSH,
   and RDP with Network Level Authentication), and the password given with it. Not through a
   gateway, with a saved password, with no user name command, or when the password command

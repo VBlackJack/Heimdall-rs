@@ -194,12 +194,6 @@ pub(super) struct HeldLookup {
     source: Option<(ProfileId, LookupTarget)>,
 }
 
-/// Whether `now` sends what `then` did, the account apart: it is typed for the session.
-fn same_destination(now: &LookupTarget, then: &LookupTarget) -> bool {
-    (&now.title, &now.host, now.port, &now.gateway)
-        == (&then.title, &then.host, then.port, &then.gateway)
-}
-
 impl App {
     /// The attempt tab `id` is in, for a question to the provider to be dropped when the
     /// attempt is given up while the tab stays open.
@@ -283,7 +277,7 @@ impl App {
         };
         match &held.source {
             None => allowed(&held.id).is_some_and(|now| now == held.values),
-            Some((source, then)) => allowed(source).is_some_and(|now| same_destination(&now, then)),
+            Some((source, then)) => allowed(source).is_some_and(|now| now == *then),
         }
     }
 
