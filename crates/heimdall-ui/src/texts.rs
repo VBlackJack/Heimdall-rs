@@ -1514,6 +1514,15 @@ mod tests {
     }
 
     #[test]
+    fn a_key_trusted_for_this_run_only_is_said_to_need_a_restart() {
+        let said = error(&UiError::HostKeyAlgorithmMismatch {
+            recorded: vec!["ssh-ed25519".to_owned()],
+            certificate: None,
+        });
+        assert!(said.contains("trusted for this run only"), "{said}");
+    }
+
+    #[test]
     fn a_chosen_agent_key_that_is_not_loaded_is_named_by_its_fingerprint_and_where() {
         let fingerprint = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
         let said = |gateway| {
