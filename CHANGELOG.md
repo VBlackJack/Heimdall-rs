@@ -108,6 +108,8 @@ meant for users is published separately.
 - A new folder or a renamed entry is selected once the folder is listed again, and Refresh
   keeps the entries selected (the list is not scrolled to them). A selection changed while the
   operation ran is left as it is.
+- Linux: zbus updated to 5.19.3, which fixes the deadlock of RUSTSEC-2026-0752. It concerns programs
+  that offer D-Bus services; Heimdall-rs only calls them.
 
 ## [2026.123101] - 2026-12-31
 
