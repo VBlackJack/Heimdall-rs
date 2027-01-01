@@ -707,6 +707,27 @@ fn a_gateway_another_copy_deleted_is_still_as_strict_here() {
     );
 }
 
+/// The strict choice was in the file before the application started, and nothing connected
+/// before the other copy took it away.
+#[test]
+fn what_was_strict_at_start_is_still_as_strict_once_another_copy_deleted_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    save_sessions(dir.path());
+    std::fs::write(
+        dir.path().join(POLICY_FILE),
+        "version = 1\n[policy]\ndirect = \"strict-modern\"\ngw = \"strict-modern\"\n",
+    )
+    .expect("policy");
+    let mut app = start(dir.path());
+    delete_elsewhere(dir.path(), "direct", false);
+    delete_elsewhere(dir.path(), "gw", true);
+    assert_eq!(given(&open(&mut app, "direct")), map(&[("direct", STRICT)]));
+    assert_eq!(
+        given(&open(&mut app, "shell")),
+        map(&[("shell", STANDARD), ("gw", STRICT)])
+    );
+}
+
 #[test]
 fn a_tab_saved_as_a_profile_keeps_its_policy() {
     let dir = tempfile::tempdir().expect("dir");

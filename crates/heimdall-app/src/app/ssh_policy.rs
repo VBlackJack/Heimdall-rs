@@ -282,6 +282,13 @@ impl App {
     /// The policy file as it is now, read again for each connection, its strict choices
     /// noted.
     fn current_ssh_policy(&self) -> SshPolicyStore {
+        // First what was read last: another copy may have taken a choice away since, before
+        // anything here connected.
+        remember(
+            &mut self.held_policies.borrow_mut(),
+            &self.ssh_policy,
+            &self.store,
+        );
         let mut policy = self.ssh_policy.clone();
         policy.refresh(&mut self.store.clone());
         remember(&mut self.held_policies.borrow_mut(), &policy, &self.store);
