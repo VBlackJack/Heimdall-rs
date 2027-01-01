@@ -7550,6 +7550,7 @@ ui-lookup-none = ninguno
 ui-lookup-allow = Permitir
 ui-lookup-confirm-title = ¿Permitir la búsqueda de credenciales?
 ui-lookup-confirm-body = Se consultará el gestor de contraseñas con estos valores, y la contraseña que devuelva se enviará a este host.
+ui-lookup-confirm-body-user = Esta sesión no tiene usuario: si el gestor de contraseñas devuelve uno, también podrá enviarse a este host.
 ui-status-lookup-waiting = No se ha consultado el gestor de contraseñas: esta sesión viene de un archivo importado. Haga clic derecho en la sesión importada de la lista y confirme la búsqueda de credenciales.
 ui-profile-error-lookup-not-saved = No se pudo guardar la elección del gestor de contraseñas. Sus cambios siguen aquí.
 ui-import-tunnel-presets-without-gateway = { $count ->

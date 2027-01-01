@@ -7490,6 +7490,7 @@ ui-lookup-none = none
 ui-lookup-allow = Allow
 ui-lookup-confirm-title = Allow the credential lookup?
 ui-lookup-confirm-body = The password manager will be asked with these values, and the password it gives is sent to this host.
+ui-lookup-confirm-body-user = This session has no user name: if the password manager gives one, it may be sent to this host too.
 ui-status-lookup-waiting = The password manager was not asked: this session comes from an imported file. Right-click the imported session in the list, then Confirm credential lookup.
 ui-profile-error-lookup-not-saved = The password manager choice could not be saved. Your changes are still here.
 ui-import-tunnel-presets-without-gateway = { $count ->
