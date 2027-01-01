@@ -23,7 +23,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use common::{
     FIXTURE_PASSPHRASE, KeysFrom, Lax, ScriptedPrompter, Spec, TestServer, client_key_path,
@@ -35,8 +35,8 @@ use heimdall_app::key_replacement::{
 use heimdall_core::tools::authorized_keys::replace::{Key, Refusal};
 use heimdall_core::tools::authorized_keys::{RemoteOutput, RemoteShell, RunFailure, RunFuture};
 use heimdall_ssh::{
-    ConnectError, Connection, KnownHosts, OldKeyAnswer, ProofError, Secret, StayingKey,
-    establish_via,
+    ConnectError, Connection, KeyFileError, KnownHosts, OldKeyAnswer, ProofError, Secret,
+    StayingKey, establish_via,
 };
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
@@ -181,6 +181,24 @@ async fn serve(home: PathBuf, lax: Lax) -> TestServer {
     .await
 }
 
+/// A shell that stops answering once `lost`, or that starts each script with `before`.
+struct Altered {
+    inner: Box<dyn RemoteShell + Send>,
+    lost: Arc<AtomicBool>,
+    before: &'static str,
+}
+
+impl RemoteShell for Altered {
+    fn run<'a>(&'a self, script: &'a str) -> RunFuture<'a> {
+        Box::pin(async move {
+            if self.lost.load(Ordering::SeqCst) {
+                return Err(RunFailure);
+            }
+            self.inner.run(&format!("{}{script}", self.before)).await
+        })
+    }
+}
+
 /// What the second sign-in of a replacement meets.
 enum Second {
     /// The server says what it says.
@@ -195,6 +213,14 @@ enum Second {
     Elsewhere(Box<ServerAccess>),
     /// The old key is still accepted.
     OldKeyStillAccepted,
+    /// The sign-in fails as said.
+    Fails(fn() -> ProofError),
+    /// The new key is refused, and the shell of the first sign-in answers no more.
+    RefusedAndTheFirstLost(Arc<AtomicBool>),
+    /// Another server answers the first sign-in.
+    FirstElsewhere(Box<ServerAccess>),
+    /// The server cannot make a hard link.
+    WithoutHardLinks,
 }
 
 struct Scripted {
@@ -206,10 +232,33 @@ struct Scripted {
 impl Access for Scripted {
     fn sign_in(&self) -> SigningIn<'_> {
         if self.asked.fetch_add(1, Ordering::SeqCst) == 0 {
-            return self.real.sign_in();
+            let (lost, before) = match &self.second {
+                Second::RefusedAndTheFirstLost(lost) => (lost.clone(), ""),
+                Second::WithoutHardLinks => (Arc::default(), "ln() { return 1; }; "),
+                Second::FirstElsewhere(other) => return other.sign_in(),
+                _ => return self.real.sign_in(),
+            };
+            return Box::pin(async move {
+                let signed = self.real.sign_in().await?;
+                Ok(SignedIn {
+                    shell: Box::new(Altered {
+                        inner: signed.shell,
+                        lost,
+                        before,
+                    }),
+                    ..signed
+                })
+            });
         }
         match &self.second {
-            Second::AsItIs => self.real.sign_in(),
+            Second::AsItIs | Second::FirstElsewhere(_) | Second::WithoutHardLinks => {
+                self.real.sign_in()
+            }
+            Second::Fails(error) => Box::pin(async move { Err(error()) }),
+            Second::RefusedAndTheFirstLost(lost) => Box::pin(async move {
+                lost.store(true, Ordering::SeqCst);
+                Err(ProofError::Refused)
+            }),
             Second::Elsewhere(other) => other.sign_in(),
             Second::Refused => Box::pin(async { Err(ProofError::Refused) }),
             Second::RefusedAfterAnEdit(file) => Box::pin(async move {
@@ -236,12 +285,47 @@ async fn prepared(server: &Server, second: Second) -> Result<Prepared, Stopped> 
         second,
         asked: AtomicUsize::new(0),
     });
-    let session = server.session().await;
-    prepare(access, &session, &line(NEW), key(OLD), key(NEW)).await
+    let session = Arc::new(server.session().await);
+    prepare(access, session, &line(NEW), key(OLD), key(NEW), &mut false).await
 }
 
 async fn old_only() -> Server {
     Server::with(&[line(OLD)], Lax::Nothing).await
+}
+
+/// [`old_only`], the server closing the connection after `attempts` refusals.
+async fn old_only_allowing(attempts: usize) -> Server {
+    let mut server = old_only().await;
+    server.listening = start(Spec {
+        home: Some(server.home.path().to_owned()),
+        keys_from: KeysFrom::Home,
+        max_auth_attempts: attempts,
+        ..Spec::default()
+    })
+    .await;
+    server
+}
+
+/// [`prepare`] with the session's shell lost once `lost`.
+async fn prepare_through(
+    access: Arc<dyn Access>,
+    server: &Server,
+    lost: Arc<AtomicBool>,
+) -> Result<Prepared, Stopped> {
+    let session = Altered {
+        inner: Box::new(server.session().await),
+        lost,
+        before: "",
+    };
+    prepare(
+        access,
+        Arc::new(session),
+        &line(NEW),
+        key(OLD),
+        key(NEW),
+        &mut false,
+    )
+    .await
 }
 
 fn holds(text: &str, name: &str) -> bool {
@@ -403,4 +487,216 @@ async fn a_home_two_servers_share_loses_the_old_key_for_both() {
     // The same files answer: the change is one for both.
     assert!(matches!(outcome, Outcome::Replaced { .. }));
     assert!(!holds(&first.keys(), OLD));
+}
+
+/// A second sign-in the server clearly answers no to: the files go back.
+async fn put_back_after(error: fn() -> ProofError) {
+    let server = old_only().await;
+    let ready = prepared(&server, Second::Fails(error))
+        .await
+        .expect("proven");
+    let before = server.keys();
+
+    let outcome = commit(ready).await;
+
+    assert_eq!(outcome, Outcome::PutBack);
+    assert_eq!(server.keys(), before);
+}
+
+/// A second sign-in nobody can tell the outcome of: nothing more is done.
+async fn unknown_after(error: fn() -> ProofError) {
+    let (server, outcome) = replaced(Second::Fails(error)).await;
+
+    assert!(matches!(outcome, Outcome::Unknown { .. }), "{outcome:?}");
+    assert_eq!(server.originals().len(), 1);
+}
+
+fn refused_authentication(gateway: bool) -> ProofError {
+    ProofError::Connect(ConnectError::AuthenticationFailed {
+        tried: Vec::new(),
+        agent_keys: None,
+        gateway,
+    })
+}
+
+#[tokio::test]
+async fn a_gateway_refusing_after_the_removal_puts_the_file_back() {
+    put_back_after(|| refused_authentication(true)).await;
+}
+
+#[tokio::test]
+async fn an_authentication_refused_after_the_removal_puts_the_file_back() {
+    put_back_after(|| refused_authentication(false)).await;
+}
+
+#[tokio::test]
+async fn too_many_failures_after_the_removal_puts_the_file_back() {
+    put_back_after(|| {
+        ProofError::Connect(ConnectError::TooManyAuthFailures {
+            agent_keys: 2,
+            gateway: false,
+        })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_disconnect_during_the_sign_in_puts_the_file_back() {
+    put_back_after(|| {
+        ProofError::Connect(ConnectError::AuthDisconnected {
+            server_message: None,
+        })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_key_file_gone_after_the_removal_puts_the_file_back() {
+    put_back_after(|| {
+        ProofError::Connect(ConnectError::KeyFile(KeyFileError::NotAbsolute {
+            path: PathBuf::from("gone"),
+        }))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_agent_key_gone_after_the_removal_puts_the_file_back() {
+    put_back_after(|| {
+        ProofError::Connect(ConnectError::AgentKeyNotLoaded {
+            fingerprint: String::new(),
+            gateway: false,
+        })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_network_failure_after_the_removal_is_unknown() {
+    unknown_after(|| {
+        ProofError::Connect(ConnectError::Network(std::io::Error::from(
+            std::io::ErrorKind::ConnectionReset,
+        )))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_changed_host_key_after_the_removal_is_unknown() {
+    unknown_after(|| {
+        ProofError::Connect(ConnectError::HostKeyChanged {
+            host: String::new(),
+            port: 22,
+            recorded: String::new(),
+            offered: String::new(),
+            certificate: None,
+        })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_server_allowing_three_failures_is_still_proven_again() {
+    let server = old_only_allowing(3).await;
+    let ready = prepare_through(Arc::new(server.access()), &server, Arc::default())
+        .await
+        .expect("proven");
+
+    let outcome = commit(ready).await;
+
+    assert!(
+        matches!(outcome, Outcome::Replaced { revoked: true, .. }),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_lost_first_sign_in_puts_the_file_back_through_the_session() {
+    let server = old_only().await;
+    let ready = prepared(&server, Second::RefusedAndTheFirstLost(Arc::default()))
+        .await
+        .expect("proven");
+    let before = server.keys();
+
+    let outcome = commit(ready).await;
+
+    assert_eq!(outcome, Outcome::PutBack);
+    assert_eq!(server.keys(), before);
+    assert!(server.originals().is_empty());
+}
+
+#[tokio::test]
+async fn a_put_back_nobody_answered_is_unknown() {
+    let server = old_only().await;
+    let lost = Arc::new(AtomicBool::new(false));
+    let access = Arc::new(Scripted {
+        real: server.access(),
+        second: Second::RefusedAndTheFirstLost(lost.clone()),
+        asked: AtomicUsize::new(0),
+    });
+    let ready = prepare_through(access, &server, lost)
+        .await
+        .expect("proven");
+
+    let outcome = commit(ready).await;
+
+    assert!(
+        matches!(outcome, Outcome::Unknown { ref originals } if originals.len() == 1),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_session_seeing_other_files_than_the_proof_stops_before_any_removal() {
+    let server = old_only().await;
+    let other = Server::with(
+        &[line(OLD), line(NEW), "# another machine".to_owned()],
+        Lax::Nothing,
+    )
+    .await;
+
+    let stopped = prepared(&server, Second::FirstElsewhere(Box::new(other.access()))).await;
+
+    assert!(
+        matches!(stopped, Err(Stopped::Refused(Refusal::OtherServer))),
+        "{stopped:?}"
+    );
+    assert!(holds(&other.keys(), OLD) && holds(&server.keys(), OLD));
+}
+
+#[tokio::test]
+async fn the_original_kept_is_the_file_itself() {
+    use std::io::{Read as _, Seek as _};
+
+    let server = old_only().await;
+    let ready = prepared(&server, Second::NoAnswer).await.expect("proven");
+    // Held open across the removal: it follows the file, whatever its names become. A
+    // second name would have the file refused, as one this account cannot safely replace.
+    let mut held = std::fs::File::open(file_of(server.home.path())).expect("open");
+
+    let _ = commit(ready).await;
+
+    let kept = server.originals();
+    let mut text = std::fs::read_to_string(&kept[0]).expect("kept");
+    text.push_str("# written to the original\n");
+    std::fs::write(&kept[0], &text).expect("write");
+    let mut seen = String::new();
+    held.rewind().expect("rewind");
+    held.read_to_string(&mut seen).expect("read");
+    assert_eq!(seen, text);
+}
+
+#[tokio::test]
+async fn an_original_that_cannot_be_linked_leaves_the_file_alone() {
+    let server = old_only().await;
+    let ready = prepared(&server, Second::WithoutHardLinks)
+        .await
+        .expect("proven");
+    let before = server.keys();
+
+    let outcome = commit(ready).await;
+
+    assert_eq!(outcome, Outcome::Refused(Refusal::Failed));
+    assert_eq!(server.keys(), before);
+    assert!(server.originals().is_empty());
 }

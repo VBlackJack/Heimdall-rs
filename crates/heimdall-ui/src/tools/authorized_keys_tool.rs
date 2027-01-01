@@ -409,6 +409,7 @@ impl AuthorizedKeysPane {
             self.pending_add = None;
             self.busy = false;
             self.generation += 1;
+            self.replace.session_left();
         }
         if self.selected.is_none() && !self.chosen_once {
             let pick = preferred
@@ -471,6 +472,9 @@ impl AuthorizedKeysPane {
                 }
                 self.keep_status = false;
                 self.chosen_once = true;
+                if self.selected != Some(chosen) {
+                    self.replace.session_left();
+                }
                 self.selected = Some(chosen);
                 self.list = None;
                 self.pending = None;

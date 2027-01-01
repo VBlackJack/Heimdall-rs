@@ -55,15 +55,16 @@ pub enum ReplacementMessage {
     Ended(u64, Outcome),
 }
 
-/// A preparation handed from its effect to the application, taken once.
+/// A preparation handed from its effect to the application, taken once, with whether the
+/// new key's line was appended.
 #[derive(Debug, Clone)]
-pub struct PreparedSlot(Arc<Mutex<Option<Result<Prepared, Stopped>>>>);
+pub struct PreparedSlot(Arc<Mutex<Option<Result<Prepared, Stopped>>>>, bool);
 
 impl PreparedSlot {
     /// `prepared`, to be handed over.
     #[must_use]
-    pub fn new(prepared: Result<Prepared, Stopped>) -> Self {
-        Self(Arc::new(Mutex::new(Some(prepared))))
+    pub fn new(prepared: Result<Prepared, Stopped>, added: bool) -> Self {
+        Self(Arc::new(Mutex::new(Some(prepared))), added)
     }
 
     fn take(&self) -> Option<Result<Prepared, Stopped>> {
@@ -133,14 +134,28 @@ pub enum ReplacementView {
     Ended(Outcome),
 }
 
+/// What is said beside where the replacement is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplacementFacts {
+    /// The fingerprint of the key to be removed.
+    pub old_key: String,
+    /// The server's setting could not be read: the usual files are assumed.
+    pub files_assumed: bool,
+    /// The new key's line was appended by this replacement: it stays however it ends.
+    pub key_added: bool,
+}
+
 /// The replacement the application holds.
 #[derive(Default)]
 pub(super) struct Replacement {
     run: u64,
     view: ReplacementView,
     question: Option<Prepared>,
+    /// The session the question is about.
+    tab: Option<TabId>,
     exit_after: bool,
     server: String,
+    facts: ReplacementFacts,
 }
 
 /// What an effect needs to prepare a replacement.
@@ -166,6 +181,19 @@ impl App {
         &self.replacement.server
     }
 
+    /// What is said beside [`App::key_replacement`].
+    #[must_use]
+    pub fn key_replacement_facts(&self) -> &ReplacementFacts {
+        &self.replacement.facts
+    }
+
+    /// Drops the question of a replacement whose session tab, `tab`, was closed.
+    pub(super) fn replacement_tab_closed(&mut self, tab: TabId) {
+        if self.replacement.tab == Some(tab) {
+            self.drop_replacement_question();
+        }
+    }
+
     pub(super) fn replacement_message(&mut self, message: ReplacementMessage) -> Vec<Effect> {
         match message {
             ReplacementMessage::Start { tab, old, staying } => {
@@ -176,8 +204,10 @@ impl App {
                     && self.replacement.view == ReplacementView::Preparing
                     && let Some(prepared) = slot.take()
                 {
+                    self.replacement.facts.key_added = slot.1;
                     match prepared {
                         Ok(prepared) => {
+                            self.replacement.facts.files_assumed = prepared.files_assumed();
                             self.replacement.view = ReplacementView::Asking {
                                 files: prepared.files(),
                                 old_accepted: prepared.old_key_accepted(),
@@ -216,11 +246,18 @@ impl App {
                 if run != self.replacement.run {
                     return Vec::new();
                 }
+                let nothing_left = matches!(
+                    &outcome,
+                    Outcome::Replaced { originals_left, .. } if originals_left.is_empty()
+                );
                 self.replacement.view = ReplacementView::Ended(outcome);
-                if std::mem::take(&mut self.replacement.exit_after) {
+                if !std::mem::take(&mut self.replacement.exit_after) {
+                    return Vec::new();
+                }
+                if nothing_left {
                     return self.close_window();
                 }
-                Vec::new()
+                vec![Effect::ShowKeyReplacement]
             }
         }
     }
@@ -260,6 +297,13 @@ impl App {
         }
         self.drop_replacement_question();
         self.replacement.run += 1;
+        self.replacement.tab = Some(tab);
+        self.replacement.facts = ReplacementFacts {
+            old_key: PublicKey::from_openssh(&format!("{} {}", old.key_type, old.key_base64))
+                .map(|key| heimdall_ssh::fingerprint(&key))
+                .unwrap_or_default(),
+            ..ReplacementFacts::default()
+        };
         self.replacement.server = self
             .ssh_shells()
             .iter()
@@ -360,7 +404,10 @@ mod tests {
         let (_dir, mut app) = app_at(ReplacementView::Removing);
 
         assert!(!exits(&app.update(Message::WindowCloseRequested)));
-        assert!(exits(&app.update(ended())));
+        assert!(exits(&app.update(ended_with(Outcome::Replaced {
+            revoked: true,
+            originals_left: Vec::new(),
+        }))));
     }
 
     #[test]
@@ -388,5 +435,58 @@ mod tests {
         app.drop_replacement_question();
         let _ = app.update(Message::KeyReplacement(ReplacementMessage::Dismiss));
         assert_eq!(*app.key_replacement(), ReplacementView::Removing);
+    }
+
+    fn ended_with(outcome: Outcome) -> Message {
+        Message::KeyReplacement(ReplacementMessage::Ended(1, outcome))
+    }
+
+    #[test]
+    fn an_exit_is_given_up_when_something_is_left_to_look_at() {
+        let original = "~/.ssh/authorized_keys.heimdall-original-ab".to_owned();
+        for outcome in [
+            Outcome::Unknown {
+                originals: vec![original.clone()],
+            },
+            Outcome::PutBack,
+            Outcome::Replaced {
+                revoked: true,
+                originals_left: vec![original.clone()],
+            },
+        ] {
+            let (_dir, mut app) = app_at(ReplacementView::Removing);
+            let _ = app.update(Message::WindowCloseRequested);
+
+            let effects = app.update(ended_with(outcome.clone()));
+
+            assert!(!exits(&effects), "{outcome:?}");
+            assert!(
+                effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ShowKeyReplacement)),
+                "{outcome:?}"
+            );
+            assert_eq!(*app.key_replacement(), ReplacementView::Ended(outcome));
+        }
+    }
+
+    #[test]
+    fn closing_the_session_tab_drops_the_question() {
+        let asking = ReplacementView::Asking {
+            files: Vec::new(),
+            old_accepted: true,
+        };
+        let (_dir, mut app) = app_at(asking);
+        let _ = app.update(Message::Tools(crate::app::ToolsMessage::Open {
+            tool: crate::tools::ToolId::AuthorizedKeys,
+            title: String::new(),
+            context: crate::tools::ToolContext::default(),
+        }));
+        let tab = app.reachable_tabs()[0];
+        app.replacement.tab = Some(tab);
+
+        let _ = app.update(Message::RequestCloseTab(tab));
+
+        assert_eq!(*app.key_replacement(), ReplacementView::Idle);
     }
 }

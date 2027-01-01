@@ -30,11 +30,13 @@ use heimdall_core::profile::SshProfile;
 use heimdall_core::tools::authorized_keys::replace::{
     self, Key, PutBack, Refusal, Removal, Survey,
 };
-use heimdall_core::tools::authorized_keys::{self as keys, KeysError, RemoteShell, RunFuture};
+use heimdall_core::tools::authorized_keys::{
+    self as keys, KeysError, MutationKind, RemoteShell, RunFuture,
+};
 use heimdall_ssh::tool_route::saved_answers;
 use heimdall_ssh::{
-    ConnectOptions, HopSecrets, OldKeyAnswer, Proof, ProofError, PublicKey, StayingKey, prove_key,
-    public_key,
+    ConnectError, ConnectOptions, HopSecrets, OldKeyAnswer, Proof, ProofError, PublicKey,
+    StayingKey, prove_again, prove_key, public_key,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -56,6 +58,12 @@ pub type SigningIn<'a> =
 pub trait Access: Send + Sync {
     /// Signs in anew with the new key alone, offering the old one on the way.
     fn sign_in(&self) -> SigningIn<'_>;
+
+    /// [`Access::sign_in`] once the old key was removed: the new key signs before the old
+    /// one is offered.
+    fn sign_in_again(&self) -> SigningIn<'_> {
+        self.sign_in()
+    }
 }
 
 /// [`Access`] to the server of an open session, with its profile, route and saved secrets.
@@ -83,26 +91,34 @@ impl RemoteShell for ProofShell {
     }
 }
 
+impl ServerAccess {
+    /// The sign-in of the first proof, or of the second when `removed`.
+    async fn proven(&self, removed: bool) -> Result<SignedIn, ProofError> {
+        // Nobody is asked anything: the gateways are given what is saved for them.
+        let answers = saved_answers(&self.route, &self.secrets);
+        let (route, profile) = (&self.route, &self.profile);
+        let (staying, old, options) = (&self.staying, &self.old, &self.options);
+        let cancel = CancellationToken::new();
+        let proof = if removed {
+            prove_again(route, profile, staying, old, options, answers, cancel).await?
+        } else {
+            prove_key(route, profile, staying, old, options, answers, cancel).await?
+        };
+        let old_key = proof.old_key();
+        Ok(SignedIn {
+            shell: Box::new(ProofShell(proof)),
+            old_key,
+        })
+    }
+}
+
 impl Access for ServerAccess {
     fn sign_in(&self) -> SigningIn<'_> {
-        Box::pin(async move {
-            // Nobody is asked anything: the gateways are given what is saved for them.
-            let proof = prove_key(
-                &self.route,
-                &self.profile,
-                &self.staying,
-                &self.old,
-                &self.options,
-                saved_answers(&self.route, &self.secrets),
-                CancellationToken::new(),
-            )
-            .await?;
-            let old_key = proof.old_key();
-            Ok(SignedIn {
-                shell: Box::new(ProofShell(proof)),
-                old_key,
-            })
-        })
+        Box::pin(self.proven(false))
+    }
+
+    fn sign_in_again(&self) -> SigningIn<'_> {
+        Box::pin(self.proven(true))
     }
 }
 
@@ -120,9 +136,15 @@ pub enum Stopped {
 /// A replacement proven, waiting for the user's word.
 pub struct Prepared {
     access: Arc<dyn Access>,
+    /// The shell of the session, which the files are put back through when the first
+    /// sign-in no longer answers.
+    session: Session,
     first: SignedIn,
     survey: Survey,
 }
+
+/// The shell of a session already open.
+pub type Session = Arc<dyn RemoteShell + Send + Sync>;
 
 impl fmt::Debug for Prepared {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -137,6 +159,12 @@ impl Prepared {
         self.survey.changed_files()
     }
 
+    /// Whether the server's setting could not be read and the usual files are assumed.
+    #[must_use]
+    pub fn files_assumed(&self) -> bool {
+        self.survey.assumed()
+    }
+
     /// Whether the server accepts the old key now.
     #[must_use]
     pub fn old_key_accepted(&self) -> bool {
@@ -145,58 +173,71 @@ impl Prepared {
 }
 
 /// Adds `new_key_line` through `session`, a shell already open, then proves the new key and
-/// reads the files through that proof.
+/// reads the files through that proof, which the session must read the same. `added` is set
+/// once the line was appended: it stays, however this ends.
 ///
 /// # Errors
 ///
 /// Why it stopped. The old key is where it was.
 pub async fn prepare(
     access: Arc<dyn Access>,
-    session: &dyn RemoteShell,
+    session: Session,
     new_key_line: &str,
     old: Key,
     new: Key,
+    added: &mut bool,
 ) -> Result<Prepared, Stopped> {
-    keys::add_key(session, new_key_line, "")
+    let kind = keys::add_key(session.as_ref(), new_key_line, "")
         .await
         .result
         .map_err(Stopped::Add)?;
+    *added = kind == MutationKind::Added;
     let first = access.sign_in().await.map_err(Stopped::Proof)?;
     let survey = replace::survey(first.shell.as_ref(), old, new)
         .await
         .map_err(Stopped::Refused)?;
+    if !replace::is_seen_by(session.as_ref(), &survey).await {
+        return Err(Stopped::Refused(Refusal::OtherServer));
+    }
     Ok(Prepared {
         access,
+        session,
         first,
         survey,
     })
 }
 
-/// [`prepare`] for a session: the new key's line is read from the key itself.
+/// [`prepare`] for a session: the new key's line is read from the key itself. With its end
+/// comes whether the line was appended.
 ///
-/// # Errors
-///
-/// As [`prepare`]; the old key and the new one being the same stops before the addition.
+/// The end is as of [`prepare`]; the old key and the new one being the same stops before the
+/// addition.
 pub async fn prepare_on(
     access: ServerAccess,
     session: crate::tools::SshShell,
     old: Key,
-) -> Result<Prepared, Stopped> {
-    let public = public_key(&access.staying, &access.options, CancellationToken::new())
-        .await
-        .map_err(Stopped::Proof)?;
-    let line = public
-        .to_openssh()
-        .map_err(|_| Stopped::Proof(ProofError::KeyNotAvailable))?;
-    let mut words = line.split(' ');
-    let new = Key {
-        key_type: words.next().unwrap_or_default().to_owned(),
-        key_base64: words.next().unwrap_or_default().to_owned(),
-    };
-    if new == old {
-        return Err(Stopped::Refused(Refusal::SameKey));
+) -> (Result<Prepared, Stopped>, bool) {
+    let mut added = false;
+    let prepared = async {
+        let public = public_key(&access.staying, &access.options, CancellationToken::new())
+            .await
+            .map_err(Stopped::Proof)?;
+        let line = public
+            .to_openssh()
+            .map_err(|_| Stopped::Proof(ProofError::KeyNotAvailable))?;
+        let mut words = line.split(' ');
+        let new = Key {
+            key_type: words.next().unwrap_or_default().to_owned(),
+            key_base64: words.next().unwrap_or_default().to_owned(),
+        };
+        if new == old {
+            return Err(Stopped::Refused(Refusal::SameKey));
+        }
+        let (access, session) = (Arc::new(access), Arc::new(session));
+        prepare(access, session, &line, old, new, &mut added).await
     }
-    prepare(Arc::new(access), &session, &line, old, new).await
+    .await;
+    (prepared, added)
 }
 
 /// How a replacement ended.
@@ -230,6 +271,7 @@ pub enum Outcome {
 pub async fn commit(prepared: Prepared) -> Outcome {
     let Prepared {
         access,
+        session,
         first,
         survey,
     } = prepared;
@@ -243,7 +285,7 @@ pub async fn commit(prepared: Prepared) -> Outcome {
             };
         }
     };
-    match access.sign_in().await {
+    match access.sign_in_again().await {
         Ok(second) => {
             let other = second.shell.as_ref();
             if replace::is_the_same_server(other, &survey, &removed).await != Some(true) {
@@ -262,16 +304,38 @@ pub async fn commit(prepared: Prepared) -> Outcome {
                 originals_left,
             }
         }
-        // No answer, or another host key: nobody said the new key is refused.
-        Err(ProofError::Connect(_)) => Outcome::Unknown {
+        Err(error) if not_let_in(&error) => {
+            let mut back = replace::put_back(shell, &survey, &removed).await;
+            if back == PutBack::Unknown {
+                back = replace::put_back(session.as_ref(), &survey, &removed).await;
+            }
+            match back {
+                PutBack::Done => Outcome::PutBack,
+                PutBack::Left(originals) => Outcome::NotPutBack { originals },
+                PutBack::Unknown => Outcome::Unknown {
+                    originals: survey.originals(),
+                },
+            }
+        }
+        // No answer, or another host key: nobody said the new key does not let in.
+        Err(_) => Outcome::Unknown {
             originals: survey.originals(),
         },
-        Err(_) => match replace::put_back(shell, &survey, &removed).await {
-            PutBack::Done => Outcome::PutBack,
-            PutBack::Left(originals) => Outcome::NotPutBack { originals },
-            PutBack::Unknown => Outcome::NotPutBack {
-                originals: survey.originals(),
-            },
-        },
+    }
+}
+
+/// Whether the second sign-in was clearly not let in, the server or a gateway saying no or
+/// the key being gone, rather than not answered.
+fn not_let_in(error: &ProofError) -> bool {
+    match error {
+        ProofError::Connect(error) => matches!(
+            error,
+            ConnectError::AuthenticationFailed { .. }
+                | ConnectError::TooManyAuthFailures { .. }
+                | ConnectError::AuthDisconnected { .. }
+                | ConnectError::KeyFile(_)
+                | ConnectError::AgentKeyNotLoaded { .. }
+        ),
+        _ => true,
     }
 }

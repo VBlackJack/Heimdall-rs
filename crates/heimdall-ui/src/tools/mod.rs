@@ -1414,6 +1414,7 @@ impl ToolPanes {
             if let Pane::AuthorizedKeys(pane) = &mut state.pane {
                 pane.set_agent_source(agents.clone());
                 pane.set_replacement(app.key_replacement(), app.key_replacement_server());
+                pane.set_replacement_facts(app.key_replacement_facts());
                 if gated {
                     pane.gate();
                 }

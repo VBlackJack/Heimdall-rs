@@ -15,11 +15,11 @@ meant for users is published separately.
 
 - Authorized Keys: **Replace a key on this server** adds the new key (a private key file or
   an SSH agent key), signs in with it alone, then, once you agree, removes the old one and
-  signs in again. The files are put back if the new key is refused; whatever is not certain is
+  signs in again. The files are put back if the new key is not let in; whatever is not certain is
   said, and the kept originals are named. "Revoked" is said only when the server accepted the
   old key before and refuses it after. The proof offers a random key first, so a server that
   accepts any key stops the replacement. Heimdall waits for a removal under way before it
-  closes.
+  closes, and stays open when something is left to look at.
 - Authorized Keys: **Search on several servers** looks for one key (a `.pub` file, a pasted
   public key or a full SHA256 fingerprint) in the connected SSH sessions you tick, four at a
   time, with the same read-only listing as the tool. Each server says where the key is (file,

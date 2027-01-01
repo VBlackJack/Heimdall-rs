@@ -216,7 +216,7 @@ pub use gateway_overview::{
 pub use hostkeys_import::{HostKeyRow, HostKeysMessage, HostKeysOutcome, HostKeysPreview, RuleRow};
 pub use idle_lock::{IDLE_POLL, should_auto_lock};
 pub use key_replacement::{
-    NotStarted, PrepareRequest, PreparedSlot, ReplacementMessage, ReplacementView,
+    NotStarted, PrepareRequest, PreparedSlot, ReplacementFacts, ReplacementMessage, ReplacementView,
 };
 pub use legacy_migration::{LegacyMigrationDone, LegacyMigrationMessage};
 pub use local_tab::{ElevatedPane, ElevatedState, LocalConfirmation};
@@ -2211,6 +2211,9 @@ pub enum Effect {
         /// What to do it with.
         request: Box<PrepareRequest>,
     },
+    /// Show the authorized keys tool: a replacement ended with something to look at, and
+    /// an exit that was asked is given up.
+    ShowKeyReplacement,
     /// Remove the old key, to its end; answered by [`ReplacementMessage::Ended`].
     CommitKeyReplacement {
         /// The run.
@@ -2424,6 +2427,7 @@ impl fmt::Debug for Effect {
             Self::FocusMainWindow => f.write_str("FocusMainWindow"),
             Self::SaveTool(tab) => write!(f, "SaveTool({})", tab.value()),
             Self::Exit => f.write_str("Exit"),
+            Self::ShowKeyReplacement => f.write_str("ShowKeyReplacement"),
             Self::PrepareKeyReplacement { run, .. } => write!(f, "PrepareKeyReplacement({run})"),
             Self::CommitKeyReplacement { run, .. } => write!(f, "CommitKeyReplacement({run})"),
         }

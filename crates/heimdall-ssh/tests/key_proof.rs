@@ -29,7 +29,7 @@ use common::{
 use heimdall_core::profile::ProfileId;
 use heimdall_ssh::{
     ConnectError, ConnectOptions, KeyFile, OldKeyAnswer, Proof, ProofError, Secret, StayingKey,
-    prove_key,
+    prove_again, prove_key,
 };
 use russh::MethodKind;
 use russh::keys::PublicKey;
@@ -372,5 +372,36 @@ async fn the_proof_goes_through_the_gateway_and_its_connection_stays_usable() {
         Some(home.as_ref()),
         std::env::var("HOME").ok().as_deref(),
         "a home of the server's own"
+    );
+}
+
+#[tokio::test]
+async fn a_second_proof_signs_first_and_offers_the_old_key_apart() {
+    // This server counts two refusals: with the old key offered before the signature, on the
+    // same connection, the signature would never be heard.
+    let server = start(Spec {
+        max_auth_attempts: 2,
+        ..server_authorizing(vec![client_public_key(STAYING)])
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let options = options_trusting(dir.path(), server.port, "host-ed25519");
+
+    let proof = prove_again(
+        &[],
+        &profile(server.port, None),
+        &file(STAYING),
+        &client_public_key(OLD),
+        &options,
+        Arc::new(ScriptedPrompter::default()),
+        CancellationToken::new(),
+    )
+    .await
+    .expect("proven");
+
+    assert_eq!(proof.old_key(), OldKeyAnswer::Refused);
+    assert_eq!(
+        server.observed.lock().expect("observed").connections_opened,
+        2
     );
 }

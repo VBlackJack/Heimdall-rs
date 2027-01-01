@@ -22,7 +22,8 @@ use std::path::PathBuf;
 
 use heimdall_app::key_replacement::Outcome;
 use heimdall_app::{
-    Message as AppMessage, NotStarted, ReplacementMessage, ReplacementView, TabId, visible_text,
+    Message as AppMessage, NotStarted, ReplacementFacts, ReplacementMessage, ReplacementView,
+    TabId, visible_text,
 };
 use heimdall_core::tools::authorized_keys::replace::{Key, Refusal};
 use heimdall_ssh::{Secret, StayingKey};
@@ -88,6 +89,7 @@ pub(super) struct Replace {
     asking: bool,
     view: ReplacementView,
     server: String,
+    facts: ReplacementFacts,
 }
 
 // The path and the passphrase are not written to a log.
@@ -100,6 +102,12 @@ impl std::fmt::Debug for Replace {
 impl Replace {
     pub(super) fn gate(&mut self) {
         self.passphrase.clear();
+        self.asking = false;
+    }
+
+    /// Forgets the key chosen to be removed: the session it was listed on is left.
+    pub(super) fn session_left(&mut self) {
+        self.old = None;
         self.asking = false;
     }
 
@@ -127,6 +135,11 @@ impl AuthorizedKeysPane {
     pub(crate) fn set_replacement(&mut self, view: &ReplacementView, server: &str) {
         self.replace.view = view.clone();
         server.clone_into(&mut self.replace.server);
+    }
+
+    /// What the application says beside it.
+    pub(crate) fn set_replacement_facts(&mut self, facts: &ReplacementFacts) {
+        self.replace.facts = facts.clone();
     }
 
     /// Asks for the new private key file, over the main window.
@@ -221,10 +234,7 @@ impl AuthorizedKeysPane {
         }
         if self.replace.asking && free {
             card = card.push(question(
-                fl!(
-                    "ui-tool-authkeys-replace-add-question",
-                    server = self.selected_label()
-                ),
+                add_question(self.selected_label(), &self.chosen_fingerprint()),
                 fl!("ui-tool-authkeys-replace-add-confirm"),
                 send(ReplaceMessage::Confirm),
                 send(ReplaceMessage::Cancel),
@@ -260,6 +270,19 @@ impl AuthorizedKeysPane {
             });
         }
         choices
+    }
+
+    /// The fingerprint of the key chosen to be removed.
+    fn chosen_fingerprint(&self) -> String {
+        self.replace
+            .old
+            .as_ref()
+            .and_then(|old| {
+                let line = format!("{} {}", old.key.key_type, old.key.key_base64);
+                heimdall_ssh::PublicKey::from_openssh(&line).ok()
+            })
+            .map(|key| heimdall_ssh::fingerprint(&key))
+            .unwrap_or_default()
     }
 
     fn selected_label(&self) -> String {
@@ -363,16 +386,7 @@ impl AuthorizedKeysPane {
                 files,
                 old_accepted,
             } => {
-                let mut said = fl!(
-                    "ui-tool-authkeys-replace-remove-question",
-                    server = server,
-                    count = files.len(),
-                    files = visible_text(&files.join(", "))
-                );
-                if !old_accepted {
-                    said.push('\n');
-                    said.push_str(&fl!("ui-tool-authkeys-replace-old-not-accepted"));
-                }
+                let said = removal_question(server, files, *old_accepted, &self.replace.facts);
                 return Some(question(
                     said,
                     fl!("ui-tool-authkeys-replace-remove-confirm"),
@@ -380,8 +394,18 @@ impl AuthorizedKeysPane {
                     dismiss,
                 ));
             }
-            ReplacementView::Stopped(why) => (stopped_text(*why), true),
-            ReplacementView::Ended(outcome) => outcome_text(outcome),
+            ReplacementView::Stopped(why) => (
+                after_stop(stopped_text(*why), self.replace.facts.key_added),
+                true,
+            ),
+            ReplacementView::Ended(outcome) => {
+                let (said, bad) = outcome_text(outcome);
+                let stopped = !matches!(outcome, Outcome::Replaced { .. });
+                (
+                    after_stop(said, stopped && self.replace.facts.key_added),
+                    bad,
+                )
+            }
         };
         let style = if bad { styles::error_text } else { text::base };
         Some(
@@ -451,6 +475,7 @@ fn refusal_text(refusal: Refusal) -> String {
         Refusal::Unsafe => fl!("ui-tool-authkeys-replace-unsafe"),
         Refusal::NoTool => fl!("ui-tool-authkeys-replace-no-tool"),
         Refusal::Failed => fl!("ui-tool-authkeys-replace-failed"),
+        Refusal::OtherServer => fl!("ui-tool-authkeys-replace-other-server"),
         Refusal::Unreadable => fl!("ui-tool-authkeys-replace-unreadable"),
     }
 }
@@ -503,6 +528,59 @@ pub(super) fn outcome_text(outcome: &Outcome) -> (String, bool) {
             true,
         ),
     }
+}
+
+/// Adds `line` under `said`.
+fn add_line(said: &mut String, line: &str) {
+    said.push('\n');
+    said.push_str(line);
+}
+
+/// The question before the new key is added, naming the old one by its fingerprint.
+fn add_question(server: String, old: &str) -> String {
+    let mut said = fl!("ui-tool-authkeys-replace-add-question", server = server);
+    add_line(
+        &mut said,
+        &fl!("ui-tool-authkeys-replace-old-key", key = old),
+    );
+    said
+}
+
+/// The question before the old key is removed, with what the removal does not cover.
+fn removal_question(
+    server: String,
+    files: &[String],
+    old_accepted: bool,
+    facts: &ReplacementFacts,
+) -> String {
+    let mut said = fl!(
+        "ui-tool-authkeys-replace-remove-question",
+        server = server,
+        count = files.len(),
+        files = visible_text(&files.join(", "))
+    );
+    let old = facts.old_key.as_str();
+    add_line(
+        &mut said,
+        &fl!("ui-tool-authkeys-replace-old-key", key = old),
+    );
+    if !old_accepted {
+        add_line(&mut said, &fl!("ui-tool-authkeys-replace-old-not-accepted"));
+    }
+    if facts.files_assumed {
+        add_line(&mut said, &fl!("ui-tool-authkeys-replace-files-assumed"));
+    }
+    add_line(&mut said, &fl!("ui-tool-authkeys-replace-profiles"));
+    add_line(&mut said, &fl!("ui-tool-authkeys-replace-certificate"));
+    said
+}
+
+/// `said` of a replacement that stopped, and whether the new key stays.
+fn after_stop(mut said: String, key_added: bool) -> String {
+    if key_added {
+        add_line(&mut said, &fl!("ui-tool-authkeys-replace-key-stays"));
+    }
+    said
 }
 
 #[cfg(test)]

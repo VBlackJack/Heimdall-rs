@@ -81,3 +81,72 @@ fn what_is_not_certain_names_the_originals() {
         assert!(bad && said.contains(&originals[0]), "{said}");
     }
 }
+
+fn a_tab() -> TabId {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = heimdall_app::App::new(heimdall_app::AppConfig {
+        profiles_file: dir.path().join("profiles.toml"),
+        known_hosts: dir.path().join("known_hosts"),
+        legacy_dir: None,
+        agent: heimdall_ssh::AgentSource::Disabled,
+        initial_grid: heimdall_term::GridSize { cols: 80, rows: 24 },
+        files_start: dir.path().to_owned(),
+        system_credentials: heimdall_app::SystemCredentials::memory(),
+    });
+    let _ = app.update(AppMessage::Tools(heimdall_app::ToolsMessage::Open {
+        tool: heimdall_app::tools::ToolId::AuthorizedKeys,
+        title: String::new(),
+        context: heimdall_app::tools::ToolContext::default(),
+    }));
+    app.reachable_tabs()[0]
+}
+
+#[test]
+fn a_session_left_drops_the_old_key_and_the_question() {
+    let tab = a_tab();
+    let mut pane = AuthorizedKeysPane {
+        selected: Some(tab),
+        replace: filled(),
+        ..AuthorizedKeysPane::default()
+    };
+
+    let _ = pane.set_shells(tab, Vec::new(), None);
+
+    assert!(pane.replace.old.is_none() && !pane.replace.asking);
+}
+
+#[test]
+fn both_questions_name_the_old_key() {
+    let facts = ReplacementFacts {
+        old_key: "SHA256:old".to_owned(),
+        ..ReplacementFacts::default()
+    };
+    let named = fl!("ui-tool-authkeys-replace-old-key", key = "SHA256:old");
+
+    assert!(add_question("web".to_owned(), "SHA256:old").contains(&named));
+    assert!(removal_question("web".to_owned(), &[], true, &facts).contains(&named));
+}
+
+#[test]
+fn the_removal_question_says_what_it_does_not_cover() {
+    let asked = |files_assumed| {
+        let facts = ReplacementFacts {
+            files_assumed,
+            ..ReplacementFacts::default()
+        };
+        removal_question("web".to_owned(), &[], true, &facts)
+    };
+    let assumed = fl!("ui-tool-authkeys-replace-files-assumed");
+
+    assert!(asked(false).contains(&fl!("ui-tool-authkeys-replace-profiles")));
+    assert!(asked(false).contains(&fl!("ui-tool-authkeys-replace-certificate")));
+    assert!(asked(true).contains(&assumed) && !asked(false).contains(&assumed));
+}
+
+#[test]
+fn a_stop_says_the_new_key_was_added_and_stays() {
+    let stays = fl!("ui-tool-authkeys-replace-key-stays");
+
+    assert!(after_stop("stopped".to_owned(), true).contains(&stays));
+    assert!(!after_stop("stopped".to_owned(), false).contains(&stays));
+}

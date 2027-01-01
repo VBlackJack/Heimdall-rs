@@ -5541,13 +5541,23 @@ impl Shell {
                     session,
                     old,
                 } = *request;
-                Task::perform(prepare_on(access, session, old), move |prepared| {
-                    Message::App(AppMessage::KeyReplacement(ReplacementMessage::Prepared(
-                        run,
-                        PreparedSlot::new(prepared),
-                    )))
-                })
+                Task::perform(
+                    prepare_on(access, session, old),
+                    move |(prepared, added)| {
+                        Message::App(AppMessage::KeyReplacement(ReplacementMessage::Prepared(
+                            run,
+                            PreparedSlot::new(prepared, added),
+                        )))
+                    },
+                )
             }
+            Effect::ShowKeyReplacement => Task::done(Message::App(AppMessage::Tools(
+                heimdall_app::ToolsMessage::Open {
+                    tool: heimdall_app::tools::ToolId::AuthorizedKeys,
+                    title: fl!("ui-tool-authkeys-name"),
+                    context: heimdall_app::tools::ToolContext::default(),
+                },
+            ))),
             Effect::CommitKeyReplacement { run, prepared } => {
                 Task::perform(commit(*prepared), move |outcome| {
                     Message::App(AppMessage::KeyReplacement(ReplacementMessage::Ended(

@@ -1059,8 +1059,6 @@ impl Dial {
         }
     }
 
-    /// Records in full the key that matched a pin, when it is to be; or, for a key the
-    /// file trusts, that the server presented it now, later and off the connection's way.
     /// The host, as the trust files name it.
     pub(crate) fn host(&self) -> &str {
         &self.host
@@ -1075,6 +1073,8 @@ impl Dial {
         &self.routes
     }
 
+    /// Records in full the key that matched a pin, when it is to be; or, for a key the
+    /// file trusts, that the server presented it now, later and off the connection's way.
     pub(crate) fn record(&self, pinning: Pinning) {
         if pinning != Pinning::Record {
             return;

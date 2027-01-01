@@ -100,6 +100,8 @@ pub enum Refusal {
     Failed,
     /// The files could not be read.
     Unreadable,
+    /// The session and the new sign-in do not see the same files.
+    OtherServer,
 }
 
 /// One file the server reads, as it was surveyed.
@@ -133,6 +135,12 @@ impl Survey {
     #[must_use]
     pub fn changed_files(&self) -> Vec<String> {
         self.targets().map(|file| self.shown(&file.path)).collect()
+    }
+
+    /// Whether the server's setting could not be read and the usual files are assumed.
+    #[must_use]
+    pub fn assumed(&self) -> bool {
+        self.set.source == FilesSource::Default
     }
 
     /// The names under which the originals of [`Survey::changed_files`] are kept.
@@ -322,7 +330,8 @@ pub async fn survey(shell: &dyn RemoteShell, target: Key, staying: Key) -> Resul
     })
 }
 
-/// The one script of the removal. Every file is checked and every new content written and
+/// The one script of the removal. Each original is kept as a second name of the file
+/// itself, so that putting it back gives its owner, rights and label too. Every file is checked and every new content written and
 /// checked before the first file is replaced; a file that cannot be replaced after another
 /// was puts that one back.
 fn removal_script(survey: &Survey) -> String {
@@ -361,7 +370,7 @@ fn removal_script(survey: &Survey) -> String {
     for (i, file) in survey.targets().enumerate() {
         script.push_str(&format!(
             "a{i}={ak}; k{i}={keep}; [ ! -e \"$k{i}\" ] || {{ k{i}=; fail; }}; \
-             cp -p \"$a{i}\" \"$k{i}\" || fail; \
+             ln \"$a{i}\" \"$k{i}\" || fail; \
              t{i}=$(mktemp \"${{a{i}%/*}}/.authorized_keys.heimdall.XXXXXX\") || fail; \
              chmod 600 \"$t{i}\" || fail; \
              cnt=$(mode=identity target= ktype=$(printf '%s' '{ktype}' | base64 -d) \
@@ -447,6 +456,14 @@ pub async fn remove(shell: &dyn RemoteShell, survey: &Survey) -> Removal {
     }
 }
 
+/// Whether `shell` reads the files as `survey` found them: a shell on another machine
+/// behind the same name does not, unless it holds the same files.
+pub async fn is_seen_by(shell: &dyn RemoteShell, survey: &Survey) -> bool {
+    sums(shell, &survey.set)
+        .await
+        .is_ok_and(|now| now.iter().eq(survey.files.iter().map(|file| &file.sum)))
+}
+
 /// Whether `shell` sees the files [`remove`] left and the originals it kept: a shell on
 /// another machine does not. `None` when it did not say.
 pub async fn is_the_same_server(
@@ -483,16 +500,19 @@ pub async fn is_the_same_server(
         .then(|| lines.contains(&SAME_MARKER))
 }
 
-/// Moves each original back over its file, unless the file changed since the removal.
+/// Moves each original back over its file, unless the file changed since the removal. It
+/// may be run again after a run nobody answered: a file already back is left as it is.
 pub async fn put_back(shell: &dyn RemoteShell, survey: &Survey, removed: &Removed) -> PutBack {
     let mut script = SUM_FUNCTION.to_owned();
     for (i, (file, new)) in survey.targets().zip(&removed.sums).enumerate() {
         script.push_str(&format!(
-            "a={ak}; k={keep}; [ -f \"$k\" ] && [ \"$(sum \"$a\")\" = {new} ] \
-             && mv -f \"$k\" \"$a\" || echo {LEFT_MARKER} {i}; ",
+            "a={ak}; k={keep}; if [ -f \"$k\" ] && [ \"$(sum \"$a\")\" = {new} ]; \
+             then mv -f \"$k\" \"$a\" || echo {LEFT_MARKER} {i}; \
+             elif [ -e \"$k\" ] || [ \"$(sum \"$a\")\" != {old} ]; then echo {LEFT_MARKER} {i}; fi; ",
             ak = at_home(&file.path),
             keep = at_home(&survey.original(&file.path)),
             new = shell_quote(new),
+            old = shell_quote(expected(file.sum.as_ref())),
         ));
     }
     script.push_str(&format!("echo {DONE_MARKER}"));
