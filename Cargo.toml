@@ -140,7 +140,7 @@ keepawake = { version = "0.6.1", default-features = false }
 # UserConsentVerifier), on Windows; and unlocking the vault (Security_Credentials'
 # KeyCredentialManager, its buffers through Security_Cryptography's CryptographicBuffer and
 # Storage_Streams); safe calls, already in the tree through cpal and sspi.
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
     "Security_Credentials_UI",
     "Security_Cryptography",
     "Storage_Streams",
