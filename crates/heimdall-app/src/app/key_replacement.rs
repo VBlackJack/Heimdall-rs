@@ -23,6 +23,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use heimdall_core::profile::SshProfile;
+use heimdall_core::ssh_policy::Refusal as PolicyRefusal;
 use heimdall_core::tools::authorized_keys::KeysError;
 use heimdall_core::tools::authorized_keys::replace::{Key, Refusal};
 use heimdall_ssh::{HopSecrets, ProofError, PublicKey, StayingKey};
@@ -91,6 +92,12 @@ pub enum NotStarted {
     SecondFactor,
     /// The old key is not to be removed.
     Removal(Refusal),
+    /// The strict crypto policy accepts none of the algorithms a hop offers.
+    PolicyRefused,
+    /// The SSH policy cannot be used for a hop.
+    PolicyUnusable(PolicyRefusal),
+    /// No crypto policy was resolved for a hop.
+    PolicyMissing,
 }
 
 impl NotStarted {
@@ -101,6 +108,17 @@ impl NotStarted {
             Stopped::Proof(error) => match error {
                 ProofError::Connect(heimdall_ssh::ConnectError::KeyFile(_))
                 | ProofError::KeyNotAvailable => Self::KeyNotAvailable,
+                // Refused on this side: the server answered, or was never asked.
+                ProofError::Connect(heimdall_ssh::ConnectError::CryptoPolicyRefused { .. }) => {
+                    Self::PolicyRefused
+                }
+                ProofError::Connect(heimdall_ssh::ConnectError::CryptoPolicyUnusable {
+                    reason,
+                    ..
+                }) => Self::PolicyUnusable(*reason),
+                ProofError::Connect(heimdall_ssh::ConnectError::CryptoPolicyMissing { .. }) => {
+                    Self::PolicyMissing
+                }
                 ProofError::Connect(_) => Self::NoAnswer,
                 ProofError::NothingAsked | ProofError::AnyKeyAccepted => Self::AnyoneLetIn,
                 ProofError::SameKey => Self::Removal(Refusal::SameKey),
@@ -536,6 +554,38 @@ mod tests {
             effects
                 .iter()
                 .any(|effect| matches!(effect, Effect::ShowKeyReplacement))
+        );
+    }
+
+    #[test]
+    fn a_policy_refusal_is_not_said_to_be_a_server_that_did_not_answer() {
+        use heimdall_ssh::{ConnectError, PolicyAlgorithm};
+
+        let stopped = |error| NotStarted::of(&Stopped::Proof(ProofError::Connect(error)));
+        let host = || "a.lab".to_owned();
+        assert_eq!(
+            stopped(ConnectError::CryptoPolicyRefused {
+                host: host(),
+                port: 22,
+                kind: PolicyAlgorithm::Cipher,
+                offered: Vec::new(),
+            }),
+            NotStarted::PolicyRefused
+        );
+        assert_eq!(
+            stopped(ConnectError::CryptoPolicyUnusable {
+                host: host(),
+                port: 22,
+                reason: PolicyRefusal::Own,
+            }),
+            NotStarted::PolicyUnusable(PolicyRefusal::Own)
+        );
+        assert_eq!(
+            stopped(ConnectError::CryptoPolicyMissing {
+                host: host(),
+                port: 22
+            }),
+            NotStarted::PolicyMissing
         );
     }
 }

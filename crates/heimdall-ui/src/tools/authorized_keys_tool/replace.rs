@@ -458,6 +458,9 @@ pub(super) fn stopped_text(why: NotStarted) -> String {
         NotStarted::Refused => fl!("ui-tool-authkeys-replace-refused"),
         NotStarted::SecondFactor => fl!("ui-tool-authkeys-replace-second-factor"),
         NotStarted::Removal(refusal) => refusal_text(refusal),
+        NotStarted::PolicyRefused => fl!("ui-tool-authkeys-replace-policy-refused"),
+        NotStarted::PolicyUnusable(reason) => crate::texts::policy_refusal(reason),
+        NotStarted::PolicyMissing => fl!("ui-tool-authkeys-replace-policy-missing"),
     };
     fl!("ui-tool-authkeys-replace-not-removed", why = why)
 }

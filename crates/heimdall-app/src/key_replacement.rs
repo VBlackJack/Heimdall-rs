@@ -368,6 +368,10 @@ fn not_let_in(error: &ProofError) -> bool {
         | ConnectError::ProxyPort { .. }
         | ConnectError::RemoteForwardRefused { .. }
         | ConnectError::Proxy(_)
-        | ConnectError::Protocol(_) => false,
+        | ConnectError::Protocol(_)
+        // The policy refuses before anything is offered: it says nothing of the key.
+        | ConnectError::CryptoPolicyRefused { .. }
+        | ConnectError::CryptoPolicyUnusable { .. }
+        | ConnectError::CryptoPolicyMissing { .. } => false,
     }
 }
