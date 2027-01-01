@@ -354,6 +354,8 @@ pub enum Notice {
     DragOutFailed(crate::files::DragOutFailure),
     /// The entries cut or copied were pasted.
     FilesPasted,
+    /// A paste from another server ended, this many entries of its folders left out.
+    FilesPastedLeftOut(usize),
     /// This many entries of a Files tab were copied, to be pasted.
     FilesCopied(usize),
     /// This many sessions were dropped into a folder, none for no folder.

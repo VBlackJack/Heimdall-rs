@@ -52,6 +52,7 @@ pub mod local_driver;
 pub mod local_open;
 pub mod local_paste;
 pub mod local_properties;
+pub mod loss;
 pub mod macro_player;
 pub mod mstsc_driver;
 pub mod net_tools;
