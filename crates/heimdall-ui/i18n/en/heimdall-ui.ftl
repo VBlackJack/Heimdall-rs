@@ -6347,7 +6347,7 @@ ui-tool-authkeys-replace-unsafe = A file cannot be safely replaced by this accou
 ui-tool-authkeys-replace-no-tool = The server has no awk or no cksum.
 ui-tool-authkeys-replace-failed = The server could not change the files.
 ui-tool-authkeys-replace-unreadable = The files could not be read.
-ui-tool-authkeys-replace-revoked = Old key revoked: the server accepted it before and refuses it now. The new key signs in.
+ui-tool-authkeys-replace-revoked = Old key revoked: the server accepted it before, and the server that answered refuses it now. The new key signs in.
 ui-tool-authkeys-replace-removed = Old key removed from these files. The new key signs in. The server may still accept the old one through system files or a key command.
 ui-tool-authkeys-replace-put-back = The new key did not sign in after the removal: the files were put back as they were.
 ui-tool-authkeys-replace-remove-question =
@@ -6367,8 +6367,8 @@ ui-tool-authkeys-replace-not-put-back =
     }
 ui-tool-authkeys-replace-unknown =
     { $count ->
-        [one] What the server holds now is not known. Nothing more was done. If { $count } file was changed, the original is here: { $files }
-       *[other] What the server holds now is not known. Nothing more was done. If the files were changed, the originals are here: { $files }
+        [one] What the server holds now is not known. Nothing more was done. If the change was cut short, an original named here may still be the file in use: do not edit or delete it before looking. If { $count } file was changed, the original is here: { $files }
+       *[other] What the server holds now is not known. Nothing more was done. If the change was cut short, an original named here may still be the file in use: do not edit or delete it before looking. If the files were changed, the originals are here: { $files }
     }
 ui-tool-authkeys-add = Add Key
 ui-tool-authkeys-key-label = Public key

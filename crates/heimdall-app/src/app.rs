@@ -2223,8 +2223,7 @@ pub enum Effect {
         /// What to do it with.
         request: Box<PrepareRequest>,
     },
-    /// Show the authorized keys tool: a replacement ended with something to look at, and
-    /// an exit that was asked is given up.
+    /// Show the authorized keys tool: a replacement ended with something to look at.
     ShowKeyReplacement,
     /// Remove the old key, to its end; answered by [`ReplacementMessage::Ended`].
     CommitKeyReplacement {

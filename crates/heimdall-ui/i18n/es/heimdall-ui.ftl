@@ -6407,7 +6407,7 @@ ui-tool-authkeys-replace-unsafe = Esta cuenta no puede sustituir un archivo con 
 ui-tool-authkeys-replace-no-tool = El servidor no tiene awk o cksum.
 ui-tool-authkeys-replace-failed = El servidor no ha podido cambiar los archivos.
 ui-tool-authkeys-replace-unreadable = No se han podido leer los archivos.
-ui-tool-authkeys-replace-revoked = Clave antigua revocada: el servidor la aceptaba y ahora la rechaza. La clave nueva inicia sesión.
+ui-tool-authkeys-replace-revoked = Clave antigua revocada: el servidor la aceptaba, y el servidor que ha respondido la rechaza ahora. La clave nueva inicia sesión.
 ui-tool-authkeys-replace-removed = Clave antigua quitada de estos archivos. La clave nueva inicia sesión. El servidor puede seguir aceptando la antigua por archivos del sistema o un comando de claves.
 ui-tool-authkeys-replace-put-back = La clave nueva no ha iniciado sesión después de la retirada: los archivos se han dejado como estaban.
 ui-tool-authkeys-replace-remove-question =
@@ -6427,8 +6427,8 @@ ui-tool-authkeys-replace-not-put-back =
     }
 ui-tool-authkeys-replace-unknown =
     { $count ->
-        [one] No se sabe qué contiene ahora el servidor. No se ha hecho nada más. Si se cambió { $count } archivo, el original está aquí: { $files }
-       *[other] No se sabe qué contiene ahora el servidor. No se ha hecho nada más. Si los archivos se cambiaron, los originales están aquí: { $files }
+        [one] No se sabe qué contiene ahora el servidor. No se ha hecho nada más. Si el cambio se interrumpió, un original nombrado aquí puede seguir siendo el archivo en uso: no lo modifique ni lo borre antes de mirarlo. Si se cambió { $count } archivo, el original está aquí: { $files }
+       *[other] No se sabe qué contiene ahora el servidor. No se ha hecho nada más. Si el cambio se interrumpió, un original nombrado aquí puede seguir siendo el archivo en uso: no lo modifique ni lo borre antes de mirarlo. Si los archivos se cambiaron, los originales están aquí: { $files }
     }
 ui-tool-authkeys-add = Añadir clave
 ui-tool-authkeys-key-label = Clave pública

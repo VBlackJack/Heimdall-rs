@@ -324,18 +324,47 @@ pub async fn commit(prepared: Prepared) -> Outcome {
     }
 }
 
-/// Whether the second sign-in was clearly not let in, the server or a gateway saying no or
-/// the key being gone, rather than not answered.
+/// Whether the second sign-in was clearly not let in, the server or a gateway saying no, a
+/// question going unanswered or the key being gone, rather than the server not answering.
+/// Every variant is named, so that a new one has to be placed.
 fn not_let_in(error: &ProofError) -> bool {
+    let ProofError::Connect(error) = error else {
+        return true;
+    };
     match error {
-        ProofError::Connect(error) => matches!(
-            error,
-            ConnectError::AuthenticationFailed { .. }
-                | ConnectError::TooManyAuthFailures { .. }
-                | ConnectError::AuthDisconnected { .. }
-                | ConnectError::KeyFile(_)
-                | ConnectError::AgentKeyNotLoaded { .. }
-        ),
-        _ => true,
+        // A gateway that refused the key goes on to ask for a password or answers nobody
+        // here gives: the question ends unanswered. The token of a sign-in is made by
+        // `ServerAccess::proven` and handed to nobody else, and what it is given to only
+        // watches it: `Cancelled` is never a person stopping the proof.
+        ConnectError::Cancelled
+        | ConnectError::PromptTimedOut
+        | ConnectError::AuthenticationFailed { .. }
+        | ConnectError::TooManyAuthFailures { .. }
+        | ConnectError::AuthDisconnected { .. }
+        | ConnectError::KeyFile(_)
+        | ConnectError::CertificateFile { .. }
+        | ConnectError::AgentKeyNotLoaded { .. } => true,
+        // Nothing said the key is refused: the host was not reached or did not answer, is
+        // not the one trusted, or the agent did not sign in time. The rest belongs to
+        // channels and forwards a proof does not open.
+        ConnectError::InvalidHost
+        | ConnectError::Network(_)
+        | ConnectError::Timeout
+        | ConnectError::UnknownHostKey { .. }
+        | ConnectError::HostKeyChanged { .. }
+        | ConnectError::HostKeyAlgorithmMismatch { .. }
+        | ConnectError::HostKeyRevoked { .. }
+        | ConnectError::KnownHosts(_)
+        | ConnectError::Disconnected { .. }
+        | ConnectError::AgentSignTimedOut { .. }
+        | ConnectError::PtyRefused
+        | ConnectError::ShellRefused
+        | ConnectError::CommandRefused
+        | ConnectError::SubsystemRefused { .. }
+        | ConnectError::JumpRefused { .. }
+        | ConnectError::ProxyPort { .. }
+        | ConnectError::RemoteForwardRefused { .. }
+        | ConnectError::Proxy(_)
+        | ConnectError::Protocol(_) => false,
     }
 }

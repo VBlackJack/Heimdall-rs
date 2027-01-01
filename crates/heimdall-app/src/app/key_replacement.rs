@@ -246,18 +246,21 @@ impl App {
                 if run != self.replacement.run {
                     return Vec::new();
                 }
+                // Anything else is left to look at: it is shown, whether or not its tool is
+                // still open, and an exit asked meanwhile is given up.
                 let nothing_left = matches!(
                     &outcome,
-                    Outcome::Replaced { originals_left, .. } if originals_left.is_empty()
+                    Outcome::Replaced { revoked: true, originals_left } if originals_left.is_empty()
                 );
                 self.replacement.view = ReplacementView::Ended(outcome);
-                if !std::mem::take(&mut self.replacement.exit_after) {
-                    return Vec::new();
+                let exit = std::mem::take(&mut self.replacement.exit_after);
+                if !nothing_left {
+                    return vec![Effect::ShowKeyReplacement];
                 }
-                if nothing_left {
+                if exit {
                     return self.close_window();
                 }
-                vec![Effect::ShowKeyReplacement]
+                Vec::new()
             }
         }
     }
@@ -488,5 +491,51 @@ mod tests {
         let _ = app.update(Message::RequestCloseTab(tab));
 
         assert_eq!(*app.key_replacement(), ReplacementView::Idle);
+    }
+
+    #[test]
+    fn what_is_left_to_look_at_is_shown_without_an_exit_asked() {
+        let original = "~/.ssh/authorized_keys.heimdall-original-ab".to_owned();
+        for outcome in [
+            Outcome::NotPutBack {
+                originals: vec![original.clone()],
+            },
+            Outcome::Unknown {
+                originals: vec![original.clone()],
+            },
+            Outcome::Replaced {
+                revoked: true,
+                originals_left: vec![original.clone()],
+            },
+        ] {
+            let (_dir, mut app) = app_at(ReplacementView::Removing);
+
+            let effects = app.update(ended_with(outcome.clone()));
+
+            assert!(
+                effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::ShowKeyReplacement)),
+                "{outcome:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_exit_waits_on_an_old_key_not_said_revoked() {
+        let (_dir, mut app) = app_at(ReplacementView::Removing);
+        let _ = app.update(Message::WindowCloseRequested);
+
+        let effects = app.update(ended_with(Outcome::Replaced {
+            revoked: false,
+            originals_left: Vec::new(),
+        }));
+
+        assert!(!exits(&effects));
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::ShowKeyReplacement))
+        );
     }
 }

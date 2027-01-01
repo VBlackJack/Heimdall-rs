@@ -32,11 +32,12 @@ use common::{
 use heimdall_app::key_replacement::{
     Access, Outcome, Prepared, ServerAccess, SignedIn, SigningIn, Stopped, commit, prepare,
 };
+use heimdall_core::profile::ProfileId;
 use heimdall_core::tools::authorized_keys::replace::{Key, Refusal};
 use heimdall_core::tools::authorized_keys::{RemoteOutput, RemoteShell, RunFailure, RunFuture};
 use heimdall_ssh::{
-    ConnectError, Connection, KeyFileError, KnownHosts, OldKeyAnswer, ProofError, Secret,
-    StayingKey, establish_via,
+    CertificateFileProblem, ConnectError, Connection, HopSecrets, KeyFileError, KnownHosts,
+    OldKeyAnswer, ProofError, Secret, StayingKey, establish_via,
 };
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
@@ -699,4 +700,67 @@ async fn an_original_that_cannot_be_linked_leaves_the_file_alone() {
     assert_eq!(outcome, Outcome::Refused(Refusal::Failed));
     assert_eq!(server.keys(), before);
     assert!(server.originals().is_empty());
+}
+
+/// A gateway sharing the server's home refuses the removed key, then asks for the password it
+/// also takes: nothing is saved for it, which ends the sign-in as a question nobody answered.
+#[tokio::test]
+async fn a_gateway_sharing_the_home_that_then_asks_a_password_puts_the_file_back() {
+    let server = old_only().await;
+    let gateway = start(Spec {
+        home: Some(server.home.path().to_owned()),
+        keys_from: KeysFrom::Home,
+        forwarding: true,
+        ..Spec::default()
+    })
+    .await;
+    let mut access = server.access();
+    KnownHosts::new(&access.options.known_hosts)
+        .learn(
+            common::LOOPBACK,
+            gateway.port,
+            &common::host_public_key("host-ed25519"),
+        )
+        .expect("learn");
+    let mut hop = profile(gateway.port, Some(OLD));
+    hop.id = ProfileId::new("gateway");
+    access.route = vec![hop];
+    access.secrets = vec![HopSecrets {
+        password: None,
+        passphrase: Some(Secret::new(FIXTURE_PASSPHRASE.to_owned())),
+    }];
+    let session = Arc::new(server.session().await);
+    let before_removal = format!("{}{}\n", server.keys(), line(NEW));
+    let ready = prepare(
+        Arc::new(access),
+        session,
+        &line(NEW),
+        key(OLD),
+        key(NEW),
+        &mut false,
+    )
+    .await
+    .expect("proven through the gateway");
+
+    let outcome = commit(ready).await;
+
+    assert_eq!(outcome, Outcome::PutBack);
+    assert_eq!(server.keys(), before_removal);
+    assert!(server.originals().is_empty());
+}
+
+#[tokio::test]
+async fn a_question_nobody_answered_in_time_puts_the_file_back() {
+    put_back_after(|| ProofError::Connect(ConnectError::PromptTimedOut)).await;
+}
+
+#[tokio::test]
+async fn a_certificate_file_gone_after_the_removal_puts_the_file_back() {
+    put_back_after(|| {
+        ProofError::Connect(ConnectError::CertificateFile {
+            path: PathBuf::from("gone"),
+            problem: CertificateFileProblem::NotFound,
+        })
+    })
+    .await;
 }

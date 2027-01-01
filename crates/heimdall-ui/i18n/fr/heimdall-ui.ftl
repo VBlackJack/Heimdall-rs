@@ -6421,7 +6421,7 @@ ui-tool-authkeys-replace-unsafe = Ce compte ne peut pas remplacer un fichier san
 ui-tool-authkeys-replace-no-tool = Le serveur n'a pas awk ou cksum.
 ui-tool-authkeys-replace-failed = Le serveur n'a pas pu modifier les fichiers.
 ui-tool-authkeys-replace-unreadable = Les fichiers n'ont pas pu être lus.
-ui-tool-authkeys-replace-revoked = Ancienne clé révoquée : le serveur l'acceptait et la refuse désormais. La nouvelle clé se connecte.
+ui-tool-authkeys-replace-revoked = Ancienne clé révoquée : le serveur l'acceptait, et le serveur qui a répondu la refuse désormais. La nouvelle clé se connecte.
 ui-tool-authkeys-replace-removed = Ancienne clé retirée de ces fichiers. La nouvelle clé se connecte. Le serveur peut encore accepter l'ancienne par des fichiers système ou une commande de clés.
 ui-tool-authkeys-replace-put-back = La nouvelle clé ne s'est pas connectée après le retrait : les fichiers ont été remis comme avant.
 ui-tool-authkeys-replace-remove-question =
@@ -6441,8 +6441,8 @@ ui-tool-authkeys-replace-not-put-back =
     }
 ui-tool-authkeys-replace-unknown =
     { $count ->
-        [one] On ne sait pas ce que contient maintenant le serveur. Rien d'autre n'a été fait. Si { $count } fichier a été modifié, l'original est ici : { $files }
-       *[other] On ne sait pas ce que contient maintenant le serveur. Rien d'autre n'a été fait. Si les fichiers ont été modifiés, les originaux sont ici : { $files }
+        [one] On ne sait pas ce que contient maintenant le serveur. Rien d'autre n'a été fait. Si la modification a été coupée, un original nommé ici peut encore être le fichier utilisé : ne le modifiez pas et ne le supprimez pas avant d'avoir regardé. Si { $count } fichier a été modifié, l'original est ici : { $files }
+       *[other] On ne sait pas ce que contient maintenant le serveur. Rien d'autre n'a été fait. Si la modification a été coupée, un original nommé ici peut encore être le fichier utilisé : ne le modifiez pas et ne le supprimez pas avant d'avoir regardé. Si les fichiers ont été modifiés, les originaux sont ici : { $files }
     }
 ui-tool-authkeys-add = Ajouter la clé
 ui-tool-authkeys-key-label = Clé publique

@@ -150,3 +150,17 @@ fn a_stop_says_the_new_key_was_added_and_stays() {
     assert!(after_stop("stopped".to_owned(), true).contains(&stays));
     assert!(!after_stop("stopped".to_owned(), false).contains(&stays));
 }
+
+#[test]
+fn revoked_is_said_of_the_server_that_answered_only() {
+    assert!(fl!("ui-tool-authkeys-replace-revoked").contains("the server that answered"));
+}
+
+#[test]
+fn an_unknown_end_warns_that_an_original_may_be_the_file_in_use() {
+    let (said, _) = outcome_text(&Outcome::Unknown {
+        originals: vec!["~/.ssh/authorized_keys.heimdall-original-ab".to_owned()],
+    });
+
+    assert!(said.contains("may still be the file in use"), "{said}");
+}
