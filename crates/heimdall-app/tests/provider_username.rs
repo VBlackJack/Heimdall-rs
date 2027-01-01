@@ -540,3 +540,34 @@ async fn unlock(app: &mut App, master: &str) {
     let result = open_vault(path, password, job).await;
     app.update(Message::VaultOpened(ticket, result));
 }
+
+#[test]
+fn closing_a_failed_tab_keeps_the_password_saved_since() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = ready(dir.path());
+    let failed = named(&mut app);
+    event(&mut app, failed, ConnectionEvent::Failed(UiError::Timeout));
+    // The right account, saved while the failed tab stays open: the refusal is lifted.
+    app.update(Message::EditProfile(ProfileId::new("a")));
+    app.update(Message::ProfileField {
+        field: ProfileField::Username,
+        value: "admin".to_owned(),
+    });
+    app.update(Message::SaveProfile {
+        password: Some(Secret::new("saved-pw".to_owned())),
+        passphrase: None,
+    });
+    assert_eq!(app.dialog, None);
+    app.update(Message::RequestCloseTab(failed.0));
+    assert!(app.tab(failed.0).is_none());
+    let again = open(&mut app);
+    let (_, effects) = ask(&mut app, again, password("a.lab", "admin"));
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::Answer { answer: Some(Answer::Secret(secret)), .. }]
+                if secret.expose() == "saved-pw"
+        ),
+        "{effects:?}"
+    );
+}

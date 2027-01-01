@@ -5435,6 +5435,11 @@ impl App {
                 let attempt = tab.attempt;
                 tab.auto_answered.retain(|(earlier, _)| *earlier != attempt);
             }
+            // A failure has already taken the name as refused: closing the tab later must
+            // not refuse again what was saved since.
+            if ends {
+                tab.name_given = None;
+            }
         }
         let effects = self.apply_session_event(tab_id, event);
         if ends && let Some(tab) = self.tab_mut(tab_id) {
