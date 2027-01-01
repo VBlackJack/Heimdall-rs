@@ -438,7 +438,7 @@ ui-error-invalid-username = El nombre de usuario no es válido.
 ui-error-network = No se pudo contactar con el servidor: { $detail }
 ui-error-timeout = El servidor no respondió a tiempo.
 ui-error-hostkey-changed = La clave del servidor no es la registrada. Alguien podría estar interceptando la conexión. Registrada: { $recorded }. Presentada: { $offered }. Si el cambio es esperado, olvide este servidor: su nueva clave se le preguntará entonces.
-ui-error-hostkey-algorithm = El servidor ya no ofrece el tipo de clave registrado ({ $recorded }).
+ui-error-hostkey-algorithm = El servidor, o una pasarela de su ruta, ya no ofrece el tipo de clave registrado ({ $recorded }). Alguien podría estar interceptando la conexión. Pida a su administrador la huella de la nueva clave. Solo si el cambio está confirmado, elimine las claves antiguas de ese servidor en Ajustes, pestaña SSH, Claves de host de confianza; después reconecte y compare la huella.
 ui-error-pinned-certificate-invalid = El certificado de confianza para { $target } ya no es válido: conexión rechazada. { $issue } Válido hasta: { $until }. Clave: { $fingerprint }. Si el servidor tiene un certificado nuevo, olvide este servidor: entonces se le preguntará por su certificado.
 ui-hostcert-reason = Certificado de host no aprobado: { $reason }.
 ui-hostcert-reason-not-presented = se ha designado una autoridad para este servidor, pero presentó una clave y no un certificado
@@ -711,6 +711,7 @@ ui-dialog-delete-profile-confirm = Eliminar
 
 ui-session-forget-server-button = Olvidar este servidor
 ui-session-reconnect-button = Reconectar
+ui-session-trusted-host-keys-button = Abrir claves de host de confianza
 ui-session-accept-new-key-button = Aceptar nueva clave (destructivo)
 ui-error-security-refused = El servidor rechazó la seguridad que exige Heimdall (autenticación a nivel de red): { $detail }
 ui-error-rdp-protocol = Error RDP: { $detail }

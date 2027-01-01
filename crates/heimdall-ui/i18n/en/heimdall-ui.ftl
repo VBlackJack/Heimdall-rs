@@ -525,7 +525,7 @@ ui-profile-winrm-gateway-http = WinRM SSL is disabled when an SSH gateway is sel
 ui-error-network = The server could not be reached: { $detail }
 ui-error-timeout = The server did not answer in time.
 ui-error-hostkey-changed = The server's key is not the one on record. Someone may be intercepting the connection. Recorded: { $recorded }. Presented: { $offered }. If the change is expected, forget this server: its new key is then asked about.
-ui-error-hostkey-algorithm = The server no longer offers the key type on record ({ $recorded }).
+ui-error-hostkey-algorithm = The server, or a gateway on its route, no longer offers the key type on record ({ $recorded }). Someone may be intercepting the connection. Ask its administrator for the new key's fingerprint. Only if the change is confirmed, remove this server's old keys in Settings, SSH, Trusted host keys, then reconnect and compare the fingerprint.
 ui-error-pinned-certificate-invalid = The certificate trusted for { $target } is no longer valid: connection refused. { $issue } Valid until: { $until }. Key: { $fingerprint }. If the server has a new certificate, forget this server: its certificate is then asked about.
 ui-hostcert-reason = Host certificate not trusted: { $reason }.
 ui-hostcert-reason-not-presented = an authority is named for this server, but it presented a key and no certificate
@@ -869,6 +869,7 @@ ui-dialog-delete-profile-confirm = Delete
 
 ui-session-forget-server-button = Forget this server
 ui-session-reconnect-button = Reconnect
+ui-session-trusted-host-keys-button = Open trusted host keys
 ui-session-accept-new-key-button = Accept new key (destructive)
 ui-error-security-refused = The server refused the security Heimdall requires (Network Level Authentication): { $detail }
 ui-error-rdp-protocol = RDP error: { $detail }

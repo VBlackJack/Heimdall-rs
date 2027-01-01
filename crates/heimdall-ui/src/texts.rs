@@ -2333,4 +2333,18 @@ mod tests {
             assert_eq!(with, format!("{plain} {note}"));
         }
     }
+
+    #[test]
+    fn a_missing_host_key_type_says_where_the_old_keys_are_removed() {
+        for language in ["en", "es", "fr"] {
+            let loader = loader_in(language);
+            let page = i18n_embed_fl::fl!(loader, "ui-trusted-host-keys-title");
+            let said = i18n_embed_fl::fl!(
+                loader,
+                "ui-error-hostkey-algorithm",
+                recorded = "ssh-ed25519"
+            );
+            assert!(said.contains(&page), "{language}: {said}");
+        }
+    }
 }

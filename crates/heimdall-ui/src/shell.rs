@@ -1306,6 +1306,8 @@ pub enum Message {
     ContentRelease,
     /// Show the Settings page's Gateways tab, as the C# Tunnels page's link.
     ManageGateways,
+    /// Opens the settings on the trusted host keys.
+    ManageTrustedHostKeys,
     /// The external editor typed in the Settings page.
     EditorEdited(String),
     /// Apply the external editor typed.
@@ -1398,6 +1400,7 @@ impl fmt::Debug for Message {
             Self::Navigate(destination) => write!(f, "Navigate({destination:?})"),
             Self::ContentRelease => f.write_str("ContentRelease"),
             Self::ManageGateways => f.write_str("ManageGateways"),
+            Self::ManageTrustedHostKeys => f.write_str("ManageTrustedHostKeys"),
             Self::TrustedSearch(list, _) => write!(f, "TrustedSearch({list:?}, ..)"),
             Self::HostKeySort(column) => write!(f, "HostKeySort({column:?})"),
             Self::Tour(message) => write!(f, "Tour({message:?})"),
@@ -3467,6 +3470,7 @@ impl Shell {
             | Message::ShowSettings
             | Message::Navigate(_)
             | Message::ManageGateways
+            | Message::ManageTrustedHostKeys
             | Message::TrustedSearch(..)
             | Message::HostKeySort(_)
             | Message::LanguageChosen(_)
@@ -4003,6 +4007,10 @@ impl Shell {
             Message::Modifiers(modifiers) => {
                 self.modifiers = *modifiers;
                 Task::none()
+            }
+            Message::ManageTrustedHostKeys => {
+                self.settings_section = SettingsSection::SshHostKeys;
+                self.view_message(&Message::ShowSettings)
             }
             Message::ManageGateways => {
                 self.settings_section = SettingsSection::Gateways;
@@ -10031,6 +10039,18 @@ impl Shell {
             }
             _ => None,
         };
+        // A key type gone has no way past: its old keys are removed by hand, once the change
+        // is confirmed. A detached window has no settings to open.
+        if matches!(error, UiError::HostKeyAlgorithmMismatch { .. })
+            && !self.app.is_floating(tab.id)
+        {
+            actions = actions.push(
+                button(text(fl!("ui-session-trusted-host-keys-button")))
+                    .padding(crate::tokens::BUTTON_PADDING)
+                    .style(styles::secondary)
+                    .on_press(Message::ManageTrustedHostKeys),
+            );
+        }
         if let Some(label) = forget {
             actions = actions.push(
                 button(text(label))

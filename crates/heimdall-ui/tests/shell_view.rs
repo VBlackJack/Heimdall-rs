@@ -7776,3 +7776,42 @@ fn an_import_with_many_lines_keeps_ok_on_screen() {
     ui.click("OK").expect("reachable");
     assert!(ui.into_messages().next().is_some(), "pressed");
 }
+
+#[test]
+fn a_missing_host_key_type_leads_to_the_trusted_keys_and_forgets_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let known_hosts = dir.path().join("known_hosts");
+    let recorded =
+        "a.lab ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ\n";
+    std::fs::write(&known_hosts, recorded).expect("known hosts");
+    let mut core = app(dir.path());
+    let (tab, attempt) = open(&mut core, "a");
+    core.update(AppMessage::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::Failed(UiError::HostKeyAlgorithmMismatch {
+            recorded: vec!["ssh-ed25519".to_owned()],
+            certificate: None,
+        }),
+    });
+    core.update(AppMessage::ForgetServer(tab));
+    assert_eq!(
+        std::fs::read_to_string(&known_hosts).expect("known hosts"),
+        recorded
+    );
+    let mut shell = Shell::with_app(core);
+    {
+        let mut ui = simulator(&shell);
+        assert!(ui.find("Accept new key (destructive)").is_err());
+        ui.click("Open trusted host keys").expect("the way out");
+        let sent: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            matches!(sent.as_slice(), [Message::ManageTrustedHostKeys]),
+            "{sent:?}"
+        );
+    }
+    let _ = shell.update(Message::ManageTrustedHostKeys);
+    simulator(&shell)
+        .find("Trusted host keys")
+        .expect("the card of the keys");
+}

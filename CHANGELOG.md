@@ -72,6 +72,8 @@ meant for users is published separately.
 
 ### Fixed
 
+- A server that no longer offers its recorded host key type now says what to check, and
+  offers **Open trusted host keys**. Nothing is forgotten for you.
 - A server with a known key that lacks a common cipher, MAC or key exchange, or signs with its
   recorded RSA key in SHA-1 only, is no longer said to have dropped its key type.
 - SSH Config Generator: a host name typed as `""` is asked for like a missing one, instead
