@@ -30,7 +30,7 @@
 //! is asked when it is on, as the C# does for a profile in credential mode; without its
 //! answer, `PowerShell` asks.
 
-use heimdall_core::credential_provider::{Lookup, ProviderKind};
+use heimdall_core::credential_provider::Lookup;
 use heimdall_core::profile::{ProfileId, SshGateway, WinRmProfile};
 use heimdall_core::winrm::{self, PasswordSource};
 use heimdall_core::winrm_diagnostic::EarlyOutput;
@@ -79,6 +79,7 @@ impl App {
         let tab_id = TabId::fresh();
         let attempt = AttemptId::fresh();
         let cancel = CancellationToken::new();
+        self.hold_lookup(&TabProfile::WinRm(profile.clone()));
         let request = self.winrm_request(&profile, cancel.clone());
         let given = stored_password_given(request.as_ref(), attempt);
         let mut tab = Tab::new(
@@ -102,8 +103,12 @@ impl App {
                 Vec::new()
             }
         };
+        let asked_for = tab.profile.clone();
         self.tabs.push(tab);
         self.active = Some(tab_id);
+        if let TabProfile::WinRm(profile) = asked_for {
+            self.tell_winrm_lookup_waiting(&profile);
+        }
         effects
     }
 
@@ -117,6 +122,7 @@ impl App {
         let attempt = AttemptId::fresh();
         let cancel = CancellationToken::new();
         let request = self.winrm_request(&profile, cancel.clone());
+        self.tell_winrm_lookup_waiting(&profile);
         let Some(tab) = self.tab_mut(tab_id) else {
             return Vec::new();
         };
@@ -172,19 +178,26 @@ impl App {
         })
     }
 
+    /// Says why the password manager is not asked about an imported profile.
+    fn tell_winrm_lookup_waiting(&mut self, profile: &WinRmProfile) {
+        if profile.username.is_some()
+            && self.provider_on()
+            && self.lookup_waits(&TabProfile::WinRm(profile.clone()))
+            && self.winrm_stored_password(profile).is_none()
+        {
+            self.tell(Notice::CredentialLookupWaiting);
+        }
+    }
+
     /// The external credential provider's question for `profile`'s password, when the
     /// profile names an account and the provider is on and ready, as the C#
     /// `ServerListViewModel` asks it for a `WinRM` profile in credential mode.
     fn winrm_provider(&self, profile: &WinRmProfile) -> Option<WinRmProvider> {
         profile.username.as_ref()?;
-        let settings = &self.settings.credential_provider;
-        let ready = match settings.kind {
-            ProviderKind::Command => !settings.command.trim().is_empty(),
-            ProviderKind::WindowsCredentialManager => true,
-        };
-        if !settings.enabled || !ready {
+        if !self.provider_on() || self.lookup_waits(&TabProfile::WinRm(profile.clone())) {
             return None;
         }
+        let settings = &self.settings.credential_provider;
         Some(WinRmProvider {
             settings: settings.clone(),
             lookup: Lookup {

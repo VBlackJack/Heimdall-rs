@@ -302,6 +302,7 @@ impl App {
             return effects;
         }
         self.note_new_connection();
+        self.hold_lookup(&TabProfile::Rdp(profile.clone()));
         // A desktop never asks about a remote forward, as the C# asks for SSH alone: one
         // the user did not allow stays closed, on the profile the tab keeps as well, so its
         // reconnections keep it closed.

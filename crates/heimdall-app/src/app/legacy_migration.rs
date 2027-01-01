@@ -196,7 +196,7 @@ impl App {
             super::file_import::distrust(&mut report);
         }
         let exposed = exposed_names(&report);
-        let Some(summary) = self.merge_import(report) else {
+        let Some(summary) = self.merge_migration(report) else {
             log::error!("Legacy migration failed: the profiles could not be saved.");
             return;
         };

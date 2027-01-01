@@ -20,6 +20,7 @@
 //! Every decision stays in [`heimdall_app::App`]; this layer only draws its state, holds
 //! what the user is typing into a question, and runs effects.
 
+use heimdall_core::credential_lookup::LookupTarget;
 use heimdall_core::settings::{
     AgentPreference, CtrlKTerminal, CtrlVPaste, ExecutionPolicy, TerminalMinimumContrast,
 };
@@ -4210,6 +4211,17 @@ impl Shell {
             gateway_password: &self.gateway_password,
             gateway_passphrase: &self.gateway_passphrase,
             gateways: self.app.gateways(),
+            lookup: match &self.app.dialog {
+                Some(Dialog::EditProfile { draft, .. }) => draft
+                    .editing
+                    .as_ref()
+                    .and_then(|id| Some((id.clone(), self.app.waiting_lookup(id)?))),
+                _ => None,
+            },
+            gateway_presets: match &self.app.dialog {
+                Some(Dialog::ConfirmDeleteGateway { id, .. }) => self.app.presets_using_gateway(id),
+                _ => 0,
+            },
             tunnel_problem: self.app.tunnel_problem(),
             tunnel_attempts: self.app.settings().tunnel_reconnect_attempts,
             share: self.app.share_info(),
@@ -6806,6 +6818,9 @@ impl Shell {
                         .is_some_and(|p| self.app.can_nudge_profile(&p.id, true)),
                 },
                 deploy.as_ref(),
+                profile
+                    .as_ref()
+                    .is_some_and(|p| self.app.waiting_lookup(&p.id).is_some()),
             )
         };
         Some(entries)
@@ -6924,11 +6939,19 @@ impl Shell {
             ]
             .height(Length::Fill)
             .into(),
-            Page::Tunnels => crate::tunnels_view::page(
+            Page::Tunnels => crate::tunnels_view::page_with_presets(
                 &self.app.tunnels,
                 &self.app.session_routes(),
                 &self.app.session_forward_rows(),
                 self.app.selected_tunnel(),
+                self.app
+                    .tunnel_presets()
+                    .iter()
+                    .map(|preset| crate::tunnels_view::PresetRow {
+                        preset,
+                        gateway: self.app.preset_gateway(preset),
+                    })
+                    .collect(),
             ),
             Page::Tools => crate::tools::catalog::page(&self.app, &self.tools_search),
             Page::Scheduled => crate::scheduled_view::page(&self.app),
@@ -12166,6 +12189,10 @@ struct Forms<'a> {
     gateway_passphrase: &'a str,
     /// Saved SSH gateways, for the lists to choose from.
     gateways: &'a [SshGateway],
+    /// The lookup the edited profile waits to be allowed for, with its gateway's name.
+    lookup: Option<(ProfileId, LookupTarget)>,
+    /// Tunnel presets going through the gateway the delete question is about.
+    gateway_presets: usize,
     /// What stops the "New tunnel" dialog's tunnel from opening, if anything.
     tunnel_problem: Option<heimdall_app::tunnel::TunnelProblem>,
     /// Attempts the "New tunnel" dialog says a dropped tunnel is given.
@@ -13835,11 +13862,74 @@ fn profile_form<'a>(
     column![
         text(title).size(font_size::TITLE).font(styles::SEMIBOLD),
         protocol_line(draft.protocol, adding),
+    ]
+    .push(
+        forms
+            .lookup
+            .as_ref()
+            .map(|(id, target)| lookup_notice(id, target, forms.gateways)),
+    )
+    .extend([
         tab_control(&tabs, shown, page, &errors),
         form_footer(draft, error),
-    ]
+    ])
     .spacing(spacing::MD)
     .height(Length::Fill)
+    .into()
+}
+
+/// The values a password lookup of an imported session sends, `gateway` named.
+fn lookup_values(target: &LookupTarget, gateway: Option<&str>) -> String {
+    let none = || fl!("ui-lookup-none");
+    let user = target
+        .user
+        .as_deref()
+        .map_or_else(none, heimdall_app::visible_text);
+    let gateway = gateway.map_or_else(none, heimdall_app::visible_text);
+    let port = target.port.to_string();
+    fl!(
+        "ui-lookup-values",
+        title = heimdall_app::visible_text(&target.title),
+        host = heimdall_app::visible_text(&target.host),
+        port = port,
+        user = user,
+        gateway = gateway
+    )
+}
+
+/// Under the editor's title, for a saved profile the password manager waits to be allowed
+/// for: what it would send, and Allow.
+/// The gateway on the way of `target`, named with its account and address as the tunnel
+/// presets name it; its identifier when it is not saved.
+fn lookup_gateway(target: &LookupTarget, gateways: &[SshGateway]) -> Option<String> {
+    target.gateway.as_ref().map(|gateway| {
+        gateways
+            .iter()
+            .find(|known| known.id == *gateway)
+            .map_or_else(
+                || server_text(gateway.as_str()),
+                |known| crate::tunnels_view::choice(known).label,
+            )
+    })
+}
+
+fn lookup_notice<'a>(
+    id: &ProfileId,
+    target: &LookupTarget,
+    gateways: &[SshGateway],
+) -> Element<'a, Message> {
+    let gateway = lookup_gateway(target, gateways);
+    column![
+        text(fl!("ui-lookup-notice")).style(styles::warning_text),
+        text(lookup_values(target, gateway.as_deref())).size(font_size::CAPTION),
+        button(text(fl!("ui-lookup-allow")).size(font_size::CAPTION))
+            .style(styles::secondary)
+            .on_press(Message::App(AppMessage::AllowCredentialLookup {
+                id: id.clone(),
+                shown: target.clone(),
+            })),
+    ]
+    .spacing(spacing::XS)
     .into()
 }
 
@@ -16427,6 +16517,12 @@ fn plain_question(dialog: &Dialog) -> (String, String, String) {
             fl!("ui-dialog-delete-macro-body", name = server_text(name)),
             fl!("ui-macros-delete"),
         ),
+        // The values it sends are added by `lookup_question_view`.
+        Dialog::ConfirmCredentialLookup { .. } => (
+            fl!("ui-lookup-confirm-title"),
+            fl!("ui-lookup-confirm-body"),
+            fl!("ui-lookup-allow"),
+        ),
         Dialog::ConfirmDeleteGateway {
             name,
             servers,
@@ -16461,6 +16557,41 @@ fn plain_question(dialog: &Dialog) -> (String, String, String) {
 /// its text, Cancel and its action.
 fn plain_question_view<'a>(dialog: &Dialog) -> Element<'a, Message> {
     let (title, body, action) = plain_question(dialog);
+    dialog_parts::question_defaulting(
+        plain_severity(dialog),
+        title,
+        body,
+        action,
+        dialog.declines_on_enter(),
+    )
+}
+
+/// The delete-gateway question, saying how many tunnel presets go through it: they stay,
+/// and cannot start any more.
+fn delete_gateway_view<'a>(dialog: &Dialog, presets: usize) -> Element<'a, Message> {
+    let (title, mut body, action) = plain_question(dialog);
+    if presets > 0 {
+        body.push('\n');
+        body.push_str(&fl!("ui-dialog-delete-gateway-presets", count = presets));
+    }
+    dialog_parts::question_defaulting(
+        plain_severity(dialog),
+        title,
+        body,
+        action,
+        dialog.declines_on_enter(),
+    )
+}
+
+/// The question allowing the password manager, with what it sends and the gateway on the
+/// way, one of `gateways`.
+fn lookup_question_view<'a>(dialog: &Dialog, gateways: &[SshGateway]) -> Element<'a, Message> {
+    let (title, mut body, action) = plain_question(dialog);
+    if let Dialog::ConfirmCredentialLookup { target, .. } = dialog {
+        let gateway = lookup_gateway(target, gateways);
+        body.push_str("\n\n");
+        body.push_str(&lookup_values(target, gateway.as_deref()));
+    }
     dialog_parts::question_defaulting(
         plain_severity(dialog),
         title,
@@ -16529,10 +16660,11 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::ConfirmApplySshMode { .. }
         | Dialog::ConfirmApplyRdpMode { .. }
         | Dialog::ConfirmDeleteMacro(_)
-        | Dialog::ConfirmDeleteGateway { .. }
         | Dialog::ConfirmDeleteProfile { .. }
         | Dialog::ConfirmCitrixTerminate { .. }
         | Dialog::ConfirmDelete { .. } => plain_question_view(dialog),
+        Dialog::ConfirmCredentialLookup { .. } => lookup_question_view(dialog, forms.gateways),
+        Dialog::ConfirmDeleteGateway { .. } => delete_gateway_view(dialog, forms.gateway_presets),
         Dialog::ConfirmSettingsExportPaths { count } => {
             crate::settings_file::export_question(*count)
         }

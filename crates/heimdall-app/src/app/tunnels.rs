@@ -28,7 +28,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
-use heimdall_core::profile::{ProfileId, RdpProfile, SshProfile};
+use heimdall_core::profile::{ProfileId, RdpProfile, SshGateway, SshProfile};
+use heimdall_core::tunnel_preset::TunnelPreset;
 use heimdall_ssh::known_hosts_import::{self, OtherAlgorithm, Trusting};
 use heimdall_ssh::{HostKeySource, KnownHosts, PublicKey};
 use tokio_util::sync::CancellationToken;
@@ -63,6 +64,12 @@ pub enum TunnelMessage {
     Mode(ForwardMode),
     /// The dialog's "Reconnect automatically" box was set.
     AutoReconnect(bool),
+    /// The dialog's "Save as favorite preset" box was set.
+    SavePreset(bool),
+    /// Opens the tunnel of a saved preset.
+    StartPreset(ProfileId),
+    /// Deletes a saved preset, without asking, as the C#.
+    DeletePreset(ProfileId),
     /// The wait before reconnect attempt `attempt` of tunnel `id` is over.
     RetryDue {
         /// Tunnel.
@@ -270,6 +277,9 @@ impl App {
                 }
                 Vec::new()
             }
+            preset @ (TunnelMessage::SavePreset(_)
+            | TunnelMessage::StartPreset(_)
+            | TunnelMessage::DeletePreset(_)) => self.tunnel_preset_message(preset),
             TunnelMessage::RetryDue { id, attempt } => self.tunnel_retry_due(id, attempt),
             TunnelMessage::Event { id, event } => self.tunnel_event(id, event),
             TunnelMessage::Close(id) => {
@@ -464,11 +474,91 @@ impl App {
         };
         // The dialog closes and the attempt starts, when the form holds.
         if let Ok(spec) = self.checked_spec(&form) {
+            if form.save_preset {
+                self.save_tunnel_preset(&spec);
+            }
             return self.open_tunnel(spec);
         }
         // Not openable: the dialog stays, saying why.
         self.dialog = Some(Dialog::NewTunnel(form));
         Vec::new()
+    }
+
+    /// What concerns the saved presets.
+    fn tunnel_preset_message(&mut self, message: TunnelMessage) -> Vec<Effect> {
+        match message {
+            TunnelMessage::SavePreset(on) => {
+                if let Some(Dialog::NewTunnel(form)) = &mut self.dialog {
+                    form.save_preset = on;
+                }
+            }
+            TunnelMessage::StartPreset(id) => return self.start_tunnel_preset(&id),
+            TunnelMessage::DeletePreset(id) => self.delete_tunnel_preset(&id),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Keeps the tunnel `spec` asks for, to be opened again in one click.
+    fn save_tunnel_preset(&mut self, spec: &TunnelSpec) {
+        let preset = spec.preset(self.fresh_id());
+        if let Err(error) = self
+            .store
+            .apply(|store| store.merge_tunnel_presets([preset]))
+        {
+            self.dialog = Some(Dialog::save_failed(&error));
+        }
+    }
+
+    /// Opens the tunnel of the saved preset `id`, its gateway, ports and address checked as
+    /// typed ones are; what stops it is said.
+    fn start_tunnel_preset(&mut self, id: &ProfileId) -> Vec<Effect> {
+        let Some(preset) = self
+            .store
+            .tunnel_presets()
+            .iter()
+            .find(|preset| preset.id == *id)
+        else {
+            return Vec::new();
+        };
+        let Some(gateway) = self.store.gateway_named(&preset.gateway) else {
+            self.tell(Notice::TunnelPresetRefused(
+                crate::tunnel::TunnelProblem::Gateway,
+            ));
+            return Vec::new();
+        };
+        let form = TunnelForm::of_preset(preset, gateway.id.clone());
+        match self.checked_spec(&form) {
+            Ok(spec) => self.open_tunnel(spec),
+            Err(problem) => {
+                self.tell(Notice::TunnelPresetRefused(problem));
+                Vec::new()
+            }
+        }
+    }
+
+    fn delete_tunnel_preset(&mut self, id: &ProfileId) {
+        if let Err(error) = self.store.apply(|store| store.remove_tunnel_preset(id)) {
+            self.dialog = Some(Dialog::save_failed(&error));
+        }
+    }
+
+    /// The saved tunnel presets, in the order saved.
+    #[must_use]
+    pub fn tunnel_presets(&self) -> &[TunnelPreset] {
+        self.store.tunnel_presets()
+    }
+
+    /// The saved gateway `preset` goes through, while there is one.
+    #[must_use]
+    pub fn preset_gateway(&self, preset: &TunnelPreset) -> Option<&SshGateway> {
+        self.store.gateway_named(&preset.gateway)
+    }
+
+    /// How many tunnel presets go through the gateway `id`.
+    #[must_use]
+    pub fn presets_using_gateway(&self, id: &ProfileId) -> usize {
+        self.store.presets_using_gateway(id)
     }
 
     /// Starts the attempt of a tunnel `spec` asks for.

@@ -7463,6 +7463,40 @@ ui-tool-authkeys-confirm-options = Written with the options: { $options }
 ui-tool-authkeys-confirm-no-options = Written with no options.
 ui-agent-manage-error-lost = The connection to the agent was lost before it answered. Check the list.
 ui-tool-authkeys-confirm-comment = Comment: { $comment }
+ui-tunnel-save-preset = Save as favorite preset
+ui-tunnel-presets-title = Saved tunnel presets
+ui-tunnel-preset-start = Start
+ui-tunnel-preset-delete = Delete
+ui-tunnel-preset-gateway-missing = The gateway of this preset no longer exists.
+ui-tunnel-preset-local = Port { $local } here to { $host }:{ $port }
+ui-tunnel-preset-socks = SOCKS proxy on port { $local } here
+ui-tunnel-preset-remote = Reverse: port { $port } on the gateway to port { $local } here
+ui-dialog-delete-gateway-presets = { $count ->
+    [one] - Tunnel presets: { $count } (kept, but it cannot start without its gateway)
+   *[other] - Tunnel presets: { $count } (kept, but they cannot start without their gateway)
+  }
+ui-import-tunnel-presets-left-out = { $count ->
+    [one] { $count } saved tunnel preset was not imported: reverse tunnels and incomplete entries are left out.
+   *[other] { $count } saved tunnel presets were not imported: reverse tunnels and incomplete entries are left out.
+  }
+ui-tree-confirm-lookup = Confirm credential lookup...
+ui-lookup-notice = This session was imported: the password manager is not asked until you allow it.
+ui-lookup-values =
+    Entry: { $title }
+    Host: { $host }
+    Port: { $port }
+    User: { $user }
+    Gateway: { $gateway }
+ui-lookup-none = none
+ui-lookup-allow = Allow
+ui-lookup-confirm-title = Allow the credential lookup?
+ui-lookup-confirm-body = The password manager will be asked with these values, and the password it gives is sent to this host.
+ui-status-lookup-waiting = The password manager was not asked: this session comes from an imported file. Right-click the imported session in the list, then Confirm credential lookup.
+ui-profile-error-lookup-not-saved = The password manager choice could not be saved. Your changes are still here.
+ui-import-tunnel-presets-without-gateway = { $count ->
+    [one] { $count } saved tunnel preset was not imported: its gateway is neither saved nor in the file.
+   *[other] { $count } saved tunnel presets were not imported: their gateway is neither saved nor in the file.
+  }
 ui-tool-authkeys-search-title = Search on several servers
 ui-tool-authkeys-search-choose = Choose servers
 ui-tool-authkeys-search-hide = Hide
@@ -7503,3 +7537,7 @@ ui-tool-authkeys-search-doubt-unread = { $count ->
 }
 ui-tool-authkeys-search-timed-out = The server took too long to answer.
 ui-tool-authkeys-search-open-named = Open { $server }
+ui-import-tunnel-presets-imported = { $count ->
+    [one] { $count } saved tunnel preset imported.
+   *[other] { $count } saved tunnel presets imported.
+  }

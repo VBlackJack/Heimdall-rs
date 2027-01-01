@@ -32,6 +32,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use heimdall_core::profile::ProfileId;
+use heimdall_core::tunnel_preset::{PresetMode, TunnelPreset};
 
 use crate::error::{ProxyReason, UiError};
 use crate::event::ConnectionEvent;
@@ -197,8 +198,10 @@ pub struct TunnelForm {
     /// Label, as typed.
     pub label: String,
     /// The "Reconnect automatically" box: the tunnel opens again by itself when its gateway
-    /// connection drops. Not saved, as the tunnel is not.
+    /// connection drops. Saved only in a preset, the tunnel itself is not.
     pub auto_reconnect: bool,
+    /// The "Save as favorite preset" box: opening the tunnel keeps it too.
+    pub save_preset: bool,
 }
 
 /// A tunnel to open: the dialog's fields, checked.
@@ -224,6 +227,25 @@ pub struct TunnelSpec {
 }
 
 impl TunnelSpec {
+    /// The preset `id` that opens this tunnel again.
+    #[must_use]
+    pub fn preset(&self, id: ProfileId) -> TunnelPreset {
+        TunnelPreset {
+            id,
+            name: self.label.clone().unwrap_or_default(),
+            gateway: self.gateway.clone(),
+            mode: match self.mode() {
+                ForwardMode::Local => PresetMode::Local,
+                ForwardMode::Socks => PresetMode::Socks,
+                ForwardMode::Remote => PresetMode::Remote,
+            },
+            local_port: self.local_port,
+            remote_host: self.remote_host.clone(),
+            remote_port: self.remote_port,
+            auto_reconnect: self.auto_reconnect,
+        }
+    }
+
     /// Which kind of tunnel it is, as the C# tells them by their host and ports: with a
     /// remote host it is `-L`, as is a web console's; with none and no remote port, `-D`;
     /// with a remote port alone, `-R`. The one reader of that rule.
@@ -277,6 +299,26 @@ impl TunnelForm {
             local_port: DEFAULT_LOCAL_PORT.to_string(),
             label: String::new(),
             auto_reconnect: false,
+            save_preset: false,
+        }
+    }
+
+    /// The form `preset` fills, through the saved gateway `gateway`.
+    #[must_use]
+    pub fn of_preset(preset: &TunnelPreset, gateway: ProfileId) -> Self {
+        Self {
+            mode: match preset.mode {
+                PresetMode::Local => ForwardMode::Local,
+                PresetMode::Socks => ForwardMode::Socks,
+                PresetMode::Remote => ForwardMode::Remote,
+            },
+            gateway: Some(gateway),
+            remote_host: preset.remote_host.clone(),
+            remote_port: preset.remote_port.to_string(),
+            local_port: preset.local_port.to_string(),
+            label: preset.name.clone(),
+            auto_reconnect: preset.auto_reconnect,
+            save_preset: false,
         }
     }
 

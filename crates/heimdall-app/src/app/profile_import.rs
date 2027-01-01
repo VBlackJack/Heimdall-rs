@@ -38,7 +38,7 @@ use heimdall_core::import::rdp_file::{self, Conflict};
 use heimdall_core::profile::ProfileId;
 use heimdall_core::store::ProfileStore;
 
-use super::file_import::distrust;
+use super::file_import::{distrust, keep_presets_only, without_gateway_warning};
 use super::{App, Dialog, ProfileKind};
 
 /// Placeholders of the rename template, as [`super::RdpNames::rename`] holds them.
@@ -631,11 +631,21 @@ impl App {
             }
         }
         let (mut report, replacing) = self.chosen_report(report, &rows, &writes, &replaced);
+        // As the C#, the file's gateways are reconciled only when a profile is written;
+        // without one, only what its tunnel presets go through comes.
+        let without_gateway = if writes.iter().all(Option::is_none) {
+            keep_presets_only(&mut report, self.store.gateways())
+        } else {
+            0
+        };
         // Once the rows are chosen: each thing taken is then said of the profile written,
         // however many entries of the file share its identifier and name.
         distrust(&mut report);
         if let Some(mut summary) = self.merge_import_replacing(report, &replacing) {
             summary.actions = Some(actions);
+            summary
+                .warnings
+                .extend(without_gateway_warning(without_gateway));
             self.dialog = Some(Dialog::ImportDone(summary));
         }
     }
@@ -703,7 +713,6 @@ impl App {
             .into_iter()
             .filter_map(|(id, metadata)| Some((renamed.get(&id)?.clone(), metadata)))
             .collect();
-        let written_any = !by_slot.is_empty();
         let chosen = ImportReport {
             profiles: written(List::Ssh, report.profiles, &by_slot),
             rdp: written(List::Rdp, report.rdp, &by_slot),
@@ -716,12 +725,10 @@ impl App {
             web: written(List::Web, report.web, &by_slot),
             // The file picker's previews hold no tool entries: only a C# file has them.
             tools: report.tools,
-            // As the C#, the file's gateways are reconciled only when a profile is written.
-            gateways: if written_any {
-                report.gateways
-            } else {
-                Vec::new()
-            },
+            // Sorted out by the caller when no profile is written.
+            tunnel_presets: report.tunnel_presets,
+            tunnel_presets_left_out: report.tunnel_presets_left_out,
+            gateways: report.gateways,
             dropped: report
                 .dropped
                 .into_iter()
@@ -735,11 +742,7 @@ impl App {
                 })
                 .collect(),
             // As the gateways themselves: said only when they are imported.
-            gateway_dropped: if written_any {
-                report.gateway_dropped
-            } else {
-                Vec::new()
-            },
+            gateway_dropped: report.gateway_dropped,
             host_keys: Vec::new(),
             skipped: report.skipped,
             favorites,
