@@ -608,6 +608,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::SettingsImportNewer
             | Notice::SettingsImportFailed(_)) => settings_notice(notice),
             Notice::SshPolicyNotUpdated => fl!("ui-status-ssh-policy-not-updated"),
+            Notice::SshPolicyNotRecorded => fl!("ui-status-ssh-policy-not-recorded"),
             Notice::SshPolicyKept => fl!("ui-ssh-policy-kept"),
             Notice::SshPolicyRefused(reason) => {
                 fl!(

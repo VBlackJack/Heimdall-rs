@@ -501,6 +501,8 @@ pub enum Notice {
     SettingsImportFailed(String),
     /// The profiles were saved, the SSH policy file could not follow them.
     SshPolicyNotUpdated,
+    /// The SSH policy is in force, the profile file could not record that there is one.
+    SshPolicyNotRecorded,
     /// The reset of the SSH policy was not made: the file can be used again.
     SshPolicyKept,
     /// Nothing was opened: what the SSH policy says of the source cannot be read, for this

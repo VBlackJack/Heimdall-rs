@@ -7660,6 +7660,7 @@ ui-ssh-policy-kept = La politique cryptographique SSH est conservée.
 ui-status-putty-strict-policy = PuTTY n'a pas été ouvert : la politique cryptographique stricte s'applique à cette session et ne peut pas être imposée à PuTTY. Ouvrez-la dans un onglet.
 ui-status-putty-policy = PuTTY n'a pas été ouvert. { $reason }
 ui-status-ssh-policy-refused = Rien n'a été ouvert. { $reason }
+ui-status-ssh-policy-not-recorded = La politique SSH est appliquée, mais le fichier des profils n'a pas pu l'enregistrer : si le fichier de politique est perdu, Heimdall ne le remarquera pas.
 ui-status-ssh-policy-not-updated = Les profils sont enregistrés, mais le fichier de politique SSH n'a pas pu être mis à jour.
 ui-tunnel-save-preset = Enregistrer comme favori
 ui-tunnel-presets-title = Tunnels favoris enregistrés

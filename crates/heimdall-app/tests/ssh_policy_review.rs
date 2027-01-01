@@ -179,7 +179,7 @@ fn a_global_level_in_force_without_its_marker_is_no_failure() {
     )));
     std::fs::set_permissions(&profiles, original).expect("writable");
     assert!(app.dialog.is_none(), "{:?}", app.dialog);
-    assert_eq!(app.notice(), Some(&Notice::SshPolicyNotUpdated));
+    assert_eq!(app.notice(), Some(&Notice::SshPolicyNotRecorded));
     assert_eq!(
         app.ssh_policy().policy().expect("usable").global(),
         Some(&PolicyChoice::Known(CryptoPolicy::StrictModern))

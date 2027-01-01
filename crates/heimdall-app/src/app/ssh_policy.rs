@@ -327,7 +327,7 @@ impl App {
             // The level is in force: only the profile file could not record the policy.
             Err(error) if matches!(*error, SshPolicyError::NotMarked(_)) => {
                 self.give_up_waiting_launches();
-                self.tell(Notice::SshPolicyNotUpdated);
+                self.tell(Notice::SshPolicyNotRecorded);
             }
             Err(error) => {
                 let error = self.as_store_error(*error);
@@ -539,8 +539,10 @@ impl App {
             });
         match changed {
             Ok(Followed { value, warning }) => {
-                if warning.is_some() && concerns {
-                    self.tell(Notice::SshPolicyNotUpdated);
+                if let Some(warning) = warning
+                    && concerns
+                {
+                    self.tell(followed_notice(&warning));
                 }
                 Ok(value)
             }
@@ -566,5 +568,38 @@ impl App {
                 source: io::Error::other(other.to_string()),
             },
         }
+    }
+}
+
+/// What is said when the profiles were saved and the policy could not fully follow them.
+fn followed_notice(warning: &SshPolicyError) -> Notice {
+    match warning {
+        // The policy file was written: only the profile file could not record it.
+        SshPolicyError::ProfilesSaved(inner) if matches!(**inner, SshPolicyError::NotMarked(_)) => {
+            Notice::SshPolicyNotRecorded
+        }
+        _ => Notice::SshPolicyNotUpdated,
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    #[test]
+    fn a_policy_written_without_its_marker_is_not_said_to_have_failed() {
+        let failed = || StoreError::ChangedOutside {
+            path: "profiles.toml".into(),
+        };
+        let unmarked = SshPolicyError::NotMarked(failed());
+        assert_eq!(
+            followed_notice(&SshPolicyError::ProfilesSaved(Box::new(unmarked))),
+            Notice::SshPolicyNotRecorded
+        );
+        let unwritten = SshPolicyError::Store(failed());
+        assert_eq!(
+            followed_notice(&SshPolicyError::ProfilesSaved(Box::new(unwritten))),
+            Notice::SshPolicyNotUpdated
+        );
     }
 }
