@@ -12,14 +12,16 @@ La politique dit quels algorithmes Heimdall-rs propose à un serveur SSH.
 
 ## Où la choisir
 
-- **Paramètres > SSH > Session**, "Politique cryptographique SSH" : le niveau global.
+- **Paramètres > SSH > Session**, carte "Reconnexion auto SSH", "Politique cryptographique
+  SSH" : le niveau global.
 - L'éditeur d'une session, onglet **Options**, et la boîte d'une passerelle SSH,
   "Politique crypto" : **Utiliser le réglage global**, ou un niveau propre.
 
 Un niveau propre l'emporte sur le niveau global, même quand il est plus faible : l'éditeur le
 dit alors. Chaque saut d'une route, passerelle ou cible, utilise son propre niveau. Un
-changement s'applique aux connexions ouvertes ensuite ; les connexions en attente de
-démarrage sont abandonnées.
+changement s'applique aux connexions ouvertes ensuite. Parmi les lancements en attente de
+démarrage, seuls ceux de PuTTY et du Bureau à distance sont abandonnés, et l'enregistrement
+du niveau d'une passerelle n'en abandonne aucun.
 
 ## Ce que le niveau strict refuse
 
@@ -36,11 +38,11 @@ récente), **aucune connexion SSH n'est établie** tant qu'il n'est pas réparé
 réinitialisé. Heimdall-rs le dit au démarrage et dans les paramètres, et propose
 **Réinitialiser la politique SSH**. La réinitialisation perd le niveau global, celui de
 chaque session et passerelle, la confirmation de l'agent et les variables ; les sessions,
-passerelles et mots de passe sont conservés, ainsi qu'une copie du fichier à côté. Après une
+passerelles et mots de passe sont conservés, ainsi qu'une copie du fichier à côté (aucune quand le fichier est absent). Après une
 réinitialisation, ou quand le niveau global n'est plus strict, les cases des anciens
 algorithmes des sessions s'appliquent de nouveau.
 
-La réinitialisation de tous les paramètres conserve la politique.
+Le bouton **Valeurs par défaut** des paramètres conserve la politique.
 
 ## En venant du Heimdall C#
 

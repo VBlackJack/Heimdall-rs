@@ -12,13 +12,15 @@ The policy says which algorithms Heimdall-rs offers to an SSH server.
 
 ## Where to choose it
 
-- **Settings > SSH > Session**, "SSH cryptographic policy": the global level.
+- **Settings > SSH > Session**, card "SSH auto-reconnect", "SSH cryptographic policy": the global
+  level.
 - A session's editor, **Options** tab, and the SSH gateway dialog, "Crypto policy":
   **Use global default**, or a level of its own.
 
 A level of its own wins over the global one, also when it is weaker: the editor then says so.
 Each hop of a route, gateway or target, uses its own level. A change applies to connections
-opened after it; connections that wait to start are given up.
+opened after it. Of the launches still waiting to start, only the PuTTY and Remote Desktop ones
+are given up, and saving a gateway's level gives up none.
 
 ## What Strict refuses
 
@@ -33,10 +35,10 @@ The levels are kept in `ssh-policy.toml`, beside the profiles. When that file ca
 is made** until it is repaired or reset. Heimdall-rs says so at start and in the settings, and
 offers **Reset SSH policy**. The reset loses the global level, the level of each session and
 gateway, the agent confirmation and the variables; sessions, gateways and passwords are kept,
-and so is a copy of the file beside it. After a reset, or when the global level is no longer
+and so is a copy of the file beside it (none when the file is missing). After a reset, or when the global level is no longer
 Strict, the "legacy algorithms" boxes of the sessions apply again.
 
-**Reset all settings** keeps the policy.
+**Reset defaults** in the settings keeps the policy.
 
 ## Coming from the C# Heimdall
 
