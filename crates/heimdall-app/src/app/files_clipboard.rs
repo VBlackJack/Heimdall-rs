@@ -37,7 +37,7 @@ use heimdall_core::profile::ProfileId;
 use heimdall_files::RemotePath;
 
 use super::{App, Effect, Notice, TabProfile};
-use crate::files::{CopySource, EntryKind, FilesError, Side};
+use crate::files::{Across, CopySource, EntryKind, FilesError, Side};
 use crate::ids::TabId;
 
 /// Entries cut or copied in a Files tab, waiting to be pasted.
@@ -427,15 +427,34 @@ impl App {
         results: Vec<(RemotePath, Result<RemotePath, FilesError>)>,
         duplicate: bool,
     ) -> Vec<Effect> {
-        if let Some(files) = self.files_mut(tab_id) {
-            files.copying = None;
-        }
-        let failure = results.into_iter().find_map(|(_, result)| result.err());
         let done = if duplicate {
             Notice::FilesDuplicated
         } else {
             Notice::FilesPasted
         };
+        self.copy_ended(tab_id, results, done)
+    }
+
+    /// A paste from another server ended: as [`Self::copied`], what was left out said. A
+    /// failure still wins.
+    pub(super) fn copied_across(&mut self, tab_id: TabId, across: Across) -> Vec<Effect> {
+        let done = match across.left_out {
+            0 => Notice::FilesPasted,
+            left_out => Notice::FilesPastedLeftOut(left_out),
+        };
+        self.copy_ended(tab_id, across.results, done)
+    }
+
+    fn copy_ended(
+        &mut self,
+        tab_id: TabId,
+        results: Vec<(RemotePath, Result<RemotePath, FilesError>)>,
+        done: Notice,
+    ) -> Vec<Effect> {
+        if let Some(files) = self.files_mut(tab_id) {
+            files.copying = None;
+        }
+        let failure = results.into_iter().find_map(|(_, result)| result.err());
         self.ended_with(tab_id, failure, done)
     }
 

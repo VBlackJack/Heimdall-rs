@@ -5692,6 +5692,7 @@ impl Shell {
             | Effect::MoveRemote { .. }
             | Effect::CopyRemote { .. }
             | Effect::CopyAcross { .. }
+            | Effect::ProbeLoss { .. }
             | Effect::StartEdit { .. }
             | Effect::LaunchEditor { .. }
             | Effect::CheckEdits { .. }
@@ -9488,6 +9489,7 @@ impl Shell {
                 self.editors.get(edit.id),
                 pane.client.is_some(),
                 self.editor_syntax(),
+                pane.losses.get(&edit.remote).copied(),
             ),
             None => crate::files_view::view(
                 tab,
@@ -9698,6 +9700,10 @@ impl Shell {
                         self.editors.get(edit.id),
                         false,
                         self.editor_syntax(),
+                        tab.files
+                            .as_deref()
+                            .and_then(|pane| pane.losses.get(&edit.remote))
+                            .copied(),
                     ),
                     self.session_actions(tab),
                 ]
@@ -15339,6 +15345,19 @@ fn edit_task(effect: Effect) -> Task<Message> {
         effect @ (Effect::SudoOpen { .. }
         | Effect::SudoSave { .. }
         | Effect::SudoListRemote { .. }) => sudo_task(effect),
+        Effect::ProbeLoss { tab, shell, file } => Task::perform(
+            async move {
+                let losses = heimdall_app::loss::probe_one(&shell, &file).await;
+                (file.path, losses)
+            },
+            move |(remote, losses)| {
+                Message::App(AppMessage::Files(FilesMessage::LossProbed {
+                    tab,
+                    remote,
+                    losses,
+                }))
+            },
+        ),
         Effect::SendEditAnyway { tab, client, edit } => Task::perform(
             async move {
                 let check = heimdall_app::external_edit::send_anyway(&client, &edit).await;
@@ -15532,6 +15551,7 @@ fn files_task(effect: Effect, journal: Option<OperationJournal>) -> Task<Message
         | Effect::SudoSave { .. }
         | Effect::SudoListRemote { .. }
         | Effect::SendEditAnyway { .. }
+        | Effect::ProbeLoss { .. }
         | Effect::OpenFolder { .. }
         | Effect::OpenLocalFile { .. }
         | Effect::OpenWithChooser { .. }) => edit_task(effect),
@@ -15544,12 +15564,11 @@ fn files_task(effect: Effect, journal: Option<OperationJournal>) -> Task<Message
             staging,
             cancel,
         } => Task::perform(
-            heimdall_app::files::copy_across(from, to, sources, folder, staging, cancel),
-            move |results| {
-                Message::App(AppMessage::Files(FilesMessage::Copied {
+            heimdall_app::files::copy_across_counted(from, to, sources, folder, staging, cancel),
+            move |across| {
+                Message::App(AppMessage::Files(FilesMessage::CopiedAcross {
                     tab,
-                    results,
-                    duplicate: false,
+                    across,
                 }))
             },
         ),

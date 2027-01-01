@@ -50,12 +50,14 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::fmt::Write as _;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use heimdall_sftp::RemotePath;
 use heimdall_sftp::path::is_child_name;
+use heimdall_sftp::temp_name::{fitted, fitted_local};
 use heimdall_sftp::transfer::Fingerprint;
 use suppaftp::list::{File as Listed, ListParser};
 use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
@@ -452,7 +454,7 @@ impl FtpClient {
         control
             .rename(text(from), text(to))
             .await
-            .map_err(|e| ftp_error(&e))
+            .map_err(|e| sent_error(from, &e))
     }
 
     /// Gives `path` the permission bits `mode`, with `SITE CHMOD` as most servers take it.
@@ -475,7 +477,7 @@ impl FtpClient {
             .site(format!("CHMOD {mode:o} {}", text(path)))
             .await
             .map(|_| ())
-            .map_err(|e| ftp_error(&e))
+            .map_err(|e| sent_error(path, &e))
     }
 
     /// Deletes `path`, a folder with everything in it, never following a link.
@@ -490,8 +492,13 @@ impl FtpClient {
             .await?
             .map_or(ItemKind::File, |entry| entry.kind);
         if !walks(kind) {
-            return control.rm(text(path)).await.map_err(|e| ftp_error(&e));
+            return control
+                .rm(text(path))
+                .await
+                .map_err(|e| sent_error(path, &e));
         }
+        // Looked for before anything goes: a folder half deleted cannot be put back.
+        self.names_readable(&mut control, path).await?;
         let mut walked = Walked::default();
         match self
             .empty_locked(&mut control, path, Show::Usual, &mut walked)
@@ -514,7 +521,9 @@ impl FtpClient {
                 {
                     Ok(()) => Ok(()),
                     Err(Stopped::Other(
-                        error @ (RemoteError::TooLarge | RemoteError::SessionClosed),
+                        error @ (RemoteError::TooLarge
+                        | RemoteError::SessionClosed
+                        | RemoteError::NameNotSendable { .. }),
                     )) => Err(error),
                     Err(_) => Err(refusal),
                 }
@@ -555,6 +564,51 @@ impl FtpClient {
         };
         walked.reads_path = Some(reads);
         Ok(reads)
+    }
+
+    /// Fails when a file under `top` was listed under a name the server does not take back:
+    /// one whose bytes do not read as UTF-8. Asked with `MDTM`, only of a name holding
+    /// U+FFFD, and only a 550 stops: a name may hold that character itself. A tree that
+    /// cannot be listed is left to the delete, which empties what it can; the others are
+    /// still looked at. A folder whose own name holds U+FFFD is tried before its listing:
+    /// an empty listing of a name the server does not have would pass for an empty folder.
+    async fn names_readable(
+        &self,
+        control: &mut AsyncRustlsFtpStream,
+        top: &RemotePath,
+    ) -> Result<(), RemoteError> {
+        let mut visited = 0usize;
+        let mut pending = vec![top.clone()];
+        while let Some(folder) = pending.pop() {
+            if folder
+                .file_name()
+                .is_some_and(|name| String::from_utf8_lossy(name).contains('\u{fffd}'))
+            {
+                enter_and_leave(control, &folder).await?;
+            }
+            let listing = match self.list_locked(control, &folder, log::Level::Debug).await {
+                Ok(listing) => listing,
+                Err(RemoteError::SessionClosed) => return Err(RemoteError::SessionClosed),
+                Err(_) => continue,
+            };
+            for entry in listing.items {
+                visited += 1;
+                if visited > MAX_ENTRIES {
+                    return Ok(());
+                }
+                let child = folder.join(&entry.name);
+                if walks(entry.kind) {
+                    pending.push(child);
+                } else if entry.kind == ItemKind::File
+                    && text(&child).contains(char::REPLACEMENT_CHARACTER)
+                    && let Err(error) = control.mdtm(text(&child)).await
+                    && unreadable(&child, &error)
+                {
+                    return Err(RemoteError::NameNotSendable { started: false });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Removes folder `top` and everything in it, listed as `show` says. The pass showing
@@ -612,10 +666,13 @@ impl FtpClient {
                     pending.push((child, false));
                 } else {
                     // A link is deleted itself, never what it points to.
-                    control
-                        .rm(text(&child))
-                        .await
-                        .map_err(|e| Stopped::Other(ftp_error(&e)))?;
+                    control.rm(text(&child)).await.map_err(|e| {
+                        Stopped::Other(if unreadable(&child, &e) {
+                            RemoteError::NameNotSendable { started: true }
+                        } else {
+                            ftp_error(&e)
+                        })
+                    })?;
                 }
             }
         }
@@ -819,7 +876,7 @@ impl FtpClient {
         let mut stream = control
             .retr_as_stream(text(path))
             .await
-            .map_err(|e| ftp_error(&e))?;
+            .map_err(|e| sent_error(path, &e))?;
         let mut data = Vec::new();
         // One byte past the cap tells a file too large without reading it all.
         let mut limited = (&mut stream).take(cap.saturating_add(1));
@@ -873,7 +930,9 @@ impl FtpClient {
             finished.map_err(|e| ftp_error(&e))?;
             // Checked again once the data is there: the window left is the commit's.
             self.unchanged_locked(&mut control, path, expected).await?;
-            commit_replace(&mut control, &temporary, path).await
+            commit_replace(&mut control, &temporary, path)
+                .await
+                .map_err(|error| unreadable_commit(path, error))
         }
         .await;
         if let Err(error) = replaced {
@@ -976,7 +1035,8 @@ impl FtpClient {
 /// Puts the complete file `temporary` in place of the existing file `target`, recoverably:
 /// `target` moved aside to a hidden backup name, `temporary` renamed onto its name, the
 /// backup deleted only then. A failed rename puts `target` back; should that fail too, the
-/// old file stays under its backup name. `temporary` is left for the caller to remove.
+/// old file stays under its backup name, and the error names it, as it does when the answer
+/// to the first move is lost. `temporary` is left for the caller to remove.
 async fn commit_replace(
     control: &mut AsyncRustlsFtpStream,
     temporary: &RemotePath,
@@ -984,18 +1044,68 @@ async fn commit_replace(
 ) -> Result<(), RemoteError> {
     let token = random_hex().ok_or(RemoteError::ReplaceNotSafe)?;
     let backup = beside(target, format!("{BACKUP_PREFIX}{token}-").as_bytes());
-    control
-        .rename(text(target), text(&backup))
-        .await
-        .map_err(|e| ftp_error(&e))?;
+    let left_aside = |moved| RemoteError::LeftAside {
+        backup: backup.file_name().unwrap_or_default().to_vec(),
+        moved,
+    };
+    if let Err(error) = control.rename(text(target), text(&backup)).await {
+        return Err(if connection_over(&error) {
+            left_aside(false)
+        } else {
+            ftp_error(&error)
+        });
+    }
     if let Err(error) = control.rename(text(temporary), text(target)).await {
         // The old file back under its name; failing that, kept under the backup name.
-        let _ = control.rename(text(&backup), text(target)).await;
-        return Err(ftp_error(&error));
+        return Err(
+            if control.rename(text(&backup), text(target)).await.is_err() {
+                left_aside(true)
+            } else {
+                ftp_error(&error)
+            },
+        );
     }
     // A backup left behind, the delete refused, is a stale copy, never the file.
     let _ = control.rm(text(&backup)).await;
     Ok(())
+}
+
+/// A file a replace set aside and never removed, found in a folder's listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetAside {
+    /// Its name.
+    pub backup: Vec<u8>,
+    /// Whether the file it was made from is listed beside it.
+    pub original_present: bool,
+}
+
+/// The files of a listing named as a replace names its backup, `entries` being every name
+/// listed and whether it is a regular file: only one is ever set aside. A backup whose name
+/// was cut is matched to its original by cutting each name the same way.
+///
+/// Backups the C# application left (`name.<32 hex>.bak`) are not recognised.
+#[must_use]
+pub fn set_aside(entries: &[(&[u8], bool)]) -> Vec<SetAside> {
+    let token_length = 2 * RANDOM_NAME_BYTES;
+    entries
+        .iter()
+        .filter(|(_, file)| *file)
+        .filter_map(|(backup, _)| {
+            let rest = backup.strip_prefix(BACKUP_PREFIX.as_bytes())?;
+            let (token, rest) = rest.split_at_checked(token_length)?;
+            let hex = |byte: &u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+            if !token.iter().all(hex) || rest.strip_prefix(b"-")?.is_empty() {
+                return None;
+            }
+            let prefix = &backup[..=BACKUP_PREFIX.len() + token_length];
+            Some(SetAside {
+                backup: backup.to_vec(),
+                original_present: entries
+                    .iter()
+                    .any(|(name, _)| fitted(prefix, name, b"") == *backup),
+            })
+        })
+        .collect()
 }
 
 /// The random part of a name, in hex; `None` when the system gives no randomness.
@@ -1010,10 +1120,9 @@ fn random_hex() -> Option<String> {
     )
 }
 
-/// The hidden name beside `path`: its own name after `prefix`.
+/// The hidden name beside `path`: its own name after `prefix`, cut when too long.
 fn beside(path: &RemotePath, prefix: &[u8]) -> RemotePath {
-    let mut name = prefix.to_vec();
-    name.extend_from_slice(path.file_name().unwrap_or_default());
+    let name = fitted(prefix, path.file_name().unwrap_or_default(), b"");
     path.parent().join(&name)
 }
 
@@ -1061,9 +1170,18 @@ async fn download_locked(
             date.second(),
         )
     });
-    let part = with_suffix(local, PART_SUFFIX);
-    let record = with_suffix(local, RESUME_SUFFIX);
-    let signature = format!("{RESUME_HEADER}\n{size:?}\n{modified:?}\n");
+    let part = fitted_local(local, PART_SUFFIX);
+    let record = fitted_local(local, RESUME_SUFFIX);
+    let mut signature = format!("{RESUME_HEADER}\n{size:?}\n{modified:?}\n");
+    // A shortened part name could be another long name's: its record says which file it
+    // holds. Records of other names stay as they were, so their downloads resume.
+    let mut plain = local.as_os_str().to_owned();
+    plain.push(PART_SUFFIX);
+    if part.as_os_str() != plain {
+        for byte in remote.as_bytes() {
+            let _ = write!(signature, "{byte:02x}");
+        }
+    }
     let resumable = size.is_some()
         && modified.is_some()
         && tokio::fs::read_to_string(&record).await.ok().as_deref() == Some(signature.as_str());
@@ -1094,7 +1212,7 @@ async fn download_locked(
     let mut data = control
         .retr_as_stream(&path)
         .await
-        .map_err(|e| ftp_error(&e))?;
+        .map_err(|e| sent_error(remote, &e))?;
     let copied = copy(&mut data, &mut file, kept, cancel, &mut progress).await;
     let finished = data.finish().await;
     let total = copied?;
@@ -1208,15 +1326,63 @@ async fn copy(
     }
 }
 
+/// Whether `error` is the server saying it has nothing under a name it was sent altered:
+/// its listing's bytes did not read as UTF-8, and U+FFFD went back in their place.
+fn unreadable(path: &RemotePath, error: &FtpError) -> bool {
+    matches!(error, FtpError::UnexpectedResponse(response) if response.status.code() == 550)
+        && text(path).contains(char::REPLACEMENT_CHARACTER)
+}
+
+/// Goes into `folder` and back, to hear whether the server takes its name; only a 550 to
+/// going in says it does not. Where the current folder is not told, nothing is tried.
+async fn enter_and_leave(
+    control: &mut AsyncRustlsFtpStream,
+    folder: &RemotePath,
+) -> Result<(), RemoteError> {
+    let Ok(back) = control.pwd().await else {
+        return Ok(());
+    };
+    match control.cwd(text(folder)).await {
+        Ok(()) => match control.cwd(&back).await.map_err(|error| ftp_error(&error)) {
+            // By absolute paths, where the session stands changes nothing that follows.
+            Err(error) if !folder.is_absolute() || error == RemoteError::SessionClosed => {
+                Err(error)
+            }
+            _ => Ok(()),
+        },
+        Err(error) if unreadable(folder, &error) => {
+            Err(RemoteError::NameNotSendable { started: false })
+        }
+        Err(_) => Ok(()),
+    }
+}
+
+/// The failure of a command naming `path`.
+fn sent_error(path: &RemotePath, error: &FtpError) -> RemoteError {
+    if unreadable(path, error) {
+        RemoteError::NameNotSendable { started: false }
+    } else {
+        ftp_error(error)
+    }
+}
+
+/// [`sent_error`] for the replace's renames, which report the reply already read: the
+/// server's own words tell it from a file found gone.
+fn unreadable_commit(path: &RemotePath, error: RemoteError) -> RemoteError {
+    match error {
+        RemoteError::Refused {
+            refusal: Refusal::NoSuchFile,
+            ref message,
+        } if !message.is_empty() && text(path).contains(char::REPLACEMENT_CHARACTER) => {
+            RemoteError::NameNotSendable { started: false }
+        }
+        error => error,
+    }
+}
+
 /// `path` as FTP commands take it: its bytes, read as UTF-8 as servers now do.
 fn text(path: &RemotePath) -> String {
     String::from_utf8_lossy(path.as_bytes()).into_owned()
-}
-
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    PathBuf::from(name)
 }
 
 /// The entries a listing's `lines` describe: machine lines (`MLSD`) or human ones (`LIST`,
@@ -1752,8 +1918,8 @@ mod tests {
     use suppaftp::{FtpError, Status};
 
     use super::{
-        Owner, ftp_error, machine_line, machine_owner, read_lines, tolerated, unix_owner,
-        utc_unix_seconds, walks,
+        Owner, SetAside, fitted, ftp_error, machine_line, machine_owner, read_lines, set_aside,
+        tolerated, unix_owner, utc_unix_seconds, walks,
     };
     use crate::{ItemKind, LeftOut, Refusal, RemoteError, RemoteItem};
 
@@ -2371,5 +2537,43 @@ mod tests {
             ftp_error(&FtpError::ConnectionError(std::io::Error::other("gone"))),
             RemoteError::SessionClosed
         );
+    }
+
+    #[test]
+    fn a_backup_is_recognised_with_and_without_its_original() {
+        let backup: &[u8] = b".heimdall-backup-0123456789ab-notes.txt";
+        let found = |present| {
+            vec![SetAside {
+                backup: backup.to_vec(),
+                original_present: present,
+            }]
+        };
+        assert_eq!(set_aside(&[(backup, true)]), found(false));
+        assert_eq!(
+            set_aside(&[(backup, true), (b"notes.txt", true)]),
+            found(true)
+        );
+        for other in [
+            &b".heimdall-backup-notes"[..],
+            b".heimdall-backup-0123456789AB-notes.txt",
+            b".heimdall-backup-0123456789ab-",
+            b"notes.txt.bak",
+        ] {
+            assert_eq!(set_aside(&[(other, true)]), [], "{other:?}");
+        }
+        assert_eq!(
+            set_aside(&[(backup, false)]),
+            [],
+            "only a file is set aside"
+        );
+    }
+
+    #[test]
+    fn a_cut_backup_name_finds_its_original() {
+        let original = "a".repeat(250);
+        let backup = fitted(b".heimdall-backup-0123456789ab-", original.as_bytes(), b"");
+        assert!(backup.len() <= 255);
+        let found = set_aside(&[(&backup, true), (original.as_bytes(), true)]);
+        assert!(found[0].original_present);
     }
 }

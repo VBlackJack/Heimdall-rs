@@ -25,7 +25,7 @@ use std::time::Duration;
 use common::{
     COMMAND_ECHO, COMMAND_ERROR, COMMAND_FLOOD, COMMAND_HANG, COMMAND_REFUSED, DROP_COMMAND,
     FORWARDED_GREETING, PASSWORD, STEP_TIMEOUT, SUBSYSTEM_ACCEPTED, SUBSYSTEM_SILENT,
-    ScriptedPrompter, Spec, TestServer, Unasked, options_trusting, profile, start,
+    ScriptedPrompter, Sessions, Spec, TestServer, Unasked, options_trusting, profile, start,
 };
 use heimdall_ssh::{CommandEnd, ConnectError, Connection, OUTPUT_LIMIT, SessionEvent, establish};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -614,4 +614,26 @@ async fn a_command_that_never_ends_is_stopped_on_timeout_or_cancel() {
         "each was asked to stop"
     );
     assert!(!connection.is_closed(), "the connection stays");
+}
+
+#[tokio::test]
+async fn a_command_refused_its_channel_is_told_apart() {
+    let server = start(Spec {
+        sessions: Sessions::Refused(2),
+        ..Spec::default()
+    })
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let connection = connected(&server, dir.path()).await;
+    run(&connection, COMMAND_ECHO, b"")
+        .await
+        .expect("the first");
+    let refused = run(&connection, COMMAND_ECHO, b"").await;
+    assert!(
+        matches!(refused, Err(ConnectError::ChannelRefused(_))),
+        "{refused:?}"
+    );
+    run(&connection, COMMAND_ECHO, b"")
+        .await
+        .expect("the connection lives on");
 }

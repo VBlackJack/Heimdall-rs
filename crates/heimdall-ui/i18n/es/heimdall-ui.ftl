@@ -2218,6 +2218,10 @@ ui-status-files-cut = { $count ->
    *[other] { $count } elementos cortados
 }
 ui-status-files-pasted = Pegado completo
+ui-status-files-pasted-left-out = { $count ->
+    [one] Pegado completo, { $count } elemento omitido (un enlace, un archivo especial o un nombre inutilizable)
+   *[other] Pegado completo, { $count } elementos omitidos (enlaces, archivos especiales o nombres inutilizables)
+}
 ui-status-path-copied = Ruta copiada: { $path }
 ui-files-menu-copy = Copiar
 ui-files-menu-duplicate = Duplicar
@@ -4320,6 +4324,20 @@ ui-files-conflict-title = Conflictos de archivos
 ui-files-error-destination-not-a-file = Envío rechazado: el destino ya existe y no es un archivo normal.
 ui-files-error-is-link = No se pueden cambiar los permisos de un enlace simbólico: el servidor cambiaría los de su destino.
 ui-files-error-replace-not-safe = Envío rechazado: el destino ya existe y el servidor no puede reemplazarlo de forma segura, así que se ha dejado como estaba.
+ui-files-error-left-aside = El reemplazo se interrumpió. Si falta el archivo, su versión anterior está en el servidor como archivo oculto "{ $name }": muestre los archivos ocultos y cámbiele el nombre.
+ui-files-set-aside-missing = Heimdall encontró "{ $name }" en el servidor: una copia guardada al reemplazar un archivo, cuyo reemplazo nunca llegó. El archivo del que se hizo no está en esta carpeta, así que esta copia contiene su único contenido. Heimdall la dejó donde estaba.
+ui-files-set-aside-present = Heimdall encontró "{ $name }" en el servidor: una copia guardada al reemplazar un archivo, que debería haberse eliminado después. El archivo del que se hizo está en esta carpeta, así que no falta nada; esta copia contiene la versión anterior. Heimdall la dejó donde estaba.
+ui-files-set-aside-unread = Heimdall encontró "{ $name }" en el servidor: una copia guardada al reemplazar un archivo. Algunas líneas de esta carpeta no se pudieron leer: compruebe si el original está.
+ui-files-error-name-unreadable = Este servidor envió un nombre que Heimdall no puede leer. No se hizo nada con él.
+ui-files-error-name-unreadable-started = Este servidor envió un nombre que Heimdall no puede leer. Es posible que algunos elementos ya se hayan eliminado.
+ui-files-error-session-refused = El servidor rechazó otra sesión en esta conexión. Copiar en el servidor y sudo necesitan una.
+ui-files-loss = Reemplazar este archivo hace perder: { $what }.
+ui-files-loss-save = Guardar sobre "{ $name }" hace perder: { $what }.
+ui-files-loss-owner = su propietario
+ui-files-loss-acl = su lista de acceso (ACL)
+ui-files-loss-capabilities = sus capacidades
+ui-files-loss-attributes = sus atributos extendidos
+ui-files-loss-label = su etiqueta de seguridad
 ui-files-home-tooltip = Ir al directorio de inicio
 ui-profile-experience = Experiencia visual
 ui-profile-experience-composition = Activar la composición de escritorio

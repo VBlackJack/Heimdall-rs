@@ -40,6 +40,7 @@ use tokio_util::sync::CancellationToken;
 use crate::client::{Handle, SftpClient, SftpError};
 use crate::path::RemotePath;
 use crate::protocol::{Attributes, PLAIN_PERMISSIONS, StatusCode, open_flags};
+use crate::temp_name::{fitted, fitted_local};
 
 /// Suffix of a file being downloaded.
 pub const PART_SUFFIX: &str = ".heimdall-part";
@@ -308,12 +309,6 @@ fn local(path: &Path) -> impl FnOnce(io::Error) -> TransferError + '_ {
     }
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    PathBuf::from(name)
-}
-
 /// What a resume record holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ResumeRecord {
@@ -324,6 +319,12 @@ struct ResumeRecord {
 }
 
 impl ResumeRecord {
+    /// Whether it was recorded for the file `now` describes. The path counts: two long names
+    /// may share a shortened part file.
+    fn is_of(&self, now: &Self) -> bool {
+        self.remote == now.remote && self.size == now.size && self.mtime == now.mtime
+    }
+
     fn to_text(&self) -> String {
         let mut hex = String::with_capacity(self.remote.len() * 2);
         for byte in &self.remote {
@@ -424,9 +425,7 @@ async fn resume_point(download: &mut Download<'_>, earlier: Option<ResumeRecord>
     let Some(earlier) = earlier else {
         return 0;
     };
-    let same_file = earlier.remote == download.record.remote
-        && earlier.size == download.record.size
-        && earlier.mtime == download.record.mtime;
+    let same_file = earlier.is_of(&download.record);
     let part_length = download.part.metadata().await.map_or(0, |meta| meta.len());
     if !same_file || earlier.mark == 0 || part_length < earlier.mark {
         return 0;
@@ -469,8 +468,8 @@ pub async fn download(
     if !attributes.is_regular_file() {
         return Err(TransferError::NotARegularFile);
     }
-    let part_path = with_suffix(target, PART_SUFFIX);
-    let resume_path = with_suffix(target, RESUME_SUFFIX);
+    let part_path = fitted_local(target, PART_SUFFIX);
+    let resume_path = fitted_local(target, RESUME_SUFFIX);
     let earlier = match tokio::fs::read_to_string(&resume_path).await {
         Ok(text) => ResumeRecord::parse(&text),
         Err(_) => None,
@@ -742,9 +741,12 @@ fn upload_temp(target: &RemotePath) -> RemotePath {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let mut name = b".".to_vec();
-    name.extend_from_slice(target.file_name().unwrap_or(b"upload"));
-    name.extend_from_slice(format!(".heimdall-upload-{}-{stamp}", std::process::id()).as_bytes());
+    let suffix = format!(".heimdall-upload-{}-{stamp}", std::process::id());
+    let name = fitted(
+        b".",
+        target.file_name().unwrap_or(b"upload"),
+        suffix.as_bytes(),
+    );
     target.parent().join(&name)
 }
 
@@ -1075,6 +1077,18 @@ mod tests {
     use std::io;
 
     use super::{ResumeRecord, commit_local};
+
+    #[test]
+    fn a_record_of_another_path_is_never_resumed_whatever_its_size_and_date() {
+        let record = |remote: &[u8]| ResumeRecord {
+            remote: remote.to_vec(),
+            size: 10,
+            mtime: 42,
+            mark: 7,
+        };
+        assert!(record(b"/a/long").is_of(&record(b"/a/long")));
+        assert!(!record(b"/a/long").is_of(&record(b"/b/long")));
+    }
 
     #[test]
     fn a_resume_record_round_trips_and_garbage_is_refused() {

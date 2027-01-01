@@ -31,6 +31,7 @@
 pub mod conflict;
 mod ftp;
 mod log_id;
+pub mod loss_probe;
 mod plan;
 pub mod privileged;
 pub mod privileged_mode;
@@ -46,7 +47,7 @@ use heimdall_sftp::tree::{self, TreeError};
 use heimdall_sftp::{DirEntry, SftpClient, SftpError};
 use tokio_util::sync::CancellationToken;
 
-pub use ftp::{FtpClient, FtpConnectError, FtpSecurity, FtpTarget};
+pub use ftp::{FtpClient, FtpConnectError, FtpSecurity, FtpTarget, SetAside, set_aside};
 pub use heimdall_sftp::RemotePath;
 pub use heimdall_sftp::local_name::{LocalName, LocalNameError, Rules};
 pub use heimdall_sftp::path::display_bytes;
@@ -169,6 +170,21 @@ pub enum RemoteError {
     /// The file an upload would replace was left as it is: it cannot be replaced in one
     /// step, or keeping its group was refused.
     ReplaceNotSafe,
+    /// The server listed a name that does not read as UTF-8, and does not take back what
+    /// was read of it.
+    NameNotSendable {
+        /// Some entries of the folder being deleted may already be gone.
+        started: bool,
+    },
+    /// An FTP replace stopped between setting the old file aside and putting the new one in
+    /// place: the old one may be found only under this hidden name.
+    LeftAside {
+        /// The backup's name, beside the file.
+        backup: Vec<u8>,
+        /// The server is known to have moved the file; false when its answer to the move
+        /// never came.
+        moved: bool,
+    },
     /// A folder holds more entries than a transfer or a delete walks.
     TooLarge,
     /// Stopped by the caller; a download can be resumed by starting it again.

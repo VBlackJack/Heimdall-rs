@@ -375,6 +375,11 @@ pub trait Listed {
     fn kind(&self) -> EntryKind;
     /// Text shown.
     fn label(&self) -> &str;
+    /// Whether `other`, of a later listing of the same folder, is this entry, its size and
+    /// time aside.
+    fn same_entry(&self, other: &Self) -> bool {
+        self.kind() == other.kind() && self.label() == other.label()
+    }
     /// Size.
     fn size(&self) -> Option<u64>;
     /// Modification time.
@@ -423,6 +428,9 @@ fn owner_order<E: Listed>(a: &E, b: &E) -> std::cmp::Ordering {
 }
 
 impl Listed for RemoteEntry {
+    fn same_entry(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.name == other.name
+    }
     fn kind(&self) -> EntryKind {
         self.kind
     }
@@ -447,6 +455,9 @@ impl Listed for RemoteEntry {
 }
 
 impl Listed for LocalEntry {
+    fn same_entry(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.name == other.name
+    }
     fn kind(&self) -> EntryKind {
         self.kind
     }
@@ -546,6 +557,12 @@ pub fn symbolic_mode(mode: u32) -> String {
     .collect()
 }
 
+/// A server's name as a pane says it: without control or bidi characters.
+#[must_use]
+pub fn shown_name(name: &[u8]) -> String {
+    server_text(&heimdall_files::display_bytes(name))
+}
+
 /// A pane: where it is, what it lists, what is selected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pane<P, E> {
@@ -576,6 +593,9 @@ pub struct Pane<P, E> {
     /// never named, and lines of an FTP listing that do not read; said in the pane. Only a
     /// server's listing leaves anything out.
     pub left_out: LeftOut,
+    /// The files a replace set aside and left in the folder shown, over FTP alone: said
+    /// even with hidden names not shown.
+    pub set_aside: Vec<heimdall_files::SetAside>,
     /// A folder typed in its path bar, not gone to yet.
     pub typed: Option<String>,
     /// How its entries are sorted.
@@ -596,6 +616,11 @@ pub struct Pane<P, E> {
     listed: Option<P>,
     /// The type-ahead going on over its entries shown.
     search: TypeAhead,
+    /// What the operation running makes: a new folder, or a renamed entry.
+    pub(crate) made: Option<(P, Vec<E>)>,
+    /// What the next listing shown selects: what the operation that just ended made. Both
+    /// with the entries selected as the operation started.
+    pub(crate) select_listed: Option<(P, Vec<E>)>,
 }
 
 /// Folders a pane's history keeps; older ones are forgotten.
@@ -641,6 +666,11 @@ impl<P: Clone + PartialEq, E> Pane<P, E> {
         true
     }
 
+    /// Whether the entries shown are those of `path`.
+    pub(crate) fn shows_folder(&self, path: &P) -> bool {
+        self.listed.as_ref() == Some(path)
+    }
+
     /// `path` was listed: the history follows how it was asked for, and the first folder
     /// shown is Home.
     pub(crate) fn arrived(&mut self, path: &P) {
@@ -676,6 +706,7 @@ impl<P: Clone + PartialEq, E> Pane<P, E> {
     /// goes to a folder that could not be listed.
     pub(crate) fn not_arrived(&mut self) {
         self.navigation = None;
+        self.select_listed = None;
         self.path = self.entries_folder().clone();
     }
 
@@ -700,6 +731,7 @@ impl<P: Clone + PartialEq, E> Pane<P, E> {
         self.loading = false;
         // The listing on its way is no longer the one awaited.
         self.request = ListingRequest::NONE;
+        self.select_listed = None;
         match self.navigation.take() {
             Some(Navigation::Away(left) | Navigation::Back(left)) => self.path = left,
             None => {}
@@ -722,10 +754,13 @@ impl<P, E> Pane<P, E> {
             selected: None,
             marked: BTreeSet::new(),
             cursor: None,
+            made: None,
+            select_listed: None,
             loading: true,
             request: ListingRequest::NONE,
             error: None,
             left_out: LeftOut::default(),
+            set_aside: Vec::new(),
             typed: None,
             sort: Sort::default(),
             entering_link: None,
@@ -884,6 +919,65 @@ impl<P, E: Listed + PartialEq + Clone> Pane<P, E> {
         sort_entries(&mut self.listing, self.sort);
         self.select_only(None);
         self.refresh();
+    }
+
+    /// Shows `entries`, a listing that followed another: `wanted`, what an operation just
+    /// made, is selected alone when listed, and nothing when the filter hides it; else, the
+    /// folder being the `same_folder`, the entries selected stay so. The keyboard's moving
+    /// end is given up: the entries it pointed among are others.
+    pub(crate) fn show_again(
+        &mut self,
+        entries: Vec<E>,
+        same_folder: bool,
+        wanted: Option<&dyn Fn(&E) -> bool>,
+    ) {
+        let entry = |index: &usize| self.entries.get(*index).filter(|_| same_folder).cloned();
+        let chosen = self.selected.as_ref().and_then(entry);
+        let marked: Vec<E> = self.marked.iter().filter_map(entry).collect();
+        self.show(entries);
+        if let Some(wanted) = wanted
+            && self.listing.iter().any(wanted)
+        {
+            self.selected = self.entries.iter().position(wanted);
+            return;
+        }
+        let place = |held: &E| self.entries.iter().position(|e| held.same_entry(e));
+        self.selected = chosen.as_ref().and_then(place);
+        self.marked = marked.iter().filter_map(place).collect();
+        if self.selected.is_none() {
+            self.selected = self.marked.pop_first();
+        }
+    }
+
+    /// The entries selected, the one selected and those with it.
+    fn held(&self) -> Vec<E> {
+        self.selected
+            .iter()
+            .chain(&self.marked)
+            .filter_map(|&index| self.entries.get(index).cloned())
+            .collect()
+    }
+
+    /// An operation starts, making `made`.
+    pub(crate) fn expect_made(&mut self, made: P) {
+        self.made = Some((made, self.held()));
+    }
+
+    /// The operation ended: what it made is selected once listed, only when it was made.
+    pub(crate) fn operation_ended(&mut self, done: bool) {
+        self.select_listed = self.made.take().filter(|_| done);
+    }
+
+    /// What the listing about to show selects, unless the selection changed since the
+    /// operation that made it started.
+    pub(crate) fn take_wanted(&mut self) -> Option<P> {
+        let (made, before) = self.select_listed.take()?;
+        let now = self.held();
+        let unchanged = now.len() == before.len()
+            && before
+                .iter()
+                .all(|entry| now.iter().any(|other| entry.same_entry(other)));
+        unchanged.then_some(made)
     }
 
     /// Sorts the entries by `sort`; the entries selected stay selected.
@@ -1090,6 +1184,20 @@ pub enum FilesError {
     },
     /// The session with the server is over.
     SessionClosed,
+    /// The server sent a name that cannot be read, so cannot be sent back.
+    NameNotSendable {
+        /// Some entries of the folder being deleted may already be gone.
+        started: bool,
+    },
+    /// The server refused another session on the connection: the command did not run.
+    SessionRefused,
+    /// An FTP replace was interrupted: the old file may be only under this hidden name.
+    LeftAside {
+        /// The backup's name, made safe.
+        name: String,
+        /// The server is known to have moved the file there.
+        moved: bool,
+    },
     /// The transfer stopped short, for no reason it could tell.
     Interrupted,
     /// The file looks like a program, an image or an archive: not opened as text.
@@ -1251,6 +1359,7 @@ impl FilesError {
                 | Self::SudoNotPermitted
                 | Self::SudoMissing
                 | Self::SudoLockedOut
+                | Self::SessionRefused
         )
     }
 }
@@ -1271,6 +1380,11 @@ impl From<&RemoteError> for FilesError {
             RemoteError::LocalExists => Self::Exists,
             RemoteError::DestinationNotAFile => Self::DestinationNotAFile,
             RemoteError::ReplaceNotSafe => Self::ReplaceNotSafe,
+            RemoteError::NameNotSendable { started } => Self::NameNotSendable { started: *started },
+            RemoteError::LeftAside { backup, moved } => Self::LeftAside {
+                name: server_text(&heimdall_files::display_bytes(backup)),
+                moved: *moved,
+            },
             RemoteError::Changed => Self::ChangedOnServer,
             RemoteError::FileTooLarge => Self::FileTooLarge,
             RemoteError::TooLarge => Self::TooLarge,
@@ -1340,6 +1454,9 @@ pub struct FilesPane {
     /// The server's file open in the integrated editor, shown in place of the lists: one
     /// at a time, as the C#.
     pub editor: Option<crate::integrated_edit::IntegratedEdit>,
+    /// What saving over each file opened in an editor loses, when something is known to be:
+    /// asked as it was opened.
+    pub losses: std::collections::HashMap<RemotePath, heimdall_files::loss_probe::Losses>,
     /// The delete or the change of permissions running over several entries, one at a
     /// time: one per tab.
     pub batch: Option<Batch>,
@@ -1578,6 +1695,7 @@ impl FilesPane {
             root_log: crate::root_log::RootLog::default(),
             root_checks: Vec::new(),
             root_saves: Vec::new(),
+            losses: std::collections::HashMap::new(),
             editor: None,
             batch: None,
             follow: None,
@@ -1938,6 +2056,9 @@ pub struct PlanRequest {
     pub roots: Vec<PlannedRoot>,
     /// The transfers listing the entries, in the same order.
     pub rows: Vec<TransferId>,
+    /// The SSH connection under an SFTP session, to ask what an upload over a file there
+    /// would lose; none over FTP.
+    pub shell: Option<heimdall_ssh::Connection>,
     /// Stops the plan.
     pub cancel: CancellationToken,
 }
@@ -1997,7 +2118,38 @@ async fn plan_transfer_reporting(
         }
         Direction::Upload => request.client.plan_upload(&roots, &request.cancel).await,
     };
-    plan.map_err(|error| FilesError::from(&error))
+    let mut plan = plan.map_err(|error| FilesError::from(&error))?;
+    if request.direction == Direction::Upload
+        && let Some(shell) = &request.shell
+    {
+        ask_losses(shell, &mut plan, &request.cancel).await;
+    }
+    Ok(plan)
+}
+
+/// What replacing each file in the way of an upload would lose, asked once for them all.
+async fn ask_losses(shell: &heimdall_ssh::Connection, plan: &mut Plan, cancel: &CancellationToken) {
+    let (indices, files): (Vec<usize>, Vec<crate::loss::Replaced>) = plan
+        .conflicts()
+        .filter(|(_, step, checked)| {
+            step.kind == heimdall_files::conflict::Kind::File
+                && checked.in_the_way == Some(heimdall_files::conflict::Kind::File)
+        })
+        .map(|(index, step, _)| {
+            let there = plan.existing(index);
+            let file = crate::loss::Replaced {
+                path: step.remote.clone(),
+                size: there.and_then(|stamp| stamp.size),
+                modified: there
+                    .and_then(|stamp| stamp.modified)
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|since| since.as_secs()),
+            };
+            (index, file)
+        })
+        .unzip();
+    let found = crate::loss::probe_losses(shell, &files, cancel).await;
+    plan.set_losses(indices.into_iter().zip(found).collect());
 }
 
 /// What planning a transfer reports.
@@ -2447,6 +2599,7 @@ pub(crate) async fn copy_one(
             heimdall_ssh::ConnectError::CommandRefused | heimdall_ssh::ConnectError::Timeout => {
                 FilesError::CopyRefused
             }
+            heimdall_ssh::ConnectError::ChannelRefused(_) => FilesError::SessionRefused,
             _ => FilesError::SessionClosed,
         })?;
     if ended.status != Some(0) || ended.stdout != script.done {
@@ -2485,16 +2638,50 @@ pub async fn copy_across(
     staging: PathBuf,
     cancel: CancellationToken,
 ) -> Vec<(RemotePath, Result<RemotePath, FilesError>)> {
+    copy_across_counted(from, to, sources, folder, staging, cancel)
+        .await
+        .results
+}
+
+/// What a copy from another server did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Across {
+    /// Each source, and the copy made or why not.
+    pub results: Vec<(RemotePath, Result<RemotePath, FilesError>)>,
+    /// Entries inside the folders copied that were not: links, special files, and names or
+    /// listing lines that cannot be used.
+    pub left_out: usize,
+}
+
+/// As [`copy_across`], counting what a folder held that was not copied.
+pub async fn copy_across_counted(
+    from: RemoteSession,
+    to: RemoteSession,
+    sources: Vec<CopySource>,
+    folder: RemotePath,
+    staging: PathBuf,
+    cancel: CancellationToken,
+) -> Across {
     let mut results = Vec::with_capacity(sources.len());
+    let mut left_out = 0;
     for source in sources {
-        let result = copy_across_one(&from, &to, &source, &folder, &staging, &cancel).await;
+        let result = copy_across_one(
+            &from,
+            &to,
+            &source,
+            &folder,
+            &staging,
+            &cancel,
+            &mut left_out,
+        )
+        .await;
         let failed = result.is_err();
         results.push((source.path, result));
         if failed {
             break;
         }
     }
-    results
+    Across { results, left_out }
 }
 
 async fn copy_across_one(
@@ -2504,6 +2691,7 @@ async fn copy_across_one(
     folder: &RemotePath,
     staging: &Path,
     cancel: &CancellationToken,
+    left_out: &mut usize,
 ) -> Result<RemotePath, FilesError> {
     let remote = |error: RemoteError| FilesError::from(&error);
     let name = source.path.file_name().ok_or(FilesError::NotAFile)?;
@@ -2538,7 +2726,9 @@ async fn copy_across_one(
     let mut pending = vec![(source.path.clone(), destination.clone())];
     let mut walked = 0;
     while let Some((from_folder, to_folder)) = pending.pop() {
-        for item in from.list(&from_folder).await.map_err(remote)? {
+        let listing = from.list_counted(&from_folder).await.map_err(remote)?;
+        *left_out += listing.left_out.unsafe_names + listing.left_out.unread_lines;
+        for item in listing.items {
             walked += 1;
             if walked > heimdall_sftp::tree::MAX_ENTRIES {
                 return Err(FilesError::TooLarge);
@@ -2553,7 +2743,7 @@ async fn copy_across_one(
                     copy_file_across(from, to, &inside, &target, staging, cancel).await?;
                 }
                 // Links and special files are not copied, as a folder transfer leaves them.
-                ItemKind::Link | ItemKind::Other(_) => {}
+                ItemKind::Link | ItemKind::Other(_) => *left_out += 1,
             }
         }
     }

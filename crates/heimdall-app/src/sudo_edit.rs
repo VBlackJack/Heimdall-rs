@@ -237,6 +237,7 @@ fn classify(status: Option<u32>, said: &str) -> FilesError {
 pub(crate) fn connection_error(error: &ConnectError) -> FilesError {
     match error {
         ConnectError::CommandRefused | ConnectError::Timeout => FilesError::SudoFailed,
+        ConnectError::ChannelRefused(_) => FilesError::SessionRefused,
         _ => FilesError::SessionClosed,
     }
 }
@@ -333,7 +334,10 @@ pub(crate) async fn send_with_sudo(
             sent: hash(data),
             fingerprint: session.fingerprint,
         },
-        Err(FilesError::SessionClosed) => EditCheck::Failed(FilesError::SessionClosed),
+        // Nothing ran: tried again at the next look.
+        Err(error @ (FilesError::SessionClosed | FilesError::SessionRefused)) => {
+            EditCheck::Failed(error)
+        }
         Err(error) => EditCheck::Refused { modified, error },
     }
 }
