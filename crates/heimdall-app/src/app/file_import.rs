@@ -49,7 +49,7 @@ use heimdall_core::import::trust::{
 use heimdall_core::import::{mobaxterm, mremoteng, rdcman};
 use heimdall_core::metadata::{ProfileMetadata, ProfileOrigin};
 use heimdall_core::profile::{
-    ProfileId, RdpDefaults, RdpProfile, SshGateway, SshMode, SshProfile, TelnetProfile, VncProfile,
+    ProfileId, RdpDefaults, RdpProfile, SshMode, SshProfile, TelnetProfile, VncProfile,
 };
 use heimdall_core::store::{MergeReport, ProfileStore};
 
