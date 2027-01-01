@@ -305,7 +305,7 @@ getfattr() {
         .collect();
         let script = String::from_utf8(probe_script(&files, TOKEN)).expect("text");
         let script = script.replacen("\nme=$(", &format!("{TOOLS}me=$("), 1);
-        let mut shell = Command::new("sh")
+        let mut shell = Command::new("/bin/sh")
             .arg("-s")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
