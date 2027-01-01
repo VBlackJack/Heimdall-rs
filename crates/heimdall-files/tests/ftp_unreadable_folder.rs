@@ -29,6 +29,9 @@ const STEP: Duration = Duration::from_secs(20);
 
 type Commands = Arc<Mutex<Vec<String>>>;
 
+/// Takes the folder, then refuses to go back.
+const NO_WAY_BACK: &str = "250 there, for good";
+
 async fn say(control: &mut OwnedWriteHalf, reply: &str) -> std::io::Result<()> {
     control.write_all(format!("{reply}\r\n").as_bytes()).await
 }
@@ -71,6 +74,9 @@ async fn serve(
         match verb {
             "PWD" => say(&mut control, "257 \"/\"").await?,
             "CWD" if unknown => say(&mut control, cwd_reply).await?,
+            "CWD" if argument == "/" && cwd_reply == NO_WAY_BACK => {
+                say(&mut control, "550 not from here").await?;
+            }
             "CWD" => say(&mut control, "250 there").await?,
             "LIST" if argument == "/tree/shut" => {
                 say(&mut control, "550 not yours").await?;
@@ -179,5 +185,12 @@ async fn a_folder_whose_name_the_server_takes_is_left_and_deleted() {
         .expect("tried");
     assert_eq!(sent[at - 1], "PWD");
     assert_eq!(sent[at + 1], "CWD /", "back where it was");
+    assert!(deletes(&commands));
+}
+
+#[tokio::test]
+async fn a_way_back_refused_does_not_stop_a_delete_by_absolute_path() {
+    let (client, commands) = connect(NO_WAY_BACK).await;
+    assert_eq!(client.remove(&RemotePath::from("/named")).await, Ok(()));
     assert!(deletes(&commands));
 }

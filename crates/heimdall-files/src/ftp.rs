@@ -1343,7 +1343,13 @@ async fn enter_and_leave(
         return Ok(());
     };
     match control.cwd(text(folder)).await {
-        Ok(()) => control.cwd(&back).await.map_err(|error| ftp_error(&error)),
+        Ok(()) => match control.cwd(&back).await.map_err(|error| ftp_error(&error)) {
+            // By absolute paths, where the session stands changes nothing that follows.
+            Err(error) if !folder.is_absolute() || error == RemoteError::SessionClosed => {
+                Err(error)
+            }
+            _ => Ok(()),
+        },
         Err(error) if unreadable(folder, &error) => {
             Err(RemoteError::NameNotSendable { started: false })
         }
