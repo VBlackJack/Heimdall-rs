@@ -13,7 +13,7 @@ FreeType : D-Bus est parlé par `zbus`, TLS par `rustls` sur `ring`, les polices
 lues par `fontdb` et `ttf-parser`.
 
 Inventaire établi depuis le `Cargo.lock` du commit `49ee6f4` (`master`, 2026-10-13), cible
-`x86_64-unknown-linux-gnu`, profil de publication, fonctionnalités par défaut. Une mise à jour de dépendance peut le
+`x86_64-unknown-linux-gnu`, profil de publication, fonctionnalités par défaut. Les versions des crates dans les tableaux sont celles de la v2027.010101. Une mise à jour de dépendance peut le
 changer : voir [Garder cette page exacte](#garder-cette-page-exacte).
 
 ## Paquets publiés
@@ -150,12 +150,12 @@ Deux variables d'environnement choisissent le chemin sur un poste :
 
 | Fonction | Crate | Bibliothèque | Comment | Si elle manque |
 |---|---|---|---|---|
-| Dialogues d'ouverture, d'enregistrement et de dossier | Client `FileChooser` propre à Heimdall (`heimdall-ui`, `file_dialog::portal`) sur `zbus` 5.19.0 | aucune | D-Bus en Rust vers `xdg-desktop-portal` | Sans bus de session ni portail, le dialogue ne s'ouvre pas et la barre d'état dit pourquoi ; aucun programme n'est lancé à sa place |
-| Mots de passe enregistrés (Secret Service) | `zbus-secret-service-keyring-store` 1.0.1, `secret-service` 5.2.0 (fonctionnalité `crypto-rust`), `zbus` 5.19.0 | aucune | D-Bus et cryptographie en Rust | - |
+| Dialogues d'ouverture, d'enregistrement et de dossier | Client `FileChooser` propre à Heimdall (`heimdall-ui`, `file_dialog::portal`) sur `zbus` 5.19.3 | aucune | D-Bus en Rust vers `xdg-desktop-portal` | Sans bus de session ni portail, le dialogue ne s'ouvre pas et la barre d'état dit pourquoi ; aucun programme n'est lancé à sa place |
+| Mots de passe enregistrés (Secret Service) | `zbus-secret-service-keyring-store` 1.0.1, `secret-service` 5.2.0 (fonctionnalité `crypto-rust`), `zbus` 5.19.3 | aucune | D-Bus et cryptographie en Rust | - |
 | Thème clair ou sombre | `mundy` 0.2.3, via `linux-theme-detection` d'iced | aucune | D-Bus en Rust (`zbus`) | - |
 | Polices du système | `fontdb` 0.23.0 avec `fontconfig-parser` | aucune | Lit les fichiers de fontconfig, pas la bibliothèque | - |
 | Langue | `sys-locale` 0.3.2 | aucune | Lit l'environnement | - |
-| Magasin de certificats | `rustls-native-certs` 0.8.4, `openssl-probe` 0.2.1 | aucune | Lit les fichiers de certificats, sans OpenSSL | - |
+| Magasin de certificats | `rustls-native-certs` 0.8.5, `openssl-probe` 0.2.1 | aucune | Lit les fichiers de certificats, sans OpenSSL | - |
 
 Aucune crate ici n'atteint `libdbus`. Les dialogues de fichier appellent l'interface
 `FileChooser` de `xdg-desktop-portal` sur le bus de session via `zbus`, en Rust, comme la

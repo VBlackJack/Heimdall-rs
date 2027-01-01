@@ -60,7 +60,7 @@ the real application.
 
 | Folder | What it replaces | What is in it |
 |---|---|---|
-| `config` | `%APPDATA%\Heimdall-rs\config` | profiles, settings, vault, `known_hosts`, host key pins and details, session snapshot, window state, split layouts, macros, the single-instance lock |
+| `config` | `%APPDATA%\Heimdall-rs\config` | profiles, settings, vault, `known_hosts`, the SSH policy (`ssh-policy.toml`), host key pins and details, session snapshot, window state, split layouts, macros, the single-instance lock |
 | `data` | `%LOCALAPPDATA%\Heimdall-rs\data` | logs and crash reports, files being edited, the Network Cartography's scan history (`network-scans`) and knowledge base (`network-kb.json`), the notes (`config\notes`: the Notes tool's and those started from the session tree) |
 | `legacy` | `%LOCALAPPDATA%\Heimdall` | the C# Heimdall's data, source of the migration |
 | `home` | the user's profile folder | `.ssh\known_hosts` (import and export), `.Xauthority`, the Files tab's start, the file dialogs' `.ssh` start, the `~` of an OpenSSH config import, `.putty\sessions` |
@@ -125,7 +125,8 @@ Heimdall's `--data-dir` does. It is not the sandbox above:
   entries under `Heimdall-rs`. (The C# keeps them in `servers.json` under its data root.)
 - Windows Hello enrolment is off: the key credential is the user's own, outside any folder.
 - The home, Documents and temporary folders stay the user's own, as in the C#: the instance
-  reads the real `~/.ssh/known_hosts` for an import, the PuTTY sessions, and the C# Heimdall's
+  reads the real `~/.ssh/known_hosts` for an import and, at every start, for its `@revoked`
+  lines, the PuTTY sessions, and the C# Heimdall's
   data for a migration. A Windows Credential Manager entry a profile names is only read, as in
   the C#.
 - The folder is checked as the test data folder is: a full path, made if it is not there, and

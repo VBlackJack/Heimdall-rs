@@ -12,7 +12,7 @@ The binary is pure Rust except for the libraries below. It brings no GTK, no lib
 `rustls` on `ring`, fonts are parsed by `fontdb` and `ttf-parser`.
 
 Inventory taken from `Cargo.lock` at commit `49ee6f4` (`master`, 2026-10-13), target
-`x86_64-unknown-linux-gnu`, release profile, default features. A dependency bump can change it: see
+`x86_64-unknown-linux-gnu`, release profile, default features. The crate versions in the tables are those of v2027.010101. A dependency bump can change it: see
 [Keeping this page true](#keeping-this-page-true).
 
 ## Published packages
@@ -145,12 +145,12 @@ Two environment variables choose the path on a host:
 
 | Function | Crate | Library | How | What happens if absent |
 |---|---|---|---|---|
-| Open, save and folder dialogs | Heimdall's own `FileChooser` client (`heimdall-ui`, `file_dialog::portal`) over `zbus` 5.19.0 | none | Pure Rust D-Bus to `xdg-desktop-portal` | Without a session bus or a portal, the dialog does not open and the status bar says why; no program is started in its place |
-| Saved passwords (Secret Service) | `zbus-secret-service-keyring-store` 1.0.1, `secret-service` 5.2.0 (feature `crypto-rust`), `zbus` 5.19.0 | none | Pure Rust D-Bus and cryptography | - |
+| Open, save and folder dialogs | Heimdall's own `FileChooser` client (`heimdall-ui`, `file_dialog::portal`) over `zbus` 5.19.3 | none | Pure Rust D-Bus to `xdg-desktop-portal` | Without a session bus or a portal, the dialog does not open and the status bar says why; no program is started in its place |
+| Saved passwords (Secret Service) | `zbus-secret-service-keyring-store` 1.0.1, `secret-service` 5.2.0 (feature `crypto-rust`), `zbus` 5.19.3 | none | Pure Rust D-Bus and cryptography | - |
 | Light or dark theme | `mundy` 0.2.3, through iced's `linux-theme-detection` | none | Pure Rust D-Bus (`zbus`) | - |
 | System fonts | `fontdb` 0.23.0 with `fontconfig-parser` | none | Reads the fontconfig files, not the library | - |
 | Language | `sys-locale` 0.3.2 | none | Reads the environment | - |
-| Certificate store | `rustls-native-certs` 0.8.4, `openssl-probe` 0.2.1 | none | Reads the certificate files, no OpenSSL | - |
+| Certificate store | `rustls-native-certs` 0.8.5, `openssl-probe` 0.2.1 | none | Reads the certificate files, no OpenSSL | - |
 
 No crate here reaches `libdbus`. The file dialogs call the `FileChooser` interface of
 `xdg-desktop-portal` over the session bus through `zbus`, in Rust, as the theme detection

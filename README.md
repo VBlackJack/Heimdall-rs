@@ -14,8 +14,10 @@ remote connection manager, in Rust, for Windows and Linux.
 State of v2027.010101. What follows is in place; the automated tests run on Linux and
 Windows. No official release is published yet: it waits for signed files (#454).
 
-- **Protocols:** SSH (terminal, tunnels, jump hosts, agents including Pageant and the
-  Windows OpenSSH agent, OpenSSH user certificates, X11 forwarding); SFTP and FTP/FTPS file panes with transfers, edits
+- **Protocols:** SSH (terminal; local, SOCKS5 and remote tunnels with saved presets; jump
+  hosts; agents including Pageant and the Windows OpenSSH agent; OpenSSH user and host
+  certificates; a cryptographic policy: Standard, Strict Modern or Legacy Compatible; X11
+  forwarding); SFTP and FTP/FTPS file panes with transfers, edits
   and a sudo mode; RDP (a built-in client with clipboard, drives and, on Windows,
   audio (the Linux package plays no sound); on Windows a profile with an RD Gateway opens in
   `mstsc.exe` by itself, while for the other options the built-in client lacks, such as smart
@@ -26,10 +28,13 @@ Windows. No official release is published yet: it waits for signed files (#454).
   one is set).
 - **Credentials:** the credential vault (`sealvault`), the system credential store (Windows
   Credential Manager, Secret Service), Windows Hello, external credential provider commands
-  (KeePassXC, Bitwarden, 1Password and pass presets), PIN and lockout, folder ACLs.
+  (KeePassXC, Bitwarden, 1Password and pass presets; an imported session asks them only once
+  you allow it), PIN and lockout, folder ACLs.
 - **Built-in tools:** 59; ten of them are off until the Audit and reconnaissance pack is turned
   on in Settings, under Tool packs. All of the C# Heimdall's 59 are ported but its Privilege
-  Launcher, and the `authorized_keys` manager, a menu entry in the C#, is a tool here.
+  Launcher, and the `authorized_keys` manager, a menu entry in the C#, is a tool here. It
+  also replaces a key on one server, with proof that the new one signs in, and searches for a
+  key on several; the SSH Server Audit can check several servers at once.
 - **Command Library:** the 527 shipped actions, runbooks, history, capture from a terminal,
   import and export, Git synchronization.
 - **Imports:** the C# Heimdall's data, MobaXterm, mRemoteNG, RDCMan, PuTTY sessions, OpenSSH
