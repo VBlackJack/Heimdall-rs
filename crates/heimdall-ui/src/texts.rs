@@ -535,6 +535,11 @@ pub fn error(error: &UiError) -> String {
             offered = server_text(&offered.join(", "))
         ),
         UiError::CryptoPolicyUnusable { reason } => policy_refusal(*reason),
+        UiError::CryptoPolicyHopUnusable { host, port, reason } => fl!(
+            "ui-error-ssh-policy-hop",
+            target = display_address(&server_text(host), *port),
+            reason = policy_refusal(*reason)
+        ),
         UiError::ShellRefused => fl!("ui-error-shell-refused"),
         UiError::JumpRefused { host, port } => fl!(
             "ui-error-jump-refused",
@@ -1462,6 +1467,26 @@ mod tests {
         );
         assert!(gateway.contains("2 SSH agent keys"), "{gateway}");
         assert!(said(0, true).starts_with("At a gateway on the way: "));
+    }
+
+    #[test]
+    fn a_strict_policy_refusal_says_what_to_do() {
+        let said = error(&UiError::CryptoPolicyRefused {
+            host: "old.lab".to_owned(),
+            port: 22,
+            kind: heimdall_ssh::PolicyAlgorithm::Cipher,
+            offered: vec!["aes128-cbc".to_owned()],
+        });
+        assert!(
+            said.contains("choose another crypto policy for it"),
+            "{said}"
+        );
+        let hop = error(&UiError::CryptoPolicyHopUnusable {
+            host: "gw.lab".to_owned(),
+            port: 2200,
+            reason: heimdall_core::ssh_policy::Refusal::Own,
+        });
+        assert!(hop.contains("gw.lab:2200"), "{hop}");
     }
 
     #[test]

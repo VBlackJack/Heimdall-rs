@@ -100,7 +100,11 @@ pub fn reconnect_retryable(error: &UiError) -> bool {
         | UiError::InvalidHost
         | UiError::InvalidUsername
         | UiError::Route(_)
-        | UiError::ProxyPort { .. } => false,
+        | UiError::ProxyPort { .. }
+        // The crypto policy refuses again until the user changes it, or the server.
+        | UiError::CryptoPolicyRefused { .. }
+        | UiError::CryptoPolicyUnusable { .. }
+        | UiError::CryptoPolicyHopUnusable { .. } => false,
         // A proxy that carried nothing for a transport reason may carry it next time; one
         // that wants or refused a sign-in, or whose settings are wrong, will not.
         UiError::OutboundProxy(reason) => matches!(
@@ -813,6 +817,32 @@ mod tests {
                 path: "/k/id_sk".to_owned(),
             },
             UiError::OutboundProxy(ProxyReason::AuthRefused),
+        ] {
+            assert!(!reconnect_retryable(&stopped), "{stopped:?}");
+        }
+    }
+
+    #[test]
+    fn a_tunnel_the_crypto_policy_refuses_is_not_tried_again() {
+        use heimdall_core::ssh_policy::Refusal;
+
+        for stopped in [
+            // The next attempt would offer the same algorithms to the same server.
+            UiError::CryptoPolicyRefused {
+                host: "old.lab".to_owned(),
+                port: 22,
+                kind: heimdall_ssh::PolicyAlgorithm::KeyExchange,
+                offered: Vec::new(),
+            },
+            // Only the user can mend the file or the value.
+            UiError::CryptoPolicyUnusable {
+                reason: Refusal::Own,
+            },
+            UiError::CryptoPolicyHopUnusable {
+                host: "gw.lab".to_owned(),
+                port: 22,
+                reason: Refusal::Own,
+            },
         ] {
             assert!(!reconnect_retryable(&stopped), "{stopped:?}");
         }

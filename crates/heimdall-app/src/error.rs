@@ -404,8 +404,17 @@ pub enum UiError {
         /// The server's names for it, already cleaned.
         offered: Vec<String>,
     },
-    /// The SSH policy file, or the value that applies, cannot be used.
+    /// The SSH policy file cannot be used.
     CryptoPolicyUnusable {
+        /// Why.
+        reason: PolicyRefusal,
+    },
+    /// The value that applies to one hop cannot be used.
+    CryptoPolicyHopUnusable {
+        /// Host.
+        host: String,
+        /// Port.
+        port: u16,
         /// Why.
         reason: PolicyRefusal,
     },
@@ -730,8 +739,13 @@ fn by_policy(error: ConnectError) -> UiError {
             kind,
             offered,
         },
-        ConnectError::CryptoPolicyUnusable { reason, .. } => {
-            UiError::CryptoPolicyUnusable { reason }
+        // A file concerns every hop alike; a value concerns the hop it was read for.
+        ConnectError::CryptoPolicyUnusable {
+            reason: reason @ PolicyRefusal::File(_),
+            ..
+        } => UiError::CryptoPolicyUnusable { reason },
+        ConnectError::CryptoPolicyUnusable { host, port, reason } => {
+            UiError::CryptoPolicyHopUnusable { host, port, reason }
         }
         other => UiError::Protocol {
             detail: error_text(&other),
@@ -749,6 +763,28 @@ mod tests {
     use std::net::{Ipv4Addr, TcpStream};
 
     use super::{NetworkFailure, UiError};
+
+    #[test]
+    fn a_policy_value_no_one_knows_names_the_hop_it_is_of() {
+        use heimdall_core::ssh_policy::{Refusal, Unusable};
+        use heimdall_ssh::ConnectError;
+
+        let refused = |reason| {
+            format!(
+                "{:?}",
+                super::by_policy(ConnectError::CryptoPolicyUnusable {
+                    host: "gw.lab".to_owned(),
+                    port: 2200,
+                    reason,
+                })
+            )
+        };
+        for reason in [Refusal::Own, Refusal::Global, Refusal::Variables] {
+            assert!(refused(reason).contains("gw.lab"), "{reason:?}");
+        }
+        // A file that cannot be used concerns every hop alike.
+        assert!(!refused(Refusal::File(Unusable::Damaged)).contains("gw.lab"));
+    }
 
     #[test]
     fn a_key_contradicted_while_asked_keeps_the_reason_no_certificate_was_trusted() {

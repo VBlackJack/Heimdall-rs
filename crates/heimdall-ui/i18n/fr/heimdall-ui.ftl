@@ -7538,7 +7538,8 @@ ui-tool-authkeys-confirm-no-options = Écrite sans options.
 ui-agent-manage-error-lost = La connexion à l'agent a été perdue avant sa réponse. Vérifiez la liste.
 ui-tool-authkeys-confirm-comment = Commentaire : { $comment }
 
-ui-error-ssh-policy-refused = { $target } : la politique cryptographique stricte n'accepte aucun algorithme de { $kind } du serveur. Il propose : { $offered }.
+ui-error-ssh-policy-refused = { $target } : la politique cryptographique stricte n'accepte aucun algorithme de { $kind } du serveur. Il propose : { $offered }. Mettez à jour ce serveur ou cette passerelle, ou choisissez une autre politique crypto.
+ui-error-ssh-policy-hop = { $target } : { $reason }
 ui-ssh-policy-kind-key-exchange = échange de clés
 ui-ssh-policy-kind-host-key = clé d'hôte
 ui-ssh-policy-kind-cipher = chiffrement
