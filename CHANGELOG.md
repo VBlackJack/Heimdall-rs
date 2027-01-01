@@ -63,6 +63,8 @@ meant for users is published separately.
 
 ### Fixed
 
+- SSH Config Generator: a host name typed as `""` is asked for like a missing one, instead
+  of writing a `HostName` line OpenSSH refuses.
 - Command Library: a value prefilled from the session in another case than the choice
   offered is put into the command as the list spells it.
 - An import where every session is skipped no longer refreshes folder colours and defaults,

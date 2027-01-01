@@ -211,7 +211,8 @@ impl SshConfigPane {
     /// taken as the default.
     fn generate(&self) -> String {
         let host_name = self.host_name.trim();
-        if host_name.is_empty() {
+        // A typed `""` names no host either: OpenSSH refuses the line it would write.
+        if host_name.is_empty() || ssh_config::reads_empty(host_name) {
             return fl!("ui-tool-sshconfig-error-host-required");
         }
         let alias = match self.alias.trim() {
@@ -415,5 +416,15 @@ mod tests {
             pane.update(SshConfigMessage::Copy),
             Some((CopySlot::SshConfigOutput, output))
         );
+    }
+
+    #[test]
+    fn a_host_name_typed_as_empty_quotes_is_no_host_name() {
+        for typed_value in ["\"\"", "''"] {
+            let mut pane = SshConfigPane::default();
+            typed(&mut pane, SshField::HostName, typed_value);
+            let _ = pane.update(SshConfigMessage::Generate);
+            assert_eq!(pane.output_text(), "HostName is required.", "{typed_value}");
+        }
     }
 }
