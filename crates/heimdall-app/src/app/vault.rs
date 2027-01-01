@@ -1507,6 +1507,7 @@ impl App {
         };
         self.vault.open = None;
         self.release_held_texts();
+        self.drop_replacement_question();
         self.forget_vault_key();
         self.cancel_external_launches(None);
         if self.settings.disconnect_on_lock {

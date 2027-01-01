@@ -38,6 +38,8 @@
 
 use std::fmt::Write as _;
 
+use heimdall_sftp::temp_name::fitted;
+
 /// Bytes of a copy script's token, written in hexadecimal in the script.
 pub const TOKEN_LEN: usize = 16;
 
@@ -95,8 +97,18 @@ pub fn copy_script(
     });
     let source = quote(source)?;
     let target = quote(destination)?;
-    let mut staging_path = destination.to_vec();
-    staging_path.extend_from_slice(format!(".heimdall-{hex}.part").as_bytes());
+    // The staging name is the destination's with an addition, cut when too long.
+    let name_at = destination
+        .iter()
+        .rposition(|byte| *byte == b'/')
+        .map_or(0, |slash| slash + 1);
+    let (folder, name) = destination.split_at(name_at);
+    let mut staging_path = folder.to_vec();
+    staging_path.extend(fitted(
+        b"",
+        name,
+        format!(".heimdall-{hex}.part").as_bytes(),
+    ));
     let staging = quote(&staging_path)?;
     // Printed as two arguments joined by printf: the line looked for is never in the
     // script as written.

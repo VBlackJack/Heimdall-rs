@@ -30,6 +30,8 @@
 //! other options, the removal of every line of a key whose line is not valid UTF-8, the fleet
 //! search and revoke, and the key rotation.
 
+pub mod replace;
+
 use std::pin::Pin;
 
 use data_encoding::{BASE64, HEXUPPER};

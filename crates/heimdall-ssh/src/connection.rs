@@ -321,11 +321,14 @@ impl Connection {
         timeout: Duration,
         cancel: CancellationToken,
     ) -> Result<CommandEnd, ConnectError> {
-        let mut channel = self
-            .handle()
-            .channel_open_session()
-            .await
-            .map_err(ConnectError::Protocol)?;
+        let mut channel =
+            self.handle()
+                .channel_open_session()
+                .await
+                .map_err(|error| match error {
+                    russh::Error::ChannelOpenFailure(_) => ConnectError::ChannelRefused(error),
+                    other => ConnectError::Protocol(other),
+                })?;
         let running = async {
             channel
                 .exec(true, command)

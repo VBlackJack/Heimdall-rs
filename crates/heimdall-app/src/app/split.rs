@@ -973,6 +973,7 @@ impl App {
         };
         // Cancelling the attempt drops its pending questions from the registry.
         let mut tab = self.tabs.remove(index);
+        self.replacement_tab_closed(tab_id);
         self.record_connection(
             &tab,
             heimdall_core::connection_history::Action::Disconnected,

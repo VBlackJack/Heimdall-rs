@@ -293,6 +293,8 @@ pub enum Notice {
     KeysNotSent,
     /// No image of the session shown could be copied.
     ScreenshotFailed,
+    /// A key is being removed from a server: the application exits once it ended.
+    KeyReplacementBeforeExit,
     /// Text was not put on the clipboard: another program held it.
     ClipboardBusy,
     /// A secret was not put on the clipboard: the clipboard stayed held, or the markers that
@@ -352,6 +354,8 @@ pub enum Notice {
     DragOutFailed(crate::files::DragOutFailure),
     /// The entries cut or copied were pasted.
     FilesPasted,
+    /// A paste from another server ended, this many entries of its folders left out.
+    FilesPastedLeftOut(usize),
     /// This many entries of a Files tab were copied, to be pasted.
     FilesCopied(usize),
     /// This many sessions were dropped into a folder, none for no folder.

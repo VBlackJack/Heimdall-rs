@@ -260,7 +260,7 @@ pub async fn open(
             EMPTY_ROUTE,
         )));
     };
-    let prompter = Arc::new(Given::of(hops, secrets));
+    let prompter = Arc::new(SavedAnswers::of(hops, secrets));
     let connection = establish_via(before, last, options, prompter, cancel).await?;
     // The places are counted per route, across the tools running at once.
     let key = hops
@@ -286,14 +286,21 @@ pub async fn open(
 /// alone.
 type PasswordKey = (String, u16, String);
 
+/// What answers the sign-in questions of `hops` from `secrets`, by their places: each once, a
+/// question nothing was given for unanswered.
+#[must_use]
+pub fn saved_answers(hops: &[SshProfile], secrets: &[HopSecrets]) -> Arc<SavedAnswers> {
+    Arc::new(SavedAnswers::of(hops, secrets))
+}
+
 /// Answers the sign-in questions of the gateways from what was given, each secret once, and
 /// nothing else: a tool asks no person anything.
-struct Given {
+pub struct SavedAnswers {
     passwords: Mutex<HashMap<PasswordKey, Secret>>,
     passphrases: Mutex<HashMap<PathBuf, Secret>>,
 }
 
-impl Given {
+impl SavedAnswers {
     /// What `secrets` give each of `hops`, by their places.
     fn of(hops: &[SshProfile], secrets: &[HopSecrets]) -> Self {
         let mut passwords = HashMap::new();
@@ -313,7 +320,7 @@ impl Given {
     }
 }
 
-impl Prompter for Given {
+impl Prompter for SavedAnswers {
     fn username(&self, _question: UsernameQuestion) -> impl Future<Output = Option<String>> + Send {
         std::future::ready(None)
     }
@@ -602,7 +609,7 @@ mod tests {
             proxy: heimdall_core::proxy::ProxySettings::default(),
         }
         .as_hop();
-        let given = Given::of(
+        let given = SavedAnswers::of(
             std::slice::from_ref(&hop),
             &[HopSecrets {
                 password: Some(Secret::new("pw".to_owned())),
