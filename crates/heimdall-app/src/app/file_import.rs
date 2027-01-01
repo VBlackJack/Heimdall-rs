@@ -716,8 +716,9 @@ pub(super) fn recording_names(report: &ImportReport) -> Vec<String> {
 
 /// For an import that writes no session: keeps the tunnel presets whose gateway is saved
 /// or in the file, and of the file's gateways only those they go through. What the file
-/// says of folders and sessions is dropped: it would change those saved already. How many
-/// presets are left out.
+/// says of sessions is dropped, and of folders too unless it brings tool entries, whose
+/// folders it then describes, with the gateways those go through: it would change what is
+/// saved already. How many presets are left out.
 pub(super) fn keep_presets_only(report: &mut ImportReport, saved: &[SshGateway]) -> usize {
     let folded = |id: &ProfileId| id.as_str().trim().to_lowercase();
     let known: HashSet<String> = saved
@@ -734,6 +735,15 @@ pub(super) fn keep_presets_only(report: &mut ImportReport, saved: &[SshGateway])
         .iter()
         .map(|preset| folded(&preset.gateway))
         .collect();
+    let tools_come = !report.tools.is_empty();
+    if tools_come {
+        needed.extend(
+            report
+                .folder_defaults
+                .iter()
+                .filter_map(|(_, defaults)| defaults.gateway.as_ref().map(folded)),
+        );
+    }
     // A gateway needed needs those it goes through.
     loop {
         let parents: Vec<String> = report
@@ -754,8 +764,10 @@ pub(super) fn keep_presets_only(report: &mut ImportReport, saved: &[SshGateway])
     if report.gateways.is_empty() {
         report.gateway_dropped.clear();
     }
-    report.folder_colors.clear();
-    report.folder_defaults.clear();
+    if !tools_come {
+        report.folder_colors.clear();
+        report.folder_defaults.clear();
+    }
     report.favorites.clear();
     report.metadata.clear();
     before - report.tunnel_presets.len()

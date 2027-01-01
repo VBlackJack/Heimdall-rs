@@ -321,3 +321,47 @@ fn an_import_that_writes_no_session_leaves_the_folders_as_they_are() {
     assert_eq!(store.folder_defaults().count(), 0);
     assert_eq!(store.folder_color("Lab"), None);
 }
+
+#[test]
+fn an_import_bringing_only_a_tool_entry_keeps_the_folder_colours_and_defaults() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let server =
+        r#"{"id":"w","displayName":"Web","remoteServer":"web.lab","connectionType":"SSH"}"#;
+    let tool = r#"{"id":"t","displayName":"Ping web","group":"Lab","connectionType":"TOOL:PING"}"#;
+    let import = |app: &mut App, servers: &str, settings: Option<String>| {
+        app.update(Message::Sessions(SessionsMessage::FileRead(Ok(
+            ImportFile {
+                name: "export.json".to_owned(),
+                text: format!(r#"{{"schemaVersion":1,"servers":[{servers}]}}"#),
+                settings,
+                rename: "{name} (Imported {n})".to_owned(),
+            },
+        ))));
+    };
+    import(&mut app, server, None);
+    app.update(Message::ConfirmDialog);
+    app.update(Message::DismissDialog);
+    let settings = r##"{"sshGateways":[{"id":"gw2","name":"Lab gate","host":"gate.lab","port":22}],
+        "groupDefaults":{"Lab":{"color":"#EF4444","sshGatewayId":"gw2"}}}"##;
+    import(
+        &mut app,
+        &format!("{server},{tool}"),
+        Some(settings.to_owned()),
+    );
+    app.update(Message::ProfileImport(ProfileImportMessage::ChooseAll(
+        true,
+    )));
+    app.update(Message::ProfileImport(ProfileImportMessage::ConflictAll(
+        Conflict::Skip,
+    )));
+    app.update(Message::ConfirmDialog);
+    let store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
+    assert!(store.folder_color("Lab").is_some(), "{:?}", app.dialog);
+    let (_, defaults) = store.folder_defaults().next().expect("defaults");
+    let gateway = defaults.gateway.as_ref().expect("gateway");
+    assert!(
+        store.gateways().iter().any(|known| known.id == *gateway),
+        "a default never names a gateway that did not come"
+    );
+}
