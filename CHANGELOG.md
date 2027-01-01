@@ -13,13 +13,16 @@ meant for users is published separately.
 
 ## [2027.010101] - 2027-01-01
 
+Unsigned pre-release, for testing only.
+
 ### Changed
 
 - A tunnel refused by the SSH cryptographic policy is not retried, and the message names the
   hop that refused.
 - The old "legacy algorithms" boxes of the editors give way to the crypto policy choice.
 - The C# import keeps the strict SSH policy of sessions, and of this computer's gateways;
-  what it does not keep is listed in the summary.
+  the levels of sessions and gateways it does not keep are listed in the summary. The global
+  level is not imported, and the summary does not say so.
 - The sidebar of a new installation opens 320 px wide (250 before). An existing installation
   keeps its width, also one that never dragged the sidebar.
 
