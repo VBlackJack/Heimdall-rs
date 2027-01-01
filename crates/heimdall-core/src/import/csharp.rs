@@ -54,6 +54,7 @@ use crate::scheduled::{
     DEFAULT_TIME_OF_DAY, FALLBACK_INTERVAL_MINUTES, Schedule, ScheduledTask, TimeOfDay, new_task_id,
 };
 use crate::settings::rdp_resize_enable_delay_accepted;
+use crate::tunnel_preset::{PresetMode, TunnelPreset};
 
 mod web;
 
@@ -211,6 +212,11 @@ pub struct ImportReport {
     /// over. For the migration of this computer's own C# store only, never from a file
     /// picked.
     pub scheduled: Vec<ScheduledTask>,
+    /// The tunnel presets `settings.json` keeps, each gateway as the file names it:
+    /// [`super::gateways::reconcile`] resolves it.
+    pub tunnel_presets: Vec<TunnelPreset>,
+    /// Presets left out: reverse tunnels, and entries that do not read.
+    pub tunnel_presets_left_out: usize,
     /// What [`ImportReport::reset_trust`] took away from the profiles and gateways: the
     /// switches turned off and the paths cleared, for the import summary.
     pub trust_reset: Vec<super::trust::TrustReset>,
@@ -714,6 +720,70 @@ struct LegacySettings {
     /// does not read is left out without the rest of the file.
     #[serde(default)]
     scheduled_tasks: Option<serde_json::Value>,
+    /// The saved tunnels, the C# `SavedTunnelPresets`, read one by one.
+    #[serde(default)]
+    saved_tunnel_presets: Option<serde_json::Value>,
+}
+
+/// A saved tunnel as the C# `SavedTunnelPresetDto` writes it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct LegacyTunnelPreset {
+    id: String,
+    name: String,
+    gateway_id: String,
+    mode: String,
+    local_port: i64,
+    remote_host: String,
+    remote_port: i64,
+    auto_reconnect: bool,
+}
+
+/// The C# names of the two modes imported.
+const PRESET_MODE_LOCAL: &str = "Local";
+const PRESET_MODE_SOCKS: &str = "DynamicSocks5";
+
+/// The presets of `saved`, the C# `SavedTunnelPresets`, into `report`, those left out
+/// counted.
+fn read_tunnel_presets(saved: Option<&serde_json::Value>, report: &mut ImportReport) {
+    if let Some(serde_json::Value::Array(entries)) = saved {
+        report.tunnel_presets = entries.iter().filter_map(tunnel_preset).collect();
+        report.tunnel_presets_left_out = entries.len() - report.tunnel_presets.len();
+    }
+}
+
+/// `entry` as a preset; `None` for a reverse tunnel and for one that does not read.
+fn tunnel_preset(entry: &serde_json::Value) -> Option<TunnelPreset> {
+    let legacy = LegacyTunnelPreset::deserialize(entry).ok()?;
+    let port = |value: i64| u16::try_from(value).ok().filter(|port| *port != 0);
+    let (mode, remote_host, remote_port) = if legacy.mode.eq_ignore_ascii_case(PRESET_MODE_SOCKS) {
+        (PresetMode::Socks, String::new(), 0)
+    } else if legacy.mode.is_empty() || legacy.mode.eq_ignore_ascii_case(PRESET_MODE_LOCAL) {
+        let host = legacy.remote_host.trim();
+        if host.is_empty() {
+            return None;
+        }
+        (
+            PresetMode::Local,
+            host.to_owned(),
+            port(legacy.remote_port)?,
+        )
+    } else {
+        return None;
+    };
+    if legacy.id.trim().is_empty() || legacy.gateway_id.trim().is_empty() {
+        return None;
+    }
+    Some(TunnelPreset {
+        id: ProfileId::new(legacy.id),
+        name: legacy.name.trim().to_owned(),
+        gateway: ProfileId::new(legacy.gateway_id),
+        mode,
+        local_port: port(legacy.local_port)?,
+        remote_host,
+        remote_port,
+        auto_reconnect: legacy.auto_reconnect,
+    })
 }
 
 /// A scheduled connection as the C# `ScheduledTaskDto` writes it.
@@ -1349,6 +1419,7 @@ pub fn import(
         ..ImportReport::default()
     };
     report.scheduled = scheduled_tasks(&settings, &mut report.dropped);
+    read_tunnel_presets(settings.saved_tunnel_presets.as_ref(), &mut report);
     let suggested = SuggestedTunnelPorts::of(&settings);
     // The document's gateways, then the settings' ones: an identifier seen twice is the
     // first one's.

@@ -49,7 +49,7 @@ use heimdall_core::import::trust::{
 use heimdall_core::import::{mobaxterm, mremoteng, rdcman};
 use heimdall_core::metadata::{ProfileMetadata, ProfileOrigin};
 use heimdall_core::profile::{
-    ProfileId, RdpDefaults, RdpProfile, SshMode, SshProfile, TelnetProfile, VncProfile,
+    ProfileId, RdpDefaults, RdpProfile, SshGateway, SshMode, SshProfile, TelnetProfile, VncProfile,
 };
 use heimdall_core::store::{MergeReport, ProfileStore};
 
@@ -176,16 +176,13 @@ impl App {
                     // What the import takes away is taken once the rows are chosen.
                     // As the C# `ImportJsonProfilesAsync`: nothing in the file is said, the
                     // rest previewed profile by profile.
-                    self.dialog = Some(if report_count(&report) == 0 {
-                        nothing(report, Vec::new())
+                    if report_count(&report) == 0 {
+                        self.import_without_sessions(report);
                     } else {
-                        Dialog::ProfileImportPreview(Box::new(self.profile_preview(
-                            file.name,
-                            &file.text,
-                            file.rename,
-                            report,
-                        )))
-                    });
+                        self.dialog = Some(Dialog::ProfileImportPreview(Box::new(
+                            self.profile_preview(file.name, &file.text, file.rename, report),
+                        )));
+                    }
                     return Vec::new();
                 }
                 Err(error) => {
@@ -311,6 +308,27 @@ impl App {
         missing
     }
 
+    /// A file with no session to preview: its saved tunnel presets alone are imported,
+    /// with what they go through, else there is nothing to import.
+    fn import_without_sessions(&mut self, mut report: ImportReport) {
+        let without_gateway = keep_presets_only(&mut report, self.store.gateways());
+        let mut warnings = without_gateway_warning(without_gateway);
+        if report.tunnel_presets.is_empty() {
+            if report.tunnel_presets_left_out > 0 {
+                warnings.push(FileWarning::TunnelPresetsLeftOut {
+                    count: report.tunnel_presets_left_out,
+                });
+            }
+            self.dialog = Some(nothing(report, warnings));
+            return;
+        }
+        distrust(&mut report);
+        if let Some(mut summary) = self.merge_import(report) {
+            summary.warnings.extend(warnings);
+            self.dialog = Some(Dialog::ImportDone(summary));
+        }
+    }
+
     /// An import's preview or question confirmed: what it chose imported.
     pub(super) fn confirm_import(&mut self, dialog: Dialog) {
         match dialog {
@@ -335,7 +353,7 @@ impl App {
         let folders_only = pending.folders_only();
         let mobaxterm = pending.kind == FileKind::MobaXterm;
         if let Some(mut summary) =
-            self.merge_import_in(pending.report, &pending.folders, &[], mobaxterm)
+            self.merge_import_in(pending.report, &pending.folders, &[], mobaxterm, true)
         {
             // What the file said, then what the import took from its profiles and the count of
             // folders made.
@@ -405,6 +423,12 @@ impl App {
         self.merge_import_replacing(report, &[])
     }
 
+    /// As [`Self::merge_import`], for the sessions of this user's own earlier Heimdall: the
+    /// password manager is asked about them without waiting to be allowed.
+    pub(super) fn merge_migration(&mut self, report: ImportReport) -> Option<ImportSummary> {
+        self.merge_import_in(report, &[], &[], false, false)
+    }
+
     /// As [`Self::merge_import`], the saved profiles of `replacing` first made ready for the
     /// file's profile written under their identifier: one of another protocol removed, one of
     /// the same protocol no longer a favorite nor described, so that what the file says of it
@@ -414,7 +438,7 @@ impl App {
         report: ImportReport,
         replacing: &[(ProfileId, bool)],
     ) -> Option<ImportSummary> {
-        self.merge_import_in(report, &[], replacing, false)
+        self.merge_import_in(report, &[], replacing, false, true)
     }
 
     /// As [`Self::merge_import_replacing`], the empty `folders` of the file kept too: a folder
@@ -426,6 +450,7 @@ impl App {
         folders: &[String],
         replacing: &[(ProfileId, bool)],
         mobaxterm: bool,
+        await_lookups: bool,
     ) -> Option<ImportSummary> {
         // What the store held before, to tell a session added from one found again.
         let known: HashSet<ProfileId> = if mobaxterm {
@@ -442,6 +467,9 @@ impl App {
             |item| !matches!(&item.subject, ResetSubject::Profile(id) if known.contains(id)),
         );
         let limited = self.limited_sessions();
+        let presets = report.tunnel_presets.len();
+        // Before anything is written or removed.
+        let before = await_lookups.then(|| self.store.lookups_before(session_ids(&report)));
         let merged = self.store.apply(|store| {
             let incoming = Incoming {
                 ssh: &mut report.profiles,
@@ -464,6 +492,7 @@ impl App {
             let tools = store.merge_tools(report.tools);
             // Counted on their own line, as the C# summary counts them.
             store.merge_gateways(report.gateways);
+            store.merge_tunnel_presets(report.tunnel_presets);
             // C# #825: a folder of the file with no session is kept, once; one that is there
             // already (a session's, or an earlier import's) stays as it is.
             let created_folders = store.add_folders(folders);
@@ -482,6 +511,9 @@ impl App {
             for (path, defaults) in &report.folder_defaults {
                 let _ = store.set_folder_defaults(path, defaults.clone());
             }
+            if let Some(before) = before {
+                store.await_changed_lookups(before);
+            }
             let merged = [sessions, local, winrm, ftp, citrix, web, tools]
                 .into_iter()
                 .fold(MergeReport::default(), |total, one| MergeReport {
@@ -499,16 +531,12 @@ impl App {
                     .into_iter()
                     .map(|skipped| (server_text(&skipped.name), skipped.reason))
                     .collect(),
-                warnings: {
-                    let mut warnings = reset_and_kept_warnings(resets, kept);
-                    warnings.extend(self.forget_moved_passwords(&moved));
-                    if created_folders > 0 {
-                        warnings.push(FileWarning::EmptyFoldersCreated {
-                            count: created_folders,
-                        });
-                    }
-                    warnings
-                },
+                warnings: summary_warnings(
+                    reset_and_kept_warnings(resets, kept),
+                    self.forget_moved_passwords(&moved),
+                    (presets, report.tunnel_presets_left_out),
+                    created_folders,
+                ),
                 stored_credentials: None,
                 recording: Box::default(),
                 dropped: report
@@ -535,6 +563,46 @@ impl App {
             }
         }
     }
+}
+
+/// The lines of the summary: what was `reset` or kept, the passwords `moved` sessions lost,
+/// the presets imported and left out, and the empty folders made.
+fn summary_warnings(
+    reset: Vec<FileWarning>,
+    moved: Vec<FileWarning>,
+    (presets, presets_left_out): (usize, usize),
+    created_folders: usize,
+) -> Vec<FileWarning> {
+    let mut warnings = reset;
+    warnings.extend(moved);
+    if presets > 0 {
+        warnings.push(FileWarning::TunnelPresetsImported { count: presets });
+    }
+    if presets_left_out > 0 {
+        warnings.push(FileWarning::TunnelPresetsLeftOut {
+            count: presets_left_out,
+        });
+    }
+    if created_folders > 0 {
+        warnings.push(FileWarning::EmptyFoldersCreated {
+            count: created_folders,
+        });
+    }
+    warnings
+}
+
+/// The sessions of `report` the password manager could be asked about.
+fn session_ids(report: &ImportReport) -> Vec<ProfileId> {
+    report
+        .profiles
+        .iter()
+        .map(|profile| &profile.id)
+        .chain(report.rdp.iter().map(|profile| &profile.id))
+        .chain(report.vnc.iter().map(|profile| &profile.id))
+        .chain(report.ftp.iter().map(|profile| &profile.id))
+        .chain(report.winrm.iter().map(|profile| &profile.id))
+        .cloned()
+        .collect()
 }
 
 /// Makes the saved profiles of `replacing` ready for the file's profile written under their
@@ -643,6 +711,61 @@ pub(super) fn recording_names(report: &ImportReport) -> Vec<String> {
         .chain(local)
         .filter(|(_, logging)| *logging == Some(true))
         .map(|(name, _)| server_text(name))
+        .collect()
+}
+
+/// For an import that writes no session: keeps the tunnel presets whose gateway is saved
+/// or in the file, and of the file's gateways only those they go through. What the file
+/// says of folders and sessions is dropped: it would change those saved already. How many
+/// presets are left out.
+pub(super) fn keep_presets_only(report: &mut ImportReport, saved: &[SshGateway]) -> usize {
+    let folded = |id: &ProfileId| id.as_str().trim().to_lowercase();
+    let known: HashSet<String> = saved
+        .iter()
+        .chain(&report.gateways)
+        .map(|gateway| folded(&gateway.id))
+        .collect();
+    let before = report.tunnel_presets.len();
+    report
+        .tunnel_presets
+        .retain(|preset| known.contains(&folded(&preset.gateway)));
+    let mut needed: HashSet<String> = report
+        .tunnel_presets
+        .iter()
+        .map(|preset| folded(&preset.gateway))
+        .collect();
+    // A gateway needed needs those it goes through.
+    loop {
+        let parents: Vec<String> = report
+            .gateways
+            .iter()
+            .filter(|gateway| needed.contains(&folded(&gateway.id)))
+            .filter_map(|gateway| gateway.parent.as_ref().map(folded))
+            .filter(|parent| !needed.contains(parent))
+            .collect();
+        if parents.is_empty() {
+            break;
+        }
+        needed.extend(parents);
+    }
+    report
+        .gateways
+        .retain(|gateway| needed.contains(&folded(&gateway.id)));
+    if report.gateways.is_empty() {
+        report.gateway_dropped.clear();
+    }
+    report.folder_colors.clear();
+    report.folder_defaults.clear();
+    report.favorites.clear();
+    report.metadata.clear();
+    before - report.tunnel_presets.len()
+}
+
+/// The summary's line for the presets left out for lack of a gateway.
+pub(super) fn without_gateway_warning(count: usize) -> Vec<FileWarning> {
+    (count > 0)
+        .then_some(FileWarning::TunnelPresetsWithoutGateway { count })
+        .into_iter()
         .collect()
 }
 
