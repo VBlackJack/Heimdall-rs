@@ -170,7 +170,7 @@ leaves them as they were in the C#: check them before you connect.
 
 ## Not ported yet
 
-- **Revoking a key on many servers at once**: not ported. Keys are removed one server at a time.
+- **Revoking a key on many servers at once** (the bulk revocation of the C#): not taken over, by decision. Keys are removed one server at a time; "Replace a key on this server" adds the new key, proves that it signs in, then removes the old one.
 - **SSH crypto policy, what is not carried over**: Heimdall-rs has the three levels, but the import keeps the strict one only, of sessions and of this computer's gateways. Legacy levels and the strict level of a gateway from a picked file are listed as left out. The global level of the settings is not imported: the session import and the migration of this computer's store leave it out without a line, and the review of a C# **Export settings** file names it among the settings it does not import. An export does not write the levels. See [SSH cryptographic policy](ssh-crypto-policy.md). No issue yet.
 - **SetEnv variables** of a session: the import says which sessions had them, without keeping their text. No issue yet.
 - **SSH startup command** as a setting of its own: the import makes it the first post-connect step of the session, typed once you approve it. It is left out, and said, for a session opened in PuTTY and for a command that is not one line of at most 1024 characters without a tab. An SFTP session has no startup command.

@@ -44,6 +44,7 @@ pub mod gateway_draft;
 pub mod high_contrast;
 mod ids;
 pub mod integrated_edit;
+pub mod key_replacement;
 pub mod keyboard_layout;
 pub mod known_hosts_sync;
 pub mod launch_state;
@@ -52,6 +53,7 @@ pub mod local_driver;
 pub mod local_open;
 pub mod local_paste;
 pub mod local_properties;
+pub mod loss;
 pub mod macro_player;
 pub mod mstsc_driver;
 pub mod net_tools;
@@ -159,6 +161,9 @@ pub use app::{LegacyMigrationDone, LegacyMigrationMessage};
 pub use app::{MacroMenu, MacroMessage, MacroPlaying, MacroRecording};
 pub use app::{MaskedCopy, MaskedCopyMessage, MaskedView};
 pub use app::{NetworkScan, NetworkScanMessage, NetworkScanRow};
+pub use app::{
+    NotStarted, PrepareRequest, PreparedSlot, ReplacementFacts, ReplacementMessage, ReplacementView,
+};
 pub use app::{
     SCHEDULED_TICK, ScheduledChoice, ScheduledMessage, ScheduledNotice, local_time_text,
 };

@@ -272,6 +272,10 @@ pub enum ConnectError {
     /// Never followed by a direct connection: a proxy that is on is the only way out.
     #[error("outbound proxy: {0}")]
     Proxy(ProxyFailure),
+    /// The server refused to open a channel for a command: it allows no more sessions on
+    /// this connection, or none.
+    #[error("ssh: {0}")]
+    ChannelRefused(#[source] russh::Error),
     /// Any other SSH protocol error.
     #[error("ssh: {0}")]
     Protocol(#[source] russh::Error),

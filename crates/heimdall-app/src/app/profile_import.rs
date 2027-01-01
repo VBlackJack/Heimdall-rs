@@ -634,7 +634,7 @@ impl App {
         // As the C#, the file's gateways are reconciled only when a profile is written;
         // without one, only what its tunnel presets go through comes.
         let without_gateway = if writes.iter().all(Option::is_none) {
-            keep_presets_only(&mut report, self.store.gateways())
+            keep_presets_only(&mut report, &self.store)
         } else {
             0
         };

@@ -183,7 +183,7 @@ comme ils étaient dans le C# : vérifiez-les avant de vous connecter.
 
 ## Pas encore porté
 
-- **Révocation d'une clé sur de nombreux serveurs à la fois** : non portée. Les clés se retirent un serveur à la fois.
+- **Révocation d'une clé sur de nombreux serveurs à la fois** (la révocation en masse du C#) : non reprise, par décision. Les clés se retirent un serveur à la fois ; "Remplacer une clé sur ce serveur" ajoute la nouvelle clé, prouve qu'elle se connecte, puis retire l'ancienne.
 - **Politique cryptographique SSH, ce qui n'est pas repris** : Heimdall-rs a les trois niveaux, mais l'import ne reprend que le niveau strict, des sessions et des passerelles de ce poste. Les niveaux anciens et le niveau strict d'une passerelle d'un fichier choisi sont listés comme non repris. Le niveau global des paramètres n'est pas importé : l'import de sessions et la migration des données de ce poste le laissent de côté sans le dire, et la relecture d'un fichier produit par **Exporter les paramètres** du C# le nomme parmi les réglages non importés. L'export n'écrit pas les niveaux. Voir [Politique cryptographique SSH](ssh-crypto-policy.md). Pas encore d'issue.
 - **Variables SetEnv** d'une session : l'import indique quelles sessions en avaient, sans en garder le texte. Pas encore d'issue.
 - **Commande de démarrage SSH** comme réglage à part : l'import en fait la première étape après connexion de la session, saisie une fois que vous l'approuvez. Elle est laissée de côté, et signalée, pour une session ouverte dans PuTTY et pour une commande qui ne tient pas sur une ligne de 1024 caractères au plus sans tabulation. Une session SFTP n'a pas de commande de démarrage.

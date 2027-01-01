@@ -1917,14 +1917,26 @@ impl CommandLibraryPane {
     /// The value `parameter` of `reference` holds now: what was typed, even when emptied;
     /// else what the session the library was opened for gives it (its host for a host, its
     /// user for an account), as the C# `GetInitialParameterValue`. The value goes through the
-    /// generator's checks and quoting like one typed.
+    /// generator's checks and quoting like one typed. A choice is held as its list spells
+    /// it, so the command takes what is shown chosen.
     fn value(&self, reference: &CommandRef, parameter: &UserParameter) -> Option<Cow<'_, str>> {
-        if let Some(typed) = self.typed(reference, &parameter.name) {
-            return Some(Cow::Borrowed(typed));
+        let held = match self.typed(reference, &parameter.name) {
+            Some(typed) => Cow::Borrowed(typed),
+            None => {
+                let session = self.session.as_ref()?;
+                Cow::Owned(command_library::session_value(
+                    parameter,
+                    session.host.as_deref(),
+                    session.user.as_deref(),
+                )?)
+            }
+        };
+        let offered = user_commands::offered_spelling(parameter, &held);
+        if offered == held {
+            Some(held)
+        } else {
+            Some(Cow::Owned(offered.to_owned()))
         }
-        let session = self.session.as_ref()?;
-        command_library::session_value(parameter, session.host.as_deref(), session.user.as_deref())
-            .map(Cow::Owned)
     }
 
     /// The command `shown`, of `reference`, with the values typed or given by the session.
@@ -6418,5 +6430,32 @@ mod tests {
     fn what_is_said_is_written_when_shown() {
         let error = TransferError::NoDialog(Unavailable::Closed);
         assert!(transfer_error_text(&error).contains(&Unavailable::Closed.message()));
+    }
+
+    #[test]
+    fn a_value_prefilled_in_another_case_is_put_in_as_offered() {
+        let folder = tempfile::tempdir().expect("folder");
+        let mut pane = pane(folder.path());
+        let id = make_command(&mut pane, "Who", "id {user}");
+        pane.update(CommandLibraryMessage::Edit(id.clone()));
+        pane.update(CommandLibraryMessage::ParamKind(
+            TemplatePlatform::Linux,
+            0,
+            "choice".to_owned(),
+        ));
+        pane.update(CommandLibraryMessage::ParamText(
+            TemplatePlatform::Linux,
+            0,
+            ParamField::Allowed,
+            "root,admin".to_owned(),
+        ));
+        pane.update(CommandLibraryMessage::Save);
+        assert!(pane.editor.is_none(), "kept");
+        open_for(&mut pane, "web.lab", Some("ADMIN"), RemoteOs::Linux);
+        let copied = pane.update(CommandLibraryMessage::Copy(CommandRef::User(id)));
+        assert!(
+            matches!(&copied, Outcome::Copy(_, text) if text == "id admin"),
+            "{copied:?}"
+        );
     }
 }

@@ -119,7 +119,7 @@ use iced::{Color, Element, Length, Subscription, Task, Theme, window};
 
 pub use agent_card::{AgentCardMessage, Done as AgentDone};
 pub use arp_monitor_tool::ArpMonitorMessage;
-pub use authorized_keys_tool::{AuthorizedKeysMessage, SearchMessage};
+pub use authorized_keys_tool::{AuthorizedKeysMessage, ReplaceMessage, SearchMessage};
 pub use banner_tool::BannerMessage;
 pub use base64_tool::Base64Message;
 pub use cert_inspector_tool::CertInspectorMessage;
@@ -1413,6 +1413,8 @@ impl ToolPanes {
         for (tab, state) in &mut self.panes {
             if let Pane::AuthorizedKeys(pane) = &mut state.pane {
                 pane.set_agent_source(agents.clone());
+                pane.set_replacement(app.key_replacement(), app.key_replacement_server());
+                pane.set_replacement_facts(app.key_replacement_facts());
                 if gated {
                     pane.gate();
                 }
@@ -2059,6 +2061,10 @@ impl ToolPanes {
                 ToolMessage::AuthorizedKeys(AuthorizedKeysMessage::Search(SearchMessage::Browse)),
                 Pane::AuthorizedKeys(_),
             ) => return authorized_keys_tool::AuthorizedKeysPane::browse_wanted(tab, main),
+            (
+                ToolMessage::AuthorizedKeys(AuthorizedKeysMessage::Replace(ReplaceMessage::Browse)),
+                Pane::AuthorizedKeys(_),
+            ) => return authorized_keys_tool::AuthorizedKeysPane::browse_new_key(tab, main),
             (ToolMessage::AuthorizedKeys(message), Pane::AuthorizedKeys(pane)) => {
                 return pane.update(tab, message);
             }

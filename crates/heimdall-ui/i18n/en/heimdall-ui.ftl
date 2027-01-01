@@ -525,7 +525,7 @@ ui-profile-winrm-gateway-http = WinRM SSL is disabled when an SSH gateway is sel
 ui-error-network = The server could not be reached: { $detail }
 ui-error-timeout = The server did not answer in time.
 ui-error-hostkey-changed = The server's key is not the one on record. Someone may be intercepting the connection. Recorded: { $recorded }. Presented: { $offered }. If the change is expected, forget this server: its new key is then asked about.
-ui-error-hostkey-algorithm = The server no longer offers the key type on record ({ $recorded }).
+ui-error-hostkey-algorithm = The server, or a gateway on its route, no longer offers the key type on record ({ $recorded }). Someone may be intercepting the connection. Ask its administrator for the new key's fingerprint. Only if the change is confirmed, remove this server's old keys in Settings, SSH, Trusted host keys, then reconnect and compare the fingerprint.
 ui-error-pinned-certificate-invalid = The certificate trusted for { $target } is no longer valid: connection refused. { $issue } Valid until: { $until }. Key: { $fingerprint }. If the server has a new certificate, forget this server: its certificate is then asked about.
 ui-hostcert-reason = Host certificate not trusted: { $reason }.
 ui-hostcert-reason-not-presented = an authority is named for this server, but it presented a key and no certificate
@@ -820,6 +820,20 @@ ui-files-conflict-apply = Apply
 ui-files-conflict-folder-skip = This folder and all of its planned contents will be skipped.
 ui-files-error-destination-not-a-file = Upload refused: the destination already exists and is not a regular file.
 ui-files-error-replace-not-safe = Upload refused: the destination already exists and the server cannot replace it safely, so it was left as it is.
+ui-files-error-left-aside = The replacement was interrupted. If the file is missing, its previous version is on the server as the hidden file "{ $name }": show hidden files and rename it.
+ui-files-set-aside-missing = Heimdall found "{ $name }" on the server: a copy set aside while replacing a file, whose replacement never arrived. The file it was made from is not in this folder, so this copy holds its only contents. Heimdall left it where it is.
+ui-files-set-aside-present = Heimdall found "{ $name }" on the server: a copy set aside while replacing a file, which should have been deleted afterwards. The file it was made from is in this folder, so nothing is missing; this copy holds the previous version. Heimdall left it where it is.
+ui-files-set-aside-unread = Heimdall found "{ $name }" on the server: a copy set aside while replacing a file. Some lines of this folder could not be read, so check whether the original is there.
+ui-files-error-name-unreadable = This server sent a name Heimdall cannot read. Nothing was done to it.
+ui-files-error-name-unreadable-started = This server sent a name Heimdall cannot read. Some entries may already be deleted.
+ui-files-error-session-refused = The server refused another session on this connection. Copying on the server and sudo need one.
+ui-files-loss = Replacing this file loses: { $what }.
+ui-files-loss-save = Saving over "{ $name }" loses: { $what }.
+ui-files-loss-owner = its owner
+ui-files-loss-acl = its access list (ACL)
+ui-files-loss-capabilities = its capabilities
+ui-files-loss-attributes = its extended attributes
+ui-files-loss-label = its security label
 ui-files-error-too-large = The folder holds too many entries to walk.
 ui-files-error-invalid-name = That name cannot be used.
 ui-files-error-exists = An entry of that name exists already.
@@ -855,6 +869,7 @@ ui-dialog-delete-profile-confirm = Delete
 
 ui-session-forget-server-button = Forget this server
 ui-session-reconnect-button = Reconnect
+ui-session-trusted-host-keys-button = Open trusted host keys
 ui-session-accept-new-key-button = Accept new key (destructive)
 ui-error-security-refused = The server refused the security Heimdall requires (Network Level Authentication): { $detail }
 ui-error-rdp-protocol = RDP error: { $detail }
@@ -2389,6 +2404,10 @@ ui-status-files-cut = { $count ->
    *[other] { $count } items cut
 }
 ui-status-files-pasted = Paste complete
+ui-status-files-pasted-left-out = { $count ->
+    [one] Paste complete, { $count } entry left out (a link, a special file or an unusable name)
+   *[other] Paste complete, { $count } entries left out (links, special files or unusable names)
+}
 ui-status-path-copied = Path copied: { $path }
 ui-files-menu-copy = Copy
 ui-files-menu-duplicate = Duplicate
@@ -2619,6 +2638,7 @@ ui-settings-ssh-agent-pageant-only = Pageant only
 ui-settings-ssh-agent-preference-hint = Controls which loaded SSH agent keys Heimdall tries first. Changes apply to the next connection.
 ui-status-screenshot-copied = Screenshot copied to clipboard
 ui-status-screenshot-failed = Failed to capture screenshot
+ui-status-key-replacement-exit = A key is being removed from a server: Heimdall will close once that has ended.
 ui-status-clipboard-busy = The clipboard is in use by another program; try again.
 ui-status-secret-copy-failed = Not copied: the clipboard could not take the secret with its protection. Nothing was put on it.
 ui-status-keys-sent = { $keys } sent to remote
@@ -6309,6 +6329,70 @@ ui-tool-authkeys-refresh = Refresh
 ui-tool-authkeys-refreshing = Working...
 ui-tool-authkeys-remove = Remove
 ui-tool-authkeys-cancel = Cancel
+ui-tool-authkeys-replace-title = Replace a key on this server
+ui-tool-authkeys-replace-old = Key to remove
+ui-tool-authkeys-replace-path = Private key file of the new key
+ui-tool-authkeys-replace-passphrase = Passphrase of that file, if it has one
+ui-tool-authkeys-replace-start = Replace
+ui-tool-authkeys-replace-browse = Browse for a key file...
+ui-tool-authkeys-replace-add-question = { $server }: the public half of the new key is added if it is not there yet, then Heimdall signs in with that key alone. Nothing is removed before you are asked again.
+ui-tool-authkeys-replace-add-confirm = Add and test
+ui-tool-authkeys-replace-preparing = { $server }: adding and testing the new key...
+ui-tool-authkeys-replace-removing = { $server }: removing the old key and testing the new one again...
+ui-tool-authkeys-replace-remove-confirm = Remove the old key
+ui-tool-authkeys-replace-old-not-accepted = The server does not accept the old key at present.
+ui-tool-authkeys-replace-close = Close
+ui-tool-authkeys-replace-old-key = Old key: { $key }
+ui-tool-authkeys-replace-files-assumed = The server's setting could not be read: the usual files are assumed.
+ui-tool-authkeys-replace-profiles = Sessions and gateways set to sign in with the old key must be changed.
+ui-tool-authkeys-replace-certificate = A certificate made for the old key is not covered.
+ui-tool-authkeys-replace-key-stays = The new key was added to the server, and it stays.
+ui-tool-authkeys-replace-other-server = This session and the new sign-in do not see the same files: another machine may have answered.
+ui-tool-authkeys-replace-not-removed = Nothing was removed. { $why }
+ui-tool-authkeys-replace-no-session = The server, account or route of this session cannot be rebuilt.
+ui-tool-authkeys-replace-no-answer = The server did not answer, or its identity is not the one trusted.
+ui-tool-authkeys-replace-key-unavailable = The new key cannot be used: check the file and its passphrase, or the agent.
+ui-tool-authkeys-replace-anyone = The server lets this account in without a key, or a random key was offered and accepted: nothing can be proven.
+ui-tool-authkeys-replace-refused = The server refused the new key.
+ui-tool-authkeys-replace-second-factor = The server asks for a second factor after the new key.
+ui-tool-authkeys-replace-policy-refused = The strict crypto policy accepts none of the algorithms this server or a gateway offers.
+ui-tool-authkeys-replace-policy-missing = No crypto policy was resolved for this server or a gateway, so no connection was made.
+ui-tool-authkeys-replace-policy-changed = The crypto policy of this server or a gateway changed since the new key was tested. Start the replacement again.
+ui-tool-authkeys-replace-files-not-read = The files the server reads for keys are not all known.
+ui-tool-authkeys-replace-new-absent = The new key is not in the files the server reads.
+ui-tool-authkeys-replace-new-options = A line of the new key has options that may limit it.
+ui-tool-authkeys-replace-old-absent = The old key is not in these files.
+ui-tool-authkeys-replace-same-key = Both are the same key.
+ui-tool-authkeys-replace-authority = A line of the old key names a certification authority.
+ui-tool-authkeys-replace-changed = A file changed since it was read.
+ui-tool-authkeys-replace-symlink = A file or a folder above it is a symbolic link.
+ui-tool-authkeys-replace-unsafe = A file cannot be safely replaced by this account.
+ui-tool-authkeys-replace-no-tool = The server has no awk or no cksum.
+ui-tool-authkeys-replace-failed = The server could not change the files.
+ui-tool-authkeys-replace-unreadable = The files could not be read.
+ui-tool-authkeys-replace-revoked = Old key revoked: the server accepted it before, and the server that answered refuses it now. The new key signs in.
+ui-tool-authkeys-replace-removed = Old key removed from these files. The new key signs in. The server may still accept the old one through system files or a key command.
+ui-tool-authkeys-replace-put-back = The new key did not sign in after the removal: the files were put back as they were.
+ui-tool-authkeys-replace-remove-question =
+    { $count ->
+        [one] { $server }: the new key signed in. Remove the old key from { $count } file, { $files }? The original is kept beside it until the new key has signed in once more. If this home folder is shared with other machines, they lose the key too.
+       *[other] { $server }: the new key signed in. Remove the old key from { $files }? The originals are kept beside them until the new key has signed in once more. If this home folder is shared with other machines, they lose the key too.
+    }
+ui-tool-authkeys-replace-originals-left =
+    { $count ->
+        [one] The new key signs in, but { $count } copy of an original could not be deleted: { $files }
+       *[other] The new key signs in, but these copies of the originals could not be deleted: { $files }
+    }
+ui-tool-authkeys-replace-not-put-back =
+    { $count ->
+        [one] The new key did not sign in after the removal and { $count } file was not put back. The original is here: { $files }
+       *[other] The new key did not sign in after the removal and the files were not put back. The originals are here: { $files }
+    }
+ui-tool-authkeys-replace-unknown =
+    { $count ->
+        [one] What the server holds now is not known. Nothing more was done. If the change was cut short, an original named here may still be the file in use: do not edit or delete it before looking. If { $count } file was changed, the original is here: { $files }
+       *[other] What the server holds now is not known. Nothing more was done. If the change was cut short, an original named here may still be the file in use: do not edit or delete it before looking. If the files were changed, the originals are here: { $files }
+    }
 ui-tool-authkeys-add = Add Key
 ui-tool-authkeys-key-label = Public key
 ui-tool-authkeys-key-placeholder = ssh-ed25519 AAAA... comment
@@ -7531,6 +7615,7 @@ ui-lookup-none = none
 ui-lookup-allow = Allow
 ui-lookup-confirm-title = Allow the credential lookup?
 ui-lookup-confirm-body = The password manager will be asked with these values, and the password it gives is sent to this host.
+ui-lookup-confirm-body-user = This session has no user name: if the password manager gives one, it may be sent to this host too.
 ui-status-lookup-waiting = The password manager was not asked: this session comes from an imported file. Right-click the imported session in the list, then Confirm credential lookup.
 ui-profile-error-lookup-not-saved = The password manager choice could not be saved. Your changes are still here.
 ui-import-tunnel-presets-without-gateway = { $count ->

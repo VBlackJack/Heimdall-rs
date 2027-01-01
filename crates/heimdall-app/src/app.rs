@@ -111,6 +111,7 @@ mod hello_gate;
 mod hostkeys_import;
 mod idle_lock;
 mod keep_alive;
+mod key_replacement;
 mod legacy_migration;
 mod local_browser;
 mod local_menu;
@@ -216,6 +217,9 @@ pub use gateway_overview::{
 };
 pub use hostkeys_import::{HostKeyRow, HostKeysMessage, HostKeysOutcome, HostKeysPreview, RuleRow};
 pub use idle_lock::{IDLE_POLL, should_auto_lock};
+pub use key_replacement::{
+    NotStarted, PrepareRequest, PreparedSlot, ReplacementFacts, ReplacementMessage, ReplacementView,
+};
 pub use legacy_migration::{LegacyMigrationDone, LegacyMigrationMessage};
 pub use local_tab::{ElevatedPane, ElevatedState, LocalConfirmation};
 pub use macro_editor::{EntryDraft, EntryField, EntryProblem, MacroDraft, MacroEdit, MacroProblem};
@@ -788,6 +792,8 @@ pub enum Message {
     WindowFocus(bool),
     /// The window's close button.
     WindowCloseRequested,
+    /// A key replacement on the server of a session.
+    KeyReplacement(ReplacementMessage),
     /// Import the profiles of the C# Heimdall.
     ImportLegacy,
     /// The import report's "Review": the preferences of the C# Heimdall carried over, shown
@@ -1293,6 +1299,7 @@ impl fmt::Debug for Message {
             }
             Self::WindowFocus(focused) => write!(f, "WindowFocus({focused})"),
             Self::WindowCloseRequested => f.write_str("WindowCloseRequested"),
+            Self::KeyReplacement(_) => f.write_str("KeyReplacement(..)"),
             Self::ImportLegacy => f.write_str("ImportLegacy"),
             Self::ReviewCsharpPreferences => f.write_str("ReviewCsharpPreferences"),
             Self::ImportCitrix => f.write_str("ImportCitrix"),
@@ -2105,6 +2112,16 @@ pub enum Effect {
         /// Which listing, sent back with it.
         request: crate::files::ListingRequest,
     },
+    /// Ask what saving over a file opened in an editor loses, then send
+    /// [`FilesMessage::LossProbed`].
+    ProbeLoss {
+        /// Tab.
+        tab: TabId,
+        /// The SSH connection it is asked on.
+        shell: heimdall_ssh::Connection,
+        /// The file, as it was opened.
+        file: crate::loss::Replaced,
+    },
     /// Copy entries of the server on the server, one after another, then send
     /// [`FilesMessage::Copied`].
     CopyRemote {
@@ -2124,7 +2141,7 @@ pub enum Effect {
         duplicate: bool,
     },
     /// Copy entries of another server's tab into a folder of this one, through this
-    /// computer, then send [`FilesMessage::Copied`].
+    /// computer, then send [`FilesMessage::CopiedAcross`].
     CopyAcross {
         /// Tab pasted in.
         tab: TabId,
@@ -2213,6 +2230,23 @@ pub enum Effect {
     SaveTool(TabId),
     /// Quit the application.
     Exit,
+    /// Add a new key to a server and prove it; answered by
+    /// [`ReplacementMessage::Prepared`].
+    PrepareKeyReplacement {
+        /// The run.
+        run: u64,
+        /// What to do it with.
+        request: Box<PrepareRequest>,
+    },
+    /// Show the authorized keys tool: a replacement ended with something to look at.
+    ShowKeyReplacement,
+    /// Remove the old key, to its end; answered by [`ReplacementMessage::Ended`].
+    CommitKeyReplacement {
+        /// The run.
+        run: u64,
+        /// The replacement proven.
+        prepared: Box<crate::key_replacement::Prepared>,
+    },
 }
 
 impl fmt::Debug for Effect {
@@ -2388,6 +2422,7 @@ impl fmt::Debug for Effect {
             Self::MoveRemote { tab, moves, .. } => {
                 write!(f, "MoveRemote({}, {})", tab.value(), moves.len())
             }
+            Self::ProbeLoss { tab, .. } => write!(f, "ProbeLoss({}, ..)", tab.value()),
             Self::PlanTransfer { tab, request } => write!(
                 f,
                 "PlanTransfer({}, {:?}, {})",
@@ -2419,6 +2454,9 @@ impl fmt::Debug for Effect {
             Self::FocusMainWindow => f.write_str("FocusMainWindow"),
             Self::SaveTool(tab) => write!(f, "SaveTool({})", tab.value()),
             Self::Exit => f.write_str("Exit"),
+            Self::ShowKeyReplacement => f.write_str("ShowKeyReplacement"),
+            Self::PrepareKeyReplacement { run, .. } => write!(f, "PrepareKeyReplacement({run})"),
+            Self::CommitKeyReplacement { run, .. } => write!(f, "CommitKeyReplacement({run})"),
         }
     }
 }
@@ -2625,6 +2663,11 @@ pub struct Tab {
     /// The saved passwords given in an attempt, each once: the server's, and a gateway's on
     /// the way.
     auto_answered: Vec<(AttemptId, ProfileId)>,
+    /// The password the provider gave with the user name of this attempt, until asked.
+    vault_kept: Option<provider_connect::KeptPassword>,
+    /// The attempt the provider's user name was given in, until it signs in: failed
+    /// before, the name is taken as refused.
+    name_given: Option<AttemptId>,
     /// The password of a shared session this tab was asked to remember, and the remembered
     /// one it used.
     shared_password: shared_passwords::TabPasswords,
@@ -2882,6 +2925,8 @@ impl Tab {
             right_copied: false,
             sync_generation: 0,
             auto_answered: Vec::new(),
+            vault_kept: None,
+            name_given: None,
             shared_password: shared_passwords::TabPasswords::default(),
         }
     }
@@ -2891,6 +2936,7 @@ impl Tab {
     /// Reconnect before the failure arrived) is never kept for the next one.
     fn begin_attempt(&mut self, attempt: AttemptId) {
         self.attempt = attempt;
+        self.vault_kept = None;
         self.shared_password.clear();
     }
 
@@ -3147,6 +3193,8 @@ pub struct ConflictRow {
     pub incoming: heimdall_files::Stamp,
     /// The size and time of what is there, when known.
     pub existing: Option<heimdall_files::Stamp>,
+    /// What replacing the file there loses, as far as known.
+    pub losses: heimdall_files::loss_probe::Losses,
 }
 
 /// Where the settings were read from at start.
@@ -4026,6 +4074,7 @@ pub struct App {
     pub dialog: Option<Dialog>,
     /// The route test running in the gateway dialog, and what stops it.
     route_test: Option<(u64, CancellationToken)>,
+    replacement: key_replacement::Replacement,
     /// The number of the next route test.
     next_route_test: u64,
     /// What the profile form's SSH agent chip knows.
@@ -4342,6 +4391,7 @@ impl App {
             floating: Vec::new(),
             dialog,
             route_test: None,
+            replacement: key_replacement::Replacement::default(),
             next_route_test: 0,
             agent_chip: AgentChip::Unknown,
             agent_keys: Vec::new(),
@@ -4724,6 +4774,7 @@ impl App {
             | Message::ForgetRouteTest
             | Message::RouteStep { .. }
             | Message::RouteTestDone { .. }) => self.route_test_message(message),
+            Message::KeyReplacement(message) => self.replacement_message(message),
             message @ (Message::TestAddress
             | Message::CancelAddressTest
             | Message::AddressTested { .. }) => self.address_test_message(message),
@@ -5320,9 +5371,9 @@ impl App {
         }
         // No password saved: the external credential provider, when it is to be asked.
         if let ConnectionEvent::Question { question, kind } = &event
-            && let Some(request) = self.provider_request(tab_id, *question, kind)
+            && let Some(effect) = self.provider_effect(tab_id, *question, kind)
         {
-            return vec![request];
+            return vec![effect];
         }
         if let ConnectionEvent::Question { kind, .. } = &event
             && self.lookup_held_back(tab_id, kind)
@@ -5402,6 +5453,29 @@ impl App {
                 | ConnectionEvent::Ended { .. }
                 | ConnectionEvent::Failed(_)
         );
+        let signed_in = matches!(
+            event,
+            ConnectionEvent::Connected { .. }
+                | ConnectionEvent::FilesReady { .. }
+                | ConnectionEvent::RdpReady { .. }
+                | ConnectionEvent::VncReady { .. }
+        );
+        if (signed_in || ends)
+            && let Some(tab) = self.tab_mut(tab_id)
+        {
+            tab.vault_kept = None;
+            // The name signed in: a later loss says nothing against it, nor against the
+            // password given with it.
+            if signed_in && tab.name_given.take() == Some(tab.attempt) {
+                let attempt = tab.attempt;
+                tab.auto_answered.retain(|(earlier, _)| *earlier != attempt);
+            }
+            // A failure has already taken the name as refused: closing the tab later must
+            // not refuse again what was saved since.
+            if ends {
+                tab.name_given = None;
+            }
+        }
         let effects = self.apply_session_event(tab_id, event);
         if ends && let Some(tab) = self.tab_mut(tab_id) {
             tab.forwards.clear();
@@ -6178,6 +6252,9 @@ impl App {
             self.dialog = Some(Dialog::ConfirmExit { live, unsaved });
             return Vec::new();
         }
+        if self.exit_waits_for_replacement() {
+            return Vec::new();
+        }
         self.keep_snapshot();
         vec![Effect::Exit]
     }
@@ -6376,6 +6453,9 @@ impl App {
                 Vec::new()
             }
             Some(Dialog::ConfirmExit { .. }) => {
+                if self.exit_waits_for_replacement() {
+                    return Vec::new();
+                }
                 self.keep_snapshot();
                 for tab in &mut self.tabs {
                     tab.stop();

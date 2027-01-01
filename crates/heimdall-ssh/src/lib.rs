@@ -37,6 +37,7 @@ mod host_pattern;
 mod host_policy;
 pub mod kex_probe;
 mod key_file;
+mod key_proof;
 mod known_hosts;
 mod known_hosts_export;
 pub mod known_hosts_import;
@@ -88,6 +89,9 @@ pub use host_policy::{
     is_broad,
 };
 pub use key_file::{KeyFile, KeyFileError, KeyFormat};
+pub use key_proof::{
+    OldKeyAnswer, Proof, ProofError, StayingKey, prove_again, prove_key, public_key,
+};
 pub use known_hosts::{
     KnownHostEntry, KnownHosts, KnownHostsError, Verdict, fingerprint, validate_host, verdict,
 };

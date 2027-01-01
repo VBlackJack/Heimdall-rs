@@ -438,7 +438,7 @@ ui-error-invalid-username = Le nom d'utilisateur n'est pas valide.
 ui-error-network = Le serveur est injoignable : { $detail }
 ui-error-timeout = Le serveur n'a pas répondu à temps.
 ui-error-hostkey-changed = La clé du serveur n'est pas celle enregistrée. Quelqu'un intercepte peut-être la connexion. Enregistrée : { $recorded }. Présentée : { $offered }. Si le changement est attendu, oubliez ce serveur : sa nouvelle clé est alors soumise à votre accord.
-ui-error-hostkey-algorithm = Le serveur ne propose plus le type de clé enregistré ({ $recorded }).
+ui-error-hostkey-algorithm = Le serveur, ou une passerelle sur son trajet, ne propose plus le type de clé enregistré ({ $recorded }). La connexion est peut-être interceptée. Demandez à son administrateur l'empreinte de la nouvelle clé. Seulement si le changement est confirmé, supprimez les anciennes clés de ce serveur dans les Paramètres, onglet SSH, Clés d'hôtes approuvées, puis reconnectez-vous et comparez l'empreinte.
 ui-error-pinned-certificate-invalid = Le certificat approuvé pour { $target } n'est plus valide : connexion refusée. { $issue } Valide jusqu'au : { $until }. Clé : { $fingerprint }. Si le serveur a un nouveau certificat, oubliez ce serveur : son certificat est alors soumis à votre accord.
 ui-hostcert-reason = Certificat d'hôte non approuvé : { $reason }.
 ui-hostcert-reason-not-presented = une autorité est nommée pour ce serveur, mais il a présenté une clé et non un certificat
@@ -711,6 +711,7 @@ ui-dialog-delete-profile-confirm = Supprimer
 
 ui-session-forget-server-button = Oublier ce serveur
 ui-session-reconnect-button = Reconnecter
+ui-session-trusted-host-keys-button = Ouvrir les clés d'hôtes approuvées
 ui-session-accept-new-key-button = Accepter la nouvelle empreinte (destructif)
 ui-error-security-refused = Le serveur a refusé la sécurité qu'exige Heimdall (authentification au niveau du réseau) : { $detail }
 ui-error-rdp-protocol = Erreur RDP : { $detail }
@@ -2224,6 +2225,10 @@ ui-status-files-cut = { $count ->
    *[other] { $count } éléments coupés
 }
 ui-status-files-pasted = Collage terminé
+ui-status-files-pasted-left-out = { $count ->
+    [one] Collage terminé, { $count } élément laissé de côté (un lien, un fichier spécial ou un nom inutilisable)
+   *[other] Collage terminé, { $count } éléments laissés de côté (liens, fichiers spéciaux ou noms inutilisables)
+}
 ui-status-path-copied = Chemin copié : { $path }
 ui-files-menu-copy = Copier
 ui-files-menu-duplicate = Dupliquer
@@ -2454,6 +2459,7 @@ ui-settings-ssh-agent-pageant-only = Pageant uniquement
 ui-settings-ssh-agent-preference-hint = Contrôle quelles clés d'agent SSH Heimdall essaie en premier. Les changements s'appliquent à la prochaine connexion.
 ui-status-screenshot-copied = Capture d'écran copiée dans le presse-papiers
 ui-status-screenshot-failed = Échec de la capture d'écran
+ui-status-key-replacement-exit = Une clé est en cours de retrait sur un serveur : Heimdall se fermera quand ce sera terminé.
 ui-status-clipboard-busy = Le presse-papiers est utilisé par un autre programme ; réessayez.
 ui-status-secret-copy-failed = Non copié : le presse-papiers n'a pas pu recevoir le secret avec sa protection. Rien n'y a été placé.
 ui-status-keys-sent = { $keys } envoyé à la session distante
@@ -4329,6 +4335,20 @@ ui-files-conflict-title = Conflits de fichiers
 ui-files-error-destination-not-a-file = Envoi refusé : la destination existe déjà et n'est pas un fichier ordinaire.
 ui-files-error-is-link = Les permissions d'un lien symbolique ne peuvent pas être changées : le serveur changerait celles de sa cible.
 ui-files-error-replace-not-safe = Envoi refusé : la destination existe déjà et le serveur ne peut pas la remplacer sans risque, elle a donc été laissée telle quelle.
+ui-files-error-left-aside = Le remplacement a été interrompu. Si le fichier manque, sa version précédente est sur le serveur, dans le fichier caché "{ $name }" : affichez les fichiers cachés et renommez-le.
+ui-files-set-aside-missing = Heimdall a trouvé "{ $name }" sur le serveur : une copie mise de côté pendant le remplacement d'un fichier, dont le remplacement n'est jamais arrivé. Le fichier dont elle provient n'est pas dans ce dossier : cette copie en détient donc le seul contenu. Heimdall l'a laissée où elle est.
+ui-files-set-aside-present = Heimdall a trouvé "{ $name }" sur le serveur : une copie mise de côté pendant le remplacement d'un fichier, qui aurait dû être supprimée ensuite. Le fichier dont elle provient est dans ce dossier : rien ne manque, cette copie détient la version précédente. Heimdall l'a laissée où elle est.
+ui-files-set-aside-unread = Heimdall a trouvé "{ $name }" sur le serveur : une copie mise de côté pendant un remplacement. Des lignes de ce dossier n'ont pas pu être lues : vérifiez si l'original est là.
+ui-files-error-name-unreadable = Ce serveur a envoyé un nom que Heimdall ne peut pas lire. Rien n'a été fait dessus.
+ui-files-error-name-unreadable-started = Ce serveur a envoyé un nom que Heimdall ne peut pas lire. Des éléments ont peut-être déjà été supprimés.
+ui-files-error-session-refused = Le serveur a refusé une autre session sur cette connexion. La copie sur le serveur et sudo en ont besoin.
+ui-files-loss = Remplacer ce fichier fait perdre : { $what }.
+ui-files-loss-save = Enregistrer par-dessus "{ $name }" fait perdre : { $what }.
+ui-files-loss-owner = son propriétaire
+ui-files-loss-acl = sa liste d'accès (ACL)
+ui-files-loss-capabilities = ses capabilities
+ui-files-loss-attributes = ses attributs étendus
+ui-files-loss-label = son étiquette de sécurité
 ui-files-home-tooltip = Aller au répertoire personnel
 ui-profile-experience = Expérience visuelle
 ui-profile-experience-composition = Activer la composition du bureau
@@ -6383,6 +6403,70 @@ ui-tool-authkeys-refresh = Actualiser
 ui-tool-authkeys-refreshing = En cours...
 ui-tool-authkeys-remove = Retirer
 ui-tool-authkeys-cancel = Annuler
+ui-tool-authkeys-replace-title = Remplacer une clé sur ce serveur
+ui-tool-authkeys-replace-old = Clé à retirer
+ui-tool-authkeys-replace-path = Fichier de clé privée de la nouvelle clé
+ui-tool-authkeys-replace-passphrase = Phrase secrète de ce fichier, s'il en a une
+ui-tool-authkeys-replace-start = Remplacer
+ui-tool-authkeys-replace-browse = Parcourir un fichier de clé...
+ui-tool-authkeys-replace-add-question = { $server } : la partie publique de la nouvelle clé est ajoutée si elle n'y est pas encore, puis Heimdall se connecte avec cette seule clé. Rien n'est retiré sans une nouvelle question.
+ui-tool-authkeys-replace-add-confirm = Ajouter et essayer
+ui-tool-authkeys-replace-preparing = { $server } : ajout et essai de la nouvelle clé...
+ui-tool-authkeys-replace-removing = { $server } : retrait de l'ancienne clé et nouvel essai de la nouvelle...
+ui-tool-authkeys-replace-remove-confirm = Retirer l'ancienne clé
+ui-tool-authkeys-replace-old-not-accepted = Le serveur n'accepte pas l'ancienne clé actuellement.
+ui-tool-authkeys-replace-close = Fermer
+ui-tool-authkeys-replace-old-key = Ancienne clé : { $key }
+ui-tool-authkeys-replace-files-assumed = Le réglage du serveur n'a pas pu être lu : les fichiers habituels sont supposés.
+ui-tool-authkeys-replace-profiles = Les sessions et passerelles réglées sur l'ancienne clé sont à modifier.
+ui-tool-authkeys-replace-certificate = Un certificat établi pour l'ancienne clé n'est pas couvert.
+ui-tool-authkeys-replace-key-stays = La nouvelle clé a été ajoutée au serveur, et elle y reste.
+ui-tool-authkeys-replace-other-server = Cette session et la nouvelle connexion ne voient pas les mêmes fichiers : une autre machine a peut-être répondu.
+ui-tool-authkeys-replace-not-removed = Rien n'a été retiré. { $why }
+ui-tool-authkeys-replace-no-session = Le serveur, le compte ou la route de cette session ne peut pas être reconstitué.
+ui-tool-authkeys-replace-no-answer = Le serveur n'a pas répondu, ou son identité n'est pas celle de confiance.
+ui-tool-authkeys-replace-key-unavailable = La nouvelle clé est inutilisable : vérifiez le fichier et sa phrase secrète, ou l'agent.
+ui-tool-authkeys-replace-anyone = Le serveur laisse entrer ce compte sans clé, ou une clé au hasard a été proposée et acceptée : rien ne peut être prouvé.
+ui-tool-authkeys-replace-refused = Le serveur a refusé la nouvelle clé.
+ui-tool-authkeys-replace-second-factor = Le serveur demande un second facteur après la nouvelle clé.
+ui-tool-authkeys-replace-policy-refused = La politique cryptographique stricte n'accepte aucun des algorithmes que propose ce serveur ou une passerelle.
+ui-tool-authkeys-replace-policy-missing = Aucune politique cryptographique n'a été déterminée pour ce serveur ou une passerelle : aucune connexion n'a été faite.
+ui-tool-authkeys-replace-policy-changed = La politique cryptographique de ce serveur ou d'une passerelle a changé depuis le test de la nouvelle clé. Recommencez le remplacement.
+ui-tool-authkeys-replace-files-not-read = Les fichiers de clés que lit le serveur ne sont pas tous connus.
+ui-tool-authkeys-replace-new-absent = La nouvelle clé n'est pas dans les fichiers que lit le serveur.
+ui-tool-authkeys-replace-new-options = Une ligne de la nouvelle clé porte des options qui peuvent la limiter.
+ui-tool-authkeys-replace-old-absent = L'ancienne clé n'est pas dans ces fichiers.
+ui-tool-authkeys-replace-same-key = C'est la même clé des deux côtés.
+ui-tool-authkeys-replace-authority = Une ligne de l'ancienne clé désigne une autorité de certification.
+ui-tool-authkeys-replace-changed = Un fichier a changé depuis sa lecture.
+ui-tool-authkeys-replace-symlink = Un fichier ou un dossier au-dessus est un lien symbolique.
+ui-tool-authkeys-replace-unsafe = Ce compte ne peut pas remplacer un fichier sans risque.
+ui-tool-authkeys-replace-no-tool = Le serveur n'a pas awk ou cksum.
+ui-tool-authkeys-replace-failed = Le serveur n'a pas pu modifier les fichiers.
+ui-tool-authkeys-replace-unreadable = Les fichiers n'ont pas pu être lus.
+ui-tool-authkeys-replace-revoked = Ancienne clé révoquée : le serveur l'acceptait, et le serveur qui a répondu la refuse désormais. La nouvelle clé se connecte.
+ui-tool-authkeys-replace-removed = Ancienne clé retirée de ces fichiers. La nouvelle clé se connecte. Le serveur peut encore accepter l'ancienne par des fichiers système ou une commande de clés.
+ui-tool-authkeys-replace-put-back = La nouvelle clé ne s'est pas connectée après le retrait : les fichiers ont été remis comme avant.
+ui-tool-authkeys-replace-remove-question =
+    { $count ->
+        [one] { $server } : la nouvelle clé a ouvert une connexion. Retirer l'ancienne clé de { $count } fichier, { $files } ? L'original est gardé à côté jusqu'à ce que la nouvelle clé se soit connectée une fois de plus. Si ce dossier personnel est partagé avec d'autres machines, elles perdent aussi la clé.
+       *[other] { $server } : la nouvelle clé a ouvert une connexion. Retirer l'ancienne clé de { $files } ? Les originaux sont gardés à côté jusqu'à ce que la nouvelle clé se soit connectée une fois de plus. Si ce dossier personnel est partagé avec d'autres machines, elles perdent aussi la clé.
+    }
+ui-tool-authkeys-replace-originals-left =
+    { $count ->
+        [one] La nouvelle clé se connecte, mais { $count } copie d'un original n'a pas pu être supprimée : { $files }
+       *[other] La nouvelle clé se connecte, mais ces copies des originaux n'ont pas pu être supprimées : { $files }
+    }
+ui-tool-authkeys-replace-not-put-back =
+    { $count ->
+        [one] La nouvelle clé ne s'est pas connectée après le retrait et { $count } fichier n'a pas été remis. L'original est ici : { $files }
+       *[other] La nouvelle clé ne s'est pas connectée après le retrait et les fichiers n'ont pas été remis. Les originaux sont ici : { $files }
+    }
+ui-tool-authkeys-replace-unknown =
+    { $count ->
+        [one] On ne sait pas ce que contient maintenant le serveur. Rien d'autre n'a été fait. Si la modification a été coupée, un original nommé ici peut encore être le fichier utilisé : ne le modifiez pas et ne le supprimez pas avant d'avoir regardé. Si { $count } fichier a été modifié, l'original est ici : { $files }
+       *[other] On ne sait pas ce que contient maintenant le serveur. Rien d'autre n'a été fait. Si la modification a été coupée, un original nommé ici peut encore être le fichier utilisé : ne le modifiez pas et ne le supprimez pas avant d'avoir regardé. Si les fichiers ont été modifiés, les originaux sont ici : { $files }
+    }
 ui-tool-authkeys-add = Ajouter la clé
 ui-tool-authkeys-key-label = Clé publique
 ui-tool-authkeys-key-placeholder = ssh-ed25519 AAAA... commentaire
@@ -7605,6 +7689,7 @@ ui-lookup-none = aucun
 ui-lookup-allow = Autoriser
 ui-lookup-confirm-title = Autoriser la recherche d'identifiants ?
 ui-lookup-confirm-body = Le gestionnaire de mots de passe sera interrogé avec ces valeurs, et le mot de passe qu'il donne est envoyé à cet hôte.
+ui-lookup-confirm-body-user = Cette session n'a pas de nom d'utilisateur : si le gestionnaire de mots de passe en donne un, il pourra aussi être envoyé à cet hôte.
 ui-status-lookup-waiting = Le gestionnaire de mots de passe n'a pas été interrogé : cette session vient d'un fichier importé. Clic droit sur la session importée dans la liste, puis Confirmer la recherche d'identifiants.
 ui-profile-error-lookup-not-saved = Le choix du gestionnaire de mots de passe n'a pas pu être enregistré. Vos modifications sont conservées.
 ui-import-tunnel-presets-without-gateway = { $count ->

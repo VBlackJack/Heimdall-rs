@@ -615,14 +615,9 @@ fn policy_refusal(
         AlgorithmKind::Cipher => PolicyAlgorithm::Cipher,
         AlgorithmKind::Mac => PolicyAlgorithm::Mac,
         AlgorithmKind::Key => {
-            let recorded_rsa = recorded
-                .iter()
-                .any(|known| matches!(known.algorithm(), Algorithm::Rsa { .. }));
-            let sha1_offered = theirs.iter().any(|name| name == SHA1_RSA);
-            let modern_offered = preferred_host_key_algorithms(&[])
-                .iter()
-                .any(|modern| theirs.contains(&modern.to_string()));
-            if modern_offered || !(recorded.is_empty() || recorded_rsa && sha1_offered) {
+            if modern_offered(theirs)
+                || !(recorded.is_empty() || rsa_offered_with_sha1(recorded, theirs))
+            {
                 return None;
             }
             PolicyAlgorithm::HostKey
@@ -635,6 +630,21 @@ fn policy_refusal(
         kind,
         offered: cleaned(theirs),
     })
+}
+
+/// Whether the server lists a host key algorithm other than the old ones.
+fn modern_offered(theirs: &[String]) -> bool {
+    preferred_host_key_algorithms(&[])
+        .iter()
+        .any(|modern| theirs.contains(&modern.to_string()))
+}
+
+/// Whether an RSA key is recorded and the server still offers one, with SHA-1.
+fn rsa_offered_with_sha1(recorded: &[PublicKey], theirs: &[String]) -> bool {
+    recorded
+        .iter()
+        .any(|known| matches!(known.algorithm(), Algorithm::Rsa { .. }))
+        && theirs.iter().any(|name| name == SHA1_RSA)
 }
 
 /// The name of the SHA-1 RSA host key algorithm.
@@ -744,7 +754,15 @@ fn map_handler_error(
                 fingerprint,
             }
         }
-        HandlerError::Russh(russh::Error::NoCommonAlgo { .. }) if !recorded.is_empty() => {
+        // The host key alone: a server that lacks a cipher or a key exchange in common still
+        // has its key, and so does one that signs with its recorded RSA key in SHA-1 only.
+        HandlerError::Russh(russh::Error::NoCommonAlgo {
+            kind: AlgorithmKind::Key,
+            ref theirs,
+            ..
+        }) if !recorded.is_empty()
+            && (modern_offered(theirs) || !rsa_offered_with_sha1(recorded, theirs)) =>
+        {
             // Offered only the recorded algorithms and the server has none of them.
             let algorithms: Vec<Algorithm> = recorded.iter().map(PublicKey::algorithm).collect();
             ConnectError::HostKeyAlgorithmMismatch {
@@ -1057,7 +1075,7 @@ pub(crate) enum Pinning {
 
 /// A hop about to be dialled: the keys it is checked against, and what its handler shares
 /// with the code waiting on it.
-struct Dial {
+pub(crate) struct Dial {
     host: String,
     port: u16,
     known_hosts: KnownHosts,
@@ -1081,7 +1099,10 @@ struct Dial {
 impl Dial {
     /// Ready to dial `profile`: its host name checked, the keys trusted for it read, and the
     /// trust rules read once: a file of them that cannot be read refuses the connection.
-    fn new(profile: &SshProfile, options: &ConnectOptions) -> Result<Self, ConnectError> {
+    pub(crate) fn new(
+        profile: &SshProfile,
+        options: &ConnectOptions,
+    ) -> Result<Self, ConnectError> {
         let host = validate_host(&profile.host)?;
         let port = profile.port;
         let policy = hop_policy(profile, options)?;
@@ -1110,7 +1131,7 @@ impl Dial {
     /// Connects over TCP or, when `carrier` is given, over a connection it opens onward, and
     /// exchanges keys, the server's checked; within the connection's time, `cancel` ending
     /// it at any point. The pins are consulted only when no key is recorded.
-    async fn exchange(
+    pub(crate) async fn exchange(
         &self,
         profile: &SshProfile,
         carrier: Option<&client::Handle<ClientHandler>>,
@@ -1192,9 +1213,28 @@ impl Dial {
         }
     }
 
+    /// Whether the strict crypto policy applies to this hop.
+    pub(crate) fn strict(&self) -> bool {
+        self.policy == Some(CryptoPolicy::StrictModern)
+    }
+
+    /// The host, as the trust files name it.
+    pub(crate) fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub(crate) fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// What the connection shares with the code holding it.
+    pub(crate) fn routes(&self) -> &Routes {
+        &self.routes
+    }
+
     /// Records in full the key that matched a pin, when it is to be; or, for a key the
     /// file trusts, that the server presented it now, later and off the connection's way.
-    fn record(&self, pinning: Pinning) {
+    pub(crate) fn record(&self, pinning: Pinning) {
         if pinning != Pinning::Record {
             return;
         }
@@ -1379,7 +1419,7 @@ pub(crate) async fn hop<P: Prompter>(
         options,
         cancel,
         server_message: &dial.server_message,
-        strict: dial.policy == Some(CryptoPolicy::StrictModern),
+        strict: dial.strict(),
     })
     .await?;
 

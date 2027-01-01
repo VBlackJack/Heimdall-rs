@@ -438,7 +438,9 @@ fn split_words(template: &str) -> Result<Vec<(String, bool)>, TemplateProblem> {
     Ok(words)
 }
 
-fn contains_placeholder(template: &str, name: &str) -> bool {
+/// Whether `template` uses the placeholder `name`, whatever its case.
+#[must_use]
+pub fn contains_placeholder(template: &str, name: &str) -> bool {
     template
         .to_ascii_lowercase()
         .contains(&name.to_ascii_lowercase())

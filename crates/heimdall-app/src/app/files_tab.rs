@@ -513,6 +513,15 @@ pub enum FilesMessage {
         /// The file's entry.
         index: usize,
     },
+    /// What saving over a file opened in an editor loses was asked.
+    LossProbed {
+        /// Tab.
+        tab: TabId,
+        /// The server's file.
+        remote: RemotePath,
+        /// What a replace of it loses.
+        losses: heimdall_files::loss_probe::Losses,
+    },
     /// The copies of a paste or a duplicate ended.
     Copied {
         /// Tab.
@@ -521,6 +530,13 @@ pub enum FilesMessage {
         results: Vec<(RemotePath, Result<RemotePath, FilesError>)>,
         /// A duplicate, rather than a paste.
         duplicate: bool,
+    },
+    /// A paste from another server ended.
+    CopiedAcross {
+        /// Tab pasted in.
+        tab: TabId,
+        /// What was copied, and what was left out.
+        across: crate::files::Across,
     },
     /// The moves of a paste ended.
     Moved {
@@ -885,6 +901,12 @@ impl std::fmt::Debug for FilesMessage {
             Self::OpenInEditor { tab, index } => {
                 write!(f, "OpenInEditor({}, {index})", tab.value())
             }
+            Self::CopiedAcross { tab, across } => {
+                write!(f, "CopiedAcross({}, {})", tab.value(), across.results.len())
+            }
+            Self::LossProbed { tab, losses, .. } => {
+                write!(f, "LossProbed({}, {})", tab.value(), losses.any())
+            }
             Self::Copied { tab, results, .. } => {
                 write!(f, "Copied({}, {})", tab.value(), results.len())
             }
@@ -1182,6 +1204,7 @@ impl App {
     ) -> Vec<Effect> {
         let mut not_a_folder = None;
         if let Some(files) = self.files_mut(tab) {
+            let ftp = matches!(files.client, Some(heimdall_files::RemoteSession::Ftp(_)));
             let pane = &mut files.remote;
             // Asked for before another one, or given up with Escape: the folder shown stays.
             if !pane.awaits(request) {
@@ -1191,9 +1214,23 @@ impl App {
                 Ok((path, entries, left_out)) => {
                     pane.answered();
                     pane.entering_link = None;
+                    let same_folder = pane.shows_folder(&path);
+                    let wanted = pane.take_wanted().filter(|wanted| wanted.parent() == path);
                     pane.arrived(&path);
                     pane.path = path;
-                    pane.show(entries);
+                    pane.set_aside = if ftp {
+                        let names: Vec<(&[u8], bool)> = entries
+                            .iter()
+                            .map(|entry| (entry.name.as_slice(), entry.kind == EntryKind::File))
+                            .collect();
+                        heimdall_files::set_aside(&names)
+                    } else {
+                        Vec::new()
+                    };
+                    let name = wanted.as_ref().and_then(RemotePath::file_name);
+                    let is_wanted =
+                        |entry: &crate::files::RemoteEntry| Some(entry.name.as_slice()) == name;
+                    pane.show_again(entries, same_folder, name.is_some().then_some(&is_wanted));
                     // Said for this folder alone: the next listing says it again or not.
                     pane.left_out = left_out;
                     pane.error = None;
@@ -1232,9 +1269,16 @@ impl App {
             match result {
                 Ok((path, entries)) => {
                     pane.answered();
+                    let same_folder = pane.shows_folder(&path);
+                    let wanted = pane
+                        .take_wanted()
+                        .filter(|wanted| wanted.parent() == Some(path.as_path()));
                     pane.arrived(&path);
                     pane.path = path;
-                    pane.show(entries);
+                    let name = wanted.as_deref().and_then(std::path::Path::file_name);
+                    let is_wanted =
+                        |entry: &crate::files::LocalEntry| Some(entry.name.as_os_str()) == name;
+                    pane.show_again(entries, same_folder, name.is_some().then_some(&is_wanted));
                     pane.error = None;
                 }
                 Err(error) => {
@@ -1303,10 +1347,16 @@ impl App {
             FilesMessage::ToggleRootLog { tab } => self.toggle_root_log(tab),
             FilesMessage::StopBatch { tab } => self.stop_batch(tab),
             FilesMessage::OperationDone { tab, side, result } => {
-                if let (Some(files), Err(error)) = (self.files_mut(tab), &result) {
+                if let Some(files) = self.files_mut(tab) {
                     match side {
-                        Side::Remote => files.remote.error = Some(error.clone()),
-                        Side::Local => files.local.error = Some(error.clone()),
+                        Side::Remote => files.remote.operation_ended(result.is_ok()),
+                        Side::Local => files.local.operation_ended(result.is_ok()),
+                    }
+                    if let Err(error) = &result {
+                        match side {
+                            Side::Remote => files.remote.error = Some(error.clone()),
+                            Side::Local => files.local.error = Some(error.clone()),
+                        }
                     }
                 }
                 self.list(tab, side)
@@ -1347,6 +1397,15 @@ impl App {
                 results,
                 duplicate,
             } => self.copied(tab, results, duplicate),
+            FilesMessage::CopiedAcross { tab, across } => self.copied_across(tab, across),
+            FilesMessage::LossProbed {
+                tab,
+                remote,
+                losses,
+            } => {
+                self.loss_probed(tab, remote, losses);
+                Vec::new()
+            }
             message @ (FilesMessage::PathEdited { .. }
             | FilesMessage::PathCancelled { .. }
             | FilesMessage::GoTo { .. }
@@ -2187,6 +2246,7 @@ impl App {
             direction,
             roots,
             rows,
+            shell: files.shell.clone(),
             cancel,
         })));
         self.next_turn(tab)
@@ -2299,6 +2359,7 @@ impl App {
                             choice: allowed.default_choice()?,
                             incoming: step.stamp,
                             existing: next.plan.existing(index),
+                            losses: next.plan.losses(index),
                         })
                     })
                     .collect(),
@@ -2471,6 +2532,7 @@ impl App {
             direction,
             roots: vec![picked],
             rows: vec![again],
+            shell: files.shell.clone(),
             cancel,
         })));
         self.next_turn(tab)
@@ -2842,6 +2904,17 @@ impl App {
                 _ => return None,
             })
         })();
+        match &operation {
+            Some(
+                FileOperation::RemoteMakeFolder { path: made, .. }
+                | FileOperation::RemoteRename { to: made, .. },
+            ) => files.remote.expect_made(made.clone()),
+            Some(
+                FileOperation::LocalMakeFolder { path: made }
+                | FileOperation::LocalRename { to: made, .. },
+            ) => files.local.expect_made(made.clone()),
+            _ => {}
+        }
         operation
             .into_iter()
             .map(|done| Effect::FileOperation {
