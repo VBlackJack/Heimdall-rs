@@ -18,8 +18,8 @@ Heimdall-rs diffère de MobaXterm et du Heimdall C#.
 5. Laissez **Lire cette source** coché et enregistrez.
 
 La carte dit combien de sessions la source contient, ou pourquoi son fichier n'a pas pu être
-lu. La source apparaît dans l'arbre des sessions sous un en-tête à elle, `Team (12)`, avec ses
-dossiers MobaXterm dessous. Un fichier de plus de 16 Mo n'est pas lu, et une source contient
+lu. La source apparaît dans l'arbre des sessions sous un en-tête à elle, `Team (12)`, avec la
+liste de ses sessions dessous ; ses dossiers MobaXterm ne sont pas affichés. Un fichier de plus de 16 Mo n'est pas lu, et une source contient
 5000 sessions au plus.
 
 ## 2. Vérifier la variable de login

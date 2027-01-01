@@ -18,9 +18,9 @@ and from the C# Heimdall.
 5. Keep **Read this source** ticked and save.
 
 The card says how many sessions the source holds, or why its file could not be read. The
-source appears in the session tree under a header of its own, `Team (12)`, with its MobaXterm
-folders underneath. A file larger than 16 MB is not read, and a source holds at most 5000
-sessions.
+source appears in the session tree under a header of its own, `Team (12)`, with its sessions
+listed underneath; its MobaXterm folders are not shown. A file larger than 16 MB is not read,
+and a source holds at most 5000 sessions.
 
 ## 2. Check the login variable
 

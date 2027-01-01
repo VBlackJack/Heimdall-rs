@@ -16,8 +16,10 @@ gestionnaire de connexions distantes multi-protocoles, pour Windows et Linux.
 Linux et Windows. Aucune version officielle n'est encore publiée : elle attend des fichiers
 signés (#454).
 
-- **Protocoles :** SSH (terminal, tunnels, rebonds, agents dont Pageant et l'agent OpenSSH de
-  Windows, certificats utilisateur OpenSSH, redirection X11) ; volets de fichiers SFTP et FTP/FTPS avec transferts, édition et
+- **Protocoles :** SSH (terminal ; tunnels locaux, SOCKS5 et distants, avec favoris enregistrés ;
+  rebonds ; agents dont Pageant et l'agent OpenSSH de Windows ; certificats OpenSSH d'utilisateur
+  et d'hôte ; politique cryptographique : Standard, Moderne strict ou Compatible ancien ;
+  redirection X11) ; volets de fichiers SFTP et FTP/FTPS avec transferts, édition et
   mode sudo ; RDP (un client intégré avec presse-papiers, lecteurs et, sous Windows,
   le son (le paquet Linux n'en joue pas) ; sous Windows, un profil avec une passerelle RD Gateway
   s'ouvre de lui-même dans `mstsc.exe`, tandis que
@@ -29,11 +31,13 @@ signés (#454).
 - **Identifiants :** le coffre d'identifiants (`sealvault`), le magasin d'identifiants du
   système (Gestionnaire d'identification Windows, Secret Service), Windows Hello, les
   commandes de fournisseurs d'identifiants externes (préréglages KeePassXC, Bitwarden,
-  1Password et pass), code PIN et verrouillage, ACL de dossiers.
+  1Password et pass ; une session importée ne les interroge qu'une fois autorisée), code PIN et verrouillage, ACL de dossiers.
 - **Outils intégrés :** 59 ; dix d'entre eux sont désactivés tant que le pack Audit et
   reconnaissance n'est pas activé dans les Paramètres, sous Packs d'outils. Les 59 outils de
   Heimdall en C# sont portés sauf son Privilege Launcher, et le gestionnaire
-  d'`authorized_keys`, une entrée de menu en C#, est ici un outil.
+  d'`authorized_keys`, une entrée de menu en C#, est ici un outil. Il remplace aussi une clé
+  sur un serveur, avec la preuve que la nouvelle se connecte, et cherche une clé sur plusieurs ;
+  l'Audit de serveur SSH peut vérifier plusieurs serveurs à la fois.
 - **Bibliothèque de commandes :** les 527 actions livrées, les runbooks, l'historique, la
   capture depuis un terminal, l'import et l'export, la synchronisation Git.
 - **Imports :** les données de Heimdall en C#, MobaXterm, mRemoteNG, RDCMan, les sessions

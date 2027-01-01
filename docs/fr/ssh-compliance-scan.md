@@ -26,7 +26,7 @@ Les profils et passerelles des sources partagées ne sont pas inclus.
 | Clé absente, illisible, de plus de 256 Ko, ou qui n'est pas une clé privée | Avertissement |
 | Clé sans phrase secrète | Avertissement |
 | Certificat nommé par un profil, absent ou qui ne se lit pas comme un certificat | Avertissement |
-| Profil qui propose aussi les anciens algorithmes | Avertissement |
+| Profil ou passerelle qui propose aussi les anciens algorithmes (politique crypto Compatible ancien) | Avertissement |
 | Clé d'hôte RSA approuvée de moins de 2048 bits, ou clé DSA | Avertissement |
 
 Un certificat abîmé ou trop gros trouvé à côté d'une clé n'a aucun constat : une connexion

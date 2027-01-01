@@ -25,7 +25,7 @@ Profiles and gateways of shared sources are not included.
 | Key missing, unreadable, over 256 KB, or not a private key | Warning |
 | Key without a passphrase | Warning |
 | Certificate named by a profile that is missing or not readable as a certificate | Warning |
-| Profile that also offers the older algorithms | Warning |
+| Profile or gateway that also offers the older algorithms (crypto policy Legacy Compatible) | Warning |
 | Trusted RSA host key under 2048 bits, or a DSA one | Warning |
 
 A broken or oversized certificate found beside a key has no finding: a connection ignores it.

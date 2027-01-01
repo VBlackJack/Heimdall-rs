@@ -65,7 +65,7 @@ version de test ne soit jamais prise pour la vraie application.
 
 | Dossier | Ce qu'il remplace | Ce qu'il contient |
 |---|---|---|
-| `config` | `%APPDATA%\Heimdall-rs\config` | profils, réglages, coffre, `known_hosts`, épinglages et détails des clés d'hôte, instantané de session, état de la fenêtre, dispositions partagées, macros, le verrou d'instance unique |
+| `config` | `%APPDATA%\Heimdall-rs\config` | profils, réglages, coffre, `known_hosts`, la politique SSH (`ssh-policy.toml`), épinglages et détails des clés d'hôte, instantané de session, état de la fenêtre, dispositions partagées, macros, le verrou d'instance unique |
 | `data` | `%LOCALAPPDATA%\Heimdall-rs\data` | journaux et rapports de plantage, fichiers en cours d'édition, historique des analyses (`network-scans`) et base de connaissances (`network-kb.json`) de la Cartographie réseau, les notes (`config\notes` : celles de l'outil Notes et celles créées depuis l'arborescence des sessions) |
 | `legacy` | `%LOCALAPPDATA%\Heimdall` | les données du Heimdall C#, source de la migration |
 | `home` | le dossier de profil de l'utilisateur | `.ssh\known_hosts` (import et export), `.Xauthority`, le départ de l'onglet Fichiers, le départ `.ssh` des boîtes de dialogue, le `~` d'un import de configuration OpenSSH, `.putty\sessions` |
@@ -138,7 +138,8 @@ Heimdall C#. Ce n'est pas le bac à sable décrit plus haut :
 - L'enrôlement Windows Hello est désactivé : l'identifiant de clé appartient à l'utilisateur,
   hors de tout dossier.
 - Les dossiers personnel, Documents et temporaire restent ceux de l'utilisateur, comme dans le
-  C# : l'instance lit le vrai `~/.ssh/known_hosts` pour un import, les sessions PuTTY et les
+  C# : l'instance lit le vrai `~/.ssh/known_hosts` pour un import et, à chaque
+  démarrage, pour ses lignes `@revoked`, les sessions PuTTY et les
   données du Heimdall C# pour une migration. Une entrée du Gestionnaire d'identification Windows
   nommée par un profil est seulement lue, comme dans le C#.
 - Le dossier est vérifié comme le dossier de données de test : un chemin complet, créé s'il

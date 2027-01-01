@@ -6,8 +6,8 @@ The policy says which algorithms Heimdall-rs offers to an SSH server.
 
 | Level | What is offered |
 |---|---|
-| **Standard (PQ + modern preferred)** | The default algorithms, the post-quantum hybrid key exchange first. A session that has "legacy algorithms" allowed also gets the old ones after them. |
-| **Strict Modern (SecNumCloud / ANSSI)** | Only the strongest key exchanges: ML-KEM768 with X25519, Curve25519, Diffie-Hellman groups 16 and 18 with SHA-512. Ciphers, MACs and host keys are those of Standard. A session's "legacy algorithms" box is ignored. |
+| **Standard (PQ + modern preferred)** | The default algorithms, the post-quantum hybrid key exchange first. A session that an earlier version set to allow old algorithms still gets them after the others, and its editor shows Legacy Compatible. |
+| **Strict Modern (SecNumCloud / ANSSI)** | Only the strongest key exchanges: ML-KEM768 with X25519, Curve25519, Diffie-Hellman groups 16 and 18 with SHA-512. Ciphers, MACs and host keys are those of Standard. Heimdall-rs never signs with SHA-1. The old algorithms an earlier version allowed for a session are ignored. |
 | **Legacy Compatible (old appliances)** | Standard, then SHA-1 Diffie-Hellman, CBC and 3DES ciphers, HMAC-SHA1 and RSA SHA-1 host keys. |
 
 ## Where to choose it
@@ -30,13 +30,16 @@ are given up, and saving a gateway's level gives up none.
 
 ## The file
 
-The levels are kept in `ssh-policy.toml`, beside the profiles. When that file cannot be used
-(missing, unreadable, damaged, too large, or written by a newer version), **no SSH connection
+The levels are kept in `ssh-policy.toml`, beside the profiles. The file exists only once
+something differs from the default: a new installation has none, and connects as Standard.
+
+When that file cannot be used (missing although a level was set, unreadable, damaged, too large, or written by a newer version), **no SSH connection
 is made** until it is repaired or reset. Heimdall-rs says so at start and in the settings, and
 offers **Reset SSH policy**. The reset loses the global level, the level of each session and
 gateway, the agent confirmation and the variables; sessions, gateways and passwords are kept,
-and so is a copy of the file beside it (none when the file is missing). After a reset, or when the global level is no longer
-Strict, the "legacy algorithms" boxes of the sessions apply again.
+and so is a copy of the file beside it (none when the file is missing). After a reset, or when the global
+level is no longer Strict, sessions that an earlier version set to allow old algorithms get
+them again.
 
 **Reset defaults** in the settings keeps the policy.
 
