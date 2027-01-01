@@ -615,14 +615,9 @@ fn policy_refusal(
         AlgorithmKind::Cipher => PolicyAlgorithm::Cipher,
         AlgorithmKind::Mac => PolicyAlgorithm::Mac,
         AlgorithmKind::Key => {
-            let recorded_rsa = recorded
-                .iter()
-                .any(|known| matches!(known.algorithm(), Algorithm::Rsa { .. }));
-            let sha1_offered = theirs.iter().any(|name| name == SHA1_RSA);
-            let modern_offered = preferred_host_key_algorithms(&[])
-                .iter()
-                .any(|modern| theirs.contains(&modern.to_string()));
-            if modern_offered || !(recorded.is_empty() || recorded_rsa && sha1_offered) {
+            if modern_offered(theirs)
+                || !(recorded.is_empty() || rsa_offered_with_sha1(recorded, theirs))
+            {
                 return None;
             }
             PolicyAlgorithm::HostKey
@@ -635,6 +630,21 @@ fn policy_refusal(
         kind,
         offered: cleaned(theirs),
     })
+}
+
+/// Whether the server lists a host key algorithm other than the old ones.
+fn modern_offered(theirs: &[String]) -> bool {
+    preferred_host_key_algorithms(&[])
+        .iter()
+        .any(|modern| theirs.contains(&modern.to_string()))
+}
+
+/// Whether an RSA key is recorded and the server still offers one, with SHA-1.
+fn rsa_offered_with_sha1(recorded: &[PublicKey], theirs: &[String]) -> bool {
+    recorded
+        .iter()
+        .any(|known| matches!(known.algorithm(), Algorithm::Rsa { .. }))
+        && theirs.iter().any(|name| name == SHA1_RSA)
 }
 
 /// The name of the SHA-1 RSA host key algorithm.
@@ -744,7 +754,15 @@ fn map_handler_error(
                 fingerprint,
             }
         }
-        HandlerError::Russh(russh::Error::NoCommonAlgo { .. }) if !recorded.is_empty() => {
+        // The host key alone: a server that lacks a cipher or a key exchange in common still
+        // has its key, and so does one that signs with its recorded RSA key in SHA-1 only.
+        HandlerError::Russh(russh::Error::NoCommonAlgo {
+            kind: AlgorithmKind::Key,
+            ref theirs,
+            ..
+        }) if !recorded.is_empty()
+            && (modern_offered(theirs) || !rsa_offered_with_sha1(recorded, theirs)) =>
+        {
             // Offered only the recorded algorithms and the server has none of them.
             let algorithms: Vec<Algorithm> = recorded.iter().map(PublicKey::algorithm).collect();
             ConnectError::HostKeyAlgorithmMismatch {

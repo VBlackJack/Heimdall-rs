@@ -72,6 +72,8 @@ meant for users is published separately.
 
 ### Fixed
 
+- A server with a known key that lacks a common cipher, MAC or key exchange, or signs with its
+  recorded RSA key in SHA-1 only, is no longer said to have dropped its key type.
 - SSH Config Generator: a host name typed as `""` is asked for like a missing one, instead
   of writing a `HostName` line OpenSSH refuses.
 - Command Library: a value prefilled from the session in another case than the choice
