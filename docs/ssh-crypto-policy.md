@@ -50,7 +50,7 @@ The import keeps **Strict** only:
 
 Everything else is listed in the import summary as left out: Legacy Compatible levels, the
 strict level of a gateway of a picked file, and any strict level that could not be written.
-The **global** level of the C# is not imported: set it in the settings.
+The **global** level of the C# is not imported, and the import does not say so: set it in the settings.
 
 ## Limits
 

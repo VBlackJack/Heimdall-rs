@@ -54,7 +54,7 @@ L'import ne reprend que le niveau **strict** :
 
 Tout le reste est listé dans le bilan de l'import comme non repris : les niveaux Compatible
 ancien, le niveau strict d'une passerelle d'un fichier choisi, et tout niveau strict qui n'a
-pas pu être écrit. Le niveau **global** du C# n'est pas importé : réglez-le dans les
+pas pu être écrit. Le niveau **global** du C# n'est pas importé, et l'import ne le dit pas : réglez-le dans les
 paramètres.
 
 ## Limites
