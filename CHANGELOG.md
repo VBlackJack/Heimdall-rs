@@ -89,6 +89,25 @@ meant for users is published separately.
   tools stays in memory, hidden, while locked. A typed HMAC key, parameter values and a run's
   values are still wiped. Quitting while locked asks first.
 - A save window left open behind a lock no longer writes its file; it is said after the unlock.
+- A folder pasted from another server now says how many links, special files or unusable names
+  it left out, instead of only "Paste complete".
+- An FTP replace interrupted after the old file was set aside now names the hidden backup, and
+  a folder upload stops there.
+- A file whose name is close to 255 bytes is uploaded, downloaded and copied: the names of the
+  temporary, part, backup and staging files made from it are shortened.
+- An FTP folder holding a copy set aside by an interrupted replace now says so, even with
+  hidden files not shown. Copies left by the C# application are not recognised.
+- An FTP server sending a name that is not UTF-8 is now said so when it refuses the name back,
+  and deleting a folder that holds such a file stops before anything is deleted.
+- A server refusing another session now says so for a copy on the server and for sudo, instead
+  of "The SFTP session ended"; nothing is counted as run as root, and a save is tried again.
+- Over SFTP, an upload over a file now says in the conflict question what replacing it loses
+  (owner, access list, capabilities, extended attributes, security label), and opening a file
+  in an editor says what saving over it loses. Saves are sent as before; nothing is said when
+  the server cannot answer.
+- A new folder or a renamed entry is selected once the folder is listed again, and Refresh
+  keeps the entries selected (the list is not scrolled to them). A selection changed while the
+  operation ran is left as it is.
 - Linux: zbus updated to 5.19.3, which fixes the deadlock of RUSTSEC-2026-0752. It concerns programs
   that offer D-Bus services; Heimdall-rs only calls them.
 

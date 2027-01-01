@@ -820,6 +820,20 @@ ui-files-conflict-apply = Apply
 ui-files-conflict-folder-skip = This folder and all of its planned contents will be skipped.
 ui-files-error-destination-not-a-file = Upload refused: the destination already exists and is not a regular file.
 ui-files-error-replace-not-safe = Upload refused: the destination already exists and the server cannot replace it safely, so it was left as it is.
+ui-files-error-left-aside = The replacement was interrupted. If the file is missing, its previous version is on the server as the hidden file "{ $name }": show hidden files and rename it.
+ui-files-set-aside-missing = Heimdall found "{ $name }" on the server: a copy set aside while replacing a file, whose replacement never arrived. The file it was made from is not in this folder, so this copy holds its only contents. Heimdall left it where it is.
+ui-files-set-aside-present = Heimdall found "{ $name }" on the server: a copy set aside while replacing a file, which should have been deleted afterwards. The file it was made from is in this folder, so nothing is missing; this copy holds the previous version. Heimdall left it where it is.
+ui-files-set-aside-unread = Heimdall found "{ $name }" on the server: a copy set aside while replacing a file. Some lines of this folder could not be read, so check whether the original is there.
+ui-files-error-name-unreadable = This server sent a name Heimdall cannot read. Nothing was done to it.
+ui-files-error-name-unreadable-started = This server sent a name Heimdall cannot read. Some entries may already be deleted.
+ui-files-error-session-refused = The server refused another session on this connection. Copying on the server and sudo need one.
+ui-files-loss = Replacing this file loses: { $what }.
+ui-files-loss-save = Saving over "{ $name }" loses: { $what }.
+ui-files-loss-owner = its owner
+ui-files-loss-acl = its access list (ACL)
+ui-files-loss-capabilities = its capabilities
+ui-files-loss-attributes = its extended attributes
+ui-files-loss-label = its security label
 ui-files-error-too-large = The folder holds too many entries to walk.
 ui-files-error-invalid-name = That name cannot be used.
 ui-files-error-exists = An entry of that name exists already.
@@ -2388,6 +2402,10 @@ ui-status-files-cut = { $count ->
    *[other] { $count } items cut
 }
 ui-status-files-pasted = Paste complete
+ui-status-files-pasted-left-out = { $count ->
+    [one] Paste complete, { $count } entry left out (a link, a special file or an unusable name)
+   *[other] Paste complete, { $count } entries left out (links, special files or unusable names)
+}
 ui-status-path-copied = Path copied: { $path }
 ui-files-menu-copy = Copy
 ui-files-menu-duplicate = Duplicate

@@ -170,6 +170,21 @@ pub struct Spec {
     /// The methods listed once a key reached the signature check and was refused, when
     /// they are not the ones listed before.
     pub after_refused_key: Option<Vec<MethodKind>>,
+    /// What it does with a session channel asked for.
+    pub sessions: Sessions,
+}
+
+/// What the test server does with a session channel a client asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sessions {
+    /// Takes it.
+    Open,
+    /// Refuses the one of this number, the first being 1: it allows no more just then.
+    Refused(usize),
+    /// Never answers, neither taking nor refusing it.
+    Silent,
+    /// Takes it after this long.
+    Late(Duration),
 }
 
 impl Default for Spec {
@@ -200,6 +215,7 @@ impl Default for Spec {
             after_keyboard: None,
             after_refused_keyboard: None,
             after_refused_key: None,
+            sessions: Sessions::Open,
         }
     }
 }
@@ -382,6 +398,8 @@ fn from_hex(text: &str) -> Vec<u8> {
 pub struct Observed {
     /// TCP connections the server accepted, whatever became of them.
     pub connections_opened: usize,
+    /// Channels clients closed.
+    pub channels_closed: usize,
     pub password_attempts: usize,
     /// Keys offered for public key authentication, accepted or not.
     pub publickey_offers: Vec<PublicKey>,
@@ -489,6 +507,7 @@ pub async fn start(spec: Spec) -> TestServer {
                 commands: std::collections::HashMap::new(),
                 x11_cookie: Vec::new(),
                 shell: None,
+                sessions: 0,
             };
             let config = config.clone();
             tokio::spawn(async move {
@@ -518,6 +537,8 @@ struct Connection {
     x11_cookie: Vec<u8>,
     /// The channel of the shell, once started.
     shell: Option<ChannelId>,
+    /// Session channels asked for so far.
+    sessions: usize,
 }
 
 fn reject() -> Auth {
@@ -829,7 +850,19 @@ impl server::Handler for Connection {
         reply: server::ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        reply.accept().await;
+        self.sessions += 1;
+        match self.spec.sessions {
+            Sessions::Silent => std::future::pending::<()>().await,
+            Sessions::Late(delay) => tokio::time::sleep(delay).await,
+            Sessions::Open | Sessions::Refused(_) => {}
+        }
+        if self.spec.sessions == Sessions::Refused(self.sessions) {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+        } else {
+            reply.accept().await;
+        }
         Ok(())
     }
 
@@ -962,6 +995,7 @@ impl server::Handler for Connection {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.observe(|o| o.channels_closed += 1);
         if self.spec.x11_on_close && self.shell == Some(channel) {
             self.open_x11(session);
         }

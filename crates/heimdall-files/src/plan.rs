@@ -33,6 +33,7 @@ use heimdall_sftp::tree::{MAX_DEPTH, MAX_ENTRIES};
 use tokio_util::sync::CancellationToken;
 
 use crate::conflict::{self, Checked, Choice, Kind, Outcome, PlanError, Planned, Policy, Target};
+use crate::loss_probe::Losses;
 use crate::{FolderReport, ItemKind, Refusal, RemoteError, RemotePath, RemoteSession};
 
 /// How many entries a download's walk finds between two reports of how far it got, as the
@@ -121,6 +122,8 @@ pub struct Plan {
     existing: HashMap<Target, Stamp>,
     /// Entries each picked entry's walk left out: links, special files, unusable names.
     left_out: Vec<usize>,
+    /// What replacing the files in the way would lose, by their entry: those asked.
+    losses: Box<[(usize, Losses)]>,
 }
 
 impl Plan {
@@ -153,6 +156,22 @@ impl Plan {
         self.existing
             .get(&folded(&step.target, self.fold()))
             .copied()
+    }
+
+    /// Keeps what replacing the files of the entries named would lose.
+    pub fn set_losses(&mut self, mut losses: Vec<(usize, Losses)>) {
+        losses.sort_unstable_by_key(|&(index, _)| index);
+        self.losses = losses.into_boxed_slice();
+    }
+
+    /// What replacing the file of entry `index` would lose; nothing when not asked.
+    #[must_use]
+    pub fn losses(&self, index: usize) -> Losses {
+        self.losses
+            .binary_search_by_key(&index, |&(at, _)| at)
+            .ok()
+            .map(|at| self.losses[at].1)
+            .unwrap_or_default()
     }
 
     /// Entries the walk of picked entry `root` left out.
@@ -577,6 +596,7 @@ impl Walk {
             Policy::Transfer,
         );
         Plan {
+            losses: Box::default(),
             download,
             roots: self.left_out.len(),
             steps: self.steps,
@@ -680,7 +700,11 @@ fn local_stamp(metadata: Option<&std::fs::Metadata>) -> Stamp {
 
 /// Whether a failure stops the whole transfer rather than one entry.
 fn stops(error: &RemoteError) -> bool {
-    matches!(error, RemoteError::SessionClosed | RemoteError::Cancelled)
+    // A file left aside stops the rest too: its name must be read, not lost in a count.
+    matches!(
+        error,
+        RemoteError::SessionClosed | RemoteError::Cancelled | RemoteError::LeftAside { .. }
+    )
 }
 
 fn folded(target: &[Vec<u8>], fold: fn(&[u8]) -> Vec<u8>) -> Target {
