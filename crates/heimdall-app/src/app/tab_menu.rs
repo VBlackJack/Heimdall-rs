@@ -389,6 +389,10 @@ impl App {
         // A new profile: saved under an identifier of its own.
         draft.editing = None;
         draft.agent_key = kept;
+        draft.policy_from = match profile.as_ref() {
+            TabProfile::Ssh(profile) => Some(profile.id.clone()),
+            _ => None,
+        };
         self.dialog = Some(Dialog::EditProfile {
             draft: Box::new(draft),
             error: None,

@@ -649,3 +649,46 @@ fn a_profile_file_that_cannot_tell_leaves_the_policy_unmarked() {
         assert_eq!(store.resolve(&id("g")), Ok(CryptoPolicy::StrictModern));
     }
 }
+
+#[test]
+fn profiles_that_cannot_be_saved_leave_the_policy_as_it_was() {
+    let (_dir, mut profiles) = setup();
+    let mut store = SshPolicyStore::open(&mut profiles);
+    let g = id("g");
+    let mut policy = SshPolicy::default();
+    policy.set_global(Some(STRICT));
+    policy.set_own(&g, Some(OLD));
+    policy.set_variables(&g, vec!["LANG".to_owned()]);
+    store.save(policy.clone(), &mut profiles).expect("save");
+    // Changed outside: the profiles are refused.
+    let changed = format!("{}\n# outside\n", profile_text(&profiles));
+    fs::write(profiles.path(), changed).expect("outside");
+    let failed = store.change_profiles(
+        &mut profiles,
+        ProfileChange::Import(std::slice::from_ref(&g)),
+        |_| (),
+    );
+    assert!(failed.is_err(), "{failed:?}");
+    assert_eq!(store.policy().expect("usable"), &policy);
+    assert_eq!(reopen(&profiles).1.state(), PolicyState::Loaded(&policy));
+}
+
+#[test]
+fn a_new_owner_of_an_identifier_keeps_a_standard_stricter_than_the_global_level() {
+    let (_dir, mut profiles) = setup();
+    let mut store = SshPolicyStore::open(&mut profiles);
+    let g = id("g");
+    let standard = PolicyChoice::Known(CryptoPolicy::Standard);
+    let mut policy = SshPolicy::default();
+    policy.set_global(Some(OLD));
+    policy.set_own(&g, Some(standard.clone()));
+    store.save(policy, &mut profiles).expect("save");
+    store
+        .change_profiles(
+            &mut profiles,
+            ProfileChange::Import(std::slice::from_ref(&g)),
+            |_| (),
+        )
+        .expect("imported");
+    assert_eq!(store.policy().expect("usable").own(&g), Some(&standard));
+}

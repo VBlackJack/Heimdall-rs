@@ -491,6 +491,9 @@ pub enum Notice {
     SettingsImportFailed(String),
     /// The profiles were saved, the SSH policy file could not follow them.
     SshPolicyNotUpdated,
+    /// Nothing was opened: what the SSH policy says of the source cannot be read, for this
+    /// reason.
+    SshPolicyRefused(UiError),
     /// The gateway of this name was deleted.
     GatewayDeleted(String),
     /// This many sessions of a missing gateway were sent through another.

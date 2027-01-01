@@ -420,6 +420,19 @@ impl App {
         self.merge_import_in(report, &[], replacing, false)
     }
 
+    /// The identifiers the policy follows an import of: every SSH profile and gateway of
+    /// `report`. A saved session a `MobaXterm` file is merged into, one of `known`, keeps its
+    /// switches, and so its policy.
+    fn brought_ids(&self, report: &ImportReport, known: &HashSet<ProfileId>) -> Vec<ProfileId> {
+        report
+            .profiles
+            .iter()
+            .map(|profile| profile.id.clone())
+            .filter(|id| !(known.contains(id) && self.saved_ssh(id)))
+            .chain(report.gateways.iter().map(|gateway| gateway.id.clone()))
+            .collect()
+    }
+
     /// As [`Self::merge_import_replacing`], the empty `folders` of the file kept too: a folder
     /// the sessions have made already is left as it is. With `mobaxterm`, the file's sessions
     /// are merged into the saved ones that carry their identifiers instead of replacing them.
@@ -445,12 +458,7 @@ impl App {
             |item| !matches!(&item.subject, ResetSubject::Profile(id) if known.contains(id)),
         );
         let limited = self.limited_sessions();
-        let brought: Vec<ProfileId> = report
-            .profiles
-            .iter()
-            .map(|profile| profile.id.clone())
-            .chain(report.gateways.iter().map(|gateway| gateway.id.clone()))
-            .collect();
+        let brought = self.brought_ids(&report, &known);
         let defaults = self.settings.rdp_defaults;
         let merged = self.follow(ProfileChange::Import(&brought), |store, following| {
             let incoming = Incoming {
@@ -625,7 +633,7 @@ fn merge_sessions(
     ),
 ) -> (MergeReport, Vec<ProfileId>) {
     if mobaxterm {
-        return store.merge_mobaxterm(ssh, rdp, telnet, vnc);
+        return ssh_policy::merge_mobaxterm(store, following, (ssh, rdp, telnet, vnc));
     }
     let merged = [
         ssh_policy::import_ssh(store, following, ssh),

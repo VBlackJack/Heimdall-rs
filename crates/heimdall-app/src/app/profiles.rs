@@ -23,6 +23,7 @@ use super::ssh_policy;
 use heimdall_core::credentials::{CredentialProtocol, Endpoint, rdp_account};
 use heimdall_core::profile::{LocalApproval, ProfileId};
 use heimdall_core::ssh_policy::ProfileChange;
+use heimdall_core::store::StoreError;
 use heimdall_core::winrm;
 use heimdall_ssh::Secret;
 use heimdall_term::local;
@@ -358,13 +359,19 @@ impl App {
             .and_then(|editing| self.profile_summary(editing))
             .map(|summary| summary.name.clone())
             .filter(|old| *old != draft.name.trim());
-        let created: Vec<ProfileId> = draft
-            .editing
-            .is_none()
+        let carried = match self.carry_policy(&draft, &profile) {
+            Ok(carried) => carried,
+            Err(error) => {
+                self.dialog = Some(Dialog::save_failed(&error));
+                return;
+            }
+        };
+        // What was just written for a new identifier is not what an earlier owner left.
+        let created: Vec<ProfileId> = (draft.editing.is_none() && !carried)
             .then(|| saved_id(&profile).clone())
             .into_iter()
             .collect();
-        let result = self.follow(ProfileChange::Create(&created), |store, _| {
+        let result = self.follow(ProfileChange::Create(&created), |store, following| {
             match profile {
                 // Steps written in the form are approved by the one who wrote them, as the
                 // C# dialog confirms them when it saves; steps that arrived by an import keep
@@ -381,7 +388,7 @@ impl App {
                         .iter()
                         .find(|existing| existing.id == saved)
                         .is_none_or(|existing| draft.remote_forward_edited(existing.forwards));
-                    let report = store.merge([profile]);
+                    let report = ssh_policy::save_ssh(store, following, profile);
                     if let Some((bind, local)) = forward.filter(|_| forward_written) {
                         store.approve_remote_forward(&saved, bind, local);
                     }
@@ -511,6 +518,26 @@ impl App {
                 draft.passphrase == SavedSecret::Cleared,
             );
         }
+    }
+
+    /// Writes, before the profile itself, the own SSH policy the new profile of `draft` takes
+    /// from the session never saved it was filled from; whether there was one.
+    fn carry_policy(
+        &mut self,
+        draft: &ProfileDraft,
+        profile: &DraftProfile,
+    ) -> Result<bool, StoreError> {
+        let choice = draft
+            .policy_from
+            .as_ref()
+            .and_then(|from| self.kept_policies.get(from).cloned());
+        let (Some(choice), DraftProfile::Ssh(_), None) = (choice, profile, &draft.editing) else {
+            return Ok(false);
+        };
+        let new = saved_id(profile).clone();
+        self.edit_ssh_policy(|policy| policy.set_own(&new, Some(choice)))
+            .map_err(|error| self.as_store_error(*error))?;
+        Ok(true)
     }
 
     /// The server and account a password saved now for profile `id` is for, from the

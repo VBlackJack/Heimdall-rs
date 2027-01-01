@@ -602,6 +602,12 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::SettingsImportNewer
             | Notice::SettingsImportFailed(_)) => settings_notice(notice),
             Notice::SshPolicyNotUpdated => fl!("ui-status-ssh-policy-not-updated"),
+            Notice::SshPolicyRefused(reason) => {
+                fl!(
+                    "ui-status-ssh-policy-refused",
+                    reason = crate::texts::error(reason)
+                )
+            }
             Notice::GatewayDeleted(name) => {
                 fl!("ui-status-gateway-deleted", name = server_text(name))
             }

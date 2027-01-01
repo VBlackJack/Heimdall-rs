@@ -17,16 +17,21 @@
 //! The SSH policy reaches every connection the application opens, each hop with its own
 //! resolved policy, and follows the profiles that are copied, deleted and imported.
 
+#[path = "../../heimdall-ssh/tests/common/mod.rs"]
+mod ssh;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use heimdall_app::profile_draft::ProfileField;
 use heimdall_app::putty::{HostKeyProbe, PuttyRefusal};
+use heimdall_app::putty_driver::{PuttyRouteEvent, putty_route_events};
 use heimdall_app::tunnel::TunnelField;
 use heimdall_app::{
-    App, AppConfig, ConnectAs, ConnectionEvent, Effect, ImportFile, Message, Notice,
-    ProfileImportMessage, QuickResult, SessionsMessage, SystemCredentials, TunnelMessage, UiError,
+    App, AppConfig, ConnectAs, ConnectionEvent, Effect, GatewaysMessage, ImportFile, Message,
+    Notice, ProfileImportMessage, QuickResult, SessionsMessage, SystemCredentials, TabMenuMessage,
+    TunnelMessage, UiError,
 };
 use heimdall_core::import::rdp_file::Conflict;
 use heimdall_core::profile::{
@@ -465,7 +470,12 @@ fn putty_is_refused_under_strict_also_when_it_came_while_probing() {
     let Some(Effect::ProbePuttyHostKey { id, profile, .. }) = effects.into_iter().next() else {
         panic!("no probe");
     };
-    set_own(&mut app, "putty", STRICT);
+    // Changed by another program: a change made here would give the launch up.
+    std::fs::write(
+        dir.path().join(POLICY_FILE),
+        "version = 1\nglobal = \"strict-modern\"\n",
+    )
+    .expect("policy");
     let effects = app.update(Message::PuttyHostKey {
         id,
         profile,
@@ -573,13 +583,17 @@ fn an_import_never_removes_a_strict() {
 #[test]
 fn what_removes_or_merges_sessions_is_in_one_place() {
     /// Calls on the profile store that must go through the policy.
-    const CALLS: [&str; 5] = [
+    const CALLS: [&str; 7] = [
+        "store.merge(",
+        ".merge_mobaxterm(",
         "store.remove(",
         ".remove_gateway(",
         ".merge_imported(",
         ".merge_gateways(",
         ".merge_gateways_imported(",
     ];
+    /// Options without policies are no policy: only these take them bare.
+    const BARE: [&str; 2] = ["proxy_secret.rs", "agent_chip.rs"];
     /// The one place.
     const ALLOWED: &str = "ssh_policy.rs";
     /// The recovered edits have a store of their own, whose removal names a file.
@@ -601,6 +615,12 @@ fn what_removes_or_merges_sessions_is_in_one_place() {
             let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
             let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
             let code = code.replace(DRAFTS, "");
+            let bare = path
+                .file_name()
+                .is_some_and(|name| BARE.iter().any(|file| name == *file));
+            if !bare && code.contains(".ssh_options()") {
+                found.push(format!("{}: .ssh_options()", path.display()));
+            }
             for call in CALLS {
                 if code.contains(call) {
                     found.push(format!("{}: {call}", path.display()));
@@ -618,4 +638,239 @@ fn what_removes_or_merges_sessions_is_in_one_place() {
         "a subdirectory is reached"
     );
     assert!(found.is_empty(), "{found:#?}");
+}
+
+/// The file cannot be read while another program writes it.
+fn damage(dir: &Path) -> Vec<u8> {
+    let path = dir.join(POLICY_FILE);
+    let held = std::fs::read(&path).expect("policy");
+    std::fs::write(&path, "version = ").expect("damaged");
+    held
+}
+
+#[test]
+fn connect_as_is_refused_while_the_choice_of_its_source_cannot_be_read() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    set_own(&mut app, "files", STRICT);
+    damage(dir.path());
+    let effects = app.update(Message::ConnectAs {
+        id: ProfileId::new("files"),
+        protocol: ConnectAs::Ssh,
+    });
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(app.tabs.is_empty());
+    assert!(
+        matches!(app.notice(), Some(Notice::SshPolicyRefused(_))),
+        "{:?}",
+        app.notice()
+    );
+}
+
+/// Deletes the session or gateway `id` in a second running copy over `dir`.
+fn delete_elsewhere(dir: &Path, id: &str, gateway: bool) {
+    let mut other = start(dir);
+    if gateway {
+        other.update(Message::Gateways(GatewaysMessage::AskDelete(
+            ProfileId::new(id),
+        )));
+        other.update(Message::ConfirmDialog);
+    } else {
+        delete(&mut other, id);
+    }
+    assert_eq!(own(&other, id), None);
+}
+
+#[test]
+fn what_another_copy_deleted_is_still_as_strict_here() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    set_own(&mut app, "direct", STRICT);
+    delete_elsewhere(dir.path(), "direct", false);
+    for _ in 0..2 {
+        assert_eq!(given(&open(&mut app, "direct")), map(&[("direct", STRICT)]));
+    }
+}
+
+#[test]
+fn a_gateway_another_copy_deleted_is_still_as_strict_here() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    set_own(&mut app, "child", STRICT);
+    delete_elsewhere(dir.path(), "child", true);
+    let route = app
+        .tool_route(&ProfileId::new("child"))
+        .expect("still listed");
+    assert_eq!(
+        given(route.options()),
+        map(&[("child", STRICT), ("gw", STRICT)])
+    );
+}
+
+#[test]
+fn a_tab_saved_as_a_profile_keeps_its_policy() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    set_own(&mut app, "files", STRICT);
+    let effects = app.update(Message::ConnectAs {
+        id: ProfileId::new("files"),
+        protocol: ConnectAs::Ssh,
+    });
+    let Some(Effect::Connect { tab, .. }) = effects.into_iter().next() else {
+        panic!("no connection");
+    };
+    let before: Vec<ProfileId> = app.profiles().iter().map(|p| p.id.clone()).collect();
+    app.update(Message::TabMenu(TabMenuMessage::SaveAsProfile(tab)));
+    app.update(Message::ConfirmDialog);
+    let saved = app
+        .profiles()
+        .iter()
+        .map(|profile| profile.id.clone())
+        .find(|id| !before.contains(id))
+        .unwrap_or_else(|| panic!("not saved: {:?}", app.dialog));
+    assert_eq!(own(&app, saved.as_str()), Some(choice(STRICT)));
+}
+
+#[test]
+fn a_mobaxterm_file_read_again_keeps_what_its_saved_session_was_given() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let before: Vec<ProfileId> = app.profiles().iter().map(|p| p.id.clone()).collect();
+    let read = |app: &mut App| {
+        app.update(Message::Sessions(SessionsMessage::FileRead(Ok(
+            ImportFile {
+                name: "sessions.mxtsessions".to_owned(),
+                text: "[Bookmarks]\nSubRep=Lab\nweb= #109#0%web.lab%22%root\n".to_owned(),
+                settings: None,
+                rename: "{name} ({n})".to_owned(),
+            },
+        ))));
+        app.update(Message::ConfirmDialog);
+        app.update(Message::DismissDialog);
+    };
+    read(&mut app);
+    let id = app
+        .profiles()
+        .iter()
+        .map(|profile| profile.id.clone())
+        .find(|id| !before.contains(id))
+        .expect("imported");
+    app.change_ssh_policy(|saved| {
+        saved.set_global(Some(choice(STANDARD)));
+        saved.set_own(&id, Some(choice(LEGACY)));
+        saved.set_variables(&id, vec!["LANG".to_owned()]);
+    })
+    .expect("saved");
+    read(&mut app);
+    let policy = app.ssh_policy().policy().expect("usable");
+    assert_eq!(policy.own(&id), Some(&choice(LEGACY)));
+    assert_eq!(policy.variables(&id), Ok(&["LANG".to_owned()][..]));
+}
+
+#[test]
+fn a_change_of_the_policy_gives_up_the_launches_still_waiting() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let effects = app.update(Message::OpenProfile(ProfileId::new("puttygw")));
+    let Some(Effect::OpenPuttyRoute { request, .. }) = effects.into_iter().next() else {
+        panic!("no route");
+    };
+    let effects = app.update(Message::OpenProfile(ProfileId::new("putty")));
+    let Some(Effect::ProbePuttyHostKey { cancel, .. }) = effects.into_iter().next() else {
+        panic!("no probe");
+    };
+    set_own(&mut app, "putty", STRICT);
+    assert!(request.cancel.is_cancelled());
+    assert!(cancel.is_cancelled());
+}
+
+#[test]
+fn a_route_resolves_its_policy_when_it_opens() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let route = app.tool_route(&ProfileId::new("child")).expect("a route");
+    set_own(&mut app, "child", STRICT);
+    assert_eq!(
+        given(&route.opening_options()),
+        map(&[("child", STRICT), ("gw", STRICT)])
+    );
+}
+
+#[tokio::test]
+async fn a_policy_that_turns_strict_behind_the_gateway_starts_no_putty() {
+    use tokio_stream::StreamExt as _;
+
+    let gateway_server = ssh::start(ssh::Spec {
+        forwarding: true,
+        methods: vec![russh::MethodKind::Password],
+        ..ssh::Spec::default()
+    })
+    .await;
+    let server = ssh::start(ssh::Spec::default()).await;
+    let dir = tempfile::tempdir().expect("dir");
+    let known = ssh::options_trusting(dir.path(), gateway_server.port, "host-ed25519").known_hosts;
+    heimdall_ssh::KnownHosts::new(&known)
+        .learn(
+            ssh::LOOPBACK,
+            server.port,
+            &ssh::host_public_key("host-ed25519"),
+        )
+        .expect("learn");
+    let mut store = ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
+    store.merge([SshProfile {
+        host: ssh::LOOPBACK.to_owned(),
+        port: server.port,
+        ssh_mode: SshMode::External,
+        ..server_profile()
+    }]);
+    store.merge_gateways([SshGateway {
+        host: ssh::LOOPBACK.to_owned(),
+        port: gateway_server.port,
+        username: Some(ssh::USER.to_owned()),
+        ..gateway("gw", None)
+    }]);
+    store.save().expect("save");
+    let mut app = start(dir.path());
+    let effects = app.update(Message::OpenProfile(ProfileId::new("far")));
+    let Some(Effect::OpenPuttyRoute { request, .. }) = effects.into_iter().next() else {
+        panic!("no route: {:?}", app.notice());
+    };
+    // Changed by another program, after the launch was asked for.
+    std::fs::write(
+        dir.path().join(POLICY_FILE),
+        "version = 1\nglobal = \"strict-modern\"\n",
+    )
+    .expect("policy");
+    let registry = heimdall_app::AnswerRegistry::default();
+    let (started, mut was_started) = tokio::sync::mpsc::channel(1);
+    let events = putty_route_events(*request, registry.clone(), move |_, _| {
+        let _ = started.try_send(());
+        None
+    });
+    tokio::pin!(events);
+    let mut refused = None;
+    while let Some(event) = tokio::time::timeout(ssh::STEP_TIMEOUT, events.next())
+        .await
+        .expect("in time")
+    {
+        match event {
+            PuttyRouteEvent::Route(ConnectionEvent::Question { question, .. }) => {
+                let answer = heimdall_app::Answer::Secret(heimdall_ssh::Secret::new(
+                    ssh::PASSWORD.to_owned(),
+                ));
+                assert!(registry.answer(question, Some(answer)));
+            }
+            PuttyRouteEvent::Launched(result) => {
+                refused = Some(result.err());
+                break;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(refused, Some(Some(PuttyRefusal::StrictPolicy)));
+    assert!(was_started.try_recv().is_err(), "nothing was started");
+}
+
+fn server_profile() -> SshProfile {
+    server("far", Some("gw"))
 }

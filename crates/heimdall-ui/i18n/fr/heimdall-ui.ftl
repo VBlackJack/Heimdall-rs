@@ -7543,4 +7543,5 @@ ui-ssh-policy-file-newer = une version plus récente l'a écrit
 ui-ssh-policy-file-too-large = il est trop volumineux
 ui-status-putty-strict-policy = PuTTY n'a pas été ouvert : la politique cryptographique stricte s'applique à cette session et ne peut pas être imposée à PuTTY. Ouvrez-la dans un onglet.
 ui-status-putty-policy = PuTTY n'a pas été ouvert. { $reason }
+ui-status-ssh-policy-refused = Rien n'a été ouvert. { $reason }
 ui-status-ssh-policy-not-updated = Les profils sont enregistrés, mais le fichier de politique SSH n'a pas pu être mis à jour.

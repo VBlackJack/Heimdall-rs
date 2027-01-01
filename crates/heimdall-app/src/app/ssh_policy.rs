@@ -20,9 +20,12 @@
 //! This is the only place that removes profiles or gateways, or merges imported SSH profiles
 //! or gateways: what does so needs a [`Following`], given only inside [`App::follow`].
 
+use std::collections::HashMap;
 use std::io;
 
-use heimdall_core::profile::{ProfileId, SshGateway, SshProfile};
+use heimdall_core::profile::{
+    ProfileId, RdpProfile, SshGateway, SshProfile, TelnetProfile, VncProfile,
+};
 use heimdall_core::ssh_policy::{
     CryptoPolicy, Followed, PolicyChoice, PolicyState, ProfileChange, Refusal, SshPolicy,
     SshPolicyError, SshPolicyStore,
@@ -31,6 +34,8 @@ use heimdall_core::store::{GatewayRemoval, MergeReport, ProfileStore, StoreError
 use heimdall_ssh::ConnectOptions;
 
 use super::{App, Notice};
+use crate::error::UiError;
+use crate::putty::PuttyRefusal;
 
 /// Proof that the store is changed inside [`App::follow`].
 pub(super) struct Following(());
@@ -61,6 +66,30 @@ pub(super) fn import_gateways(
     store.merge_gateways(gateways)
 }
 
+/// An SSH profile written: in its form, as a copy, or with a forward kept.
+pub(super) fn save_ssh(
+    store: &mut ProfileStore,
+    _: &Following,
+    profile: SshProfile,
+) -> MergeReport {
+    store.merge([profile])
+}
+
+/// The sessions a `MobaXterm` file brings, merged into the saved ones; what was merged and
+/// the sessions that moved.
+pub(super) fn merge_mobaxterm(
+    store: &mut ProfileStore,
+    _: &Following,
+    (ssh, rdp, telnet, vnc): (
+        Vec<SshProfile>,
+        Vec<RdpProfile>,
+        Vec<TelnetProfile>,
+        Vec<VncProfile>,
+    ),
+) -> (MergeReport, Vec<ProfileId>) {
+    store.merge_mobaxterm(ssh, rdp, telnet, vnc)
+}
+
 /// SSH profiles a file brings.
 pub(super) fn import_ssh(
     store: &mut ProfileStore,
@@ -70,87 +99,105 @@ pub(super) fn import_ssh(
     store.merge_imported(profiles)
 }
 
-impl App {
-    /// The policy file as last read or written: its state, whether it was found unmarked at
-    /// start, the global choice and each owner's, and the values not used yet.
-    #[must_use]
-    pub fn ssh_policy(&self) -> &SshPolicyStore {
-        &self.ssh_policy
-    }
+/// Whether `store` holds the SSH profile or gateway `id`: what has a choice in the policy.
+fn owns(store: &ProfileStore, id: &ProfileId) -> bool {
+    store.ssh_profiles().iter().any(|profile| profile.id == *id)
+        || store.gateways().iter().any(|hop| hop.id == *id)
+}
 
-    /// Changes the policy as `edit` says, from what the file holds now.
-    ///
-    /// # Errors
-    ///
-    /// As [`SshPolicyStore::save`].
-    pub fn change_ssh_policy(
-        &mut self,
-        edit: impl FnOnce(&mut SshPolicy),
-    ) -> Result<(), Box<SshPolicyError>> {
-        self.ssh_policy.refresh(&mut self.store);
-        let mut policy = self
-            .ssh_policy
-            .policy()
-            .map_err(SshPolicyError::from)?
-            .clone();
-        edit(&mut policy);
-        Ok(self.ssh_policy.save(policy, &mut self.store)?)
-    }
+/// Whether the profile file holds `id` now; `false` when it cannot be read.
+fn on_disk(store: &ProfileStore, id: &ProfileId) -> bool {
+    ProfileStore::open(store.path()).is_ok_and(|now| owns(&now, id))
+}
 
-    /// Goes back to the default policy, a copy of the file kept.
-    ///
-    /// # Errors
-    ///
-    /// As [`SshPolicyStore::reset`].
-    pub fn reset_ssh_policy(&mut self) -> Result<(), Box<SshPolicyError>> {
-        Ok(self.ssh_policy.reset(&mut self.store)?)
+/// Notes the strict and unreadable choices `policy` holds for the owners of `store`. One gone
+/// stays noted while the profile file no longer holds its owner: another running copy deleted
+/// it, and this one still lists it.
+fn remember(
+    held: &mut HashMap<ProfileId, PolicyChoice>,
+    policy: &SshPolicyStore,
+    store: &ProfileStore,
+) {
+    let Ok(policy) = policy.policy() else {
+        return;
+    };
+    let ssh = store.ssh_profiles().iter().map(|profile| &profile.id);
+    for id in ssh.chain(store.gateways().iter().map(|hop| &hop.id)) {
+        match policy.own(id) {
+            Some(PolicyChoice::Known(CryptoPolicy::Standard | CryptoPolicy::Legacy)) => {
+                held.remove(id);
+            }
+            Some(choice) => {
+                held.insert(id.clone(), choice.clone());
+            }
+            None if held.contains_key(id) && on_disk(store, id) => {
+                held.remove(id);
+            }
+            None => {}
+        }
     }
+}
 
-    /// The policy file as it is now: read again for each connection.
-    fn current_ssh_policy(&self) -> SshPolicyStore {
-        let mut policy = self.ssh_policy.clone();
+fn chosen(choice: &PolicyChoice) -> Result<CryptoPolicy, Refusal> {
+    match choice {
+        PolicyChoice::Known(policy) => Ok(*policy),
+        PolicyChoice::Unreadable(_) => Err(Refusal::Own),
+    }
+}
+
+/// The profiles and choices a hop's policy is resolved from, the file read again each time.
+#[derive(Clone)]
+pub(crate) struct PolicySnapshot {
+    policy: SshPolicyStore,
+    store: ProfileStore,
+    /// The strict choices last seen, see [`remember`].
+    held: HashMap<ProfileId, PolicyChoice>,
+    /// The choices of the sessions saved no more.
+    kept: HashMap<ProfileId, PolicyChoice>,
+}
+
+impl PolicySnapshot {
+    fn now(&self) -> (SshPolicyStore, HashMap<ProfileId, PolicyChoice>) {
+        let mut policy = self.policy.clone();
         policy.refresh(&mut self.store.clone());
-        policy
+        let mut held = self.held.clone();
+        remember(&mut held, &policy, &self.store);
+        (policy, held)
     }
 
-    /// Whether `id` is a saved SSH profile or gateway: what has a choice in the policy.
-    fn saved_policy_owner(&self, id: &ProfileId) -> bool {
-        self.store
-            .ssh_profiles()
-            .iter()
-            .any(|profile| profile.id == *id)
-            || self.store.gateways().iter().any(|hop| hop.id == *id)
-    }
-
-    /// The policy of the hop `id` under `policy`; a session saved no more keeps its own
-    /// choice.
-    fn resolve_hop(
+    /// The policy of the hop `id`: a choice another copy took away with its session, and the
+    /// choice of a session saved no more, are kept.
+    fn resolve(
         &self,
         policy: &SshPolicyStore,
+        held: &HashMap<ProfileId, PolicyChoice>,
         id: &ProfileId,
     ) -> Result<CryptoPolicy, Refusal> {
         let current = policy.resolve(id);
-        if matches!(current, Err(Refusal::File(_))) || self.saved_policy_owner(id) {
+        if matches!(current, Err(Refusal::File(_))) {
             return current;
         }
-        match self.kept_policies.get(id) {
-            Some(PolicyChoice::Known(kept)) => Ok(*kept),
-            Some(PolicyChoice::Unreadable(_)) => Err(Refusal::Own),
-            None => current,
+        if policy.policy().is_ok_and(|saved| saved.own(id).is_none())
+            && let Some(lost) = held.get(id)
+        {
+            return chosen(lost);
         }
+        if owns(&self.store, id) {
+            return current;
+        }
+        self.kept.get(id).map_or(current, chosen)
     }
 
-    /// Gives `options` the resolved policy of the hops `ids`: every hop dialled has one, the
-    /// default without a policy file.
-    pub(super) fn give_policies<'a>(
+    /// Gives `options` the resolved policy of the hops `ids`.
+    pub(crate) fn give<'a>(
         &self,
         options: &mut ConnectOptions,
         ids: impl IntoIterator<Item = &'a ProfileId>,
     ) {
-        let policy = self.current_ssh_policy();
+        let (policy, held) = self.now();
         let crypto = options.crypto.get_or_insert_default();
         for id in ids {
-            match self.resolve_hop(&policy, id) {
+            match self.resolve(&policy, &held, id) {
                 Ok(resolved) => {
                     crypto.insert(id.clone(), resolved);
                 }
@@ -161,21 +208,135 @@ impl App {
         }
     }
 
-    /// The policy of the saved or kept session `id` now, when a policy applies at all.
-    pub(super) fn applied_policy(&self, id: &ProfileId) -> Option<Result<CryptoPolicy, Refusal>> {
-        let policy = self.current_ssh_policy();
-        (policy.state() != PolicyState::Default || !self.kept_policies.is_empty())
-            .then(|| self.resolve_hop(&policy, id))
+    /// Why the policy keeps `PuTTY` from session `id` now: it cannot be held to the strict
+    /// lists, and nothing is opened that a tab would refuse.
+    pub(crate) fn putty_refusal(&self, id: &ProfileId) -> Option<PuttyRefusal> {
+        let (policy, held) = self.now();
+        if policy.state() == PolicyState::Default && self.kept.is_empty() && held.is_empty() {
+            return None;
+        }
+        match self.resolve(&policy, &held, id) {
+            Ok(CryptoPolicy::StrictModern) => Some(PuttyRefusal::StrictPolicy),
+            Ok(CryptoPolicy::Standard | CryptoPolicy::Legacy) => None,
+            Err(reason) => Some(PuttyRefusal::Policy(UiError::CryptoPolicyUnusable {
+                reason,
+            })),
+        }
+    }
+}
+
+impl App {
+    /// The policy file as last read or written: its state, whether it was found unmarked at
+    /// start, the global choice and each owner's, and the values not used yet.
+    #[must_use]
+    pub fn ssh_policy(&self) -> &SshPolicyStore {
+        &self.ssh_policy
+    }
+
+    /// Changes the policy as `edit` says, from what the file holds now; the launches still
+    /// waiting are given up.
+    ///
+    /// # Errors
+    ///
+    /// As [`SshPolicyStore::save`].
+    pub fn change_ssh_policy(
+        &mut self,
+        edit: impl FnOnce(&mut SshPolicy),
+    ) -> Result<(), Box<SshPolicyError>> {
+        self.edit_ssh_policy(edit)?;
+        self.give_up_waiting_launches();
+        Ok(())
+    }
+
+    /// Saves the policy as `edit` says.
+    pub(super) fn edit_ssh_policy(
+        &mut self,
+        edit: impl FnOnce(&mut SshPolicy),
+    ) -> Result<(), Box<SshPolicyError>> {
+        self.current_ssh_policy();
+        self.ssh_policy.refresh(&mut self.store);
+        let mut policy = self
+            .ssh_policy
+            .policy()
+            .map_err(SshPolicyError::from)?
+            .clone();
+        edit(&mut policy);
+        self.ssh_policy.save(policy, &mut self.store)?;
+        self.current_ssh_policy();
+        Ok(())
+    }
+
+    /// Goes back to the default policy, a copy of the file kept; the launches still waiting
+    /// are given up.
+    ///
+    /// # Errors
+    ///
+    /// As [`SshPolicyStore::reset`].
+    pub fn reset_ssh_policy(&mut self) -> Result<(), Box<SshPolicyError>> {
+        self.ssh_policy.reset(&mut self.store)?;
+        self.held_policies.borrow_mut().clear();
+        self.give_up_waiting_launches();
+        Ok(())
+    }
+
+    /// The policy file as it is now, read again for each connection, its strict choices
+    /// noted.
+    fn current_ssh_policy(&self) -> SshPolicyStore {
+        let mut policy = self.ssh_policy.clone();
+        policy.refresh(&mut self.store.clone());
+        remember(&mut self.held_policies.borrow_mut(), &policy, &self.store);
+        policy
+    }
+
+    /// What resolves a hop's policy later, away from the application.
+    pub(crate) fn policy_snapshot(&self) -> PolicySnapshot {
+        PolicySnapshot {
+            policy: self.current_ssh_policy(),
+            store: self.store.clone(),
+            held: self.held_policies.borrow().clone(),
+            kept: self.kept_policies.clone(),
+        }
+    }
+
+    /// Gives `options` the resolved policy of the hops `ids`: every hop dialled has one, the
+    /// default without a policy file.
+    pub(super) fn give_policies<'a>(
+        &self,
+        options: &mut ConnectOptions,
+        ids: impl IntoIterator<Item = &'a ProfileId>,
+    ) {
+        self.policy_snapshot().give(options, ids);
     }
 
     /// Keeps the own choice of the saved session `from` for the tabs opened as `id`: what
     /// they connect with once it is saved no more.
-    pub(super) fn keep_policy_as(&mut self, from: &ProfileId, id: &ProfileId) {
+    ///
+    /// # Errors
+    ///
+    /// The reason when the policy file cannot be used: what was kept stays as it is.
+    pub(super) fn keep_policy_as(
+        &mut self,
+        from: &ProfileId,
+        id: &ProfileId,
+    ) -> Result<(), Refusal> {
         let current = self.current_ssh_policy();
-        match current.policy().ok().and_then(|policy| policy.own(from)) {
-            Some(choice) => self.kept_policies.insert(id.clone(), choice.clone()),
+        let policy = current.policy().map_err(Refusal::File)?;
+        let choice = policy
+            .own(from)
+            .cloned()
+            .or_else(|| self.held_policies.borrow().get(from).cloned());
+        match choice {
+            Some(choice) => self.kept_policies.insert(id.clone(), choice),
             None => self.kept_policies.remove(id),
         };
+        Ok(())
+    }
+
+    /// Gives up what waits to start: the policy it was asked under is no longer the one.
+    fn give_up_waiting_launches(&mut self) {
+        if let Some(notice) = self.cancel_external_launches(None) {
+            self.tell(notice);
+        }
     }
 
     /// Applies `apply` to the profiles and saves them, the policy file following `change`.
@@ -185,6 +346,8 @@ impl App {
         change: ProfileChange<'_>,
         apply: impl FnOnce(&mut ProfileStore, &Following) -> T,
     ) -> Result<T, StoreError> {
+        // Noted before the file is read again for the change.
+        self.current_ssh_policy();
         let concerns = match change {
             ProfileChange::Create(ids)
             | ProfileChange::Import(ids)
@@ -208,7 +371,7 @@ impl App {
     }
 
     /// `error` as the dialogs of a failed save say it.
-    fn as_store_error(&self, error: SshPolicyError) -> StoreError {
+    pub(super) fn as_store_error(&self, error: SshPolicyError) -> StoreError {
         let path = self.ssh_policy.path().to_owned();
         match error {
             SshPolicyError::Store(error)

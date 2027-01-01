@@ -329,14 +329,17 @@ impl SshPolicy {
     }
 
     /// Readies the newly created or imported `id`: whatever an earlier owner of the identifier
-    /// left that loosens or sends something is dropped; a strict or an unreadable choice stays.
+    /// left that loosens or sends something is dropped; a strict or an unreadable choice stays,
+    /// and so does Standard where the global level is Legacy.
     fn admit(&mut self, id: &ProfileId) {
-        if matches!(
-            self.policies.get(id),
-            Some(PolicyChoice::Known(
-                CryptoPolicy::Standard | CryptoPolicy::Legacy
-            ))
-        ) {
+        let loosens = match self.policies.get(id) {
+            Some(PolicyChoice::Known(CryptoPolicy::Legacy)) => true,
+            Some(PolicyChoice::Known(CryptoPolicy::Standard)) => {
+                self.global != Some(PolicyChoice::Known(CryptoPolicy::Legacy))
+            }
+            _ => false,
+        };
+        if loosens {
             self.policies.remove(id);
         }
         self.variables.remove(id);
@@ -736,7 +739,8 @@ impl SshPolicyStore {
             let warning = Some(SshPolicyError::ProfilesSavedPolicyUnusable(reason));
             return Ok(Followed { value, warning });
         }
-        let mut before = self.policy.clone();
+        let previous = self.policy.clone();
+        let mut before = previous.clone();
         match change {
             ProfileChange::Create(ids) | ProfileChange::Import(ids) => {
                 for id in ids {
@@ -751,7 +755,18 @@ impl SshPolicyStore {
         if before != self.policy {
             self.save(before, profiles)?;
         }
-        let out = profiles.apply(apply)?;
+        let out = match profiles.apply(apply) {
+            Ok(out) => out,
+            Err(error) => {
+                // The profiles did not change: neither does the policy.
+                if previous != self.policy
+                    && let Err(again) = self.save(previous, profiles)
+                {
+                    log::warn!("the SSH policy was not put back: {again}");
+                }
+                return Err(error.into());
+            }
+        };
         let mut after = self.policy.clone();
         match change {
             ProfileChange::Delete(ids) => {

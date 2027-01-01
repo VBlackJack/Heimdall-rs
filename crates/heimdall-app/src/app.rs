@@ -158,7 +158,7 @@ mod shell_directory;
 pub mod split;
 #[cfg(test)]
 mod ssh_audit_route_tests;
-mod ssh_policy;
+pub(crate) mod ssh_policy;
 mod status;
 mod tab_folders;
 pub mod tab_group_labels;
@@ -3961,6 +3961,11 @@ pub struct App {
     ssh_policy: heimdall_core::ssh_policy::SshPolicyStore,
     /// The own crypto choice of each session opened this run, kept as its agent key is.
     kept_policies: std::collections::HashMap<ProfileId, heimdall_core::ssh_policy::PolicyChoice>,
+    /// The strict choices last seen for each saved session, kept when another running copy
+    /// takes one away with its session.
+    held_policies: std::cell::RefCell<
+        std::collections::HashMap<ProfileId, heimdall_core::ssh_policy::PolicyChoice>,
+    >,
     /// The survey of the agents now awaited: an answer carrying another number is dropped.
     agent_survey_generation: u64,
     /// What the certificate chip of the profile form and the gateway dialog knows.
@@ -4254,6 +4259,7 @@ impl App {
             kept_agent_keys: std::collections::HashMap::new(),
             ssh_policy,
             kept_policies: std::collections::HashMap::new(),
+            held_policies: std::cell::RefCell::default(),
             agent_survey_generation: 0,
             certificate_chip: Box::default(),
             files_clipboard: None,

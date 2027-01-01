@@ -26,6 +26,7 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 use super::gateways::is_missing;
+use super::ssh_policy;
 use super::{App, Dialog, Effect, Message};
 use crate::driver::Purpose;
 use crate::profile_draft::new_id;
@@ -546,14 +547,14 @@ impl App {
         let new = self.fresh_id();
         let copy = new.clone();
         let change = ProfileChange::Duplicate { from: id, to: &new };
-        let result = self.follow(change, |store, _| {
+        let result = self.follow(change, |store, following| {
             match source.kind {
                 ProfileKind::Ssh | ProfileKind::Sftp => {
                     let found = store.ssh_profiles().iter().find(|p| p.id == *id).cloned();
                     if let Some(mut profile) = found {
                         profile.id = copy.clone();
                         profile.name.clone_from(&name);
-                        store.merge([profile]);
+                        ssh_policy::save_ssh(store, following, profile);
                     }
                 }
                 ProfileKind::Rdp => {

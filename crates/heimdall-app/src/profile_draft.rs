@@ -598,6 +598,9 @@ pub struct ProfileDraft {
     /// SSH: the agent key the sign-in is limited to, by its fingerprint; `None` for any key
     /// of the agent. Kept apart from the profile, in the store's own table.
     pub agent_key: Option<String>,
+    /// SSH: the session never saved this form was filled from, whose own SSH policy the new
+    /// profile takes.
+    pub policy_from: Option<ProfileId>,
     /// The SOCKS proxy's local port, as typed; empty or 0 opens none, as the C# 0.
     pub socks_port: String,
     /// The remote forward's gateway port, as typed; empty or 0 opens none.

@@ -152,7 +152,7 @@ impl App {
     }
 
     /// Whether `id` is a saved SSH profile.
-    fn saved_ssh(&self, id: &ProfileId) -> bool {
+    pub(super) fn saved_ssh(&self, id: &ProfileId) -> bool {
         self.store
             .ssh_profiles()
             .iter()
@@ -169,7 +169,8 @@ impl App {
             Some(key) => self.kept_agent_keys.insert(id.clone(), key),
             None => self.kept_agent_keys.remove(id),
         };
-        self.keep_policy_as(id, id);
+        // A file that cannot be used leaves what was kept.
+        let _ = self.keep_policy_as(id, id);
     }
 
     /// Limits `options` to the key kept for `id` when its profile is not saved: the tab of a

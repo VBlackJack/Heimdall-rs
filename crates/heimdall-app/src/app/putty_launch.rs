@@ -38,7 +38,6 @@ use crate::putty::{self, HostKeyProbe, PuttyProbeId, PuttyRefusal, PuttyStarted}
 use crate::putty_driver::{PuttyRouteEvent, PuttyRouteId, PuttyRouteRequest};
 use crate::rdp_external::ExternalRefusal;
 use crate::x11_server::X11Outcome;
-use heimdall_core::ssh_policy::CryptoPolicy;
 
 /// The probes of host keys waiting to launch `PuTTY`, direct ones.
 #[derive(Debug)]
@@ -139,16 +138,9 @@ impl App {
         }]
     }
 
-    /// Why the SSH policy keeps `PuTTY` from session `id`: it cannot be held to the strict
-    /// lists, and nothing is opened that a tab would refuse.
+    /// Why the SSH policy keeps `PuTTY` from session `id`.
     fn putty_policy_refusal(&self, id: &ProfileId) -> Option<PuttyRefusal> {
-        match self.applied_policy(id)? {
-            Ok(CryptoPolicy::StrictModern) => Some(PuttyRefusal::StrictPolicy),
-            Ok(CryptoPolicy::Standard | CryptoPolicy::Legacy) => None,
-            Err(reason) => Some(PuttyRefusal::Policy(UiError::CryptoPolicyUnusable {
-                reason,
-            })),
-        }
+        self.policy_snapshot().putty_refusal(id)
     }
 
     /// Starts the launch of `profile` in `PuTTY` through `gateway` and the gateways before it.
@@ -181,7 +173,9 @@ impl App {
         let id = self.next_putty_route;
         self.next_putty_route = id.next();
         let cancel = CancellationToken::new();
-        let state = LaunchState::default();
+        // Asked again just before PuTTY starts, the gateway's sign-in having taken its time.
+        let (snapshot, server) = (self.policy_snapshot(), profile.id.clone());
+        let state = LaunchState::checked(move || snapshot.putty_refusal(&server));
         let request = PuttyRouteRequest {
             before,
             gateway: last,
