@@ -2557,6 +2557,10 @@ pub struct Tab {
     pub security_key_touch: Option<heimdall_ssh::SecurityKeyTouch>,
     /// The session waiting to open again by itself, after it dropped.
     pub retry: Option<Retry>,
+    /// The chain that brought this session back, for one lost at once to go on from.
+    resumed: Option<Retry>,
+    /// The user put something into the session.
+    typed: bool,
     /// The desktop size the user chose from the tab's "Resolution" menu, kept for the
     /// session's reconnections; `None`, as its profile says.
     pub(crate) desktop_sizing: Option<heimdall_core::profile::DesktopSizing>,
@@ -2827,6 +2831,8 @@ impl Tab {
             rdp_step: None,
             security_key_touch: None,
             retry: None,
+            resumed: None,
+            typed: false,
             desktop_sizing: None,
             desktop_area: None,
             desktop_aspect: match &profile {
@@ -3411,6 +3417,8 @@ pub enum Dialog {
     ConfirmResetRdpDefaults,
     /// Every setting back to its default, as the C# "Reset defaults" asks.
     ConfirmResetAllSettings,
+    /// The password command the user wrote replaced by the preset at this index.
+    ConfirmProviderPreset(usize),
     /// Enrol Windows Hello again once the master password opened the vault, its credential
     /// having been found gone, as the C# "Re-enable Windows Hello unlock?".
     ConfirmVaultHelloEnrolAgain,
@@ -3951,6 +3959,7 @@ impl Dialog {
                 | Self::ForgetTrustedServer { .. }
                 | Self::RemoveTrustRule { .. }
                 | Self::ConfirmResetAllSettings
+                | Self::ConfirmProviderPreset(_)
                 | Self::ConfirmResetRdpDefaults
                 | Self::ConfirmSendCommand(_)
                 | Self::ConfirmBroadcastCommand(_)
@@ -4061,6 +4070,8 @@ pub struct App {
     tunnels_panel: bool,
     /// The last move a drop in the tree made, to undo.
     last_move: Option<(tree_drag::UndoMove, Instant)>,
+    /// When the last deletion succeeded: the Undo bar offers nothing changed before it.
+    last_deletion: Option<Instant>,
     /// The short form open in the properties panel, if any.
     properties_edit: Option<Box<PropertiesEdit>>,
     /// The previous run's sessions, until they are offered.
@@ -4077,6 +4088,9 @@ pub struct App {
     recent_tools: crate::tools::RecentTools,
     /// What the organisation forbids of the tool packs, read once at the start.
     pack_policy: heimdall_core::tool_packs::PackPolicy,
+    /// What the organisation allows of the background check: unrestricted until the window
+    /// sets what it read at start.
+    probe_policy: crate::probe_policy::ProbePolicy,
     /// The credentials kept for the session selected, as last read.
     detail: detail::DetailCache,
     /// The terminal macros kept.
@@ -4329,6 +4343,7 @@ impl App {
             // As the settings say it starts, the C# `CollapseTunnelsPanelByDefault`.
             tunnels_panel,
             last_move: None,
+            last_deletion: None,
             properties_edit: None,
             replacing: false,
             session_load: session_load::SessionLoad::default(),
@@ -4340,6 +4355,7 @@ impl App {
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
             pack_policy: crate::tool_packs::machine_policy().clone(),
+            probe_policy: crate::probe_policy::ProbePolicy::default(),
             detail: detail::DetailCache::default(),
             macros,
             monitor: reachability_monitor::Monitor::default(),
@@ -5457,8 +5473,10 @@ impl App {
                 Vec::new()
             }
             ConnectionEvent::Connected { input } => {
-                // Back: the attempts stop, and a later loss starts a chain of its own.
-                tab.retry = None;
+                // Back: the attempts stop. A later loss starts a chain of its own, unless
+                // this session is lost at once with nothing put into it.
+                tab.resumed = tab.retry.take();
+                tab.typed = false;
                 tab.phase = Phase::Connected;
                 let grid = tab.terminal.size();
                 if grid != tab.connect_grid {
@@ -5696,6 +5714,7 @@ impl App {
             if let Some(recording) = tab.macro_recording.as_mut() {
                 recording.note_typed(&bytes, &tab.terminal);
             }
+            tab.typed = true;
             tab.write(bytes);
             // A selection waiting to be copied is given up by typing on.
             if !copy_on_select {
@@ -5724,6 +5743,10 @@ impl App {
                 modifiers: input.modifiers,
             };
             if let Some(bytes) = encode_mouse(&event, &mode, &mut tab.motion) {
+                // A pointer only passing over is not the user using the session.
+                if !matches!(input.action, MouseAction::Motion { held: None }) {
+                    tab.typed = true;
+                }
                 tab.write(bytes);
             }
             return Vec::new();
@@ -5791,6 +5814,7 @@ impl App {
                 if tab.phase == Phase::Connected
                     && let Some(bytes) = wheel_as_arrows(up, 1, &mode)
                 {
+                    tab.typed = true;
                     tab.write(bytes);
                 } else {
                     tab.terminal
@@ -5983,6 +6007,7 @@ impl App {
                 if let Some(recording) = tab.macro_recording.as_mut() {
                     recording.note_typed(&bytes, &tab.terminal);
                 }
+                tab.typed = true;
                 tab.write(bytes);
                 if !copy_on_select {
                     tab.terminal.clear_selection();
@@ -6260,6 +6285,7 @@ impl App {
             Some(Dialog::ConfirmSessionLogging) => self.confirm_session_logging(),
             Some(Dialog::ConfirmResetRdpDefaults) => self.confirm_reset_rdp_defaults(),
             Some(Dialog::ConfirmResetAllSettings) => self.confirm_reset_all_settings(),
+            Some(Dialog::ConfirmProviderPreset(index)) => self.apply_preset(index),
             Some(Dialog::ConfirmVaultHelloEnrolAgain) => self.enrol_vault_hello_again(),
             Some(Dialog::LegacyMigrationOffer(offer)) => {
                 self.migrate_legacy(*offer);

@@ -119,6 +119,9 @@ pub enum DownReason {
 pub enum Unchecked {
     /// It is reached through a gateway: whether this computer reaches it says nothing.
     BehindGateway,
+    /// It is reached through a Remote Desktop Gateway, which only the Windows client goes
+    /// through.
+    BehindRdGateway,
     /// It goes out through an outbound proxy: whether this computer reaches it says nothing,
     /// and dialling it here would go round the proxy.
     ThroughProxy,

@@ -43,6 +43,7 @@ use heimdall_app::net_tools::{connect_routed, http};
 use heimdall_app::tool_route::ToolRoute;
 use heimdall_app::visible_text;
 use heimdall_core::tools::http_headers::HttpTarget;
+use heimdall_core::tools::port_scanner::service_name_for_port;
 use heimdall_core::tools::secnumcloud::{
     AuditChapter, AuditDepth, AuditEvidence, AuditOptions, AuditReport, AuditScope, AuditStatus,
     DiscoveredHost, DiscoveredService, HTTP_PORTS, HtmlLabels, MIN_RSA_HOST_KEY_BITS, ParsedScope,
@@ -125,6 +126,9 @@ const REPORT_PREFIX: &str = "SecNumCloud_Audit";
 /// `SecNumCloud_Evidence_{now}.csv`.
 const EVIDENCE_PREFIX: &str = "SecNumCloud_Evidence";
 
+/// How many ports of one host are probed at once: under the ten channels of a gateway.
+const PORT_CONCURRENCY: usize = 5;
+
 /// Pick-list wrapper for `AuditDepth`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DepthChoice(pub AuditDepth);
@@ -143,7 +147,7 @@ impl std::fmt::Display for DepthChoice {
 /// Messages dispatched by the SecNumCloud audit pane.
 #[derive(Debug, Clone)]
 pub enum SecNumCloudMessage {
-    /// Scope text changed (hosts only; CIDR ranges are not expanded).
+    /// Scope text changed: host lines, or one IPv4 subnet.
     ScopeChanged(String),
     /// Depth selected.
     DepthSelected(DepthChoice),
@@ -873,13 +877,14 @@ fn audit_stream(
         // lines are inventoried as typed, an unreachable one kept to say nothing was tested.
         let mut discovered_hosts = Vec::new();
         let mut sweep_answers = None;
+        let ports = options.depth.ports();
         if let Some(cidr) = &subnet {
-            let sweep = discover_subnet(gateway, cidr, &mut out, scan_id).await;
+            let sweep = discover_subnet_on(gateway, cidr, &mut out, scan_id, &ports).await;
             sweep_answers = Some((sweep.hosts.len(), sweep.swept));
             discovered_hosts = sweep.hosts;
         } else {
             for target in &targets {
-                let host = probe_host(gateway, target).await;
+                let host = probe_host_on(gateway, target, &ports).await;
                 discovered_hosts.push(host);
             }
         }
@@ -1038,16 +1043,29 @@ struct Sweep {
     swept: usize,
 }
 
-/// The hosts of `cidr` that answer, each inventoried, in address order. Every address of the
-/// subnet is asked on [`SUBNET_SWEEP_PORTS`] (no ICMP is sent); the hosts that never answer
-/// are left out, as the C# audit keeps the hosts its discovery found alive. Progress is sent
-/// on `out` every [`SWEEP_PROGRESS_EVERY`] addresses. The work stops when the future is
-/// dropped, which is how Stop ends it.
+/// [`discover_subnet_on`] the ports of the depth a new pane has.
+#[cfg(test)]
 async fn discover_subnet<O: Opener>(
     gateway: Option<&ToolGateway<O>>,
     cidr: &str,
     out: &mut iced::futures::channel::mpsc::Sender<SecNumCloudMessage>,
     scan_id: u64,
+) -> Sweep {
+    let ports = AuditDepth::default().ports();
+    discover_subnet_on(gateway, cidr, out, scan_id, &ports).await
+}
+
+/// The hosts of `cidr` that answer, each inventoried on `ports`, in address order. Every address of the
+/// subnet is asked on [`SUBNET_SWEEP_PORTS`] (no ICMP is sent); the hosts that never answer
+/// are left out, as the C# audit keeps the hosts its discovery found alive. Progress is sent
+/// on `out` every [`SWEEP_PROGRESS_EVERY`] addresses. The work stops when the future is
+/// dropped, which is how Stop ends it.
+async fn discover_subnet_on<O: Opener>(
+    gateway: Option<&ToolGateway<O>>,
+    cidr: &str,
+    out: &mut iced::futures::channel::mpsc::Sender<SecNumCloudMessage>,
+    scan_id: u64,
+    ports: &[u16],
 ) -> Sweep {
     use iced::futures::StreamExt as _;
 
@@ -1085,7 +1103,7 @@ async fn discover_subnet<O: Opener>(
     }
     alive.sort_unstable();
     let hosts = iced::futures::stream::iter(alive)
-        .map(|address| async move { probe_host(gateway, &address.to_string()).await })
+        .map(|address| async move { probe_host_on(gateway, &address.to_string(), ports).await })
         .buffered(SUBNET_CONCURRENCY)
         .collect()
         .await;
@@ -1144,10 +1162,20 @@ fn html_labels() -> HtmlLabels {
     }
 }
 
+/// [`probe_host_on`] the ports of the depth a new pane has.
+#[cfg(test)]
 async fn probe_host<O: Opener>(gateway: Option<&ToolGateway<O>>, host: &str) -> DiscoveredHost {
-    let probe_ports: &[u16] = &[
-        21, 22, 23, 25, 53, 80, 161, 443, 445, 1433, 3306, 3389, 5432, 6379, 8080, 8443,
-    ];
+    probe_host_on(gateway, host, &AuditDepth::default().ports()).await
+}
+
+/// `host` inventoried on `ports`, its services in their order.
+async fn probe_host_on<O: Opener>(
+    gateway: Option<&ToolGateway<O>>,
+    host: &str,
+    ports: &[u16],
+) -> DiscoveredHost {
+    use iced::futures::StreamExt as _;
+
     let mut services = Vec::new();
     // A direct refusal comes from the host, so a host that refuses every port is there. Through
     // a gateway a refusal is ambiguous (the gateway refuses onward connections the same way),
@@ -1155,16 +1183,17 @@ async fn probe_host<O: Opener>(gateway: Option<&ToolGateway<O>>, host: &str) -> 
     // all is unreachable and tested nothing.
     let mut reachable = false;
 
-    for &port in probe_ports {
-        let connected = connect_routed(gateway, host, port, PORT_CONNECT_TIMEOUT).await;
-        if gateway.is_none()
-            && let Err(error) = &connected
-            && error.kind() == std::io::ErrorKind::ConnectionRefused
-        {
-            reachable = true;
-        }
-        if let Ok(mut stream) = connected {
-            reachable = true;
+    // A few at once: under the channels a gateway allows, and a silent host is not waited
+    // on port by port.
+    let mut answers = iced::futures::stream::iter(ports.iter().copied())
+        .map(|port| async move {
+            let connected = connect_routed(gateway, host, port, PORT_CONNECT_TIMEOUT).await;
+            let refused = gateway.is_none()
+                && matches!(&connected, Err(error)
+                    if error.kind() == std::io::ErrorKind::ConnectionRefused);
+            let Ok(mut stream) = connected else {
+                return (refused, None);
+            };
             let mut banner = None;
             let mut buf = [0u8; 256];
             if let Ok(Ok(n)) = timeout(Duration::from_millis(500), stream.read(&mut buf)).await {
@@ -1173,7 +1202,7 @@ async fn probe_host<O: Opener>(gateway: Option<&ToolGateway<O>>, host: &str) -> 
                 }
             }
 
-            services.push(DiscoveredService {
+            let service = DiscoveredService {
                 port,
                 is_open: true,
                 service_name: guess_service_name(port),
@@ -1184,8 +1213,13 @@ async fn probe_host<O: Opener>(gateway: Option<&ToolGateway<O>>, host: &str) -> 
                 cert_expires_soon: false,
                 cert_sig_algo: None,
                 cert_sans: Vec::new(),
-            });
-        }
+            };
+            (true, Some(service))
+        })
+        .buffered(PORT_CONCURRENCY);
+    while let Some((answered, service)) = answers.next().await {
+        reachable |= answered;
+        services.extend(service);
     }
 
     DiscoveredHost {
@@ -1212,8 +1246,17 @@ fn guess_service_name(port: u16) -> Option<String> {
         5432 => "postgresql",
         6379 => "redis",
         8080 => "http-proxy",
-        8443 => "https-alt",
-        _ => return None,
+        465 => "smtps",
+        636 => "ldaps",
+        990 => "ftps",
+        993 => "imaps",
+        995 => "pop3s",
+        3269 => "ldaps-gc",
+        8443 | 9443 => "https-alt",
+        _ => {
+            let known = service_name_for_port(port);
+            return (known != "Unknown").then(|| known.to_ascii_lowercase());
+        }
     };
     Some(name.to_string())
 }
@@ -1973,8 +2016,8 @@ fn unread_evidence(svc: &TlsService) -> AuditEvidence {
 }
 
 fn run_access_checks(chapter: &mut AuditChapter, hosts: &[DiscoveredHost]) {
-    // ACC-01: Default credentials. Never tried by design, as the Default Credential Scanner
-    // is the tool that logs in: skipped, never a pass nothing tested.
+    // ACC-01: Default credentials. Never tried by design, as no tool here logs in with
+    // them: skipped, never a pass nothing tested.
     if let Some(c) = chapter.checks.get_mut(0) {
         c.status = AuditStatus::Skipped;
         c.summary = fl!("ui-tool-secnumcloud-acc01-skipped");
@@ -2200,6 +2243,33 @@ mod tests {
                     .as_deref()
                     .is_some_and(|banner| banner.starts_with("SSH-2.0-OpenSSH"))
         }));
+    }
+
+    #[tokio::test]
+    async fn the_standard_depth_probes_every_tls_port_and_quick_stops_short() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let _ = socket.write_all(b"hello\r\n").await;
+            }
+        });
+        let gateway = ToolGateway::over(Loopback(address), 4);
+        let found = |host: DiscoveredHost| -> Vec<u16> {
+            host.services.iter().map(|service| service.port).collect()
+        };
+        let standard = found(probe_host(Some(&gateway), "app.internal").await);
+        for port in TLS_PORTS {
+            assert!(standard.contains(port), "{port}");
+        }
+        let quick = AuditDepth::Quick.ports();
+        let quick = found(probe_host_on(Some(&gateway), "app.internal", &quick).await);
+        assert!(!quick.contains(&636), "{quick:?}");
+        assert_eq!(standard[..quick.len()], quick[..], "in list order");
+        let deep = AuditDepth::Deep.ports();
+        assert_eq!(standard[..], deep[..standard.len()]);
+        let unique: std::collections::HashSet<_> = deep.iter().collect();
+        assert_eq!(unique.len(), deep.len(), "no port twice");
     }
 
     #[tokio::test]

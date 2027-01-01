@@ -11,6 +11,11 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Changed
+
+- The sidebar of a new installation opens 320 px wide (250 before). An existing installation
+  keeps its width, also one that never dragged the sidebar.
+
 ### Added
 
 - Authorized Keys: **Replace a key on this server** adds the new key (a private key file or
@@ -20,6 +25,19 @@ meant for users is published separately.
   old key before and refuses it after. The proof offers a random key first, so a server that
   accepts any key stops the replacement. Heimdall waits for a removal under way before it
   closes, and stays open when something is left to look at.
+- The session tree, as the C# v2026.123001: after a session or a folder is deleted, the Undo
+  bar no longer offers the change made before (Ctrl+Z still undoes it, unless what it
+  left has changed; after the folder a move emptied is deleted, it brings back what was
+  moved and that folder); after a drag, the arrows go on from the folder moved,
+  or from the closed folder hiding the session; Escape reduces a selection of several to the
+  focused session, else clears the search. In the new session window the name takes the
+  focus once the protocol is chosen.
+- On Windows an administrator can turn off the background check of the servers with a
+  `REG_DWORD` value of 0 named `SessionHealthMonitor` under `HKLM\Software\Policies\Heimdall`,
+  as the C#; 1 or no value restricts nothing. Unlike the C#, any other value, or a key that
+  cannot be read, keeps the probes off too. It is read at start; the box then reads off and
+  cannot be ticked, the user's own choice is kept for when the policy goes, and "Test
+  reachability" still works. A convenience, not a security boundary.
 - Authorized Keys: **Search on several servers** looks for one key (a `.pub` file, a pasted
   public key or a full SHA256 fingerprint) in the connected SSH sessions you tick, four at a
   time, with the same read-only listing as the tool. Each server says where the key is (file,
@@ -38,6 +56,25 @@ meant for users is published separately.
 
 ### Fixed
 
+- SecNumCloud audit: the depth now chooses the ports probed (Standard adds the TLS ports of
+  mail, directory, FTP and web administration, Deep other enterprise ports), so those ports
+  can change the network and cryptography results; the help and the default-credential line
+  say what is and is not tested.
+- Command Library: a parameter with a fixed set of values is a list to choose from, its
+  description is its tooltip, and a refused value is named with the values offered.
+- SSH Config Generator: a key path with a space, a quote or a network path is quoted so
+  OpenSSH reads it as typed; a `ProxyJump` loses quotes and joins its jumps with commas, and a port out of range
+  is left out.
+- A tab's "Reveal in tree" resets the tree filter when it hides the session.
+- An mRemoteNG HTTP or HTTPS connection left out of an import now says to create a Web
+  session.
+- Choosing a credential provider preset over a command you wrote yourself now asks before
+  replacing it.
+- The background check no longer dials a desktop reached through an RD Gateway: it says
+  it is behind one.
+- An SSH session lost within 15 seconds of coming back, with nothing typed into it, goes on
+  with the same reconnect attempts instead of starting over: a server that accepts and drops at
+  once is no longer dialled for ever.
 - A lock that disconnects keeps open the tool tabs holding typed text in: the Hosts File Editor,
   the Command Library (a command or runbook being written), DNS Batch, Firewall Tester, the SSH
   Server Audit list, the Network Calculator, Diff, JSON, Regex, Text Case, Base64, Hash, the HMAC
