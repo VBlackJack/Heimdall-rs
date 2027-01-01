@@ -375,8 +375,8 @@ fn a_tool_entry_brings_the_settings_of_its_own_folders_only() {
         r#"{"id":"t","displayName":"Ping web","group":"Lab/Tools","connectionType":"TOOL:PING"}"#;
     let import = |app: &mut App, color: &str, entries: &str| {
         let settings = format!(
-            r##"{{"groupDefaults":{{"Lab":{{"color":"{color}","sshKeyPath":"lab.key"}},
-                "Lab/Tools":{{"color":"{color}"}},"Other":{{"color":"{color}","sshKeyPath":"other.key"}}}}}}"##
+            r#"{{"groupDefaults":{{"Lab":{{"color":"{color}","sshKeyPath":"lab.key"}},
+                "Lab/Tools":{{"color":"{color}"}},"Other":{{"color":"{color}","sshKeyPath":"other.key"}}}}}}"#
         );
         app.update(Message::Sessions(SessionsMessage::FileRead(Ok(
             ImportFile {

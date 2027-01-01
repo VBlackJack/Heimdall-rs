@@ -85,7 +85,7 @@ fn app(dir: &Path) -> App {
     }]);
     let mut behind = store.ssh_profiles()[0].clone();
     behind.id = ProfileId::new("hop");
-    behind.host = "inner.lab".to_owned();
+    "inner.lab".clone_into(&mut behind.host);
     behind.gateway = Some(ProfileId::new("gw"));
     store.merge([behind]);
     let tls_only = RdpProfile {
@@ -113,7 +113,7 @@ fn app(dir: &Path) -> App {
     };
     let mut desk = tls_only.clone();
     desk.id = ProfileId::new("desk");
-    desk.host = "desk.lab".to_owned();
+    "desk.lab".clone_into(&mut desk.host);
     desk.domain = Some("CORP".to_owned());
     desk.allow_tls_only = false;
     store.merge_rdp([tls_only, desk]);
