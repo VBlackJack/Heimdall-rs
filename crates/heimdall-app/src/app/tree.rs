@@ -548,6 +548,7 @@ impl App {
         let copy = new.clone();
         let change = ProfileChange::Duplicate { from: id, to: &new };
         let result = self.follow(change, |store, following| {
+            let waits = store.awaits_credential_lookup(id);
             match source.kind {
                 ProfileKind::Ssh | ProfileKind::Sftp => {
                     let found = store.ssh_profiles().iter().find(|p| p.id == *id).cloned();
@@ -639,6 +640,10 @@ impl App {
                         store.merge_tools([profile]);
                     }
                 }
+            }
+            // The copy asks for the same entry: it waits as its source does.
+            if waits {
+                store.await_credential_lookup(&copy);
             }
             // What it says of its server comes along, as the C# copy carries it.
             store.set_metadata(&copy, source.metadata.clone());

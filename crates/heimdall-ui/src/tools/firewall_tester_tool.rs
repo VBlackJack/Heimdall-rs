@@ -78,6 +78,8 @@ pub enum FirewallTesterMessage {
 pub struct FirewallTesterPane {
     /// The hosts box: several lines, as the C# `AcceptsReturn` box.
     hosts: text_editor::Content,
+    /// What the hosts box held when the tool opened.
+    opened: String,
     ports: String,
     run: RunSlot,
     error: Option<LocalizedText>,
@@ -97,6 +99,7 @@ impl Default for FirewallTesterPane {
     fn default() -> Self {
         Self {
             hosts: text_editor::Content::new(),
+            opened: String::new(),
             ports: "80,443,8080".to_string(),
             run: RunSlot::default(),
             error: None,
@@ -181,6 +184,24 @@ enum Step {
 }
 
 impl FirewallTesterPane {
+    /// Whether hosts typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        super::has_text(&self.hosts) && super::box_text(&self.hosts) != self.opened
+    }
+
+    /// What it holds now is what it opened on, not something typed.
+    pub(super) fn take_as_opened(&mut self) {
+        self.opened = super::box_text(&self.hosts);
+    }
+
+    /// Behind a lock that disconnects: a test under way stops.
+    pub(super) fn gate(&mut self) {
+        if self.run.running() {
+            self.run.stop();
+            self.notice = Some(LocalizedText::new(|| fl!("ui-tool-fwtest-stopped")));
+        }
+    }
+
     /// What its first box holds, for the tests of what a tool opens on.
     #[cfg(test)]
     pub(super) fn first_box(&self) -> String {

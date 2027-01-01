@@ -20,6 +20,7 @@
 //! Every decision stays in [`heimdall_app::App`]; this layer only draws its state, holds
 //! what the user is typing into a question, and runs effects.
 
+use heimdall_core::credential_lookup::LookupTarget;
 use heimdall_core::settings::{
     AgentPreference, CtrlKTerminal, CtrlVPaste, ExecutionPolicy, TerminalMinimumContrast,
 };
@@ -99,9 +100,17 @@ mod files_input;
 mod floating_files;
 mod floating_find;
 #[cfg(test)]
+mod probe_policy_tests;
+#[cfg(test)]
 mod recovered_hand_over;
+#[cfg(test)]
+mod save_gate_tests;
 mod settings_page;
+#[cfg(test)]
+mod sidebar_width_tests;
 mod tab_strip;
+#[cfg(test)]
+mod tree_parity_tests;
 
 pub use settings_page::applies_glyph_id as settings_applies_glyph_id;
 pub use settings_page::search_field_id as settings_search_field_id;
@@ -214,6 +223,8 @@ const INITIAL_GRID: GridSize = GridSize { cols: 80, rows: 24 };
 /// Width of the profile list at a first start, in logical pixels: the width the C# window
 /// draws its session tree at; a width the user dragged to is kept from then on.
 const SIDEBAR_WIDTH: f32 = 250.0;
+/// The width a new installation's sidebar opens at; an earlier one keeps what it had.
+const NEW_INSTALL_SIDEBAR_WIDTH: f32 = 320.0;
 /// The width every earlier version saved without the sidebar ever being dragged: it is the
 /// old default, so it is read as "never dragged" and the current default takes its place.
 const LEGACY_SIDEBAR_WIDTH: f32 = 260.0;
@@ -2043,6 +2054,8 @@ pub struct Shell {
     search: String,
     /// What the tool tabs hold, by tab.
     tools: crate::tools::ToolPanes,
+    /// Told of the lock, so that a save dialog answered behind it writes nothing.
+    save_gate: std::sync::Arc<crate::file_dialog::SaveGate>,
     /// What the filter of the sidebar's Tools tab holds.
     tools_filter: String,
     /// What the Tools page's search holds.
@@ -2124,6 +2137,29 @@ pub fn kept_sidebar_width(saved: Option<f32>) -> Option<f32> {
         .map(|width| width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH))
 }
 
+/// How the window was left, as kept beside `profiles_file`. A new installation, where
+/// neither the profiles, the settings nor the window's state were ever written, gets its
+/// wider sidebar written at once: at the next start the folder is no longer empty. To be
+/// called before anything is written there.
+fn window_left(
+    profiles_file: &std::path::Path,
+) -> (PathBuf, heimdall_core::window_state::WindowState) {
+    let memory = heimdall_core::window_state::state_path(profiles_file);
+    let settings = profiles_file.with_file_name(heimdall_core::settings::SETTINGS_FILE_NAME);
+    // A file that cannot be looked at counts as there: the width then stays as it was.
+    let new_install = [profiles_file, &settings, &memory]
+        .iter()
+        .all(|file| matches!(file.try_exists(), Ok(false)));
+    let mut left = heimdall_core::window_state::load(&memory);
+    if new_install {
+        left.sidebar_width = Some(NEW_INSTALL_SIDEBAR_WIDTH);
+        if let Err(error) = heimdall_core::window_state::save(&memory, &left) {
+            log::warn!("the window's state could not be written: {error}");
+        }
+    }
+    (memory, left)
+}
+
 /// The application's name, at the head of the navigation: a name, not translated.
 const APP_NAME: &str = "Heimdall-rs";
 /// Between the folders listed in a question.
@@ -2194,10 +2230,15 @@ impl Shell {
     #[must_use]
     pub fn new() -> Self {
         let config = config();
-        let memory = heimdall_core::window_state::state_path(&config.profiles_file);
+        // Read first: what is on disk tells a new installation apart.
+        let (memory, left) = window_left(&config.profiles_file);
         let mut shell = Self::with_config(config);
+        // Read here and nowhere else, so that no test of the application reads the
+        // registry; before the first check of the servers.
+        shell
+            .app
+            .set_probe_policy(heimdall_app::probe_policy::machine_policy());
         // The sidebar as the window was left.
-        let left = heimdall_core::window_state::load(&memory);
         if let Some(width) = kept_sidebar_width(left.sidebar_width) {
             shell.sidebar_width = width;
             shell.sidebar_dragged = true;
@@ -2367,6 +2408,7 @@ impl Shell {
             letterbox_hints: HashMap::new(),
             search: String::new(),
             tools: crate::tools::ToolPanes::default(),
+            save_gate: crate::file_dialog::save_gate(),
             tools_filter: String::new(),
             tools_search: String::new(),
             tour: None,
@@ -3091,6 +3133,7 @@ impl Shell {
         let shown = self.shown_tab_id();
         let dialog_before = self.cmdlib_dialog_tab();
         let task = self.apply(message);
+        self.follow_save_gate();
         self.follow_shown_tab(shown);
         // The command library's dialog takes the keyboard when it opens (the C#
         // `TxtTitle.Focus()`), and gives it back to the library's search box when it closes.
@@ -3162,11 +3205,12 @@ impl Shell {
         if self.gated() && matches!(message, Message::Shortcut(_) | Message::FilesKey(_)) {
             return Task::none();
         }
-        // Escape, a tab dragged, gives the drag up first, taken by a widget or not.
+        // Escape, a tab or a row of the tree dragged, gives the drag up first, taken by a
+        // widget or not.
         if matches!(
             message,
             Message::EscapeUntaken | Message::DialogKey { confirm: false }
-        ) && self.cancel_tab_drag()
+        ) && (self.cancel_tab_drag() || self.cancel_tree_drag())
         {
             return Task::none();
         }
@@ -4060,6 +4104,16 @@ impl Shell {
         self.app.update(message)
     }
 
+    /// The save dialogs told of the lock; once unlocked, what one of them answered behind
+    /// it is said to have saved nothing.
+    fn follow_save_gate(&mut self) {
+        let locked = self.app.is_locked() || self.app.pin_asked();
+        self.save_gate.set_locked(locked);
+        if !locked && self.save_gate.take_dropped() {
+            self.app.report_dropped_save();
+        }
+    }
+
     /// Before a lock that closes the tabs: the tool tabs' notes written, and the core told
     /// what is still unsaved, which it keeps open.
     fn write_notes_before_lock(&mut self) {
@@ -4157,6 +4211,17 @@ impl Shell {
             gateway_password: &self.gateway_password,
             gateway_passphrase: &self.gateway_passphrase,
             gateways: self.app.gateways(),
+            lookup: match &self.app.dialog {
+                Some(Dialog::EditProfile { draft, .. }) => draft
+                    .editing
+                    .as_ref()
+                    .and_then(|id| Some((id.clone(), self.app.waiting_lookup(id)?))),
+                _ => None,
+            },
+            gateway_presets: match &self.app.dialog {
+                Some(Dialog::ConfirmDeleteGateway { id, .. }) => self.app.presets_using_gateway(id),
+                _ => 0,
+            },
             tunnel_problem: self.app.tunnel_problem(),
             tunnel_attempts: self.app.settings().tunnel_reconnect_attempts,
             share: self.app.share_info(),
@@ -4776,13 +4841,14 @@ impl Shell {
             .highlighting(self.terminal_highlighting())
             .ctrl_v(self.app.settings().ctrl_v_paste)
             .ctrl_k(self.app.settings().ctrl_k_terminal)
+            .copy_on_select(self.app.settings().terminal_copy_on_select)
             .interactive(interactive)
             .reduced_motion(self.reduced_motion)
             .font(self.terminal_font())
             .font_size(self.font_size(tab.id))
             .on_zoom(|zoom| Message::Shortcut(WindowShortcut::Zoom(zoom)));
         // Shift+right-click offers to save the selection to the command library, in a
-        // session of text drawn in the main window; a plain right-click still pastes.
+        // session of text drawn in the main window; a plain right-click keeps its own act.
         if self.app.can_capture_command(tab) && !self.app.is_floating(tab.id) {
             view.on_capture_menu(|tab| Message::OpenTreeMenu(TreeMenu::Capture(tab)))
         } else {
@@ -5347,6 +5413,12 @@ impl Shell {
             Some(Dialog::Pin(_)) => (Some(DialogFocus::Pin), vault_field_id(0)),
             Some(Dialog::BulkPassword { .. }) => {
                 (Some(DialogFocus::BulkPassword), bulk_password_field_id(0))
+            }
+            // The protocol is chosen first, on cards: no field yet, and the name takes the
+            // focus once the form shows, after a Back and a second choice too.
+            Some(Dialog::EditProfile { draft, .. }) if !draft.protocol_chosen => {
+                self.dialog_focus = None;
+                return Task::none();
             }
             Some(Dialog::EditProfile { error, .. }) => {
                 match self.form_focus(DialogForm::Profile, *error, profile_field_id) {
@@ -6746,6 +6818,9 @@ impl Shell {
                         .is_some_and(|p| self.app.can_nudge_profile(&p.id, true)),
                 },
                 deploy.as_ref(),
+                profile
+                    .as_ref()
+                    .is_some_and(|p| self.app.waiting_lookup(&p.id).is_some()),
             )
         };
         Some(entries)
@@ -6864,11 +6939,19 @@ impl Shell {
             ]
             .height(Length::Fill)
             .into(),
-            Page::Tunnels => crate::tunnels_view::page(
+            Page::Tunnels => crate::tunnels_view::page_with_presets(
                 &self.app.tunnels,
                 &self.app.session_routes(),
                 &self.app.session_forward_rows(),
                 self.app.selected_tunnel(),
+                self.app
+                    .tunnel_presets()
+                    .iter()
+                    .map(|preset| crate::tunnels_view::PresetRow {
+                        preset,
+                        gateway: self.app.preset_gateway(preset),
+                    })
+                    .collect(),
             ),
             Page::Tools => crate::tools::catalog::page(&self.app, &self.tools_search),
             Page::Scheduled => crate::scheduled_view::page(&self.app),
@@ -8343,6 +8426,16 @@ impl Shell {
         true
     }
 
+    /// Gives up the drag of a row of the tree, dropping nothing; `false` without one.
+    fn cancel_tree_drag(&mut self) -> bool {
+        if !self.tree_drag.as_ref().is_some_and(|drag| drag.active) {
+            return false;
+        }
+        self.tree_drag = None;
+        self.tree_press = None;
+        true
+    }
+
     /// The pointer moved, a press on a tab held: once it is a drag, where the content is
     /// drawn is asked, for a drop there to split the tab shown, and how large the window
     /// is, for a drop out of it to detach the tab. The content is not watched for the
@@ -8741,13 +8834,12 @@ impl Shell {
 
     /// The session shown; while the tree has the keyboard, a click in it takes it back.
     fn focusable_content(&self) -> Element<'_, Message> {
-        if self.tree_focused {
-            mouse_area(self.content())
-                .on_press(Message::ContentFocus)
-                .into()
-        } else {
-            self.content()
-        }
+        // A field takes the press that focuses it, so the content is watched from outside.
+        // Always wrapped: the widgets inside keep their state when the tree lets go.
+        crate::forwards_view::press_noted(
+            self.content(),
+            self.tree_focused.then_some(Message::ContentFocus),
+        )
     }
 
     /// A tree shortcut holding Ctrl: Ctrl+E edits the profile selected when the tree has
@@ -8822,9 +8914,11 @@ impl Shell {
             }
             FilesKey::Previous | FilesKey::Next => {
                 let rows = self.tree_cursors();
-                let at = cursor
-                    .as_ref()
-                    .and_then(|cursor| rows.iter().position(|row| row == cursor));
+                let at = cursor.as_ref().and_then(|cursor| {
+                    rows.iter()
+                        .position(|row| row == cursor)
+                        .or_else(|| self.closed_folder_holding(cursor))
+                });
                 let next = match (key, at) {
                     (FilesKey::Previous, Some(at)) => at.checked_sub(1),
                     (_, Some(at)) => Some(at + 1),
@@ -8865,6 +8959,10 @@ impl Shell {
                 effects
             }
             FilesKey::Focus(side) => self.tree_fold(cursor, side == Side::Remote),
+            // Escape, as the C# tree's: several sessions selected come down to the one the
+            // keyboard is on, else the search is cleared.
+            // Only with the tree in sight: another page keeps what is selected.
+            FilesKey::CancelLoad if self.page == Page::Tab => self.tree_escape(several),
             FilesKey::Open => match cursor {
                 Some(TreeCursor::Folder(path)) => {
                     let effects = self.app.update(AppMessage::ToggleFolder(path.clone()));
@@ -8908,6 +9006,49 @@ impl Shell {
             },
             _ => Vec::new(),
         })
+    }
+
+    /// Escape in the tree: the selection of several reduced to the focused session, else
+    /// the search cleared.
+    fn tree_escape(&mut self, several: bool) -> Vec<Effect> {
+        if several
+            && let Some(id) = self
+                .tree_focus
+                .take()
+                .or_else(|| self.app.selected_profile.clone())
+        {
+            return self.app.update(AppMessage::SelectProfile(id));
+        }
+        self.search.clear();
+        Vec::new()
+    }
+
+    /// The place among [`Self::tree_cursors`] of the outermost closed folder hiding the
+    /// row `cursor` names: where the keyboard goes on from when its row is not shown.
+    fn closed_folder_holding(&self, cursor: &TreeCursor) -> Option<usize> {
+        // The folder the row is in; a folder hidden is inside the closed one by its path.
+        let group = match cursor {
+            TreeCursor::Folder(path) => Some(path.clone()),
+            TreeCursor::Profile(id) => self
+                .app
+                .profile_summaries()
+                .into_iter()
+                .find(|profile| profile.id == *id)?
+                .group
+                .filter(|group| !group.is_empty()),
+        };
+        self.app
+            .tree_rows(&self.search)
+            .iter()
+            .position(|row| match row {
+                TreeRow::Folder {
+                    path, open: false, ..
+                } => match &group {
+                    Some(group) => heimdall_core::folder::is_within(group, path),
+                    None => path == heimdall_app::NO_FOLDER,
+                },
+                _ => false,
+            })
     }
 
     /// The session or the folder the keyboard is on, one place up or `down`, as the C#
@@ -12048,6 +12189,10 @@ struct Forms<'a> {
     gateway_passphrase: &'a str,
     /// Saved SSH gateways, for the lists to choose from.
     gateways: &'a [SshGateway],
+    /// The lookup the edited profile waits to be allowed for, with its gateway's name.
+    lookup: Option<(ProfileId, LookupTarget)>,
+    /// Tunnel presets going through the gateway the delete question is about.
+    gateway_presets: usize,
     /// What stops the "New tunnel" dialog's tunnel from opening, if anything.
     tunnel_problem: Option<heimdall_app::tunnel::TunnelProblem>,
     /// Attempts the "New tunnel" dialog says a dropped tunnel is given.
@@ -13717,11 +13862,74 @@ fn profile_form<'a>(
     column![
         text(title).size(font_size::TITLE).font(styles::SEMIBOLD),
         protocol_line(draft.protocol, adding),
+    ]
+    .push(
+        forms
+            .lookup
+            .as_ref()
+            .map(|(id, target)| lookup_notice(id, target, forms.gateways)),
+    )
+    .extend([
         tab_control(&tabs, shown, page, &errors),
         form_footer(draft, error),
-    ]
+    ])
     .spacing(spacing::MD)
     .height(Length::Fill)
+    .into()
+}
+
+/// The values a password lookup of an imported session sends, `gateway` named.
+fn lookup_values(target: &LookupTarget, gateway: Option<&str>) -> String {
+    let none = || fl!("ui-lookup-none");
+    let user = target
+        .user
+        .as_deref()
+        .map_or_else(none, heimdall_app::visible_text);
+    let gateway = gateway.map_or_else(none, heimdall_app::visible_text);
+    let port = target.port.to_string();
+    fl!(
+        "ui-lookup-values",
+        title = heimdall_app::visible_text(&target.title),
+        host = heimdall_app::visible_text(&target.host),
+        port = port,
+        user = user,
+        gateway = gateway
+    )
+}
+
+/// Under the editor's title, for a saved profile the password manager waits to be allowed
+/// for: what it would send, and Allow.
+/// The gateway on the way of `target`, named with its account and address as the tunnel
+/// presets name it; its identifier when it is not saved.
+fn lookup_gateway(target: &LookupTarget, gateways: &[SshGateway]) -> Option<String> {
+    target.gateway.as_ref().map(|gateway| {
+        gateways
+            .iter()
+            .find(|known| known.id == *gateway)
+            .map_or_else(
+                || server_text(gateway.as_str()),
+                |known| crate::tunnels_view::choice(known).label,
+            )
+    })
+}
+
+fn lookup_notice<'a>(
+    id: &ProfileId,
+    target: &LookupTarget,
+    gateways: &[SshGateway],
+) -> Element<'a, Message> {
+    let gateway = lookup_gateway(target, gateways);
+    column![
+        text(fl!("ui-lookup-notice")).style(styles::warning_text),
+        text(lookup_values(target, gateway.as_deref())).size(font_size::CAPTION),
+        button(text(fl!("ui-lookup-allow")).size(font_size::CAPTION))
+            .style(styles::secondary)
+            .on_press(Message::App(AppMessage::AllowCredentialLookup {
+                id: id.clone(),
+                shown: target.clone(),
+            })),
+    ]
+    .spacing(spacing::XS)
     .into()
 }
 
@@ -16220,6 +16428,11 @@ fn settings_question(dialog: &Dialog) -> Option<(String, String, String)> {
             fl!("ui-dialog-reset-all-body"),
             fl!("ui-settings-reset-all"),
         ),
+        Dialog::ConfirmProviderPreset(_) => (
+            fl!("ui-dialog-provider-preset-title"),
+            fl!("ui-dialog-provider-preset-body"),
+            fl!("ui-dialog-provider-preset-replace"),
+        ),
         Dialog::ConfirmApplySshMode {
             mode,
             changes,
@@ -16303,6 +16516,12 @@ fn plain_question(dialog: &Dialog) -> (String, String, String) {
             fl!("ui-dialog-delete-macro-body", name = server_text(name)),
             fl!("ui-macros-delete"),
         ),
+        // The values it sends are added by `lookup_question_view`.
+        Dialog::ConfirmCredentialLookup { .. } => (
+            fl!("ui-lookup-confirm-title"),
+            fl!("ui-lookup-confirm-body"),
+            fl!("ui-lookup-allow"),
+        ),
         Dialog::ConfirmDeleteGateway {
             name,
             servers,
@@ -16337,6 +16556,41 @@ fn plain_question(dialog: &Dialog) -> (String, String, String) {
 /// its text, Cancel and its action.
 fn plain_question_view<'a>(dialog: &Dialog) -> Element<'a, Message> {
     let (title, body, action) = plain_question(dialog);
+    dialog_parts::question_defaulting(
+        plain_severity(dialog),
+        title,
+        body,
+        action,
+        dialog.declines_on_enter(),
+    )
+}
+
+/// The delete-gateway question, saying how many tunnel presets go through it: they stay,
+/// and cannot start any more.
+fn delete_gateway_view<'a>(dialog: &Dialog, presets: usize) -> Element<'a, Message> {
+    let (title, mut body, action) = plain_question(dialog);
+    if presets > 0 {
+        body.push('\n');
+        body.push_str(&fl!("ui-dialog-delete-gateway-presets", count = presets));
+    }
+    dialog_parts::question_defaulting(
+        plain_severity(dialog),
+        title,
+        body,
+        action,
+        dialog.declines_on_enter(),
+    )
+}
+
+/// The question allowing the password manager, with what it sends and the gateway on the
+/// way, one of `gateways`.
+fn lookup_question_view<'a>(dialog: &Dialog, gateways: &[SshGateway]) -> Element<'a, Message> {
+    let (title, mut body, action) = plain_question(dialog);
+    if let Dialog::ConfirmCredentialLookup { target, .. } = dialog {
+        let gateway = lookup_gateway(target, gateways);
+        body.push_str("\n\n");
+        body.push_str(&lookup_values(target, gateway.as_deref()));
+    }
     dialog_parts::question_defaulting(
         plain_severity(dialog),
         title,
@@ -16400,14 +16654,16 @@ fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<
         | Dialog::ConfirmSessionLogging
         | Dialog::ConfirmResetRdpDefaults
         | Dialog::ConfirmResetAllSettings
+        | Dialog::ConfirmProviderPreset(_)
         | Dialog::ConfirmVaultHelloEnrolAgain
         | Dialog::ConfirmApplySshMode { .. }
         | Dialog::ConfirmApplyRdpMode { .. }
         | Dialog::ConfirmDeleteMacro(_)
-        | Dialog::ConfirmDeleteGateway { .. }
         | Dialog::ConfirmDeleteProfile { .. }
         | Dialog::ConfirmCitrixTerminate { .. }
         | Dialog::ConfirmDelete { .. } => plain_question_view(dialog),
+        Dialog::ConfirmCredentialLookup { .. } => lookup_question_view(dialog, forms.gateways),
+        Dialog::ConfirmDeleteGateway { .. } => delete_gateway_view(dialog, forms.gateway_presets),
         Dialog::ConfirmSettingsExportPaths { count } => {
             crate::settings_file::export_question(*count)
         }

@@ -11,13 +11,90 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+### Changed
+
+- The sidebar of a new installation opens 320 px wide (250 before). An existing installation
+  keeps its width, also one that never dragged the sidebar.
+
 ### Added
 
+- **Saved tunnel presets**, as in the C#: **Save as favorite preset** in the New tunnel dialog,
+  and the list on the Tunnels page, each started in one click and checked as a typed tunnel
+  is. Carried over from the C# `SavedTunnelPresets`, reverse ones left out and counted. They come even
+  when an import writes no session, with the gateways they need. The import summary says
+  how many came in. They are
+  written to `profiles.toml`; **an older version of Heimdall-rs drops them at its first save**.
+- **Agreement before a password manager lookup** of an imported session: until you allow it,
+  the external credential provider is not asked, and the password is typed as usual. The
+  editor and the session's menu (**Confirm credential lookup...**) show the entry, host, port,
+  account and gateway. A tab already open, and a session opened from a waiting one with
+  **Connect as...**, wait too. Applies to sessions imported from now on, and asks again when a
+  re-import changes one of these values. Existing sessions are unchanged, and the automatic
+  migration from RDPManager does not wait. An older version of Heimdall-rs, a copy made
+  before, or a hand edit of `profiles.toml` leaves no session waiting.
+- The session tree, as the C# v2026.123001: after a session or a folder is deleted, the Undo
+  bar no longer offers the change made before (Ctrl+Z still undoes it, unless what it
+  left has changed; after the folder a move emptied is deleted, it brings back what was
+  moved and that folder); after a drag, the arrows go on from the folder moved,
+  or from the closed folder hiding the session; Escape reduces a selection of several to the
+  focused session, else clears the search. In the new session window the name takes the
+  focus once the protocol is chosen.
+- On Windows an administrator can turn off the background check of the servers with a
+  `REG_DWORD` value of 0 named `SessionHealthMonitor` under `HKLM\Software\Policies\Heimdall`,
+  as the C#; 1 or no value restricts nothing. Unlike the C#, any other value, or a key that
+  cannot be read, keeps the probes off too. It is read at start; the box then reads off and
+  cannot be ticked, the user's own choice is kept for when the policy goes, and "Test
+  reachability" still works. A convenience, not a security boundary.
+- Authorized Keys: **Search on several servers** looks for one key (a `.pub` file, a pasted
+  public key or a full SHA256 fingerprint) in the connected SSH sessions you tick, four at a
+  time, with the same read-only listing as the tool. Each server says where the key is (file,
+  lines, options), that it is not there, or why that is not certain. Nothing is written and no
+  new sign-in is made.
 - SSH Server Audit: **Several servers** audits ticked SSH and SFTP sessions and typed
   `host[:port]` lines at once (200 at most, four at a time on each route). Each server and its
   route are listed before Start, rows arrive as servers answer, and each result is compared with
   the first one of the tool tab (kept in memory only). Exported as CSV.
 - SSH Server Audit: **Route via** a gateway, and Cancel now stops the probe itself.
+- **Copy text as soon as it is selected** setting (Terminal settings), on by default: off,
+  selecting copies nothing, and a right click or Ctrl+C copies the selected text, then drops
+  the selection; without a selection, a right click pastes and Ctrl+C reaches the shell. It
+  is written to the settings file only when off; an older version drops it at its first save
+  and copies on selection again.
+
+### Fixed
+
+- SecNumCloud audit: the depth now chooses the ports probed (Standard adds the TLS ports of
+  mail, directory, FTP and web administration, Deep other enterprise ports), so those ports
+  can change the network and cryptography results; the help and the default-credential line
+  say what is and is not tested.
+- Command Library: a parameter with a fixed set of values is a list to choose from, its
+  description is its tooltip, and a refused value is named with the values offered.
+- SSH Config Generator: a key path with a space, a quote or a network path is quoted so
+  OpenSSH reads it as typed; a `ProxyJump` loses quotes and joins its jumps with commas, and a port out of range
+  is left out.
+- A tab's "Reveal in tree" resets the tree filter when it hides the session.
+- An mRemoteNG HTTP or HTTPS connection left out of an import now says to create a Web
+  session.
+- Choosing a credential provider preset over a command you wrote yourself now asks before
+  replacing it.
+- The background check no longer dials a desktop reached through an RD Gateway: it says
+  it is behind one.
+- An SSH session lost within 15 seconds of coming back, with nothing typed into it, goes on
+  with the same reconnect attempts instead of starting over: a server that accepts and drops at
+  once is no longer dialled for ever.
+- A lock that disconnects keeps open the tool tabs holding typed text in: the Hosts File Editor,
+  the Command Library (a command or runbook being written), DNS Batch, Firewall Tester, the SSH
+  Server Audit list, the Network Calculator, Diff, JSON, Regex, Text Case, Base64, Hash, the HMAC
+  message, URL, Cron Job, Crontab, SSH Config and the Authorized Keys options. Text pasted in these
+  tools stays in memory, hidden, while locked. A typed HMAC key, parameter values and a run's
+  values are still wiped. Quitting while locked asks first.
+- A save window left open behind a lock no longer writes its file; it is said after the unlock.
+
+## [2026.123101] - 2026-12-31
+
+Unsigned pre-release, for testing only.
+
+### Added
 
 - SSH Key Auditor: **Scan Fleet** looks over the key and certificate files of the saved SSH
   profiles and gateways and the trusted host keys, offline, and exports the findings as CSV.
@@ -481,7 +558,8 @@ release is published.
 - A dialog raised late (a file read, a failed save) no longer replaces the lock screen or the
   master password asked at start: it is shown after the unlock.
 
-[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123001...master
+[Unreleased]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123101...master
+[2026.123101]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.123001...v2026.123101
 [2026.123001]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122501...v2026.123001
 [2026.122501]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122401...v2026.122501
 [2026.122401]: https://github.com/VBlackJack/Heimdall-rs/compare/v2026.122302...v2026.122401

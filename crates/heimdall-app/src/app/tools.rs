@@ -159,6 +159,14 @@ impl App {
         }
     }
 
+    /// Tool tab `tab` holds something typed that only the tab keeps, or no longer does: a
+    /// lock that disconnects leaves such a tab open. Closing it asks nothing.
+    pub fn set_tool_typed(&mut self, tab: TabId, typed: bool) {
+        if let Some(found) = self.tab_mut(tab).filter(|found| found.tool().is_some()) {
+            found.tool_typed = typed;
+        }
+    }
+
     /// Whether `tab` shows a tool.
     pub(super) fn is_tool(&self, tab: TabId) -> bool {
         self.tab(tab).is_some_and(|found| found.tool().is_some())

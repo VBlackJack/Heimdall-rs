@@ -702,3 +702,23 @@ async fn a_lock_that_disconnects_leaves_a_tool_with_unsaved_text_open() {
     assert!(app.tab(clean).is_none(), "nothing to lose: closed");
     assert!(app.tab(dirty).is_some(), "its text would be lost");
 }
+
+#[tokio::test]
+async fn a_lock_that_disconnects_leaves_a_tool_holding_typed_text_open() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = unlocked(dir.path()).await;
+    set(&mut app, SettingsMessage::DisconnectOnLock(true));
+    app.update(Message::Tools(ToolsMessage::Open {
+        tool: ToolId::Hash,
+        title: "a tool".to_owned(),
+        context: ToolContext::default(),
+    }));
+    let typed = app.active.expect("the tool's tab");
+    app.set_tool_typed(typed, true);
+    assert!(
+        !app.tab(typed).expect("tab").holds_unsaved_text(),
+        "closing it asks nothing"
+    );
+    app.update(Message::LockVault);
+    assert!(app.tab(typed).is_some(), "its text would be lost");
+}

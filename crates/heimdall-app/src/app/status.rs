@@ -134,6 +134,10 @@ pub enum Notice {
     },
     /// A tunnel could not be opened, for this reason.
     TunnelFailed(UiError),
+    /// A saved tunnel preset could not be started.
+    TunnelPresetRefused(crate::tunnel::TunnelProblem),
+    /// The password manager was not asked: an imported profile waits to be allowed.
+    CredentialLookupWaiting,
     /// A `-D` tunnel opened: a SOCKS5 proxy on this local port.
     TunnelProxyOpened(u16),
     /// A `-R` tunnel opened.
@@ -403,6 +407,8 @@ pub enum Notice {
     TerminalDropLost,
     /// Files dropped on a shell, not sent: the workspace was locked.
     TerminalDropLocked,
+    /// A save dialog answered while the workspace was locked: nothing was written.
+    SaveDroppedByLock,
     /// Sessions were put before or after another, in this folder, none for no folder, as
     /// the C# "Moved ... within ..."; the session's name when it is one.
     Reordered {
@@ -799,6 +805,11 @@ impl App {
         if self.notice.is_some() && self.notice().is_none() {
             self.notice = None;
         }
+    }
+
+    /// Says, once unlocked, that a save dialog answered behind the lock wrote nothing.
+    pub fn report_dropped_save(&mut self) {
+        self.tell(Notice::SaveDroppedByLock);
     }
 
     /// Says `notice` while the same session is shown in the same state.

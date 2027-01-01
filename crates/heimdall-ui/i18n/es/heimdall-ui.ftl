@@ -602,6 +602,7 @@ ui-dialog-config-recovered-separator = {", "}
 ui-dialog-detail = Detalle: { $detail }
 
 ui-import-skip-not-ssh = no es un perfil SSH ({ $kind })
+ui-import-skip-web-console = consola web ({ $kind }) no importada: crea una sesión Web a mano
 ui-import-skip-missing-host = no tiene host
 ui-import-skip-missing-id = no tiene identificador
 ui-import-skip-invalid-port = puerto no válido { $port }
@@ -1658,6 +1659,8 @@ ui-settings-terminal-scrollback-hint = Cada pestaña usa memoria a medida que se
 ui-settings-terminal-scrollback-refused = El historial de la terminal debe estar entre { $min } y { $max } líneas.
 ui-settings-terminal-osc52-write = Permitir que los programas del terminal escriban en el portapapeles (OSC 52)
 ui-settings-terminal-osc52-write-hint = Un programa de un terminal, incluso en un servidor, puede entonces reemplazar lo que está a punto de pegar. La lectura del portapapeles sigue bloqueada.
+ui-settings-terminal-copy-on-select = Copiar el texto en cuanto se selecciona
+ui-settings-terminal-copy-on-select-hint = Si se desactiva, el clic derecho o Ctrl+C copian su selección visible (no un resultado de búsqueda) y después la quitan. Sin ella, el clic derecho pega y Ctrl+C llega al shell.
 
 ## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
 ui-settings-terminal-highlights = Resaltar palabras clave de registros en los terminales
@@ -1905,6 +1908,7 @@ ui-terminal-drop-body = ¿Subir { $items } ({ $names }) al directorio remoto { $
 ui-terminal-drop-no-profile = No se pueden subir los archivos: no se encontró un perfil SSH para esta sesión.
 ui-terminal-drop-lost = Subida cancelada: la sesión ya no está conectada.
 ui-terminal-drop-locked = Subida cancelada: el espacio de trabajo se ha bloqueado.
+ui-save-dropped-by-lock = El espacio de trabajo se ha bloqueado: no se ha guardado nada. Vuelva a guardar.
 ui-terminal-drop-tab-closed = Subida cancelada: se ha cerrado la pestaña de archivos.
 ui-terminal-drop-no-user = No se pueden subir los archivos: el perfil SSH no tiene nombre de usuario.
 ui-terminal-drop-profile-changed = No se pueden subir los archivos: el perfil SSH ha cambiado desde que se abrió la sesión.
@@ -2591,6 +2595,9 @@ ui-settings-rdp-resolution-presets-reset = Restablecer valores predeterminados
 ui-settings-rdp-resolution-presets-invalid = Resoluciones predefinidas: estas líneas no tienen el formato ANCHOxALTO con un ancho de { $min } a { $width } y un alto de { $min } a { $height } píxeles: { $lines }
 ui-settings-rdp-reset-defaults = Restablecer valores predeterminados de RDP
 ui-settings-rdp-reset-defaults-tooltip = Revierte solo los valores predeterminados de RDP a sus valores de fábrica. No se tocan otros ajustes.
+ui-dialog-provider-preset-title = ¿Reemplazar el comando?
+ui-dialog-provider-preset-body = El comando del proveedor es uno que escribiste, no un preajuste. Elegir este preajuste lo reemplaza. ¿Continuar?
+ui-dialog-provider-preset-replace = Reemplazar
 ui-dialog-reset-rdp-title = ¿Restablecer valores predeterminados de RDP?
 ui-dialog-reset-rdp-body = ¿Restaurar todos los valores predeterminados relacionados con RDP a sus valores de fábrica? Los servidores existentes no se ven afectados.
 ui-settings-reset-all = Restablecer valores predeterminados
@@ -2945,6 +2952,8 @@ ui-status-gateways-unchanged = Ninguna sesión necesitaba cambios.
 ui-settings-reachability = Supervisor de estado de sesión
 ui-settings-reachability-enabled = Activar sondeos de accesibilidad en segundo plano
 ui-settings-reachability-hint = Cada servidor se llama desde este equipo, unos pocos a la vez, y su punto en la lista indica si respondió. Los servidores detrás de una pasarela no se llaman. No se envía nada salvo la conexión.
+ui-settings-reachability-policy = Definido por su organización: las comprobaciones en segundo plano están desactivadas y no se pueden activar aquí.
+ui-settings-reachability-policy-unreadable = No se ha podido leer la política de la organización: las comprobaciones en segundo plano siguen desactivadas. Reinicie Heimdall para volver a intentarlo.
 ui-settings-reachability-interval = Intervalo de comprobación
 ui-settings-reachability-timeout = Tiempo de espera del sondeo
 ui-settings-reachability-probes = Máximo de sondeos simultáneos
@@ -2994,6 +3003,7 @@ ui-reachability-reason-refused = Conexión rechazada
 ui-reachability-reason-unreachable = Host no accesible
 ui-reachability-reason-dns = Falló la resolución DNS
 ui-reachability-reason-behind-gateway = Detrás de una pasarela SSH: no se sondeó
+ui-reachability-reason-behind-rd-gateway = Detrás de una pasarela RD: no se sondeó
 ui-reachability-reason-through-proxy = Detrás de un proxy de salida: no se sondeó
 ui-reachability-reason-no-port = No hay puerto de sondeo para este protocolo
 ui-reachability-reason-no-host = No hay ningún host configurado
@@ -5165,18 +5175,18 @@ ui-tool-secnumcloud-help =
     Auditoría de seguridad automatizada según los requisitos de ANSSI SecNumCloud v3.2.
 
     Ámbito:
-    Introduce los hosts que se van a auditar, un nombre de host o dirección IP por línea. Los rangos CIDR no se expanden y se rechazan.
+    Introduce un nombre de host o dirección IP por línea, o una sola subred IPv4 de /16 a /32.
 
     Capítulos auditados:
     - Seguridad de red (cap. 9): Inventario de puertos, cabeceras HTTP, segmentación
     - Criptografía (cap. 10): Versiones TLS, suites de cifrado, certificados, claves SSH
-    - Control de acceso (cap. 11): Credenciales por defecto, firma SMB, comunidades SNMP
-    - Operaciones (cap. 12): SPF/DKIM/DMARC, CAA, búsqueda de CVE, inventario de servicios
+    - Control de acceso (cap. 11): Servicios SMB y SNMP encontrados. No se prueban las credenciales por defecto, la firma SMB ni las comunidades SNMP
+    - Operaciones (cap. 12): Búsqueda de CVE, inventario de servicios. No se prueban SPF/DKIM/DMARC ni CAA
 
-    Profundidad:
-    - Rápida: Solo comprobaciones esenciales (~2 min)
-    - Estándar: Auditoría completa (~5 min)
-    - Profunda: Enumeración extendida (~15 min)
+    Profundidad (puertos sondeados en cada host):
+    - Rápida: Los puertos más comunes
+    - Estándar: Rápida, más los puertos TLS de correo, directorio, FTP y administración web
+    - Profunda: Estándar, más otros puertos empresariales comunes (más lenta)
 
     Exportaciones:
     - HTML: Informe independiente para auditores
@@ -5305,7 +5315,7 @@ ui-tool-secnumcloud-cry03-evidence-signature = Puerto { $port }: certificado fir
 ui-tool-secnumcloud-cry03-evidence-expired = Puerto { $port }: certificado caducado el { $date }
 ui-tool-secnumcloud-cry03-evidence-soon = Puerto { $port }: el certificado caduca el { $date }
 ui-tool-secnumcloud-tls-unread = Puerto { $port }: no se leyó ninguna respuesta TLS.
-ui-tool-secnumcloud-acc01-skipped = Nunca se prueba por diseño: esta auditoría no inicia sesión con credenciales predeterminadas (lo hace el escáner de credenciales predeterminadas).
+ui-tool-secnumcloud-acc01-skipped = Nunca se prueba por diseño: ninguna herramienta de Heimdall inicia sesión con credenciales predeterminadas. El escáner de credenciales predeterminadas solo lista las conocidas.
 ui-tool-secnumcloud-acc02-not-tested = { $count ->
     [one] { $count } servicio SMB encontrado
    *[other] { $count } servicios SMB encontrados
@@ -6596,7 +6606,8 @@ ui-tool-cmdlib-error-gone = Este comando ya no existe.
 ui-tool-cmdlib-error-empty-pattern = Este comando no tiene nada que ejecutar.
 ui-tool-cmdlib-error-command-long = El comando con sus valores supera los { $max } caracteres.
 ui-tool-cmdlib-value-required = { $label } es obligatorio.
-ui-tool-cmdlib-value-not-offered = { $label } no es uno de los valores propuestos.
+ui-tool-cmdlib-value-not-offered = { $label } no es uno de los valores propuestos: { $values }.
+ui-tool-cmdlib-choice-leave-out = (omitir)
 ui-tool-cmdlib-value-not-integer = { $label } debe ser un número entero.
 ui-tool-cmdlib-value-not-number = { $label } debe ser un número.
 ui-tool-cmdlib-value-hostname = { $label } debe ser un nombre de host.
@@ -7531,3 +7542,81 @@ ui-status-putty-strict-policy = No se abrió PuTTY: esta sesión usa la polític
 ui-status-putty-policy = No se abrió PuTTY. { $reason }
 ui-status-ssh-policy-refused = No se abrió nada. { $reason }
 ui-status-ssh-policy-not-updated = Los perfiles se guardaron, pero no se pudo actualizar el archivo de política SSH.
+ui-tunnel-save-preset = Guardar como favorito
+ui-tunnel-presets-title = Túneles favoritos guardados
+ui-tunnel-preset-start = Iniciar
+ui-tunnel-preset-delete = Eliminar
+ui-tunnel-preset-gateway-missing = La pasarela de este favorito ya no existe.
+ui-tunnel-preset-local = Puerto { $local } de este equipo hacia { $host }:{ $port }
+ui-tunnel-preset-socks = Proxy SOCKS en el puerto { $local } de este equipo
+ui-tunnel-preset-remote = Inverso: puerto { $port } de la pasarela hacia el puerto { $local } de este equipo
+ui-dialog-delete-gateway-presets = { $count ->
+    [one] - Favoritos de túnel: { $count } (se conserva, pero no puede iniciarse sin su pasarela)
+   *[other] - Favoritos de túnel: { $count } (se conservan, pero no pueden iniciarse sin su pasarela)
+  }
+ui-import-tunnel-presets-left-out = { $count ->
+    [one] No se ha importado { $count } favorito de túnel: se dejan fuera los túneles inversos y las entradas incompletas.
+   *[other] No se han importado { $count } favoritos de túnel: se dejan fuera los túneles inversos y las entradas incompletas.
+  }
+ui-tree-confirm-lookup = Confirmar la búsqueda de credenciales...
+ui-lookup-notice = Esta sesión se ha importado: no se consulta el gestor de contraseñas hasta que usted lo permita.
+ui-lookup-values =
+    Entrada: { $title }
+    Host: { $host }
+    Puerto: { $port }
+    Usuario: { $user }
+    Pasarela: { $gateway }
+ui-lookup-none = ninguno
+ui-lookup-allow = Permitir
+ui-lookup-confirm-title = ¿Permitir la búsqueda de credenciales?
+ui-lookup-confirm-body = Se consultará el gestor de contraseñas con estos valores, y la contraseña que devuelva se enviará a este host.
+ui-status-lookup-waiting = No se ha consultado el gestor de contraseñas: esta sesión viene de un archivo importado. Haga clic derecho en la sesión importada de la lista y confirme la búsqueda de credenciales.
+ui-profile-error-lookup-not-saved = No se pudo guardar la elección del gestor de contraseñas. Sus cambios siguen aquí.
+ui-import-tunnel-presets-without-gateway = { $count ->
+    [one] No se ha importado { $count } favorito de túnel: su pasarela no está guardada ni en el archivo.
+   *[other] No se han importado { $count } favoritos de túnel: su pasarela no está guardada ni en el archivo.
+  }
+ui-tool-authkeys-search-title = Buscar en varios servidores
+ui-tool-authkeys-search-choose = Elegir servidores
+ui-tool-authkeys-search-hide = Ocultar
+ui-tool-authkeys-search-limits = Solo se mira la cuenta con la que se abrió cada sesión. No se ven otras cuentas, los archivos de claves del sistema, AuthorizedKeysCommand ni los certificados. No se escribe nada en ningún servidor.
+ui-tool-authkeys-search-key-label = Clave que se busca
+ui-tool-authkeys-search-key-placeholder = Línea de clave pública, o huella SHA256:
+ui-tool-authkeys-search-sessions = Sesiones SSH conectadas
+ui-tool-authkeys-search-start = Buscar
+ui-tool-authkeys-search-open = Abrir
+ui-tool-authkeys-search-error-key = Escriba una línea de clave pública o una huella SHA256: completa.
+ui-tool-authkeys-search-error-none = Marque al menos una sesión.
+ui-tool-authkeys-search-progress = { $done } de { $total ->
+    [one] { $total } servidor consultado
+   *[other] { $total } servidores consultados
+}
+ui-tool-authkeys-search-searched = Clave buscada: { $fingerprint }
+ui-tool-authkeys-search-waiting = En espera...
+ui-tool-authkeys-search-found = Encontrada
+ui-tool-authkeys-search-place = { $file }: { $count ->
+    [one] { $count } línea
+   *[other] { $count } líneas
+}
+ui-tool-authkeys-search-options = Opciones: { $options }
+ui-tool-authkeys-search-not-found = No está en los archivos que lee este servidor.
+ui-tool-authkeys-search-not-certain = No encontrada, pero la lista no es segura.
+ui-tool-authkeys-search-doubt-default = No se pudo leer el ajuste del archivo de claves del servidor: solo se miraron los archivos predeterminados.
+ui-tool-authkeys-search-doubt-outside = El servidor lee archivos de claves fuera de la carpeta personal, que no se han mirado.
+ui-tool-authkeys-search-failed = Error: { $reason }
+ui-tool-authkeys-search-cancelled = Cancelado.
+ui-tool-authkeys-search-locked = Detenido por el bloqueo.
+ui-tool-authkeys-search-closed = La sesión se cerró.
+ui-tool-authkeys-search-no-key-file = El servidor no lee ningún archivo authorized_keys (AuthorizedKeysFile none).
+ui-tool-authkeys-search-found-outside = El ajuste del servidor apunta fuera de la carpeta personal: puede que el servidor no lea el archivo encontrado.
+ui-tool-authkeys-search-found-more = Otros archivos o líneas también pueden contenerla.
+ui-tool-authkeys-search-doubt-unread = { $count ->
+    [one] No se entendió { $count } línea: la clave puede estar en ella.
+   *[other] No se entendieron { $count } líneas: la clave puede estar en una de ellas.
+}
+ui-tool-authkeys-search-timed-out = El servidor tardó demasiado en responder.
+ui-tool-authkeys-search-open-named = Abrir { $server }
+ui-import-tunnel-presets-imported = { $count ->
+    [one] { $count } favorito de túnel importado.
+   *[other] { $count } favoritos de túnel importados.
+  }

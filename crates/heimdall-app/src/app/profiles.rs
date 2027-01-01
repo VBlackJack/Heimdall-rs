@@ -570,6 +570,8 @@ impl App {
             Ok(_) => {
                 self.give_up_changed_launches(id);
                 self.forget_password(id);
+                // The Undo bar goes, see `undo_offer`.
+                self.last_deletion = Some(std::time::Instant::now());
             }
             Err(error) => {
                 self.dialog = Some(Dialog::save_failed(&error));

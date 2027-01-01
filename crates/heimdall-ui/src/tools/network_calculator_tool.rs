@@ -111,6 +111,11 @@ pub struct NetCalcPane {
 }
 
 impl NetCalcPane {
+    /// Whether something typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        super::has_text(&self.networks)
+    }
+
     /// Applies `message`; what the copy button copies, when it is pressed.
     pub fn update(&mut self, message: NetCalcMessage) -> Option<(CopySlot, String)> {
         match message {

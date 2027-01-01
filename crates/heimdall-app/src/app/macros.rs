@@ -384,6 +384,7 @@ impl App {
         };
         let (output, shown) = mpsc::unbounded_channel();
         let stop = CancellationToken::new();
+        tab.typed = true;
         tab.macro_playing = Some(MacroPlaying {
             name: found.name.clone(),
             stop: stop.clone(),

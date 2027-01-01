@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use heimdall_core::credential_lookup::LookupTarget;
 use heimdall_core::import::csharp::{self, SkipReason};
 use heimdall_core::import::foreign::FileWarning;
 use heimdall_core::paths::{LEGACY_SERVERS_FILE_NAME, LEGACY_SETTINGS_FILE_NAME};
@@ -722,6 +723,14 @@ pub enum Message {
     ResetFind(TabId),
     /// Copy the selection.
     Copy(TabId),
+    /// Ctrl+C in a terminal showing a selection, where selecting copies nothing: copy it,
+    /// then drop it. With nothing left to copy, the key is the session's.
+    CopySelection {
+        /// Tab.
+        tab: TabId,
+        /// The key press.
+        input: KeyInput,
+    },
     /// Paste the clipboard.
     PasteRequest(TabId),
     /// The clipboard's text arrived for a paste into `tab`.
@@ -1011,6 +1020,15 @@ pub enum Message {
     },
     /// Ask to delete a profile, whatever its protocol.
     RequestDeleteProfile(ProfileId),
+    /// Ask to allow the password manager for an imported profile.
+    AskCredentialLookup(ProfileId),
+    /// Allow it, for the values shown.
+    AllowCredentialLookup {
+        /// Profile.
+        id: ProfileId,
+        /// What the user saw.
+        shown: LookupTarget,
+    },
     /// Put part of a profile on the clipboard.
     CopyProfile {
         /// Profile.
@@ -1253,6 +1271,7 @@ impl fmt::Debug for Message {
             Self::ResetFind(tab) => write!(f, "ResetFind({})", tab.value()),
             Self::ScrollHistory { tab, lines } => write!(f, "Scroll({}, {lines})", tab.value()),
             Self::Copy(tab) => write!(f, "Copy({})", tab.value()),
+            Self::CopySelection { tab, .. } => write!(f, "CopySelection({})", tab.value()),
             Self::PasteRequest(tab) => write!(f, "PasteRequest({})", tab.value()),
             Self::ClipboardText { tab, .. } => write!(f, "ClipboardText({}, ..)", tab.value()),
             Self::FileDialogFailed(_) => f.write_str("FileDialogFailed"),
@@ -1355,6 +1374,8 @@ impl fmt::Debug for Message {
             Self::ConnectProfile(id) => write!(f, "ConnectProfile({id})"),
             Self::DuplicateProfile { id, .. } => write!(f, "DuplicateProfile({id})"),
             Self::RequestDeleteProfile(id) => write!(f, "RequestDeleteProfile({id})"),
+            Self::AskCredentialLookup(id) => write!(f, "AskCredentialLookup({id})"),
+            Self::AllowCredentialLookup { id, .. } => write!(f, "AllowCredentialLookup({id})"),
             Self::CopyProfile { id, what } => write!(f, "CopyProfile({id}, {what:?})"),
             Self::CopyValue(_) => f.write_str("CopyValue(..)"),
             Self::ShowVault => f.write_str("ShowVault"),
@@ -2398,6 +2419,29 @@ impl fmt::Debug for Effect {
     }
 }
 
+/// Where selecting copies nothing, a right press on a selection copies it, even of a
+/// program that tracks the mouse, which then sees nothing of that press. None when `action`
+/// is not such a press's: it goes on as ever.
+fn right_button_copy(tab: &mut Tab, action: MouseAction) -> Option<Vec<Effect>> {
+    match action {
+        MouseAction::Press(MouseButton::Right) => {
+            tab.right_copied = false;
+            let text = tab.terminal.copyable_selection()?;
+            tab.terminal.clear_selection();
+            tab.right_copied = true;
+            Some(vec![Effect::WriteClipboard(text)])
+        }
+        MouseAction::Motion {
+            held: Some(MouseButton::Right),
+        } if tab.right_copied => Some(Vec::new()),
+        MouseAction::Release(MouseButton::Right) if tab.right_copied => {
+            tab.right_copied = false;
+            Some(Vec::new())
+        }
+        _ => None,
+    }
+}
+
 /// Reads this side's clipboard for `tab` when it is a desktop sharing the clipboard.
 fn clipboard_offer(tab: &Tab) -> Vec<Effect> {
     if tab
@@ -2498,6 +2542,10 @@ pub struct Tab {
     pub security_key_touch: Option<heimdall_ssh::SecurityKeyTouch>,
     /// The session waiting to open again by itself, after it dropped.
     pub retry: Option<Retry>,
+    /// The chain that brought this session back, for one lost at once to go on from.
+    resumed: Option<Retry>,
+    /// The user put something into the session.
+    typed: bool,
     /// The desktop size the user chose from the tab's "Resolution" menu, kept for the
     /// session's reconnections; `None`, as its profile says.
     pub(crate) desktop_sizing: Option<heimdall_core::profile::DesktopSizing>,
@@ -2567,6 +2615,8 @@ pub struct Tab {
     cell: Option<CellPixels>,
     motion: MotionFilter,
     selecting: bool,
+    /// The right button held copied the selection: the rest of its press is nobody's.
+    right_copied: bool,
     sync_generation: u64,
     /// The saved passwords given in an attempt, each once: the server's, and a gateway's on
     /// the way.
@@ -2579,6 +2629,9 @@ pub struct Tab {
     /// For a tool's tab, the name of the document it holds whose changes are not saved,
     /// or still being saved, as the window says; closing the tab asks first.
     tool_unsaved: Option<String>,
+    /// For a tool's tab, whether it holds something typed that a lock closing it would
+    /// lose, as the window says.
+    tool_typed: bool,
     /// For a tool's tab, what it opened on: the host or the argument it was given.
     tool_context: crate::tools::ToolContext,
     /// For a tool's tab opened from a saved tool entry, the entry: its folder is the tab's.
@@ -2763,6 +2816,8 @@ impl Tab {
             rdp_step: None,
             security_key_touch: None,
             retry: None,
+            resumed: None,
+            typed: false,
             desktop_sizing: None,
             desktop_area: None,
             desktop_aspect: match &profile {
@@ -2786,6 +2841,7 @@ impl Tab {
             opened: std::time::SystemTime::now(),
             reopen: reconnect::Reopen::of(&profile),
             tool_unsaved: None,
+            tool_typed: false,
             tool_context: crate::tools::ToolContext::default(),
             tool_entry: None,
             post_connect: None,
@@ -2819,6 +2875,7 @@ impl Tab {
             cell: None,
             motion: MotionFilter::default(),
             selecting: false,
+            right_copied: false,
             sync_generation: 0,
             auto_answered: Vec::new(),
             shared_password: shared_passwords::TabPasswords::default(),
@@ -3345,6 +3402,8 @@ pub enum Dialog {
     ConfirmResetRdpDefaults,
     /// Every setting back to its default, as the C# "Reset defaults" asks.
     ConfirmResetAllSettings,
+    /// The password command the user wrote replaced by the preset at this index.
+    ConfirmProviderPreset(usize),
     /// Enrol Windows Hello again once the master password opened the vault, its credential
     /// having been found gone, as the C# "Re-enable Windows Hello unlock?".
     ConfirmVaultHelloEnrolAgain,
@@ -3402,6 +3461,13 @@ pub enum Dialog {
     },
     /// The settings read from a file, and what they change, taken once agreed to.
     ConfirmSettingsImport(Box<heimdall_core::settings::SettingsImport>),
+    /// Allow the password manager for an imported profile, shown what it sends.
+    ConfirmCredentialLookup {
+        /// The imported profile.
+        id: ProfileId,
+        /// What the lookup sends.
+        target: LookupTarget,
+    },
     /// Delete an SSH gateway, its references cleared, as the C# asks with what it clears.
     ConfirmDeleteGateway {
         /// The gateway.
@@ -3880,11 +3946,14 @@ impl Dialog {
                 | Self::ConfirmDeleteFolder { .. }
                 | Self::ConfirmDeleteMacro(_)
                 | Self::ConfirmDeleteGateway { .. }
+                // Enter there would hand a password to a host read from a file.
+                | Self::ConfirmCredentialLookup { .. }
                 | Self::ConfirmDeleteScheduled { .. }
                 | Self::ForgetTrustedKey(_)
                 | Self::ForgetTrustedServer { .. }
                 | Self::RemoveTrustRule { .. }
                 | Self::ConfirmResetAllSettings
+                | Self::ConfirmProviderPreset(_)
                 | Self::ConfirmResetRdpDefaults
                 | Self::ConfirmSendCommand(_)
                 | Self::ConfirmBroadcastCommand(_)
@@ -3966,6 +4035,9 @@ pub struct App {
     held_policies: std::cell::RefCell<
         std::collections::HashMap<ProfileId, heimdall_core::ssh_policy::PolicyChoice>,
     >,
+    /// What tabs opened on sessions still waiting would send to the password manager: held
+    /// back until those very values are allowed, whatever became of the saved profile.
+    held_lookups: Vec<provider_connect::HeldLookup>,
     /// The survey of the agents now awaited: an answer carrying another number is dropped.
     agent_survey_generation: u64,
     /// What the certificate chip of the profile form and the gateway dialog knows.
@@ -4003,6 +4075,8 @@ pub struct App {
     tunnels_panel: bool,
     /// The last move a drop in the tree made, to undo.
     last_move: Option<(tree_drag::UndoMove, Instant)>,
+    /// When the last deletion succeeded: the Undo bar offers nothing changed before it.
+    last_deletion: Option<Instant>,
     /// The short form open in the properties panel, if any.
     properties_edit: Option<Box<PropertiesEdit>>,
     /// The previous run's sessions, until they are offered.
@@ -4019,6 +4093,9 @@ pub struct App {
     recent_tools: crate::tools::RecentTools,
     /// What the organisation forbids of the tool packs, read once at the start.
     pack_policy: heimdall_core::tool_packs::PackPolicy,
+    /// What the organisation allows of the background check: unrestricted until the window
+    /// sets what it read at start.
+    probe_policy: crate::probe_policy::ProbePolicy,
     /// The credentials kept for the session selected, as last read.
     detail: detail::DetailCache,
     /// The terminal macros kept.
@@ -4260,6 +4337,7 @@ impl App {
             ssh_policy,
             kept_policies: std::collections::HashMap::new(),
             held_policies: std::cell::RefCell::default(),
+            held_lookups: Vec::new(),
             agent_survey_generation: 0,
             certificate_chip: Box::default(),
             files_clipboard: None,
@@ -4274,6 +4352,7 @@ impl App {
             // As the settings say it starts, the C# `CollapseTunnelsPanelByDefault`.
             tunnels_panel,
             last_move: None,
+            last_deletion: None,
             properties_edit: None,
             replacing: false,
             session_load: session_load::SessionLoad::default(),
@@ -4285,6 +4364,7 @@ impl App {
             recent_hosts: Vec::new(),
             recent_tools: crate::tools::RecentTools::default(),
             pack_policy: crate::tool_packs::machine_policy().clone(),
+            probe_policy: crate::probe_policy::ProbePolicy::default(),
             detail: detail::DetailCache::default(),
             macros,
             monitor: reachability_monitor::Monitor::default(),
@@ -4691,6 +4771,7 @@ impl App {
             | Message::FindInTerminal { .. }
             | Message::ResetFind(_)
             | Message::Copy(_)
+            | Message::CopySelection { .. }
             | Message::PasteRequest(_)
             | Message::SendClipboard(_)
             | Message::ClipboardText { .. }
@@ -4787,6 +4868,14 @@ impl App {
             | Message::SkipPostConnect
             | Message::SkipRemoteForward
             | Message::StopPostConnect(_)) => self.dialog_message(&message),
+            Message::AskCredentialLookup(id) => {
+                self.ask_credential_lookup(&id);
+                Vec::new()
+            }
+            Message::AllowCredentialLookup { id, shown } => {
+                self.allow_credential_lookup(&id, &shown);
+                Vec::new()
+            }
             message @ (Message::SelectProfile(_)
             | Message::FoldAll(_)
             | Message::SelectFolder(_)
@@ -5125,6 +5214,7 @@ impl App {
         let attempt = AttemptId::fresh();
         let cancel = CancellationToken::new();
         self.keep_agent_key(&profile.id);
+        self.hold_lookup(&TabProfile::Ssh(profile.clone()));
         let request = self.connect_request(&profile, grid, cancel.clone(), purpose);
         let mut tab = Tab::new(
             self.terminal_config(),
@@ -5212,6 +5302,11 @@ impl App {
             && let Some(request) = self.provider_request(tab_id, *question, kind)
         {
             return vec![request];
+        }
+        if let ConnectionEvent::Question { kind, .. } = &event
+            && self.lookup_held_back(tab_id, kind)
+        {
+            self.tell(Notice::CredentialLookupWaiting);
         }
         if let ConnectionEvent::Failed(error) = &event {
             self.credentials_failed(tab_id);
@@ -5400,8 +5495,10 @@ impl App {
                 Vec::new()
             }
             ConnectionEvent::Connected { input } => {
-                // Back: the attempts stop, and a later loss starts a chain of its own.
-                tab.retry = None;
+                // Back: the attempts stop. A later loss starts a chain of its own, unless
+                // this session is lost at once with nothing put into it.
+                tab.resumed = tab.retry.take();
+                tab.typed = false;
                 tab.phase = Phase::Connected;
                 let grid = tab.terminal.size();
                 if grid != tab.connect_grid {
@@ -5623,6 +5720,7 @@ impl App {
 
     /// Sends `input` to `tab_id`'s session, encoded for its modes.
     fn send_key(&mut self, tab_id: TabId, input: &KeyInput) {
+        let copy_on_select = self.settings.terminal_copy_on_select;
         let Some(tab) = self.tab_mut(tab_id) else {
             return;
         };
@@ -5638,7 +5736,12 @@ impl App {
             if let Some(recording) = tab.macro_recording.as_mut() {
                 recording.note_typed(&bytes, &tab.terminal);
             }
+            tab.typed = true;
             tab.write(bytes);
+            // A selection waiting to be copied is given up by typing on.
+            if !copy_on_select {
+                tab.terminal.clear_selection();
+            }
         }
     }
 
@@ -5646,9 +5749,13 @@ impl App {
         if self.dialog.is_some() {
             return Vec::new();
         }
+        let copy_on_select = self.settings.terminal_copy_on_select;
         let Some(tab) = self.tab_mut(tab_id) else {
             return Vec::new();
         };
+        if !copy_on_select && let Some(effects) = right_button_copy(tab, input.action) {
+            return effects;
+        }
         let mode = tab.terminal.input_mode();
         if tab.phase == Phase::Connected && is_reported(&mode, input.modifiers) {
             let event = MouseEvent {
@@ -5658,6 +5765,10 @@ impl App {
                 modifiers: input.modifiers,
             };
             if let Some(bytes) = encode_mouse(&event, &mode, &mut tab.motion) {
+                // A pointer only passing over is not the user using the session.
+                if !matches!(input.action, MouseAction::Motion { held: None }) {
+                    tab.typed = true;
+                }
                 tab.write(bytes);
             }
             return Vec::new();
@@ -5709,7 +5820,10 @@ impl App {
             // Selecting copies, as in PuTTY and MobaXterm: no shortcut to learn.
             MouseAction::Release(MouseButton::Left) => {
                 let selected = std::mem::take(&mut tab.selecting);
-                if selected && let Some(text) = tab.terminal.selected_text() {
+                if selected
+                    && copy_on_select
+                    && let Some(text) = tab.terminal.selected_text()
+                {
                     return vec![Effect::WriteClipboard(text)];
                 }
             }
@@ -5722,6 +5836,7 @@ impl App {
                 if tab.phase == Phase::Connected
                     && let Some(bytes) = wheel_as_arrows(up, 1, &mode)
                 {
+                    tab.typed = true;
                     tab.write(bytes);
                 } else {
                     tab.terminal
@@ -5799,6 +5914,7 @@ impl App {
                 .map(Effect::WriteClipboard)
                 .into_iter()
                 .collect(),
+            Message::CopySelection { tab, input } => self.copy_selection(tab, &input),
             Message::PasteRequest(tab) => vec![Effect::ReadClipboard { tab }],
             Message::SendClipboard(tab) => self
                 .tab(tab)
@@ -5836,6 +5952,24 @@ impl App {
             }
             message => self.history_message(message),
         }
+    }
+
+    /// Where selecting copies nothing, copies the selection `tab_id` shows and drops it,
+    /// whether its session is open or ended; nothing then reaches a session, broadcast or
+    /// not. With nothing to copy, output having erased the selection since it was drawn
+    /// included, `input` is typed as any key, so the interrupt is not lost.
+    fn copy_selection(&mut self, tab_id: TabId, input: &KeyInput) -> Vec<Effect> {
+        if self.dialog.is_some() {
+            return Vec::new();
+        }
+        if !self.settings.terminal_copy_on_select
+            && let Some(tab) = self.tab_mut(tab_id)
+            && let Some(text) = tab.terminal.copyable_selection()
+        {
+            tab.terminal.clear_selection();
+            return vec![Effect::WriteClipboard(text)];
+        }
+        self.key(tab_id, input)
     }
 
     fn clipboard_text(&mut self, tab_id: TabId, text: Option<String>) -> Vec<Effect> {
@@ -5888,13 +6022,18 @@ impl App {
 
     /// Pastes `text` into the sessions of `targets`, each as its modes ask.
     fn paste_to(&mut self, targets: &[TabId], text: &str) {
+        let copy_on_select = self.settings.terminal_copy_on_select;
         for target in targets {
             if let Some(tab) = self.tab_mut(*target) {
                 let bytes = encode_paste(text, &tab.terminal.input_mode());
                 if let Some(recording) = tab.macro_recording.as_mut() {
                     recording.note_typed(&bytes, &tab.terminal);
                 }
+                tab.typed = true;
                 tab.write(bytes);
+                if !copy_on_select {
+                    tab.terminal.clear_selection();
+                }
             }
         }
     }
@@ -6005,7 +6144,15 @@ impl App {
     fn close_window(&mut self) -> Vec<Effect> {
         let live = self.live_tabs();
         let all: Vec<TabId> = self.tabs.iter().map(|tab| tab.id).collect();
-        let unsaved = self.unsaved_tabs(&all) + self.disconnected_with_unsent_save();
+        let mut unsaved = self.unsaved_tabs(&all) + self.disconnected_with_unsent_save();
+        // Behind the lock screen, what was typed in a tool cannot be seen: it is counted.
+        if self.is_locked() {
+            unsaved += self
+                .tabs
+                .iter()
+                .filter(|tab| tab.tool_typed && !tab.holds_unsaved_text())
+                .count();
+        }
         if live > 0 || unsaved > 0 {
             self.dialog = Some(Dialog::ConfirmExit { live, unsaved });
             return Vec::new();
@@ -6157,6 +6304,7 @@ impl App {
             Some(Dialog::ConfirmSessionLogging) => self.confirm_session_logging(),
             Some(Dialog::ConfirmResetRdpDefaults) => self.confirm_reset_rdp_defaults(),
             Some(Dialog::ConfirmResetAllSettings) => self.confirm_reset_all_settings(),
+            Some(Dialog::ConfirmProviderPreset(index)) => self.apply_preset(index),
             Some(Dialog::ConfirmVaultHelloEnrolAgain) => self.enrol_vault_hello_again(),
             Some(Dialog::LegacyMigrationOffer(offer)) => {
                 self.migrate_legacy(*offer);
@@ -6178,6 +6326,10 @@ impl App {
             }
             Some(Dialog::ConfirmSettingsExportPaths { .. }) => self.export_settings(true),
             Some(Dialog::ConfirmSettingsImport(read)) => self.apply_imported_settings(*read),
+            Some(Dialog::ConfirmCredentialLookup { id, target, .. }) => {
+                self.allow_credential_lookup(&id, &target);
+                Vec::new()
+            }
             Some(Dialog::ConfirmDeleteGateway { id, name, .. }) => {
                 self.confirm_delete_gateway(&id, &name);
                 Vec::new()

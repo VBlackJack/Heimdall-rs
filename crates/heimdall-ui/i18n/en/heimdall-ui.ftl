@@ -727,6 +727,7 @@ ui-dialog-config-recovered-separator = {", "}
 ui-dialog-detail = Detail: { $detail }
 
 ui-import-skip-not-ssh = not an SSH profile ({ $kind })
+ui-import-skip-web-console = web console ({ $kind }) not imported: create a Web session by hand
 ui-import-skip-missing-host = has no host
 ui-import-skip-missing-id = has no identifier
 ui-import-skip-invalid-port = invalid port { $port }
@@ -1796,6 +1797,8 @@ ui-settings-terminal-scrollback-hint = Memory is used by each tab as its history
 ui-settings-terminal-scrollback-refused = Terminal scrollback must be between { $min } and { $max } lines.
 ui-settings-terminal-osc52-write = Let terminal programs write to the clipboard (OSC 52)
 ui-settings-terminal-osc52-write-hint = A program in a terminal, on a server included, can then replace what you are about to paste. Reading the clipboard stays blocked.
+ui-settings-terminal-copy-on-select = Copy text as soon as it is selected
+ui-settings-terminal-copy-on-select-hint = When off, right-click or Ctrl+C copies your visible selection (not a search match), then drops it. Without one, right-click pastes and Ctrl+C reaches the shell.
 
 ## Terminal highlight rules in the Settings page, as the C# "Highlight rules" of its Terminal card.
 ui-settings-terminal-highlights = Highlight log keywords in terminals
@@ -2075,6 +2078,7 @@ ui-terminal-drop-body = Upload { $items } ({ $names }) to remote directory { $fo
 ui-terminal-drop-no-profile = Cannot upload dropped files: no SSH profile found for this session.
 ui-terminal-drop-lost = Upload cancelled: the session is no longer connected.
 ui-terminal-drop-locked = Upload cancelled: the workspace was locked.
+ui-save-dropped-by-lock = The workspace was locked: nothing was saved. Save again.
 ui-terminal-drop-tab-closed = Upload cancelled: the Files tab was closed.
 ui-terminal-drop-no-user = Cannot upload dropped files: the SSH profile has no user name.
 ui-terminal-drop-profile-changed = Cannot upload dropped files: the SSH profile changed since this session was opened.
@@ -2762,6 +2766,9 @@ ui-settings-rdp-resolution-presets-reset = Reset to defaults
 ui-settings-rdp-resolution-presets-invalid = Resolution presets: these lines are not WIDTHxHEIGHT with a width from { $min } to { $width } and a height from { $min } to { $height } pixels: { $lines }
 ui-settings-rdp-reset-defaults = Reset RDP defaults
 ui-settings-rdp-reset-defaults-tooltip = Reverts only the RDP defaults to their factory values. Other settings are untouched.
+ui-dialog-provider-preset-title = Replace the command?
+ui-dialog-provider-preset-body = The provider command is one you wrote, not a preset. Choosing this preset replaces it. Continue?
+ui-dialog-provider-preset-replace = Replace
 ui-dialog-reset-rdp-title = Reset RDP defaults?
 ui-dialog-reset-rdp-body = Restore all RDP-related defaults to their factory values? Existing servers are not affected.
 ui-settings-reset-all = Reset defaults
@@ -3116,6 +3123,8 @@ ui-status-gateways-unchanged = No sessions needed changes.
 ui-settings-reachability = Session Health Monitor
 ui-settings-reachability-enabled = Enable background reachability probes
 ui-settings-reachability-hint = Every server is dialled from this computer, a few at a time, and its dot in the list shows whether it answered. Servers behind a gateway are not dialled. Nothing is sent but the connection.
+ui-settings-reachability-policy = Set by your organisation: background probes are turned off and cannot be turned on here.
+ui-settings-reachability-policy-unreadable = The organisation's policy could not be read: background probes stay off. Restart Heimdall to try again.
 ui-settings-reachability-interval = Check interval
 ui-settings-reachability-timeout = Probe timeout
 ui-settings-reachability-probes = Max concurrent probes
@@ -3165,6 +3174,7 @@ ui-reachability-reason-refused = Connection refused
 ui-reachability-reason-unreachable = Host unreachable
 ui-reachability-reason-dns = DNS resolution failed
 ui-reachability-reason-behind-gateway = Behind SSH gateway - not probed
+ui-reachability-reason-behind-rd-gateway = Behind RD Gateway - not probed
 ui-reachability-reason-through-proxy = Outbound proxy - not probed
 ui-reachability-reason-no-port = No probe port for this protocol
 ui-reachability-reason-no-host = No host configured
@@ -5109,18 +5119,18 @@ ui-tool-secnumcloud-help =
     Automated security audit against ANSSI SecNumCloud v3.2 requirements.
 
     Scope:
-    Enter the hosts to audit, one host name or IP address per line. CIDR ranges are not expanded and are refused.
+    Enter one host name or IP address per line, or one single IPv4 subnet from /16 to /32.
 
     Chapters audited:
     - Network Security (Ch.9): Port inventory, HTTP headers, segmentation
     - Cryptography (Ch.10): TLS versions, cipher suites, certificates, SSH keys
-    - Access Control (Ch.11): Default credentials, SMB signing, SNMP communities
-    - Operations (Ch.12): SPF/DKIM/DMARC, CAA, CVE lookup, service inventory
+    - Access Control (Ch.11): SMB and SNMP services found. Default credentials, SMB signing and SNMP communities are not tested
+    - Operations (Ch.12): CVE lookup, service inventory. SPF/DKIM/DMARC and CAA are not tested
 
-    Depth:
-    - Quick: Essential checks only (~2 min)
-    - Standard: Full audit (~5 min)
-    - Deep: Extended enumeration (~15 min)
+    Depth (the ports probed on each host):
+    - Quick: The most common ports
+    - Standard: Quick, plus the TLS ports of mail, directory, FTP and web administration services
+    - Deep: Standard, plus other common enterprise ports (slower)
 
     Exports:
     - HTML: Standalone report for auditors
@@ -5246,7 +5256,7 @@ ui-tool-secnumcloud-cry03-evidence-signature = Port { $port }: certificate signe
 ui-tool-secnumcloud-cry03-evidence-expired = Port { $port }: certificate expired on { $date }
 ui-tool-secnumcloud-cry03-evidence-soon = Port { $port }: certificate expires on { $date }
 ui-tool-secnumcloud-tls-unread = Port { $port }: no TLS answer was read.
-ui-tool-secnumcloud-acc01-skipped = Never tried by design: this audit does not log in with default credentials (the Default Credential Scanner does).
+ui-tool-secnumcloud-acc01-skipped = Never tried by design: no Heimdall tool logs in with default credentials. The Default Credential Scanner only lists the known ones.
 ui-tool-secnumcloud-acc02-not-tested = { $count ->
     [one] { $count } SMB service found
    *[other] { $count } SMB services found
@@ -6536,7 +6546,8 @@ ui-tool-cmdlib-error-gone = This command no longer exists.
 ui-tool-cmdlib-error-empty-pattern = This command has nothing to run.
 ui-tool-cmdlib-error-command-long = The command with its values is longer than { $max } characters.
 ui-tool-cmdlib-value-required = { $label } is required.
-ui-tool-cmdlib-value-not-offered = { $label } is not one of the values offered.
+ui-tool-cmdlib-value-not-offered = { $label } is not one of the values offered: { $values }.
+ui-tool-cmdlib-choice-leave-out = (leave out)
 ui-tool-cmdlib-value-not-integer = { $label } must be a whole number.
 ui-tool-cmdlib-value-not-number = { $label } must be a number.
 ui-tool-cmdlib-value-hostname = { $label } must be a host name.
@@ -7471,3 +7482,81 @@ ui-status-putty-strict-policy = PuTTY was not opened: the strict crypto policy a
 ui-status-putty-policy = PuTTY was not opened. { $reason }
 ui-status-ssh-policy-refused = Nothing was opened. { $reason }
 ui-status-ssh-policy-not-updated = The profiles were saved, but the SSH policy file could not be updated.
+ui-tunnel-save-preset = Save as favorite preset
+ui-tunnel-presets-title = Saved tunnel presets
+ui-tunnel-preset-start = Start
+ui-tunnel-preset-delete = Delete
+ui-tunnel-preset-gateway-missing = The gateway of this preset no longer exists.
+ui-tunnel-preset-local = Port { $local } here to { $host }:{ $port }
+ui-tunnel-preset-socks = SOCKS proxy on port { $local } here
+ui-tunnel-preset-remote = Reverse: port { $port } on the gateway to port { $local } here
+ui-dialog-delete-gateway-presets = { $count ->
+    [one] - Tunnel presets: { $count } (kept, but it cannot start without its gateway)
+   *[other] - Tunnel presets: { $count } (kept, but they cannot start without their gateway)
+  }
+ui-import-tunnel-presets-left-out = { $count ->
+    [one] { $count } saved tunnel preset was not imported: reverse tunnels and incomplete entries are left out.
+   *[other] { $count } saved tunnel presets were not imported: reverse tunnels and incomplete entries are left out.
+  }
+ui-tree-confirm-lookup = Confirm credential lookup...
+ui-lookup-notice = This session was imported: the password manager is not asked until you allow it.
+ui-lookup-values =
+    Entry: { $title }
+    Host: { $host }
+    Port: { $port }
+    User: { $user }
+    Gateway: { $gateway }
+ui-lookup-none = none
+ui-lookup-allow = Allow
+ui-lookup-confirm-title = Allow the credential lookup?
+ui-lookup-confirm-body = The password manager will be asked with these values, and the password it gives is sent to this host.
+ui-status-lookup-waiting = The password manager was not asked: this session comes from an imported file. Right-click the imported session in the list, then Confirm credential lookup.
+ui-profile-error-lookup-not-saved = The password manager choice could not be saved. Your changes are still here.
+ui-import-tunnel-presets-without-gateway = { $count ->
+    [one] { $count } saved tunnel preset was not imported: its gateway is neither saved nor in the file.
+   *[other] { $count } saved tunnel presets were not imported: their gateway is neither saved nor in the file.
+  }
+ui-tool-authkeys-search-title = Search on several servers
+ui-tool-authkeys-search-choose = Choose servers
+ui-tool-authkeys-search-hide = Hide
+ui-tool-authkeys-search-limits = Only the account each session is signed in as is looked at. Other accounts, system key files, AuthorizedKeysCommand and certificates are not seen. Nothing is written to a server.
+ui-tool-authkeys-search-key-label = Key to find
+ui-tool-authkeys-search-key-placeholder = Public key line, or SHA256: fingerprint
+ui-tool-authkeys-search-sessions = Connected SSH sessions
+ui-tool-authkeys-search-start = Search
+ui-tool-authkeys-search-open = Open
+ui-tool-authkeys-search-error-key = Enter a public key line or a full SHA256: fingerprint.
+ui-tool-authkeys-search-error-none = Tick at least one session.
+ui-tool-authkeys-search-progress = { $done } of { $total ->
+    [one] { $total } server searched
+   *[other] { $total } servers searched
+}
+ui-tool-authkeys-search-searched = Key searched: { $fingerprint }
+ui-tool-authkeys-search-waiting = Waiting...
+ui-tool-authkeys-search-found = Found
+ui-tool-authkeys-search-place = { $file }: { $count ->
+    [one] { $count } line
+   *[other] { $count } lines
+}
+ui-tool-authkeys-search-options = Options: { $options }
+ui-tool-authkeys-search-not-found = Not found in the files this server reads.
+ui-tool-authkeys-search-not-certain = Not found, but the list is not certain.
+ui-tool-authkeys-search-doubt-default = The server's key file setting could not be read: only the default files were looked at.
+ui-tool-authkeys-search-doubt-outside = The server reads key files outside the home folder, which were not looked at.
+ui-tool-authkeys-search-failed = Failed: { $reason }
+ui-tool-authkeys-search-cancelled = Cancelled.
+ui-tool-authkeys-search-locked = Stopped by the lock.
+ui-tool-authkeys-search-closed = The session was closed.
+ui-tool-authkeys-search-no-key-file = The server reads no authorized_keys file (AuthorizedKeysFile none).
+ui-tool-authkeys-search-found-outside = The server's setting points outside the home folder: the file found may not be read by the server.
+ui-tool-authkeys-search-found-more = Other files or lines may hold it too.
+ui-tool-authkeys-search-doubt-unread = { $count ->
+    [one] { $count } line was not understood: the key may be on it.
+   *[other] { $count } lines were not understood: the key may be on one of them.
+}
+ui-tool-authkeys-search-timed-out = The server took too long to answer.
+ui-tool-authkeys-search-open-named = Open { $server }
+ui-import-tunnel-presets-imported = { $count ->
+    [one] { $count } saved tunnel preset imported.
+   *[other] { $count } saved tunnel presets imported.
+  }

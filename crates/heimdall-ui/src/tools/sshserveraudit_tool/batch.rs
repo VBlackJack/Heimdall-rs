@@ -202,6 +202,11 @@ pub(super) struct Batch {
 }
 
 impl Batch {
+    /// Whether a list of servers typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        super::super::has_text(&self.typed)
+    }
+
     pub(super) fn update(
         &mut self,
         message: BatchMessage,

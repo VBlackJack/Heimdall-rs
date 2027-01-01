@@ -110,6 +110,8 @@ pub enum SettingsMessage {
     TerminalScrollbackLines(u32),
     /// Whether a terminal's program may write to the clipboard (OSC 52), open ones included.
     TerminalOsc52Write(bool),
+    /// Whether releasing a selection in a terminal copies it, open terminals included.
+    TerminalCopyOnSelect(bool),
     /// Attempts to open a dropped tunnel again, from the next drop; one out of the
     /// accepted range is ignored.
     TunnelReconnectAttempts(u32),
@@ -831,6 +833,9 @@ impl App {
                     .retain(|s| *s != citrix_cache::CitrixSetting::StorePrefix);
             }
             SettingsMessage::PreventSleep(on) => self.settings.prevent_sleep = *on,
+            SettingsMessage::TerminalCopyOnSelect(on) => {
+                self.settings.terminal_copy_on_select = *on;
+            }
             SettingsMessage::RdpBuiltinCompression(on) => {
                 self.settings.builtin_rdp_compression = *on;
             }
@@ -849,6 +854,8 @@ impl App {
             }
             SettingsMessage::DiagnosticsLog(on) => self.settings.diagnostics_log = *on,
             SettingsMessage::UpdateChecks(on) => self.settings.updates.enabled = *on,
+            // Under a policy the box is off and stays the user's.
+            SettingsMessage::Reachability(_) if !self.probe_policy().allows() => return Vec::new(),
             SettingsMessage::Reachability(on) => self.settings.reachability.enabled = *on,
             SettingsMessage::ReachabilityInterval(_)
             | SettingsMessage::ReachabilityTimeout(_)
@@ -868,7 +875,11 @@ impl App {
             SettingsMessage::ResetRdpDefaults => self.settings.reset_rdp(),
             SettingsMessage::ResetAllSettings => {
                 let packs = std::mem::take(&mut self.settings.disabled_tool_packs);
+                let probes = self.settings.reachability.enabled;
                 self.settings.reset_all();
+                if !self.probe_policy().allows() {
+                    self.settings.reachability.enabled = probes;
+                }
                 // The packs the policy forbids keep what the user had chosen for them.
                 self.settings.disabled_tool_packs =
                     heimdall_core::tool_packs::reset_keeping_forbidden(

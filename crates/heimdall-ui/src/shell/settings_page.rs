@@ -28,6 +28,7 @@ use std::path::PathBuf;
 
 use heimdall_app::credential_guard::{self, CHECK_TIME_LIMIT};
 use heimdall_app::files::FilesKey;
+use heimdall_app::probe_policy::ProbePolicy;
 use heimdall_app::profile_draft::ProfileField;
 use heimdall_app::update_check::{Failure, ReleaseTag, minutes_to_wait};
 use heimdall_app::windows_hello;
@@ -549,6 +550,15 @@ fn card_framed(card: SettingsCard) -> bool {
     )
 }
 
+/// Why the background probes are off whatever the box says; none without a policy.
+fn probe_policy_text(policy: ProbePolicy) -> Option<String> {
+    match policy {
+        ProbePolicy::Unrestricted => None,
+        ProbePolicy::Forbidden => Some(fl!("ui-settings-reachability-policy")),
+        ProbePolicy::Unreadable => Some(fl!("ui-settings-reachability-policy-unreadable")),
+    }
+}
+
 /// The name of `row`, as the page shows it.
 fn row_label(row: SettingRow) -> String {
     if let Some(field) = row.session_field() {
@@ -580,6 +590,7 @@ fn row_label(row: SettingRow) -> String {
         SettingRow::CtrlKTerminal => fl!("ui-settings-ctrl-k"),
         SettingRow::PowerShellPolicy => fl!("ui-settings-powershell-policy"),
         SettingRow::TerminalOsc52Write => fl!("ui-settings-terminal-osc52-write"),
+        SettingRow::TerminalCopyOnSelect => fl!("ui-settings-terminal-copy-on-select"),
         SettingRow::SessionLogging => fl!("ui-settings-session-logging-record"),
         SettingRow::SessionLogDirectory => fl!("ui-settings-session-log-directory"),
         SettingRow::Macros => fl!("ui-macros-menu"),
@@ -652,6 +663,7 @@ fn row_hint(row: SettingRow) -> Option<String> {
         SettingRow::Onboarding => fl!("ui-settings-onboarding-hint"),
         SettingRow::PowerShellPolicy => fl!("ui-settings-powershell-policy-hint"),
         SettingRow::TerminalOsc52Write => fl!("ui-settings-terminal-osc52-write-hint"),
+        SettingRow::TerminalCopyOnSelect => fl!("ui-settings-terminal-copy-on-select-hint"),
         SettingRow::SessionLogging => fl!("ui-settings-session-logging-warning"),
         SettingRow::SessionLogDirectory => fl!("ui-settings-session-log-directory-hint"),
         SettingRow::SshAgentPreference => fl!("ui-settings-ssh-agent-preference-hint"),
@@ -1321,7 +1333,8 @@ impl Shell {
             None => self.row_body(row),
         };
         let mut shown = column![body].spacing(spacing::SM);
-        if row.is_modified(self.app.settings()) {
+        // No "Reset" where it could change nothing.
+        if row.is_modified(self.app.settings()) && !self.probes_forbidden(row) {
             shown = shown.push(self.marker(row));
         }
         if self.settings_highlight != Some(row) {
@@ -1469,13 +1482,20 @@ impl Shell {
     /// Whether `row` can be changed now: a workspace lock setting only with a master
     /// password set, the Windows Hello grace only with Windows Hello required, as the C#
     /// panel enables them.
-    fn row_available(&self, row: SettingRow) -> bool {
+    pub(super) fn row_available(&self, row: SettingRow) -> bool {
         (!row.needs_vault() || self.vault_set())
             && row.number_enabled(self.app.settings())
+            // Nor the background probes a policy keeps off.
+            && !self.probes_forbidden(row)
             // A pack the organisation forbids cannot be switched on from here.
             && !row
                 .tool_pack()
                 .is_some_and(|pack| self.app.pack_policy().forbids(pack))
+    }
+
+    /// Whether `row` is the background check's box, and a policy keeps the probes off.
+    fn probes_forbidden(&self, row: SettingRow) -> bool {
+        row == SettingRow::Reachability && !self.app.probe_policy().allows()
     }
 
     /// What `row` shows: its box, list or field, with what is said of it.
@@ -1642,7 +1662,8 @@ impl Shell {
         let forbidden = row
             .tool_pack()
             .is_some_and(|pack| self.app.pack_policy().forbids(pack));
-        let mut tick = checkbox(row.flag(settings).unwrap_or_default() && !forbidden)
+        let ticked = row.flag(settings).unwrap_or_default();
+        let mut tick = checkbox(ticked && !forbidden && !self.probes_forbidden(row))
             .style(styles::checkbox)
             .label(row_label(row));
         if row.toggle_enabled(settings)
@@ -1697,6 +1718,11 @@ impl Shell {
                         .style(styles::error_text),
                 );
             }
+        }
+        if let Some(why) = probe_policy_text(self.app.probe_policy())
+            && row == SettingRow::Reachability
+        {
+            body = body.push(text(why).size(font_size::CAPTION).style(styles::error_text));
         }
         // Where Windows Hello does not exist, why the box is greyed, or what it does on.
         if row == SettingRow::RequireWindowsHello && !windows_hello::SUPPORTED {

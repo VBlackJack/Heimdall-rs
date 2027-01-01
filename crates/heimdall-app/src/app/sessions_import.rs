@@ -301,7 +301,9 @@ impl App {
             .collect();
         let saved = self.follow(ProfileChange::Import(&brought), |store, following| {
             ssh_policy::import_gateways(store, following, plan.gateways);
+            let before = store.lookups_before(ids.iter().cloned());
             ssh_policy::import_ssh(store, following, plan.profiles);
+            store.await_changed_lookups(before);
             for id in &ids {
                 store.set_origin(id, origin);
             }

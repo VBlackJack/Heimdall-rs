@@ -73,6 +73,11 @@ pub struct TextCasePane {
 }
 
 impl TextCasePane {
+    /// Whether something typed in it would be lost with its tab.
+    pub(super) fn typed(&self) -> bool {
+        super::has_text(&self.input)
+    }
+
     /// Applies `message`; what the copy button copies, when it is pressed.
     pub fn update(&mut self, message: TextCaseMessage) -> Option<(CopySlot, String)> {
         match message {

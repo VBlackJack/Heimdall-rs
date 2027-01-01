@@ -93,7 +93,7 @@ impl App {
             // Each pane by itself, so that one kept does not keep its split's others open.
             if self
                 .tab(tab)
-                .is_some_and(|tab| tab.tool_unsaved().is_none())
+                .is_some_and(|tab| tab.tool_unsaved().is_none() && !tab.tool_typed)
             {
                 self.close_pane(tab);
             }

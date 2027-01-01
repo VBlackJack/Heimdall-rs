@@ -168,6 +168,9 @@ pub const STATUS_PILL_PADDING: [f32; 2] = [2.0, 8.0];
 /// `MinHeight`: the 24 px target.
 pub const STATUS_PILL_HEIGHT: f32 = 24.0;
 
+/// The tallest the saved tunnel presets grow on the Tunnels page before they scroll.
+pub const PRESET_LIST_MAX_HEIGHT: f32 = 220.0;
+
 /// Room above and below a status bar pill, as the C# pills' `3` margins.
 pub const STATUS_PILL_MARGIN: f32 = 3.0;
 

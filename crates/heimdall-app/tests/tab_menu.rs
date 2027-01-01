@@ -455,6 +455,37 @@ fn reveal_in_tree_selects_the_profile_its_folders_opened() {
     );
 }
 
+/// Whether the tree lists the profile.
+fn listed(app: &App) -> bool {
+    app.tree_rows("").iter().any(
+        |row| matches!(row, heimdall_app::TreeRow::Profile { profile, .. } if profile.id.as_str() == "a"),
+    )
+}
+
+#[test]
+fn reveal_in_tree_resets_a_filter_that_hides_the_profile() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = failed(&mut app);
+    app.update(Message::Filter(heimdall_app::FilterMessage::Favorites));
+    assert!(!listed(&app), "no favorite");
+    menu(&mut app, TabMenuMessage::RevealInTree(tab));
+    assert!(!app.tree_filter().is_active());
+    assert!(listed(&app));
+}
+
+#[test]
+fn reveal_in_tree_keeps_a_filter_that_shows_the_profile() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let tab = failed(&mut app);
+    app.update(Message::Filter(heimdall_app::FilterMessage::Protocol(
+        ProfileKind::Ssh,
+    )));
+    menu(&mut app, TabMenuMessage::RevealInTree(tab));
+    assert!(app.tree_filter().has_protocol(ProfileKind::Ssh));
+}
+
 #[test]
 fn past_the_sessions_threshold_a_banner_shows_and_nothing_is_refused_as_the_csharp() {
     use heimdall_app::{SessionLoadNotice, SettingsMessage};

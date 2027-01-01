@@ -417,6 +417,13 @@ impl App {
         } else {
             self.closed_folders.remove(super::NO_FOLDER);
         }
+        // A filter leaving the profile out would reveal nothing.
+        if !self
+            .tree_filter
+            .accepts(&profile, self.profile_state(&profile.id))
+        {
+            self.filter_message(super::tree_filter::FilterMessage::Reset);
+        }
         self.update(super::Message::SelectProfile(id));
     }
 
