@@ -29,6 +29,7 @@ pub mod citrix_session;
 pub mod citrix_terminate;
 pub mod credential_guard;
 pub mod credential_provider;
+pub mod crypto_draft;
 mod desktop;
 mod driver;
 pub mod elevated_shell;

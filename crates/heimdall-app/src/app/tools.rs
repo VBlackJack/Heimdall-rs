@@ -375,11 +375,8 @@ impl App {
             })
             .collect();
         let hops = route.iter().map(SshGateway::as_hop).collect();
-        Some(ToolRoute::new(
-            hops,
-            secrets,
-            self.ssh_options_for(None, Some(id)),
-        ))
+        let route = ToolRoute::new(hops, secrets, self.ssh_options_for(None, Some(id)));
+        Some(route.resolved_when_opened(self.policy_snapshot()))
     }
 
     /// Applies a message about the Tools area.

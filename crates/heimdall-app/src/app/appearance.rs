@@ -237,6 +237,10 @@ pub enum SettingsMessage {
     /// Every setting back to its default but what the C# keeps, asked first as the C#
     /// "Reset defaults" asks (`SettingsViewModel.cs:2376-2464`).
     ResetAllSettings,
+    /// The global SSH crypto policy, written in the policy file rather than the settings.
+    SshCryptoPolicy(heimdall_core::ssh_policy::CryptoPolicy),
+    /// Ask to reset an SSH policy file that cannot be used.
+    ResetSshPolicy,
 }
 
 /// The colours of `scheme`.
@@ -398,6 +402,14 @@ impl App {
             }
             SettingsMessage::ResetAllSettings => {
                 self.dialog = Some(Dialog::ConfirmResetAllSettings);
+                Vec::new()
+            }
+            SettingsMessage::SshCryptoPolicy(level) => {
+                self.choose_global_crypto_policy(*level);
+                Vec::new()
+            }
+            SettingsMessage::ResetSshPolicy => {
+                self.ask_ssh_policy_reset();
                 Vec::new()
             }
             SettingsMessage::ApplySshModeToAll => {
@@ -893,7 +905,9 @@ impl App {
             }
             SettingsMessage::TrustedKeys(_)
             | SettingsMessage::ApplySshModeToAll
-            | SettingsMessage::ApplyRdpModeToAll => {}
+            | SettingsMessage::ApplyRdpModeToAll
+            | SettingsMessage::SshCryptoPolicy(_)
+            | SettingsMessage::ResetSshPolicy => {}
         }
         if let Err(error) = self.settings.save(&self.settings_file) {
             self.settings = before;

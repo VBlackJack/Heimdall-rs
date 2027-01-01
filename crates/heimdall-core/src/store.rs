@@ -60,6 +60,9 @@ const OLDEST_READ_VERSION: u32 = 1;
 #[derive(Debug, Serialize, Deserialize)]
 struct ProfileFile {
     version: u32,
+    /// There is an SSH policy file beside this one, see [`crate::ssh_policy`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ssh_policy_file: bool,
     #[serde(default)]
     ssh: Vec<SshProfile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -344,6 +347,7 @@ fn read_profile_file(path: &Path) -> Result<Option<ReadFile>, StoreError> {
 #[derive(Debug, Clone)]
 pub struct ProfileStore {
     path: PathBuf,
+    ssh_policy_file: bool,
     ssh: Vec<SshProfile>,
     rdp: Vec<RdpProfile>,
     telnet: Vec<TelnetProfile>,
@@ -432,6 +436,7 @@ impl ProfileStore {
     pub fn empty(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
+            ssh_policy_file: false,
             ssh: Vec::new(),
             rdp: Vec::new(),
             telnet: Vec::new(),
@@ -496,6 +501,7 @@ impl ProfileStore {
         let approved_ica = file.citrix_ica_approved;
         let mut store = Self {
             path,
+            ssh_policy_file: file.ssh_policy_file,
             ssh: file.ssh,
             rdp: file.rdp,
             telnet: file.telnet,
@@ -694,7 +700,7 @@ impl ProfileStore {
     }
 
     /// Whether `id` is an SSH profile or an own gateway: what an agent key can limit.
-    fn holds_agent_key_owner(&self, id: &ProfileId) -> bool {
+    pub(crate) fn holds_agent_key_owner(&self, id: &ProfileId) -> bool {
         self.ssh.iter().any(|profile| profile.id == *id)
             || self.gateways.iter().any(|gateway| gateway.id == *id)
     }
@@ -718,6 +724,44 @@ impl ProfileStore {
     #[must_use]
     pub fn recovered_from_backup(&self) -> bool {
         self.recovered
+    }
+
+    /// Whether the file says there is an SSH policy file beside it.
+    #[must_use]
+    pub fn ssh_policy_file(&self) -> bool {
+        self.ssh_policy_file
+    }
+
+    /// The marker the profile file holds now; `None` when it cannot be told.
+    pub(crate) fn ssh_policy_file_on_disk(&self) -> Option<bool> {
+        let table: toml::Table = fs::read_to_string(&self.path).ok()?.parse().ok()?;
+        table.get("version")?;
+        Some(
+            table
+                .get("ssh_policy_file")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false),
+        )
+    }
+
+    /// Reads the file again, the shared gateways, which it does not hold, kept. A missing file,
+    /// or one only its last good copy can be read for, leaves the store as it is.
+    pub(crate) fn reload(&mut self) -> Result<(), StoreError> {
+        if !self.path.exists() {
+            return Ok(());
+        }
+        let mut read = Self::open(self.path.clone())?;
+        if read.recovered {
+            return Ok(());
+        }
+        read.shared_gateways = std::mem::take(&mut self.shared_gateways);
+        *self = read;
+        Ok(())
+    }
+
+    /// Sets the SSH policy marker in memory; [`crate::ssh_policy`] alone calls it.
+    pub(crate) fn set_ssh_policy_file(&mut self, marked: bool) {
+        self.ssh_policy_file = marked;
     }
 
     /// File this store reads and writes.
@@ -2112,6 +2156,7 @@ impl ProfileStore {
     fn write(&self) -> Result<String, StoreError> {
         let text = toml::to_string_pretty(&ProfileFile {
             version: PROFILE_FILE_VERSION,
+            ssh_policy_file: self.ssh_policy_file,
             ssh: self.ssh.clone(),
             rdp: self.rdp.clone(),
             telnet: self.telnet.clone(),

@@ -190,6 +190,11 @@ pub struct ImportReport {
     /// The same for the gateways, apart: a gateway keeps its name when a profile of the same
     /// name is renamed.
     pub gateway_dropped: Vec<DroppedSettings>,
+    /// The sessions under the strict SSH cryptographic policy. [`Self::dropped`] says it of
+    /// each too, until whoever imports has written it.
+    pub strict_sessions: Vec<StrictOwner>,
+    /// The same for the gateways.
+    pub strict_gateways: Vec<StrictOwner>,
     /// The SSH servers `settings.json` trusts, and its gateways' fingerprints: for the
     /// migration of this computer's own C# store only, never from a file picked.
     pub host_keys: Vec<TrustedHostKey>,
@@ -252,6 +257,15 @@ impl ImportReport {
             }
         }
     }
+}
+
+/// A session or a gateway under the strict SSH cryptographic policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrictOwner {
+    /// Its identifier, as the report holds it now.
+    pub id: ProfileId,
+    /// The name its line of what is left out bears.
+    pub name: String,
 }
 
 /// A setting of a C# profile that Heimdall-rs does not have: the profile is imported
@@ -1395,6 +1409,26 @@ struct LegacyGroupDefaults {
     environment: Option<String>,
 }
 
+/// Says in `report` that the session of `server` is imported without `left_out`, and notes it
+/// when its policy is the strict one, for whoever imports to write.
+fn say_left_out(report: &mut ImportReport, server: &LegacyServer, left_out: Vec<Dropped>) {
+    let name = if server.display_name.is_empty() {
+        server.remote_server.clone()
+    } else {
+        server.display_name.clone()
+    };
+    if left_out.contains(&Dropped::StrictCrypto) {
+        report.strict_sessions.push(StrictOwner {
+            id: ProfileId::new(server.id.clone()),
+            name: name.clone(),
+        });
+    }
+    report.dropped.push(DroppedSettings {
+        name,
+        settings: left_out,
+    });
+}
+
 /// Imports the SSH profiles from the text of `servers.json` and, when available, of
 /// `settings.json`.
 ///
@@ -1430,7 +1464,8 @@ pub fn import(
             legacy_gateways.push(gateway);
         }
     }
-    let (gateways, skipped_gateways, dropped_gateways) = convert_gateways(&legacy_gateways);
+    let (gateways, skipped_gateways, dropped_gateways, strict_gateways) =
+        convert_gateways(&legacy_gateways);
     for (index, mut server) in present_servers(servers.servers) {
         resolve_group_defaults(server.group.as_deref(), &settings.group_defaults)
             .apply_to(&mut server);
@@ -1487,14 +1522,7 @@ pub fn import(
                 }
                 let left_out = dropped_settings(&server, &settings.rdp_defaults);
                 if !left_out.is_empty() {
-                    report.dropped.push(DroppedSettings {
-                        name: if server.display_name.is_empty() {
-                            server.remote_server.clone()
-                        } else {
-                            server.display_name.clone()
-                        },
-                        settings: left_out,
-                    });
+                    say_left_out(&mut report, &server, left_out);
                 }
             }
             Err(reason) => report.skipped.push(Skipped {
@@ -1506,6 +1534,7 @@ pub fn import(
         }
     }
     report.skipped.extend(skipped_gateways);
+    report.strict_gateways = strict_gateways;
     report.gateway_dropped = dropped_gateways;
     report.gateways = gateways;
     Ok(report)
@@ -1585,8 +1614,14 @@ pub(super) fn host_and_port(name: &str) -> Option<(&str, u16)> {
 /// list says what a gateway kept is imported without.
 fn convert_gateways(
     legacy: &[LegacyGateway],
-) -> (Vec<SshGateway>, Vec<Skipped>, Vec<DroppedSettings>) {
+) -> (
+    Vec<SshGateway>,
+    Vec<Skipped>,
+    Vec<DroppedSettings>,
+    Vec<StrictOwner>,
+) {
     let mut dropped = Vec::new();
+    let mut strict = Vec::new();
     let mut skipped = Vec::new();
     let mut kept = Vec::new();
     for gateway in legacy {
@@ -1633,6 +1668,12 @@ fn convert_gateways(
                     proxy,
                 };
                 if let Some(loss) = crypto_loss(gateway.ssh_crypto_policy.as_ref()) {
+                    if loss == Dropped::StrictCrypto {
+                        strict.push(StrictOwner {
+                            id: converted.id.clone(),
+                            name: converted.name.clone(),
+                        });
+                    }
                     dropped.push(DroppedSettings {
                         name: converted.name.clone(),
                         settings: vec![loss],
@@ -1648,7 +1689,7 @@ fn convert_gateways(
             }),
         }
     }
-    (kept, skipped, dropped)
+    (kept, skipped, dropped, strict)
 }
 
 /// The folders' colours of `all`, in path order; a colour out of the C# palette is left out,

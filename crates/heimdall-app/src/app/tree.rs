@@ -18,6 +18,7 @@
 //! right click offers the profile's menu (connect, edit, duplicate, copy, delete), whatever
 //! its protocol.
 
+use heimdall_core::ssh_policy::ProfileChange;
 use std::collections::HashSet;
 
 use heimdall_core::profile::{ProfileId, RemoteOs, display_address};
@@ -25,6 +26,7 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 use super::gateways::is_missing;
+use super::ssh_policy;
 use super::{App, Dialog, Effect, Message};
 use crate::driver::Purpose;
 use crate::profile_draft::new_id;
@@ -544,7 +546,8 @@ impl App {
         let name = copy_name(&source.name, suffix, &names);
         let new = self.fresh_id();
         let copy = new.clone();
-        let result = self.store.apply(|store| {
+        let change = ProfileChange::Duplicate { from: id, to: &new };
+        let result = self.follow(change, |store, following| {
             let waits = store.awaits_credential_lookup(id);
             match source.kind {
                 ProfileKind::Ssh | ProfileKind::Sftp => {
@@ -552,7 +555,7 @@ impl App {
                     if let Some(mut profile) = found {
                         profile.id = copy.clone();
                         profile.name.clone_from(&name);
-                        store.merge([profile]);
+                        ssh_policy::save_ssh(store, following, profile);
                     }
                 }
                 ProfileKind::Rdp => {

@@ -30,9 +30,11 @@ use heimdall_core::import::trust::{KeptSetting, PathField, TrustSwitch};
 use heimdall_core::profile::{FIXED_HEIGHT_MAX, FIXED_SIDE_MIN, FIXED_WIDTH_MAX, display_address};
 use heimdall_core::scheduled::{FailureKind, RefusalKind};
 use heimdall_core::settings::{RDP_RESIZE_ENABLE_DELAY_MAX_MS, RDP_RESIZE_ENABLE_DELAY_MIN_MS};
+use heimdall_core::ssh_policy::{Refusal as PolicyRefusal, Unusable};
 use heimdall_core::store::RouteError;
 use heimdall_files::{LocalNameError, Refusal};
 use heimdall_rdp::{Ending, Refusal as RdpRefusal};
+use heimdall_ssh::PolicyAlgorithm;
 use heimdall_ssh::{AuthMethod, HostCertificateProblem};
 use heimdall_tls::ValidationIssue;
 
@@ -521,6 +523,23 @@ pub fn error(error: &UiError) -> String {
             security_key: false,
         } => fl!("ui-error-agent-sign-timeout"),
         UiError::PtyRefused => fl!("ui-error-pty-refused"),
+        UiError::CryptoPolicyRefused {
+            host,
+            port,
+            kind,
+            offered,
+        } => fl!(
+            "ui-error-ssh-policy-refused",
+            target = display_address(&server_text(host), *port),
+            kind = policy_algorithm(*kind),
+            offered = server_text(&offered.join(", "))
+        ),
+        UiError::CryptoPolicyUnusable { reason } => policy_refusal(*reason),
+        UiError::CryptoPolicyHopUnusable { host, port, reason } => fl!(
+            "ui-error-ssh-policy-hop",
+            target = display_address(&server_text(host), *port),
+            reason = policy_refusal(*reason)
+        ),
         UiError::ShellRefused => fl!("ui-error-shell-refused"),
         UiError::JumpRefused { host, port } => fl!(
             "ui-error-jump-refused",
@@ -880,6 +899,7 @@ pub fn draft_error(error: DraftError) -> String {
         DraftError::ControlCharacter => fl!("ui-profile-error-control"),
         DraftError::UsernameForPassword => fl!("ui-profile-error-username-for-password"),
         DraftError::UsernameMissing => fl!("ui-profile-error-username-missing"),
+        DraftError::CryptoPolicyFile(reason) => policy_refusal(PolicyRefusal::File(reason)),
         DraftError::DomainInvalid => fl!("ui-profile-error-domain-invalid"),
         DraftError::FixedWidthInvalid => fl!(
             "ui-profile-error-fixed-width",
@@ -1358,6 +1378,34 @@ fn tree_move_entry_in(loader: &FluentLanguageLoader, down: bool) -> (String, Str
     }
 }
 
+/// What a crypto policy found nothing acceptable for.
+fn policy_algorithm(kind: PolicyAlgorithm) -> String {
+    match kind {
+        PolicyAlgorithm::KeyExchange => fl!("ui-ssh-policy-kind-key-exchange"),
+        PolicyAlgorithm::HostKey => fl!("ui-ssh-policy-kind-host-key"),
+        PolicyAlgorithm::Cipher => fl!("ui-ssh-policy-kind-cipher"),
+        PolicyAlgorithm::Mac => fl!("ui-ssh-policy-kind-mac"),
+    }
+}
+
+/// Why the SSH policy refuses a connection.
+pub(crate) fn policy_refusal(reason: PolicyRefusal) -> String {
+    let file = match reason {
+        PolicyRefusal::Own => return fl!("ui-error-ssh-policy-own"),
+        PolicyRefusal::Global => return fl!("ui-error-ssh-policy-global"),
+        PolicyRefusal::Variables => return fl!("ui-error-ssh-policy-variables"),
+        PolicyRefusal::File(file) => file,
+    };
+    let reason = match file {
+        Unusable::Missing => fl!("ui-ssh-policy-file-missing"),
+        Unusable::Unreadable(_) => fl!("ui-ssh-policy-file-unreadable"),
+        Unusable::Damaged => fl!("ui-ssh-policy-file-damaged"),
+        Unusable::NewerVersion(_) => fl!("ui-ssh-policy-file-newer"),
+        Unusable::TooLarge => fl!("ui-ssh-policy-file-too-large"),
+    };
+    fl!("ui-error-ssh-policy-file", reason = reason)
+}
+
 #[cfg(test)]
 mod tests {
     use heimdall_app::{CertificateProblem, KeyProblem, UiError};
@@ -1443,6 +1491,35 @@ mod tests {
         );
         assert!(gateway.contains("2 SSH agent keys"), "{gateway}");
         assert!(said(0, true).starts_with("At a gateway on the way: "));
+    }
+
+    #[test]
+    fn a_strict_policy_refusal_says_what_to_do() {
+        let said = error(&UiError::CryptoPolicyRefused {
+            host: "old.lab".to_owned(),
+            port: 22,
+            kind: heimdall_ssh::PolicyAlgorithm::Cipher,
+            offered: vec!["aes128-cbc".to_owned()],
+        });
+        assert!(
+            said.contains("choose another crypto policy for it"),
+            "{said}"
+        );
+        let hop = error(&UiError::CryptoPolicyHopUnusable {
+            host: "gw.lab".to_owned(),
+            port: 2200,
+            reason: heimdall_core::ssh_policy::Refusal::Own,
+        });
+        assert!(hop.contains("gw.lab:2200"), "{hop}");
+    }
+
+    #[test]
+    fn a_key_trusted_for_this_run_only_is_said_to_need_a_restart() {
+        let said = error(&UiError::HostKeyAlgorithmMismatch {
+            recorded: vec!["ssh-ed25519".to_owned()],
+            certificate: None,
+        });
+        assert!(said.contains("trusted for this run only"), "{said}");
     }
 
     #[test]
@@ -2263,6 +2340,20 @@ mod tests {
         ] {
             assert!(!plain.contains("Host certificate not trusted"), "{plain}");
             assert_eq!(with, format!("{plain} {note}"));
+        }
+    }
+
+    #[test]
+    fn a_missing_host_key_type_says_where_the_old_keys_are_removed() {
+        for language in ["en", "es", "fr"] {
+            let loader = loader_in(language);
+            let page = i18n_embed_fl::fl!(loader, "ui-trusted-host-keys-title");
+            let said = i18n_embed_fl::fl!(
+                loader,
+                "ui-error-hostkey-algorithm",
+                recorded = "ssh-ed25519"
+            );
+            assert!(said.contains(&page), "{language}: {said}");
         }
     }
 }

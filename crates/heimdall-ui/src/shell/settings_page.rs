@@ -33,9 +33,9 @@ use heimdall_app::profile_draft::ProfileField;
 use heimdall_app::update_check::{Failure, ReleaseTag, minutes_to_wait};
 use heimdall_app::windows_hello;
 use heimdall_app::{
-    Dialog, Effect, ExternalToolMessage, LegacyMigrationMessage, Message as AppMessage, PinMessage,
-    ProviderMessage, UpdateMessage, UpdateStatus, VaultHelloMessage, VaultHelloStatus, VaultStatus,
-    search_folded,
+    App, Dialog, Effect, ExternalToolMessage, LegacyMigrationMessage, Message as AppMessage,
+    PinMessage, ProviderMessage, UpdateMessage, UpdateStatus, VaultHelloMessage, VaultHelloStatus,
+    VaultStatus, search_folded,
 };
 use heimdall_core::import::citrix_cache::CitrixSetting;
 use heimdall_core::profile::{RdpDefaults, RdpMode, SshMode};
@@ -45,6 +45,7 @@ use heimdall_core::settings::{
     RDP_AUTO_RECONNECT_ATTEMPTS_MIN, SSH_AUTO_RECONNECT_ATTEMPTS_MAX,
     SSH_AUTO_RECONNECT_ATTEMPTS_MIN, Settings, TerminalMinimumContrast, settings_path,
 };
+use heimdall_core::ssh_policy::CryptoPolicy;
 use heimdall_core::tool_packs::ToolPack;
 use iced::widget::scrollable::{AbsoluteOffset, RelativeOffset};
 use iced::widget::{
@@ -273,6 +274,13 @@ fn with_unit<'a>(
     row![control.into(), text(unit)]
         .spacing(spacing::SM)
         .align_y(iced::Alignment::Center)
+}
+
+/// Whether the global crypto policy is one other than the default.
+pub(super) fn global_policy_differs(app: &App) -> bool {
+    app.ssh_policy()
+        .policy()
+        .is_ok_and(|policy| policy.global().is_some())
 }
 
 /// `body` no wider than the C# `SettingsContentMaxWidth`, against the rail, scrolled as the
@@ -597,6 +605,7 @@ fn row_label(row: SettingRow) -> String {
         SettingRow::SshAutoReconnect => fl!("ui-settings-ssh-auto-reconnect-enable"),
         SettingRow::SshAutoReconnectAttempts => fl!("ui-settings-ssh-auto-reconnect-attempts"),
         SettingRow::SshAgentPreference => fl!("ui-settings-ssh-agent-preference"),
+        SettingRow::SshCryptoPolicy => fl!("ui-settings-ssh-crypto-policy"),
         SettingRow::SftpBrowser => fl!("ui-settings-sftp-browser-enabled"),
         SettingRow::SftpAutoOpen => fl!("ui-settings-sftp-auto-open"),
         SettingRow::SftpFollow => fl!("ui-settings-sftp-follow"),
@@ -667,6 +676,7 @@ fn row_hint(row: SettingRow) -> Option<String> {
         SettingRow::SessionLogging => fl!("ui-settings-session-logging-warning"),
         SettingRow::SessionLogDirectory => fl!("ui-settings-session-log-directory-hint"),
         SettingRow::SshAgentPreference => fl!("ui-settings-ssh-agent-preference-hint"),
+        SettingRow::SshCryptoPolicy => fl!("ui-settings-ssh-crypto-policy-hint"),
         SettingRow::ExternalEditor => fl!("ui-settings-external-editor-hint"),
         SettingRow::ExternalTools => fl!("ui-external-tools-description"),
         SettingRow::ToolPackEssentials => fl!("ui-settings-tool-pack-essentials-hint"),
@@ -728,6 +738,7 @@ fn row_choices(row: SettingRow) -> Vec<String> {
         SettingRow::PowerShellPolicy => ExecutionPolicy::ALL
             .map(|p| PolicyChoice(p).to_string())
             .to_vec(),
+        SettingRow::SshCryptoPolicy => crate::crypto_policy_view::global_choices(),
         SettingRow::SshAgentPreference => AgentPreference::ALL
             .map(|a| AgentChoice(a).to_string())
             .to_vec(),
@@ -1226,7 +1237,6 @@ impl Shell {
         }
         let holds = |said: &String| search_folded(said).contains(&wanted);
         let modified = search_folded(&fl!("ui-settings-modified-badge")).contains(&wanted);
-        let settings = self.app.settings();
         SettingRow::ALL
             .into_iter()
             .filter(|row| {
@@ -1234,7 +1244,7 @@ impl Shell {
                 card_heading(card).iter().any(holds)
                     || card_description(card).iter().any(holds)
                     || row_texts(*row).iter().any(holds)
-                    || (modified && row.is_modified(settings))
+                    || (modified && self.row_modified(*row))
             })
             .collect()
     }
@@ -1334,7 +1344,7 @@ impl Shell {
         };
         let mut shown = column![body].spacing(spacing::SM);
         // No "Reset" where it could change nothing.
-        if row.is_modified(self.app.settings()) && !self.probes_forbidden(row) {
+        if self.row_modified(row) && !self.probes_forbidden(row) {
             shown = shown.push(self.marker(row));
         }
         if self.settings_highlight != Some(row) {
@@ -1414,6 +1424,9 @@ impl Shell {
 
     /// The default of `row`, worded as its list or box words its values.
     fn default_text(&self, row: SettingRow) -> String {
+        if row == SettingRow::SshCryptoPolicy {
+            return crate::crypto_policy_view::global_label(CryptoPolicy::Standard);
+        }
         let defaults = Settings::default();
         if let Some(field) = row.session_field() {
             return field.value(&defaults).to_string();
@@ -1816,6 +1829,9 @@ impl Shell {
                     |PolicyChoice(policy)| send(SettingsMessage::PowerShellExecutionPolicy(policy)),
                 ),
             ),
+            SettingRow::SshCryptoPolicy => {
+                crate::crypto_policy_view::settings(label, self.app.ssh_policy().policy())
+            }
             SettingRow::SshAgentPreference => labelled(
                 label,
                 choices(
@@ -2664,6 +2680,14 @@ impl Shell {
             }
             _ => Task::none(),
         }
+    }
+
+    /// Whether `row` differs from its default; the policy file holds one row's value.
+    fn row_modified(&self, row: SettingRow) -> bool {
+        if row == SettingRow::SshCryptoPolicy {
+            return global_policy_differs(&self.app);
+        }
+        row.is_modified(self.app.settings())
     }
 
     /// `row`'s "Reset": what is typed in its field dropped, then its default put back

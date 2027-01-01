@@ -33,7 +33,7 @@ use russh::client;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent;
-use crate::client::{ClientHandler, ORIGINATOR_ADDRESS, Pinning, hop};
+use crate::client::{ClientHandler, ORIGINATOR_ADDRESS, Pinning, hop, hop_policy};
 use crate::error::{ConnectError, is_too_many_auth_message};
 use crate::host_policy::HostPolicy;
 use crate::known_hosts::{KnownHosts, KnownHostsError, validate_host};
@@ -88,6 +88,8 @@ pub enum Outcome {
     Interactive,
     /// The sign-in was refused, or what it needs is missing.
     Auth,
+    /// The crypto policy refuses the gateway, or none was resolved for a gateway of the route.
+    CryptoPolicy,
     /// Anything else.
     Unavailable,
 }
@@ -148,6 +150,17 @@ pub async fn diagnose_route(
     cancel: CancellationToken,
     mut on_step: impl FnMut(Step),
 ) {
+    // Every gateway has its policy before the first one is dialled, as for a connection.
+    for (index, profile) in hops.iter().enumerate() {
+        if let Err(error) = hop_policy(profile, options) {
+            on_step(Step {
+                of: StepOf::Gateway(index),
+                outcome: outcome(&error, None, false),
+                elapsed: Duration::ZERO,
+            });
+            return;
+        }
+    }
     // A chosen agent key no agent holds is found before anything is dialled, as a connection
     // finds it, and said of the gateway it limits.
     if let Some((index, outcome, elapsed)) = missing_agent_key(hops, options, &cancel).await {
@@ -319,6 +332,9 @@ fn outcome(error: &ConnectError, declined: Option<Declined>, stopped: bool) -> O
         | ConnectError::AgentSignTimedOut { .. }
         | ConnectError::KeyFile(_)
         | ConnectError::CertificateFile { .. } => Outcome::Auth,
+        ConnectError::CryptoPolicyRefused { .. }
+        | ConnectError::CryptoPolicyMissing { .. }
+        | ConnectError::CryptoPolicyUnusable { .. } => Outcome::CryptoPolicy,
         _ => Outcome::Unavailable,
     }
 }

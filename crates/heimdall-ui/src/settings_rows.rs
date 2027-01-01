@@ -26,6 +26,7 @@
 use heimdall_app::SettingsMessage;
 use heimdall_app::windows_hello;
 use heimdall_core::settings::{AUTO_LOCK_IDLE_MINUTES_OFF, ExecutionPolicy, Settings, SftpBrowser};
+use heimdall_core::ssh_policy::CryptoPolicy;
 use heimdall_core::tool_packs::ToolPack;
 
 use crate::session_settings::SessionField;
@@ -253,6 +254,7 @@ impl SettingRow {
             | Self::DockLocalBrowser
             | Self::TerminalScrollback => Some(Applies::NewSessions),
             Self::SshAgentPreference
+            | Self::SshCryptoPolicy
             | Self::KeepAlive
             | Self::PuttyPath
             | Self::RdpConnectTimeout
@@ -507,6 +509,8 @@ pub enum SettingRow {
     TunnelReconnectAttempts,
     /// Which SSH agent's keys are offered first.
     SshAgentPreference,
+    /// The global SSH crypto policy, held by the policy file rather than the settings.
+    SshCryptoPolicy,
     /// Seconds between two SSH keep-alives.
     KeepAlive,
     /// Seconds between two server health questions.
@@ -597,7 +601,7 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// Every row, in the page's order.
-    pub const ALL: [Self; 95] = [
+    pub const ALL: [Self; 96] = [
         Self::Language,
         Self::Theme,
         Self::Accent,
@@ -650,6 +654,7 @@ impl SettingRow {
         Self::SshAutoReconnectSubsequentDelay,
         Self::TunnelReconnectAttempts,
         Self::SshAgentPreference,
+        Self::SshCryptoPolicy,
         Self::KeepAlive,
         Self::HealthInterval,
         Self::TmoutReset,
@@ -750,7 +755,8 @@ impl SettingRow {
             | Self::SshAutoReconnectSecondDelay
             | Self::SshAutoReconnectSubsequentDelay
             | Self::TunnelReconnectAttempts
-            | Self::SshAgentPreference => SettingsCard::SshReconnect,
+            | Self::SshAgentPreference
+            | Self::SshCryptoPolicy => SettingsCard::SshReconnect,
             Self::KeepAlive | Self::HealthInterval | Self::TmoutReset | Self::AntiIdle => {
                 SettingsCard::SshSession
             }
@@ -994,6 +1000,8 @@ impl SettingRow {
             Self::SshAgentPreference => {
                 SettingsMessage::SshAgentPreference(defaults.ssh_agent_preference)
             }
+            // Held by the policy file, not by `settings`: the page says whether it differs.
+            Self::SshCryptoPolicy => SettingsMessage::SshCryptoPolicy(CryptoPolicy::Standard),
             Self::SshDefaultMode => SettingsMessage::SshDefaultMode(defaults.ssh_default_mode),
             Self::ExternalEditor => SettingsMessage::ExternalEditor(defaults.external_editor),
             Self::RdpDefaultMode => SettingsMessage::RdpDefaultMode(defaults.rdp_default_mode),
@@ -1626,6 +1634,7 @@ mod tests {
                 (SettingRow::PowerShellPolicy, Applies::NewSessions),
                 (SettingRow::SessionLogging, Applies::NewSessions),
                 (SettingRow::SshAgentPreference, Applies::NewConnections),
+                (SettingRow::SshCryptoPolicy, Applies::NewConnections),
                 (SettingRow::KeepAlive, Applies::NewConnections),
                 (SettingRow::PuttyPath, Applies::NewConnections),
                 (SettingRow::SftpAutoOpen, Applies::NewSessions),

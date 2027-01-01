@@ -193,9 +193,13 @@ async fn run<S>(
     // given up meanwhile must still start nothing.
     let token = cancel.clone();
     let joined = tokio::task::spawn_blocking(move || {
-        (!token.is_cancelled())
-            .then(|| starter(&launch, &state))
-            .flatten()
+        if token.is_cancelled() {
+            return None;
+        }
+        if let Some(refusal) = state.refusal() {
+            return Some(Err(refusal));
+        }
+        starter(&launch, &state)
     })
     .await;
     let Some(launch_result) = joined.transpose() else {

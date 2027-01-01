@@ -13,18 +13,30 @@ meant for users is published separately.
 
 ### Changed
 
+- A tunnel refused by the SSH cryptographic policy is not retried, and the message names the
+  hop that refused.
+- The old "legacy algorithms" boxes of the editors give way to the crypto policy choice.
+- The C# import keeps the strict SSH policy of sessions, and of this computer's gateways;
+  what it does not keep is listed in the summary.
 - The sidebar of a new installation opens 320 px wide (250 before). An existing installation
   keeps its width, also one that never dragged the sidebar.
 
 ### Added
 
+- **SSH cryptographic policy**, as in the C#: Standard, Strict Modern or Legacy Compatible,
+  globally in the settings and per session and gateway. PuTTY is refused under Strict. The
+  levels are kept in `ssh-policy.toml`; **when that file cannot be used, no SSH connection is
+  made** until it is repaired or reset, and an older version of Heimdall-rs does not read it.
+  Exports do not carry the levels. See [SSH cryptographic policy](docs/ssh-crypto-policy.md).
 - Authorized Keys: **Replace a key on this server** adds the new key (a private key file or
   an SSH agent key), signs in with it alone, then, once you agree, removes the old one and
   signs in again. The files are put back if the new key is not let in; whatever is not certain is
   said, and the kept originals are named. "Revoked" is said only when the server accepted the
   old key before and refuses it after. The proof offers a random key first, so a server that
   accepts any key stops the replacement. Heimdall waits for a removal under way before it
-  closes, and stays open when something is left to look at.
+  closes, and stays open when something is left to look at. Each hop's SSH crypto policy
+  applies to the proof: Strict never signs with SHA-1, and a refusal by the policy is said as
+  such. A policy changed before you agree to the removal stops it.
 - **Saved tunnel presets**, as in the C#: **Save as favorite preset** in the New tunnel dialog,
   and the list on the Tunnels page, each started in one click and checked as a typed tunnel
   is. Carried over from the C# `SavedTunnelPresets`, reverse ones left out and counted. They come even
@@ -70,6 +82,10 @@ meant for users is published separately.
 
 ### Fixed
 
+- A server that no longer offers its recorded host key type now says what to check, and
+  offers **Open trusted host keys**. Nothing is forgotten for you.
+- A server with a known key that lacks a common cipher, MAC or key exchange, or signs with its
+  recorded RSA key in SHA-1 only, is no longer said to have dropped its key type.
 - SSH Config Generator: a host name typed as `""` is asked for like a missing one, instead
   of writing a `HostName` line OpenSSH refuses.
 - Command Library: a value prefilled from the session in another case than the choice

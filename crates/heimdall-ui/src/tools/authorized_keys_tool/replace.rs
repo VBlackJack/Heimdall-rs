@@ -458,6 +458,10 @@ pub(super) fn stopped_text(why: NotStarted) -> String {
         NotStarted::Refused => fl!("ui-tool-authkeys-replace-refused"),
         NotStarted::SecondFactor => fl!("ui-tool-authkeys-replace-second-factor"),
         NotStarted::Removal(refusal) => refusal_text(refusal),
+        NotStarted::PolicyRefused => fl!("ui-tool-authkeys-replace-policy-refused"),
+        NotStarted::PolicyUnusable(reason) => crate::texts::policy_refusal(reason),
+        NotStarted::PolicyMissing => fl!("ui-tool-authkeys-replace-policy-missing"),
+        NotStarted::PolicyChanged => fl!("ui-tool-authkeys-replace-policy-changed"),
     };
     fl!("ui-tool-authkeys-replace-not-removed", why = why)
 }
@@ -527,6 +531,15 @@ pub(super) fn outcome_text(outcome: &Outcome) -> (String, bool) {
             ),
             true,
         ),
+        Outcome::UnknownByPolicy { originals, reason } => {
+            let mut said = fl!(
+                "ui-tool-authkeys-replace-unknown",
+                count = originals.len(),
+                files = names(originals)
+            );
+            add_line(&mut said, &crate::texts::error(reason));
+            (said, true)
+        }
     }
 }
 

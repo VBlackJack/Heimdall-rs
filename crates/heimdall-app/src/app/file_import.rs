@@ -36,11 +36,14 @@
 //! The C# Heimdall's own files on this machine, read by the home page's "Import Connections",
 //! keep theirs: that decision was made here.
 
+use super::ssh_policy::{self, Following};
+use heimdall_core::ssh_policy::ProfileChange;
 use std::collections::HashSet;
 use std::fmt;
 
-use heimdall_core::folder;
-use heimdall_core::import::csharp::{self, Dropped, ImportReport};
+use heimdall_core::folder::{self, FolderColor};
+use heimdall_core::folder_defaults::FolderDefaults;
+use heimdall_core::import::csharp::{self, Dropped, DroppedSettings, ImportReport, StrictOwner};
 use heimdall_core::import::foreign::{FileWarning, Parsed};
 use heimdall_core::import::gateways;
 use heimdall_core::import::trust::{
@@ -417,6 +420,21 @@ impl App {
             .collect()
     }
 
+    /// The lines of what is left out of the sessions and then of the gateways, without the
+    /// strict policy where it was written.
+    fn still_left_out(
+        &self,
+        (sessions, strict_sessions): (Vec<DroppedSettings>, &[StrictOwner]),
+        (hops, strict_hops): (Vec<DroppedSettings>, &[StrictOwner]),
+    ) -> Vec<(String, Vec<Dropped>)> {
+        let written = |id: &ProfileId| self.written_strict(id);
+        said_unless_written(sessions, strict_sessions, written)
+            .into_iter()
+            .chain(said_unless_written(hops, strict_hops, written))
+            .map(|dropped| (server_text(&dropped.name), dropped.settings))
+            .collect()
+    }
+
     /// Merges `report` into the store, saved before it is kept, its gateways reconciled with
     /// those saved; the summary of what it did, or `None` with the store's error shown.
     pub(super) fn merge_import(&mut self, report: ImportReport) -> Option<ImportSummary> {
@@ -439,6 +457,19 @@ impl App {
         replacing: &[(ProfileId, bool)],
     ) -> Option<ImportSummary> {
         self.merge_import_in(report, &[], replacing, false, true)
+    }
+
+    /// The identifiers the policy follows an import of: every SSH profile and gateway of
+    /// `report`. A saved session a `MobaXterm` file is merged into, one of `known`, keeps its
+    /// switches, and so its policy.
+    fn brought_ids(&self, report: &ImportReport, known: &HashSet<ProfileId>) -> Vec<ProfileId> {
+        report
+            .profiles
+            .iter()
+            .map(|profile| profile.id.clone())
+            .filter(|id| !(known.contains(id) && self.saved_ssh(id)))
+            .chain(report.gateways.iter().map(|gateway| gateway.id.clone()))
+            .collect()
     }
 
     /// As [`Self::merge_import_replacing`], the empty `folders` of the file kept too: a folder
@@ -467,10 +498,17 @@ impl App {
             |item| !matches!(&item.subject, ResetSubject::Profile(id) if known.contains(id)),
         );
         let limited = self.limited_sessions();
+        let brought = self.brought_ids(&report, &known);
+        let strict = strict_among(&report, &brought);
+        let defaults = self.settings.rdp_defaults;
         let presets = report.tunnel_presets.len();
         // Before anything is written or removed.
         let before = await_lookups.then(|| self.store.lookups_before(session_ids(&report)));
-        let merged = self.store.apply(|store| {
+        let change = ProfileChange::ImportWith {
+            brought: &brought,
+            strict: &strict,
+        };
+        let merged = self.follow(change, |store, following| {
             let incoming = Incoming {
                 ssh: &mut report.profiles,
                 rdp: &mut report.rdp,
@@ -478,9 +516,10 @@ impl App {
                 vnc: &mut report.vnc,
                 local: &mut report.local,
             };
-            let kept = make_room(store, replacing, incoming, &self.settings.rdp_defaults);
+            let kept = make_room(store, following, replacing, incoming, &defaults);
             let (sessions, moved) = merge_sessions(
                 store,
+                following,
                 mobaxterm,
                 (report.profiles, report.rdp, report.telnet, report.vnc),
             );
@@ -491,7 +530,7 @@ impl App {
             let web = store.merge_web(report.web);
             let tools = store.merge_tools(report.tools);
             // Counted on their own line, as the C# summary counts them.
-            store.merge_gateways(report.gateways);
+            ssh_policy::import_gateways(store, following, report.gateways);
             store.merge_tunnel_presets(report.tunnel_presets);
             // C# #825: a folder of the file with no session is kept, once; one that is there
             // already (a session's, or an earlier import's) stays as it is.
@@ -503,14 +542,7 @@ impl App {
             for (id, metadata) in report.metadata.iter().filter(|(id, _)| !known.contains(id)) {
                 store.set_metadata(id, metadata.clone());
             }
-            // A folder no profile came into is not there to colour: left out.
-            for (path, color) in &report.folder_colors {
-                let _ = store.set_folder_color(path, Some(*color));
-            }
-            // The same for what a folder gives the sessions made in it later.
-            for (path, defaults) in &report.folder_defaults {
-                let _ = store.set_folder_defaults(path, defaults.clone());
-            }
+            dress_folders(store, &report.folder_colors, &report.folder_defaults);
             if let Some(before) = before {
                 store.await_changed_lookups(before);
             }
@@ -539,12 +571,10 @@ impl App {
                 ),
                 stored_credentials: None,
                 recording: Box::default(),
-                dropped: report
-                    .dropped
-                    .into_iter()
-                    .chain(report.gateway_dropped)
-                    .map(|dropped| (server_text(&dropped.name), dropped.settings))
-                    .collect(),
+                dropped: self.still_left_out(
+                    (report.dropped, &report.strict_sessions),
+                    (report.gateway_dropped, &report.strict_gateways),
+                ),
                 host_keys: None,
                 scheduled: None,
                 settings_unreadable: None,
@@ -562,6 +592,21 @@ impl App {
                 None
             }
         }
+    }
+}
+
+/// What a file says of the folders: colours, and what each gives the sessions made in it
+/// later. A folder no profile came into is not there to colour: left out.
+fn dress_folders(
+    store: &mut ProfileStore,
+    colors: &[(String, FolderColor)],
+    defaults: &[(String, FolderDefaults)],
+) {
+    for (path, color) in colors {
+        let _ = store.set_folder_color(path, Some(*color));
+    }
+    for (path, defaults) in defaults {
+        let _ = store.set_folder_defaults(path, defaults.clone());
     }
 }
 
@@ -611,6 +656,7 @@ fn session_ids(report: &ImportReport) -> Vec<ProfileId> {
 /// returned.
 fn make_room(
     store: &mut ProfileStore,
+    following: &Following,
     replacing: &[(ProfileId, bool)],
     incoming: Incoming<'_>,
     defaults: &RdpDefaults,
@@ -623,7 +669,7 @@ fn make_room(
     let kept = trust::keep_stricter(store, &same_protocol, incoming, defaults);
     for (id, elsewhere) in replacing {
         if *elsewhere {
-            store.remove(id);
+            ssh_policy::remove_profile(store, following, id);
         } else {
             store.set_favorite(id, false);
             store.set_metadata(id, ProfileMetadata::default());
@@ -663,6 +709,7 @@ fn reset_and_kept_warnings(
 /// saved under the same identifiers; any other file replaces by identifier.
 fn merge_sessions(
     store: &mut ProfileStore,
+    following: &Following,
     mobaxterm: bool,
     (ssh, rdp, telnet, vnc): (
         Vec<SshProfile>,
@@ -672,10 +719,10 @@ fn merge_sessions(
     ),
 ) -> (MergeReport, Vec<ProfileId>) {
     if mobaxterm {
-        return store.merge_mobaxterm(ssh, rdp, telnet, vnc);
+        return ssh_policy::merge_mobaxterm(store, following, (ssh, rdp, telnet, vnc));
     }
     let merged = [
-        store.merge_imported(ssh),
+        ssh_policy::import_ssh(store, following, ssh),
         store.merge_rdp_imported(rdp),
         store.merge_telnet(telnet),
         store.merge_vnc(vnc),
@@ -822,6 +869,59 @@ fn nothing(report: ImportReport, warnings: Vec<FileWarning>) -> Dialog {
     }
 }
 
+/// As [`distrust`], for a copy of this user's own C# store made on another computer: its
+/// gateways keep their strict level, which only ever refuses more.
+pub(super) fn distrust_own_copy(report: &mut ImportReport) {
+    let strict_gateways = std::mem::take(&mut report.strict_gateways);
+    distrust(report);
+    report.strict_gateways = strict_gateways;
+}
+
+/// Those of `brought` that `report` puts under the strict policy.
+fn strict_among(report: &ImportReport, brought: &[ProfileId]) -> Vec<ProfileId> {
+    report
+        .strict_sessions
+        .iter()
+        .chain(&report.strict_gateways)
+        .map(|owner| owner.id.clone())
+        .filter(|id| brought.contains(id))
+        .collect()
+}
+
+/// `lines` without the strict policy of those it was written for. Lines and `owners` match
+/// by name alone, so a name loses its lines only when each of them has one written.
+fn said_unless_written(
+    mut lines: Vec<DroppedSettings>,
+    owners: &[StrictOwner],
+    written: impl Fn(&ProfileId) -> bool,
+) -> Vec<DroppedSettings> {
+    let strict = |line: &DroppedSettings| line.settings.contains(&Dropped::StrictCrypto);
+    let done: HashSet<String> = owners
+        .iter()
+        .map(|owner| &owner.name)
+        .filter(|name| {
+            let said = lines
+                .iter()
+                .filter(|line| line.name == **name && strict(line))
+                .count();
+            let kept = owners
+                .iter()
+                .filter(|owner| owner.name == **name && written(&owner.id))
+                .count();
+            said == kept
+        })
+        .cloned()
+        .collect();
+    for line in &mut lines {
+        if done.contains(&line.name) {
+            line.settings
+                .retain(|setting| *setting != Dropped::StrictCrypto);
+        }
+    }
+    lines.retain(|line| !line.settings.is_empty());
+    lines
+}
+
 /// What an import took from the profiles, as the lines of its summary: per profile, the paths
 /// cleared and then the switches turned off.
 pub(super) fn trust_warnings(reset: Vec<TrustReset>) -> Vec<FileWarning> {
@@ -857,6 +957,9 @@ pub(super) fn trust_warnings(reset: Vec<TrustReset>) -> Vec<FileWarning> {
 /// re-importing your own export resets them.
 pub(super) fn distrust(report: &mut ImportReport) {
     report.reset_trust();
+    // A gateway of another's file is left as this computer would make it, its strict level
+    // said to be left out.
+    report.strict_gateways.clear();
     // Servers trusted elsewhere are not trusted here: only this computer's own C# store
     // carries its trust over.
     report.host_keys.clear();

@@ -777,3 +777,18 @@ async fn a_gateway_not_reaching_the_server_after_the_removal_puts_the_file_back(
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_policy_refusal_after_the_removal_says_why_the_outcome_is_unknown() {
+    let (_server, outcome) = replaced(Second::Fails(|| {
+        ProofError::Connect(ConnectError::CryptoPolicyUnusable {
+            host: "gw.lab".to_owned(),
+            port: 22,
+            reason: heimdall_core::ssh_policy::Refusal::Own,
+        })
+    }))
+    .await;
+
+    let said = format!("{outcome:?}");
+    assert!(said.contains("CryptoPolicyHopUnusable"), "{said}");
+}

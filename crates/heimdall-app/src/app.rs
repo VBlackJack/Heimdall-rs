@@ -160,6 +160,7 @@ mod shell_directory;
 pub mod split;
 #[cfg(test)]
 mod ssh_audit_route_tests;
+pub(crate) mod ssh_policy;
 mod status;
 mod tab_folders;
 pub mod tab_group_labels;
@@ -926,6 +927,9 @@ pub enum Message {
     /// The agent key chosen in the profile form or the gateway dialog, by its fingerprint;
     /// `None` for any key of the agent.
     ChooseAgentKey(Option<String>),
+    /// The entry chosen in the "Crypto policy" list of the profile form or the gateway
+    /// dialog.
+    ChooseCryptoPolicy(crate::crypto_draft::CryptoChoice),
     /// What a form's SSH user certificate was found to be, for the question of this
     /// generation: dropped when the form asked again since.
     CertificateInspected {
@@ -1347,6 +1351,7 @@ impl fmt::Debug for Message {
             Self::AgentsSurveyed(_, found) => write!(f, "AgentsSurveyed({})", found.len()),
             Self::AgentKeysListed(_, keys) => write!(f, "AgentKeysListed({})", keys.len()),
             Self::ChooseAgentKey(_) => f.write_str("ChooseAgentKey"),
+            Self::ChooseCryptoPolicy(_) => f.write_str("ChooseCryptoPolicy"),
             Self::CertificateInspected { generation, .. } => {
                 write!(f, "CertificateInspected({generation})")
             }
@@ -3449,6 +3454,10 @@ pub enum Dialog {
     ConfirmResetRdpDefaults,
     /// Every setting back to its default, as the C# "Reset defaults" asks.
     ConfirmResetAllSettings,
+    /// Said at start: the SSH policy file cannot be used, so no SSH connection is made.
+    SshPolicyUnusable(heimdall_core::ssh_policy::Unusable),
+    /// The SSH policy back to its default, what it held lost.
+    ConfirmSshPolicyReset(heimdall_core::ssh_policy::Unusable),
     /// The password command the user wrote replaced by the preset at this index.
     ConfirmProviderPreset(usize),
     /// Enrol Windows Hello again once the master password opened the vault, its credential
@@ -4000,6 +4009,9 @@ impl Dialog {
                 | Self::ForgetTrustedServer { .. }
                 | Self::RemoveTrustRule { .. }
                 | Self::ConfirmResetAllSettings
+                // What the policy held is lost with it.
+                | Self::SshPolicyUnusable(_)
+                | Self::ConfirmSshPolicyReset(_)
                 | Self::ConfirmProviderPreset(_)
                 | Self::ConfirmResetRdpDefaults
                 | Self::ConfirmSendCommand(_)
@@ -4074,6 +4086,17 @@ pub struct App {
     /// opened under: what its tabs connect again with once its profile is saved no more,
     /// and what a session "Connect as..." opens is given.
     kept_agent_keys: std::collections::HashMap<ProfileId, String>,
+    /// The SSH policy file beside the profiles.
+    ssh_policy: heimdall_core::ssh_policy::SshPolicyStore,
+    /// Whether a policy file that cannot be used is still to be said at this start.
+    ssh_policy_report: ssh_policy::Report,
+    /// The own crypto choice of each session opened this run, kept as its agent key is.
+    kept_policies: std::collections::HashMap<ProfileId, heimdall_core::ssh_policy::PolicyChoice>,
+    /// The strict choices last seen for each saved session, kept when another running copy
+    /// takes one away with its session.
+    held_policies: std::cell::RefCell<
+        std::collections::HashMap<ProfileId, heimdall_core::ssh_policy::PolicyChoice>,
+    >,
     /// What tabs opened on sessions still waiting would send to the password manager: held
     /// back until those very values are allowed, whatever became of the saved profile.
     held_lookups: Vec<provider_connect::HeldLookup>,
@@ -4329,7 +4352,8 @@ impl App {
         let pending_restore = heimdall_core::session_snapshot::load(
             &heimdall_core::session_snapshot::snapshot_path(&config.profiles_file),
         );
-        let (store, unusable) = open_profiles(&config.profiles_file);
+        let (mut store, unusable) = open_profiles(&config.profiles_file);
+        let ssh_policy = heimdall_core::ssh_policy::SshPolicyStore::open(&mut store);
         let vault = VaultState::beside(&config.profiles_file, config.system_credentials.clone());
         let appearance::LoadedSettings {
             settings,
@@ -4373,6 +4397,10 @@ impl App {
             agent_chip: AgentChip::Unknown,
             agent_keys: Vec::new(),
             kept_agent_keys: std::collections::HashMap::new(),
+            ssh_policy,
+            ssh_policy_report: ssh_policy::Report::Pending,
+            kept_policies: std::collections::HashMap::new(),
+            held_policies: std::cell::RefCell::default(),
             held_lookups: Vec::new(),
             agent_survey_generation: 0,
             certificate_chip: Box::default(),
@@ -4472,16 +4500,24 @@ impl App {
     /// and no secret is read.
     #[must_use]
     pub fn ssh_fleet_input(&self) -> FleetInput {
+        let snapshot = self.policy_snapshot();
+        let offers_old = snapshot.old_algorithms();
         FleetInput {
             profiles: self
                 .profiles()
                 .iter()
-                .map(FleetTarget::of_profile)
+                .map(|profile| FleetTarget {
+                    legacy_algorithms: offers_old(&profile.id, profile.legacy_algorithms),
+                    ..FleetTarget::of_profile(profile)
+                })
                 .collect(),
             gateways: self
                 .gateways()
                 .iter()
-                .map(FleetTarget::of_gateway)
+                .map(|gateway| FleetTarget {
+                    legacy_algorithms: offers_old(&gateway.id, false),
+                    ..FleetTarget::of_gateway(gateway)
+                })
                 .collect(),
             known_hosts: self.config.known_hosts.clone(),
         }
@@ -4848,6 +4884,7 @@ impl App {
             | Message::PostConnectEdit(_)
             | Message::ProfileChoice(_)
             | Message::ChooseAgentKey(_)
+            | Message::ChooseCryptoPolicy(_)
             | Message::NewGateway
             | Message::EditGateway(_)
             | Message::GatewayField { .. }
@@ -6367,6 +6404,14 @@ impl App {
             Some(Dialog::ConfirmSessionLogging) => self.confirm_session_logging(),
             Some(Dialog::ConfirmResetRdpDefaults) => self.confirm_reset_rdp_defaults(),
             Some(Dialog::ConfirmResetAllSettings) => self.confirm_reset_all_settings(),
+            Some(Dialog::SshPolicyUnusable(reason)) => {
+                self.dialog = Some(Dialog::ConfirmSshPolicyReset(reason));
+                Vec::new()
+            }
+            Some(Dialog::ConfirmSshPolicyReset(_)) => {
+                self.confirm_ssh_policy_reset();
+                Vec::new()
+            }
             Some(Dialog::ConfirmProviderPreset(index)) => self.apply_preset(index),
             Some(Dialog::ConfirmVaultHelloEnrolAgain) => self.enrol_vault_hello_again(),
             Some(Dialog::LegacyMigrationOffer(offer)) => {
@@ -6645,7 +6690,7 @@ impl App {
         // is read as a picked file is.
         let own_store = cfg!(windows);
         if !own_store {
-            file_import::distrust(&mut report);
+            file_import::distrust_own_copy(&mut report);
         }
         // Bound to the server of the profile that trusted them, as imported now, under the
         // identifier the C# file keys them by: taken before a session is given another.

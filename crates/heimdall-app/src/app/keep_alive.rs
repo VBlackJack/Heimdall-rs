@@ -22,6 +22,7 @@
 //! interval: one written while the user types would submit a half-typed line. A local shell
 //! or a `WinRM` session has no remote `TMOUT`, and gets none.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use heimdall_ssh::{AgentSource, ConnectOptions};
@@ -43,6 +44,8 @@ impl App {
             AgentSource::Auto(_) => AgentSource::Auto(self.settings.ssh_agent_preference),
             other => other.clone(),
         };
+        // Never without policies: a hop nothing gave one to is refused, not dialled without.
+        options.crypto = Some(HashMap::new());
         options.run_trust = self.run_trust.clone();
         options.startup_gate = self.startup_gate.clone();
         options.keepalive_interval =

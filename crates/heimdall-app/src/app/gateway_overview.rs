@@ -19,6 +19,8 @@
 //! not configured, to be reassigned or cleared. A gateway is deleted here, as the C# one,
 //! its references cleared.
 
+use super::ssh_policy;
+use heimdall_core::ssh_policy::ProfileChange;
 use std::collections::BTreeMap;
 
 use heimdall_core::profile::ProfileId;
@@ -249,7 +251,10 @@ impl App {
     /// The gateway `id` deleted, as the user agreed to, its references cleared and its
     /// saved password and passphrase forgotten.
     pub(super) fn confirm_delete_gateway(&mut self, id: &ProfileId, name: &str) {
-        match self.store.apply(|store| store.remove_gateway(id)) {
+        let gone = [id.clone()];
+        match self.follow(ProfileChange::Delete(&gone), |store, following| {
+            ssh_policy::remove_gateway(store, following, id)
+        }) {
             Ok(Some(_)) => {
                 self.forget_password(id);
                 self.tell(Notice::GatewayDeleted(name.to_owned()));

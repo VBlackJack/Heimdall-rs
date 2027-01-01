@@ -33,6 +33,7 @@ use heimdall_ssh::{HopSecrets, Secret, Step};
 use tokio_util::sync::CancellationToken;
 
 use super::{App, Dialog, Effect, Message};
+use crate::crypto_draft::CryptoWrite;
 use crate::gateway_draft::{RouteProblem, RouteTest};
 use crate::profile_draft::SavedSecret;
 use crate::route_test::RouteTestRequest;
@@ -181,6 +182,13 @@ impl App {
         );
         // The gateway under test is no part of the route its parents make: the key chosen in
         // the dialog limits its hop, as it will limit a connection once saved.
+        self.give_policies(&mut options, [&gateway.id]);
+        // A choice not saved yet is the one the hop is tested with.
+        if let Some(Dialog::EditGateway { draft, .. }) = &self.dialog
+            && let Some(CryptoWrite::Own(level)) = draft.crypto.written()
+        {
+            self.give_drafted_policy(&mut options, &gateway.id, level);
+        }
         if let Some(key) = chosen {
             options.agent_keys.insert(id, key);
         }

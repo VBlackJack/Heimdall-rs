@@ -24,6 +24,7 @@
 //! raw sockets, UDP) is refused when a gateway is chosen, never run from this computer
 //! instead.
 
+use crate::app::ssh_policy::PolicySnapshot;
 use heimdall_core::profile::{ProfileId, SshGateway, SshProfile};
 use heimdall_ssh::tool_route::{self, ToolGateway};
 use heimdall_ssh::{ConnectError, ConnectOptions, HopSecrets};
@@ -106,6 +107,8 @@ pub struct ToolRoute {
     hops: Vec<SshProfile>,
     secrets: Vec<HopSecrets>,
     options: ConnectOptions,
+    /// What each hop's policy is resolved from when the route opens.
+    policies: Option<PolicySnapshot>,
 }
 
 impl std::fmt::Debug for ToolRoute {
@@ -125,7 +128,33 @@ impl ToolRoute {
             hops,
             secrets,
             options,
+            policies: None,
         }
+    }
+
+    /// The same route, its hops' policies resolved anew when it opens: it may wait its turn
+    /// long after it was made.
+    pub(crate) fn resolved_when_opened(mut self, policies: PolicySnapshot) -> Self {
+        self.policies = Some(policies);
+        self
+    }
+
+    /// What its connections are made with: known hosts, the agent and each hop's policy.
+    #[must_use]
+    pub fn options(&self) -> &ConnectOptions {
+        &self.options
+    }
+
+    /// What the route opens with, asked when it opens.
+    #[must_use]
+    pub fn opening_options(&self) -> ConnectOptions {
+        let mut options = self.options.clone();
+        if let Some(policies) = &self.policies {
+            options.crypto = None;
+            options.crypto_refused.clear();
+            policies.give(&mut options, self.hops.iter().map(|hop| &hop.id));
+        }
+        options
     }
 
     /// The gateways of the route, nearest first.
@@ -145,7 +174,7 @@ impl ToolRoute {
         tool_route::open(
             &self.hops,
             &self.secrets,
-            &self.options,
+            &self.opening_options(),
             CancellationToken::new(),
         )
         .await
