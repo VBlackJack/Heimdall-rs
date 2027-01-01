@@ -84,6 +84,10 @@ pub enum PuttyRefusal {
     /// The profile is limited to one SSH agent key, which `PuTTY` cannot be held to, as the
     /// C# refuses it.
     ChosenAgentKey,
+    /// The strict crypto policy applies, which `PuTTY` cannot be held to.
+    StrictPolicy,
+    /// The SSH policy that applies cannot be used: why.
+    Policy(UiError),
     /// `PuTTY` was not found.
     NotFound,
     /// `PuTTY` did not start, and why.

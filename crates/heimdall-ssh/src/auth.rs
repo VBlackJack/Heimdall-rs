@@ -129,6 +129,8 @@ pub(crate) struct AuthContext<'a, P: Prompter> {
     pub(crate) options: &'a ConnectOptions,
     pub(crate) cancel: &'a CancellationToken,
     pub(crate) server_message: &'a ServerMessage,
+    /// The strict crypto policy applies: no SHA-1 RSA signature, whatever the server lists.
+    pub(crate) strict: bool,
 }
 
 struct Attempts<'a, P: Prompter> {
@@ -356,7 +358,13 @@ impl<P: Prompter> Attempts<'_, P> {
     /// a refused one would be refused again, and every attempt counts against the server's
     /// `MaxAuthTries`.
     async fn run(&mut self) -> Result<(), ConnectError> {
-        self.rsa_hash = rsa_hash(&self.ctx.handle.best_supported_rsa_hash().await);
+        let announced = rsa_hash(&self.ctx.handle.best_supported_rsa_hash().await);
+        // A server that lists only `ssh-rsa` gets SHA-256 all the same under Strict.
+        self.rsa_hash = if self.ctx.strict {
+            announced.or(Some(HashAlg::Sha256))
+        } else {
+            announced
+        };
         for _ in 0..MAX_FACTORS {
             self.partial = false;
             if self.pass().await? {

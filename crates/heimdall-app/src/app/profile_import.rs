@@ -33,7 +33,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use heimdall_core::import::csharp::{ImportReport, SkipReason};
+use heimdall_core::import::csharp::{ImportReport, SkipReason, StrictOwner};
 use heimdall_core::import::rdp_file::{self, Conflict};
 use heimdall_core::profile::ProfileId;
 use heimdall_core::store::ProfileStore;
@@ -713,7 +713,23 @@ impl App {
             .into_iter()
             .filter_map(|(id, metadata)| Some((renamed.get(&id)?.clone(), metadata)))
             .collect();
+        let strict_sessions = std::mem::take(&mut report.strict_sessions)
+            .into_iter()
+            .filter_map(|owner| {
+                // Under the name its line of what is left out is renamed to below.
+                let name = match names.get(owner.name.trim()).map(Vec::as_slice) {
+                    Some([written]) => written.clone(),
+                    _ => owner.name,
+                };
+                Some(StrictOwner {
+                    id: renamed.get(&owner.id)?.clone(),
+                    name,
+                })
+            })
+            .collect();
         let chosen = ImportReport {
+            strict_sessions,
+            strict_gateways: report.strict_gateways,
             profiles: written(List::Ssh, report.profiles, &by_slot),
             rdp: written(List::Rdp, report.rdp, &by_slot),
             telnet: written(List::Telnet, report.telnet, &by_slot),

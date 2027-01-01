@@ -36,6 +36,7 @@ use heimdall_core::profile::{
 use heimdall_core::proxy::ProxyType;
 use heimdall_core::settings::rdp_resize_enable_delay_accepted;
 
+use crate::crypto_draft::CryptoDraft;
 use crate::local_draft;
 use crate::proxy_draft::ProxyDraft;
 use crate::reachability::{Reached, Unreached};
@@ -598,6 +599,11 @@ pub struct ProfileDraft {
     /// SSH: the agent key the sign-in is limited to, by its fingerprint; `None` for any key
     /// of the agent. Kept apart from the profile, in the store's own table.
     pub agent_key: Option<String>,
+    /// SSH: the session never saved this form was filled from, whose own SSH policy the new
+    /// profile takes.
+    pub policy_from: Option<ProfileId>,
+    /// SSH: the "Crypto policy" list. Kept apart from the profile, in the policy file.
+    pub crypto: CryptoDraft,
     /// The SOCKS proxy's local port, as typed; empty or 0 opens none, as the C# 0.
     pub socks_port: String,
     /// The remote forward's gateway port, as typed; empty or 0 opens none.
@@ -732,6 +738,8 @@ pub enum DraftError {
     ControlCharacter,
     /// A password is typed but no user name: a password is for an account.
     UsernameForPassword,
+    /// A crypto policy was chosen and the policy file cannot be used: nothing was saved.
+    CryptoPolicyFile(heimdall_core::ssh_policy::Unusable),
     /// A stored `WinRM` credential names no account.
     UsernameMissing,
     /// The domain holds a space or a double quote.
@@ -785,6 +793,7 @@ impl DraftError {
             Self::LookupNotSaved
             | Self::NameMissing
             | Self::ControlCharacter
+            | Self::CryptoPolicyFile(_)
             | Self::GatewayLoop => ProfileField::Name,
             Self::HostMissing | Self::HostInvalid | Self::HostHasUser | Self::HostHasPort => {
                 ProfileField::Host

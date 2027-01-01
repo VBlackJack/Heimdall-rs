@@ -24,6 +24,7 @@ use std::time::SystemTime;
 use heimdall_core::profile::{ProfileId, SshGateway};
 use heimdall_ssh::Step;
 
+use crate::crypto_draft::CryptoDraft;
 use crate::profile_draft::{DEFAULT_SSH_PORT, DraftError, ProfileField, SavedSecret, host};
 use crate::proxy_draft::ProxyDraft;
 
@@ -61,6 +62,8 @@ pub struct GatewayDraft {
     /// The agent key this gateway's sign-in is limited to, by its fingerprint; `None` for
     /// any key of the agent.
     pub agent_key: Option<String>,
+    /// The "Crypto policy" list.
+    pub crypto: CryptoDraft,
     /// A password is saved for the gateway: the dialog says so, its field stays empty.
     pub password_saved: bool,
     /// The saved password is to be removed when the dialog is saved.
@@ -131,6 +134,7 @@ impl Default for GatewayDraft {
             parent: None,
             proxy: ProxyDraft::default(),
             agent_key: None,
+            crypto: CryptoDraft::default(),
             password_saved: false,
             clear_password: false,
             passphrase: SavedSecret::Absent,

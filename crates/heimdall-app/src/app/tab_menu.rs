@@ -389,6 +389,10 @@ impl App {
         // A new profile: saved under an identifier of its own.
         draft.editing = None;
         draft.agent_key = kept;
+        if let TabProfile::Ssh(profile) = profile.as_ref() {
+            draft.policy_from = Some(profile.id.clone());
+            draft.crypto = self.carried_crypto_draft(&profile.id, profile.legacy_algorithms);
+        }
         self.dialog = Some(Dialog::EditProfile {
             draft: Box::new(draft),
             error: None,

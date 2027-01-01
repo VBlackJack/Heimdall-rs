@@ -19,8 +19,10 @@
 //! one is edited in its own protocol. Every change is saved before it is kept: a save that
 //! fails leaves the list as its file is.
 
+use super::ssh_policy;
 use heimdall_core::credentials::{CredentialProtocol, Endpoint, rdp_account};
 use heimdall_core::profile::{LocalApproval, ProfileId};
+use heimdall_core::ssh_policy::ProfileChange;
 use heimdall_core::winrm;
 use heimdall_ssh::Secret;
 use heimdall_term::local;
@@ -67,6 +69,8 @@ impl App {
                     self.settings.rdp_default_mode,
                 );
                 let gateway = self.last_used_gateway(protocol);
+                // The new draft shows the policy file as it is now.
+                let crypto = self.crypto_draft(None, false);
                 if let Some(Dialog::EditProfile { draft, error }) = self.dialog.as_mut()
                     && draft.editing.is_none()
                 {
@@ -74,6 +78,7 @@ impl App {
                     let group = std::mem::take(&mut draft.group);
                     **draft = ProfileDraft::new_for(protocol);
                     draft.group = group;
+                    draft.crypto = crypto;
                     // As the C# "Add server" starts with the settings' default SSH and RDP
                     // modes (`ServerListViewModel.cs:1527-1531`).
                     draft.ssh_mode = ssh_mode;
@@ -125,6 +130,19 @@ impl App {
                     *error = None;
                 }
             }
+            Message::ChooseCryptoPolicy(choice) => {
+                if let Some(Dialog::EditProfile { draft, .. }) = self.dialog.as_mut() {
+                    let ticked = draft.is_on(ProfileToggle::LegacyAlgorithms);
+                    let wanted = draft.crypto.choose(choice, ticked);
+                    if wanted != ticked {
+                        draft.toggle(ProfileToggle::LegacyAlgorithms, wanted);
+                    }
+                } else if let Some(Dialog::EditGateway { draft, .. }) = self.dialog.as_mut() {
+                    // A gateway has no box of its own.
+                    draft.forget_route_test();
+                    draft.crypto.choose(choice, false);
+                }
+            }
             // The gateway dialog opens from a session's form and returns to it.
             other => self.gateway_message(other),
         }
@@ -147,6 +165,7 @@ impl App {
             ..ProfileDraft::default()
         };
         draft.rdp_extras.external = self.settings.rdp_default_mode.is_external();
+        draft.crypto = self.crypto_draft(None, false);
         draft
     }
 
@@ -243,6 +262,7 @@ impl App {
             })?;
         let mut draft = Box::new(draft);
         draft.agent_key = self.store.agent_key(id).map(str::to_owned);
+        draft.crypto = self.crypto_draft(Some(id), draft.is_on(ProfileToggle::LegacyAlgorithms));
         if self.store.is_favorite(id) {
             draft.toggle(ProfileToggle::Favorite, true);
         }
@@ -332,6 +352,23 @@ impl App {
             }
         };
         let id = saved_id(&profile).clone();
+        let (choice, legacy_algorithms) = match &profile {
+            DraftProfile::Ssh(profile) => (
+                self.crypto_choice(&draft.crypto, draft.policy_from.as_ref()),
+                profile.legacy_algorithms,
+            ),
+            _ => (None, false),
+        };
+        // The choice cannot be written: nothing is saved, rather than a session without it.
+        if choice.is_some()
+            && let Some(reason) = self.ssh_policy_unusable()
+        {
+            self.dialog = Some(Dialog::EditProfile {
+                draft,
+                error: Some(DraftError::CryptoPolicyFile(reason)),
+            });
+            return;
+        }
         // The current Windows identity has no password: one stored before goes.
         let drops_password =
             matches!(&profile, DraftProfile::WinRm(winrm) if winrm.username.is_none());
@@ -356,7 +393,14 @@ impl App {
             .and_then(|editing| self.profile_summary(editing))
             .map(|summary| summary.name.clone())
             .filter(|old| *old != draft.name.trim());
-        let result = self.store.apply(|store| {
+        let written = saved_id(&profile).clone();
+        let change = ProfileChange::Save {
+            id: &written,
+            created: draft.editing.is_none(),
+            choice: choice.as_ref().map(|chosen| chosen.0.as_ref()),
+            legacy_algorithms,
+        };
+        let result = self.follow(change, |store, following| {
             match profile {
                 // Steps written in the form are approved by the one who wrote them, as the
                 // C# dialog confirms them when it saves; steps that arrived by an import keep
@@ -373,7 +417,7 @@ impl App {
                         .iter()
                         .find(|existing| existing.id == saved)
                         .is_none_or(|existing| draft.remote_forward_edited(existing.forwards));
-                    let report = store.merge([profile]);
+                    let report = ssh_policy::save_ssh(store, following, profile);
                     if let Some((bind, local)) = forward.filter(|_| forward_written) {
                         store.approve_remote_forward(&saved, bind, local);
                     }
@@ -528,7 +572,10 @@ impl App {
     pub(super) fn delete_profile(&mut self, id: &ProfileId) {
         // A tab still open follows the key saved last.
         self.keep_agent_key(id);
-        match self.store.apply(|store| store.remove(id)) {
+        let gone = [id.clone()];
+        match self.follow(ProfileChange::Delete(&gone), |store, following| {
+            ssh_policy::remove_profile(store, following, id)
+        }) {
             Ok(_) => {
                 self.give_up_changed_launches(id);
                 self.forget_password(id);

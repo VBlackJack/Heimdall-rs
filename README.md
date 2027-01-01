@@ -74,6 +74,7 @@ Sharing the Command Library through Git? See [Command Library: Git synchronizati
 Signing in to SSH with a certificate? See [SSH user certificates](docs/ssh-user-certificates.md).
 Servers with host certificates or revoked keys? See [Host certificates and trust rules](docs/host-certificates.md).
 An SSH agent with many keys? See [One SSH agent key per session](docs/ssh-agent-key.md).
+Restricting SSH to modern algorithms, or reaching an old appliance? See [SSH cryptographic policy](docs/ssh-crypto-policy.md).
 Checking the keys and host keys of all your servers? See [Offline SSH compliance scan](docs/ssh-compliance-scan.md).
 Coming with an OpenSSH `config` file? See [Importing an OpenSSH configuration](docs/openssh-import.md).
 Stripping a personal Windows workstation? See [Windows workstation debloat pack](docs/windows-debloat-pack.md).

@@ -22,8 +22,10 @@
 //! with the gateway, but what the trust files hold for the gateway's host and port, the pin
 //! or the key recorded in full. Saving the dialog never touches the trust files.
 
+use super::ssh_policy;
 use heimdall_core::credentials::{CredentialProtocol, Endpoint};
 use heimdall_core::profile::{ProfileId, SshGateway};
+use heimdall_core::ssh_policy::ProfileChange;
 use heimdall_ssh::known_hosts_import;
 use heimdall_ssh::{KnownHosts, Secret};
 
@@ -100,7 +102,8 @@ impl App {
     }
 
     /// Opens the gateway dialog over what is open: a session's form comes back after it.
-    fn open_gateway(&mut self, draft: GatewayDraft) {
+    fn open_gateway(&mut self, mut draft: GatewayDraft) {
+        draft.crypto = self.crypto_draft(draft.editing.as_ref(), false);
         let back = match self.dialog.take() {
             Some(form @ Dialog::EditProfile { .. }) => Some(Box::new(form)),
             _ => None,
@@ -159,8 +162,25 @@ impl App {
         let key_path = gateway.key_path.clone();
         let proxy = gateway.proxy.clone();
         let agent_key = draft.agent_key.clone();
-        if let Err(error) = self.store.apply(|store| {
-            store.merge_gateways([gateway]);
+        let choice = self.crypto_choice(&draft.crypto, None);
+        if choice.is_some()
+            && let Some(reason) = self.ssh_policy_unusable()
+        {
+            self.dialog = Some(Dialog::EditGateway {
+                draft,
+                error: Some(DraftError::CryptoPolicyFile(reason)),
+                back,
+            });
+            return;
+        }
+        let change = ProfileChange::Save {
+            id: &id,
+            created: draft.editing.is_none(),
+            choice: choice.as_ref().map(|chosen| chosen.0.as_ref()),
+            legacy_algorithms: false,
+        };
+        if let Err(error) = self.follow(change, |store, following| {
+            ssh_policy::save_gateway(store, following, gateway);
             store.set_agent_key(&id, agent_key);
         }) {
             self.dialog = Some(Dialog::save_failed(&error));

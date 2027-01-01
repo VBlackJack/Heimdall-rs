@@ -15,6 +15,7 @@
  */
 
 use super::*;
+use heimdall_app::UiError;
 
 fn filled() -> Replace {
     Replace {
@@ -163,4 +164,22 @@ fn an_unknown_end_warns_that_an_original_may_be_the_file_in_use() {
     });
 
     assert!(said.contains("may still be the file in use"), "{said}");
+}
+
+#[test]
+fn an_unknown_end_the_policy_caused_says_why() {
+    let reason = UiError::CryptoPolicyHopUnusable {
+        host: "gw.lab".to_owned(),
+        port: 22,
+        reason: heimdall_core::ssh_policy::Refusal::Own,
+    };
+    let why = crate::texts::error(&reason);
+    let (said, bad) = outcome_text(&Outcome::UnknownByPolicy {
+        originals: vec!["~/.ssh/authorized_keys.heimdall-original-ab".to_owned()],
+        reason,
+    });
+
+    assert!(bad);
+    assert!(said.contains("may still be the file in use"), "{said}");
+    assert!(said.ends_with(&why), "{said}");
 }

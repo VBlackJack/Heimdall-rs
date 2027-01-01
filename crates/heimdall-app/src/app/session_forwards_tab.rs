@@ -23,7 +23,9 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use heimdall_core::local_forward::LocalForward;
 use heimdall_core::profile::SshProfile;
+use heimdall_core::ssh_policy::ProfileChange;
 
+use super::ssh_policy;
 use super::{App, Dialog, Effect, Notice, TabProfile};
 use crate::driver::Purpose;
 use crate::ids::TabId;
@@ -209,8 +211,8 @@ impl App {
         let remote = matches!(spec, ForwardSpec::Remote { .. })
             .then(|| profile.forwards.remote())
             .flatten();
-        let stored = self.store.apply(|store| {
-            store.merge([profile]);
+        let stored = self.follow(ProfileChange::Create(&[]), |store, following| {
+            ssh_policy::save_ssh(store, following, profile);
             if let Some((bind, local)) = remote {
                 store.approve_remote_forward(&saved, bind, local);
             }

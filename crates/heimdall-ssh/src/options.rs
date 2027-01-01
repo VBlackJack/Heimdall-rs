@@ -22,6 +22,7 @@ use crate::startup_gate::StartupGate;
 use crate::x11::X11Display;
 use heimdall_core::profile::ProfileId;
 use heimdall_core::settings::AgentPreference;
+use heimdall_core::ssh_policy::{CryptoPolicy, Refusal};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -120,15 +121,25 @@ pub struct ConnectOptions {
     pub proxy_passwords: HashMap<ProfileId, Secret>,
     /// Time allowed to an outbound proxy for its handshake, once connected to it.
     pub proxy_handshake_timeout: Duration,
+    /// Closed while the startup merge of the user's revocations runs: every dial waits for it
+    /// to open first. Open unless the application closed it.
+    pub startup_gate: StartupGate,
+
     /// The SSH agent key each profile or gateway is limited to, as its OpenSSH SHA-256
     /// fingerprint (`SHA256:...`, the form `ssh-add -l` prints). A hop with an entry offers
     /// that key alone from the agents, and fails when no agent holds it; a hop with none offers
     /// the agents' keys as before. A malformed value matches no key, so it limits to nothing
     /// rather than widening to every key.
     pub agent_keys: HashMap<ProfileId, String>,
-    /// Closed while the startup merge of the user's revocations runs: every dial waits for it
-    /// to open first. Open unless the application closed it.
-    pub startup_gate: StartupGate,
+
+    /// The resolved crypto policy of every hop, by the identifier of its profile or gateway.
+    /// `None` offers what each profile says, as without policies; once given, a hop with no
+    /// entry is refused before anything is dialled.
+    pub crypto: Option<HashMap<ProfileId, CryptoPolicy>>,
+
+    /// The hops no policy can be resolved for, and why: each is refused before anything is
+    /// dialled.
+    pub crypto_refused: HashMap<ProfileId, Refusal>,
 }
 
 impl ConnectOptions {
@@ -151,8 +162,10 @@ impl ConnectOptions {
             x11: None,
             proxy_passwords: HashMap::new(),
             proxy_handshake_timeout: heimdall_net::proxy::DEFAULT_HANDSHAKE_TIMEOUT,
-            agent_keys: HashMap::new(),
             startup_gate: StartupGate::default(),
+            agent_keys: HashMap::new(),
+            crypto: None,
+            crypto_refused: HashMap::new(),
         }
     }
 }

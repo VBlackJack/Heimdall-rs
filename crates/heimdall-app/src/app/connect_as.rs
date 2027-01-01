@@ -29,8 +29,9 @@ use heimdall_core::profile::{
 
 use super::reconnect::Reopen;
 use super::tree::{ProfileKind, ProfileSummary};
-use super::{App, Effect, Message, TabProfile};
+use super::{App, Effect, Message, Notice, TabProfile};
 use crate::driver::Purpose;
+use crate::error::UiError;
 
 /// A protocol "Connect as..." offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +98,7 @@ impl App {
     pub(super) fn taken_ids(&self) -> HashSet<ProfileId> {
         let mut taken = self.saved_profile_ids();
         taken.extend(self.kept_agent_keys.keys().cloned());
+        taken.extend(self.kept_policies.keys().cloned());
         taken
     }
 
@@ -127,7 +129,15 @@ impl App {
         let Some((transient, purpose)) = transient(&profile, protocol, &self.taken_ids()) else {
             return Vec::new();
         };
-        // The same host under an identifier never saved: limited as the profile it comes from.
+        // The same host under an identifier never saved: limited as the profile it comes from,
+        // and not opened while what the policy says of that one cannot be read.
+        if let TabProfile::Ssh(session) = &transient
+            && let Err(reason) = self.keep_policy_as(id, &session.id)
+        {
+            let reason = UiError::CryptoPolicyUnusable { reason };
+            self.tell(Notice::SshPolicyRefused(reason));
+            return Vec::new();
+        }
         if let TabProfile::Ssh(session) = &transient
             && let Some(key) = self.store.agent_key(id).map(str::to_owned)
         {
