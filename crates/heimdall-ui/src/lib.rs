@@ -35,6 +35,7 @@ mod conflicts_view;
 mod connection_path;
 #[cfg(test)]
 mod contrast_tests;
+pub mod crypto_policy_view;
 #[cfg(not(feature = "test-data-dir"))]
 pub mod data_root;
 mod desktop_texture;

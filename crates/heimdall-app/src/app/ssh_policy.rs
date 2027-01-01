@@ -28,14 +28,18 @@ use heimdall_core::profile::{
 };
 use heimdall_core::ssh_policy::{
     CryptoPolicy, Followed, PolicyChoice, PolicyState, ProfileChange, Refusal, SshPolicy,
-    SshPolicyError, SshPolicyStore,
+    SshPolicyError, SshPolicyStore, Unusable,
 };
 use heimdall_core::store::{GatewayRemoval, MergeReport, ProfileStore, StoreError};
 use heimdall_ssh::ConnectOptions;
 
 use super::{App, Notice};
+use crate::crypto_draft::{CryptoDraft, CryptoWrite};
 use crate::error::UiError;
 use crate::putty::PuttyRefusal;
+
+/// What a saved form chose for its own level; `None` inside to follow the global one.
+pub(super) struct Chosen(pub(super) Option<PolicyChoice>);
 
 /// Proof that the store is changed inside [`App::follow`].
 pub(super) struct Following(());
@@ -313,6 +317,84 @@ impl App {
         ids: impl IntoIterator<Item = &'a ProfileId>,
     ) {
         self.policy_snapshot().give(options, ids);
+    }
+
+    /// The "Crypto policy" list of a form on the saved `id`, `None` for a new one, as the
+    /// policy file is now.
+    pub(super) fn crypto_draft(&self, id: Option<&ProfileId>, legacy_box: bool) -> CryptoDraft {
+        let current = self.current_ssh_policy();
+        let policy = current.policy();
+        let own = id.and_then(|id| policy.ok().and_then(|policy| policy.own(id)));
+        CryptoDraft::load(policy, own, legacy_box)
+    }
+
+    /// The list of a form filled from the session never saved `from`, with what is kept for
+    /// it.
+    pub(super) fn carried_crypto_draft(&self, from: &ProfileId, legacy_box: bool) -> CryptoDraft {
+        let current = self.current_ssh_policy();
+        let kept = self.kept_policies.get(from);
+        let mut draft = CryptoDraft::load(current.policy(), kept, legacy_box);
+        if kept.is_some() {
+            draft.carry();
+        }
+        draft
+    }
+
+    /// What saving `draft` writes as the choice; `None` when it was left as it was.
+    pub(super) fn crypto_choice(
+        &self,
+        draft: &CryptoDraft,
+        from: Option<&ProfileId>,
+    ) -> Option<Chosen> {
+        match draft.written()? {
+            CryptoWrite::Own(level) => Some(Chosen(level.map(PolicyChoice::Known))),
+            CryptoWrite::Carried => {
+                let kept = self.kept_policies.get(from?)?;
+                Some(Chosen(Some(kept.clone())))
+            }
+        }
+    }
+
+    /// Why the policy file cannot be used now.
+    pub(super) fn ssh_policy_unusable(&self) -> Option<Unusable> {
+        self.current_ssh_policy().policy().err()
+    }
+
+    /// Whether the connection to `id`, its box for old algorithms ticked or not, would offer
+    /// them.
+    pub(super) fn offers_old_algorithms(&self, id: &ProfileId, legacy_box: bool) -> bool {
+        match self.current_ssh_policy().resolve(id) {
+            Ok(CryptoPolicy::Legacy) => true,
+            Ok(CryptoPolicy::Standard) => legacy_box,
+            Ok(CryptoPolicy::StrictModern) | Err(_) => false,
+        }
+    }
+
+    /// Replaces the saved policy of hop `id` in `options` by what choosing `level` would
+    /// give it.
+    pub(super) fn give_drafted_policy(
+        &self,
+        options: &mut ConnectOptions,
+        id: &ProfileId,
+        level: Option<CryptoPolicy>,
+    ) {
+        let current = self.current_ssh_policy();
+        let resolved = current.policy().map_err(Refusal::File).and_then(|policy| {
+            let mut drafted = policy.clone();
+            drafted.set_own(id, level.map(PolicyChoice::Known));
+            drafted.resolve(id)
+        });
+        let crypto = options.crypto.get_or_insert_default();
+        match resolved {
+            Ok(policy) => {
+                crypto.insert(id.clone(), policy);
+                options.crypto_refused.remove(id);
+            }
+            Err(reason) => {
+                crypto.remove(id);
+                options.crypto_refused.insert(id.clone(), reason);
+            }
+        }
     }
 
     /// Keeps the own choice of the saved session `from` for the tabs opened as `id`: what

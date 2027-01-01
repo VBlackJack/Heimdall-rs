@@ -899,6 +899,7 @@ pub fn draft_error(error: DraftError) -> String {
         DraftError::ControlCharacter => fl!("ui-profile-error-control"),
         DraftError::UsernameForPassword => fl!("ui-profile-error-username-for-password"),
         DraftError::UsernameMissing => fl!("ui-profile-error-username-missing"),
+        DraftError::CryptoPolicyFile(reason) => policy_refusal(PolicyRefusal::File(reason)),
         DraftError::DomainInvalid => fl!("ui-profile-error-domain-invalid"),
         DraftError::FixedWidthInvalid => fl!(
             "ui-profile-error-fixed-width",
@@ -1365,7 +1366,7 @@ fn policy_algorithm(kind: PolicyAlgorithm) -> String {
 }
 
 /// Why the SSH policy refuses a connection.
-fn policy_refusal(reason: PolicyRefusal) -> String {
+pub(crate) fn policy_refusal(reason: PolicyRefusal) -> String {
     let file = match reason {
         PolicyRefusal::Own => return fl!("ui-error-ssh-policy-own"),
         PolicyRefusal::Global => return fl!("ui-error-ssh-policy-global"),

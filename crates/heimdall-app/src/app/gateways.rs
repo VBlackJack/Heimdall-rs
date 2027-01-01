@@ -102,7 +102,8 @@ impl App {
     }
 
     /// Opens the gateway dialog over what is open: a session's form comes back after it.
-    fn open_gateway(&mut self, draft: GatewayDraft) {
+    fn open_gateway(&mut self, mut draft: GatewayDraft) {
+        draft.crypto = self.crypto_draft(draft.editing.as_ref(), false);
         let back = match self.dialog.take() {
             Some(form @ Dialog::EditProfile { .. }) => Some(Box::new(form)),
             _ => None,
@@ -161,13 +162,24 @@ impl App {
         let key_path = gateway.key_path.clone();
         let proxy = gateway.proxy.clone();
         let agent_key = draft.agent_key.clone();
-        let created: Vec<ProfileId> = draft
-            .editing
-            .is_none()
-            .then(|| id.clone())
-            .into_iter()
-            .collect();
-        if let Err(error) = self.follow(ProfileChange::Create(&created), |store, following| {
+        let choice = self.crypto_choice(&draft.crypto, None);
+        if choice.is_some()
+            && let Some(reason) = self.ssh_policy_unusable()
+        {
+            self.dialog = Some(Dialog::EditGateway {
+                draft,
+                error: Some(DraftError::CryptoPolicyFile(reason)),
+                back,
+            });
+            return;
+        }
+        let change = ProfileChange::Save {
+            id: &id,
+            created: draft.editing.is_none(),
+            choice: choice.as_ref().map(|chosen| chosen.0.as_ref()),
+            legacy_algorithms: false,
+        };
+        if let Err(error) = self.follow(change, |store, following| {
             ssh_policy::save_gateway(store, following, gateway);
             store.set_agent_key(&id, agent_key);
         }) {

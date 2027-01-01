@@ -24,14 +24,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use heimdall_app::profile_draft::ProfileField;
+use heimdall_app::crypto_draft::CryptoChoice;
+use heimdall_app::profile_draft::{DraftError, ProfileField};
 use heimdall_app::putty::{HostKeyProbe, PuttyRefusal};
 use heimdall_app::putty_driver::{PuttyRouteEvent, putty_route_events};
 use heimdall_app::tunnel::TunnelField;
 use heimdall_app::{
-    App, AppConfig, ConnectAs, ConnectionEvent, Effect, GatewaysMessage, ImportFile, Message,
-    Notice, ProfileImportMessage, QuickResult, SessionsMessage, SystemCredentials, TabMenuMessage,
-    TunnelMessage, UiError,
+    App, AppConfig, ConnectAs, ConnectionEvent, Dialog, Effect, GatewaysMessage, ImportFile,
+    Message, Notice, ProfileImportMessage, QuickResult, SessionsMessage, SystemCredentials,
+    TabMenuMessage, TunnelMessage, UiError,
 };
 use heimdall_core::import::rdp_file::Conflict;
 use heimdall_core::profile::{
@@ -894,4 +895,120 @@ async fn a_policy_that_turns_strict_behind_the_gateway_starts_no_putty() {
 
 fn server_profile() -> SshProfile {
     server("far", Some("gw"))
+}
+
+fn choose(app: &mut App, choice: CryptoChoice) {
+    app.update(Message::ChooseCryptoPolicy(choice));
+}
+
+fn edit(app: &mut App, id: &str) {
+    app.update(Message::EditProfile(ProfileId::new(id)));
+}
+
+fn rename_and_save(app: &mut App, name: &str) {
+    app.update(Message::ProfileField {
+        field: ProfileField::Name,
+        value: name.to_owned(),
+    });
+    app.update(Message::ConfirmDialog);
+}
+
+fn saved_name(app: &App, id: &str) -> String {
+    app.profiles()
+        .iter()
+        .find(|profile| profile.id.as_str() == id)
+        .expect("listed")
+        .name
+        .clone()
+}
+
+#[test]
+fn a_level_chosen_in_the_form_is_saved_with_the_session() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    edit(&mut app, "direct");
+    choose(&mut app, CryptoChoice::Strict);
+    rename_and_save(&mut app, "renamed");
+    assert_eq!(
+        own(&app, "direct"),
+        Some(choice(STRICT)),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[test]
+fn a_value_nobody_knows_survives_a_save_that_did_not_touch_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    save_sessions(dir.path());
+    std::fs::write(
+        dir.path().join(POLICY_FILE),
+        "version = 1\n[policy]\ndirect = \"stricter-still\"\n",
+    )
+    .expect("policy");
+    let mut app = start(dir.path());
+    let before = own(&app, "direct");
+    edit(&mut app, "direct");
+    rename_and_save(&mut app, "renamed");
+    assert_eq!(saved_name(&app, "direct"), "renamed", "{:?}", app.dialog);
+    assert_eq!(own(&app, "direct"), before);
+}
+
+#[test]
+fn a_choice_the_file_can_no_longer_take_saves_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    edit(&mut app, "direct");
+    choose(&mut app, CryptoChoice::Strict);
+    std::fs::write(dir.path().join(POLICY_FILE), "version = 9\n").expect("policy");
+    let before = saved_name(&app, "direct");
+    rename_and_save(&mut app, "renamed");
+    assert_eq!(saved_name(&app, "direct"), before);
+    assert!(
+        matches!(
+            app.dialog,
+            Some(Dialog::EditProfile {
+                error: Some(DraftError::CryptoPolicyFile(_)),
+                ..
+            })
+        ),
+        "{:?}",
+        app.dialog
+    );
+}
+
+#[test]
+fn the_route_of_a_gateway_is_tested_with_the_level_its_dialog_shows() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    app.update(Message::EditGateway(ProfileId::new("child")));
+    choose(&mut app, CryptoChoice::Strict);
+    let effects = app.update(Message::TestRoute {
+        password: None,
+        passphrase: None,
+    });
+    let Some(Effect::TestRoute { request, .. }) = effects.into_iter().next() else {
+        panic!("no test: {:?}", app.dialog);
+    };
+    assert_eq!(
+        given(&request.options),
+        map(&[("child", STRICT), ("gw", STRICT)])
+    );
+    assert_eq!(own(&app, "child"), None, "nothing is saved by a test");
+}
+
+#[test]
+fn the_fleet_scan_reports_old_algorithms_where_they_are_offered() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    app.change_ssh_policy(|saved| saved.set_global(None))
+        .expect("saved");
+    set_own(&mut app, "direct", LEGACY);
+    let offered = app
+        .ssh_fleet_input()
+        .profiles
+        .iter()
+        .filter(|target| target.legacy_algorithms)
+        .count();
+    assert_eq!(offered, 1);
 }

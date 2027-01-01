@@ -921,6 +921,9 @@ pub enum Message {
     /// The agent key chosen in the profile form or the gateway dialog, by its fingerprint;
     /// `None` for any key of the agent.
     ChooseAgentKey(Option<String>),
+    /// The entry chosen in the "Crypto policy" list of the profile form or the gateway
+    /// dialog.
+    ChooseCryptoPolicy(crate::crypto_draft::CryptoChoice),
     /// What a form's SSH user certificate was found to be, for the question of this
     /// generation: dropped when the form asked again since.
     CertificateInspected {
@@ -1341,6 +1344,7 @@ impl fmt::Debug for Message {
             Self::AgentsSurveyed(_, found) => write!(f, "AgentsSurveyed({})", found.len()),
             Self::AgentKeysListed(_, keys) => write!(f, "AgentKeysListed({})", keys.len()),
             Self::ChooseAgentKey(_) => f.write_str("ChooseAgentKey"),
+            Self::ChooseCryptoPolicy(_) => f.write_str("ChooseCryptoPolicy"),
             Self::CertificateInspected { generation, .. } => {
                 write!(f, "CertificateInspected({generation})")
             }
@@ -4440,12 +4444,19 @@ impl App {
             profiles: self
                 .profiles()
                 .iter()
-                .map(FleetTarget::of_profile)
+                .map(|profile| FleetTarget {
+                    legacy_algorithms: self
+                        .offers_old_algorithms(&profile.id, profile.legacy_algorithms),
+                    ..FleetTarget::of_profile(profile)
+                })
                 .collect(),
             gateways: self
                 .gateways()
                 .iter()
-                .map(FleetTarget::of_gateway)
+                .map(|gateway| FleetTarget {
+                    legacy_algorithms: self.offers_old_algorithms(&gateway.id, false),
+                    ..FleetTarget::of_gateway(gateway)
+                })
                 .collect(),
             known_hosts: self.config.known_hosts.clone(),
         }
@@ -4811,6 +4822,7 @@ impl App {
             | Message::PostConnectEdit(_)
             | Message::ProfileChoice(_)
             | Message::ChooseAgentKey(_)
+            | Message::ChooseCryptoPolicy(_)
             | Message::NewGateway
             | Message::EditGateway(_)
             | Message::GatewayField { .. }

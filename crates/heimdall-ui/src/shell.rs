@@ -77,6 +77,7 @@ use heimdall_core::pin::{MAX_PIN_DIGITS, MIN_PIN_DIGITS, PinProblem};
 use heimdall_core::profile::{ProfileId, RemoteOs, SshGateway, SshMode, display_address};
 use heimdall_core::settings::Language;
 use heimdall_core::settings::{AppTheme, BroadcastScope, ColorScheme};
+use heimdall_core::ssh_policy::CryptoPolicy;
 use heimdall_core::tools::net_host::checked_host;
 use heimdall_ssh::{AgentSource, Secret};
 use heimdall_term::{FindDirection, GridSize};
@@ -13201,6 +13202,7 @@ fn gateway_dialog<'a>(
             forms,
         ))
         .push(gateway_agent_key(draft, forms))
+        .push(crate::crypto_policy_view::gateway(&draft.crypto))
         .push(parent_gateway(draft, forms))
         .push(crate::proxy_form::card(
             &draft.proxy,
@@ -13689,10 +13691,15 @@ fn protocol_options<'a>(
     if draft.protocol == DraftProtocol::Ssh {
         form.push(ssh_mode_choice(draft));
     }
+    if matches!(draft.protocol, DraftProtocol::Ssh | DraftProtocol::Sftp) {
+        form.push(crate::crypto_policy_view::profile(draft));
+    }
     for toggle in ProfileToggle::of(draft.protocol) {
         // The RDP groups draw their own boxes, in the C# tabs; the favourite mark is the
         // Info tab's, the WinRM transport the General tab's.
+        // The "Crypto policy" list stands for the box of the old algorithms.
         let drawn_elsewhere = *toggle == ProfileToggle::StoredCredential
+            || *toggle == ProfileToggle::LegacyAlgorithms
             || *toggle == ProfileToggle::Favorite
             || *toggle == ProfileToggle::PlainHttp
             || (draft.protocol == DraftProtocol::WinRm && WINRM_TRANSPORT.contains(toggle))
@@ -13786,8 +13793,12 @@ fn rdp_sub_tabs<'a>(
 /// forwarding beside a chosen agent key, and NLA turned off.
 fn option_warnings(draft: &ProfileDraft) -> Vec<String> {
     let mut warnings = Vec::new();
+    // The level the connection will have, not the box: a strict one offers no old algorithm.
     if matches!(draft.protocol, DraftProtocol::Ssh | DraftProtocol::Sftp)
-        && draft.is_on(ProfileToggle::LegacyAlgorithms)
+        && draft
+            .crypto
+            .effective(draft.is_on(ProfileToggle::LegacyAlgorithms))
+            == Some(CryptoPolicy::Legacy)
     {
         warnings.push(fl!("ui-profile-legacy-algorithms-hint"));
     }
