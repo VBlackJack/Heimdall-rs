@@ -309,7 +309,7 @@ impl App {
         let Some(held) = &self.replacement.policies else {
             return false;
         };
-        let mut options = self.ssh_options();
+        let mut options = self.ssh_options_for(None, None);
         self.give_policies(&mut options, &held.hops);
         options.crypto.unwrap_or_default() != held.crypto || options.crypto_refused != held.refused
     }
@@ -640,7 +640,7 @@ mod tests {
                 old_accepted: true,
             });
             let server = ProfileId::new("a");
-            let mut options = app.ssh_options();
+            let mut options = app.ssh_options_for(None, None);
             app.give_policies(&mut options, [&server]);
             app.replacement.policies = Some(HeldPolicies {
                 hops: vec![server],
