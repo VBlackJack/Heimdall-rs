@@ -388,7 +388,7 @@ fn awaited_listing(
 /// A shell whose server never answers the session a probe opens.
 async fn silent_shell(dir: &Path) -> (ssh::TestServer, Connection) {
     let server = ssh::start(ssh::Spec {
-        silent_sessions: true,
+        sessions: ssh::Sessions::Silent,
         ..ssh::Spec::default()
     })
     .await;
@@ -538,4 +538,49 @@ async fn a_save_from_the_integrated_editor_takes_the_loss_line_away() {
     assert!(said(&app, id), "nothing was replaced");
     files(&mut app, done(Ok(saved())));
     assert!(!said(&app, id));
+}
+
+/// Probes one file of a server taking the channel only after `delay`, stopped after
+/// `cancel_after` when given, then waits for the server to see that channel closed.
+async fn a_late_channel_is_closed(delay: Duration, cancel_after: Option<Duration>) {
+    let dir = tempfile::tempdir().expect("dir");
+    let server = ssh::start(ssh::Spec {
+        sessions: ssh::Sessions::Late(delay),
+        ..ssh::Spec::default()
+    })
+    .await;
+    let connection = shell(&server, dir.path()).await;
+    let cancel = CancellationToken::new();
+    if let Some(after) = cancel_after {
+        let stop = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            stop.cancel();
+        });
+    }
+    let files = [Replaced {
+        path: RemotePath::from("/srv/f"),
+        size: None,
+        modified: None,
+    }];
+    let found = probe_losses(&connection, &files, &cancel).await;
+    assert_eq!(found, [Losses::UNCHECKED]);
+    let closed = async {
+        while server.observed.lock().expect("observed").channels_closed == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(8), closed)
+        .await
+        .expect("the channel closed");
+}
+
+#[tokio::test]
+async fn a_probe_out_of_time_closes_the_channel_opened_late() {
+    a_late_channel_is_closed(Duration::from_secs(12), None).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_probe_closes_the_channel_opened_late() {
+    a_late_channel_is_closed(Duration::from_millis(800), Some(Duration::from_millis(100))).await;
 }

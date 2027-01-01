@@ -73,8 +73,19 @@ pub async fn probe_losses(
             continue;
         };
         let script = probe_script(&asked, token);
+        // A task of its own: giving it up here must not drop it, as a channel dropped is
+        // not closed and keeps a session of the server's. Told to stop, it closes its
+        // channel, even one the server opens late.
+        let stop = cancel.child_token();
+        let run = tokio::spawn({
+            let (shell, stop) = (shell.clone(), stop.clone());
+            async move {
+                shell
+                    .run_command(PROBE_SHELL, &script, PROBE_TIMEOUT, stop)
+                    .await
+            }
+        });
         // Opening the channel has no limit of its own: the whole run is under both.
-        let run = shell.run_command(PROBE_SHELL, &script, PROBE_TIMEOUT, cancel.clone());
         let ran = tokio::select! {
             biased;
             () = cancel.cancelled() => break,
@@ -82,7 +93,13 @@ pub async fn probe_losses(
         };
         // Out of time: what is left is not asked.
         let Ok(ran) = ran else {
+            stop.cancel();
             break;
+        };
+        // A task that failed said nothing.
+        let Ok(ran) = ran else {
+            found.extend(std::iter::repeat_n(Losses::UNCHECKED, chunk.len()));
+            continue;
         };
         match ran {
             Ok(ended) => found.extend(read_probe(&ended.stdout, &asked, token)),

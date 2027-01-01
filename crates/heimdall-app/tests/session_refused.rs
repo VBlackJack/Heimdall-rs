@@ -35,7 +35,7 @@ use tokio_util::sync::CancellationToken;
 /// A connection whose first command is refused its channel.
 async fn refusing(dir: &Path) -> (ssh::TestServer, Connection) {
     let server = ssh::start(ssh::Spec {
-        refused_session: Some(1),
+        sessions: ssh::Sessions::Refused(1),
         ..ssh::Spec::default()
     })
     .await;

@@ -25,7 +25,7 @@ use std::time::Duration;
 use common::{
     COMMAND_ECHO, COMMAND_ERROR, COMMAND_FLOOD, COMMAND_HANG, COMMAND_REFUSED, DROP_COMMAND,
     FORWARDED_GREETING, PASSWORD, STEP_TIMEOUT, SUBSYSTEM_ACCEPTED, SUBSYSTEM_SILENT,
-    ScriptedPrompter, Spec, TestServer, Unasked, options_trusting, profile, start,
+    ScriptedPrompter, Sessions, Spec, TestServer, Unasked, options_trusting, profile, start,
 };
 use heimdall_ssh::{CommandEnd, ConnectError, Connection, OUTPUT_LIMIT, SessionEvent, establish};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -619,7 +619,7 @@ async fn a_command_that_never_ends_is_stopped_on_timeout_or_cancel() {
 #[tokio::test]
 async fn a_command_refused_its_channel_is_told_apart() {
     let server = start(Spec {
-        refused_session: Some(2),
+        sessions: Sessions::Refused(2),
         ..Spec::default()
     })
     .await;
