@@ -335,9 +335,11 @@ fn not_let_in(error: &ProofError) -> bool {
         // A gateway that refused the key goes on to ask for a password or answers nobody
         // here gives: the question ends unanswered. The token of a sign-in is made by
         // `ServerAccess::proven` and handed to nobody else, and what it is given to only
-        // watches it: `Cancelled` is never a person stopping the proof.
+        // watches it: `Cancelled` is never a person stopping the proof. A gateway that refused
+        // the removed key may let in another one that may not forward.
         ConnectError::Cancelled
         | ConnectError::PromptTimedOut
+        | ConnectError::JumpRefused { .. }
         | ConnectError::AuthenticationFailed { .. }
         | ConnectError::TooManyAuthFailures { .. }
         | ConnectError::AuthDisconnected { .. }
@@ -346,7 +348,8 @@ fn not_let_in(error: &ProofError) -> bool {
         | ConnectError::AgentKeyNotLoaded { .. } => true,
         // Nothing said the key is refused: the host was not reached or did not answer, is
         // not the one trusted, or the agent did not sign in time. The rest belongs to
-        // channels and forwards a proof does not open.
+        // channels and forwards a proof does not open: `ChannelRefused` is a session more on
+        // a connection that was let in.
         ConnectError::InvalidHost
         | ConnectError::Network(_)
         | ConnectError::Timeout
@@ -358,10 +361,10 @@ fn not_let_in(error: &ProofError) -> bool {
         | ConnectError::Disconnected { .. }
         | ConnectError::AgentSignTimedOut { .. }
         | ConnectError::PtyRefused
+        | ConnectError::ChannelRefused(_)
         | ConnectError::ShellRefused
         | ConnectError::CommandRefused
         | ConnectError::SubsystemRefused { .. }
-        | ConnectError::JumpRefused { .. }
         | ConnectError::ProxyPort { .. }
         | ConnectError::RemoteForwardRefused { .. }
         | ConnectError::Proxy(_)

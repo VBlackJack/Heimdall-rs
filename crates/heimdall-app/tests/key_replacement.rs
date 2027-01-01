@@ -764,3 +764,16 @@ async fn a_certificate_file_gone_after_the_removal_puts_the_file_back() {
     })
     .await;
 }
+
+/// A gateway sharing the home that refuses the removed key may let in another one, which may
+/// not forward: the removal caused the refusal to reach the server.
+#[tokio::test]
+async fn a_gateway_not_reaching_the_server_after_the_removal_puts_the_file_back() {
+    put_back_after(|| {
+        ProofError::Connect(ConnectError::JumpRefused {
+            host: String::new(),
+            port: 22,
+        })
+    })
+    .await;
+}
