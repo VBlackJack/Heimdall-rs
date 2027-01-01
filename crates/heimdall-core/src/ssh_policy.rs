@@ -192,6 +192,21 @@ pub enum ProfileChange<'a> {
     },
     /// Profiles or gateways deleted.
     Delete(&'a [ProfileId]),
+    /// A profile or gateway saved from its form.
+    ///
+    /// The two files are written in the order that leaves the stricter connection in between.
+    /// A choice is refused, and nothing saved, when the policy file cannot be used.
+    Save {
+        /// The one saved.
+        id: &'a ProfileId,
+        /// Whether it is new.
+        created: bool,
+        /// What the form chose for it, `Some(None)` to follow the global level; `None` when
+        /// the choice was left as it was.
+        choice: Option<Option<&'a PolicyChoice>>,
+        /// Whether the saved profile allows old algorithms; `false` for a gateway.
+        legacy_algorithms: bool,
+    },
 }
 
 /// The content of the policy file.
@@ -320,6 +335,17 @@ impl SshPolicy {
         orphans.sort();
         orphans.dedup();
         orphans
+    }
+
+    /// How strict the connection to `id` is, its own box for old algorithms included, which
+    /// counts only under Standard. A refused connection is the strictest.
+    fn strictness(&self, id: &ProfileId, legacy_algorithms: bool) -> u8 {
+        match self.resolve(id) {
+            Err(_) => 3,
+            Ok(CryptoPolicy::StrictModern) => 2,
+            Ok(CryptoPolicy::Standard) if !legacy_algorithms => 1,
+            Ok(CryptoPolicy::Standard | CryptoPolicy::Legacy) => 0,
+        }
     }
 
     /// Takes out everything held for `id`, for its deletion only.
@@ -735,6 +761,16 @@ impl SshPolicyStore {
     ) -> Result<Followed<T>, SshPolicyError> {
         self.refresh(profiles);
         if let Some(reason) = self.unusable {
+            // Saving the form without its choice would lose what the user asked for.
+            if matches!(
+                change,
+                ProfileChange::Save {
+                    choice: Some(_),
+                    ..
+                }
+            ) {
+                return Err(reason.into());
+            }
             let value = profiles.apply(apply)?;
             let warning = Some(SshPolicyError::ProfilesSavedPolicyUnusable(reason));
             return Ok(Followed { value, warning });
@@ -751,6 +787,33 @@ impl SshPolicyStore {
                 before.copy(from, to);
             }
             ProfileChange::Delete(_) => {}
+            ProfileChange::Save {
+                id,
+                created,
+                choice,
+                legacy_algorithms,
+            } => {
+                if created {
+                    before.admit(id);
+                }
+                if let Some(choice) = choice {
+                    let allowed = profiles
+                        .ssh_profiles()
+                        .iter()
+                        .any(|profile| profile.id == *id && profile.legacy_algorithms);
+                    let mut chosen = before.clone();
+                    chosen.set_own(id, choice.cloned());
+                    // Nothing connects to a new one before it is saved. Else the choice goes
+                    // first when, beside the box as it still is, it is at least as strict as
+                    // what is there beside the box as it will be.
+                    if created
+                        || chosen.strictness(id, allowed)
+                            >= previous.strictness(id, legacy_algorithms)
+                    {
+                        before = chosen;
+                    }
+                }
+            }
         }
         if before != self.policy {
             self.save(before, profiles)?;
@@ -775,6 +838,11 @@ impl SshPolicyStore {
                 }
             }
             ProfileChange::Rename { from, to } if from != to => after.remove(from),
+            ProfileChange::Save {
+                id,
+                choice: Some(choice),
+                ..
+            } => after.set_own(id, choice.cloned()),
             _ => {}
         }
         let followed = between().map_err(SshPolicyError::from).and_then(|()| {

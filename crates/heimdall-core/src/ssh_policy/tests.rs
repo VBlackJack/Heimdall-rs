@@ -15,7 +15,7 @@
  */
 
 use super::*;
-use crate::profile::SshGateway;
+use crate::profile::{SshGateway, SshProfile};
 
 const STRICT: PolicyChoice = PolicyChoice::Known(CryptoPolicy::StrictModern);
 const OLD: PolicyChoice = PolicyChoice::Known(CryptoPolicy::Legacy);
@@ -691,4 +691,138 @@ fn a_new_owner_of_an_identifier_keeps_a_standard_stricter_than_the_global_level(
         )
         .expect("imported");
     assert_eq!(store.policy().expect("usable").own(&g), Some(&standard));
+}
+
+/// A profile `p` in the file, allowing old algorithms or not.
+fn with_profile(profiles: &mut ProfileStore, legacy_algorithms: bool) {
+    let mut profile: SshProfile =
+        toml::from_str("id = \"p\"\nname = \"p\"\nhost = \"p\"\nport = 22\nusername = \"me\"\n")
+            .expect("profile");
+    profile.legacy_algorithms = legacy_algorithms;
+    profiles
+        .apply(|store| {
+            store.merge([profile]);
+        })
+        .expect("save");
+}
+
+fn save<'a>(id: &'a ProfileId, choice: Option<&'a PolicyChoice>, old: bool) -> ProfileChange<'a> {
+    ProfileChange::Save {
+        id,
+        created: false,
+        choice: Some(choice),
+        legacy_algorithms: old,
+    }
+}
+
+/// The own choice of `p` in the policy file as it is now.
+fn own_on_disk(profiles: &ProfileStore) -> Option<PolicyChoice> {
+    let (_, store) = reopen(profiles);
+    store.policy().expect("usable").own(&id("p")).cloned()
+}
+
+#[test]
+fn a_saved_choice_that_tightens_is_written_before_the_profiles() {
+    let (_dir, mut profiles) = setup();
+    with_profile(&mut profiles, true);
+    let mut store = SshPolicyStore::open(&mut profiles);
+    let p = id("p");
+    let at_the_profiles = store
+        .change_profiles(&mut profiles, save(&p, Some(&STRICT), false), |saved| {
+            own_on_disk(saved)
+        })
+        .expect("saved")
+        .value;
+    assert_eq!(at_the_profiles, Some(STRICT));
+    assert_eq!(own_on_disk(&profiles), Some(STRICT));
+}
+
+#[test]
+fn a_saved_choice_that_loosens_is_written_after_the_profiles() {
+    let (_dir, mut profiles) = setup();
+    with_profile(&mut profiles, false);
+    let mut store = SshPolicyStore::open(&mut profiles);
+    let p = id("p");
+    let mut policy = SshPolicy::default();
+    policy.set_own(&p, Some(STRICT));
+    store.save(policy, &mut profiles).expect("save");
+    // A crash between the two writes leaves the strict choice.
+    store
+        .change_between(&mut profiles, save(&p, Some(&OLD), true), |_| (), crash)
+        .expect("profiles saved");
+    assert_eq!(own_on_disk(&profiles), Some(STRICT));
+    let at_the_profiles = store
+        .change_profiles(&mut profiles, save(&p, Some(&OLD), true), |saved| {
+            own_on_disk(saved)
+        })
+        .expect("saved")
+        .value;
+    assert_eq!(at_the_profiles, Some(STRICT));
+    assert_eq!(own_on_disk(&profiles), Some(OLD));
+}
+
+/// Following the global level again clears the box: removing the choice first would leave the
+/// box, still ticked, to allow old algorithms.
+#[test]
+fn a_choice_removed_over_a_ticked_box_waits_for_the_box_to_be_cleared() {
+    let (_dir, mut profiles) = setup();
+    with_profile(&mut profiles, true);
+    let mut store = SshPolicyStore::open(&mut profiles);
+    let p = id("p");
+    let mut policy = SshPolicy::default();
+    policy.set_own(&p, Some(STRICT));
+    store.save(policy, &mut profiles).expect("save");
+    let at_the_profiles = store
+        .change_profiles(&mut profiles, save(&p, None, false), |saved| {
+            own_on_disk(saved)
+        })
+        .expect("saved")
+        .value;
+    assert_eq!(at_the_profiles, Some(STRICT));
+    assert_eq!(own_on_disk(&profiles), None);
+}
+
+#[test]
+fn a_new_profile_has_its_choice_before_it_is_saved() {
+    let (_dir, mut profiles) = setup();
+    let mut store = SshPolicyStore::open(&mut profiles);
+    let p = id("p");
+    let change = ProfileChange::Save {
+        id: &p,
+        created: true,
+        choice: Some(Some(&OLD)),
+        legacy_algorithms: true,
+    };
+    let at_the_profiles = store
+        .change_profiles(&mut profiles, change, |saved| own_on_disk(saved))
+        .expect("saved")
+        .value;
+    assert_eq!(at_the_profiles, Some(OLD));
+}
+
+#[test]
+fn a_choice_the_file_cannot_take_saves_nothing() {
+    let (_dir, mut profiles, mut store) = with_file("version = 9\n", true);
+    let p = id("p");
+    let mut ran = false;
+    let refused = store.change_profiles(&mut profiles, save(&p, Some(&STRICT), false), |_| {
+        ran = true;
+    });
+    assert!(
+        matches!(
+            refused,
+            Err(SshPolicyError::Unusable(Unusable::NewerVersion(9)))
+        ),
+        "{refused:?}"
+    );
+    assert!(!ran);
+    // Without a choice the other fields are still saved.
+    let change = ProfileChange::Save {
+        id: &p,
+        created: false,
+        choice: None,
+        legacy_algorithms: false,
+    };
+    let followed = store.change_profiles(&mut profiles, change, |_| ());
+    assert!(followed.is_ok(), "{followed:?}");
 }

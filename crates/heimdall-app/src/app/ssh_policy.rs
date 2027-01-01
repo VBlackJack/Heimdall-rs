@@ -360,6 +360,9 @@ impl App {
             | ProfileChange::Import(ids)
             | ProfileChange::Delete(ids) => !ids.is_empty(),
             ProfileChange::Duplicate { .. } | ProfileChange::Rename { .. } => true,
+            ProfileChange::Save {
+                created, choice, ..
+            } => created || choice.is_some(),
         };
         let changed = self
             .ssh_policy
