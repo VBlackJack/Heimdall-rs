@@ -40,6 +40,7 @@ use heimdall_ssh::{
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::error::UiError;
 use crate::tools::run_on;
 
 /// A sign-in the new key alone made, and a shell on it.
@@ -264,6 +265,13 @@ pub enum Outcome {
         /// Where the originals are, if the files were changed.
         originals: Vec<String>,
     },
+    /// As [`Self::Unknown`], the second sign-in having been refused by the SSH policy.
+    UnknownByPolicy {
+        /// Where the originals are.
+        originals: Vec<String>,
+        /// What the policy refused.
+        reason: UiError,
+    },
 }
 
 /// Removes the old key, proves the new one again from a new sign-in, and puts the files back
@@ -317,6 +325,15 @@ pub async fn commit(prepared: Prepared) -> Outcome {
                 },
             }
         }
+        // Refused before anything was offered: why is what the user can act on.
+        Err(ProofError::Connect(
+            error @ (ConnectError::CryptoPolicyRefused { .. }
+            | ConnectError::CryptoPolicyUnusable { .. }
+            | ConnectError::CryptoPolicyMissing { .. }),
+        )) => Outcome::UnknownByPolicy {
+            originals: survey.originals(),
+            reason: error.into(),
+        },
         // No answer, or another host key: nobody said the new key does not let in.
         Err(_) => Outcome::Unknown {
             originals: survey.originals(),

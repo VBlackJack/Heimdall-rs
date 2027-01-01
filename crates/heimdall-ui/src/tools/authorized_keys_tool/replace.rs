@@ -531,6 +531,15 @@ pub(super) fn outcome_text(outcome: &Outcome) -> (String, bool) {
             ),
             true,
         ),
+        Outcome::UnknownByPolicy { originals, reason } => {
+            let mut said = fl!(
+                "ui-tool-authkeys-replace-unknown",
+                count = originals.len(),
+                files = names(originals)
+            );
+            add_line(&mut said, &crate::texts::error(reason));
+            (said, true)
+        }
     }
 }
 
