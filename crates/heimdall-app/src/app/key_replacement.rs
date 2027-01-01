@@ -20,10 +20,12 @@
 //! A lock drops the question and what it holds, the new key's passphrase with it. A removal
 //! the user agreed to is run to its end, locked or not, and the application exits only after.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use heimdall_core::profile::ProfileId;
 use heimdall_core::profile::SshProfile;
-use heimdall_core::ssh_policy::Refusal as PolicyRefusal;
+use heimdall_core::ssh_policy::{CryptoPolicy, Refusal as PolicyRefusal};
 use heimdall_core::tools::authorized_keys::KeysError;
 use heimdall_core::tools::authorized_keys::replace::{Key, Refusal};
 use heimdall_ssh::{HopSecrets, ProofError, PublicKey, StayingKey};
@@ -98,6 +100,8 @@ pub enum NotStarted {
     PolicyUnusable(PolicyRefusal),
     /// No crypto policy was resolved for a hop.
     PolicyMissing,
+    /// A hop's crypto policy changed between the proof and the confirmation.
+    PolicyChanged,
 }
 
 impl NotStarted {
@@ -174,6 +178,15 @@ pub(super) struct Replacement {
     exit_after: bool,
     server: String,
     facts: ReplacementFacts,
+    /// The policies the sign-ins of the replacement are held to.
+    policies: Option<HeldPolicies>,
+}
+
+/// The crypto policy of each hop as the proof was given it.
+struct HeldPolicies {
+    hops: Vec<ProfileId>,
+    crypto: HashMap<ProfileId, CryptoPolicy>,
+    refused: HashMap<ProfileId, PolicyRefusal>,
 }
 
 /// What an effect needs to prepare a replacement.
@@ -244,6 +257,14 @@ impl App {
                 if self.is_locked() {
                     return Vec::new();
                 }
+                // Looked at before the removal, and never between it and the second proof.
+                if matches!(self.replacement.view, ReplacementView::Asking { .. })
+                    && self.replacement_policy_changed()
+                {
+                    self.drop_replacement_question();
+                    self.replacement.view = ReplacementView::Stopped(NotStarted::PolicyChanged);
+                    return Vec::new();
+                }
                 let Some(prepared) = self.replacement.question.take() else {
                     return Vec::new();
                 };
@@ -281,6 +302,16 @@ impl App {
                 Vec::new()
             }
         }
+    }
+
+    /// Whether a hop's policy, resolved again now, is no longer the one the proof was held to.
+    fn replacement_policy_changed(&self) -> bool {
+        let Some(held) = &self.replacement.policies else {
+            return false;
+        };
+        let mut options = self.ssh_options();
+        self.give_policies(&mut options, &held.hops);
+        options.crypto.unwrap_or_default() != held.crypto || options.crypto_refused != held.refused
     }
 
     /// Drops a preparation under way or a question, with what they hold. A removal under way
@@ -338,6 +369,17 @@ impl App {
             self.replacement.view = ReplacementView::Stopped(NotStarted::NoSession);
             return Vec::new();
         };
+        self.replacement.policies = Some(HeldPolicies {
+            hops: request
+                .access
+                .route
+                .iter()
+                .chain(std::iter::once(&request.access.profile))
+                .map(|hop| hop.id.clone())
+                .collect(),
+            crypto: request.access.options.crypto.clone().unwrap_or_default(),
+            refused: request.access.options.crypto_refused.clone(),
+        });
         self.replacement.view = ReplacementView::Preparing;
         vec![Effect::PrepareKeyReplacement {
             run: self.replacement.run,
@@ -389,6 +431,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use heimdall_core::ssh_policy::PolicyChoice;
     use heimdall_ssh::AgentSource;
     use heimdall_term::GridSize;
 
@@ -587,5 +630,42 @@ mod tests {
             }),
             NotStarted::PolicyMissing
         );
+    }
+
+    #[test]
+    fn a_policy_changed_since_the_proof_stops_before_the_old_key_is_removed() {
+        for changed in [true, false] {
+            let (_dir, mut app) = app_at(ReplacementView::Asking {
+                files: Vec::new(),
+                old_accepted: true,
+            });
+            let server = ProfileId::new("a");
+            let mut options = app.ssh_options();
+            app.give_policies(&mut options, [&server]);
+            app.replacement.policies = Some(HeldPolicies {
+                hops: vec![server],
+                crypto: options.crypto.unwrap_or_default(),
+                refused: options.crypto_refused,
+            });
+            if changed {
+                app.change_ssh_policy(|policy| {
+                    policy.set_global(Some(PolicyChoice::Known(CryptoPolicy::StrictModern)));
+                })
+                .expect("saved");
+            }
+
+            let effects = app.update(Message::KeyReplacement(ReplacementMessage::Confirm));
+
+            assert!(effects.is_empty());
+            let expected = if changed {
+                ReplacementView::Stopped(NotStarted::PolicyChanged)
+            } else {
+                ReplacementView::Asking {
+                    files: Vec::new(),
+                    old_accepted: true,
+                }
+            };
+            assert_eq!(*app.key_replacement(), expected);
+        }
     }
 }

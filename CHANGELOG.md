@@ -26,7 +26,7 @@ meant for users is published separately.
   accepts any key stops the replacement. Heimdall waits for a removal under way before it
   closes, and stays open when something is left to look at. Each hop's SSH crypto policy
   applies to the proof: Strict never signs with SHA-1, and a refusal by the policy is said as
-  such.
+  such. A policy changed before you agree to the removal stops it.
 - **Saved tunnel presets**, as in the C#: **Save as favorite preset** in the New tunnel dialog,
   and the list on the Tunnels page, each started in one click and checked as a typed tunnel
   is. Carried over from the C# `SavedTunnelPresets`, reverse ones left out and counted. They come even

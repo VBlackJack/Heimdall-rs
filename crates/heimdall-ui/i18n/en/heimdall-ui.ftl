@@ -6356,6 +6356,7 @@ ui-tool-authkeys-replace-refused = The server refused the new key.
 ui-tool-authkeys-replace-second-factor = The server asks for a second factor after the new key.
 ui-tool-authkeys-replace-policy-refused = The strict crypto policy accepts none of the algorithms this server or a gateway offers.
 ui-tool-authkeys-replace-policy-missing = No crypto policy was resolved for this server or a gateway, so no connection was made.
+ui-tool-authkeys-replace-policy-changed = The crypto policy of this server or a gateway changed since the new key was tested. Start the replacement again.
 ui-tool-authkeys-replace-files-not-read = The files the server reads for keys are not all known.
 ui-tool-authkeys-replace-new-absent = The new key is not in the files the server reads.
 ui-tool-authkeys-replace-new-options = A line of the new key has options that may limit it.
