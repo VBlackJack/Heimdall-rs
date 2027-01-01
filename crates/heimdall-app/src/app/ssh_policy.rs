@@ -199,6 +199,17 @@ impl PolicySnapshot {
         self.kept.get(id).map_or(current, chosen)
     }
 
+    /// Whether the connection to a hop, its box for old algorithms ticked or not, would offer
+    /// them: every hop answered from one read of the policy.
+    pub(crate) fn old_algorithms(&self) -> impl Fn(&ProfileId, bool) -> bool {
+        let (policy, held) = self.now();
+        move |id, legacy_box| match self.resolve(&policy, &held, id) {
+            Ok(CryptoPolicy::Legacy) => true,
+            Ok(CryptoPolicy::Standard) => legacy_box,
+            Ok(CryptoPolicy::StrictModern) | Err(_) => false,
+        }
+    }
+
     /// Gives `options` the resolved policy of the hops `ids`.
     pub(crate) fn give<'a>(
         &self,
@@ -311,9 +322,17 @@ impl App {
     /// The global level chosen in the settings.
     pub(super) fn choose_global_crypto_policy(&mut self, level: CryptoPolicy) {
         let choice = Some(PolicyChoice::Known(level));
-        if let Err(error) = self.change_ssh_policy(|policy| policy.set_global(choice)) {
-            let error = self.as_store_error(*error);
-            self.dialog = Some(Dialog::save_failed(&error));
+        match self.change_ssh_policy(|policy| policy.set_global(choice)) {
+            Ok(()) => {}
+            // The level is in force: only the profile file could not record the policy.
+            Err(error) if matches!(*error, SshPolicyError::NotMarked(_)) => {
+                self.give_up_waiting_launches();
+                self.tell(Notice::SshPolicyNotUpdated);
+            }
+            Err(error) => {
+                let error = self.as_store_error(*error);
+                self.dialog = Some(Dialog::save_failed(&error));
+            }
         }
     }
 
@@ -328,6 +347,12 @@ impl App {
     /// The reset agreed to. A file changed since the question is asked about again only while
     /// it still cannot be used: a second yes must not erase a repaired one.
     pub(super) fn confirm_ssh_policy_reset(&mut self) {
+        // Repaired while the question was open: there is nothing to reset.
+        if self.ssh_policy_unusable().is_none() {
+            self.refresh_ssh_policy();
+            self.tell(Notice::SshPolicyKept);
+            return;
+        }
         match self.reset_ssh_policy() {
             Ok(()) => {}
             Err(error) if matches!(*error, SshPolicyError::ChangedOutside) => {
@@ -381,7 +406,13 @@ impl App {
     pub(super) fn crypto_draft(&self, id: Option<&ProfileId>, legacy_box: bool) -> CryptoDraft {
         let current = self.current_ssh_policy();
         let policy = current.policy();
-        let own = id.and_then(|id| policy.ok().and_then(|policy| policy.own(id)));
+        // A choice another copy took away with its session still applies here.
+        let held = self.held_policies.borrow();
+        let own = id.and_then(|id| {
+            policy
+                .ok()
+                .and_then(|policy| policy.own(id).or_else(|| held.get(id)))
+        });
         CryptoDraft::load(policy, own, legacy_box)
     }
 
@@ -415,16 +446,6 @@ impl App {
     /// Why the policy file cannot be used now.
     pub(super) fn ssh_policy_unusable(&self) -> Option<Unusable> {
         self.current_ssh_policy().policy().err()
-    }
-
-    /// Whether the connection to `id`, its box for old algorithms ticked or not, would offer
-    /// them.
-    pub(super) fn offers_old_algorithms(&self, id: &ProfileId, legacy_box: bool) -> bool {
-        match self.current_ssh_policy().resolve(id) {
-            Ok(CryptoPolicy::Legacy) => true,
-            Ok(CryptoPolicy::Standard) => legacy_box,
-            Ok(CryptoPolicy::StrictModern) | Err(_) => false,
-        }
     }
 
     /// Replaces the saved policy of hop `id` in `options` by what choosing `level` would

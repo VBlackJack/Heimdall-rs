@@ -211,7 +211,7 @@ pub(crate) fn blocked<'a>(reason: Unusable) -> Element<'a, Message> {
         dialog_parts::body(texts::policy_refusal(Refusal::File(reason))),
         fl!("ui-ssh-policy-close"),
         fl!("ui-ssh-policy-reset-button"),
-        false,
+        true,
     )
 }
 

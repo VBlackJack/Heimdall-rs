@@ -69,6 +69,8 @@ impl App {
                     self.settings.rdp_default_mode,
                 );
                 let gateway = self.last_used_gateway(protocol);
+                // The new draft shows the policy file as it is now.
+                let crypto = self.crypto_draft(None, false);
                 if let Some(Dialog::EditProfile { draft, error }) = self.dialog.as_mut()
                     && draft.editing.is_none()
                 {
@@ -76,6 +78,7 @@ impl App {
                     let group = std::mem::take(&mut draft.group);
                     **draft = ProfileDraft::new_for(protocol);
                     draft.group = group;
+                    draft.crypto = crypto;
                     // As the C# "Add server" starts with the settings' default SSH and RDP
                     // modes (`ServerListViewModel.cs:1527-1531`).
                     draft.ssh_mode = ssh_mode;

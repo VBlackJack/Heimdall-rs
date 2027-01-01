@@ -4010,6 +4010,7 @@ impl Dialog {
                 | Self::RemoveTrustRule { .. }
                 | Self::ConfirmResetAllSettings
                 // What the policy held is lost with it.
+                | Self::SshPolicyUnusable(_)
                 | Self::ConfirmSshPolicyReset(_)
                 | Self::ConfirmProviderPreset(_)
                 | Self::ConfirmResetRdpDefaults
@@ -4499,13 +4500,14 @@ impl App {
     /// and no secret is read.
     #[must_use]
     pub fn ssh_fleet_input(&self) -> FleetInput {
+        let snapshot = self.policy_snapshot();
+        let offers_old = snapshot.old_algorithms();
         FleetInput {
             profiles: self
                 .profiles()
                 .iter()
                 .map(|profile| FleetTarget {
-                    legacy_algorithms: self
-                        .offers_old_algorithms(&profile.id, profile.legacy_algorithms),
+                    legacy_algorithms: offers_old(&profile.id, profile.legacy_algorithms),
                     ..FleetTarget::of_profile(profile)
                 })
                 .collect(),
@@ -4513,7 +4515,7 @@ impl App {
                 .gateways()
                 .iter()
                 .map(|gateway| FleetTarget {
-                    legacy_algorithms: self.offers_old_algorithms(&gateway.id, false),
+                    legacy_algorithms: offers_old(&gateway.id, false),
                     ..FleetTarget::of_gateway(gateway)
                 })
                 .collect(),
