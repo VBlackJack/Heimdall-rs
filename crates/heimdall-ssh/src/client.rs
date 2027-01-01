@@ -1057,7 +1057,7 @@ pub(crate) enum Pinning {
 
 /// A hop about to be dialled: the keys it is checked against, and what its handler shares
 /// with the code waiting on it.
-struct Dial {
+pub(crate) struct Dial {
     host: String,
     port: u16,
     known_hosts: KnownHosts,
@@ -1081,7 +1081,10 @@ struct Dial {
 impl Dial {
     /// Ready to dial `profile`: its host name checked, the keys trusted for it read, and the
     /// trust rules read once: a file of them that cannot be read refuses the connection.
-    fn new(profile: &SshProfile, options: &ConnectOptions) -> Result<Self, ConnectError> {
+    pub(crate) fn new(
+        profile: &SshProfile,
+        options: &ConnectOptions,
+    ) -> Result<Self, ConnectError> {
         let host = validate_host(&profile.host)?;
         let port = profile.port;
         let policy = hop_policy(profile, options)?;
@@ -1110,7 +1113,7 @@ impl Dial {
     /// Connects over TCP or, when `carrier` is given, over a connection it opens onward, and
     /// exchanges keys, the server's checked; within the connection's time, `cancel` ending
     /// it at any point. The pins are consulted only when no key is recorded.
-    async fn exchange(
+    pub(crate) async fn exchange(
         &self,
         profile: &SshProfile,
         carrier: Option<&client::Handle<ClientHandler>>,
@@ -1192,9 +1195,23 @@ impl Dial {
         }
     }
 
+    /// The host, as the trust files name it.
+    pub(crate) fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub(crate) fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// What the connection shares with the code holding it.
+    pub(crate) fn routes(&self) -> &Routes {
+        &self.routes
+    }
+
     /// Records in full the key that matched a pin, when it is to be; or, for a key the
     /// file trusts, that the server presented it now, later and off the connection's way.
-    fn record(&self, pinning: Pinning) {
+    pub(crate) fn record(&self, pinning: Pinning) {
         if pinning != Pinning::Record {
             return;
         }

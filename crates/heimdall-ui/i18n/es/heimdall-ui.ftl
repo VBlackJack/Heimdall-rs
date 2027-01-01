@@ -2218,6 +2218,10 @@ ui-status-files-cut = { $count ->
    *[other] { $count } elementos cortados
 }
 ui-status-files-pasted = Pegado completo
+ui-status-files-pasted-left-out = { $count ->
+    [one] Pegado completo, { $count } elemento omitido (un enlace, un archivo especial o un nombre inutilizable)
+   *[other] Pegado completo, { $count } elementos omitidos (enlaces, archivos especiales o nombres inutilizables)
+}
 ui-status-path-copied = Ruta copiada: { $path }
 ui-files-menu-copy = Copiar
 ui-files-menu-duplicate = Duplicar
@@ -2448,6 +2452,7 @@ ui-settings-ssh-agent-pageant-only = Solo Pageant
 ui-settings-ssh-agent-preference-hint = Controla qué claves de agente SSH cargadas intenta primero Heimdall. Los cambios se aplican a la siguiente conexión.
 ui-status-screenshot-copied = Captura de pantalla copiada al portapapeles
 ui-status-screenshot-failed = No se pudo capturar la pantalla
+ui-status-key-replacement-exit = Se está quitando una clave de un servidor: Heimdall se cerrará cuando termine.
 ui-status-clipboard-busy = Otro programa está usando el portapapeles; inténtelo de nuevo.
 ui-status-secret-copy-failed = No copiado: el portapapeles no pudo recibir el secreto con su protección. No se colocó nada en él.
 ui-status-keys-sent = { $keys } enviado al remoto
@@ -4320,6 +4325,20 @@ ui-files-conflict-title = Conflictos de archivos
 ui-files-error-destination-not-a-file = Envío rechazado: el destino ya existe y no es un archivo normal.
 ui-files-error-is-link = No se pueden cambiar los permisos de un enlace simbólico: el servidor cambiaría los de su destino.
 ui-files-error-replace-not-safe = Envío rechazado: el destino ya existe y el servidor no puede reemplazarlo de forma segura, así que se ha dejado como estaba.
+ui-files-error-left-aside = El reemplazo se interrumpió. Si falta el archivo, su versión anterior está en el servidor como archivo oculto "{ $name }": muestre los archivos ocultos y cámbiele el nombre.
+ui-files-set-aside-missing = Heimdall encontró "{ $name }" en el servidor: una copia guardada al reemplazar un archivo, cuyo reemplazo nunca llegó. El archivo del que se hizo no está en esta carpeta, así que esta copia contiene su único contenido. Heimdall la dejó donde estaba.
+ui-files-set-aside-present = Heimdall encontró "{ $name }" en el servidor: una copia guardada al reemplazar un archivo, que debería haberse eliminado después. El archivo del que se hizo está en esta carpeta, así que no falta nada; esta copia contiene la versión anterior. Heimdall la dejó donde estaba.
+ui-files-set-aside-unread = Heimdall encontró "{ $name }" en el servidor: una copia guardada al reemplazar un archivo. Algunas líneas de esta carpeta no se pudieron leer: compruebe si el original está.
+ui-files-error-name-unreadable = Este servidor envió un nombre que Heimdall no puede leer. No se hizo nada con él.
+ui-files-error-name-unreadable-started = Este servidor envió un nombre que Heimdall no puede leer. Es posible que algunos elementos ya se hayan eliminado.
+ui-files-error-session-refused = El servidor rechazó otra sesión en esta conexión. Copiar en el servidor y sudo necesitan una.
+ui-files-loss = Reemplazar este archivo hace perder: { $what }.
+ui-files-loss-save = Guardar sobre "{ $name }" hace perder: { $what }.
+ui-files-loss-owner = su propietario
+ui-files-loss-acl = su lista de acceso (ACL)
+ui-files-loss-capabilities = sus capacidades
+ui-files-loss-attributes = sus atributos extendidos
+ui-files-loss-label = su etiqueta de seguridad
 ui-files-home-tooltip = Ir al directorio de inicio
 ui-profile-experience = Experiencia visual
 ui-profile-experience-composition = Activar la composición de escritorio
@@ -6369,6 +6388,67 @@ ui-tool-authkeys-refresh = Actualizar
 ui-tool-authkeys-refreshing = En curso...
 ui-tool-authkeys-remove = Eliminar
 ui-tool-authkeys-cancel = Cancelar
+ui-tool-authkeys-replace-title = Sustituir una clave en este servidor
+ui-tool-authkeys-replace-old = Clave que se quita
+ui-tool-authkeys-replace-path = Archivo de clave privada de la clave nueva
+ui-tool-authkeys-replace-passphrase = Frase de contraseña de ese archivo, si la tiene
+ui-tool-authkeys-replace-start = Sustituir
+ui-tool-authkeys-replace-browse = Buscar un archivo de clave...
+ui-tool-authkeys-replace-add-question = { $server }: se añade la parte pública de la clave nueva si aún no está y después Heimdall inicia sesión solo con ella. No se quita nada sin volver a preguntar.
+ui-tool-authkeys-replace-add-confirm = Añadir y probar
+ui-tool-authkeys-replace-preparing = { $server }: añadiendo y probando la clave nueva...
+ui-tool-authkeys-replace-removing = { $server }: quitando la clave antigua y probando de nuevo la nueva...
+ui-tool-authkeys-replace-remove-confirm = Quitar la clave antigua
+ui-tool-authkeys-replace-old-not-accepted = El servidor no acepta ahora la clave antigua.
+ui-tool-authkeys-replace-close = Cerrar
+ui-tool-authkeys-replace-old-key = Clave antigua: { $key }
+ui-tool-authkeys-replace-files-assumed = No se ha podido leer el ajuste del servidor: se suponen los archivos habituales.
+ui-tool-authkeys-replace-profiles = Hay que cambiar las sesiones y pasarelas configuradas para usar la clave antigua.
+ui-tool-authkeys-replace-certificate = Un certificado emitido para la clave antigua no está cubierto.
+ui-tool-authkeys-replace-key-stays = La clave nueva se ha añadido al servidor y se queda.
+ui-tool-authkeys-replace-other-server = Esta sesión y el nuevo inicio de sesión no ven los mismos archivos: puede que haya respondido otra máquina.
+ui-tool-authkeys-replace-not-removed = No se ha quitado nada. { $why }
+ui-tool-authkeys-replace-no-session = No se puede reconstruir el servidor, la cuenta o la ruta de esta sesión.
+ui-tool-authkeys-replace-no-answer = El servidor no ha respondido o su identidad no es la de confianza.
+ui-tool-authkeys-replace-key-unavailable = No se puede usar la clave nueva: compruebe el archivo y su frase de contraseña, o el agente.
+ui-tool-authkeys-replace-anyone = El servidor deja entrar en esta cuenta sin clave, o se ofreció una clave aleatoria y fue aceptada: no se puede probar nada.
+ui-tool-authkeys-replace-refused = El servidor ha rechazado la clave nueva.
+ui-tool-authkeys-replace-second-factor = El servidor pide un segundo factor después de la clave nueva.
+ui-tool-authkeys-replace-files-not-read = No se conocen todos los archivos de claves que lee el servidor.
+ui-tool-authkeys-replace-new-absent = La clave nueva no está en los archivos que lee el servidor.
+ui-tool-authkeys-replace-new-options = Una línea de la clave nueva tiene opciones que pueden limitarla.
+ui-tool-authkeys-replace-old-absent = La clave antigua no está en estos archivos.
+ui-tool-authkeys-replace-same-key = Las dos son la misma clave.
+ui-tool-authkeys-replace-authority = Una línea de la clave antigua designa una autoridad de certificación.
+ui-tool-authkeys-replace-changed = Un archivo ha cambiado desde que se leyó.
+ui-tool-authkeys-replace-symlink = Un archivo o una carpeta superior es un enlace simbólico.
+ui-tool-authkeys-replace-unsafe = Esta cuenta no puede sustituir un archivo con seguridad.
+ui-tool-authkeys-replace-no-tool = El servidor no tiene awk o cksum.
+ui-tool-authkeys-replace-failed = El servidor no ha podido cambiar los archivos.
+ui-tool-authkeys-replace-unreadable = No se han podido leer los archivos.
+ui-tool-authkeys-replace-revoked = Clave antigua revocada: el servidor la aceptaba, y el servidor que ha respondido la rechaza ahora. La clave nueva inicia sesión.
+ui-tool-authkeys-replace-removed = Clave antigua quitada de estos archivos. La clave nueva inicia sesión. El servidor puede seguir aceptando la antigua por archivos del sistema o un comando de claves.
+ui-tool-authkeys-replace-put-back = La clave nueva no ha iniciado sesión después de la retirada: los archivos se han dejado como estaban.
+ui-tool-authkeys-replace-remove-question =
+    { $count ->
+        [one] { $server }: la clave nueva ha iniciado sesión. ¿Quitar la clave antigua de { $count } archivo, { $files }? El original se conserva al lado hasta que la clave nueva vuelva a iniciar sesión. Si esta carpeta personal se comparte con otras máquinas, también pierden la clave.
+       *[other] { $server }: la clave nueva ha iniciado sesión. ¿Quitar la clave antigua de { $files }? Los originales se conservan al lado hasta que la clave nueva vuelva a iniciar sesión. Si esta carpeta personal se comparte con otras máquinas, también pierden la clave.
+    }
+ui-tool-authkeys-replace-originals-left =
+    { $count ->
+        [one] La clave nueva inicia sesión, pero no se ha podido borrar { $count } copia de un original: { $files }
+       *[other] La clave nueva inicia sesión, pero no se han podido borrar estas copias de los originales: { $files }
+    }
+ui-tool-authkeys-replace-not-put-back =
+    { $count ->
+        [one] La clave nueva no ha iniciado sesión después de la retirada y { $count } archivo no se ha restaurado. El original está aquí: { $files }
+       *[other] La clave nueva no ha iniciado sesión después de la retirada y los archivos no se han restaurado. Los originales están aquí: { $files }
+    }
+ui-tool-authkeys-replace-unknown =
+    { $count ->
+        [one] No se sabe qué contiene ahora el servidor. No se ha hecho nada más. Si el cambio se interrumpió, un original nombrado aquí puede seguir siendo el archivo en uso: no lo modifique ni lo borre antes de mirarlo. Si se cambió { $count } archivo, el original está aquí: { $files }
+       *[other] No se sabe qué contiene ahora el servidor. No se ha hecho nada más. Si el cambio se interrumpió, un original nombrado aquí puede seguir siendo el archivo en uso: no lo modifique ni lo borre antes de mirarlo. Si los archivos se cambiaron, los originales están aquí: { $files }
+    }
 ui-tool-authkeys-add = Añadir clave
 ui-tool-authkeys-key-label = Clave pública
 ui-tool-authkeys-key-placeholder = ssh-ed25519 AAAA... comentario
@@ -7581,6 +7661,7 @@ ui-lookup-none = ninguno
 ui-lookup-allow = Permitir
 ui-lookup-confirm-title = ¿Permitir la búsqueda de credenciales?
 ui-lookup-confirm-body = Se consultará el gestor de contraseñas con estos valores, y la contraseña que devuelva se enviará a este host.
+ui-lookup-confirm-body-user = Esta sesión no tiene usuario: si el gestor de contraseñas devuelve uno, también podrá enviarse a este host.
 ui-status-lookup-waiting = No se ha consultado el gestor de contraseñas: esta sesión viene de un archivo importado. Haga clic derecho en la sesión importada de la lista y confirme la búsqueda de credenciales.
 ui-profile-error-lookup-not-saved = No se pudo guardar la elección del gestor de contraseñas. Sus cambios siguen aquí.
 ui-import-tunnel-presets-without-gateway = { $count ->

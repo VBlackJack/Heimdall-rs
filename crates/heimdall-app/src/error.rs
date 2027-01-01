@@ -717,9 +717,11 @@ impl From<ConnectError> for UiError {
                 port,
                 detail: source.to_string(),
             },
-            ConnectError::Protocol(source) => Self::Protocol {
-                detail: source.to_string(),
-            },
+            ConnectError::Protocol(source) | ConnectError::ChannelRefused(source) => {
+                Self::Protocol {
+                    detail: source.to_string(),
+                }
+            }
         }
     }
 }

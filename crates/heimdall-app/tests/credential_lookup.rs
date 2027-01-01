@@ -597,3 +597,53 @@ fn a_connect_as_tab_stays_held_when_its_source_is_allowed_elsewhere() {
     allow(&mut app);
     assert!(!rdp_tab_asks_provider(&mut app, tab));
 }
+
+/// The C# store of `dir`, holding the SSH server of `import_csharp` under account `user`.
+fn import_account(app: &mut App, dir: &Path, user: &str) {
+    std::fs::write(
+        dir.join("legacy/servers.json"),
+        format!(
+            r#"{{"schemaVersion":1,"servers":[{{"id":"a","displayName":"Web",
+                "remoteServer":"a.lab","connectionType":"SSH","sshUsername":"{user}"}}]}}"#
+        ),
+    )
+    .expect("servers");
+    app.update(Message::ImportLegacy);
+    app.update(Message::DismissDialog);
+}
+
+#[test]
+fn allowing_another_account_does_not_free_a_tab_connected_as_the_old_one() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = imported(dir.path());
+    let effects = app.update(Message::ConnectAs {
+        id: id(),
+        protocol: ConnectAs::Rdp,
+    });
+    let [Effect::ConnectRdp { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let (tab, attempt) = (*tab, *attempt);
+    import_account(&mut app, dir.path(), "root");
+    let shown = app.waiting_lookup(&id()).expect("waiting");
+    assert_eq!(shown.user.as_deref(), Some("root"));
+    app.update(Message::AllowCredentialLookup { id: id(), shown });
+    assert!(!waits(dir.path(), &id()));
+    let effects = app.update(Message::Connection {
+        tab,
+        attempt,
+        event: ConnectionEvent::Question {
+            question: QuestionId::fresh(),
+            kind: QuestionKind::Password(PasswordQuestion {
+                host: "a.lab".to_owned(),
+                port: 3389,
+                username: "admin".to_owned(),
+                attempt: 1,
+            }),
+        },
+    });
+    assert!(
+        !matches!(effects.as_slice(), [Effect::AskCredentialProvider(_)]),
+        "an account that was not shown: {effects:?}"
+    );
+}

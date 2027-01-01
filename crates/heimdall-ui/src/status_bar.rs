@@ -183,6 +183,9 @@ fn files_notice(notice: &Notice) -> String {
         Notice::PathCopied(path) => fl!("ui-status-path-copied", path = path.as_str()),
         Notice::FilesCut(count) => fl!("ui-status-files-cut", count = (*count)),
         Notice::FilesPasted => fl!("ui-status-files-pasted"),
+        Notice::FilesPastedLeftOut(count) => {
+            fl!("ui-status-files-pasted-left-out", count = (*count))
+        }
         Notice::FilesEditing(name) => fl!("ui-status-files-editing", name = name.as_str()),
         Notice::FilesAutoUploaded(name) => {
             fl!("ui-status-files-auto-uploaded", name = name.as_str())
@@ -519,6 +522,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             notice @ (Notice::PathCopied(_)
             | Notice::FilesCut(_)
             | Notice::FilesPasted
+            | Notice::FilesPastedLeftOut(_)
             | Notice::FilesEditing(_)
             | Notice::FilesAutoUploaded(_)
             | Notice::FilesSavedWithSudo(_)
@@ -746,6 +750,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             Notice::DetachSplitRefused => fl!("ui-status-detach-split-refused"),
             Notice::ScreenshotCopied => fl!("ui-status-screenshot-copied"),
             Notice::ScreenshotFailed => fl!("ui-status-screenshot-failed"),
+            Notice::KeyReplacementBeforeExit => fl!("ui-status-key-replacement-exit"),
             Notice::ClipboardBusy => fl!("ui-status-clipboard-busy"),
             Notice::SecretCopyFailed => fl!("ui-status-secret-copy-failed"),
             Notice::MaskedCopyCopied => fl!("ui-masked-copy-copied"),

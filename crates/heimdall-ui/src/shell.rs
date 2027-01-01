@@ -34,6 +34,7 @@ use heimdall_app::files::{
 };
 use heimdall_app::ftp_driver::ftp_events;
 use heimdall_app::gateway_draft::{GATEWAY_FIELDS, GatewayDraft};
+use heimdall_app::key_replacement::{commit, prepare_on};
 use heimdall_app::local_driver::local_events;
 use heimdall_app::profile_draft::{
     DraftError, DraftProtocol, ProfileChoice, ProfileDraft, ProfileField, ProfileToggle,
@@ -69,6 +70,7 @@ use heimdall_app::{
     RemoteForwardConfirmation, SendConfirmation, ToolsMessage, UnusableFile, VaultHelloMessage,
     VaultTicket, vault_hello, windows_hello,
 };
+use heimdall_app::{PrepareRequest, PreparedSlot, ReplacementMessage};
 use heimdall_core::folder::FolderError;
 use heimdall_core::folder_defaults::InheritedField;
 use heimdall_core::import::csharp_settings::PreferenceOutcome;
@@ -5589,6 +5591,36 @@ impl Shell {
             | Effect::ConnectLocal { .. }
             | Effect::ConnectWinRm { .. }) => self.start_attempt(effect),
             Effect::TestRoute { run, request } => route_test_task(run, *request),
+            Effect::PrepareKeyReplacement { run, request } => {
+                let PrepareRequest {
+                    access,
+                    session,
+                    old,
+                } = *request;
+                Task::perform(
+                    prepare_on(access, session, old),
+                    move |(prepared, added)| {
+                        Message::App(AppMessage::KeyReplacement(ReplacementMessage::Prepared(
+                            run,
+                            PreparedSlot::new(prepared, added),
+                        )))
+                    },
+                )
+            }
+            Effect::ShowKeyReplacement => Task::done(Message::App(AppMessage::Tools(
+                heimdall_app::ToolsMessage::Open {
+                    tool: heimdall_app::tools::ToolId::AuthorizedKeys,
+                    title: fl!("ui-tool-authkeys-name"),
+                    context: heimdall_app::tools::ToolContext::default(),
+                },
+            ))),
+            Effect::CommitKeyReplacement { run, prepared } => {
+                Task::perform(commit(*prepared), move |outcome| {
+                    Message::App(AppMessage::KeyReplacement(ReplacementMessage::Ended(
+                        run, outcome,
+                    )))
+                })
+            }
             Effect::PlayMacro { tab, run } => Task::perform(run, move |outcome| {
                 Message::App(AppMessage::Macro(heimdall_app::MacroMessage::Finished {
                     tab,
@@ -5693,6 +5725,7 @@ impl Shell {
             | Effect::MoveRemote { .. }
             | Effect::CopyRemote { .. }
             | Effect::CopyAcross { .. }
+            | Effect::ProbeLoss { .. }
             | Effect::StartEdit { .. }
             | Effect::LaunchEditor { .. }
             | Effect::CheckEdits { .. }
@@ -9489,6 +9522,7 @@ impl Shell {
                 self.editors.get(edit.id),
                 pane.client.is_some(),
                 self.editor_syntax(),
+                pane.losses.get(&edit.remote).copied(),
             ),
             None => crate::files_view::view(
                 tab,
@@ -9699,6 +9733,10 @@ impl Shell {
                         self.editors.get(edit.id),
                         false,
                         self.editor_syntax(),
+                        tab.files
+                            .as_deref()
+                            .and_then(|pane| pane.losses.get(&edit.remote))
+                            .copied(),
                     ),
                     self.session_actions(tab),
                 ]
@@ -13905,7 +13943,17 @@ fn lookup_values(target: &LookupTarget, gateway: Option<&str>) -> String {
         port = port,
         user = user,
         gateway = gateway
-    )
+    ) + &no_user_note(target).map_or_else(String::new, |note| format!("\n{note}"))
+}
+
+/// What a lookup says more of a session with no user name: the one the password manager
+/// gives may go to the host too. A blank name is none, as the RDP connection takes it.
+fn no_user_note(target: &LookupTarget) -> Option<String> {
+    let named = target
+        .user
+        .as_deref()
+        .is_some_and(|user| !user.trim().is_empty());
+    (!named).then(|| fl!("ui-lookup-confirm-body-user"))
 }
 
 /// Under the editor's title, for a saved profile the password manager waits to be allowed
@@ -15350,6 +15398,19 @@ fn edit_task(effect: Effect) -> Task<Message> {
         effect @ (Effect::SudoOpen { .. }
         | Effect::SudoSave { .. }
         | Effect::SudoListRemote { .. }) => sudo_task(effect),
+        Effect::ProbeLoss { tab, shell, file } => Task::perform(
+            async move {
+                let losses = heimdall_app::loss::probe_one(&shell, &file).await;
+                (file.path, losses)
+            },
+            move |(remote, losses)| {
+                Message::App(AppMessage::Files(FilesMessage::LossProbed {
+                    tab,
+                    remote,
+                    losses,
+                }))
+            },
+        ),
         Effect::SendEditAnyway { tab, client, edit } => Task::perform(
             async move {
                 let check = heimdall_app::external_edit::send_anyway(&client, &edit).await;
@@ -15543,6 +15604,7 @@ fn files_task(effect: Effect, journal: Option<OperationJournal>) -> Task<Message
         | Effect::SudoSave { .. }
         | Effect::SudoListRemote { .. }
         | Effect::SendEditAnyway { .. }
+        | Effect::ProbeLoss { .. }
         | Effect::OpenFolder { .. }
         | Effect::OpenLocalFile { .. }
         | Effect::OpenWithChooser { .. }) => edit_task(effect),
@@ -15555,12 +15617,11 @@ fn files_task(effect: Effect, journal: Option<OperationJournal>) -> Task<Message
             staging,
             cancel,
         } => Task::perform(
-            heimdall_app::files::copy_across(from, to, sources, folder, staging, cancel),
-            move |results| {
-                Message::App(AppMessage::Files(FilesMessage::Copied {
+            heimdall_app::files::copy_across_counted(from, to, sources, folder, staging, cancel),
+            move |across| {
+                Message::App(AppMessage::Files(FilesMessage::CopiedAcross {
                     tab,
-                    results,
-                    duplicate: false,
+                    across,
                 }))
             },
         ),
@@ -17906,5 +17967,23 @@ mod tests {
         assert!(gateway_body_height(900.0) > gateway_body_height(500.0));
         assert!(gateway_body_height(500.0) < 500.0);
         assert!((gateway_body_height(0.0) - GATEWAY_BODY_MIN_HEIGHT).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_lookup_with_no_user_name_says_one_may_be_sent() {
+        let mut target = LookupTarget {
+            title: "Web".to_owned(),
+            host: "a.lab".to_owned(),
+            port: 22,
+            user: None,
+            gateway: None,
+        };
+        let said = "if the password manager gives one, it may be sent to this host too";
+        for user in [None, Some(" ")] {
+            target.user = user.map(str::to_owned);
+            assert!(lookup_values(&target, None).contains(said), "{user:?}");
+        }
+        target.user = Some("admin".to_owned());
+        assert!(!lookup_values(&target, None).contains(said));
     }
 }

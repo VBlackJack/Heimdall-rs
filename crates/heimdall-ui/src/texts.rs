@@ -942,6 +942,21 @@ pub fn step_status(status: StepStatus) -> String {
     }
 }
 
+/// What a replace loses, named one after the other.
+pub fn losses(found: heimdall_files::loss_probe::Losses) -> String {
+    [
+        (found.owner, fl!("ui-files-loss-owner")),
+        (found.acl, fl!("ui-files-loss-acl")),
+        (found.capabilities, fl!("ui-files-loss-capabilities")),
+        (found.attributes, fl!("ui-files-loss-attributes")),
+        (found.label, fl!("ui-files-loss-label")),
+    ]
+    .into_iter()
+    .filter_map(|(lost, name)| lost.then_some(name))
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
 /// Why a Files operation failed, in the user's language.
 pub fn files_error(error: &FilesError) -> String {
     match error {
@@ -954,6 +969,14 @@ pub fn files_error(error: &FilesError) -> String {
             fl!("ui-files-error-server", message = message)
         }
         FilesError::SessionClosed => fl!("ui-files-error-session"),
+        FilesError::NameNotSendable { started: false } => fl!("ui-files-error-name-unreadable"),
+        FilesError::NameNotSendable { started: true } => {
+            fl!("ui-files-error-name-unreadable-started")
+        }
+        FilesError::SessionRefused => fl!("ui-files-error-session-refused"),
+        FilesError::LeftAside { name, .. } => {
+            fl!("ui-files-error-left-aside", name = name.as_str())
+        }
         FilesError::Interrupted => fl!("ui-files-error-interrupted"),
         FilesError::Local { detail } => fl!("ui-files-error-local", detail = detail.as_str()),
         FilesError::LocalDiskFull => fl!("ui-files-error-local-disk-full"),

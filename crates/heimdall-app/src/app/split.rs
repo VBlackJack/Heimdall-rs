@@ -971,8 +971,16 @@ impl App {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
         };
+        // A provider's name that never signed in may be wrong: as after a failure.
+        if self
+            .tab(tab_id)
+            .is_some_and(|tab| tab.name_given == Some(tab.attempt))
+        {
+            self.credentials_failed(tab_id);
+        }
         // Cancelling the attempt drops its pending questions from the registry.
         let mut tab = self.tabs.remove(index);
+        self.replacement_tab_closed(tab_id);
         self.record_connection(
             &tab,
             heimdall_core::connection_history::Action::Disconnected,
