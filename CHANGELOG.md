@@ -13,11 +13,21 @@ meant for users is published separately.
 
 ### Changed
 
+- A tunnel refused by the SSH cryptographic policy is not retried, and the message names the
+  hop that refused.
+- The old "legacy algorithms" boxes of the editors give way to the crypto policy choice.
+- The C# import keeps the strict SSH policy of sessions, and of this computer's gateways;
+  what it does not keep is listed in the summary.
 - The sidebar of a new installation opens 320 px wide (250 before). An existing installation
   keeps its width, also one that never dragged the sidebar.
 
 ### Added
 
+- **SSH cryptographic policy**, as in the C#: Standard, Strict Modern or Legacy Compatible,
+  globally in the settings and per session and gateway. PuTTY is refused under Strict. The
+  levels are kept in `ssh-policy.toml`; **when that file cannot be used, no SSH connection is
+  made** until it is repaired or reset, and an older version of Heimdall-rs does not read it.
+  Exports do not carry the levels. See [SSH cryptographic policy](docs/ssh-crypto-policy.md).
 - **Saved tunnel presets**, as in the C#: **Save as favorite preset** in the New tunnel dialog,
   and the list on the Tunnels page, each started in one click and checked as a typed tunnel
   is. Carried over from the C# `SavedTunnelPresets`, reverse ones left out and counted. They come even
