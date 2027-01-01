@@ -294,7 +294,9 @@ impl App {
         let saved = self.store.apply(|store| {
             let ids: Vec<ProfileId> = plan.profiles.iter().map(|p| p.id.clone()).collect();
             store.merge_gateways(plan.gateways);
+            let before = store.lookups_before(ids.iter().cloned());
             store.merge_imported(plan.profiles);
+            store.await_changed_lookups(before);
             for id in &ids {
                 store.set_origin(id, origin);
             }

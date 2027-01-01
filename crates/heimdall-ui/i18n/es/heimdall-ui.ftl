@@ -7584,6 +7584,40 @@ ui-tool-authkeys-confirm-options = Se escribirá con las opciones: { $options }
 ui-tool-authkeys-confirm-no-options = Se escribirá sin opciones.
 ui-agent-manage-error-lost = Se perdió la conexión con el agente antes de su respuesta. Compruebe la lista.
 ui-tool-authkeys-confirm-comment = Comentario: { $comment }
+ui-tunnel-save-preset = Guardar como favorito
+ui-tunnel-presets-title = Túneles favoritos guardados
+ui-tunnel-preset-start = Iniciar
+ui-tunnel-preset-delete = Eliminar
+ui-tunnel-preset-gateway-missing = La pasarela de este favorito ya no existe.
+ui-tunnel-preset-local = Puerto { $local } de este equipo hacia { $host }:{ $port }
+ui-tunnel-preset-socks = Proxy SOCKS en el puerto { $local } de este equipo
+ui-tunnel-preset-remote = Inverso: puerto { $port } de la pasarela hacia el puerto { $local } de este equipo
+ui-dialog-delete-gateway-presets = { $count ->
+    [one] - Favoritos de túnel: { $count } (se conserva, pero no puede iniciarse sin su pasarela)
+   *[other] - Favoritos de túnel: { $count } (se conservan, pero no pueden iniciarse sin su pasarela)
+  }
+ui-import-tunnel-presets-left-out = { $count ->
+    [one] No se ha importado { $count } favorito de túnel: se dejan fuera los túneles inversos y las entradas incompletas.
+   *[other] No se han importado { $count } favoritos de túnel: se dejan fuera los túneles inversos y las entradas incompletas.
+  }
+ui-tree-confirm-lookup = Confirmar la búsqueda de credenciales...
+ui-lookup-notice = Esta sesión se ha importado: no se consulta el gestor de contraseñas hasta que usted lo permita.
+ui-lookup-values =
+    Entrada: { $title }
+    Host: { $host }
+    Puerto: { $port }
+    Usuario: { $user }
+    Pasarela: { $gateway }
+ui-lookup-none = ninguno
+ui-lookup-allow = Permitir
+ui-lookup-confirm-title = ¿Permitir la búsqueda de credenciales?
+ui-lookup-confirm-body = Se consultará el gestor de contraseñas con estos valores, y la contraseña que devuelva se enviará a este host.
+ui-status-lookup-waiting = No se ha consultado el gestor de contraseñas: esta sesión viene de un archivo importado. Haga clic derecho en la sesión importada de la lista y confirme la búsqueda de credenciales.
+ui-profile-error-lookup-not-saved = No se pudo guardar la elección del gestor de contraseñas. Sus cambios siguen aquí.
+ui-import-tunnel-presets-without-gateway = { $count ->
+    [one] No se ha importado { $count } favorito de túnel: su pasarela no está guardada ni en el archivo.
+   *[other] No se han importado { $count } favoritos de túnel: su pasarela no está guardada ni en el archivo.
+  }
 ui-tool-authkeys-search-title = Buscar en varios servidores
 ui-tool-authkeys-search-choose = Elegir servidores
 ui-tool-authkeys-search-hide = Ocultar
@@ -7624,3 +7658,7 @@ ui-tool-authkeys-search-doubt-unread = { $count ->
 }
 ui-tool-authkeys-search-timed-out = El servidor tardó demasiado en responder.
 ui-tool-authkeys-search-open-named = Abrir { $server }
+ui-import-tunnel-presets-imported = { $count ->
+    [one] { $count } favorito de túnel importado.
+   *[other] { $count } favoritos de túnel importados.
+  }

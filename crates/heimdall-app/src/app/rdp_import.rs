@@ -465,7 +465,9 @@ impl App {
             .collect();
         let saved = self.store.apply(|store| {
             let ids: Vec<ProfileId> = written.iter().map(|profile| profile.id.clone()).collect();
+            let before = store.lookups_before(ids.iter().cloned());
             store.merge_rdp_imported(written);
+            store.await_changed_lookups(before);
             // As the C# marks a profile a file wrote, replaced ones included.
             for id in &ids {
                 store.set_origin(id, ProfileOrigin::RdpFile);

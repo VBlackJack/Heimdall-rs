@@ -7598,6 +7598,40 @@ ui-tool-authkeys-confirm-options = Écrite avec les options : { $options }
 ui-tool-authkeys-confirm-no-options = Écrite sans options.
 ui-agent-manage-error-lost = La connexion à l'agent a été perdue avant sa réponse. Vérifiez la liste.
 ui-tool-authkeys-confirm-comment = Commentaire : { $comment }
+ui-tunnel-save-preset = Enregistrer comme favori
+ui-tunnel-presets-title = Tunnels favoris enregistrés
+ui-tunnel-preset-start = Démarrer
+ui-tunnel-preset-delete = Supprimer
+ui-tunnel-preset-gateway-missing = La passerelle de ce favori n'existe plus.
+ui-tunnel-preset-local = Port { $local } d'ici vers { $host }:{ $port }
+ui-tunnel-preset-socks = Proxy SOCKS sur le port { $local } d'ici
+ui-tunnel-preset-remote = Inverse : port { $port } de la passerelle vers le port { $local } d'ici
+ui-dialog-delete-gateway-presets = { $count ->
+    [one] - Favoris de tunnel : { $count } (conservé, mais il ne peut pas démarrer sans sa passerelle)
+   *[other] - Favoris de tunnel : { $count } (conservés, mais ils ne peuvent pas démarrer sans leur passerelle)
+  }
+ui-import-tunnel-presets-left-out = { $count ->
+    [one] { $count } favori de tunnel n'a pas été importé : les tunnels inverses et les entrées incomplètes sont laissés de côté.
+   *[other] { $count } favoris de tunnel n'ont pas été importés : les tunnels inverses et les entrées incomplètes sont laissés de côté.
+  }
+ui-tree-confirm-lookup = Confirmer la recherche d'identifiants...
+ui-lookup-notice = Cette session a été importée : le gestionnaire de mots de passe n'est pas interrogé tant que vous ne l'autorisez pas.
+ui-lookup-values =
+    Entrée : { $title }
+    Hôte : { $host }
+    Port : { $port }
+    Utilisateur : { $user }
+    Passerelle : { $gateway }
+ui-lookup-none = aucun
+ui-lookup-allow = Autoriser
+ui-lookup-confirm-title = Autoriser la recherche d'identifiants ?
+ui-lookup-confirm-body = Le gestionnaire de mots de passe sera interrogé avec ces valeurs, et le mot de passe qu'il donne est envoyé à cet hôte.
+ui-status-lookup-waiting = Le gestionnaire de mots de passe n'a pas été interrogé : cette session vient d'un fichier importé. Clic droit sur la session importée dans la liste, puis Confirmer la recherche d'identifiants.
+ui-profile-error-lookup-not-saved = Le choix du gestionnaire de mots de passe n'a pas pu être enregistré. Vos modifications sont conservées.
+ui-import-tunnel-presets-without-gateway = { $count ->
+    [one] { $count } favori de tunnel n'a pas été importé : sa passerelle n'est ni enregistrée ni dans le fichier.
+   *[other] { $count } favoris de tunnel n'ont pas été importés : leur passerelle n'est ni enregistrée ni dans le fichier.
+  }
 ui-tool-authkeys-search-title = Rechercher sur plusieurs serveurs
 ui-tool-authkeys-search-choose = Choisir les serveurs
 ui-tool-authkeys-search-hide = Masquer
@@ -7638,3 +7672,7 @@ ui-tool-authkeys-search-doubt-unread = { $count ->
 }
 ui-tool-authkeys-search-timed-out = Le serveur a mis trop de temps à répondre.
 ui-tool-authkeys-search-open-named = Ouvrir { $server }
+ui-import-tunnel-presets-imported = { $count ->
+    [one] { $count } favori de tunnel importé.
+   *[other] { $count } favoris de tunnel importés.
+  }

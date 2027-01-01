@@ -28,6 +28,7 @@ use heimdall_app::tunnel::{
 };
 use heimdall_app::{ForwardMessage, Message as AppMessage, Notice, TunnelMessage, server_text};
 use heimdall_core::profile::{ProfileId, SshGateway, display_address};
+use heimdall_core::tunnel_preset::{PresetMode, TunnelPreset};
 use iced::widget::{
     Column, button, checkbox, column, container, mouse_area, pick_list, radio, row, rule, space,
     text, tooltip,
@@ -71,9 +72,9 @@ const CLOSE_WIDTH: f32 = 28.0;
 
 /// A gateway in the dialog's list: "Name  user@host:port", as the C# combo shows one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct GatewayChoice {
+pub(crate) struct GatewayChoice {
     id: ProfileId,
-    label: String,
+    pub(crate) label: String,
 }
 
 impl std::fmt::Display for GatewayChoice {
@@ -82,7 +83,7 @@ impl std::fmt::Display for GatewayChoice {
     }
 }
 
-fn choice(gateway: &SshGateway) -> GatewayChoice {
+pub(crate) fn choice(gateway: &SshGateway) -> GatewayChoice {
     let address = display_address(&server_text(&gateway.host), gateway.port);
     let account = gateway.username.as_deref().map_or(address.clone(), |user| {
         format!("{}@{address}", server_text(user))
@@ -261,7 +262,13 @@ pub fn new_tunnel<'a>(
                 .label(fl!("ui-tunnel-auto-reconnect-label"))
                 .on_toggle(|on| tunnel(TunnelMessage::AutoReconnect(on))),
         )
-        .push(crate::dialog_parts::note(reconnect_hint(attempts)));
+        .push(crate::dialog_parts::note(reconnect_hint(attempts)))
+        .push(
+            checkbox(form.save_preset)
+                .style(styles::checkbox)
+                .label(fl!("ui-tunnel-save-preset"))
+                .on_toggle(|on| tunnel(TunnelMessage::SavePreset(on))),
+        );
     if let Some(problem) = problem {
         content = content.push(crate::dialog_parts::error(problem_text(problem)));
     }
@@ -386,11 +393,23 @@ pub fn panel<'a>(tunnels: &'a [Tunnel], routes: &[SessionRoute]) -> Element<'a, 
 /// The Tunnels page of the window's navigation, as the C# one: its title, New, Close
 /// Selected and Close All, then every tunnel, the whole height, a click selecting one as a
 /// row of the C# grid.
+#[must_use]
 pub fn page<'a>(
     tunnels: &'a [Tunnel],
     routes: &[SessionRoute],
     forwards: &[SessionForwardRow],
     selected: Option<TunnelId>,
+) -> Element<'a, Message> {
+    page_with_presets(tunnels, routes, forwards, selected, Vec::new())
+}
+
+/// [`page`], with the saved presets listed under its title, also when nothing is open.
+pub fn page_with_presets<'a>(
+    tunnels: &'a [Tunnel],
+    routes: &[SessionRoute],
+    forwards: &[SessionForwardRow],
+    selected: Option<TunnelId>,
+    saved: Vec<PresetRow<'a>>,
 ) -> Element<'a, Message> {
     // As the C# page header (`MainWindow.xaml:2424-2450`): a 15 px semi-bold title, the buttons
     // small (caption size, `8,3`), New one of them and no louder than the others.
@@ -430,11 +449,15 @@ pub fn page<'a>(
     };
     // The column titles and their line are always there, as the C# grid's, over the rows or
     // over the empty state's card.
+    let mut top = column![header].spacing(spacing::SM);
+    if let Some(list) = presets(saved) {
+        top = top.push(list);
+    }
     let content: Element<'a, Message> = if page_is_empty(tunnels, routes, forwards) {
         // As the C# page (`5b97e7b7`): the shared card, the gateways link as its hint, New as
         // its action.
         column![
-            header,
+            top,
             columns(true),
             rule::horizontal(1),
             launchpad::tab_empty(
@@ -455,7 +478,7 @@ pub fn page<'a>(
     } else {
         let body = rows(tunnels, routes, forwards, Place::Page { selected });
         // As the C# page's link under the grid.
-        column![header, columns(true), rule::horizontal(1), body, manage()]
+        column![top, columns(true), rule::horizontal(1), body, manage()]
             .spacing(spacing::SM)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -466,6 +489,96 @@ pub fn page<'a>(
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// A saved tunnel preset as the page lists it.
+pub struct PresetRow<'a> {
+    /// The preset.
+    pub preset: &'a TunnelPreset,
+    /// Its gateway, while there is one.
+    pub gateway: Option<&'a SshGateway>,
+}
+
+/// What `preset` opens, in words.
+#[must_use]
+pub fn preset_summary(preset: &TunnelPreset) -> String {
+    let local = preset.local_port.to_string();
+    let port = preset.remote_port.to_string();
+    match preset.mode {
+        PresetMode::Local => fl!(
+            "ui-tunnel-preset-local",
+            local = local,
+            host = server_text(&preset.remote_host),
+            port = port
+        ),
+        PresetMode::Socks => fl!("ui-tunnel-preset-socks", local = local),
+        PresetMode::Remote => fl!("ui-tunnel-preset-remote", local = local, port = port),
+    }
+}
+
+/// The saved presets, each with what starts and deletes it; nothing when there is none.
+#[must_use]
+pub fn presets(rows: Vec<PresetRow<'_>>) -> Option<Element<'_, Message>> {
+    if rows.is_empty() {
+        return None;
+    }
+    let mut list = column![
+        text(fl!("ui-tunnel-presets-title"))
+            .size(font_size::BODY)
+            .font(styles::SEMIBOLD)
+    ]
+    .spacing(spacing::XS);
+    for PresetRow { preset, gateway } in rows {
+        let through = gateway.map_or_else(
+            || fl!("ui-tunnel-preset-gateway-missing"),
+            |gateway| choice(gateway).label,
+        );
+        let mut about = column![].width(Length::Fill);
+        if !preset.name.is_empty() {
+            about = about.push(text(server_text(&preset.name)).size(font_size::BODY));
+        }
+        about = about
+            .push(text(preset_summary(preset)).size(font_size::CAPTION))
+            .push(
+                text(through)
+                    .size(font_size::CAPTION)
+                    .style(if gateway.is_some() {
+                        text::secondary
+                    } else {
+                        styles::warning_text
+                    }),
+            );
+        let small = |label: String| text(label).size(font_size::CAPTION);
+        list = list.push(
+            row![
+                about,
+                button(small(fl!("ui-tunnel-preset-start")))
+                    .padding(crate::tokens::PAGE_ACTION_PADDING)
+                    .style(styles::secondary)
+                    .on_press_maybe(
+                        gateway.map(|_| tunnel(TunnelMessage::StartPreset(preset.id.clone())))
+                    ),
+                button(small(fl!("ui-tunnel-preset-delete")))
+                    .padding(crate::tokens::PAGE_ACTION_PADDING)
+                    .style(styles::secondary)
+                    .on_press(tunnel(TunnelMessage::DeletePreset(preset.id.clone()))),
+            ]
+            .spacing(spacing::SM)
+            .align_y(Alignment::Center),
+        );
+    }
+    // Capped, so that the open tunnels below stay in sight however many are saved.
+    Some(
+        container(
+            styles::scroll(container(list).padding(iced::Padding {
+                right: styles::SCROLLBAR_WIDTH,
+                ..iced::Padding::ZERO
+            }))
+            .height(Length::Shrink),
+        )
+        .max_height(crate::tokens::PRESET_LIST_MAX_HEIGHT)
+        .into(),
+    )
 }
 
 /// Whether the Tunnels page has nothing to list: no tunnel opened by hand, no session route
@@ -903,6 +1016,7 @@ pub fn notice_text(notice: &Notice) -> Option<String> {
             local = (*local)
         ),
         Notice::TunnelFailed(error) => fl!("ui-tunnel-failed", reason = texts::error(error)),
+        Notice::TunnelPresetRefused(problem) => problem_text(*problem),
         Notice::TunnelClosed { port, error } => {
             let closed = fl!("ui-tunnel-closed", port = (*port));
             match error {

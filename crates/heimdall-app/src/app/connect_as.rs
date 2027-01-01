@@ -133,6 +133,8 @@ impl App {
         {
             self.kept_agent_keys.insert(session.id.clone(), key);
         }
+        // Derived from a session still waiting: it waits too.
+        self.hold_derived_lookup(id, &transient);
         let effects = self.open_transient(transient.clone(), purpose);
         self.reopened_by(Reopen::Transient(Box::new(transient), purpose, None));
         effects
