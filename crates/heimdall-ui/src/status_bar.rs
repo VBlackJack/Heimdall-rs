@@ -651,6 +651,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::TunnelProxyOpened(_)
             | Notice::TunnelRemoteOpened { .. }
             | Notice::TunnelFailed(_)
+            | Notice::TunnelPresetRefused(_)
             | Notice::TunnelClosed { .. }
             | Notice::AllTunnelsClosed
             | Notice::TunnelReconnected(_)
@@ -662,6 +663,7 @@ pub fn status_text(status: &SessionStatus, notice: Option<&Notice>, targets: usi
             | Notice::PortCopied(_)) => {
                 crate::tunnels_view::notice_text(notice).unwrap_or_default()
             }
+            Notice::CredentialLookupWaiting => fl!("ui-status-lookup-waiting"),
             Notice::Bookmarked(path) => fl!("ui-files-bookmark-added", path = path.as_str()),
             Notice::BookmarkRemoved(path) => {
                 fl!("ui-files-bookmark-removed", path = path.as_str())

@@ -16,7 +16,7 @@
 
 //! The profile file of Heimdall-rs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::credential_lookup::{LookupTarget, LookupsBefore};
 use crate::folder::{self, FolderColor, FolderError};
 use crate::folder_defaults::{DefaultsEntry, FolderDefaults, InheritedField, ResolvedDefaults};
 use crate::gateway_parents::MAX_GATEWAY_CHAIN_DEPTH;
@@ -36,6 +37,7 @@ use crate::profile::{
     RdpProfile, RemoteOs, SshGateway, SshMode, SshProfile, TelnetProfile, ToolProfile, VncProfile,
     WebProfile, WinRmProfile,
 };
+use crate::tunnel_preset::TunnelPreset;
 
 mod mobaxterm_merge;
 
@@ -111,6 +113,12 @@ struct ProfileFile {
     /// nothing.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     agent_key: BTreeMap<String, String>,
+    /// The tunnels kept to be opened in one click.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tunnel_preset: Vec<TunnelPreset>,
+    /// Imported sessions the password manager is not asked about until allowed.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    credential_lookup_waiting: BTreeSet<ProfileId>,
 }
 
 /// The remote forward approvals a file holds, as the store keeps them.
@@ -380,6 +388,10 @@ pub struct ProfileStore {
     /// gateway is limited to. Kept here, not on the profile, so that nothing a file brings,
     /// an import, an export or a shared session included, can carry one.
     agent_keys: BTreeMap<ProfileId, String>,
+    /// The tunnels kept to be opened in one click, in the order saved.
+    tunnel_presets: Vec<TunnelPreset>,
+    /// Imported sessions the password manager is not asked about until allowed.
+    credential_lookup_waiting: BTreeSet<ProfileId>,
     /// What the file held when last read or written here, for a change made outside to be
     /// kept rather than overwritten.
     on_disk: OnDisk,
@@ -441,6 +453,8 @@ impl ProfileStore {
             citrix_ica_approved: BTreeMap::new(),
             remote_forward_approved: BTreeMap::new(),
             agent_keys: BTreeMap::new(),
+            tunnel_presets: Vec::new(),
+            credential_lookup_waiting: BTreeSet::new(),
             on_disk: OnDisk::Unknown,
             recovered: false,
         }
@@ -552,6 +566,8 @@ impl ProfileStore {
             citrix_ica_approved: BTreeMap::new(),
             remote_forward_approved: forward_approvals(file.remote_forward_approved),
             agent_keys: agent_keys_read(file.agent_key),
+            tunnel_presets: file.tunnel_preset,
+            credential_lookup_waiting: file.credential_lookup_waiting,
         };
         store.forget_stale_agent_keys();
         // A file without the table approves nothing: the profiles ask once.
@@ -903,6 +919,50 @@ impl ProfileStore {
         })
     }
 
+    /// The tunnels kept to be opened in one click.
+    #[must_use]
+    pub fn tunnel_presets(&self) -> &[TunnelPreset] {
+        &self.tunnel_presets
+    }
+
+    /// Adds or replaces tunnel presets by identifier; the order of existing ones is kept.
+    pub fn merge_tunnel_presets(&mut self, incoming: impl IntoIterator<Item = TunnelPreset>) {
+        let _ = merge_into(&mut self.tunnel_presets, incoming, |preset| &preset.id);
+    }
+
+    /// Removes the tunnel preset `id`; whether it was there.
+    pub fn remove_tunnel_preset(&mut self, id: &ProfileId) -> bool {
+        let before = self.tunnel_presets.len();
+        self.tunnel_presets.retain(|preset| preset.id != *id);
+        self.tunnel_presets.len() != before
+    }
+
+    /// The saved gateway `id` names, its case ignored when none matches exactly.
+    #[must_use]
+    pub fn gateway_named(&self, id: &ProfileId) -> Option<&SshGateway> {
+        let folded = |id: &ProfileId| id.as_str().trim().to_lowercase();
+        self.gateways
+            .iter()
+            .find(|gateway| gateway.id == *id)
+            .or_else(|| {
+                self.gateways
+                    .iter()
+                    .find(|gateway| folded(&gateway.id) == folded(id))
+            })
+    }
+
+    /// How many tunnel presets go through the saved gateway `id`.
+    #[must_use]
+    pub fn presets_using_gateway(&self, id: &ProfileId) -> usize {
+        self.tunnel_presets
+            .iter()
+            .filter(|preset| {
+                self.gateway_named(&preset.gateway)
+                    .is_some_and(|gateway| gateway.id == *id)
+            })
+            .count()
+    }
+
     /// Adds or replaces SSH gateways by identifier; the order of existing ones is kept.
     pub fn merge_gateways(
         &mut self,
@@ -1232,6 +1292,7 @@ impl ProfileStore {
         self.citrix.retain(|profile| profile.id != *id);
         self.web.retain(|profile| profile.id != *id);
         self.tools.retain(|profile| profile.id != *id);
+        self.credential_lookup_waiting.remove(id);
         self.len() != before
     }
 
@@ -1630,9 +1691,86 @@ impl ProfileStore {
         true
     }
 
+    /// The lookup the password manager would make for profile `id`; `None` for a protocol
+    /// it is not asked about.
+    #[must_use]
+    pub fn lookup_target(&self, id: &ProfileId) -> Option<LookupTarget> {
+        macro_rules! find {
+            ($list:expr) => {
+                if let Some(profile) = $list.iter().find(|profile| profile.id == *id) {
+                    return Some(LookupTarget::from(profile));
+                }
+            };
+        }
+        find!(self.ssh);
+        find!(self.rdp);
+        find!(self.vnc);
+        find!(self.ftp);
+        find!(self.winrm);
+        None
+    }
+
+    /// Whether the password manager waits to be allowed for profile `id`.
+    #[must_use]
+    pub fn awaits_credential_lookup(&self, id: &ProfileId) -> bool {
+        self.credential_lookup_waiting.contains(id)
+    }
+
+    /// Makes profile `id` wait; nothing for one not saved.
+    pub fn await_credential_lookup(&mut self, id: &ProfileId) {
+        if self.holds(id) {
+            self.credential_lookup_waiting.insert(id.clone());
+        }
+    }
+
+    /// The profiles `ids` as they are, before an import writes them.
+    #[must_use]
+    pub fn lookups_before(&self, ids: impl IntoIterator<Item = ProfileId>) -> LookupsBefore {
+        LookupsBefore(
+            ids.into_iter()
+                .map(|id| {
+                    let before = self
+                        .lookup_target(&id)
+                        .map(|target| (target, self.awaits_credential_lookup(&id)));
+                    (id, before)
+                })
+                .collect(),
+        )
+    }
+
+    /// After an import: a new profile, or one whose lookup changed, waits; the others are as
+    /// they were.
+    pub fn await_changed_lookups(&mut self, before: LookupsBefore) {
+        for (id, before) in before.0 {
+            let Some(now) = self.lookup_target(&id) else {
+                continue;
+            };
+            let waits = before.is_none_or(|(target, waited)| waited || target != now);
+            if waits {
+                self.credential_lookup_waiting.insert(id);
+            } else {
+                self.credential_lookup_waiting.remove(&id);
+            }
+        }
+    }
+
+    /// Lets the password manager be asked about profile `id`, while its lookup is still the
+    /// one `shown`; whether it is allowed.
+    pub fn allow_credential_lookup(&mut self, id: &ProfileId, shown: &LookupTarget) -> bool {
+        if self.lookup_target(id).as_ref() != Some(shown) {
+            return false;
+        }
+        self.credential_lookup_waiting.remove(id);
+        true
+    }
+
     /// Makes `old_name` the vault entry name of profile `id` when it has none: the password
-    /// manager's entry keeps the name the profile had.
+    /// manager's entry keeps the name the profile had. Not for a profile still waiting to be
+    /// allowed: its name came from a file.
     pub fn freeze_vault_entry(&mut self, id: &ProfileId, old_name: &str) {
+        if self.awaits_credential_lookup(id) {
+            return;
+        }
         let entry = if let Some(profile) = self.ssh.iter_mut().find(|p| p.id == *id) {
             &mut profile.vault_entry
         } else if let Some(profile) = self.rdp.iter_mut().find(|p| p.id == *id) {
@@ -2031,6 +2169,8 @@ impl ProfileStore {
                     )
                 })
                 .collect(),
+            tunnel_preset: self.tunnel_presets.clone(),
+            credential_lookup_waiting: self.credential_lookup_waiting.clone(),
             agent_key: self.agent_keys_to_save(),
         })?;
         last_good_copy::write_keeping_copy(&self.path, &text, Uncopied::Refuse)?;

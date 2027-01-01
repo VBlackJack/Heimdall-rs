@@ -218,6 +218,17 @@ pub fn reconcile_avoiding<S: std::hash::BuildHasher>(
     for (_, defaults) in &mut report.folder_defaults {
         rewired(&mut defaults.gateway);
     }
+    // A preset names its gateway as the C# compares identifiers: without case.
+    let written: HashMap<String, ProfileId> = used
+        .iter()
+        .map(|id| (folded(id), id.clone()))
+        .chain(renamed.iter().map(|(old, new)| (folded(old), new.clone())))
+        .collect();
+    for preset in &mut report.tunnel_presets {
+        if let Some(found) = written.get(&folded(&preset.gateway)) {
+            preset.gateway = found.clone();
+        }
+    }
     counts.created = kept.len();
     report.gateways = kept;
     counts

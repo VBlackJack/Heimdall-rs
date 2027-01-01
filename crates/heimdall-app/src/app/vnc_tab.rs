@@ -73,6 +73,7 @@ impl App {
         let attempt = AttemptId::fresh();
         let cancel = CancellationToken::new();
         let request = self.vnc_request(&profile, (None, None), cancel.clone());
+        self.hold_lookup(&TabProfile::Vnc(profile.clone()));
         let mut tab = Tab::new(
             self.terminal_config(),
             tab_id,

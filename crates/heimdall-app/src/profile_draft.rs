@@ -712,6 +712,8 @@ struct Checked<'a> {
 /// Why a form cannot be saved yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftError {
+    /// The password manager was allowed from the form, and that could not be saved.
+    LookupNotSaved,
     /// The name is empty.
     NameMissing,
     /// The address is empty.
@@ -779,7 +781,11 @@ impl DraftError {
     #[must_use]
     pub fn field(self) -> ProfileField {
         match self {
-            Self::NameMissing | Self::ControlCharacter | Self::GatewayLoop => ProfileField::Name,
+            // Not a field's: said under the form, which opens on its first tab.
+            Self::LookupNotSaved
+            | Self::NameMissing
+            | Self::ControlCharacter
+            | Self::GatewayLoop => ProfileField::Name,
             Self::HostMissing | Self::HostInvalid | Self::HostHasUser | Self::HostHasPort => {
                 ProfileField::Host
             }

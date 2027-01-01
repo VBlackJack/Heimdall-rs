@@ -868,6 +868,7 @@ pub fn origin_name(origin: heimdall_core::metadata::ProfileOrigin) -> String {
 pub fn draft_error(error: DraftError) -> String {
     match error {
         DraftError::MacAddressInvalid => fl!("ui-profile-error-mac-address"),
+        DraftError::LookupNotSaved => fl!("ui-profile-error-lookup-not-saved"),
         DraftError::RdGatewayInvalid => fl!("ui-profile-error-rd-gateway"),
         DraftError::NameMissing => fl!("ui-profile-error-name-missing"),
         DraftError::HostMissing => fl!("ui-profile-error-host-missing"),

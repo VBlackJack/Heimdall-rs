@@ -89,6 +89,7 @@ impl App {
         let attempt = AttemptId::fresh();
         let cancel = CancellationToken::new();
         let request = self.ftp_request(&profile, (None, None), cancel.clone());
+        self.hold_lookup(&TabProfile::Ftp(profile.clone()));
         let mut tab = Tab::new(
             self.terminal_config(),
             tab_id,
