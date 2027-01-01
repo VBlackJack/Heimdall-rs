@@ -262,6 +262,7 @@ mod tests {
 
     /// The script over tools of its own: `/home/u`, `/tmp`, `/etc` and `/shared`, the
     /// last with a default access list, each file with one thing its name says.
+    #[cfg(unix)]
     #[test]
     fn a_new_file_of_the_folder_is_not_counted_as_a_loss() {
         use std::io::Write as _;
