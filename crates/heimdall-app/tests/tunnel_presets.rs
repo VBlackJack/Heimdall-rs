@@ -365,3 +365,48 @@ fn an_import_bringing_only_a_tool_entry_keeps_the_folder_colours_and_defaults() 
         "a default never names a gateway that did not come"
     );
 }
+
+#[test]
+fn a_tool_entry_brings_the_settings_of_its_own_folders_only() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = app(dir.path());
+    let server = r#"{"id":"w","displayName":"Web","remoteServer":"web.lab","group":"Other","connectionType":"SSH"}"#;
+    let tool =
+        r#"{"id":"t","displayName":"Ping web","group":"Lab/Tools","connectionType":"TOOL:PING"}"#;
+    let import = |app: &mut App, color: &str, entries: &str| {
+        let settings = format!(
+            r##"{{"groupDefaults":{{"Lab":{{"color":"{color}","sshKeyPath":"lab.key"}},
+                "Lab/Tools":{{"color":"{color}"}},"Other":{{"color":"{color}","sshKeyPath":"other.key"}}}}}}"##
+        );
+        app.update(Message::Sessions(SessionsMessage::FileRead(Ok(
+            ImportFile {
+                name: "export.json".to_owned(),
+                text: format!(r#"{{"schemaVersion":1,"servers":[{entries}]}}"#),
+                settings: Some(settings),
+                rename: "{name} (Imported {n})".to_owned(),
+            },
+        ))));
+        app.update(Message::ProfileImport(ProfileImportMessage::ChooseAll(
+            true,
+        )));
+        app.update(Message::ProfileImport(ProfileImportMessage::ConflictAll(
+            Conflict::Skip,
+        )));
+        app.update(Message::ConfirmDialog);
+        app.update(Message::DismissDialog);
+    };
+    let read = || ProfileStore::open(dir.path().join("profiles.toml")).expect("store");
+    import(&mut app, "#EF4444", server);
+    let saved = read().folder_color("Other");
+    // The session is there already: only the tool entry comes.
+    import(&mut app, "#3B82F6", &format!("{server},{tool}"));
+    let store = read();
+    assert_eq!(store.tool_profiles().len(), 1);
+    assert!(store.folder_color("Lab").is_some());
+    assert!(store.folder_color("Lab/Tools").is_some());
+    assert_eq!(store.folder_color("Other"), saved);
+    // The tool entry is there now: nothing of the file's folders comes again.
+    let lab = store.folder_color("Lab");
+    import(&mut app, "#22C55E", &format!("{server},{tool}"));
+    assert_eq!(read().folder_color("Lab"), lab);
+}
