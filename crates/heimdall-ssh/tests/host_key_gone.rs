@@ -31,7 +31,7 @@ async fn refused(server: &TestServer, recorded: &str) -> ConnectError {
     let dir = tempfile::tempdir().expect("dir");
     let options = options_trusting(dir.path(), server.port, recorded);
     let prompter = Arc::new(ScriptedPrompter::passwords(&[PASSWORD]));
-    tokio::time::timeout(
+    let connected = tokio::time::timeout(
         STEP_TIMEOUT,
         connect(
             &profile(server.port, None),
@@ -41,9 +41,11 @@ async fn refused(server: &TestServer, recorded: &str) -> ConnectError {
         ),
     )
     .await
-    .expect("in time")
-    .err()
-    .expect("refused")
+    .expect("in time");
+    let Err(error) = connected else {
+        panic!("expected a refusal");
+    };
+    error
 }
 
 #[tokio::test]
