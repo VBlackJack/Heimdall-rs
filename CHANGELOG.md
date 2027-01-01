@@ -11,6 +11,8 @@ meant for users is published separately.
 
 ## [Unreleased]
 
+## [2027.010101] - 2027-01-01
+
 ### Changed
 
 - A tunnel refused by the SSH cryptographic policy is not retried, and the message names the

@@ -172,6 +172,12 @@ leaves them as they were in the C#: check them before you connect.
 
 - **Revoking a key on many servers at once** (the bulk revocation of the C#): not taken over, by decision. Keys are removed one server at a time; "Replace a key on this server" adds the new key, proves that it signs in, then removes the old one.
 - **SSH crypto policy, what is not carried over**: Heimdall-rs has the three levels, but the import keeps the strict one only, of sessions and of this computer's gateways. Legacy levels and the strict level of a gateway from a picked file are listed as left out. The global level of the settings is not imported: the session import and the migration of this computer's store leave it out without a line, and the review of a C# **Export settings** file names it among the settings it does not import. An export does not write the levels. See [SSH cryptographic policy](ssh-crypto-policy.md). No issue yet.
+- **Notes tool**: notes can be created, edited, searched, deleted and copied. Renaming, duplicating, folders, sorting, templates, links between notes and export to a file are not ported. No issue yet.
+- **Shared sources in the tree**: each source is a flat list of its sessions. Its folders are not shown, and neither the tree search nor Quick Connect finds its sessions. No issue yet.
+- **Command Library**: examples and documentation links are not shown, and there is no sync at start. No issue yet.
+- **Cut, then Paste on another server**: only Copy goes from one server to another; a cut stays on its own server. No issue yet.
+- **Tab strip**: a dragged tab does not move to the end when it is let go on the empty part, and the strip does not scroll while you drag. No issue yet.
+- **SecNumCloud audit**: SMB signing, SNMP communities, SPF/DKIM/DMARC and CAA are not checked. No issue yet.
 - **SetEnv variables** of a session: the import says which sessions had them, without keeping their text. No issue yet.
 - **SSH startup command** as a setting of its own: the import makes it the first post-connect step of the session, typed once you approve it. It is left out, and said, for a session opened in PuTTY and for a command that is not one line of at most 1024 characters without a tab. An SFTP session has no startup command.
 - **Privilege Launcher** (`PRIVLAUNCH`): the C# has 59 tools, this build has the other 58. With the `authorized_keys` manager, a menu entry in the C# and a tool here, this build has 59 as well. A C# tool entry for it is imported and kept, and opening it says the tool is not in this build. No issue yet.
