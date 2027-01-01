@@ -91,6 +91,8 @@ meant for users is published separately.
   tools stays in memory, hidden, while locked. A typed HMAC key, parameter values and a run's
   values are still wiped. Quitting while locked asks first.
 - A save window left open behind a lock no longer writes its file; it is said after the unlock.
+- Linux: zbus updated to 5.19.3, which fixes the deadlock of RUSTSEC-2026-0752. It concerns programs
+  that offer D-Bus services; Heimdall-rs only calls them.
 
 ## [2026.123101] - 2026-12-31
 
