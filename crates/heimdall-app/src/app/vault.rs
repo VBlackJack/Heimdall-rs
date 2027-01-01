@@ -1147,6 +1147,23 @@ impl App {
         self.vault.read(&password_entry(profile)).is_some()
     }
 
+    /// Whether `profile` is known to have no saved password: a locked vault, or a store
+    /// that cannot be read, does not say so.
+    pub(super) fn no_password_saved(&self, profile: &ProfileId) -> bool {
+        self.vault.keeps_nothing()
+            || matches!(self.vault.read_checked(&password_entry(profile)), Ok(None))
+    }
+
+    /// Whether a gateway on the way of `tab` has the host and port of `endpoint`: a
+    /// question of that gateway could not be told from the server's.
+    pub(super) fn hop_shares_address(&self, tab: &Tab, endpoint: &Endpoint) -> bool {
+        route_gateway(&tab.profile)
+            .and_then(|id| self.gateway_chain(id))
+            .into_iter()
+            .flatten()
+            .any(|hop| hop.host.eq_ignore_ascii_case(&endpoint.host) && hop.port == endpoint.port)
+    }
+
     /// Whether a key passphrase is saved for `profile`, as far as can be read now.
     #[must_use]
     pub(super) fn passphrase_saved(&self, profile: &ProfileId) -> bool {

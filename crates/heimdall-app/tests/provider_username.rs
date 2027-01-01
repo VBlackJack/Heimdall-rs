@@ -24,8 +24,9 @@ use heimdall_app::profile_draft::ProfileField;
 use heimdall_app::{
     Answer, App, AppConfig, AttemptId, ConnectionEvent, Effect, Message, ProviderAnswer,
     ProviderMessage, ProviderRequest, QuestionId, QuestionKind, SystemCredentials, TabId, UiError,
+    open_vault,
 };
-use heimdall_core::profile::{ProfileId, RdpProfile, SshProfile};
+use heimdall_core::profile::{ProfileId, RdpProfile, SshGateway, SshProfile};
 use heimdall_core::store::ProfileStore;
 use heimdall_ssh::{AgentSource, PasswordQuestion, Secret, UsernameQuestion};
 use heimdall_term::GridSize;
@@ -71,7 +72,23 @@ fn app(dir: &Path) -> App {
         remote_os: heimdall_core::profile::RemoteOs::Auto,
         proxy: heimdall_core::proxy::ProxySettings::default(),
     }]);
-    store.merge_rdp([RdpProfile {
+    store.merge_gateways([SshGateway {
+        certificate_path: None,
+        id: ProfileId::new("gw"),
+        name: "Same address".to_owned(),
+        host: "inner.lab".to_owned(),
+        port: 22,
+        username: Some("jump".to_owned()),
+        key_path: None,
+        parent: None,
+        proxy: heimdall_core::proxy::ProxySettings::default(),
+    }]);
+    let mut behind = store.ssh_profiles()[0].clone();
+    behind.id = ProfileId::new("hop");
+    behind.host = "inner.lab".to_owned();
+    behind.gateway = Some(ProfileId::new("gw"));
+    store.merge([behind]);
+    let tls_only = RdpProfile {
         remote_os: heimdall_core::profile::RemoteOs::default(),
         extras: heimdall_core::profile::RdpExtras::default(),
         id: ProfileId::new("tls"),
@@ -93,7 +110,13 @@ fn app(dir: &Path) -> App {
         several_servers: false,
         anti_idle: false,
         auto_reconnect: false,
-    }]);
+    };
+    let mut desk = tls_only.clone();
+    desk.id = ProfileId::new("desk");
+    desk.host = "desk.lab".to_owned();
+    desk.domain = Some("CORP".to_owned());
+    desk.allow_tls_only = false;
+    store.merge_rdp([tls_only, desk]);
     store.save().expect("save");
     App::new(AppConfig {
         profiles_file,
@@ -408,7 +431,112 @@ fn a_name_that_signed_in_is_asked_of_the_provider_again_after_a_loss() {
             input: Arc::new(NullSink),
         },
     );
+    let tab = named(&mut app);
+    let (_, effects) = ask(&mut app, tab, password("a.lab", "deploy"));
+    assert!(gave_the_password(&effects), "{effects:?}");
+    event(
+        &mut app,
+        tab,
+        ConnectionEvent::Connected {
+            input: Arc::new(NullSink),
+        },
+    );
     event(&mut app, tab, ConnectionEvent::Failed(UiError::Timeout));
     let again = open(&mut app);
     provider(ask(&mut app, again, username("a.lab")).1);
+}
+
+#[test]
+fn a_name_given_to_a_tab_closed_before_signing_in_is_not_sent_again() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = ready(dir.path());
+    let tab = named(&mut app);
+    ask(&mut app, tab, password("a.lab", "someone"));
+    app.update(Message::RequestCloseTab(tab.0));
+    app.update(Message::ConfirmDialog);
+    assert!(app.tab(tab.0).is_none());
+    let again = open(&mut app);
+    assert_user_asked(&mut app, again, username("a.lab"));
+}
+
+#[test]
+fn a_cancelled_prompt_after_a_given_name_asks_the_user_next() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = ready(dir.path());
+    let tab = named(&mut app);
+    // What the connection reports when a prompt is cancelled.
+    event(&mut app, tab, ConnectionEvent::Failed(UiError::Cancelled));
+    let again = open(&mut app);
+    assert_user_asked(&mut app, again, username("a.lab"));
+}
+
+#[test]
+fn no_name_is_looked_up_when_a_gateway_has_the_servers_address() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = ready(dir.path());
+    let effects = app.update(Message::OpenProfile(ProfileId::new("hop")));
+    let [Effect::Connect { tab, attempt, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let tab = (*tab, *attempt);
+    assert_user_asked(&mut app, tab, username("inner.lab"));
+}
+
+#[test]
+fn a_name_holding_its_own_domain_is_left_to_the_user() {
+    let asked = || {
+        QuestionKind::Username(UsernameQuestion {
+            host: "desk.lab".to_owned(),
+            port: 3389,
+        })
+    };
+    for name in ["OTHER\\deploy", "deploy@other.lab"] {
+        let dir = tempfile::tempdir().expect("dir");
+        let mut app = ready(dir.path());
+        let effects = app.update(Message::OpenRdp(ProfileId::new("desk")));
+        let [Effect::ConnectRdp { tab, attempt, .. }] = effects.as_slice() else {
+            panic!("{effects:?}");
+        };
+        let tab = (*tab, *attempt);
+        let (question, effects) = ask(&mut app, tab, asked());
+        let request = provider(effects);
+        let effects = give(&mut app, &request, Ok(given(Some(name))));
+        assert!(effects.is_empty(), "{name}: {effects:?}");
+        assert!(shown(&app, tab, question), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_locked_vault_is_not_taken_for_no_saved_password() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = ready(dir.path());
+    unlock(&mut app, "a master password for tests").await;
+    app.update(Message::LockVault);
+    let tab = open(&mut app);
+    assert_user_asked(&mut app, tab, username("a.lab"));
+}
+
+/// Creates the vault through its dialog, as the UI would.
+async fn unlock(app: &mut App, master: &str) {
+    app.update(Message::ShowVault);
+    let effects = app.update(Message::SubmitVault {
+        password: Secret::new(master.to_owned()),
+        new: None,
+        confirm: Some(Secret::new(master.to_owned())),
+    });
+    let Ok(
+        [
+            Effect::OpenVault {
+                path,
+                password,
+                job,
+                ticket,
+            },
+        ],
+    ) = <[Effect; 1]>::try_from(effects)
+    else {
+        panic!("expected OpenVault");
+    };
+    let result = open_vault(path, password, job).await;
+    app.update(Message::VaultOpened(ticket, result));
 }

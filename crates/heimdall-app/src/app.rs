@@ -5429,9 +5429,11 @@ impl App {
             && let Some(tab) = self.tab_mut(tab_id)
         {
             tab.vault_kept = None;
-            // The name signed in: a later loss says nothing against it.
-            if signed_in {
-                tab.name_given = None;
+            // The name signed in: a later loss says nothing against it, nor against the
+            // password given with it.
+            if signed_in && tab.name_given.take() == Some(tab.attempt) {
+                let attempt = tab.attempt;
+                tab.auto_answered.retain(|(earlier, _)| *earlier != attempt);
             }
         }
         let effects = self.apply_session_event(tab_id, event);

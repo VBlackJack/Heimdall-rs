@@ -376,7 +376,18 @@ impl App {
             return None;
         }
         let (profile, endpoint) = usable_endpoint(tab, &password_question(asked, String::new()))?;
-        (!self.password_saved(&profile)).then_some((profile, endpoint))
+        (self.no_password_saved(&profile) && !self.hop_shares_address(tab, &endpoint))
+            .then_some((profile, endpoint))
+    }
+
+    /// Whether `name` names a domain of its own while the session of `tab_id` has one:
+    /// which account would sign in is then not what either says.
+    fn domain_twice(&self, tab_id: TabId, name: &str) -> bool {
+        name.contains(['\\', '@'])
+            && self.tab(tab_id).is_some_and(|tab| {
+                matches!(&tab.profile, TabProfile::Rdp(profile)
+                    if profile.domain.as_deref().is_some_and(|domain| !domain.trim().is_empty()))
+            })
     }
 
     /// The provider's request for `question` in `tab_id`, when the provider is to be asked:
@@ -486,7 +497,7 @@ impl App {
             Ok(Provided {
                 password,
                 username: Some(name),
-            }) if usable_name(&name) => Some((name, password)),
+            }) if usable_name(&name) && !self.domain_twice(tab_id, &name) => Some((name, password)),
             Ok(_) => None,
             Err(failure) => {
                 log::warn!("the credential provider gave no user name: {failure:?}");
