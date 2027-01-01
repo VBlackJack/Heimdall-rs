@@ -13932,7 +13932,17 @@ fn lookup_values(target: &LookupTarget, gateway: Option<&str>) -> String {
         port = port,
         user = user,
         gateway = gateway
-    )
+    ) + &no_user_note(target).map_or_else(String::new, |note| format!("\n{note}"))
+}
+
+/// What a lookup says more of a session with no user name: the one the password manager
+/// gives may go to the host too. A blank name is none, as the RDP connection takes it.
+fn no_user_note(target: &LookupTarget) -> Option<String> {
+    let named = target
+        .user
+        .as_deref()
+        .is_some_and(|user| !user.trim().is_empty());
+    (!named).then(|| fl!("ui-lookup-confirm-body-user"))
 }
 
 /// Under the editor's title, for a saved profile the password manager waits to be allowed
@@ -17946,5 +17956,23 @@ mod tests {
         assert!(gateway_body_height(900.0) > gateway_body_height(500.0));
         assert!(gateway_body_height(500.0) < 500.0);
         assert!((gateway_body_height(0.0) - GATEWAY_BODY_MIN_HEIGHT).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_lookup_with_no_user_name_says_one_may_be_sent() {
+        let mut target = LookupTarget {
+            title: "Web".to_owned(),
+            host: "a.lab".to_owned(),
+            port: 22,
+            user: None,
+            gateway: None,
+        };
+        let said = "if the password manager gives one, it may be sent to this host too";
+        for user in [None, Some(" ")] {
+            target.user = user.map(str::to_owned);
+            assert!(lookup_values(&target, None).contains(said), "{user:?}");
+        }
+        target.user = Some("admin".to_owned());
+        assert!(!lookup_values(&target, None).contains(said));
     }
 }
