@@ -33,10 +33,17 @@ use heimdall_core::ssh_policy::{
 use heimdall_core::store::{GatewayRemoval, MergeReport, ProfileStore, StoreError};
 use heimdall_ssh::ConnectOptions;
 
-use super::{App, Notice};
+use super::{App, Dialog, Notice};
 use crate::crypto_draft::{CryptoDraft, CryptoWrite};
 use crate::error::UiError;
 use crate::putty::PuttyRefusal;
+
+/// The report made once a run of a policy file that cannot be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Report {
+    Pending,
+    Done,
+}
 
 /// What a saved form chose for its own level; `None` inside to follow the global one.
 pub(super) struct Chosen(pub(super) Option<PolicyChoice>);
@@ -281,6 +288,56 @@ impl App {
         self.held_policies.borrow_mut().clear();
         self.give_up_waiting_launches();
         Ok(())
+    }
+
+    /// Says, once in a run and only when nothing else is asked, that the policy file cannot
+    /// be used.
+    pub fn offer_ssh_policy_report(&mut self) {
+        if self.dialog.is_some() || self.ssh_policy_report == Report::Done {
+            return;
+        }
+        self.ssh_policy_report = Report::Done;
+        if let Some(reason) = self.ssh_policy_unusable() {
+            self.dialog = Some(Dialog::SshPolicyUnusable(reason));
+        }
+    }
+
+    /// Reads the policy file again, for a screen that shows what it holds.
+    pub fn refresh_ssh_policy(&mut self) {
+        self.current_ssh_policy();
+        self.ssh_policy.refresh(&mut self.store);
+    }
+
+    /// The global level chosen in the settings.
+    pub(super) fn choose_global_crypto_policy(&mut self, level: CryptoPolicy) {
+        let choice = Some(PolicyChoice::Known(level));
+        if let Err(error) = self.change_ssh_policy(|policy| policy.set_global(choice)) {
+            let error = self.as_store_error(*error);
+            self.dialog = Some(Dialog::save_failed(&error));
+        }
+    }
+
+    /// Asks before the reset of a policy file that cannot be used.
+    pub(super) fn ask_ssh_policy_reset(&mut self) {
+        self.refresh_ssh_policy();
+        if let Some(reason) = self.ssh_policy_unusable() {
+            self.dialog = Some(Dialog::ConfirmSshPolicyReset(reason));
+        }
+    }
+
+    /// The reset agreed to. A file changed since the question is asked about again only while
+    /// it still cannot be used: a second yes must not erase a repaired one.
+    pub(super) fn confirm_ssh_policy_reset(&mut self) {
+        match self.reset_ssh_policy() {
+            Ok(()) => {}
+            Err(error) if matches!(*error, SshPolicyError::ChangedOutside) => {
+                self.ask_ssh_policy_reset();
+            }
+            Err(error) => {
+                let error = self.as_store_error(*error);
+                self.dialog = Some(Dialog::save_failed(&error));
+            }
+        }
     }
 
     /// The policy file as it is now, read again for each connection, its strict choices

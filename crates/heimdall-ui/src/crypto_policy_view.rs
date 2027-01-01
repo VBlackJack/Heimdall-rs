@@ -21,13 +21,13 @@ use std::fmt;
 
 use heimdall_app::crypto_draft::{CryptoChoice, CryptoDraft, GlobalLevel};
 use heimdall_app::profile_draft::{ProfileDraft, ProfileToggle};
-use heimdall_app::{Message as AppMessage, server_text};
+use heimdall_app::{Message as AppMessage, SettingsMessage, server_text};
 use heimdall_core::profile::SshMode;
-use heimdall_core::ssh_policy::{CryptoPolicy, Refusal};
-use iced::widget::{column, pick_list, text};
+use heimdall_core::ssh_policy::{CryptoPolicy, PolicyChoice, Refusal, SshPolicy, Unusable};
+use iced::widget::{button, column, pick_list, text};
 use iced::{Element, Length};
 
-use crate::dialog_parts;
+use crate::dialog_parts::{self, Severity};
 use crate::i18n::fl;
 use crate::shell::Message;
 use crate::styles;
@@ -117,6 +117,113 @@ fn list<'a>(
         field = field.push(warning(fl!("ui-ssh-policy-box-ignored")));
     }
     field
+}
+
+/// The levels the global policy offers.
+const GLOBAL: [Choice; 3] = [
+    Choice(CryptoChoice::Standard),
+    Choice(CryptoChoice::Strict),
+    Choice(CryptoChoice::Legacy),
+];
+
+fn choice_of(level: CryptoPolicy) -> Choice {
+    Choice(match level {
+        CryptoPolicy::Standard => CryptoChoice::Standard,
+        CryptoPolicy::StrictModern => CryptoChoice::Strict,
+        CryptoPolicy::Legacy => CryptoChoice::Legacy,
+    })
+}
+
+/// The settings row's entries, as it names them.
+pub(crate) fn global_choices() -> Vec<String> {
+    GLOBAL.iter().map(ToString::to_string).collect()
+}
+
+/// `level` as the lists name it.
+pub(crate) fn global_label(level: CryptoPolicy) -> String {
+    choice_of(level).to_string()
+}
+
+/// The settings row of the global policy: its list, or why the policy file cannot be used
+/// and the way back to the default.
+pub(crate) fn settings<'a>(
+    label: String,
+    policy: Result<&SshPolicy, Unusable>,
+) -> iced::widget::Column<'a, Message> {
+    let field =
+        column![text(label).size(font_size::CAPTION).style(text::secondary)].spacing(spacing::XS);
+    let policy = match policy {
+        Ok(policy) => policy,
+        Err(reason) => {
+            return field
+                .push(warning(texts::policy_refusal(Refusal::File(reason))))
+                .push(
+                    button(text(fl!("ui-ssh-policy-reset-button")))
+                        .style(styles::secondary)
+                        .on_press(Message::App(AppMessage::Settings(
+                            SettingsMessage::ResetSshPolicy,
+                        ))),
+                );
+        }
+    };
+    let (selected, unreadable) = match policy.global() {
+        None => (Some(choice_of(CryptoPolicy::Standard)), None),
+        Some(PolicyChoice::Known(level)) => (Some(choice_of(*level)), None),
+        Some(PolicyChoice::Unreadable(value)) => (None, Some(value.to_string())),
+    };
+    let mut field = field.push(
+        pick_list(GLOBAL.to_vec(), selected, |Choice(choice)| {
+            let level = match choice {
+                CryptoChoice::Strict => CryptoPolicy::StrictModern,
+                CryptoChoice::Legacy => CryptoPolicy::Legacy,
+                CryptoChoice::Inherit | CryptoChoice::Standard | CryptoChoice::Unreadable => {
+                    CryptoPolicy::Standard
+                }
+            };
+            Message::App(AppMessage::Settings(SettingsMessage::SshCryptoPolicy(
+                level,
+            )))
+        })
+        .style(styles::pick_list)
+        .menu_style(styles::menu),
+    );
+    if let Some(value) = unreadable {
+        field = field.push(warning(unknown(&value)));
+    }
+    field
+}
+
+/// What is lost and kept by a reset, then whether a copy of the file is kept.
+fn reset_body(reason: Unusable) -> String {
+    let copy = if reason == Unusable::Missing {
+        fl!("ui-ssh-policy-reset-no-copy")
+    } else {
+        fl!("ui-ssh-policy-reset-copy")
+    };
+    format!("{}\n\n{copy}", fl!("ui-ssh-policy-reset-body"))
+}
+
+/// Said at start, with the way to the reset.
+pub(crate) fn blocked<'a>(reason: Unusable) -> Element<'a, Message> {
+    dialog_parts::choice_defaulting(
+        Severity::Warning,
+        fl!("ui-ssh-policy-blocked-title"),
+        dialog_parts::body(texts::policy_refusal(Refusal::File(reason))),
+        fl!("ui-ssh-policy-close"),
+        fl!("ui-ssh-policy-reset-button"),
+        false,
+    )
+}
+
+/// The question before the reset.
+pub(crate) fn reset_question<'a>(reason: Unusable, declines: bool) -> Element<'a, Message> {
+    dialog_parts::question_defaulting(
+        Severity::Danger,
+        fl!("ui-ssh-policy-reset-question"),
+        reset_body(reason),
+        fl!("ui-ssh-policy-reset-button"),
+        declines,
+    )
 }
 
 /// The list of an SSH or SFTP profile's form.

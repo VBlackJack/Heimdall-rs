@@ -3753,6 +3753,8 @@ impl Shell {
         // The previous run's sessions, offered once nothing else is asked and the window is
         // open to the user.
         if !self.gated() {
+            // SSH blocked by its policy file, said before anything else is offered.
+            self.app.offer_ssh_policy_report();
             // The legacy migration found at start, before the sessions to restore: the PIN
             // and the master password already given.
             self.app.offer_legacy_migration();
@@ -3935,6 +3937,8 @@ impl Shell {
         self.page = Page::Settings {
             over: self.shown_tab_id(),
         };
+        // The policy file as it is now: its row shows what connections read.
+        self.app.refresh_ssh_policy();
         // The trusted keys as they are now: another program may have changed them.
         let _ = self
             .app
@@ -4225,6 +4229,7 @@ impl Shell {
             },
             tunnel_problem: self.app.tunnel_problem(),
             tunnel_attempts: self.app.settings().tunnel_reconnect_attempts,
+            keeps_ssh_policy: settings_page::global_policy_differs(&self.app),
             share: self.app.share_info(),
             agent_chip: self.app.agent_chip(),
             agent_keys: self.app.agent_keys(),
@@ -12198,6 +12203,8 @@ struct Forms<'a> {
     tunnel_problem: Option<heimdall_app::tunnel::TunnelProblem>,
     /// Attempts the "New tunnel" dialog says a dropped tunnel is given.
     tunnel_attempts: u32,
+    /// Whether "Reset defaults" is to say that the SSH policy stays.
+    keeps_ssh_policy: bool,
     /// The share running, for the dialog shown once it started.
     share: Option<&'a heimdall_app::share::ShareInfo>,
     /// What the SSH agent chip knows.
@@ -16593,6 +16600,20 @@ fn delete_gateway_view<'a>(dialog: &Dialog, presets: usize) -> Element<'a, Messa
     )
 }
 
+/// The "Reset defaults" question where the SSH policy is not the default one: it is kept.
+fn reset_all_view<'a>(dialog: &Dialog) -> Element<'a, Message> {
+    let (title, mut body, action) = plain_question(dialog);
+    body.push_str("\n\n");
+    body.push_str(&fl!("ui-ssh-policy-kept"));
+    dialog_parts::question_defaulting(
+        plain_severity(dialog),
+        title,
+        body,
+        action,
+        dialog.declines_on_enter(),
+    )
+}
+
 /// The question allowing the password manager, with what it sends and the gateway on the
 /// way, one of `gateways`.
 fn lookup_question_view<'a>(dialog: &Dialog, gateways: &[SshGateway]) -> Element<'a, Message> {
@@ -16633,6 +16654,12 @@ fn ok_button<'a>() -> iced::widget::Button<'a, Message> {
 fn dialog_view<'a>(dialog: &'a Dialog, forms: &Forms<'a>, room: f32) -> Element<'a, Message> {
     match dialog {
         Dialog::AddTool(form) => crate::tool_picker::dialog(form),
+        Dialog::SshPolicyUnusable(reason) => crate::crypto_policy_view::blocked(*reason),
+        Dialog::ConfirmSshPolicyReset(reason) => {
+            crate::crypto_policy_view::reset_question(*reason, dialog.declines_on_enter())
+        }
+        // The policy file is no setting: said when it holds something else than the default.
+        Dialog::ConfirmResetAllSettings if forms.keeps_ssh_policy => reset_all_view(dialog),
         Dialog::ConfirmSavePropertiesEdit { name, .. } => properties_unsaved_dialog(name),
         Dialog::SudoPassword { name, .. } => sudo_password_dialog(name, forms.sudo_password),
         Dialog::ConfirmSudoDelete { names, more, .. } => {

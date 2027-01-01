@@ -3406,6 +3406,10 @@ pub enum Dialog {
     ConfirmResetRdpDefaults,
     /// Every setting back to its default, as the C# "Reset defaults" asks.
     ConfirmResetAllSettings,
+    /// Said at start: the SSH policy file cannot be used, so no SSH connection is made.
+    SshPolicyUnusable(heimdall_core::ssh_policy::Unusable),
+    /// The SSH policy back to its default, what it held lost.
+    ConfirmSshPolicyReset(heimdall_core::ssh_policy::Unusable),
     /// The password command the user wrote replaced by the preset at this index.
     ConfirmProviderPreset(usize),
     /// Enrol Windows Hello again once the master password opened the vault, its credential
@@ -3957,6 +3961,8 @@ impl Dialog {
                 | Self::ForgetTrustedServer { .. }
                 | Self::RemoveTrustRule { .. }
                 | Self::ConfirmResetAllSettings
+                // What the policy held is lost with it.
+                | Self::ConfirmSshPolicyReset(_)
                 | Self::ConfirmProviderPreset(_)
                 | Self::ConfirmResetRdpDefaults
                 | Self::ConfirmSendCommand(_)
@@ -4032,6 +4038,8 @@ pub struct App {
     kept_agent_keys: std::collections::HashMap<ProfileId, String>,
     /// The SSH policy file beside the profiles.
     ssh_policy: heimdall_core::ssh_policy::SshPolicyStore,
+    /// Whether a policy file that cannot be used is still to be said at this start.
+    ssh_policy_report: ssh_policy::Report,
     /// The own crypto choice of each session opened this run, kept as its agent key is.
     kept_policies: std::collections::HashMap<ProfileId, heimdall_core::ssh_policy::PolicyChoice>,
     /// The strict choices last seen for each saved session, kept when another running copy
@@ -4339,6 +4347,7 @@ impl App {
             agent_keys: Vec::new(),
             kept_agent_keys: std::collections::HashMap::new(),
             ssh_policy,
+            ssh_policy_report: ssh_policy::Report::Pending,
             kept_policies: std::collections::HashMap::new(),
             held_policies: std::cell::RefCell::default(),
             held_lookups: Vec::new(),
@@ -6316,6 +6325,14 @@ impl App {
             Some(Dialog::ConfirmSessionLogging) => self.confirm_session_logging(),
             Some(Dialog::ConfirmResetRdpDefaults) => self.confirm_reset_rdp_defaults(),
             Some(Dialog::ConfirmResetAllSettings) => self.confirm_reset_all_settings(),
+            Some(Dialog::SshPolicyUnusable(reason)) => {
+                self.dialog = Some(Dialog::ConfirmSshPolicyReset(reason));
+                Vec::new()
+            }
+            Some(Dialog::ConfirmSshPolicyReset(_)) => {
+                self.confirm_ssh_policy_reset();
+                Vec::new()
+            }
             Some(Dialog::ConfirmProviderPreset(index)) => self.apply_preset(index),
             Some(Dialog::ConfirmVaultHelloEnrolAgain) => self.enrol_vault_hello_again(),
             Some(Dialog::LegacyMigrationOffer(offer)) => {

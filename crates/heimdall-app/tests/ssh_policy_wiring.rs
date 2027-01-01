@@ -31,8 +31,8 @@ use heimdall_app::putty_driver::{PuttyRouteEvent, putty_route_events};
 use heimdall_app::tunnel::TunnelField;
 use heimdall_app::{
     App, AppConfig, ConnectAs, ConnectionEvent, Dialog, Effect, GatewaysMessage, ImportFile,
-    Message, Notice, ProfileImportMessage, QuickResult, SessionsMessage, SystemCredentials,
-    TabMenuMessage, TunnelMessage, UiError,
+    Message, Notice, ProfileImportMessage, QuickResult, SessionsMessage, SettingsMessage,
+    SystemCredentials, TabMenuMessage, TunnelMessage, UiError,
 };
 use heimdall_core::import::rdp_file::Conflict;
 use heimdall_core::profile::{
@@ -1011,4 +1011,75 @@ fn the_fleet_scan_reports_old_algorithms_where_they_are_offered() {
         .filter(|target| target.legacy_algorithms)
         .count();
     assert_eq!(offered, 1);
+}
+
+/// An application whose policy file is damaged from the start.
+fn damaged(dir: &Path) -> App {
+    save_sessions(dir);
+    std::fs::write(dir.join(POLICY_FILE), "version = 9\n").expect("policy");
+    start(dir)
+}
+
+#[test]
+fn a_file_that_cannot_be_used_is_said_once_and_reset_only_on_a_second_yes() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = damaged(dir.path());
+    app.offer_ssh_policy_report();
+    assert!(
+        matches!(app.dialog, Some(Dialog::SshPolicyUnusable(_))),
+        "{:?}",
+        app.dialog
+    );
+    app.update(Message::DismissDialog);
+    app.offer_ssh_policy_report();
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    app.update(Message::Settings(SettingsMessage::ResetSshPolicy));
+    let question = app.dialog.as_ref().expect("asked");
+    assert!(question.declines_on_enter(), "{question:?}");
+    app.update(Message::ConfirmDialog);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert!(!dir.path().join(POLICY_FILE).exists());
+    assert!(dir.path().join("ssh-policy.unreadable.toml").exists());
+}
+
+#[test]
+fn a_file_repaired_while_the_reset_is_asked_is_left_as_it_is() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = damaged(dir.path());
+    app.update(Message::Settings(SettingsMessage::ResetSshPolicy));
+    let repaired = "version = 1\nglobal = \"strict-modern\"\n";
+    std::fs::write(dir.path().join(POLICY_FILE), repaired).expect("policy");
+    app.update(Message::ConfirmDialog);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(POLICY_FILE)).expect("kept"),
+        repaired
+    );
+}
+
+#[test]
+fn a_file_changed_and_still_unusable_is_asked_about_again() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = damaged(dir.path());
+    app.update(Message::Settings(SettingsMessage::ResetSshPolicy));
+    std::fs::write(dir.path().join(POLICY_FILE), "version = 8\n").expect("policy");
+    app.update(Message::ConfirmDialog);
+    assert!(
+        matches!(app.dialog, Some(Dialog::ConfirmSshPolicyReset(_))),
+        "{:?}",
+        app.dialog
+    );
+    assert!(dir.path().join(POLICY_FILE).exists());
+}
+
+#[test]
+fn the_global_level_is_chosen_in_the_settings_and_kept_by_reset_defaults() {
+    let dir = tempfile::tempdir().expect("dir");
+    save_sessions(dir.path());
+    let mut app = start(dir.path());
+    app.update(Message::Settings(SettingsMessage::SshCryptoPolicy(STRICT)));
+    app.update(Message::Settings(SettingsMessage::ResetAllSettings));
+    app.update(Message::ConfirmDialog);
+    assert!(app.dialog.is_none(), "{:?}", app.dialog);
+    assert_eq!(given(&open(&mut app, "direct")), map(&[("direct", STRICT)]));
 }
