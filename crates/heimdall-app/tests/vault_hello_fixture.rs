@@ -31,6 +31,7 @@ use std::fs;
 use std::time::{Duration, SystemTime};
 
 use heimdall_app::vault_hello::{self, ENVELOPE_LEN, Envelope, HelloFailure, KeyCredentials};
+use sealvault::secret::SecretBytes;
 use zeroize::Zeroizing;
 
 /// The envelope as master's code wrote it.
@@ -149,8 +150,22 @@ fn the_envelope_unwraps_the_data_key_and_opens_its_vault() {
     let path = dir.path().join("fixture.svlt");
     fs::write(&path, hex(VAULT_HEX)).expect("written");
     let vault = vault_hello::unlock(&Fixed, &path, &envelope()).expect("unlocked");
-    assert_eq!(vault.get("ssh/web"), Some(&b"hunter2"[..]));
-    assert_eq!(vault.get("rdp/dc"), Some(&b"P@ss w0rd"[..]));
+    assert_eq!(
+        vault
+            .get("ssh/web")
+            .expect("read")
+            .as_ref()
+            .map(SecretBytes::as_bytes),
+        Some(&b"hunter2"[..])
+    );
+    assert_eq!(
+        vault
+            .get("rdp/dc")
+            .expect("read")
+            .as_ref()
+            .map(SecretBytes::as_bytes),
+        Some(&b"P@ss w0rd"[..])
+    );
 }
 
 #[test]

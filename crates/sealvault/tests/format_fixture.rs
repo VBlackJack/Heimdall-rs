@@ -24,6 +24,7 @@
 
 use std::fs;
 
+use sealvault::secret::SecretBytes;
 use sealvault::{DATA_KEY_LEN, Vault};
 
 const PASSWORD: &[u8] = b"fixture password";
@@ -61,8 +62,22 @@ fn hex(text: &str) -> Vec<u8> {
 
 fn check(vault: &Vault) {
     assert_eq!(vault.names().collect::<Vec<_>>(), ["rdp/dc", "ssh/web"]);
-    assert_eq!(vault.get("ssh/web"), Some(&b"hunter2"[..]));
-    assert_eq!(vault.get("rdp/dc"), Some(&b"P@ss w0rd"[..]));
+    assert_eq!(
+        vault
+            .get("ssh/web")
+            .expect("read")
+            .as_ref()
+            .map(SecretBytes::as_bytes),
+        Some(&b"hunter2"[..])
+    );
+    assert_eq!(
+        vault
+            .get("rdp/dc")
+            .expect("read")
+            .as_ref()
+            .map(SecretBytes::as_bytes),
+        Some(&b"P@ss w0rd"[..])
+    );
 }
 
 #[test]

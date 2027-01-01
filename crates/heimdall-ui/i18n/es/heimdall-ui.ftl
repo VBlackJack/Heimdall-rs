@@ -373,6 +373,7 @@ ui-vault-problem-unreadable = Contraseña maestra incorrecta o almacén dañado.
 ui-vault-problem-mismatch = Las contraseñas no coinciden.
 ui-vault-problem-no-system-store = Este sistema no tiene almacén de credenciales para recuperar las contraseñas: la contraseña maestra se mantiene.
 ui-vault-problem-exists = Ya existe un almacén.
+ui-vault-problem-secret-damaged = Ya no se puede leer en memoria un secreto guardado. Bloquee y desbloquee el almacén e inténtelo de nuevo.
 ui-vault-hello-unlock-button = Desbloquear con Windows Hello
 ui-vault-hello-unlock-busy = Esperando a Windows Hello
 ui-vault-problem-hello-locked = Windows Hello está temporalmente bloqueado. Usa tu contraseña maestra.
