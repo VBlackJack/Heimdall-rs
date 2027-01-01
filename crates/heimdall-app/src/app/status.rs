@@ -293,6 +293,8 @@ pub enum Notice {
     KeysNotSent,
     /// No image of the session shown could be copied.
     ScreenshotFailed,
+    /// A key is being removed from a server: the application exits once it ended.
+    KeyReplacementBeforeExit,
     /// Text was not put on the clipboard: another program held it.
     ClipboardBusy,
     /// A secret was not put on the clipboard: the clipboard stayed held, or the markers that

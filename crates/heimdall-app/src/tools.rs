@@ -798,27 +798,34 @@ const SHELL_PROGRAM: &str = "sh -s";
 
 impl heimdall_core::tools::authorized_keys::RemoteShell for SshShell {
     fn run<'a>(&'a self, script: &'a str) -> heimdall_core::tools::authorized_keys::RunFuture<'a> {
-        use heimdall_core::tools::authorized_keys::{RemoteOutput, RunFailure};
-        Box::pin(async move {
-            let end = self
-                .connection
-                .run_command_keeping(
-                    SHELL_PROGRAM,
-                    script.as_bytes(),
-                    SHELL_OUTPUT_KEPT,
-                    SHELL_COMMAND_TIMEOUT,
-                    tokio_util::sync::CancellationToken::new(),
-                )
-                .await
-                .map_err(|_| RunFailure)?;
-            if end.stdout.len() >= SHELL_OUTPUT_KEPT {
-                return Err(RunFailure);
-            }
-            Ok(RemoteOutput {
-                status: end.status,
-                stdout: String::from_utf8_lossy(&end.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&end.stderr).into_owned(),
-            })
-        })
+        run_on(&self.connection, script)
     }
+}
+
+/// Runs `script` on `connection`, as the `authorized_keys` tool runs its own.
+pub(crate) fn run_on<'a>(
+    connection: &'a heimdall_ssh::Connection,
+    script: &'a str,
+) -> heimdall_core::tools::authorized_keys::RunFuture<'a> {
+    use heimdall_core::tools::authorized_keys::{RemoteOutput, RunFailure};
+    Box::pin(async move {
+        let end = connection
+            .run_command_keeping(
+                SHELL_PROGRAM,
+                script.as_bytes(),
+                SHELL_OUTPUT_KEPT,
+                SHELL_COMMAND_TIMEOUT,
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .map_err(|_| RunFailure)?;
+        if end.stdout.len() >= SHELL_OUTPUT_KEPT {
+            return Err(RunFailure);
+        }
+        Ok(RemoteOutput {
+            status: end.status,
+            stdout: String::from_utf8_lossy(&end.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&end.stderr).into_owned(),
+        })
+    })
 }

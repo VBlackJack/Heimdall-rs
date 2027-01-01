@@ -2637,6 +2637,7 @@ ui-settings-ssh-agent-pageant-only = Pageant only
 ui-settings-ssh-agent-preference-hint = Controls which loaded SSH agent keys Heimdall tries first. Changes apply to the next connection.
 ui-status-screenshot-copied = Screenshot copied to clipboard
 ui-status-screenshot-failed = Failed to capture screenshot
+ui-status-key-replacement-exit = A key is being removed from a server: Heimdall will close once that has ended.
 ui-status-clipboard-busy = The clipboard is in use by another program; try again.
 ui-status-secret-copy-failed = Not copied: the clipboard could not take the secret with its protection. Nothing was put on it.
 ui-status-keys-sent = { $keys } sent to remote
@@ -6327,6 +6328,67 @@ ui-tool-authkeys-refresh = Refresh
 ui-tool-authkeys-refreshing = Working...
 ui-tool-authkeys-remove = Remove
 ui-tool-authkeys-cancel = Cancel
+ui-tool-authkeys-replace-title = Replace a key on this server
+ui-tool-authkeys-replace-old = Key to remove
+ui-tool-authkeys-replace-path = Private key file of the new key
+ui-tool-authkeys-replace-passphrase = Passphrase of that file, if it has one
+ui-tool-authkeys-replace-start = Replace
+ui-tool-authkeys-replace-browse = Browse for a key file...
+ui-tool-authkeys-replace-add-question = { $server }: the public half of the new key is added if it is not there yet, then Heimdall signs in with that key alone. Nothing is removed before you are asked again.
+ui-tool-authkeys-replace-add-confirm = Add and test
+ui-tool-authkeys-replace-preparing = { $server }: adding and testing the new key...
+ui-tool-authkeys-replace-removing = { $server }: removing the old key and testing the new one again...
+ui-tool-authkeys-replace-remove-confirm = Remove the old key
+ui-tool-authkeys-replace-old-not-accepted = The server does not accept the old key at present.
+ui-tool-authkeys-replace-close = Close
+ui-tool-authkeys-replace-old-key = Old key: { $key }
+ui-tool-authkeys-replace-files-assumed = The server's setting could not be read: the usual files are assumed.
+ui-tool-authkeys-replace-profiles = Sessions and gateways set to sign in with the old key must be changed.
+ui-tool-authkeys-replace-certificate = A certificate made for the old key is not covered.
+ui-tool-authkeys-replace-key-stays = The new key was added to the server, and it stays.
+ui-tool-authkeys-replace-other-server = This session and the new sign-in do not see the same files: another machine may have answered.
+ui-tool-authkeys-replace-not-removed = Nothing was removed. { $why }
+ui-tool-authkeys-replace-no-session = The server, account or route of this session cannot be rebuilt.
+ui-tool-authkeys-replace-no-answer = The server did not answer, or its identity is not the one trusted.
+ui-tool-authkeys-replace-key-unavailable = The new key cannot be used: check the file and its passphrase, or the agent.
+ui-tool-authkeys-replace-anyone = The server lets this account in without a key, or a random key was offered and accepted: nothing can be proven.
+ui-tool-authkeys-replace-refused = The server refused the new key.
+ui-tool-authkeys-replace-second-factor = The server asks for a second factor after the new key.
+ui-tool-authkeys-replace-files-not-read = The files the server reads for keys are not all known.
+ui-tool-authkeys-replace-new-absent = The new key is not in the files the server reads.
+ui-tool-authkeys-replace-new-options = A line of the new key has options that may limit it.
+ui-tool-authkeys-replace-old-absent = The old key is not in these files.
+ui-tool-authkeys-replace-same-key = Both are the same key.
+ui-tool-authkeys-replace-authority = A line of the old key names a certification authority.
+ui-tool-authkeys-replace-changed = A file changed since it was read.
+ui-tool-authkeys-replace-symlink = A file or a folder above it is a symbolic link.
+ui-tool-authkeys-replace-unsafe = A file cannot be safely replaced by this account.
+ui-tool-authkeys-replace-no-tool = The server has no awk or no cksum.
+ui-tool-authkeys-replace-failed = The server could not change the files.
+ui-tool-authkeys-replace-unreadable = The files could not be read.
+ui-tool-authkeys-replace-revoked = Old key revoked: the server accepted it before, and the server that answered refuses it now. The new key signs in.
+ui-tool-authkeys-replace-removed = Old key removed from these files. The new key signs in. The server may still accept the old one through system files or a key command.
+ui-tool-authkeys-replace-put-back = The new key did not sign in after the removal: the files were put back as they were.
+ui-tool-authkeys-replace-remove-question =
+    { $count ->
+        [one] { $server }: the new key signed in. Remove the old key from { $count } file, { $files }? The original is kept beside it until the new key has signed in once more. If this home folder is shared with other machines, they lose the key too.
+       *[other] { $server }: the new key signed in. Remove the old key from { $files }? The originals are kept beside them until the new key has signed in once more. If this home folder is shared with other machines, they lose the key too.
+    }
+ui-tool-authkeys-replace-originals-left =
+    { $count ->
+        [one] The new key signs in, but { $count } copy of an original could not be deleted: { $files }
+       *[other] The new key signs in, but these copies of the originals could not be deleted: { $files }
+    }
+ui-tool-authkeys-replace-not-put-back =
+    { $count ->
+        [one] The new key did not sign in after the removal and { $count } file was not put back. The original is here: { $files }
+       *[other] The new key did not sign in after the removal and the files were not put back. The originals are here: { $files }
+    }
+ui-tool-authkeys-replace-unknown =
+    { $count ->
+        [one] What the server holds now is not known. Nothing more was done. If the change was cut short, an original named here may still be the file in use: do not edit or delete it before looking. If { $count } file was changed, the original is here: { $files }
+       *[other] What the server holds now is not known. Nothing more was done. If the change was cut short, an original named here may still be the file in use: do not edit or delete it before looking. If the files were changed, the originals are here: { $files }
+    }
 ui-tool-authkeys-add = Add Key
 ui-tool-authkeys-key-label = Public key
 ui-tool-authkeys-key-placeholder = ssh-ed25519 AAAA... comment
