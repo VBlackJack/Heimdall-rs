@@ -43,7 +43,7 @@ use std::fmt;
 
 use heimdall_core::folder::{self, FolderColor};
 use heimdall_core::folder_defaults::FolderDefaults;
-use heimdall_core::import::csharp::{self, Dropped, ImportReport};
+use heimdall_core::import::csharp::{self, Dropped, DroppedSettings, ImportReport, StrictOwner};
 use heimdall_core::import::foreign::{FileWarning, Parsed};
 use heimdall_core::import::gateways;
 use heimdall_core::import::trust::{
@@ -420,6 +420,21 @@ impl App {
             .collect()
     }
 
+    /// The lines of what is left out of the sessions and then of the gateways, without the
+    /// strict policy where it was written.
+    fn still_left_out(
+        &self,
+        (sessions, strict_sessions): (Vec<DroppedSettings>, &[StrictOwner]),
+        (hops, strict_hops): (Vec<DroppedSettings>, &[StrictOwner]),
+    ) -> Vec<(String, Vec<Dropped>)> {
+        let written = |id: &ProfileId| self.written_strict(id);
+        said_unless_written(sessions, strict_sessions, written)
+            .into_iter()
+            .chain(said_unless_written(hops, strict_hops, written))
+            .map(|dropped| (server_text(&dropped.name), dropped.settings))
+            .collect()
+    }
+
     /// Merges `report` into the store, saved before it is kept, its gateways reconciled with
     /// those saved; the summary of what it did, or `None` with the store's error shown.
     pub(super) fn merge_import(&mut self, report: ImportReport) -> Option<ImportSummary> {
@@ -484,11 +499,16 @@ impl App {
         );
         let limited = self.limited_sessions();
         let brought = self.brought_ids(&report, &known);
+        let strict = strict_among(&report, &brought);
         let defaults = self.settings.rdp_defaults;
         let presets = report.tunnel_presets.len();
         // Before anything is written or removed.
         let before = await_lookups.then(|| self.store.lookups_before(session_ids(&report)));
-        let merged = self.follow(ProfileChange::Import(&brought), |store, following| {
+        let change = ProfileChange::ImportWith {
+            brought: &brought,
+            strict: &strict,
+        };
+        let merged = self.follow(change, |store, following| {
             let incoming = Incoming {
                 ssh: &mut report.profiles,
                 rdp: &mut report.rdp,
@@ -551,12 +571,10 @@ impl App {
                 ),
                 stored_credentials: None,
                 recording: Box::default(),
-                dropped: report
-                    .dropped
-                    .into_iter()
-                    .chain(report.gateway_dropped)
-                    .map(|dropped| (server_text(&dropped.name), dropped.settings))
-                    .collect(),
+                dropped: self.still_left_out(
+                    (report.dropped, &report.strict_sessions),
+                    (report.gateway_dropped, &report.strict_gateways),
+                ),
                 host_keys: None,
                 scheduled: None,
                 settings_unreadable: None,
@@ -824,6 +842,59 @@ fn nothing(report: ImportReport, warnings: Vec<FileWarning>) -> Dialog {
     }
 }
 
+/// As [`distrust`], for a copy of this user's own C# store made on another computer: its
+/// gateways keep their strict level, which only ever refuses more.
+pub(super) fn distrust_own_copy(report: &mut ImportReport) {
+    let strict_gateways = std::mem::take(&mut report.strict_gateways);
+    distrust(report);
+    report.strict_gateways = strict_gateways;
+}
+
+/// Those of `brought` that `report` puts under the strict policy.
+fn strict_among(report: &ImportReport, brought: &[ProfileId]) -> Vec<ProfileId> {
+    report
+        .strict_sessions
+        .iter()
+        .chain(&report.strict_gateways)
+        .map(|owner| owner.id.clone())
+        .filter(|id| brought.contains(id))
+        .collect()
+}
+
+/// `lines` without the strict policy of those it was written for. Lines and `owners` match
+/// by name alone, so a name loses its lines only when each of them has one written.
+fn said_unless_written(
+    mut lines: Vec<DroppedSettings>,
+    owners: &[StrictOwner],
+    written: impl Fn(&ProfileId) -> bool,
+) -> Vec<DroppedSettings> {
+    let strict = |line: &DroppedSettings| line.settings.contains(&Dropped::StrictCrypto);
+    let done: HashSet<String> = owners
+        .iter()
+        .map(|owner| &owner.name)
+        .filter(|name| {
+            let said = lines
+                .iter()
+                .filter(|line| line.name == **name && strict(line))
+                .count();
+            let kept = owners
+                .iter()
+                .filter(|owner| owner.name == **name && written(&owner.id))
+                .count();
+            said == kept
+        })
+        .cloned()
+        .collect();
+    for line in &mut lines {
+        if done.contains(&line.name) {
+            line.settings
+                .retain(|setting| *setting != Dropped::StrictCrypto);
+        }
+    }
+    lines.retain(|line| !line.settings.is_empty());
+    lines
+}
+
 /// What an import took from the profiles, as the lines of its summary: per profile, the paths
 /// cleared and then the switches turned off.
 pub(super) fn trust_warnings(reset: Vec<TrustReset>) -> Vec<FileWarning> {
@@ -859,6 +930,9 @@ pub(super) fn trust_warnings(reset: Vec<TrustReset>) -> Vec<FileWarning> {
 /// re-importing your own export resets them.
 pub(super) fn distrust(report: &mut ImportReport) {
     report.reset_trust();
+    // A gateway of another's file is left as this computer would make it, its strict level
+    // said to be left out.
+    report.strict_gateways.clear();
     // Servers trusted elsewhere are not trusted here: only this computer's own C# store
     // carries its trust over.
     report.host_keys.clear();

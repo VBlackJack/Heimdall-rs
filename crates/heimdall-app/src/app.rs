@@ -6608,7 +6608,7 @@ impl App {
         // is read as a picked file is.
         let own_store = cfg!(windows);
         if !own_store {
-            file_import::distrust(&mut report);
+            file_import::distrust_own_copy(&mut report);
         }
         // Bound to the server of the profile that trusted them, as imported now, under the
         // identifier the C# file keys them by: taken before a session is given another.

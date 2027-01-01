@@ -826,3 +826,37 @@ fn a_choice_the_file_cannot_take_saves_nothing() {
     let followed = store.change_profiles(&mut profiles, change, |_| ());
     assert!(followed.is_ok(), "{followed:?}");
 }
+
+#[test]
+fn an_import_sets_its_strict_ones_and_takes_no_strict_one_away() {
+    let (_dir, mut profiles) = setup();
+    let (mut store, _) = saved_for_gateway(&mut profiles);
+    let (g, i) = (id("g"), id("i"));
+    let brought = [g.clone(), i.clone()];
+    let change = ProfileChange::ImportWith {
+        brought: &brought,
+        strict: std::slice::from_ref(&i),
+    };
+    store
+        .change_profiles(&mut profiles, change, |_| ())
+        .expect("imported");
+    let after = reopen(&profiles).1;
+    let policy = after.policy().expect("usable");
+    assert_eq!(
+        policy.own(&i),
+        Some(&PolicyChoice::Known(CryptoPolicy::StrictModern))
+    );
+    assert_eq!(policy.own(&g), None, "a choice that loosens is not kept");
+    let again = ProfileChange::ImportWith {
+        brought: &brought,
+        strict: &[],
+    };
+    store
+        .change_profiles(&mut profiles, again, |_| ())
+        .expect("imported again");
+    assert_eq!(
+        reopen(&profiles).1.policy().expect("usable").own(&i),
+        Some(&PolicyChoice::Known(CryptoPolicy::StrictModern)),
+        "one already strict stays"
+    );
+}

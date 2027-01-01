@@ -130,6 +130,9 @@ pub fn keep_sessions_off<S: std::hash::BuildHasher>(
     for id in &mut report.favorites {
         rewire(id);
     }
+    for owner in &mut report.strict_sessions {
+        rewire(&mut owner.id);
+    }
     for (id, _) in &mut report.metadata {
         rewire(id);
     }
@@ -170,9 +173,14 @@ pub fn reconcile_avoiding<S: std::hash::BuildHasher>(
     let mut renamed: HashMap<ProfileId, ProfileId> = HashMap::new();
     let mut counts = Reconciliation::default();
     let mut kept = Vec::new();
+    // Gateways of the file found among those saved: theirs is not the file's to set.
+    let mut found_again: HashSet<ProfileId> = HashSet::new();
     for mut gateway in std::mem::take(&mut report.gateways) {
         let identity = Identity::of(&gateway);
         if let Some(found) = saved.get(&identity).or_else(|| batch.get(&identity)) {
+            if saved.contains_key(&identity) {
+                found_again.insert(gateway.id.clone());
+            }
             renamed.insert(gateway.id, found.clone());
             counts.merged += 1;
             continue;
@@ -186,6 +194,14 @@ pub fn reconcile_avoiding<S: std::hash::BuildHasher>(
         batch.insert(identity, id.clone());
         renamed.insert(std::mem::replace(&mut gateway.id, id.clone()), id);
         kept.push(gateway);
+    }
+    report
+        .strict_gateways
+        .retain(|owner| !found_again.contains(&owner.id));
+    for owner in &mut report.strict_gateways {
+        if let Some(id) = renamed.get(&owner.id) {
+            owner.id.clone_from(id);
+        }
     }
     let rewired = |gateway: &mut Option<ProfileId>| {
         if let Some(found) = gateway.as_ref().and_then(|id| renamed.get(id)) {

@@ -176,6 +176,13 @@ pub enum ProfileChange<'a> {
     Create(&'a [ProfileId]),
     /// Profiles or gateways a file brings, new or replacing.
     Import(&'a [ProfileId]),
+    /// As [`Self::Import`], what the file puts under the strict policy kept under it.
+    ImportWith {
+        /// Everything the file brings.
+        brought: &'a [ProfileId],
+        /// Those of them that are strict.
+        strict: &'a [ProfileId],
+    },
     /// `to` is a new copy of `from`.
     Duplicate {
         /// The copied one.
@@ -207,6 +214,62 @@ pub enum ProfileChange<'a> {
         /// Whether the saved profile allows old algorithms; `false` for a gateway.
         legacy_algorithms: bool,
     },
+}
+
+/// What the policy is to be before the profiles are saved, from what it is `previous`ly.
+fn before_profiles(
+    previous: &SshPolicy,
+    change: ProfileChange<'_>,
+    profiles: &ProfileStore,
+) -> SshPolicy {
+    let mut before = previous.clone();
+    match change {
+        ProfileChange::Create(ids) | ProfileChange::Import(ids) => {
+            for id in ids {
+                before.admit(id);
+            }
+        }
+        // Stricter than anything, so written before the profiles are.
+        ProfileChange::ImportWith { brought, strict } => {
+            for id in brought {
+                before.admit(id);
+            }
+            for id in strict {
+                before.set_own(id, Some(PolicyChoice::Known(CryptoPolicy::StrictModern)));
+            }
+        }
+        ProfileChange::Duplicate { from, to } | ProfileChange::Rename { from, to } => {
+            before.copy(from, to);
+        }
+        ProfileChange::Delete(_) => {}
+        ProfileChange::Save {
+            id,
+            created,
+            choice,
+            legacy_algorithms,
+        } => {
+            if created {
+                before.admit(id);
+            }
+            if let Some(choice) = choice {
+                let allowed = profiles
+                    .ssh_profiles()
+                    .iter()
+                    .any(|profile| profile.id == *id && profile.legacy_algorithms);
+                let mut chosen = before.clone();
+                chosen.set_own(id, choice.cloned());
+                // Nothing connects to a new one before it is saved. Else the choice goes
+                // first when, beside the box as it still is, it is at least as strict as
+                // what is there beside the box as it will be.
+                if created
+                    || chosen.strictness(id, allowed) >= previous.strictness(id, legacy_algorithms)
+                {
+                    before = chosen;
+                }
+            }
+        }
+    }
+    before
 }
 
 /// The content of the policy file.
@@ -776,45 +839,7 @@ impl SshPolicyStore {
             return Ok(Followed { value, warning });
         }
         let previous = self.policy.clone();
-        let mut before = previous.clone();
-        match change {
-            ProfileChange::Create(ids) | ProfileChange::Import(ids) => {
-                for id in ids {
-                    before.admit(id);
-                }
-            }
-            ProfileChange::Duplicate { from, to } | ProfileChange::Rename { from, to } => {
-                before.copy(from, to);
-            }
-            ProfileChange::Delete(_) => {}
-            ProfileChange::Save {
-                id,
-                created,
-                choice,
-                legacy_algorithms,
-            } => {
-                if created {
-                    before.admit(id);
-                }
-                if let Some(choice) = choice {
-                    let allowed = profiles
-                        .ssh_profiles()
-                        .iter()
-                        .any(|profile| profile.id == *id && profile.legacy_algorithms);
-                    let mut chosen = before.clone();
-                    chosen.set_own(id, choice.cloned());
-                    // Nothing connects to a new one before it is saved. Else the choice goes
-                    // first when, beside the box as it still is, it is at least as strict as
-                    // what is there beside the box as it will be.
-                    if created
-                        || chosen.strictness(id, allowed)
-                            >= previous.strictness(id, legacy_algorithms)
-                    {
-                        before = chosen;
-                    }
-                }
-            }
-        }
+        let before = before_profiles(&previous, change, profiles);
         if before != self.policy {
             self.save(before, profiles)?;
         }

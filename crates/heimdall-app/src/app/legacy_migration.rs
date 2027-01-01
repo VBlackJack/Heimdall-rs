@@ -193,7 +193,7 @@ impl App {
         // profiles are read as a picked file's are, and what that took is in the summary.
         let mut report = conversion.report;
         if !cfg!(windows) {
-            super::file_import::distrust(&mut report);
+            super::file_import::distrust_own_copy(&mut report);
         }
         let exposed = exposed_names(&report);
         let Some(summary) = self.merge_migration(report) else {

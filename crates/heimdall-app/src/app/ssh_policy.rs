@@ -485,6 +485,13 @@ impl App {
         }
     }
 
+    /// Whether `id` is kept under the strict policy by its own choice.
+    pub(super) fn written_strict(&self, id: &ProfileId) -> bool {
+        self.ssh_policy.policy().is_ok_and(|policy| {
+            policy.own(id) == Some(&PolicyChoice::Known(CryptoPolicy::StrictModern))
+        })
+    }
+
     /// Applies `apply` to the profiles and saves them, the policy file following `change`.
     /// When only the policy could not follow, that is said and the change stands.
     pub(super) fn follow<T>(
@@ -498,6 +505,7 @@ impl App {
             ProfileChange::Create(ids)
             | ProfileChange::Import(ids)
             | ProfileChange::Delete(ids) => !ids.is_empty(),
+            ProfileChange::ImportWith { brought, .. } => !brought.is_empty(),
             ProfileChange::Duplicate { .. } | ProfileChange::Rename { .. } => true,
             ProfileChange::Save {
                 created, choice, ..
